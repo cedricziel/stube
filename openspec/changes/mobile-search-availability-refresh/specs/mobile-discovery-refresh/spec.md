@@ -111,6 +111,11 @@ Per origin the app SHALL have at most one applicable request in flight. A manual
 - **WHEN** a foreground arrives 10 seconds after a terminal result
 - **THEN** a new round sends its own request and the old result confirms nothing
 
+#### Scenario: Callers that joined a superseded round
+
+- **WHEN** a manual retry joined a round at 1 second and a foreground at 3 seconds supersedes it
+- **THEN** the retry's caller completes as `superseded` at once, never receives the old round's result or the new round's outcome, and the new round's snapshot is the only state
+
 #### Scenario: Foreground inside the window of a slow request
 
 - **WHEN** a request is still pending and a foreground arrives 1 second after it started
@@ -140,6 +145,16 @@ The coordinator SHALL issue the generation, increment it on every identity trigg
 - **WHEN** an account signs out
 - **THEN** its in-flight reply is discarded, its state is `idle`, and its last known values are forgotten
 
+#### Scenario: The stored server is gone or changed
+
+- **WHEN** a reply arrives and the stored server for the round's key was removed, or no longer normalizes to that origin
+- **THEN** the reply is discarded, no state or last-known value is written, nothing is offered, and the coordinator is idle and unbound
+
+#### Scenario: The key comes from the stored origin
+
+- **WHEN** one origin is written with two spellings (`https://H.example` and `https://h.example:443`), or a response names another `public_url`
+- **THEN** both spellings share one last-known entry and one Retry-After deadline, and the response never chooses a key
+
 #### Scenario: Another write to the registry
 
 - **WHEN** `registry.add` rewrites the stored server metadata while a round is in flight, as a person's retry of a refused launch can
@@ -147,17 +162,22 @@ The coordinator SHALL issue the generation, increment it on every identity trigg
 
 ### Requirement: Sign-out and a confirmed switch unbind availability
 
-Sign-out and a confirmed server switch SHALL unbind availability: the state becomes `idle`, every capability `unknown` with nothing offered or sent, and the in-flight reply is discarded. It SHALL stay unbound until a new identity is bound after sign-in; only that bind SHALL start a round.
+Sign-out and a confirmed server switch SHALL unbind availability: the state becomes `idle`, every capability `unknown` with nothing offered or sent, and the in-flight reply is discarded. It SHALL stay unbound until a new identity is bound after sign-in; no discovery request SHALL be sent before that bind, and only the bind SHALL start a round. A coordinator with nothing bound SHALL be idle and send nothing.
 
 #### Scenario: Nothing from the previous identity is shown
 
 - **WHEN** account A on server X signs out, or a switch to server Y is confirmed, and no account of Y is signed in yet
-- **THEN** no capability of A or X is offered, readable or sent while unbound, and no request goes out
+- **THEN** no capability of A or X is offered, readable or sent while unbound, and the request count stays unchanged
 
 #### Scenario: Bind after sign-in
 
 - **WHEN** an account then signs in on server Y
-- **THEN** that identity is bound, a new generation starts, a round fetches Y, and only its own success confirms
+- **THEN** the request count is still unchanged until the bind, then that identity is bound, a new generation starts, exactly one round fetches Y, and only its own success confirms
+
+#### Scenario: Nothing bound yet
+
+- **WHEN** a coordinator has never been bound and a foreground or manual retry arrives
+- **THEN** it is idle, every capability is `unknown`, nothing is offered and zero requests are sent
 
 ### Requirement: A failed refresh keeps the last known value and is retryable
 
@@ -172,6 +192,11 @@ A failed round SHALL keep the last known capability, origin, links, metadata and
 
 - **WHEN** discovery answers a transport error, 408 or 5xx other than 503; or 404 or 410; or 429 or 503; or 401, 403, 400, 405, 406, 413, 415, 422 or another 4xx
 - **THEN** the reason is `unreachable`; `notAStubeDocument`; `rateLimited`; or `unexpectedStatus` (no credentials are ever resent), and none of them newly offers a capability
+
+#### Scenario: A failed round is not retried by itself
+
+- **WHEN** a round fails (unreachable, rate limited or unexpected status) and the injected clock is not advanced
+- **THEN** the `MockClient` has received exactly one request until a manual retry, a foreground after the window or an identity trigger, which then makes it two
 
 #### Scenario: Failure never enables
 

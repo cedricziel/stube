@@ -24,7 +24,7 @@ The rules live once, in `specs/mobile-discovery-refresh/spec.md`; this file reco
 ```dart
 enum DiscoveryTrigger { launch, foreground, accountChange, confirmedSwitch, sessionReplacement, manualRetry }
 final class DiscoveryIdentity { Uri origin; String accountKey; } // value equality, origin by the comparison rule below
-Future<DiscoveryResult> bind(DiscoveryIdentity identity, {required DiscoveryTrigger trigger}); // launch, accountChange, confirmedSwitch, sessionReplacement
+Future<DiscoveryResult> bind(DiscoveryIdentity identity, {required DiscoveryTrigger trigger}); // launch, accountChange, confirmedSwitch, sessionReplacement; never null
 Future<DiscoveryResult> refresh(DiscoveryTrigger trigger); // foreground, manualRetry
 void unbind({required DiscoveryUnbind reason}); // signOut, confirmedSwitch: nothing is offered until a new identity is bound
 void forgetAccount(String accountKey); // on sign-out
@@ -33,7 +33,9 @@ DiscoverySnapshot get snapshot; Stream<DiscoverySnapshot> get snapshots;
 
 **Generation ownership.** The coordinator alone issues the `generation` (an opaque, increasing int), increments it on every `bind` (each is an identity trigger, even for an equal identity, such as a session replacement), and is the only code that compares it. The app never supplies or compares one: it passes an identity and a trigger and reads `snapshot.generation` and `DiscoveryResult.generation` as opaque values.
 
-`DiscoveryResult` is `{snapshot, generation, discarded}`; a discarded result belongs to a superseded generation and the caller must not act on it. A `DiscoverySnapshot` has `identity`, `generation`, `status` (`idle`, `pending`, `succeeded`, `failed`), `failure`, `retryAt`, `confirmation` (non-null only while `succeeded`; identity and generation) and `capability(name)`.
+**No bind.** A new coordinator is `idle` and unbound: every capability is `unknown` with `lastKnown` `unknown`, nothing is offered, and it sends nothing, so `refresh` with no identity bound returns an idle, discarded result without a request. `bind` takes a non-null identity whose `accountKey` is non-empty (an empty key throws `ArgumentError`); there is no nullable account. "Signed out" is the explicit `unbind`, or never having bound.
+
+`DiscoveryResult` is `{snapshot, generation, discarded, discardReason}` (`superseded`, `identityChanged`, `unbound`, `storedServerChanged`). A discarded result never carries the round's own outcome: its `snapshot` is the coordinator's current one, and the caller must not act on it. A `DiscoverySnapshot` has `identity`, `generation`, `status` (`idle`, `pending`, `succeeded`, `failed`), `failure`, `retryAt`, `confirmation` (non-null only while `succeeded`; identity and generation) and `capability(name)`.
 
 `capability(name)` returns a `CapabilityAvailability` with a `kind`, a `lastKnown` kind and the member (a read-only copy) when known:
 
@@ -50,6 +52,8 @@ DiscoverySnapshot get snapshot; Stream<DiscoverySnapshot> get snapshots;
 
 The refresh reuses `_normalized` (:409-413) and adds no rule of its own. Origins, for `public_url`, the stored origin, the identity origin and the Retry-After and last-known keys, are compared after it: scheme and host lowercased, path dropped (so a trailing slash on `public_url` is equal) and, as the SDK facts above show, an explicit default port equal to none. The `openid-configuration` link is compared as that origin plus the **exact** path, query and fragment, so `/.well-known/openid-configuration/` differs from `/.well-known/openid-configuration`. A `public_url` with a userinfo or a non-http(s) scheme is a change (`_isHttpUrl`, :416).
 
+**Key source.** The (origin, account) key of `lastKnown` and the per-origin Retry-After key are derived from the registered server's **stored origin** (`Server.origin`, which the app passes in the identity), normalized with `_normalized` through a public alias `ServerRegistry.normalizedOrigin(Uri)` (additive, no behavior change). They are never derived from the request URL or from a response's `public_url`, so two spellings of one origin share one key and a response cannot choose its own key.
+
 ## The six triggers and debounce
 
 Every trigger runs one round: fetch the active server, reach `succeeded` or `failed`, confirm for the bound identity and generation, and send nothing for another identity.
@@ -63,16 +67,17 @@ Every trigger runs one round: fetch the active server, reach `succeeded` or `fai
 | `sessionReplacement` | `bind`, same identity | yes | yes | covers reauthentication, which also replaces the session |
 | `manualRetry` | `refresh` | no | yes | joins an in-flight round; honours Retry-After |
 
-Coalescing, the only debounce, measured on the injected clock from the start of the generation's latest round: a `foreground` no more than 2 s after it joins that round (in flight) or takes its result (finished). A `foreground` later than 2 s **supersedes** it: even if the earlier request is still in flight (a slow server), a new round sends its own request, and the earlier reply, arriving late, is discarded with no state change and no `lastKnown` write (its `Retry-After` is still recorded). The window absorbs duplicate lifecycle events; a result older than it is never reused as a confirmation. A pending status always has a request in flight; if Retry-After forbids the request the round ends `failed` at once.
+Coalescing, the only debounce, measured on the injected clock from the start of the generation's latest round: a `foreground` no more than 2 s after it joins that round (in flight) or takes its result (finished). A `foreground` later than 2 s **supersedes** it: even if the earlier request is still in flight (a slow server), a new round sends its own request, and the earlier reply, arriving late, is discarded with no state change and no `lastKnown` write (its `Retry-After` is still recorded). Callers that had joined the superseded round (a `manualRetry` or an earlier `foreground`) are **completed as superseded** at that moment: `discarded` with reason `superseded`, never the old round's result and never the new round's outcome, so none of them acts on a result it did not ask for; they read the snapshot, which carries the new round. The window absorbs duplicate lifecycle events; a result older than it is never reused as a confirmation. A pending status always has a request in flight; if Retry-After forbids the request the round ends `failed` at once.
 
 ## Unbinding
 
-Sign-out and a confirmed server switch call `unbind`. The snapshot becomes `idle` with no identity: every capability is `unknown` with `lastKnown` `unknown`, so nothing is offered and nothing is sent, the in-flight request is abandoned and its reply discarded. It stays unbound until the app binds a new identity, which for a confirmed switch is the account that signs in to the new origin (an account of the new origin that was already signed in binds at once). Only that `bind` starts a generation and a round. The previous account's and origin's `lastKnown` stays keyed to its own (origin, account) and is unreadable while unbound, because reads come from the bound identity; `forgetAccount` drops an account's entries on sign-out.
+Sign-out and a confirmed server switch call `unbind`. The snapshot becomes `idle` with no identity: every capability is `unknown` with `lastKnown` `unknown`, so nothing is offered and nothing is sent, the in-flight request is abandoned and its reply discarded. It stays unbound until the app binds a new identity, which for a confirmed switch is the account that signs in to the new origin (an account of the new origin that was already signed in binds at once). Only that `bind` starts a generation and a round: no discovery request goes out between `unbind` and the bind (other than the registry's own requests inside `confirmSwitch`), and the first refresh request is sent after it. The previous account's and origin's `lastKnown` stays keyed to its own (origin, account) and is unreadable while unbound, because reads come from the bound identity; `forgetAccount` drops an account's entries on sign-out.
 
 ## In flight, Retry-After and terminal states
 
 - At most one applicable request is in flight per origin. A new generation sends its own request (its answer must postdate its bind) and abandons the older one, whose reply is dropped on arrival; an abandoned request ends within the 15 s timeout.
 - Retry-After is kept **per normalized origin, in memory**, from 429 or 503 (delay-seconds or HTTP-date, capped at 10 minutes), in a map that outlives account, session and generation changes, so a switch cannot bypass it. Until it passes, every trigger, `manualRetry` included, sends nothing and ends `failed(rateLimited, retryAt)` at once. It is recorded from any reply for that origin, including a discarded one, because it paces requests and carries no identity data. A missing or unparsable header sets no deadline.
+- When a reply arrives the coordinator **re-reads the stored server by the round's key** (through an injected lookup over `registry.servers`, so a test can return null). If the server is gone, or the stored origin no longer normalizes to the round's key, the reply is discarded (`storedServerChanged`): no state, no `lastKnown`, no Search, and the coordinator returns to `idle` and unbound, so no round stays pending without a request. Otherwise the identity comparison uses the stored server as it is now.
 - Terminal states of a round: `succeeded`; `failed(reason)`; or superseded, which is never shown, since the generation is gone and its reply discarded. Nothing retries on its own inside a generation (no timer, no backoff loop), `unexpectedStatus` included. Automatic rounds are exactly the identity triggers and `foreground`, each a new round; every failure, `serverIdentityChanged` included, can be retried by `manualRetry` and re-evaluated by the next automatic round.
 
 ## Failure handling
@@ -93,14 +98,13 @@ Discovery has no `issuer` field, so a refresh detects no issuer drift. On `serve
 
 ## Needed in photos-online-search (not edited here)
 
-#815 keeps its text until its own PR; to use this change it needs, in its own PR:
+#815 (read at origin head f5dcfe6a) already cites this change in its group 6 gate, uses these names, reads only the current round's own `supported`, drops the switch-prompt claim, uses the memory-only (origin, account) meaning and names the confirmed-switch tests. Still missing, for its own PR:
 
-1. Design B5 (`design.md:72`), its table row and the group 6 gate (`tasks.md` :53 `TODO-REQUIRES` and :55) cite `mobile-search-availability-refresh` and become `Requires: mobile-search-availability-refresh groups 1–3`.
-2. Group 6 adopts the names `DiscoveryAvailability`, `DiscoveryIdentity(origin, accountKey)`, the `DiscoveryTrigger` values, `DiscoveryResult.discarded` and `generation`, and `CapabilityAvailability.offered` and `confirmed`; its `refresh_status_is_observable_and_confirmation_is_bound_to_identity_and_cycle` maps to the group 2 confirmation tests.
-3. Its gate test names already match this change's tasks (see the mapping table in tasks.md). `confirmed_switch_binds_the_new_server_and_fetches_again` keeps its name but, per "Unbinding", names the bind after sign-in on the new origin, not the switch itself. Its spec's "each identity change" means `accountChange`, `confirmedSwitch` and `sessionReplacement`, and the six triggers are authoritative. "Session replacement or reauthentication" stays one trigger.
-4. It drops "the existing `ServerSwitchRequired` prompt is the only way on" (design row at :95 and the spec scenario "Refresh that would change the server or OpenID link", `spec.md:330`): a refresh only fails, never prompts, mutates or switches.
-5. A foreground return never reuses an old result: Search is `supported` only from that foreground's own round, with at most 2 s of coalescing.
-6. "Stored value" means the in-memory last known value per (origin, account); it is lost on restart.
+1. Its spec requirement "Search follows the active server's current capability" (`spec.md:313`) still says "each identity change": it should name `accountChange`, `confirmedSwitch` (an unbind, then a bind after sign-in) and `sessionReplacement`, with reauthentication one trigger.
+2. Its foreground wording ("this foreground's refresh pending") should allow a foreground no more than 2 s after the latest round's start to join that round, and say that a later foreground supersedes a slow in-flight request.
+3. Group 6 must not act on a `DiscoveryResult` with `discarded` set, which includes a joiner of a superseded round, and reads the snapshot instead; before any bind, and while unbound, it offers and sends nothing.
+
+The `TODO-REQUIRES` line and its tests stay as #815 has them until this change is approved and landed.
 
 ## Portability, rollback, SDK
 
