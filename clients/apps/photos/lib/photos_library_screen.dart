@@ -2233,9 +2233,11 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
       if (viewer == null || !viewer.isAfter(now)) return own;
       return own != null && own.isAfter(viewer) ? own : viewer;
     },
-    onRetryAfter: (deadline) {
+    onViewerHold: (deadline) {
       final held = hold.value;
       if (held == null || deadline.isAfter(held)) hold.value = deadline;
+    },
+    onRetryAfter: (deadline) {
       final key = _previewRetryKey(session, item);
       final previous = _previewRetryDeadlines[key];
       if (previous == null || deadline.isAfter(previous)) {
