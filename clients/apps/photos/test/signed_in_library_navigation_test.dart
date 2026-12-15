@@ -2674,6 +2674,80 @@ void main() {
     semantics.dispose();
     client.close();
   });
+
+  testWidgets('photos_library_includes_unalbumed_library_grants', (
+    tester,
+  ) async {
+    platform(TargetPlatform.android);
+    _size(tester);
+    final fixture = await _phone(tester);
+    final requests = <http.Request>[];
+    final client = _grantsClient(requests, withAlbum: false);
+    await _start(tester, fixture, client);
+    await settle(
+      tester,
+      done: () =>
+          _libraryTileIds(tester).contains(_unalbumed) &&
+          _thumbnailRequests(requests, _unalbumed).isNotEmpty,
+    );
+
+    expect(_libraryTileIds(tester), {_unalbumed});
+    expect(_thumbnailRequests(requests, _unalbumed), isNotEmpty);
+    expect(
+      requests.where((request) => request.url.path.endsWith('/albums')),
+      isEmpty,
+      reason: 'the grant alone puts the asset in Library',
+    );
+    client.close();
+  });
+
+  testWidgets('photos_library_omits_album_only_access', (tester) async {
+    platform(TargetPlatform.android);
+    _size(tester);
+    final fixture = await _phone(tester);
+    final requests = <http.Request>[];
+    final client = _grantsClient(requests, withAlbum: true);
+    await _start(tester, fixture, client);
+    await settle(
+      tester,
+      done: () =>
+          _libraryTileIds(tester).contains(_unalbumed) &&
+          _thumbnailRequests(requests, _unalbumed).isNotEmpty,
+    );
+    expect(_thumbnailRequests(requests, _albumOnly), isEmpty);
+
+    await _selectDestination(tester, 'Albums');
+    await tester.tap(find.text('Load albums'));
+    await settle(tester, done: () => find.text('Family').evaluate().isNotEmpty);
+    await tester.tap(find.text('Family'));
+    await settle(
+      tester,
+      done: () => requests.any(
+        (request) => request.url.path == '/api/photos/v1/albums/a1/assets',
+      ),
+    );
+    await tester.pumpAndSettle();
+    final albumPhase = _thumbnailRequests(requests, _albumOnly).length;
+    expect(albumPhase, greaterThan(0));
+
+    await _selectDestination(tester, 'Library');
+    final indexReads = _bucketReads(requests);
+    var refreshed = false;
+    unawaited(
+      tester
+          .widget<RefreshIndicator>(find.byType(RefreshIndicator))
+          .onRefresh()
+          .then((_) => refreshed = true),
+    );
+    await settle(tester, done: () => refreshed);
+    await tester.pumpAndSettle();
+
+    expect(_bucketReads(requests), greaterThan(indexReads));
+    expect(_libraryTileIds(tester), {_unalbumed});
+    expect(_thumbnailRequests(requests, _albumOnly), hasLength(albumPhase));
+    expect(_thumbnailRequests(requests, _unalbumed), isNotEmpty);
+    client.close();
+  });
 }
 
 Future<_AppFixture> _phone(
@@ -2714,6 +2788,102 @@ Future<_AppFixture> _phone(
   });
   return _AppFixture(phone, accounts![0], accounts[1]);
 }
+
+const _unalbumed = 'stube:photos:asset:018f0f3e-8b2a-7c11-9a4d-6d10a2b3c4d5';
+const _albumOnly = 'stube:photos:asset:018f0f3e-8b2a-7c11-9a4d-6d10a2b3c4e1';
+const _pixelPng =
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==';
+
+http.Response _okJson(Object body) => http.Response(
+  jsonEncode(body),
+  200,
+  headers: {'content-type': 'application/json'},
+);
+
+Map<String, Object?> _timelineItem(String id) => {
+  'archived': false,
+  'favourite': false,
+  'has_motion': false,
+  'id': id,
+  'kind': 'photo',
+  'taken_local': '2026-07-05T23:30:00',
+  'thumb_v': 'v1',
+};
+
+/// Library grants only [_unalbumed]; [_albumOnly] is reachable only through
+/// the Family album.
+http.Client _grantsClient(
+  List<http.Request> requests, {
+  required bool withAlbum,
+}) => MockClient((request) async {
+  requests.add(request);
+  final path = request.url.path;
+  if (path == '/api/photos/v1/timeline/buckets') {
+    return _okJson({
+      'buckets': [
+        {'count': 1, 'etag': 'july', 'key': '2026-07'},
+      ],
+    });
+  }
+  if (path == '/api/photos/v1/timeline/buckets/2026-07') {
+    return _okJson({
+      'items': [_timelineItem(_unalbumed)],
+    });
+  }
+  if (path.contains('/thumbnail/')) {
+    return http.Response.bytes(
+      base64Decode(_pixelPng),
+      200,
+      headers: {'content-type': 'image/png'},
+    );
+  }
+  if (path == '/api/photos/v1/albums') {
+    return _okJson({
+      'items': [
+        if (withAlbum)
+          {
+            'count': 1,
+            'description': '',
+            'id': 'a1',
+            'role': 'owner',
+            'shared': false,
+            'title': 'Family',
+            'updated_at': '2026-01-01T00:00:00Z',
+          },
+      ],
+      'next_cursor': null,
+    });
+  }
+  if (path == '/api/photos/v1/albums/a1/assets') {
+    return _okJson({
+      'items': [_timelineItem(_albumOnly)],
+      'next_cursor': null,
+    });
+  }
+  return http.Response('{}', 404);
+});
+
+List<http.Request> _thumbnailRequests(List<http.Request> requests, String id) =>
+    [
+      for (final request in requests)
+        if (request.url.path.contains('/thumbnail/') &&
+            request.url.pathSegments.contains(id.split(':').last))
+          request,
+    ];
+
+Set<String> _libraryTileIds(WidgetTester tester) => {
+  for (final tile in tester.widgetList<StubeMediaTile>(
+    find.descendant(
+      of: find.byType(PhotosLibraryScreen, skipOffstage: false),
+      matching: find.byType(StubeMediaTile, skipOffstage: false),
+    ),
+  ))
+    tile.item.id,
+};
+
+int _bucketReads(List<http.Request> requests) => requests
+    .where((request) => request.url.path == '/api/photos/v1/timeline/buckets')
+    .length;
 
 /// MockClient hands its handler a finalized request, which cannot be sent again.
 http.Response _unauthorized() => http.Response(

@@ -139,7 +139,7 @@ void main() {
     expect(loader.monthErrors, isEmpty);
   });
 
-  test('photos_library_loads_older_months_on_scroll_in_server_order', () async {
+  test('photos_library_loads_older_months_on_scroll', () async {
     final calls = <String>[];
     final loader = _loader(
       readBuckets: () async => _bucketList(),
@@ -210,13 +210,24 @@ void main() {
       started['2026-04']!.future,
     ]);
 
+    final queued = loader.activateMonth('2026-03');
+    await Future<void>.delayed(Duration.zero);
+
+    expect(started['2026-03']!.isCompleted, isFalse);
     expect(loader.inFlightMonthRequests, 3);
     expect(maximum, 3);
-    for (final key in ['2026-05', '2026-06', '2026-04']) {
+
+    responses['2026-06']!.complete(_month('2026-06'));
+    await started['2026-03']!.future;
+    expect(maximum, 3);
+
+    for (final key in ['2026-05', '2026-04', '2026-03']) {
       responses[key]!.complete(_month(key));
     }
-    await Future.wait<void>([activeMonth, newer, older]);
-    expect(loader.loadedMonths, hasLength(3));
+    await Future.wait<void>([activeMonth, newer, older, queued]);
+    expect(loader.inFlightMonthRequests, 0);
+    expect(maximum, 3);
+    expect(loader.loadedMonths.keys, unorderedEquals(['2026-04', '2026-03']));
   });
 
   test('photos_library_deduplicates_month_requests', () async {

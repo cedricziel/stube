@@ -313,7 +313,7 @@ void main() {
     expect(w.calls, hasLength(3));
   });
 
-  test('thumbnail_requests_never_exceed_six_including_draining', () async {
+  test('photos_library_never_exceeds_six_thumbnail_requests', () async {
     final w = await _World.create();
     for (var i = 0; i < 10; i++) {
       w.loader.demand(_item(i));
