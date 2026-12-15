@@ -691,10 +691,10 @@ mod tests {
         );
     }
 
-    fn with_toolchain(input: Option<Input>) -> Result<(), RecordError> {
+    fn with_toolchain(input: Option<&Input>) -> Result<(), RecordError> {
         let mut records = full_set(|_| 1_000);
         for record in &mut records {
-            match &input {
+            match input {
                 Some(input) => record.inputs.insert("toolchain".to_owned(), input.clone()),
                 None => record.inputs.remove("toolchain"),
             };
@@ -715,7 +715,7 @@ mod tests {
             "bound inputs missing, malformed or differing: missing input toolchain"
         );
         assert_eq!(
-            with_toolchain(Some(Input::Empty)),
+            with_toolchain(Some(&Input::Empty)),
             Err(RecordError::Inputs("input toolchain is empty".to_owned()))
         );
     }
@@ -724,7 +724,7 @@ mod tests {
     fn a_channel_or_partial_toolchain_is_not_an_identity() {
         let reject = |text: &str| {
             assert_eq!(
-                with_toolchain(Some(Input::Value(text.to_owned()))),
+                with_toolchain(Some(&Input::Value(text.to_owned()))),
                 Err(RecordError::Inputs(
                     "input toolchain is not the full `rustc -vV` output".to_owned()
                 )),
@@ -757,7 +757,7 @@ mod tests {
     #[test]
     fn the_full_rustc_output_is_the_recorded_toolchain() {
         assert_eq!(
-            with_toolchain(Some(Input::Value(TOOLCHAIN.to_owned()))),
+            with_toolchain(Some(&Input::Value(TOOLCHAIN.to_owned()))),
             Ok(())
         );
     }
