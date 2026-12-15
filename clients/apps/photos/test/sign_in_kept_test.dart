@@ -107,6 +107,31 @@ void main() {
       },
     );
 
+    testWidgets(
+      'closing_the_app_while_it_is_kept_then_refused_writes_nothing_and_throws_nothing',
+      (tester) async {
+        await c.followHomeWithDan(tester);
+        await c.pumpApp(tester);
+        final selection = c.selectionFile.readAsStringSync();
+        final before = c.kept();
+        c.sessions.refuse = AdoptFailure.accountLocked;
+        final gate = await c.keeping(tester);
+
+        await c.close(tester);
+        gate.complete();
+        await settle(tester, done: () => c.sessions.returned == 1);
+        await elapse(tester);
+        await elapse(tester);
+
+        expect(c.sessions.adopted, ['$home $subject']);
+        expect(c.sessions.returned, 1);
+        expect(tester.takeException(), isNull);
+        expect(c.selectionFile.readAsStringSync(), selection);
+        expect(c.kept(), before);
+        expect(c.logged, isEmpty);
+      },
+    );
+
     testWidgets('the_address_screen_cannot_be_left_while_it_is_kept', (
       tester,
     ) async {

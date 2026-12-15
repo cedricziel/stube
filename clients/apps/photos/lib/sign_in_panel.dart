@@ -305,6 +305,8 @@ class _SignInPanelState extends State<SignInPanel> {
       onSignedIn(signedIn);
       return;
     }
+    // A kept sign-in outlives its panel, but a refusal has nothing left to show.
+    if (!mounted) return;
     setState(() => _outcome = said);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) {
