@@ -79,7 +79,7 @@ The app SHALL run a round on launch, foreground, account change, confirmed serve
 
 ### Requirement: One request in flight, coalesced
 
-Per origin the app SHALL have at most one applicable request in flight. A manual retry SHALL join an in-flight round. A foreground within 2 seconds of the send of the latest round that sent a request SHALL join it or take its finished result; a later one SHALL supersede an in-flight request. A Retry-After hold SHALL win over reuse, and a finished `rateLimited` round SHALL never be reused. A superseded reply SHALL never be applied.
+Per origin the app SHALL have at most one applicable request in flight. A manual retry SHALL join an in-flight round. A foreground within 2 seconds of the latest sent round's send SHALL join it or take its finished result; a later one SHALL supersede an in-flight request, unless a Retry-After hold is ahead, when it joins that round and sends nothing. A hold SHALL win over reuse; a finished `rateLimited` round SHALL never be reused; a superseded reply SHALL never be applied.
 
 #### Scenario: Join inside the window
 
@@ -88,7 +88,7 @@ Per origin the app SHALL have at most one applicable request in flight. A manual
 
 #### Scenario: Supersede after the window
 
-- **WHEN** a manual retry joined a still-pending request at 1 second and a foreground arrives at 3 seconds (row 7)
+- **WHEN** a manual retry joined a still-pending request at 1 second and a foreground arrives at 3 seconds, with no hold ahead (row 7)
 - **THEN** a second request is sent, the retry's caller completes as `superseded` at once and never receives either round's outcome, the first reply arriving late changes no state and writes no last-known value, and the second reply is applied
 
 #### Scenario: Window boundary
@@ -99,12 +99,22 @@ Per origin the app SHALL have at most one applicable request in flight. A manual
 #### Scenario: A hold wins over reuse
 
 - **WHEN** a session replacement sends round R2 that succeeds at t=0, a late 429 `Retry-After: 1` from the superseded R1 is dropped at t=0 but records a hold until t=1, a foreground and a manual retry arrive at 0.5, and a foreground arrives at 2.3 (rows 3, 7)
-- **THEN** the 0.5 triggers send nothing and end `failed(rateLimited, retryAt=1)` with the success not served and the last known value readable, they start no window (so 2.3 is later than 2 seconds after R2), and the 2.3 foreground sends one request: three in all
+- **THEN** the 0.5 triggers send nothing and each returns a held result (`heldUntil` = 1) with the snapshot unchanged (`succeeded`, R2's confirmation), they start no window (so 2.3 is later than 2 seconds after R2), and the 2.3 foreground sends one request, not held: three in all
+
+#### Scenario: A hold that ends inside the success's window
+
+- **WHEN** round R sends and succeeds at t=0, a dropped reply sets a hold until t=1.0, and a foreground arrives at 0.5, and in separate runs at 1.0 and at 1.5 (rows 3, 4)
+- **THEN** the 0.5 foreground returns a held result with the snapshot unchanged and zero requests; the 1.0 and 1.5 foregrounds find no hold ahead and, as R is a success within 2 seconds, take row 4 before row 7: they reuse R (`shared` reused, not held) and send nothing
+
+#### Scenario: A hold over an in-flight round joins it
+
+- **WHEN** a round was sent at t=0 and is in flight, a late 429 `Retry-After: 10` from a superseded request records a hold, and a foreground arrives at 1 second, a manual retry at 2 seconds and a foreground at 3 seconds (rows 2, 3)
+- **THEN** all three join that round without a request (the 3-second foreground does not supersede it), none is held (`heldUntil` null; a trigger is held only when no round is in flight), and each receives the round's own terminal result flagged `shared` joined
 
 #### Scenario: Hold expiry takes precedence over reuse
 
 - **WHEN** a round gets 429 `Retry-After: 1` at t=0 and a foreground arrives at 0.5, 0.999, 1.0 and 1.5 seconds (rows 3, 7)
-- **THEN** the first two send nothing and end `failed(rateLimited)` at once, the others each send a fresh request (the finished `rateLimited` round is never reused, even within 2 seconds), and the held ones started no window
+- **THEN** the first two send nothing and return held results (`heldUntil` = 1; the snapshot is already `failed(rateLimited)`), the others, at the deadline or after it, each send a fresh request that is not held (the finished `rateLimited` round is never reused, even within 2 seconds), and the held ones started no window
 
 #### Scenario: Joined and reused results are shared
 
@@ -189,6 +199,15 @@ Sign-out and a confirmed server switch SHALL unbind availability: the state beco
 - **WHEN** a coordinator has never been bound and a foreground or manual retry arrives (row 1)
 - **THEN** it is idle, every capability is `unknown`, nothing is offered and zero requests are sent
 
+### Requirement: A held trigger is observable and confirms nothing
+
+A foreground, manual retry or bind that a Retry-After hold stops SHALL send no request, start no window and return a result whose `heldUntil` is the deadline. A held foreground or manual retry SHALL leave the snapshot and its confirmation unchanged; a held bind SHALL clear the confirmation and end `failed(rateLimited, retryAt)`. A held result SHALL NOT count as its own confirmation, and a consumer SHALL NOT rerun work on it.
+
+#### Scenario: A held result is readable and not a confirmation
+
+- **WHEN** a success is on the snapshot, a hold is ahead, and a foreground or a manual retry arrives (row 3)
+- **THEN** the result has `heldUntil` set, is neither discarded nor `shared`, zero requests are sent and the snapshot is unchanged (the result says what the trigger did, the snapshot what the last round established); a consumer that reruns only from its own non-held, non-discarded, non-shared `succeeded` result sends nothing
+
 ### Requirement: A failed refresh keeps the last known value and is retryable
 
 A failed round SHALL keep the last known capability, origin, links, metadata and pin, end `failed` with one reason, and never newly enable a capability. 429 or 503 carry the `Retry-After` time (delay-seconds or HTTP-date, capped at 10 minutes). Nothing SHALL retry on its own inside a generation; manual retry and the next automatic round SHALL.
@@ -211,7 +230,7 @@ A failed round SHALL keep the last known capability, origin, links, metadata and
 #### Scenario: A hold blocks every same-origin trigger that would send
 
 - **WHEN** a round gets 429 or 503 with `Retry-After: 120`, then a foreground (also more than 2 seconds later), manual retry, account change, session replacement and confirmed switch to the same origin each arrive within the 120 seconds, and another origin is fetched too (row 3)
-- **THEN** each same-origin trigger ends `failed(rateLimited)` with the original retry time at once and the request count stays one, while the other origin is not held and sends
+- **THEN** each same-origin trigger returns a held result with the original deadline at once (a bind also ends `failed(rateLimited, retryAt)` with its confirmation cleared) and the request count stays one, while the other origin is not held and sends
 
 #### Scenario: Passing the deadline alone sends nothing
 

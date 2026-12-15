@@ -31,7 +31,7 @@ REST endpoints and MCP tools: this change adds none. It reads the existing publi
 
 ## Relationship to existing changes
 
-mobile-apps 5.1 and 5.2 (both ticked) stay as written; this change adds beside them and edits no mobile-apps file. #815 reads the snapshot for its Search action and gates its group 6 on this change; it is not edited here. The list of what #815 must change in its own PR, including that a refresh never prompts, mutates or switches, is in design.md, "Needed in photos-online-search". Wording reconciled: #815's spec says refresh happens on "launch, foreground, each identity change and manual retry", while its design and tasks gate list six triggers (launch, foreground, account change, confirmed server switch, session replacement or reauthentication, manual Retry). The six are authoritative; "session replacement or reauthentication" is one trigger because both replace the session generation, and "each identity change" in the spec means the middle three.
+mobile-apps 5.1 and 5.2 (both ticked) stay as written; this change adds beside them and edits no mobile-apps file. #815 reads the snapshot for its Search action and gates its group 6 on this change; it is not edited here. Its behavior is its own; this change cites only the names it defines.
 
 ## Spec amendments
 
