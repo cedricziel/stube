@@ -459,53 +459,38 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
         ModalRoute.of(context)?.isCurrent == false) {
       return;
     }
-    void again() {
-      WidgetsBinding.instance
-        ..addPostFrameCallback((_) => _focusSafeTarget(frame + 1))
-        ..ensureVisualUpdate();
-    }
-
-    if (_monthBodyShown && !_reauthenticationRequired && frame < 4) {
-      final heading = _headingFocus.context;
-      if (heading == null) {
-        // The lazy list dropped the heading; scroll back to build it.
-        final position = _gridScrollable()?.position;
-        if (position != null && position.pixels > position.minScrollExtent) {
-          position.jumpTo(position.minScrollExtent);
-          again();
-          return;
-        }
-      } else if (_headingFocus.canRequestFocus) {
-        _headingFocus.requestFocus();
+    final heading = _headingFocus;
+    final headingContext = heading.context;
+    // A detached node keeps its last context, and asking it for focus would
+    // queue the request until it is next attached, so it is judged attached.
+    if (_monthBodyShown &&
+        !_reauthenticationRequired &&
+        headingContext != null &&
+        headingContext.mounted &&
+        heading.parent != null) {
+      if (!identical(heading.enclosingScope, _gridScope) && frame < 4) {
+        // Still under the retired scope: wait for the replacement.
+        WidgetsBinding.instance
+          ..addPostFrameCallback((_) => _focusSafeTarget(frame + 1))
+          ..ensureVisualUpdate();
+        return;
+      }
+      if (identical(heading.enclosingScope, _gridScope) &&
+          heading.canRequestFocus) {
+        heading.requestFocus();
         unawaited(
           Scrollable.ensureVisible(
-            heading,
+            headingContext,
             alignmentPolicy: ScrollPositionAlignmentPolicy.keepVisibleAtStart,
           ),
         );
         return;
-      } else {
-        // Still under the retired scope: wait for the replacement.
-        again();
-        return;
       }
     }
-    _regionFocus.requestFocus();
-  }
-
-  ScrollableState? _gridScrollable() {
-    ScrollableState? found;
-    void visit(Element element) {
-      if (found != null) return;
-      if (element is StatefulElement && element.state is ScrollableState) {
-        found = element.state as ScrollableState;
-        return;
-      }
-      element.visitChildren(visit);
+    final region = _regionFocus;
+    if (region.context?.mounted == true && region.parent != null) {
+      region.requestFocus();
     }
-
-    _gridScope.context?.visitChildElements(visit);
-    return found;
   }
 
   bool _isCurrentSession() => mounted && widget.isSessionActive(widget.session);
@@ -521,10 +506,11 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
   /// Called by a viewer that retires on its own, with the epoch it opened in.
   /// The scope that holds the remembered tile stops taking focus at once, so
   /// the pop cannot restore it; a fresh scope replaces it after the frame.
-  void _retireGridScope(int epoch) {
-    if (_gridScopesDisposed || epoch != _gridEpoch) return;
+  /// Returns false when [epoch] is stale, so the caller must do nothing more.
+  bool _retireGridScope(int epoch) {
+    if (_gridScopesDisposed || epoch != _gridEpoch) return false;
     _gridScope.canRequestFocus = false;
-    if (_gridBumpScheduled) return;
+    if (_gridBumpScheduled) return true;
     _gridBumpScheduled = true;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _gridBumpScheduled = false;
@@ -540,6 +526,7 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
         if (_retiredGridScopes.remove(retired)) retired.dispose();
       });
     });
+    return true;
   }
 
   void _onThumbnailChanged(
@@ -2320,6 +2307,7 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
     final current = ValueNotifier<PhotosTimelineBucketItem>(item);
     final hold = ValueNotifier<DateTime?>(null);
     final routeGone = Completer<void>();
+    var retired = false;
     late final _StillPreviewRoute route;
     PhotosLibraryStillOrder? readOrder() => route.isActive
         ? _stillOrder(
@@ -2355,7 +2343,8 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
           monthLabel: _monthLabel(context, accepted),
           onMove: move,
           onRetire: () {
-            _retireGridScope(epoch);
+            if (retired || !_retireGridScope(epoch)) return;
+            retired = true;
             _awaitSafeTarget(route, routeGone.future);
           },
         ),

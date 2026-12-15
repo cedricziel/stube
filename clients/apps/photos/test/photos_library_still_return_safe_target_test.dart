@@ -124,6 +124,7 @@ class _Rig {
   var itemCount = 3;
   var failOlder = false;
   var indexForbidden = false;
+  var noThumbnails = false;
 
   Future<AccountSession> session(String account) async {
     final locks = (await tester.runAsync(
@@ -209,14 +210,19 @@ class _Rig {
       months.add(loader);
       return loader;
     },
-    createThumbnailLoader: (session, _) {
-      final loader = PhotosLibraryThumbnailLoader(
-        accountKey: session.record.accountId,
-        fetch: _fetchFor(session),
-      );
-      thumbnails.add(loader);
-      return loader;
-    },
+    renderMonth: noThumbnails
+        ? (context, key, items, loadOlder) => const SizedBox()
+        : null,
+    createThumbnailLoader: noThumbnails
+        ? null
+        : (session, _) {
+            final loader = PhotosLibraryThumbnailLoader(
+              accountKey: session.record.accountId,
+              fetch: _fetchFor(session),
+            );
+            thumbnails.add(loader);
+            return loader;
+          },
     createPreviewClient: ({required session, required isCurrent}) => client,
   );
 
@@ -1066,35 +1072,109 @@ void main() {
     tester,
   ) async {
     platform(TargetPlatform.android);
-    for (final offset in [10.0, 100.0, 3000.0]) {
+    // 10: fully visible; 30: partly clipped; 100 and 3000: far above.
+    for (final offset in [10.0, 30.0, 100.0, 3000.0]) {
       final rig = _Rig(tester)..itemCount = 60;
       await rig.mount(await rig.session('visible'));
       await rig.open(_a);
-      final scrolled = find.descendant(
-        of: find.byType(PhotosLibraryScreen),
-        matching: find.byType(Scrollable),
-      );
-      final position = tester.state<ScrollableState>(scrolled.first).position
-        ..jumpTo(offset);
+      final scrolled = find
+          .descendant(
+            of: find.byType(PhotosLibraryScreen),
+            matching: find.byType(Scrollable),
+          )
+          .first;
+      tester.state<ScrollableState>(scrolled).position.jumpTo(offset);
       await tester.pump();
+      final heading = find.byKey(
+        const ValueKey('photos-library-month-heading'),
+      );
+      expect(
+        find.byKey(
+          const ValueKey('photos-library-month-heading'),
+          skipOffstage: false,
+        ),
+        findsOneWidget,
+        reason: 'the sliver is always built',
+      );
       rig.client.fail(_a, _forbidden, 403);
       await rig.untilClosed();
       await settle(tester);
       rig.expectSafeTarget(_heading, 'offset $offset');
-      final top = tester
-          .getTopLeft(
-            find.byKey(const ValueKey('photos-library-month-heading')),
-          )
-          .dy;
-      expect(top, greaterThanOrEqualTo(0), reason: 'offset $offset: visible');
+      final live = tester.state<ScrollableState>(scrolled);
+      final view = tester.getRect(scrolled);
+      final box = tester.getRect(heading);
+      expect(box.top, greaterThanOrEqualTo(view.top), reason: '$offset: top');
+      expect(box.bottom, lessThanOrEqualTo(view.bottom), reason: '$offset');
       if (offset == 10) {
-        expect(position.pixels, 10, reason: 'visible heading keeps the offset');
+        expect(live.position.pixels, 10, reason: 'visible: offset unchanged');
       } else {
-        expect(position.pixels, lessThan(offset), reason: 'scrolled up');
+        expect(box.top, closeTo(view.top, 0.5), reason: '$offset: no further');
       }
       await tester.pumpWidget(const SizedBox());
     }
   });
+
+  testWidgets(
+    'photos_library_still_stale_retire_callback_after_epoch_moved_does_not_move_focus_or_scroll',
+    (tester) async {
+      platform(TargetPlatform.android);
+      final rig = _Rig(tester)..itemCount = 60;
+      await rig.mount(await rig.session('stale'));
+      await rig.open(_a);
+      final stale = retireCallback(tester);
+      rig.client.fail(_a, _forbidden, 403);
+      await rig.untilClosed();
+      await settle(tester);
+      final scrolled = find
+          .descendant(
+            of: find.byType(PhotosLibraryScreen),
+            matching: find.byType(Scrollable),
+          )
+          .first;
+      tester.state<ScrollableState>(scrolled).position.jumpTo(100);
+      await tester.pump();
+      final node = rig.tileNode(_c)..requestFocus();
+      await tester.pump();
+      expect(node.hasPrimaryFocus, isTrue);
+      final offset = tester.state<ScrollableState>(scrolled).position.pixels;
+
+      stale();
+      stale();
+      await tester.pumpAndSettle();
+      expect(FocusManager.instance.primaryFocus, same(node));
+      expect(tester.state<ScrollableState>(scrolled).position.pixels, offset);
+    },
+  );
+
+  testWidgets(
+    'photos_library_still_safe_target_never_focuses_a_detached_heading',
+    (tester) async {
+      platform(TargetPlatform.android);
+      final rig = _Rig(tester);
+      final first = await rig.session('detached');
+      await rig.mount(first);
+      await rig.open(_a);
+      final second = await rig.session('detached-2');
+      final third = await rig.session('detached-3');
+      // The replacement renders its own month, so no heading is built.
+      rig.noThumbnails = true;
+      await tester.pumpWidget(rig.app(second));
+      await rig.untilClosed();
+      await settle(tester, done: () => false);
+      expect(tester.takeException(), isNull);
+      rig.expectSafeTarget(_region, 'the detached heading falls back');
+      rig.noThumbnails = false;
+      await tester.pumpWidget(rig.app(third));
+      await settle(tester, done: () => rig.tile(_a).evaluate().isNotEmpty);
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      expect(
+        [for (final e in rig.focusLog) e.label],
+        isNot(contains(_heading)),
+        reason: 'a detached heading takes no focus, now or when reattached',
+      );
+    },
+  );
 
   testWidgets(
     'photos_library_still_safe_target_waits_for_the_replacement_scope',
