@@ -102,8 +102,8 @@ Photos documents SHALL carry no facets, so no facet count over `photos/asset` ex
 
 #### Scenario: Open decision, ranked window
 
-- **WHEN** 200 hidden or stale photos rank before an eligible 201st match for a query
-- **THEN** the eligible photo is not returned today and the empty state shows the one defined copy, "No photos found in these search results. If photos you expect are missing, a household owner or admin can rebuild the search index."; this is pinned, neither accepted nor approved, separate from the browse tail, and the separate core refill fix is unapproved and does not block group 2
+- **WHEN** a `type=photos/asset` lexical query ranks 200 hidden or stale photos before an eligible 201st
+- **THEN** the eligible photo is not returned today (hiding only 199 returns it) and the empty state shows the one defined copy, "No photos found in these search results. If photos you expect are missing, a household owner or admin can rebuild the search index."; this is pinned, neither accepted nor approved, separate from the browse tail, and the separate core refill fix is unapproved and does not block group 2; it turns positive only when that fix's implementation group lands, for a prefilter caller (a library at or below `prefilter_limit`) in either landing order, and a post-filter caller or a prefilter page beyond the fix's proposed render budget can still be empty
 
 #### Scenario: Facet request
 
