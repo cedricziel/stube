@@ -1778,9 +1778,9 @@ void main() {
       expect(months!.containsAcceptedItem(accepted, b), isFalse);
       final pushes = observer.pushed.length;
       expect(
-        tester.binding.takeAnnouncements(),
-        isEmpty,
-        reason: "B's own dismissal announces nothing yet; group 3.2 adds it",
+        [for (final a in tester.takeAnnouncements()) a.message],
+        ['Preview closed'],
+        reason: "B's own dismissal announces once; the late A adds nothing",
       );
 
       held[a.id]!.complete(
