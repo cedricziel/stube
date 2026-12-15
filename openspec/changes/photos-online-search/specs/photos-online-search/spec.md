@@ -29,11 +29,6 @@ A document SHALL hold only the title (the first non-empty line of the effective 
 - **WHEN** a member searches a folder name, a place name, a person's name or a coordinate that exists only in non-indexed fields of their own photo
 - **THEN** no result matches and no snippet contains that text
 
-#### Scenario: Denied variant, another household's document
-
-- **WHEN** a document of another household would match the words searched
-- **THEN** it is not paged, matched or rendered for this household
-
 ### Requirement: Search authorizes the library permission at query time
 
 Core search SHALL return a `photos/asset` result only to a caller who holds `library` on the asset when the query runs, using live authorization tuples. A holder of only album membership SHALL receive a successful result without that asset, and a real share-link token SHALL be refused by core search with `403`. Per-account `hidden` SHALL NOT be an authorization tuple; it is honored when results are rendered.
@@ -58,14 +53,9 @@ Core search SHALL return a `photos/asset` result only to a caller who holds `lib
 - **WHEN** a token without `core:read` calls the search endpoint
 - **THEN** the response is `403` with problem type `urn:stube:problem:forbidden`
 
-#### Scenario: Token without the Photos scope
+#### Scenario: Token without the Photos scope, or Photos disabled
 
-- **WHEN** a token with `core:read` but without `photos:read` searches
-- **THEN** the response is `200` without `photos/asset` items
-
-#### Scenario: Disabled module
-
-- **WHEN** the household turned Photos off and a member searches
+- **WHEN** a token with `core:read` but without `photos:read` searches, or the household turned Photos off
 - **THEN** the response is `200` without `photos/asset` items, because core search cannot tell this from no matches
 
 ### Requirement: Core renders search hits through search-only summaries
@@ -100,11 +90,6 @@ Photos SHALL contribute no `photos/asset` `ObjectResolver`. Its search summaries
 
 - **WHEN** a photo became pending, failed or trashed, or was paired as a clip, and its old document is still indexed
 - **THEN** it is omitted at query time and no result or thumbnail request is possible for it
-
-#### Scenario: Hidden assets do not alter sharing surfaces
-
-- **WHEN** a member hides an asset
-- **THEN** no share or link listing changes and an existing link on it can still be revoked
 
 ### Requirement: Search discloses no count of hidden, stale or ineligible photos
 
@@ -142,7 +127,7 @@ Photos SHALL submit or remove an asset's document in the transaction that change
 #### Scenario: Existing library
 
 - **WHEN** photos were ingested before this change and no operator reindex has run
-- **THEN** the release prerequisite is a completed `POST /api/v1/search/reindex` for `photos/asset` verified by its run state and a smoke search, and this change runs none against a live household
+- **THEN** the order is server, then a completed `POST /api/v1/search/reindex` for `photos/asset` verified by its run state and a smoke search, then the app; this change runs none against a live household
 
 #### Scenario: A deleted photo is dropped
 
@@ -185,7 +170,7 @@ The search screen SHALL distinguish no matches, denied access, a disabled Photos
 #### Scenario: No matches
 
 - **WHEN** the first page has no items and `GET /api/v1/household/modules` lists `photos`
-- **THEN** the no-matches state is shown; the Library bucket list is never requested
+- **THEN** the no-matches state is shown without claiming the library is empty, and points to an administrator rebuilding the search index; the Library bucket list is never requested
 
 #### Scenario: Photos is disabled
 
@@ -199,13 +184,13 @@ The search screen SHALL distinguish no matches, denied access, a disabled Photos
 
 #### Scenario: Session expired
 
-- **WHEN** a search returns `401` with `urn:stube:problem:unauthenticated`
-- **THEN** only the active session's results are cleared, the existing reauthentication state is shown, and no account is signed out
+- **WHEN** a search, the probe, a thumbnail or the preview returns `401` with `urn:stube:problem:unauthenticated`
+- **THEN** only the active session's results, decoded images and preview are cleared, the scoped reauthentication state is shown, no retry repeats the request and no account is signed out
 
 #### Scenario: Transient failure
 
-- **WHEN** a search or the probe returns `429` with `urn:stube:problem:rate-limited` or `503` with `urn:stube:problem:unavailable`, or fails in transport
-- **THEN** a retry is offered, `Retry-After` is honored, already shown results remain, and an unconfirmed empty page is never shown as no matches
+- **WHEN** a search, the probe, a thumbnail or the preview returns `429` with `urn:stube:problem:rate-limited` or `503` with `urn:stube:problem:unavailable`, or fails in transport
+- **THEN** a retry is offered for that request only, `Retry-After` delays only that request and no other tile or request, already shown results remain, and an unconfirmed empty page is never shown as no matches
 
 #### Scenario: Invalid cursor
 
@@ -228,13 +213,23 @@ The search screen SHALL clear its results and decoded images and ignore late res
 
 #### Scenario: One asset is no longer visible
 
-- **WHEN** a thumbnail returns `403` or `404` with `urn:stube:problem:not-found` for one result
+- **WHEN** a thumbnail returns `403` with `urn:stube:problem:forbidden` or `404` with `urn:stube:problem:not-found` for one result
 - **THEN** only that result and its bytes are removed and it is not retried
 
-#### Scenario: Derivative unavailable
+#### Scenario: Derivative unavailable or untyped failure
 
-- **WHEN** a thumbnail returns `404` with `urn:stube:problem:derivative-unavailable`
-- **THEN** the tile stays with a retry and no preview or original is requested
+- **WHEN** a thumbnail returns `404` with `urn:stube:problem:derivative-unavailable`, or a `403` or `404` without a typed problem
+- **THEN** the tile stays with a retry for that item only and no preview or original is requested
+
+#### Scenario: Foreground return clears before it revalidates
+
+- **WHEN** the app returns to the foreground, or a person returns after the session or generation changed
+- **THEN** results, decoded images, semantics and any open preview are removed before the new request and stay removed if it fails, paging and scroll reset, the retained query re-runs once from the first page, and focus moves once to the results heading unless a covering route keeps it
+
+#### Scenario: Page failure keeps loaded pages
+
+- **WHEN** a next page fails in the same generation
+- **THEN** the loaded pages stay and only that page is retried with the same cursor
 
 #### Scenario: Nothing durable
 
@@ -265,11 +260,6 @@ An `image/*` result SHALL open one still in a new single-result preview that rea
 - **WHEN** the preview returns `404` with `urn:stube:problem:derivative-unavailable`
 - **THEN** the result stays with a retry and no fallback to `thumb` or the original
 
-#### Scenario: Late body after Back
-
-- **WHEN** a preview body completes after Back or an account change
-- **THEN** it is discarded without rendering, caching or announcement
-
 ### Requirement: Search adds no other surface or inactive control
 
 The search screen SHALL be reached from one active, accessibly named Search action on the Photos Library destination only and SHALL show no filter, semantic mode, person, place, backup or other inactive control. The change SHALL NOT alter shared navigation, `StubeScaffold` or the existing Library and album requirements, and SHALL NOT add a REST route, MCP tool, `ParityCase`, `ParityExemption` or migration.
@@ -278,6 +268,11 @@ The search screen SHALL be reached from one active, accessibly named Search acti
 
 - **WHEN** a person activates Search in the Library and then presses Back
 - **THEN** the search screen opens and the Library is shown again
+
+#### Scenario: Search is offered only where it can be trusted
+
+- **WHEN** the Library has not read successfully in this session, or the discovered Photos module version is below the one shipping the source
+- **THEN** no Search action is shown and no search request is made
 
 #### Scenario: REST and MCP agree
 
