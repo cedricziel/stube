@@ -37,8 +37,11 @@ final _png = base64.decode(
   '60e6kgAAAABJRU5ErkJggg==',
 );
 
-/// Answers every preview request with a never-ending one, and records it.
+/// Answers every preview request with a never-ending one, or with [body], and records it.
 class _Client extends Fake implements OwnerAlbumContentsClient {
+  _Client([this.body]);
+
+  final List<int>? body;
   final requests = <String>[];
 
   @override
@@ -54,7 +57,10 @@ class _Client extends Fake implements OwnerAlbumContentsClient {
     ThumbnailTransfer? transfer,
   }) {
     requests.add(assetId);
-    return Completer<Stream<List<int>>>().future;
+    final shown = body;
+    return shown == null
+        ? Completer<Stream<List<int>>>().future
+        : Future.value(Stream.value(shown));
   }
 }
 
@@ -67,10 +73,11 @@ class _Observer extends NavigatorObserver {
 
 /// A Library of [count] stills with the viewer open on the one numbered [at].
 class _Rig {
-  _Rig(this.tester);
+  _Rig(this.tester, {bool shows = false})
+    : client = _Client(shows ? _png : null);
 
   final WidgetTester tester;
-  final client = _Client();
+  final _Client client;
   final driver = PhotosLibraryStillPreviewDriver();
   final observer = _Observer();
   late final PhotosLibraryMonthLoader loader;
@@ -79,6 +86,7 @@ class _Rig {
   Finder get previous =>
       find.byKey(const ValueKey('photos-library-still-previous'));
   Finder get next => find.byKey(const ValueKey('photos-library-still-next'));
+  Finder get reset => find.byKey(const ValueKey('photos-library-still-reset'));
   Finder get image => find.byKey(const ValueKey('photos-library-still-image'));
   Finder get label =>
       find.byKey(const ValueKey('photos-library-still-position-focus'));
@@ -89,6 +97,7 @@ class _Rig {
     int at = 1,
     Size size = const Size(390, 844),
     FakeViewPadding padding = FakeViewPadding.zero,
+    bool shows = false,
   }) async {
     platform(TargetPlatform.android);
     tester.view
@@ -97,7 +106,7 @@ class _Rig {
       ..padding = padding
       ..viewPadding = padding;
     addTearDown(tester.view.reset);
-    final rig = _Rig(tester);
+    final rig = _Rig(tester, shows: shows);
     final locks = (await tester.runAsync(
       () => Directory.systemTemp.createTemp('photos-chrome-test'),
     ))!;
@@ -177,6 +186,16 @@ class _Rig {
         .requestFocus();
   }
 
+  /// Double-taps the shown image to 2x, which offers Reset.
+  Future<void> zoomIn() async {
+    final at = tester.getCenter(find.byType(Image));
+    await tester.tapAt(at);
+    await tester.pump(const Duration(milliseconds: 60));
+    await tester.tapAt(at);
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(reset, findsOneWidget);
+  }
+
   /// Presses [key] and waits for the move it caused, if it caused one.
   Future<void> press(LogicalKeyboardKey key, {bool moves = true}) async {
     final before = client.requests.length;
@@ -251,6 +270,7 @@ class _Rig {
       'image': image,
       'previous': previous,
       'next': next,
+      'reset': reset,
       'label': label,
     };
     final reached = <String>[];
@@ -302,7 +322,12 @@ void main() {
     ),
   ]) {
     testWidgets(name, (tester) async {
-      final rig = await _Rig.open(tester, size: size, padding: padding);
+      final rig = await _Rig.open(
+        tester,
+        size: size,
+        padding: padding,
+        shows: true,
+      );
       final safe = Rect.fromLTRB(
         padding.left,
         padding.top,
@@ -311,34 +336,40 @@ void main() {
       );
       final tokens = rig.tokens;
       expect(tokens.touchTarget, greaterThan(tokens.targetMin));
-      final rects = <Rect>[];
-      for (final control in [rig.back, rig.previous, rig.next]) {
-        final rect = tester.getRect(control);
-        expect(safe.contains(rect.topLeft), isTrue, reason: '$rect in $safe');
-        expect(safe.contains(rect.bottomRight), isTrue, reason: '$rect');
-        expect(rect.width, greaterThanOrEqualTo(tokens.touchTarget));
-        expect(rect.height, greaterThanOrEqualTo(tokens.touchTarget));
-        final glyph = tester.getSize(
-          find.descendant(
-            of: control,
-            matching: find.byWidgetPredicate(
-              (w) => w is Icon || w is StubeIcon,
+      Future<void> fit(List<Finder> controls) async {
+        final rects = <Rect>[];
+        for (final control in controls) {
+          final rect = tester.getRect(control);
+          expect(safe.contains(rect.topLeft), isTrue, reason: '$rect in $safe');
+          expect(safe.contains(rect.bottomRight), isTrue, reason: '$rect');
+          expect(rect.width, greaterThanOrEqualTo(tokens.touchTarget));
+          expect(rect.height, greaterThanOrEqualTo(tokens.touchTarget));
+          final glyph = tester.getSize(
+            find.descendant(
+              of: control,
+              matching: find.byWidgetPredicate(
+                (w) => w is Icon || w is StubeIcon,
+              ),
             ),
+          );
+          expect(glyph.shortestSide, greaterThanOrEqualTo(tokens.targetMin));
+          rects.add(rect);
+        }
+        rects.add(
+          tester.getRect(
+            find.byKey(const ValueKey('photos-library-still-position')),
           ),
         );
-        expect(glyph.shortestSide, greaterThanOrEqualTo(tokens.targetMin));
-        rects.add(rect);
-      }
-      rects.add(
-        tester.getRect(
-          find.byKey(const ValueKey('photos-library-still-position')),
-        ),
-      );
-      for (var i = 0; i < rects.length; i++) {
-        for (var j = i + 1; j < rects.length; j++) {
-          expect(rects[i].overlaps(rects[j]), isFalse, reason: '$i and $j');
+        for (var i = 0; i < rects.length; i++) {
+          for (var j = i + 1; j < rects.length; j++) {
+            expect(rects[i].overlaps(rects[j]), isFalse, reason: '$i and $j');
+          }
         }
       }
+
+      await fit([rig.back, rig.previous, rig.next]);
+      await rig.zoomIn();
+      await fit([rig.back, rig.previous, rig.next, rig.reset]);
     });
   }
 
@@ -373,7 +404,7 @@ void main() {
   testWidgets('photos_library_still_tab_order_is_back_image_previous_next', (
     tester,
   ) async {
-    final rig = await _Rig.open(tester);
+    final rig = await _Rig.open(tester, shows: true);
     expect(await rig.tabbing(LogicalKeyboardKey.tab, 5), [
       'back',
       'image',
@@ -391,6 +422,17 @@ void main() {
     rig.focus(rig.label);
     await tester.pump();
     expect(rig.focused(rig.label), isTrue, reason: 'focusable by code');
+    await rig.zoomIn();
+    FocusManager.instance.primaryFocus?.unfocus();
+    await tester.pump();
+    expect(await rig.tabbing(LogicalKeyboardKey.tab, 6), [
+      'back',
+      'image',
+      'previous',
+      'next',
+      'reset',
+      'back',
+    ], reason: 'Reset follows Next while zoomed');
   });
 
   testWidgets('photos_library_still_focus_ring_never_shifts_layout', (
