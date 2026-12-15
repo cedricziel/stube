@@ -8,28 +8,47 @@ This change is a small, independently approvable layer between the two: an onlin
 
 ## What Changes
 
-- Add a still viewer opened from the Library still preview. It uses only the existing authenticated `preview` rendition (`PhotosApi.getAssetThumbnail`, variant `preview`, current `thumb_v`) through the active account-bound `AccountSession`.
-- Add Previous and Next over the displayed order (newest first) of the still photos in the opened asset's retained month body. The ends are announced. Crossing months is a listed follow-up. Swipe works only at 1x, and labeled buttons plus a position announcement ("Photo 3 of 42") mean navigation never depends on a gesture.
-- Add pinch and double-tap zoom capped at 2x of the preview rendition, with a labeled Reset control. The viewer never fetches the original. Navigation resets zoom.
-- Bound fetch and memory: one preview request in flight, no prefetch, one preview's bytes and one decoded image-cache entry live, nothing written to disk.
-- Reuse the 38.1 and 3.1 authorization, revocation and stale-response rules, extended to navigation, and define the Back return position: month data retained with no refetch, the offset unchanged when the last-viewed tile is visible and otherwise the minimal scroll that reveals it, and focus returned to that tile.
+- Add a still viewer opened from the Library still preview, using only the authenticated `preview` rendition (`PhotosApi.getAssetThumbnail`, current `thumb_v`) through the active `AccountSession`.
+- Add Previous and Next over the rendered order of the stills in the opened asset's retained month, with announced ends and position ("Photo 3 of 42"), so navigation never depends on a gesture. Crossing months is a follow-up.
+- Add pinch and double-tap zoom capped at 2x of the preview, with a Reset control shown only while zoomed.
+- Bound fetch and memory to at most one request, buffer and decoded entry, with an account-wide 429 hold.
+- Reuse the 38.1 and 3.1 authorization rules for navigation, and define three distinct Back cases. Focus restoration is new behavior.
 - Add no original, video, motion, Live Photo, info sheet, Files link, sharing, selection, edit, offline storage, server route, MCP or authorization change.
+
+## Size
+
+This proposal is large (about 480 lines) because its access, focus and return requirements must be approved together to stay consistent; it is not split. The rules are stated once in the spec; design and tasks refer to them.
 
 ## Relationship to existing changes
 
-- photos-online-library 3.1 is shipped and stays as written. This change builds on it and supersedes one of its proofs; see Spec amendments.
-- mobile-apps 20.1 keeps the full viewer: the original past 2x, video and Live Photo with Range seeking, the info sheet and the Files link. The 2x cap here is this layer's ceiling, not a statement about 20.1. When 20.1 ships it replaces the cap and reuses this pager, so the two never contradict. This change makes no edit to mobile-apps.
+photos-online-library 3.1 stays as written; this change builds on it. mobile-apps 20.1 keeps the full viewer: the original past 2x, video and Live Photo with Range seeking, the info sheet and the Files link. The 2x cap is this layer's ceiling and 20.1 replaces it, reusing this pager. Its test `deleted_while_open_moves_to_next` moves on, where this layer stays put with a notice on 404 `not-found`; 20.1 reconciles that in its own change. No mobile-apps edit is made here.
+
+## Pending user decision
+
+After a 403 or 404 on the current asset, this proposal keeps the viewer open on an unavailable notice, with Back and the remaining available Previous and Next, so the person can continue through the month. The alternative is to close the viewer and return to the Library as 3.1 does. Choosing the alternative removes the unavailable-notice, neighbor-after-denial and Back-from-unavailable requirements and the access-loss test amendment. The stay-open behavior stays until the user decides.
 
 ## Compatibility with photos-online-library 3.1
 
-Task 3.1 is shipped and `photos-online-library` is not edited. This change supersedes parts of its proof, named here before any implementation task.
+Task 3.1 is shipped and `photos-online-library` is not edited. This change supersedes parts of its proof, named here before any implementation task. Each 3.1 test, by name:
 
-- **What changes:** 3.1's test `photos_library_preview_offers_only_back` asserts "Back and nothing else" and "no adjacent navigation". The viewer adds Previous, Next and Reset, plus a position announcement, so that test is replaced by `photos_library_preview_offers_back_and_navigation_only_when_siblings_exist`. 3.1 also closes the preview when its asset answers 403 or 404 (`photos_library_preview_access_loss_quarantines_only_asset` expects "Still preview" to be gone). The viewer stays open on an unavailable notice so the remaining siblings are reachable, and that test is amended to match. `docs/photos-online-library.md` says the preview has "a back button and nothing else" and is amended in group 3.
-- **What stays:** memory-only bytes and decoded images, the `preview` rendition only, denial quarantine from the retained Library, the stale-response and session rules, and Back returning with month data retained, no refetch and the exact original offset when nothing was navigated.
+| 3.1 test (`clients/apps/photos/test/photos_library_preview_test.dart`) | Disposition |
+| --- | --- |
+| `photos_library_still_preview_reuses_album_preview_contract` | Kept: the first request is the same authenticated `preview` call. |
+| `photos_library_preview_back_retains_scroll_and_month_data` | Kept for the exact offset and retained data (Back case 1). Returning focus to the source tile is new, not shipped in 3.1. |
+| `photos_library_preview_access_loss_quarantines_only_asset` | Amended, pending the user decision: the viewer stays open on the unavailable notice instead of closing. Group 2 lists it. |
+| `photos_library_preview_late_body_after_back_is_discarded` | Kept, and extended by a late body after navigation. |
+| `photos_library_preview_is_memory_only` | Kept, and tightened to at most one buffer and one decoded entry. |
+| `photos_library_preview_offers_only_back` | Replaced by `photos_library_preview_offers_back_and_navigation_only_when_siblings_exist`. Group 1 lists it. |
+
+Besides the table, the 429 hold becomes account-wide instead of per asset, and `docs/photos-online-library.md` no longer says "a back button and nothing else" (group 4). Memory-only bytes, the `preview` rendition only, denial quarantine, stale-response rules and the exact Back offset stay; only that offset is shipped in 3.1, and focus restoration is new behavior.
 
 ## Spec amendments
 
-Each implementation PR lists the following under "Spec amendments": group 1 amends the two 3.1 tests named above in `clients/apps/photos/test/photos_library_preview_test.dart`; group 3 amends the guide sentence. This proposal edits none of them.
+Each implementation PR lists its amendments under "Spec amendments": group 1 the `offers_only_back` replacement and any per-asset deadline test, group 2 the access-loss test, group 4 the guide sentence. This proposal edits none of them.
+
+## Follow-ups
+
+Cross-month navigation.
 
 ## Capabilities
 
