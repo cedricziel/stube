@@ -33,10 +33,6 @@ impl Statement {
         }
     }
 
-    fn marker_parameter(self) -> usize {
-        3
-    }
-
     fn visible_parameter(self) -> usize {
         match self {
             Self::Lexical => 1,
@@ -44,6 +40,9 @@ impl Statement {
         }
     }
 }
+
+/// The parameter carrying the marker in both statements: `$3`.
+const MARKER_PARAMETER: usize = 3;
 
 /// One logged plan of a measured statement.
 #[derive(Debug, Clone)]
@@ -184,7 +183,7 @@ pub(crate) struct Expect {
 
 /// The marker a plan carries, in [`Expect::marker`]'s form.
 fn plan_marker(plan: &Plan) -> Option<String> {
-    let value = plan.parameter(plan.statement.marker_parameter())?;
+    let value = plan.parameter(MARKER_PARAMETER)?;
     match plan.statement {
         Statement::Lexical => value
             .split_whitespace()
