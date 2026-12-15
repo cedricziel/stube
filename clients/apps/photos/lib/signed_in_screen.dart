@@ -80,9 +80,13 @@ class _SignedInScreenState extends State<SignedInScreen> {
   ModalBottomSheetRoute<void>? _accountPickerRoute;
   NavigatorState? _accountPickerNavigator;
   AccountSession? _accountPickerSession;
+  ModalBottomSheetRoute<void>? _closingAccountPickerRoute;
   DialogRoute<bool>? _signOutConfirmationRoute;
   NavigatorState? _signOutNavigator;
   AccountSession? _signOutSession;
+  var _signOutConfirmationCompleting = false;
+  var _routesDismissing = false;
+  var _routeDismissalGeneration = 0;
 
   AccountSession get session => widget.session;
   http.Client? get httpClient => widget.httpClient;
@@ -131,6 +135,7 @@ class _SignedInScreenState extends State<SignedInScreen> {
     AccountSession expected,
   ) =>
       identical(_accountPickerRoute, route) &&
+      !identical(_closingAccountPickerRoute, route) &&
       identical(_accountPickerSession, expected) &&
       _isCurrentSession(expected);
 
@@ -160,10 +165,13 @@ class _SignedInScreenState extends State<SignedInScreen> {
     _accountPickerRoute = null;
     _accountPickerNavigator = null;
     _accountPickerSession = null;
+    _closingAccountPickerRoute = null;
     _signOutConfirmationRoute = null;
     _signOutNavigator = null;
     _signOutSession = null;
     if (pickerRoute == null && confirmationRoute == null) return;
+    final generation = ++_routeDismissalGeneration;
+    _routesDismissing = true;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (confirmationRoute != null &&
           confirmationNavigator?.mounted == true &&
@@ -174,6 +182,9 @@ class _SignedInScreenState extends State<SignedInScreen> {
           pickerNavigator?.mounted == true &&
           pickerRoute.isActive) {
         pickerNavigator!.removeRoute(pickerRoute);
+      }
+      if (mounted && generation == _routeDismissalGeneration) {
+        _routesDismissing = false;
       }
     });
   }
@@ -295,8 +306,26 @@ class _SignedInScreenState extends State<SignedInScreen> {
     );
   }
 
-  Future<void> _confirmSignOut(AccountSession capturedSession) async {
-    if (!_isCurrentSession(capturedSession) || busy || onSignOut == null) {
+  Future<void> _confirmSignOut(
+    AccountSession capturedSession, {
+    ModalBottomSheetRoute<void>? closingPicker,
+  }) async {
+    if (!_isCurrentSession(capturedSession) ||
+        busy ||
+        onSignOut == null ||
+        _routesDismissing ||
+        _signOutConfirmationRoute != null) {
+      return;
+    }
+    final pickerRoute = _accountPickerRoute;
+    if (pickerRoute != null &&
+        (!identical(pickerRoute, closingPicker) ||
+            !identical(_closingAccountPickerRoute, pickerRoute))) {
+      return;
+    }
+    if (closingPicker != null &&
+        (!identical(pickerRoute, closingPicker) ||
+            !identical(_closingAccountPickerRoute, closingPicker))) {
       return;
     }
     final navigator = Navigator.of(context, rootNavigator: true);
@@ -332,6 +361,7 @@ class _SignedInScreenState extends State<SignedInScreen> {
     _signOutConfirmationRoute = route;
     _signOutNavigator = navigator;
     _signOutSession = capturedSession;
+    _signOutConfirmationCompleting = false;
     final confirmed = await navigator.push<bool>(route);
     if (!mounted) return;
     final stillOwned =
@@ -355,6 +385,7 @@ class _SignedInScreenState extends State<SignedInScreen> {
     _signOutConfirmationRoute = null;
     _signOutNavigator = null;
     _signOutSession = null;
+    _signOutConfirmationCompleting = false;
   }
 
   void _completeSignOutConfirmation(
@@ -362,7 +393,14 @@ class _SignedInScreenState extends State<SignedInScreen> {
     NavigatorState navigator,
     bool confirmed,
   ) {
-    if (!navigator.mounted || !route.isActive) return;
+    if (!navigator.mounted ||
+        !route.isActive ||
+        !identical(_signOutConfirmationRoute, route) ||
+        _signOutConfirmationCompleting ||
+        _routesDismissing) {
+      return;
+    }
+    _signOutConfirmationCompleting = true;
     if (route.isCurrent) {
       navigator.pop(confirmed);
     } else {
@@ -375,7 +413,13 @@ class _SignedInScreenState extends State<SignedInScreen> {
     AccountSession capturedSession,
   ) {
     if (!_isCurrentSession(capturedSession)) return;
-    if (!screenContext.mounted || busy || _accountPickerRoute != null) return;
+    if (!screenContext.mounted ||
+        busy ||
+        _routesDismissing ||
+        _accountPickerRoute != null ||
+        _signOutConfirmationRoute != null) {
+      return;
+    }
     final navigator = Navigator.of(screenContext);
     final localizations = MaterialLocalizations.of(screenContext);
     late final ModalBottomSheetRoute<void> route;
@@ -399,13 +443,20 @@ class _SignedInScreenState extends State<SignedInScreen> {
     _accountPickerSession = capturedSession;
     unawaited(
       navigator.push<void>(route).then<void>((_) {
-        if (identical(_accountPickerRoute, route)) {
-          _accountPickerRoute = null;
-          _accountPickerNavigator = null;
-          _accountPickerSession = null;
-        }
+        _clearAccountPicker(route);
       }),
     );
+  }
+
+  void _clearAccountPicker(ModalBottomSheetRoute<void> route) {
+    if (identical(_accountPickerRoute, route)) {
+      _accountPickerRoute = null;
+      _accountPickerNavigator = null;
+      _accountPickerSession = null;
+    }
+    if (identical(_closingAccountPickerRoute, route)) {
+      _closingAccountPickerRoute = null;
+    }
   }
 
   Widget _accountPickerSheet(
@@ -512,17 +563,17 @@ class _SignedInScreenState extends State<SignedInScreen> {
     }
     _closeAccountPicker(route);
     if (_isCurrentSession(capturedSession) && !busy) {
-      unawaited(_confirmSignOut(capturedSession));
+      unawaited(_confirmSignOut(capturedSession, closingPicker: route));
     }
   }
 
   void _closeAccountPicker(ModalBottomSheetRoute<void> route) {
-    final navigator = _accountPickerNavigator;
-    if (identical(_accountPickerRoute, route)) {
-      _accountPickerRoute = null;
-      _accountPickerNavigator = null;
-      _accountPickerSession = null;
+    if (!identical(_accountPickerRoute, route) ||
+        identical(_closingAccountPickerRoute, route)) {
+      return;
     }
+    final navigator = _accountPickerNavigator;
+    _closingAccountPickerRoute = route;
     if (navigator?.mounted != true || !route.isActive) return;
     if (route.isCurrent) {
       navigator!.pop();

@@ -654,8 +654,38 @@ void main() {
       final staleInlineSignOut = tester
           .widget<TextButton>(find.widgetWithText(TextButton, 'Sign out'))
           .onPressed!;
+
+      setHost!(() => composeLibrary = true);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byType(IconButton));
+      await tester.pumpAndSettle();
+      final pickerRouteCount = observer.pushes;
       staleInlineSignOut();
       await tester.pumpAndSettle();
+      expect(observer.pushes, pickerRouteCount);
+      expect(find.text('Sign out of Photos?'), findsNothing);
+      expect(
+        find.byKey(const ValueKey<String>('photos-account-picker')),
+        findsOneWidget,
+      );
+      await tester.tap(
+        find.descendant(
+          of: find.byKey(const ValueKey<String>('photos-account-picker')),
+          matching: find.text('Cancel'),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      setHost!(() => composeLibrary = false);
+      await tester.pumpAndSettle();
+      final inlineSignOut = tester
+          .widget<TextButton>(find.widgetWithText(TextButton, 'Sign out'))
+          .onPressed!;
+      final routesBeforeConfirmation = observer.pushes;
+      inlineSignOut();
+      inlineSignOut();
+      await tester.pumpAndSettle();
+      expect(observer.pushes, routesBeforeConfirmation + 1);
       expect(find.text('Sign out of Photos?'), findsOneWidget);
       final staleConfirmation = tester
           .widget<FilledButton>(find.widgetWithText(FilledButton, 'Sign out'))
