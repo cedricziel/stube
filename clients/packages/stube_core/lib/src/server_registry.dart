@@ -249,7 +249,8 @@ class ServerRegistry {
       deadline?.cancel();
       done.complete(result);
       if (body != null) {
-        unawaited(body!.cancel());
+        // Cancelling stops event delivery at once; a cleanup failure is not ours to report.
+        unawaited(body!.cancel().then<void>((_) {}, onError: (Object _) {}));
       }
       if (abortNow && !abort.isCompleted) {
         abort.complete();
@@ -261,10 +262,15 @@ class ServerRegistry {
         ? DiscoveryFetchSuperseded(at)
         : DiscoveryFetchFailed(reason, retryAt: at);
 
+    // A transport error on a round that is no longer current must not read as unreachable.
+    DiscoveryFetch transportFailure() => isAbandoned || !isCurrent()
+        ? const DiscoveryFetchSuperseded(null)
+        : const DiscoveryFetchFailed(DiscoveryFailureReason.unreachable);
+
     final request =
         http.AbortableRequest(
             'GET',
-            first.origin.resolve(_discoveryPath),
+            _normalized(first.origin).resolve(_discoveryPath),
             abortTrigger: abort.future,
           )
           ..followRedirects = false
@@ -306,8 +312,7 @@ class ServerRegistry {
             );
           }
         },
-        onError: (Object _) =>
-            settle(failure(DiscoveryFailureReason.unreachable), abortNow: true),
+        onError: (Object _) => settle(transportFailure(), abortNow: true),
         onDone: () {
           if (done.isCompleted) {
             return;
@@ -341,15 +346,13 @@ class ServerRegistry {
         }
       }, onError: (Object _) {}),
     );
-    _http
-        .send(request)
-        .then(
-          onHeaders,
-          onError: (Object _) => settle(
-            failure(DiscoveryFailureReason.unreachable),
-            abortNow: true,
-          ),
-        );
+    // `Future.sync` turns a send that throws before it returns a future into the same failure.
+    unawaited(
+      Future<http.StreamedResponse>.sync(() => _http.send(request)).then(
+        onHeaders,
+        onError: (Object _) => settle(transportFailure(), abortNow: true),
+      ),
+    );
     return done.future;
   }
 
@@ -432,7 +435,9 @@ class ServerRegistry {
         _normalized(newLink) == origin &&
         (storedLink == null ||
             (newLink.path == storedLink.path &&
+                newLink.hasQuery == storedLink.hasQuery &&
                 newLink.query == storedLink.query &&
+                newLink.hasFragment == storedLink.hasFragment &&
                 newLink.fragment == storedLink.fragment));
     if (!sameOrigin || !sameLink) {
       return const DiscoveryFetchFailed(
@@ -505,7 +510,7 @@ class ServerRegistry {
           ? cap
           : Duration(seconds: int.parse(digits));
     } else {
-      delay = _httpDate(value)?.difference(now);
+      delay = _httpDate(value, now)?.difference(now);
     }
     if (delay == null) {
       return null;
@@ -516,37 +521,64 @@ class ServerRegistry {
     return now.add(bounded);
   }
 
-  /// An IMF-fixdate such as `Thu, 01 Jan 2026 00:02:00 GMT`.
-  static DateTime? _httpDate(String value) {
-    final m = RegExp(
+  static const _months = [
+    'jan', 'feb', 'mar', 'apr', 'may', 'jun',
+    'jul', 'aug', 'sep', 'oct', 'nov', 'dec', //
+  ];
+
+  /// An HTTP-date in any of the three forms RFC 9110 requires a recipient to accept: IMF-fixdate
+  /// (`Thu, 01 Jan 2026 00:02:00 GMT`), RFC 850 (`Thursday, 01-Jan-26 00:02:00 GMT`, two-digit
+  /// year) and asctime (`Thu Jan  1 00:02:00 2026`). Null for anything else, and for a date that
+  /// does not exist: it must not roll over into a different, later one.
+  static DateTime? _httpDate(String value, DateTime now) {
+    int? year;
+    String? month;
+    String? day;
+    List<String>? time;
+    final imf = RegExp(
       r'^[A-Za-z]{3}, (\d{2}) ([A-Za-z]{3}) (\d{4}) (\d{2}):(\d{2}):(\d{2}) GMT$',
     ).firstMatch(value);
-    const months = [
-      'jan',
-      'feb',
-      'mar',
-      'apr',
-      'may',
-      'jun',
-      'jul',
-      'aug',
-      'sep',
-      'oct',
-      'nov',
-      'dec',
-    ];
-    final month = m == null ? -1 : months.indexOf(m[2]!.toLowerCase());
-    if (m == null || month < 0) {
+    final rfc850 = RegExp(
+      r'^[A-Za-z]{6,9}, (\d{2})-([A-Za-z]{3})-(\d{2}) (\d{2}):(\d{2}):(\d{2}) GMT$',
+    ).firstMatch(value);
+    final asctime = RegExp(
+      r'^[A-Za-z]{3} ([A-Za-z]{3}) ([ \d]\d) (\d{2}):(\d{2}):(\d{2}) (\d{4})$',
+    ).firstMatch(value);
+    if (imf != null) {
+      (day, month, year) = (imf[1], imf[2], int.parse(imf[3]!));
+      time = [imf[4]!, imf[5]!, imf[6]!];
+    } else if (rfc850 != null) {
+      (day, month) = (rfc850[1], rfc850[2]);
+      // A year that would be more than 50 years ahead means the most recent past one.
+      final candidate = now.year ~/ 100 * 100 + int.parse(rfc850[3]!);
+      year = candidate > now.year + 50 ? candidate - 100 : candidate;
+      time = [rfc850[4]!, rfc850[5]!, rfc850[6]!];
+    } else if (asctime != null) {
+      (month, day, year) = (
+        asctime[1],
+        asctime[2]!.trim(),
+        int.parse(asctime[6]!),
+      );
+      time = [asctime[3]!, asctime[4]!, asctime[5]!];
+    }
+    final monthIndex = month == null
+        ? -1
+        : _months.indexOf(month.toLowerCase());
+    if (year == null || monthIndex < 0 || day == null || time == null) {
       return null;
     }
-    return DateTime.utc(
-      int.parse(m[3]!),
-      month + 1,
-      int.parse(m[1]!),
-      int.parse(m[4]!),
-      int.parse(m[5]!),
-      int.parse(m[6]!),
+    final d = int.parse(day);
+    final (h, m, sec) = (
+      int.parse(time[0]),
+      int.parse(time[1]),
+      int.parse(time[2]),
     );
+    final daysInMonth = DateTime.utc(year, monthIndex + 2, 0).day;
+    // Second 60 is the leap second HTTP-date allows; every other overflow is an invalid date.
+    if (d < 1 || d > daysInMonth || h > 23 || m > 59 || sec > 60) {
+      return null;
+    }
+    return DateTime.utc(year, monthIndex + 1, d, h, m, sec);
   }
 
   /// Switches [proposal]'s server to its `public_url`.
