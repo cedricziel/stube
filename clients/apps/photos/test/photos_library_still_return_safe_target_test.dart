@@ -38,6 +38,9 @@ final _a = PhotosTimelineBucketItem.fromJson(_itemJson(0));
 final _b = PhotosTimelineBucketItem.fromJson(_itemJson(1));
 final _c = PhotosTimelineBucketItem.fromJson(_itemJson(2));
 
+const _heading = 'photos-library-month-heading';
+const _region = 'photos-library-region';
+
 List<int> _png() => base64.decode(
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA'
   '60e6kgAAAABJRU5ErkJggg==',
@@ -120,6 +123,7 @@ class _Rig {
   var twoMonths = false;
   var itemCount = 3;
   var failOlder = false;
+  var indexForbidden = false;
 
   Future<AccountSession> session(String account) async {
     final locks = (await tester.runAsync(
@@ -172,12 +176,21 @@ class _Rig {
         probe();
       }
       final loader = PhotosLibraryMonthLoader(
-        readBuckets: () async => PhotosTimelineBucketList.fromJson({
-          'buckets': [
-            {'count': 3, 'etag': 'e1', 'key': '2026-04'},
-            if (twoMonths) {'count': 3, 'etag': 'e2', 'key': '2026-03'},
-          ],
-        }),
+        readBuckets: () async {
+          if (indexForbidden) {
+            throw StubeProblem(
+              type: _forbidden,
+              title: 'Synthetic',
+              status: 403,
+            );
+          }
+          return PhotosTimelineBucketList.fromJson({
+            'buckets': [
+              {'count': 3, 'etag': 'e1', 'key': '2026-04'},
+              if (twoMonths) {'count': 3, 'etag': 'e2', 'key': '2026-03'},
+            ],
+          });
+        },
         readMonth: (key) async {
           if (failOlder && key == '2026-03') {
             throw StubeProblem(
@@ -374,6 +387,23 @@ class _Rig {
     isEmpty,
     reason: '${reason ?? ''} log: $focusLog',
   );
+
+  /// Focus went to [target] once and never to a tile, and the heading sits in
+  /// the live scope, which is enabled by then.
+  void expectSafeTarget(String target, String why) {
+    expectNoStaleFocus(why);
+    final moves = [
+      for (final e in focusLog)
+        if (e.label == _heading || e.label == _region) e.label,
+    ];
+    expect(moves, [target], reason: '$why: one move, log $focusLog');
+    final node = FocusManager.instance.primaryFocus;
+    expect(node?.debugLabel, target, reason: '$why: the target holds focus');
+    if (target == _heading) {
+      expect(node!.enclosingScope!.canRequestFocus, isTrue, reason: why);
+      expect(retiredScopes, isNot(contains(node.enclosingScope)), reason: why);
+    }
+  }
 
   /// A tile of the replacement scope takes actual primary focus.
   Future<void> expectReplacementTakesFocus(
@@ -860,17 +890,19 @@ void main() {
       expect(offset, greaterThan(0), reason: 'the grid is scrolled');
 
       final old = await rig.open(source);
+      // A cover keeps the safe target from moving the offset meanwhile.
+      await rig.cover('c1');
       rig.client.fail(source, _forbidden, 403);
       await rig.untilClosed();
       await tester.pumpAndSettle();
-      final live = tester.state<ScrollableState>(find.byType(Scrollable).first);
+      final live = tester.state<ScrollableState>(
+        find.byType(Scrollable, skipOffstage: false).first,
+      );
       expect(live.mounted, isTrue, reason: 'the scroll view is still mounted');
       expect(identical(live, scrollable), isTrue, reason: 'it was reparented');
       expect(live.position.pixels, offset, reason: 'the offset survives');
-      await rig.expectReplacementTakesFocus(
-        old,
-        PhotosTimelineBucketItem.fromJson(_itemJson(10)),
-      );
+      await rig.uncover('c1');
+      await rig.expectReplacementTakesFocus(old, _c);
     },
   );
 
@@ -912,6 +944,173 @@ void main() {
         isNull,
         reason: 'dispose is not a second one',
       );
+    },
+  );
+
+  for (final cause in [
+    'session',
+    'account',
+    'access',
+    'refresh_generation',
+    'accepted_token',
+    'quarantine',
+    'unauthenticated',
+  ]) {
+    testWidgets(
+      'photos_library_still_auto_dismissal_${cause}_focuses_safe_target',
+      (tester) async {
+        platform(TargetPlatform.android);
+        for (final moved in [false, true]) {
+          final label = '$cause moved=$moved';
+          final rig = _Rig(tester);
+          final session = await rig.session('cause');
+          await rig.mount(session);
+          final old = await rig.open(_a, moved: moved);
+          final item = rig.current;
+          switch (cause) {
+            case 'session' || 'account':
+              final next = await rig.session(
+                cause == 'session' ? 'cause' : 'x',
+              );
+              await tester.pumpWidget(rig.app(next));
+            case 'access':
+              rig.indexForbidden = true;
+              unawaited(rig.months.last.loadLatest());
+              await tester.pump();
+            case 'refresh_generation':
+              rig.refreshRequest++;
+              await tester.pumpWidget(rig.app(session));
+            case 'accepted_token':
+              unawaited(rig.months.last.loadLatest());
+              await tester.pump();
+            case 'quarantine':
+              await rig.denyOnGrid(session, item);
+            default:
+              rig.client.fail(item, _unauthenticated, 401);
+          }
+          await rig.untilClosed();
+          await settle(tester);
+          await tester.pumpAndSettle();
+          final status = cause == 'access' || cause == 'unauthenticated';
+          rig.expectSafeTarget(status ? _region : _heading, label);
+          expect(old.canRequestFocus, isFalse, reason: label);
+          await tester.pumpWidget(const SizedBox());
+        }
+      },
+    );
+  }
+
+  testWidgets(
+    'photos_library_still_month_heading_is_focusable_but_not_a_tab_stop',
+    (tester) async {
+      platform(TargetPlatform.android);
+      final rig = _Rig(tester);
+      await rig.mount(await rig.session('heading'));
+      final heading = Focus.of(
+        tester.element(
+          find.byKey(const ValueKey('photos-library-month-heading')),
+        ),
+      );
+      expect(heading.debugLabel, _heading);
+      expect(heading.canRequestFocus && heading.skipTraversal, isTrue);
+      heading.requestFocus();
+      await tester.pump();
+      expect(heading.hasPrimaryFocus, isTrue, reason: 'focusable by code');
+      rig.tileNode(_a).requestFocus();
+      await tester.pump();
+      final stops = <String?>[];
+      for (final shift in [true, true, false, false, false, false]) {
+        if (shift) await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+        await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+        if (shift) await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+        stops.add(FocusManager.instance.primaryFocus?.debugLabel);
+      }
+      expect(stops, isNot(contains(_heading)), reason: 'never a tab stop');
+    },
+  );
+
+  testWidgets(
+    'photos_library_still_auto_dismissal_with_invalid_library_moves_nothing_now_or_later',
+    (tester) async {
+      platform(TargetPlatform.android);
+      for (final keyed in [false, true]) {
+        final rig = _Rig(tester);
+        final first = await rig.session('invalid');
+        await rig.mount(first, keyed: keyed);
+        await rig.open(_a);
+        if (keyed) {
+          // The old Library is disposed; the new one is not the dismissed one.
+          await tester.pumpWidget(
+            rig.app(await rig.session('invalid-2'), keyed: true),
+          );
+        } else {
+          rig.active = false;
+          await tester.pumpWidget(rig.app(first));
+        }
+        await rig.untilClosed();
+        await settle(tester);
+        rig.active = true;
+        await tester.pumpWidget(rig.app(first, keyed: keyed));
+        await tester.pump(const Duration(seconds: 2));
+        expect(
+          [for (final e in rig.focusLog) e.label],
+          isNot(anyOf(contains(_heading), contains(_region))),
+          reason: 'keyed=$keyed: nothing moves now or later',
+        );
+        await tester.pumpWidget(const SizedBox());
+      }
+    },
+  );
+
+  testWidgets('photos_library_still_safe_target_is_made_visible', (
+    tester,
+  ) async {
+    platform(TargetPlatform.android);
+    for (final offset in [10.0, 100.0, 3000.0]) {
+      final rig = _Rig(tester)..itemCount = 60;
+      await rig.mount(await rig.session('visible'));
+      await rig.open(_a);
+      final scrolled = find.descendant(
+        of: find.byType(PhotosLibraryScreen),
+        matching: find.byType(Scrollable),
+      );
+      final position = tester.state<ScrollableState>(scrolled.first).position
+        ..jumpTo(offset);
+      await tester.pump();
+      rig.client.fail(_a, _forbidden, 403);
+      await rig.untilClosed();
+      await settle(tester);
+      rig.expectSafeTarget(_heading, 'offset $offset');
+      final top = tester
+          .getTopLeft(
+            find.byKey(const ValueKey('photos-library-month-heading')),
+          )
+          .dy;
+      expect(top, greaterThanOrEqualTo(0), reason: 'offset $offset: visible');
+      if (offset == 10) {
+        expect(position.pixels, 10, reason: 'visible heading keeps the offset');
+      } else {
+        expect(position.pixels, lessThan(offset), reason: 'scrolled up');
+      }
+      await tester.pumpWidget(const SizedBox());
+    }
+  });
+
+  testWidgets(
+    'photos_library_still_safe_target_waits_for_the_replacement_scope',
+    (tester) async {
+      platform(TargetPlatform.android);
+      final rig = _Rig(tester);
+      await rig.mount(await rig.session('order'));
+      final old = await rig.open(_a);
+      await rig.cover('c1');
+      rig.client.fail(_a, _forbidden, 403);
+      await tester.idle();
+      // The eligible moment comes before the replacement scope was built.
+      rig.navigator.currentState!.pop();
+      await tester.pumpAndSettle();
+      expect(old.canRequestFocus, isFalse);
+      rig.expectSafeTarget(_heading, 'pop before the replacement scope');
     },
   );
 }

@@ -185,6 +185,18 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
   var _gridBumpScheduled = false;
   var _gridScopesDisposed = false;
 
+  /// The safe targets of an automatic dismissal: the month heading, and the
+  /// Library region around the status. Neither is a tab stop.
+  final _headingFocus = FocusNode(
+    debugLabel: 'photos-library-month-heading',
+    skipTraversal: true,
+  );
+  final _regionFocus = FocusNode(
+    debugLabel: 'photos-library-region',
+    skipTraversal: true,
+  );
+  var _monthBodyShown = false;
+
   /// Tells the open still preview's route that the accepted month changed. It
   /// carries no data: the route re-reads the order. The route disposes it.
   ValueNotifier<int>? _stillOrderChanges;
@@ -322,6 +334,8 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
     _thumbnailLoader?.dispose();
     _previewOwnership.dispose();
     _gridScopesDisposed = true;
+    _headingFocus.dispose();
+    _regionFocus.dispose();
     _gridScope.dispose();
     for (final scope in _retiredGridScopes) {
       scope.dispose();
@@ -414,6 +428,84 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
         );
       }
     });
+  }
+
+  /// Waits for the eligible moment of an automatic dismissal, then focuses the
+  /// safe target once: when the viewer's route is gone, or, when another route
+  /// covered it, when that route pops. A route still on top then ends it.
+  void _awaitSafeTarget(_StillPreviewRoute route, Future<void> routeGone) {
+    Route<dynamic>? top;
+    route.navigator?.popUntil((r) {
+      top = r;
+      return true;
+    });
+    final covering = top;
+    final moment = covering == null || identical(covering, route)
+        ? routeGone
+        : covering.popped;
+    unawaited(
+      moment.then<void>(
+        (_) => WidgetsBinding.instance
+          ..addPostFrameCallback((_) => _focusSafeTarget())
+          ..ensureVisualUpdate(),
+      ),
+    );
+  }
+
+  void _focusSafeTarget([int frame = 0]) {
+    if (!mounted ||
+        _disposedForPreview ||
+        !_isCurrentSession() ||
+        ModalRoute.of(context)?.isCurrent == false) {
+      return;
+    }
+    void again() {
+      WidgetsBinding.instance
+        ..addPostFrameCallback((_) => _focusSafeTarget(frame + 1))
+        ..ensureVisualUpdate();
+    }
+
+    if (_monthBodyShown && !_reauthenticationRequired && frame < 4) {
+      final heading = _headingFocus.context;
+      if (heading == null) {
+        // The lazy list dropped the heading; scroll back to build it.
+        final position = _gridScrollable()?.position;
+        if (position != null && position.pixels > position.minScrollExtent) {
+          position.jumpTo(position.minScrollExtent);
+          again();
+          return;
+        }
+      } else if (_headingFocus.canRequestFocus) {
+        _headingFocus.requestFocus();
+        unawaited(
+          Scrollable.ensureVisible(
+            heading,
+            alignmentPolicy: ScrollPositionAlignmentPolicy.keepVisibleAtStart,
+          ),
+        );
+        return;
+      } else {
+        // Still under the retired scope: wait for the replacement.
+        again();
+        return;
+      }
+    }
+    _regionFocus.requestFocus();
+  }
+
+  ScrollableState? _gridScrollable() {
+    ScrollableState? found;
+    void visit(Element element) {
+      if (found != null) return;
+      if (element is StatefulElement && element.state is ScrollableState) {
+        found = element.state as ScrollableState;
+        return;
+      }
+      element.visitChildren(visit);
+    }
+
+    _gridScope.context?.visitChildElements(visit);
+    return found;
   }
 
   bool _isCurrentSession() => mounted && widget.isSessionActive(widget.session);
@@ -2051,18 +2143,23 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
         : () => unawaited(_loadOlderMonth(loader, session, generation, active));
     // The scope wraps the month body only; the status, Retry and the
     // reauthentication notice stay outside it, so they can always take focus.
-    Widget body() => FocusScope.withExternalFocusNode(
-      focusScopeNode: _gridScope,
-      child: _renderMonthBody(
-        context,
-        active!,
-        items!,
-        loadOlder!,
-        loader,
-        generation,
-        accepted,
-      ),
-    );
+    _monthBodyShown = false;
+    Widget body() {
+      _monthBodyShown = true;
+      return FocusScope.withExternalFocusNode(
+        focusScopeNode: _gridScope,
+        child: _renderMonthBody(
+          context,
+          active!,
+          items!,
+          loadOlder!,
+          loader,
+          generation,
+          accepted,
+        ),
+      );
+    }
+
     final Widget content;
     if (!_isCurrentSession()) {
       content = _reauthenticationMessage();
@@ -2130,7 +2227,11 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
         resetMissingMonthRetries: true,
         preserveDeferredRetryIntent: true,
       ),
-      child: content,
+      child: Focus(
+        focusNode: _regionFocus,
+        includeSemantics: false,
+        child: content,
+      ),
     );
   }
 
@@ -2158,6 +2259,7 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
       acceptedMonth: accepted,
       ownerGeneration: generation,
       scrollIdentity: _monthScrollIdentity,
+      headingFocus: _headingFocus,
       onLoadOlder: owner.monthKeys.indexOf(key) + 1 < owner.monthKeys.length
           ? loadOlder
           : null,
@@ -2217,6 +2319,7 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
     final epoch = _gridEpoch;
     final current = ValueNotifier<PhotosTimelineBucketItem>(item);
     final hold = ValueNotifier<DateTime?>(null);
+    final routeGone = Completer<void>();
     late final _StillPreviewRoute route;
     PhotosLibraryStillOrder? readOrder() => route.isActive
         ? _stillOrder(
@@ -2236,6 +2339,7 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
       onDispose: () {
         if (identical(_stillOrderChanges, changes)) _stillOrderChanges = null;
         changes.dispose();
+        routeGone.complete();
       },
       builder: (context) => ListenableBuilder(
         listenable: rebuild,
@@ -2250,7 +2354,10 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
           order: readOrder(),
           monthLabel: _monthLabel(context, accepted),
           onMove: move,
-          gridEpoch: epoch,
+          onRetire: () {
+            _retireGridScope(epoch);
+            _awaitSafeTarget(route, routeGone.future);
+          },
         ),
       ),
     );
@@ -2318,11 +2425,11 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
     required PhotosLibraryStillOrder? order,
     required String monthLabel,
     required bool Function(PhotosLibraryStillDirection direction) onMove,
-    required int gridEpoch,
+    required VoidCallback onRetire,
   }) => PhotosLibraryStillPreview(
     session: session,
     item: item,
-    onAutomaticRetire: () => _retireGridScope(gridEpoch),
+    onAutomaticRetire: onRetire,
     order: order,
     monthLabel: monthLabel,
     onMove: onMove,
