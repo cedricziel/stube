@@ -144,6 +144,9 @@ class PhotosLibraryStillPreview extends StatefulWidget {
     required this.createClient,
     required this.onAssetDenied,
     required this.onReauthenticationRequired,
+    required this.retryDeadline,
+    required this.onRetryAfter,
+    this.now = DateTime.now,
     super.key,
   });
 
@@ -170,6 +173,17 @@ class PhotosLibraryStillPreview extends StatefulWidget {
 
   /// Clears the Library into its scoped reauthentication state.
   final VoidCallback onReauthenticationRequired;
+
+  /// When the server last asked this account to wait before another request
+  /// for [item]'s preview, if that moment has not passed.
+  final DateTime? Function() retryDeadline;
+
+  /// Remembers a server-requested wait, so closing and reopening this preview
+  /// does not skip it.
+  final ValueChanged<DateTime> onRetryAfter;
+
+  /// Where the preview reads the time; a test passes a fake.
+  final DateTime Function() now;
 
   @override
   State<PhotosLibraryStillPreview> createState() =>
@@ -198,6 +212,18 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
     super.initState();
     _ownershipRevision = widget.ownershipChanges.value;
     widget.ownershipChanges.addListener(_onOwnershipChanged);
+    final deadline = widget.retryDeadline();
+    final wait = deadline?.difference(widget.now());
+    if (wait != null && wait > Duration.zero) {
+      _loading = false;
+      _problem = StubeProblem(
+        type: 'urn:stube:problem:rate-limited',
+        title: 'Too many requests',
+        status: 429,
+        retryAfter: wait,
+      );
+      return;
+    }
     unawaited(_load(++_generation));
   }
 
@@ -285,14 +311,8 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
         _dismissOwnedRoute();
         return;
       }
-      final derivativeUnavailable =
-          problem.status == 404 &&
-          problem.type == 'urn:stube:problem:derivative-unavailable';
-      if (!derivativeUnavailable &&
-          (problem.status == 403 ||
-              problem.type == 'urn:stube:problem:forbidden' ||
-              problem.status == 404 ||
-              problem.type == 'urn:stube:problem:not-found')) {
+      if (problem.type == 'urn:stube:problem:forbidden' ||
+          problem.type == 'urn:stube:problem:not-found') {
         _handlingTerminalResult = true;
         _closed = true;
         _loading = false;
@@ -302,6 +322,10 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
         _handlingTerminalResult = false;
         _dismissOwnedRoute();
         return;
+      }
+      final wait = problem.retryAfter;
+      if (wait != null && wait > Duration.zero) {
+        widget.onRetryAfter(widget.now().add(wait));
       }
       setState(() {
         _problem = problem;
@@ -515,7 +539,7 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
     child: StubeProblemView(
       problem: problem,
       onRetry: _retry,
-      now: DateTime.now,
+      now: widget.now,
     ),
   );
 }

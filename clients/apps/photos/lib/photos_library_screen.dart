@@ -152,6 +152,7 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
   late PhotosLibraryMonthLoader _loader;
   PhotosLibraryThumbnailLoader? _thumbnailLoader;
   final _previewOwnership = _PhotosLibraryPreviewOwnership();
+  final _previewRetryDeadlines = <String, DateTime>{};
   var _disposedForPreview = false;
   var _indexAccepted = false;
   var _clearing = false;
@@ -216,6 +217,7 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
   void didUpdateWidget(PhotosLibraryScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (!identical(oldWidget.session, widget.session)) {
+      _previewRetryDeadlines.clear();
       _replaceLoader();
       return;
     }
@@ -2084,6 +2086,26 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
     );
   }
 
+  String _previewRetryKey(
+    AccountSession session,
+    PhotosTimelineBucketItem item,
+  ) =>
+      '${canonicalOrigin(session.record.server)}\u0000'
+      '${session.record.accountId}\u0000${item.id}\u0000${item.thumbV}';
+
+  DateTime? _previewRetryDeadline(
+    AccountSession session,
+    PhotosTimelineBucketItem item,
+  ) {
+    final key = _previewRetryKey(session, item);
+    final deadline = _previewRetryDeadlines[key];
+    if (deadline != null && !deadline.isAfter((widget.now ?? DateTime.now)())) {
+      _previewRetryDeadlines.remove(key);
+      return null;
+    }
+    return deadline;
+  }
+
   void _openStillPreview({
     required PhotosLibraryMonthLoader owner,
     required PhotosLibraryAcceptedMonth? accepted,
@@ -2122,6 +2144,15 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
                 generation == _loadGeneration &&
                 owner.containsAcceptedItem(accepted, item),
             createClient: createClient,
+            now: widget.now ?? DateTime.now,
+            retryDeadline: () => _previewRetryDeadline(session, item),
+            onRetryAfter: (deadline) {
+              final key = _previewRetryKey(session, item);
+              final previous = _previewRetryDeadlines[key];
+              if (previous == null || deadline.isAfter(previous)) {
+                _previewRetryDeadlines[key] = deadline;
+              }
+            },
             onAssetDenied: () {
               if (!mounted ||
                   !identical(owner, _loader) ||

@@ -158,12 +158,13 @@ Future<AccountSession> _session(
   WidgetTester tester,
   Directory locks, {
   String id = 'preview-route-session',
+  String account = subject,
   http.Client? tokenClient,
 }) async {
   final server = serverAt(home);
   final tokens = TokenManager.forAccount(
     server: server.origin,
-    accountId: subject,
+    accountId: account,
     secrets: FakeSecrets(),
     httpClient: tokenClient ?? silentNetwork(),
     tokenEndpoint: server.metadata!.tokenEndpoint,
@@ -179,7 +180,7 @@ Future<AccountSession> _session(
         scopes: const ['photos:read'],
       ),
       SignedInAccount(
-        subject: subject,
+        subject: account,
         sessionId: id,
         household: 'stube:identity:household:h1',
       ),
@@ -189,7 +190,7 @@ Future<AccountSession> _session(
   return AccountSession(
     record: AccountRecord(
       server: Uri.parse(home),
-      accountId: subject,
+      accountId: account,
       name: 'Synthetic Alex',
     ),
     server: server,
@@ -388,10 +389,12 @@ PhotosLibraryScreen _screen({
   ValueChanged<AccountSession>? onPreviewAuthenticationFailure,
   ValueChanged<PhotosLibraryThumbnailLoader>? onThumbnailLoaderCreated,
   ValueChanged<PhotosLibraryMonthLoader>? onMonthLoaderCreated,
+  DateTime Function()? now,
   Future<PhotosTimelineBucketList> Function()? readBuckets,
   Future<PhotosTimelineBucketContents> Function(String key)? readMonth,
 }) => PhotosLibraryScreen(
   key: key,
+  now: now,
   session: session,
   createLoader: (active) {
     final loader = PhotosLibraryMonthLoader(
@@ -481,10 +484,7 @@ Widget _keyedApp(
   ),
 );
 
-Future<void> _openJunePreview(
-  WidgetTester tester,
-  _LibraryClient client,
-) async {
+Future<Finder> _showJune(WidgetTester tester) async {
   await settle(
     tester,
     done: () => find
@@ -498,9 +498,40 @@ Future<void> _openJunePreview(
   final tile = find.byKey(ValueKey('photos-library-item-${_item(6, 0).id}'));
   await settle(tester, done: () => tile.evaluate().isNotEmpty);
   await tester.ensureVisible(tile);
-  await tester.tap(tile);
+  return tile;
+}
+
+Future<void> _openJunePreview(
+  WidgetTester tester,
+  _LibraryClient client,
+) async {
+  await tester.tap(await _showJune(tester));
   await settle(tester, done: () => client.previewStarted.isCompleted);
 }
+
+http.StreamedResponse _problemResponse(
+  int status, {
+  String? type,
+  Map<String, String> headers = const {},
+}) => http.StreamedResponse(
+  Stream.value(
+    utf8.encode(
+      type == null
+          ? 'Gateway answered'
+          : jsonEncode({'type': type, 'title': 'Slow down', 'status': status}),
+    ),
+  ),
+  status,
+  headers: {
+    'content-type': type == null ? 'text/plain' : 'application/problem+json',
+    ...headers,
+  },
+);
+
+List<http.BaseRequest> _previewRequests(_LibraryClient client) => client
+    .requests
+    .where((request) => request.url.path.endsWith('/thumbnail/preview'))
+    .toList();
 
 const _keyedRemovals = [
   (name: 'sign_out', signOut: true, cover: false, decoded: true),
@@ -1644,4 +1675,117 @@ void main() {
     expect(_previewPaintSuppressed(tester), isFalse);
     expect(tester.takeException(), isNull);
   });
+
+  for (final switchAccount in [false, true]) {
+    testWidgets(
+      switchAccount
+          ? 'preview_retry_after_is_not_read_by_another_account'
+          : 'preview_retry_after_survives_back_and_reopen',
+      (tester) async {
+        final dirs = [
+          for (final name in ['a', 'b'])
+            (await tester.runAsync(
+              () => Directory.systemTemp.createTemp('photos-hold-$name'),
+            ))!,
+        ];
+        addTearDown(() async {
+          for (final dir in dirs) {
+            await tester.runAsync(() => dir.delete(recursive: true));
+          }
+        });
+        final first = await _session(tester, dirs[0], id: 'hold-a');
+        final second = await _session(
+          tester,
+          dirs[1],
+          id: 'hold-b',
+          account: 'stube:identity:account:other',
+        );
+        var clock = DateTime.utc(2026, 7, 5, 12);
+        final client = _LibraryClient()..autoPreviewBytes = true;
+        addTearDown(client.close);
+        client.previewResponses.add(
+          _problemResponse(
+            429,
+            type: 'urn:stube:problem:rate-limited',
+            headers: {'retry-after': '30'},
+          ),
+        );
+        PhotosLibraryScreen screenFor(AccountSession s) =>
+            _screen(session: s, client: client, now: () => clock);
+        final current = ValueNotifier<PhotosLibraryScreen>(screenFor(first));
+        addTearDown(current.dispose);
+        await tester.pumpWidget(_appWithScreen(current));
+        var tile = await _showJune(tester);
+        await tester.tap(tile);
+        await settle(
+          tester,
+          done: () => find.text('Retry in 30 s').evaluate().isNotEmpty,
+        );
+        expect(_previewRequests(client), hasLength(1));
+        await tester.tap(find.byTooltip('Back to Library'));
+        await tester.pumpAndSettle();
+
+        if (switchAccount) {
+          current.value = screenFor(second);
+          tile = await _showJune(tester);
+          await tester.tap(tile);
+          await _visibleDecodedPreview(tester);
+          expect(_previewRequests(client), hasLength(2));
+          expect(find.textContaining('Retry in'), findsNothing);
+          return;
+        }
+        await tester.tap(tile);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 400));
+        expect(find.text('Retry in 30 s'), findsOneWidget);
+        expect(_previewRequests(client), hasLength(1));
+        clock = clock.add(const Duration(seconds: 31));
+        await tester.pump(const Duration(seconds: 1));
+        expect(find.text('Retry'), findsOneWidget);
+        expect(_previewRequests(client), hasLength(1));
+        await tester.tap(find.text('Retry'));
+        await _visibleDecodedPreview(tester);
+        expect(_previewRequests(client), hasLength(2));
+      },
+    );
+  }
+
+  for (final status in [403, 404]) {
+    testWidgets('untyped_${status}_preview_error_is_retryable_and_keeps_tile', (
+      tester,
+    ) async {
+      final locks = (await tester.runAsync(
+        () => Directory.systemTemp.createTemp('photos-untyped-preview'),
+      ))!;
+      addTearDown(() => tester.runAsync(() => locks.delete(recursive: true)));
+      final active = await _session(tester, locks);
+      final client = _LibraryClient()..autoPreviewBytes = true;
+      addTearDown(client.close);
+      client.previewResponses.add(_problemResponse(status));
+      final observer = _RecordingNavigatorObserver();
+      await tester.pumpWidget(
+        _app(
+          _screen(session: active, client: client),
+          observer: observer,
+        ),
+      );
+      final tile = await _showJune(tester);
+      await tester.tap(tile);
+      await settle(
+        tester,
+        done: () => find.text('Retry').evaluate().isNotEmpty,
+      );
+
+      expect(find.text('Still preview'), findsOneWidget);
+      expect(find.text('Retry'), findsOneWidget);
+      expect(observer.pops, 0);
+      await tester.tap(find.text('Retry'));
+      await _visibleDecodedPreview(tester);
+      expect(_previewRequests(client), hasLength(2));
+      await tester.tap(find.byTooltip('Back to Library'));
+      await tester.pumpAndSettle();
+      expect(tile, findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+  }
 }
