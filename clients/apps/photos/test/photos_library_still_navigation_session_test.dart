@@ -308,6 +308,73 @@ class _Rig {
   }
 }
 
+/// Watches frames until the viewer's paint gate is revoked, then records what
+/// that first revoked frame still shows of the bottom bar. A control counts as
+/// hidden only if it is absent or under a revoked paint gate.
+class _RevokedFrame {
+  _RevokedFrame() {
+    _arm();
+  }
+
+  static const _controls = [
+    ValueKey('photos-library-still-previous'),
+    ValueKey('photos-library-still-next'),
+    ValueKey('photos-library-still-position'),
+  ];
+
+  final leaks = <String>[];
+  var revokedGates = 0;
+  var framesBefore = 0;
+
+  void _arm() => WidgetsBinding.instance.addPostFrameCallback((_) {
+    final viewer = find.byType(PhotosLibraryStillPreview, skipOffstage: false);
+    final gates = find
+        .descendant(
+          of: viewer,
+          matching: find.byType(PhotosLibraryPreviewPaintGate),
+          skipOffstage: false,
+        )
+        .evaluate();
+    bool revoked(Element e) =>
+        (e.renderObject! as PhotosLibraryPreviewPaintGateRenderObject)
+            .paintSuppressed;
+    if (!gates.any(revoked)) {
+      framesBefore++;
+      _arm();
+      return;
+    }
+    revokedGates = gates.where(revoked).length;
+    for (final key in _controls) {
+      final control = find.descendant(
+        of: viewer,
+        matching: find.byKey(key),
+        skipOffstage: false,
+      );
+      for (final element in control.evaluate()) {
+        var gated = false;
+        element.visitAncestorElements((ancestor) {
+          if (ancestor.widget is! PhotosLibraryPreviewPaintGate) return true;
+          gated = revoked(ancestor);
+          return false;
+        });
+        if (!gated) leaks.add('${key.value} is still painted');
+      }
+    }
+    if (find
+        .bySemanticsLabel(RegExp('Photo [0-9] of 3'))
+        .evaluate()
+        .isNotEmpty) {
+      leaks.add('position semantics node');
+    }
+    if (find.bySemanticsLabel('Next photo').evaluate().isNotEmpty ||
+        find.bySemanticsLabel('Previous photo').evaluate().isNotEmpty) {
+      leaks.add('control semantics node');
+    }
+  });
+
+  bool get seen => revokedGates > 0;
+}
+
 void main() {
   testWidgets(
     'photos_library_still_refresh_generation_change_closes_viewer_first_frame',
@@ -502,6 +569,90 @@ void main() {
           );
           await tester.pumpWidget(const SizedBox());
         }
+      }
+    },
+  );
+
+  testWidgets(
+    'photos_library_still_invalidation_hides_controls_and_position_first_frame',
+    (tester) async {
+      platform(TargetPlatform.android);
+      // The first two rebuild the app around the Library; the last two are
+      // driven only through the Library's own state, with no rebuild above it.
+      for (final lever in [
+        'keyed session',
+        'refresh generation',
+        'accepted token',
+        'grid quarantine of the current item',
+      ]) {
+        final rig = _Rig(tester);
+        final first = await rig.session('first');
+        final second = await rig.session('second');
+        final keyed = lever == 'keyed session';
+        // One theme instance, so a revocation is the only reason to rebuild.
+        final theme = StubeTheme.light();
+        Widget app(AccountSession session) => MaterialApp(
+          theme: theme,
+          navigatorObservers: [rig.observer],
+          home: keyed
+              ? PhotosLibraryNavigation(
+                  key: ObjectKey(session),
+                  library: rig.screen(session),
+                  albums: const SizedBox.shrink(),
+                  accountName: 'Synthetic',
+                  onAccount: () {},
+                )
+              : Scaffold(body: rig.screen(session)),
+        );
+        await tester.pumpWidget(app(first));
+        await settle(tester, done: () => rig.tile(_a).evaluate().isNotEmpty);
+        await tester.tap(rig.tile(_a));
+        await settle(tester, done: () => rig.client.requests.length == 1);
+        expect(
+          rig.driver.debugMoveStillPreview(PhotosLibraryStillDirection.next),
+          true,
+        );
+        await tester.pump();
+        await settle(tester, done: () => rig.client.requests.length == 2);
+        rig.client.body(_b);
+        await settle(tester, done: () => rig.viewerImage.evaluate().isNotEmpty);
+        final semantics = tester.ensureSemantics();
+        await tester.pump();
+        expect(
+          [for (final a in tester.takeAnnouncements()) a.message],
+          ['Photo 1 of 3', 'Photo 2 of 3'],
+          reason: '$lever: opening and moving announce the position',
+        );
+        // Before the revocation the bar is really on screen.
+        for (final key in _RevokedFrame._controls) {
+          expect(find.byKey(key), findsOneWidget, reason: '$lever: before');
+        }
+        expect(
+          find.bySemanticsLabel('Photo 2 of 3, April 2026'),
+          findsOneWidget,
+        );
+
+        final frame = _RevokedFrame();
+        switch (lever) {
+          case 'keyed session':
+            await tester.pumpWidget(app(second));
+          case 'refresh generation':
+            rig.refreshRequest++;
+            await tester.pumpWidget(app(first));
+          case 'accepted token':
+            unawaited(rig.months.last.loadLatest());
+            await tester.pump();
+          default:
+            await rig.denyOnGrid(first, _b);
+        }
+        await settle(tester, done: () => frame.seen);
+        await tester.pumpAndSettle();
+
+        expect(frame.seen, isTrue, reason: '$lever: the gate was revoked');
+        expect(frame.leaks, isEmpty, reason: '$lever: first revoked frame');
+        expect(tester.takeAnnouncements(), isEmpty, reason: lever);
+        semantics.dispose();
+        await tester.pumpWidget(const SizedBox());
       }
     },
   );
