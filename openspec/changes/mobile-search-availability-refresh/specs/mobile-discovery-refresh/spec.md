@@ -150,6 +150,21 @@ The coordinator SHALL issue the generation, increment it on every identity trigg
 - **WHEN** a reply arrives and the stored server for the round's key was removed, or no longer normalizes to that origin
 - **THEN** the reply is discarded, no state or last-known value is written, nothing is offered, and the coordinator is idle and unbound
 
+#### Scenario: The stored document changes between request and reply
+
+- **WHEN** the stored `public_url` or `openid-configuration` link changes (for example `registry.add` rewrites it) after the request was sent and before its reply arrives
+- **THEN** the reply is compared with the stored server read once at reply time: a link equal to the new stored one is accepted, one equal only to the old one is `serverIdentityChanged`, and a removed or other-origin stored server discards it as `storedServerChanged`
+
+#### Scenario: No stored server before the request
+
+- **WHEN** a bind or refresh would start a round and no stored server has the round's key
+- **THEN** zero requests are sent, the result is discarded as `storedServerChanged`, and nothing is offered
+
+#### Scenario: Recovery after the stored server changed
+
+- **WHEN** a reply was discarded as `storedServerChanged`, and later the app binds the registry's current server
+- **THEN** nothing from the old stored server is offered in between, a foreground or manual retry while unbound sends nothing, and the bind sends one fresh request to the new stored origin, subject to its own Retry-After
+
 #### Scenario: The key comes from the stored origin
 
 - **WHEN** one origin is written with two spellings (`https://H.example` and `https://h.example:443`), or a response names another `public_url`
@@ -193,10 +208,30 @@ A failed round SHALL keep the last known capability, origin, links, metadata and
 - **WHEN** discovery answers a transport error, 408 or 5xx other than 503; or 404 or 410; or 429 or 503; or 401, 403, 400, 405, 406, 413, 415, 422 or another 4xx
 - **THEN** the reason is `unreachable`; `notAStubeDocument`; `rateLimited`; or `unexpectedStatus` (no credentials are ever resent), and none of them newly offers a capability
 
-#### Scenario: A failed round is not retried by itself
+#### Scenario: A failed round sends one request and schedules no timer
 
-- **WHEN** a round fails (unreachable, rate limited or unexpected status) and the injected clock is not advanced
-- **THEN** the `MockClient` has received exactly one request until a manual retry, a foreground after the window or an identity trigger, which then makes it two
+- **WHEN** a round fails for any reason that sets no hold (unreachable, `notAStubeDocument`, `unexpectedStatus`, `redirected`, `serverIdentityChanged`, or `rateLimited` without `Retry-After`), the injected clock stays frozen and the fake async is pumped far past any delay
+- **THEN** the `MockClient` has received exactly one request, and no timer is pending
+
+#### Scenario: A Retry-After hold blocks every same-origin trigger
+
+- **WHEN** a round gets 429 or 503 with `Retry-After`, then foreground (also more than 2 seconds later, before the deadline), manual retry, account change, session replacement and a confirmed switch to the same origin each arrive
+- **THEN** each ends `failed(rateLimited)` at once and the request count stays one
+
+#### Scenario: Passing the deadline alone sends nothing
+
+- **WHEN** the injected clock is advanced past the `Retry-After` deadline and no trigger arrives
+- **THEN** the request count stays one, and the next qualifying trigger makes it two
+
+#### Scenario: Foreground after the window sends again
+
+- **WHEN** a round failed without a hold, the injected clock is advanced past 2 seconds, and a foreground arrives
+- **THEN** the request count becomes two
+
+#### Scenario: Manual retry and identity triggers send at once
+
+- **WHEN** a round failed without a hold and a manual retry, an account change, a session replacement or a bound confirmed switch arrives, each in its own run
+- **THEN** each makes the request count two at once, with no clock advance
 
 #### Scenario: Failure never enables
 
