@@ -743,7 +743,10 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
         ),
         bottomNavigationBar: order == null
             ? null
-            : _navigationBar(context, order),
+            : PhotosLibraryPreviewPaintGate(
+                revocation: _paintRevocation,
+                child: _navigationBar(context, order),
+              ),
         body: GestureDetector(
           behavior: HitTestBehavior.opaque,
           onHorizontalDragEnd: order == null ? null : _onSwipe,
