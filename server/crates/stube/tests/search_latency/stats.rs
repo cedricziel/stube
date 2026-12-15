@@ -357,6 +357,7 @@ mod tests {
         let verdict = evaluate(&flat(100_000), &flat(130_000)).unwrap();
 
         assert!(!verdict.pooled_ok);
+        assert!((verdict.pooled_ratio() - 1.3).abs() < 1e-9);
         assert!(verdict.queries.iter().all(|query| query.within_cap));
         assert!(!verdict.passed());
     }
