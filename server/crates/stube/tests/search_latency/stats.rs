@@ -59,18 +59,6 @@ impl Scenario {
 /// Why a statistic or verdict cannot be computed. Any of these fails the gate.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum GateError {
-    /// A query has a different number of samples than required.
-    SampleCount {
-        /// The query ordinal.
-        query: usize,
-        /// The samples found.
-        found: usize,
-    },
-    /// The build has a different number of queries than required.
-    QueryCount {
-        /// The queries found.
-        found: usize,
-    },
     /// A baseline p95 of zero cannot be a denominator.
     ZeroBaseline {
         /// The query ordinal, or `None` for the pooled value.
@@ -106,11 +94,6 @@ pub(crate) enum GateError {
 impl fmt::Display for GateError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::SampleCount { query, found } => write!(
-                f,
-                "query {query} has {found} samples, expected {SAMPLES_PER_QUERY}"
-            ),
-            Self::QueryCount { found } => write!(f, "{found} queries, expected {QUERIES}"),
             Self::ZeroBaseline { query: Some(query) } => {
                 write!(f, "baseline p95 of query {query} is zero")
             }
@@ -151,35 +134,41 @@ pub(crate) struct BuildSamples {
 }
 
 impl BuildSamples {
-    /// Checks the counts the gate requires; an incomplete set never yields a statistic.
-    pub(crate) fn new(per_query: Vec<Vec<u64>>) -> Result<Self, GateError> {
-        if per_query.len() != QUERIES {
-            return Err(GateError::QueryCount {
-                found: per_query.len(),
-            });
-        }
-        if let Some((query, samples)) = per_query
-            .iter()
-            .enumerate()
-            .find(|(_, samples)| samples.len() != SAMPLES_PER_QUERY)
-        {
-            return Err(GateError::SampleCount {
-                query,
-                found: samples.len(),
-            });
-        }
-        Ok(Self { per_query })
-    }
-
-    /// Builds from `blocks[block][query][sample]`.
+    /// Builds from `blocks[block][query][sample]` after checking the shape the gate
+    /// requires: exactly [`BLOCKS`] blocks, each with [`QUERIES`] queries of
+    /// [`MEASURED_PER_BLOCK`] samples. An incomplete set never yields a statistic.
     pub(crate) fn from_blocks(blocks: Vec<Vec<Vec<u64>>>) -> Result<Self, GateError> {
-        let mut per_query: Vec<Vec<u64>> = vec![Vec::new(); QUERIES];
-        for block in blocks {
-            for (query, samples) in block.into_iter().enumerate().take(QUERIES) {
+        if blocks.len() != BLOCKS {
+            return Err(GateError::BlockCount {
+                found: blocks.len(),
+            });
+        }
+        for (block, queries) in blocks.iter().enumerate() {
+            if queries.len() != QUERIES {
+                return Err(GateError::BlockQueries {
+                    block,
+                    found: queries.len(),
+                });
+            }
+            if let Some((query, samples)) = queries
+                .iter()
+                .enumerate()
+                .find(|(_, samples)| samples.len() != MEASURED_PER_BLOCK)
+            {
+                return Err(GateError::BlockSamples {
+                    block,
+                    query,
+                    found: samples.len(),
+                });
+            }
+        }
+        let mut per_query: Vec<Vec<u64>> = vec![Vec::with_capacity(SAMPLES_PER_QUERY); QUERIES];
+        for queries in blocks {
+            for (query, samples) in queries.into_iter().enumerate() {
                 per_query[query].extend(samples);
             }
         }
-        Self::new(per_query)
+        Ok(Self { per_query })
     }
 
     fn pooled_p95(&self) -> Option<u64> {
@@ -259,13 +248,8 @@ pub(crate) fn evaluate(
     baseline: &BuildSamples,
     candidate: &BuildSamples,
 ) -> Result<ScenarioVerdict, GateError> {
-    let pooled = |samples: &BuildSamples| {
-        samples
-            .pooled_p95()
-            .ok_or(GateError::QueryCount { found: 0 })
-    };
-    let pooled_baseline = pooled(baseline)?;
-    let pooled_candidate = pooled(candidate)?;
+    let pooled_baseline = baseline.pooled_p95().unwrap_or(0);
+    let pooled_candidate = candidate.pooled_p95().unwrap_or(0);
     if pooled_baseline == 0 {
         return Err(GateError::ZeroBaseline { query: None });
     }
@@ -299,15 +283,19 @@ pub(crate) struct GateVerdict {
 }
 
 impl GateVerdict {
-    /// All three scenarios must be present; a missing one fails instead of passing vacuously.
-    pub(crate) fn new(mut verdicts: Vec<(Scenario, ScenarioVerdict)>) -> Result<Self, GateError> {
+    /// Each of the three scenarios must be present exactly once: a missing one fails
+    /// instead of passing vacuously, and a repeated one fails instead of being dropped.
+    pub(crate) fn new(verdicts: Vec<(Scenario, ScenarioVerdict)>) -> Result<Self, GateError> {
         let mut scenarios = Vec::with_capacity(Scenario::ALL.len());
         for scenario in Scenario::ALL {
-            let at = verdicts
-                .iter()
-                .position(|(found, _)| *found == scenario)
+            let mut found = verdicts.iter().filter(|(have, _)| *have == scenario);
+            let verdict = found
+                .next()
                 .ok_or(GateError::MissingScenario(scenario.name()))?;
-            scenarios.push(verdicts.swap_remove(at));
+            if found.next().is_some() {
+                return Err(GateError::DuplicateScenario(scenario.name()));
+            }
+            scenarios.push(verdict.clone());
         }
         Ok(Self { scenarios })
     }
