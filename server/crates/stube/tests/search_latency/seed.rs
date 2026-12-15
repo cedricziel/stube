@@ -28,11 +28,9 @@ pub(crate) const HNSW_TOTAL: usize = 50_001;
 pub(crate) const MAX_DISTANCE: f64 = 0.3;
 /// `200 + budget` at the default budget of 600.
 pub(crate) const DEPTH: usize = 800;
-/// The seed of every generator below, chosen with `find_seed`: the first of 0 to 63
-/// whose corpus passes every check in `tests::check`.
+/// The seed of every generator below: the first of 0 to 7 whose two corpora pass every
+/// check in `tests::check`, as `find_seed` reports.
 pub(crate) const SEED: u64 = 0;
-/// Adjacent ranked distances at the measured cuts must differ by more than this.
-pub(crate) const MIN_CUT_GAP: f64 = 1e-6;
 
 const _: () = assert!(
     EXACT_TOTAL <= 50_000,
@@ -118,18 +116,58 @@ pub(crate) struct Doc {
     pub(crate) terms: Vec<usize>,
 }
 
-/// Distances to any query this close to `MAX_DISTANCE` are resampled away, so the marker's
-/// small norm shift (below 0.001) cannot move a document across the boundary.
+/// Distances of visible documents to any query this close to `MAX_DISTANCE` are resampled
+/// away: the marker's norm shift (below 0.001) and `DISTANCE_ERROR` cannot move a document
+/// across the boundary.
 const BOUNDARY_MARGIN: f64 = 0.002;
+
+/// Unit roundoff of `f32` round-to-nearest: 2^-24.
+const UNIT_ROUNDOFF: f64 = 1.0 / 16_777_216.0;
+/// `DIM + 1`: the products and the additions of a `DIM`-term sum, in any order.
+const ROUNDING_STEPS: f64 = 65.0;
+const _: () = assert!(DIM + 1 == 65, "ROUNDING_STEPS follows DIM");
+
+/// The worst-case error of the cosine distance pgvector 0.8.7 computes.
+///
+/// `VectorCosineSimilarity` (`vector.c`) accumulates `dot`, `norma` and `normb` in `float`
+/// over `dim` terms, then returns `(double) dot / sqrt((double) norma * (double) normb)`, and
+/// `cosine_distance` returns `1 - similarity`. The order of the additions is not fixed:
+/// the Makefile builds with `-ftree-vectorize -fassociative-math -ffp-contract=fast` and the
+/// function is cloned for `default` and `fma` targets, so the lane count, the reduction tree
+/// and the use of fused multiply-add depend on the compiler and the CPU. The bound below
+/// holds for every order. For any order, a sum of `n` products has
+/// `|computed - exact| <= gamma_n * sum |a_i b_i|` with `gamma_n = n u / (1 - n u)`, and
+/// `sum |a_i b_i| <= |a| |b|`; the squared norms (non-negative terms) have relative error at
+/// most `gamma_n`. With `n = DIM + 1`, the similarity then errs by at most
+/// `2 gamma / (1 - gamma)`, plus a few double-precision ulps for the division, square root
+/// and `1 - similarity`.
+const GAMMA: f64 = ROUNDING_STEPS * UNIT_ROUNDOFF / (1.0 - ROUNDING_STEPS * UNIT_ROUNDOFF);
+pub(crate) const DISTANCE_ERROR: f64 = 2.0 * GAMMA / (1.0 - GAMMA) + 1e-15;
+/// Two distances order the same in pgvector as in exact arithmetic when they differ by more
+/// than `2 * DISTANCE_ERROR`. The marked query scales every gap by at most `1 / 0.9992`
+/// (`1 / sqrt(1 + 16 * MARKER_EPS^2)`), covered by the factor 1.001.
+pub(crate) const ORDER_GUARD: f64 = 2.0 * DISTANCE_ERROR * 1.001;
+
+/// Resampling attempts per visible document before the corpus is judged too dense.
+const MAX_ATTEMPTS: usize = 100_000;
 
 /// The corpus of one scenario: `total` documents, each with one embedding.
 #[derive(Debug, Clone)]
 pub(crate) struct Corpus {
     /// Documents, and embeddings, in the household and space.
     pub(crate) total: usize,
-    seed: u64,
-    base: Vec<f64>,
     queries: Vec<Vec<f32>>,
+    docs: Vec<Doc>,
+}
+
+/// Whether `distance` is more than [`ORDER_GUARD`] from every value in `taken` (sorted).
+fn spaced(taken: &[f64], distance: f64) -> bool {
+    let at = taken.partition_point(|x| *x < distance);
+    let below = at
+        .checked_sub(1)
+        .is_none_or(|i| distance - taken[i] > ORDER_GUARD);
+    let above = taken.get(at).is_none_or(|x| x - distance > ORDER_GUARD);
+    below && above
 }
 
 impl Corpus {
@@ -143,9 +181,14 @@ impl Corpus {
         Self::with_seed(total, SEED)
     }
 
+    /// Visible documents are accepted one by one: a candidate vector is kept only when, for
+    /// every query, its distance is more than [`ORDER_GUARD`] from the distance of every
+    /// visible document kept before and more than [`BOUNDARY_MARGIN`] from `MAX_DISTANCE`.
+    /// So the ranking of the visible set is strict under any evaluation order of pgvector,
+    /// whatever the page boundary or cut.
     fn with_seed(total: usize, seed: u64) -> Self {
         let base = Rng::for_stream(seed, u64::MAX).direction();
-        let queries = (0..QUERIES)
+        let queries: Vec<Vec<f32>> = (0..QUERIES)
             .map(|q| {
                 let jitter = Rng::for_stream(seed, u64::MAX - 1 - q as u64).direction();
                 let content: Vec<f64> = base
@@ -156,11 +199,62 @@ impl Corpus {
                 embed(&content)
             })
             .collect();
+        let mut kept: Vec<Vec<f64>> = vec![Vec::new(); QUERIES];
+        let mut docs = Vec::with_capacity(total);
+        for index in 0..total {
+            let mut rng = Rng::for_stream(seed, index as u64);
+            let terms: Vec<usize> = (0..QUERIES)
+                .filter(|_| rng.unit() < TERM_PROBABILITY)
+                .collect();
+            let visible = index * VISIBILITY_STRIDE % total < VISIBLE;
+            let mut attempts = 0;
+            let vector = loop {
+                let spread = 0.2 + 1.2 * rng.unit();
+                let content: Vec<f64> = base
+                    .iter()
+                    .zip(rng.direction())
+                    .map(|(base, noise)| base + spread * noise)
+                    .collect();
+                let vector = embed(&content);
+                if !visible {
+                    break vector;
+                }
+                let distances: Vec<f64> = queries
+                    .iter()
+                    .map(|query| cosine_distance(&vector, query))
+                    .collect();
+                let acceptable = distances.iter().zip(&kept).all(|(distance, taken)| {
+                    (distance - MAX_DISTANCE).abs() > BOUNDARY_MARGIN && spaced(taken, *distance)
+                });
+                if acceptable {
+                    for (distance, taken) in distances.iter().zip(&mut kept) {
+                        let at = taken.partition_point(|x| x < distance);
+                        taken.insert(at, *distance);
+                    }
+                    break vector;
+                }
+                attempts += 1;
+                assert!(
+                    attempts < MAX_ATTEMPTS,
+                    "document {index}: corpus too dense for ORDER_GUARD"
+                );
+            };
+            let words: Vec<String> = terms.iter().map(|&q| Self::term(q)).collect();
+            docs.push(Doc {
+                index,
+                object_id: Uuid::from_u128((0x0192_0000_0000_7000_8000_u128 << 48) | index as u128),
+                title: format!("Latency note {index:06}"),
+                body: format!("synthetic filler {}", words.join(" ")),
+                vector,
+                visible,
+                updated_secs: i64::try_from(index).unwrap_or(i64::MAX),
+                terms,
+            });
+        }
         Self {
             total,
-            seed,
-            base,
             queries,
+            docs,
         }
     }
 
@@ -172,47 +266,21 @@ impl Corpus {
 
     /// Document `index`.
     pub(crate) fn doc(&self, index: usize) -> Doc {
-        let mut rng = Rng::for_stream(self.seed, index as u64);
-        let terms: Vec<usize> = (0..QUERIES)
-            .filter(|_| rng.unit() < TERM_PROBABILITY)
-            .collect();
-        let vector = loop {
-            let spread = 0.2 + 1.2 * rng.unit();
-            let content: Vec<f64> = self
-                .base
-                .iter()
-                .zip(rng.direction())
-                .map(|(base, noise)| base + spread * noise)
-                .collect();
-            let vector = embed(&content);
-            let near_boundary = self.queries.iter().any(|query| {
-                (cosine_distance(&vector, query) - MAX_DISTANCE).abs() < BOUNDARY_MARGIN
-            });
-            if !near_boundary {
-                break vector;
-            }
-        };
-        let words: Vec<String> = terms.iter().map(|&q| Self::term(q)).collect();
-        Doc {
-            index,
-            object_id: Uuid::from_u128((0x0192_0000_0000_7000_8000_u128 << 48) | index as u128),
-            title: format!("Latency note {index:06}"),
-            body: format!("synthetic filler {}", words.join(" ")),
-            vector,
-            visible: index * VISIBILITY_STRIDE % self.total < VISIBLE,
-            updated_secs: i64::try_from(index).unwrap_or(i64::MAX),
-            terms,
-        }
+        self.docs[index].clone()
     }
 
     /// Every document in order.
     pub(crate) fn docs(&self) -> impl Iterator<Item = Doc> + '_ {
-        (0..self.total).map(|index| self.doc(index))
+        self.docs.iter().cloned()
     }
 
     /// The documents the measured caller can see.
     pub(crate) fn visible_docs(&self) -> Vec<Doc> {
-        self.docs().filter(|doc| doc.visible).collect()
+        self.docs
+            .iter()
+            .filter(|doc| doc.visible)
+            .cloned()
+            .collect()
     }
 }
 
@@ -347,7 +415,31 @@ mod tests {
         Corpus::new(EXACT_TOTAL)
     }
 
-    /// Every property the gate relies on, for `corpus`'s seed: `Ok` or the first violation.
+    fn order(hits: &[Hit]) -> Vec<usize> {
+        hits.iter().map(|hit| hit.index).collect()
+    }
+
+    /// The cosine distance of `a` and `b` as `f32` arithmetic computes it, with the sums
+    /// split over `lanes` accumulators (1 is sequential) and optionally fused.
+    fn f32_distance(a: &[f32], b: &[f32], lanes: usize, fused: bool) -> f64 {
+        let mut sums = vec![[0.0_f32; 3]; lanes];
+        for (i, (x, y)) in a.iter().zip(b).enumerate() {
+            let lane = &mut sums[i % lanes];
+            if fused {
+                lane[0] = x.mul_add(*y, lane[0]);
+                lane[1] = x.mul_add(*x, lane[1]);
+                lane[2] = y.mul_add(*y, lane[2]);
+            } else {
+                lane[0] += x * y;
+                lane[1] += x * x;
+                lane[2] += y * y;
+            }
+        }
+        let total = |k: usize| sums.iter().fold(0.0_f32, |sum, lane| sum + lane[k]);
+        1.0 - f64::from(total(0)) / (f64::from(total(1)) * f64::from(total(2))).sqrt()
+    }
+
+    /// Every property the gate relies on, for one corpus: `Ok` or the first violation.
     fn check(corpus: &Corpus) -> Result<(), String> {
         let visible = corpus.visible_docs();
         let manifest = BlobManifest::of(corpus);
@@ -359,17 +451,17 @@ mod tests {
             if plain.len() < DEPTH {
                 return Err(format!("query {q}: {} semantic candidates", plain.len()));
             }
-            for cut in [200, DEPTH] {
-                let gap = plain[cut].distance - plain[cut - 1].distance;
-                if gap <= MIN_CUT_GAP {
-                    return Err(format!("query {q}, cut {cut}: gap {gap:e}"));
+            // Every adjacent pair, so the top 200, the page boundary and both cuts.
+            for (rank, pair) in plain.windows(2).enumerate() {
+                let gap = pair[1].distance - pair[0].distance;
+                if gap <= ORDER_GUARD {
+                    return Err(format!("query {q}, rank {}: gap {gap:e}", rank + 1));
                 }
             }
             let marked = rank_visible(&visible, &mark(corpus.query_vector(q), 0xa5a5));
-            let order = |hits: &[Hit]| hits.iter().map(|hit| hit.index).collect::<Vec<_>>();
             if order(&plain) != order(&marked) {
                 return Err(format!(
-                    "query {q}: the marker changed the candidate set or order"
+                    "query {q}: the marker changed the candidates or order"
                 ));
             }
         }
@@ -393,15 +485,69 @@ mod tests {
             (manifest.docs, manifest.embeddings, manifest.visible),
             (4_000, 4_000, VISIBLE)
         );
-
-        let hnsw = Corpus::new(HNSW_TOTAL);
-        let visible = hnsw.docs().filter(|doc| doc.visible).count();
-        assert_eq!(visible, VISIBLE);
+        let hnsw = BlobManifest::of(&Corpus::new(HNSW_TOTAL));
+        assert_eq!(
+            (hnsw.docs, hnsw.embeddings, hnsw.visible),
+            (50_001, 50_001, VISIBLE)
+        );
     }
 
     #[test]
-    fn the_seed_gives_depth_distinct_cuts_and_a_marker_that_keeps_the_candidate_set() {
+    fn the_exact_arm_corpus_passes_every_check() {
         assert_eq!(check(&exact()), Ok(()));
+    }
+
+    #[test]
+    fn the_hnsw_arm_corpus_passes_every_check() {
+        assert_eq!(check(&Corpus::new(HNSW_TOTAL)), Ok(()));
+    }
+
+    #[test]
+    fn pgvector_summation_orders_rank_like_exact_arithmetic_within_the_error_bound() {
+        let corpus = exact();
+        let visible = corpus.visible_docs();
+        for q in 0..QUERIES {
+            let query = corpus.query_vector(q);
+            let reference = order(&rank_visible(&visible, query));
+            for (lanes, fused) in [
+                (1, false),
+                (1, true),
+                (4, false),
+                (8, false),
+                (8, true),
+                (16, true),
+            ] {
+                let mut ranked: Vec<(f64, usize)> = Vec::new();
+                for doc in &visible {
+                    let exact = cosine_distance(&doc.vector, query);
+                    let computed = f32_distance(&doc.vector, query, lanes, fused);
+                    assert!(
+                        (computed - exact).abs() < DISTANCE_ERROR,
+                        "query {q}, {lanes} lanes, fused {fused}: error {}",
+                        (computed - exact).abs()
+                    );
+                    if computed <= MAX_DISTANCE {
+                        ranked.push((computed, doc.index));
+                    }
+                }
+                ranked.sort_by(|a, b| a.0.total_cmp(&b.0));
+                let computed_order: Vec<usize> = ranked.iter().map(|(_, index)| *index).collect();
+                assert_eq!(
+                    computed_order, reference,
+                    "query {q}, {lanes} lanes, fused {fused}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn the_guard_derivation_matches_its_numbers() {
+        assert!(
+            (7.7e-6..7.8e-6).contains(&DISTANCE_ERROR),
+            "{DISTANCE_ERROR:e}"
+        );
+        let marker_scale = 1.0 / (1.0 + 16.0 * f64::from(MARKER_EPS).powi(2)).sqrt();
+        assert!(marker_scale * ORDER_GUARD > 2.0 * DISTANCE_ERROR);
     }
 
     #[test]
@@ -433,14 +579,18 @@ mod tests {
         assert_eq!(doc.vector.len(), DIM);
     }
 
-    /// Tries seeds 0 to 63 and writes each verdict to `search-latency-seed-search.txt` in
-    /// the temp directory; run by hand after changing the recipe:
-    /// `cargo test -p stube --test search_latency find_seed -- --ignored`.
+    /// Tries seeds 0 to 7 on both corpora and writes each verdict to
+    /// `search-latency-seed-search.txt` in the temp directory; run by hand after changing
+    /// the recipe: `cargo test -p stube --test search_latency find_seed -- --ignored`.
     #[test]
     #[ignore = "a development aid for choosing SEED, not a check"]
     fn find_seed() {
-        let verdicts: Vec<(u64, Result<(), String>)> = (0..64_u64)
-            .map(|seed| (seed, check(&Corpus::with_seed(EXACT_TOTAL, seed))))
+        let verdicts: Vec<(u64, Result<(), String>)> = (0..8_u64)
+            .map(|seed| {
+                let both = check(&Corpus::with_seed(EXACT_TOTAL, seed))
+                    .and_then(|()| check(&Corpus::with_seed(HNSW_TOTAL, seed)));
+                (seed, both)
+            })
             .collect();
         let mut report = String::new();
         for (seed, result) in &verdicts {
@@ -453,7 +603,7 @@ mod tests {
         .unwrap();
         assert!(
             verdicts.iter().any(|(_, result)| result.is_ok()),
-            "no seed below 64 passes"
+            "no seed below 8 passes"
         );
     }
 }
