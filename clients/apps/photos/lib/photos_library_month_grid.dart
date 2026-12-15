@@ -27,6 +27,7 @@ class PhotosLibraryMonthGrid extends StatelessWidget {
     this.imageForAsset,
     this.onThumbnailDemand,
     this.retryForAsset,
+    this.onLoadOlder,
     super.key,
   });
 
@@ -49,6 +50,10 @@ class PhotosLibraryMonthGrid extends StatelessWidget {
   final PhotosLibraryTileRetry? Function(PhotosTimelineBucketItem item)?
   retryForAsset;
 
+  /// Requests the next older month after a deliberate user scroll reaches the
+  /// end of this loaded month. The caller owns request and cursor state.
+  final VoidCallback? onLoadOlder;
+
   @override
   Widget build(BuildContext context) {
     final tokens = Theme.of(context).extension<StubeTokens>()!;
@@ -62,6 +67,7 @@ class PhotosLibraryMonthGrid extends StatelessWidget {
             constraints.maxHeight.isFinite && constraints.maxHeight < 420;
         final columns = constraints.maxWidth < 360 ? 2 : 3;
         return _PhotosLibraryVisibilityViewport(
+          onLoadOlder: onLoadOlder,
           slivers: <Widget>[
             SliverToBoxAdapter(
               child: Padding(
@@ -138,9 +144,13 @@ class _PhotosLibraryDayGroup {
 }
 
 class _PhotosLibraryVisibilityViewport extends StatefulWidget {
-  const _PhotosLibraryVisibilityViewport({required this.slivers});
+  const _PhotosLibraryVisibilityViewport({
+    required this.slivers,
+    this.onLoadOlder,
+  });
 
   final List<Widget> slivers;
+  final VoidCallback? onLoadOlder;
 
   @override
   State<_PhotosLibraryVisibilityViewport> createState() =>
@@ -152,6 +162,12 @@ class _PhotosLibraryVisibilityViewportState
   final ScrollController _controller = ScrollController();
   final ValueNotifier<int> _visibilityChanges = ValueNotifier<int>(0);
   bool _visibilityRefreshScheduled = false;
+  bool _userScrollActive = false;
+  bool _userScrolledTowardEnd = false;
+  bool _olderRequestedAtBoundary = false;
+  VoidCallback? _gestureOlderCallback;
+
+  static const double _olderLoadThreshold = 1;
 
   @override
   void dispose() {
@@ -160,9 +176,52 @@ class _PhotosLibraryVisibilityViewportState
     super.dispose();
   }
 
-  bool _onScroll(ScrollNotification _) => _scheduleVisibilityRefresh();
+  bool _onScroll(ScrollNotification notification) {
+    _scheduleVisibilityRefresh();
+    if (notification.metrics.extentAfter > _olderLoadThreshold) {
+      _olderRequestedAtBoundary = false;
+    }
 
-  bool _onMetrics(ScrollMetricsNotification _) => _scheduleVisibilityRefresh();
+    if (notification is ScrollStartNotification &&
+        notification.dragDetails != null) {
+      _userScrollActive = true;
+      _userScrolledTowardEnd = false;
+      _gestureOlderCallback = widget.onLoadOlder;
+    } else if (notification is ScrollUpdateNotification &&
+        notification.dragDetails != null) {
+      if (!_userScrollActive) {
+        _gestureOlderCallback = widget.onLoadOlder;
+      }
+      _userScrollActive = true;
+      if ((notification.scrollDelta ?? 0) > 0) {
+        _userScrolledTowardEnd = true;
+      }
+    } else if (notification is ScrollEndNotification) {
+      final metrics = notification.metrics;
+      final onLoadOlder = widget.onLoadOlder;
+      if (_userScrollActive &&
+          _userScrolledTowardEnd &&
+          !_olderRequestedAtBoundary &&
+          metrics.maxScrollExtent > 0 &&
+          metrics.extentAfter <= _olderLoadThreshold &&
+          onLoadOlder != null &&
+          identical(_gestureOlderCallback, onLoadOlder)) {
+        _olderRequestedAtBoundary = true;
+        onLoadOlder();
+      }
+      _userScrollActive = false;
+      _userScrolledTowardEnd = false;
+      _gestureOlderCallback = null;
+    }
+    return false;
+  }
+
+  bool _onMetrics(ScrollMetricsNotification notification) {
+    if (notification.metrics.extentAfter > _olderLoadThreshold) {
+      _olderRequestedAtBoundary = false;
+    }
+    return _scheduleVisibilityRefresh();
+  }
 
   bool _onSizeChanged(SizeChangedLayoutNotification _) =>
       _scheduleVisibilityRefresh();
@@ -189,6 +248,7 @@ class _PhotosLibraryVisibilityViewportState
           child: SizeChangedLayoutNotifier(
             child: CustomScrollView(
               controller: _controller,
+              physics: const AlwaysScrollableScrollPhysics(),
               slivers: widget.slivers,
             ),
           ),
