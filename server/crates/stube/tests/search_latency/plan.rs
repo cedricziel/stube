@@ -56,15 +56,36 @@ pub(crate) struct Plan {
 }
 
 /// Every `auto_explain` plan of a measured statement in `log`, in log order.
-pub(crate) fn extract_plans(log: &str) -> Vec<Plan> {
+///
+/// Fails closed: an entry whose JSON cannot be read (truncated, or another process's log
+/// line written into it) could be the plan of a request the binding must match, so it is an
+/// error, never skipped.
+pub(crate) fn extract_plans(log: &str) -> Result<Vec<Plan>, String> {
     let mut plans = Vec::new();
-    for (at, _) in log.match_indices("plan:") {
-        let rest = log[at + "plan:".len()..].trim_start();
-        let Some(Ok(document)) = serde_json::Deserializer::from_str(rest)
+    let mut offset = 0;
+    for (number, line) in log.split_inclusive('\n').enumerate() {
+        offset += line.len();
+        let header = line.trim_end();
+        if !(header.contains("duration:") && header.ends_with("plan:")) {
+            continue;
+        }
+        let document = match serde_json::Deserializer::from_str(&log[offset..])
             .into_iter::<Value>()
             .next()
-        else {
-            continue;
+        {
+            Some(Ok(document)) => document,
+            Some(Err(error)) => {
+                return Err(format!(
+                    "the plan entry at log line {} is unreadable: {error}",
+                    number + 1
+                ));
+            }
+            None => {
+                return Err(format!(
+                    "the plan entry at log line {} has no plan",
+                    number + 1
+                ));
+            }
         };
         let Some(statement) = document["Query Text"].as_str().and_then(Statement::of) else {
             continue;
@@ -75,7 +96,7 @@ pub(crate) fn extract_plans(log: &str) -> Vec<Plan> {
             root: document["Plan"].clone(),
         });
     }
-    plans
+    Ok(plans)
 }
 
 /// Parses `$1 = 'a', $2 = NULL, $3 = 'it''s'`.
@@ -128,6 +149,20 @@ fn nodes<'a>(node: &'a Value, found: &mut Vec<&'a Value>) {
     }
 }
 
+/// `distance <= <max distance>`, as PostgreSQL prints a filter on the candidate column.
+fn is_distance_filter(filter: &str) -> bool {
+    filter.contains("distance") && filter.contains("<=")
+}
+
+#[expect(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "PostgreSQL prints a non-negative row count, possibly as a decimal"
+)]
+fn actual_rows(node: &Value) -> Option<u64> {
+    node["Actual Rows"].as_f64().map(|rows| rows.round() as u64)
+}
+
 impl Plan {
     fn all_nodes(&self) -> Vec<&Value> {
         let mut found = Vec::new();
@@ -136,17 +171,35 @@ impl Plan {
     }
 
     /// The actual rows of the first node of `node_type` in plan order.
-    #[expect(
-        clippy::cast_possible_truncation,
-        clippy::cast_sign_loss,
-        reason = "PostgreSQL prints a non-negative row count, possibly as a decimal"
-    )]
     pub(crate) fn rows_of(&self, node_type: &str) -> Option<u64> {
         self.all_nodes()
             .into_iter()
             .find(|node| node["Node Type"] == node_type)
-            .and_then(|node| node["Actual Rows"].as_f64())
-            .map(|rows| rows.round() as u64)
+            .and_then(actual_rows)
+    }
+
+    /// The rows after the distance predicate: the actual rows of the one node whose `Filter`
+    /// is that predicate, which must sit above the `Limit` (a single-use candidate set is
+    /// inlined, so PostgreSQL shows it as a `Subquery Scan` over the `Limit`, not a `CTE
+    /// Scan`). No such node, or more than one, is an error.
+    fn rows_after_distance_filter(&self) -> Result<u64, String> {
+        let holders: Vec<&Value> = self
+            .all_nodes()
+            .into_iter()
+            .filter(|node| node["Filter"].as_str().is_some_and(is_distance_filter))
+            .collect();
+        let [holder] = holders.as_slice() else {
+            return Err(format!(
+                "{} nodes hold the distance predicate, expected 1",
+                holders.len()
+            ));
+        };
+        let mut below = Vec::new();
+        nodes(holder, &mut below);
+        if !below.iter().any(|node| node["Node Type"] == "Limit") {
+            return Err("the distance predicate is not applied above the Limit".to_owned());
+        }
+        actual_rows(holder).ok_or_else(|| "the filter node reports no actual rows".to_owned())
     }
 
     /// Whether any node scans an `search_embeddings_hnsw_*` index.
@@ -249,10 +302,10 @@ fn check(plan: &Plan, want: &Expect) -> Result<(), String> {
         ));
     }
     if let Some(filtered) = want.filtered_rows {
-        let rows = plan.rows_of("CTE Scan");
-        if rows != Some(filtered) {
+        let rows = plan.rows_after_distance_filter()?;
+        if rows != filtered {
             return Err(format!(
-                "rows after the distance predicate {rows:?}, expected {filtered}"
+                "rows after the distance predicate {rows}, expected {filtered}"
             ));
         }
     }
@@ -325,7 +378,11 @@ mod tests {
 
     /// The binding of what a log holds to what the record expects.
     fn bound(log: &str, expected: &[Expect]) -> Result<(), String> {
-        bind(&extract_plans(log), expected)
+        bind(&extract_plans(log)?, expected)
+    }
+
+    fn plans(log: &str) -> Vec<Plan> {
+        extract_plans(log).unwrap()
     }
 
     fn lexical_entry(token: &str, limit: u64, rows: u64) -> String {
@@ -403,11 +460,11 @@ mod tests {
             "LOG:  checkpoint starting: time\n"
         );
 
-        let plans = extract_plans(&log);
+        let found = plans(&log);
 
-        assert_eq!(plans.len(), 1);
-        assert_eq!(plans[0].statement, Statement::Lexical);
-        assert_eq!(plans[0].rows_of("Limit"), Some(200));
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].statement, Statement::Lexical);
+        assert_eq!(found[0].rows_of("Limit"), Some(200));
     }
 
     #[test]
@@ -419,7 +476,7 @@ mod tests {
         );
 
         let result = bind(
-            &extract_plans(&log),
+            &plans(&log),
             &[
                 lexical_expect("zqabc12345x1", 800, 800),
                 semantic_expect(1, 800, 800, Some(640), false),
@@ -434,10 +491,7 @@ mod tests {
         let log = lexical_entry("zqabc12345x1", 200, 200);
 
         assert_eq!(
-            bind(
-                &extract_plans(&log),
-                &[lexical_expect("zqabc12345x1", 200, 200)]
-            ),
+            bind(&plans(&log), &[lexical_expect("zqabc12345x1", 200, 200)]),
             Ok(())
         );
     }
@@ -449,28 +503,20 @@ mod tests {
         let wanted = [lexical_expect("zqabc12345x1", 800, 800)];
 
         assert!(
-            bind(&extract_plans(&format!("{one}{one}")), &wanted).is_err(),
+            bind(&plans(&format!("{one}{one}")), &wanted).is_err(),
             "duplicate plan"
         );
         assert!(
-            bind(&extract_plans(&format!("{one}{two}")), &wanted).is_err(),
+            bind(&plans(&format!("{one}{two}")), &wanted).is_err(),
             "unrecorded request"
         );
         assert!(bind(&[], &wanted).is_err(), "missing plan");
         assert!(
-            bind(
-                &extract_plans(&lexical_entry("zqabc12345x1", 200, 200)),
-                &wanted
-            )
-            .is_err(),
+            bind(&plans(&lexical_entry("zqabc12345x1", 200, 200)), &wanted).is_err(),
             "bound LIMIT 200 instead of 800"
         );
         assert!(
-            bind(
-                &extract_plans(&lexical_entry("zqabc12345x1", 800, 640)),
-                &wanted
-            )
-            .is_err(),
+            bind(&plans(&lexical_entry("zqabc12345x1", 800, 640)), &wanted).is_err(),
             "640 of 800 rows"
         );
     }
@@ -480,30 +526,12 @@ mod tests {
         let hnsw = semantic_entry(9, 800, 800, 700, true);
         let exact = semantic_entry(9, 800, 800, 700, false);
 
+        assert!(bind(&plans(&hnsw), &[semantic_expect(9, 800, 800, None, true)]).is_ok());
+        assert!(bind(&plans(&hnsw), &[semantic_expect(9, 800, 800, None, false)]).is_err());
+        assert!(bind(&plans(&exact), &[semantic_expect(9, 800, 800, None, true)]).is_err());
         assert!(
             bind(
-                &extract_plans(&hnsw),
-                &[semantic_expect(9, 800, 800, None, true)]
-            )
-            .is_ok()
-        );
-        assert!(
-            bind(
-                &extract_plans(&hnsw),
-                &[semantic_expect(9, 800, 800, None, false)]
-            )
-            .is_err()
-        );
-        assert!(
-            bind(
-                &extract_plans(&exact),
-                &[semantic_expect(9, 800, 800, None, true)]
-            )
-            .is_err()
-        );
-        assert!(
-            bind(
-                &extract_plans(&semantic_entry(9, 800, 640, 600, true)),
+                &plans(&semantic_entry(9, 800, 640, 600, true)),
                 &[semantic_expect(9, 800, 800, None, true)]
             )
             .is_err(),
@@ -519,10 +547,7 @@ mod tests {
             &lexical_plan(200),
         );
 
-        let result = bind(
-            &extract_plans(&log),
-            &[lexical_expect("zqabc12345x1", 200, 200)],
-        );
+        let result = bind(&plans(&log), &[lexical_expect("zqabc12345x1", 200, 200)]);
 
         assert!(result.unwrap_err().contains("no visible array"));
     }
