@@ -8,6 +8,7 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart' as http_testing;
 import 'package:material_ui/material_ui.dart';
 import 'package:photos/photos_library_month_loader.dart';
+import 'package:photos/photos_library_navigation.dart';
 import 'package:photos/photos_library_screen.dart';
 import 'package:photos/photos_library_still_preview.dart';
 import 'package:photos/photos_library_thumbnail_loader.dart';
@@ -110,9 +111,13 @@ class _Rig {
   final deniedThumbnails = <String>{};
   final focusLog = <_Focus>[];
   final retiredScopes = <FocusScopeNode>[];
+  final onCreateLoader = <VoidCallback>[];
   final navigator = GlobalKey<NavigatorState>();
+  Key? screenKey;
   var active = true;
   var refreshRequest = 0;
+  var padded = false;
+  var twoMonths = false;
 
   Future<AccountSession> session(String account) async {
     final locks = (await tester.runAsync(
@@ -155,15 +160,20 @@ class _Rig {
   }
 
   Widget _screen(AccountSession session) => PhotosLibraryScreen(
+    key: screenKey,
     session: session,
     stillPreviewDriver: driver,
     refreshRequest: refreshRequest,
     isSessionActive: (_) => active,
     createLoader: (_) {
+      for (final probe in onCreateLoader) {
+        probe();
+      }
       final loader = PhotosLibraryMonthLoader(
         readBuckets: () async => PhotosTimelineBucketList.fromJson({
           'buckets': [
             {'count': 3, 'etag': 'e1', 'key': '2026-04'},
+            if (twoMonths) {'count': 3, 'etag': 'e2', 'key': '2026-03'},
           ],
         }),
         readMonth: (_) async => PhotosTimelineBucketContents.fromJson({
@@ -186,12 +196,25 @@ class _Rig {
     createPreviewClient: ({required session, required isCurrent}) => client,
   );
 
-  Widget app(AccountSession session) => MaterialApp(
-    theme: StubeTheme.light(),
-    navigatorKey: navigator,
-    navigatorObservers: [observer],
-    home: Scaffold(body: _screen(session)),
-  );
+  Widget app(AccountSession session, {bool keyed = false}) {
+    final screen = _screen(session);
+    return MaterialApp(
+      theme: StubeTheme.light(),
+      navigatorKey: navigator,
+      navigatorObservers: [observer],
+      home: keyed
+          ? PhotosLibraryNavigation(
+              key: ObjectKey(session),
+              library: screen,
+              albums: const SizedBox.shrink(),
+              accountName: 'Synthetic',
+              onAccount: () {},
+            )
+          : Scaffold(
+              body: padded ? Padding(padding: .zero, child: screen) : screen,
+            ),
+    );
+  }
 
   Finder tile(PhotosTimelineBucketItem item) =>
       find.byKey(ValueKey('photos-library-item-${item.id}'));
@@ -232,8 +255,8 @@ class _Rig {
     focusLog.add(_Focus(node.debugLabel ?? '$node', _stale(node)));
   }
 
-  Future<void> mount(AccountSession session) async {
-    await tester.pumpWidget(app(session));
+  Future<void> mount(AccountSession session, {bool keyed = false}) async {
+    await tester.pumpWidget(app(session, keyed: keyed));
     await settle(tester, done: () => tile(_a).evaluate().isNotEmpty);
   }
 
@@ -348,6 +371,11 @@ class _Rig {
 }
 
 void main() {
+  /// The viewer's retire callback, as the Library handed it to the viewer.
+  VoidCallback retireCallback(WidgetTester tester) => tester
+      .widget<PhotosLibraryStillPreview>(find.byType(PhotosLibraryStillPreview))
+      .onAutomaticRetire;
+
   const causes = ['403', '404', '401', 'grid'];
   testWidgets(
     'photos_library_still_auto_dismissal_never_refocuses_a_tile_later',
@@ -407,5 +435,239 @@ void main() {
       }
     },
     timeout: const Timeout(Duration(minutes: 8)),
+  );
+
+  testWidgets(
+    'photos_library_still_automatic_retire_disables_stale_scope_when_session_inactive_without_invalidate',
+    (tester) async {
+      platform(TargetPlatform.android);
+      final rig = _Rig(tester);
+      final session = await rig.session('inactive');
+      await rig.mount(session);
+      final old = await rig.open(_a);
+      var disabledAtLeave = false;
+      rig.observer.onLeave = () => disabledAtLeave = !old.canRequestFocus;
+
+      // A loader notification re-checks ownership; the screen is not rebuilt
+      // and its ownership counter does not move.
+      rig.active = false;
+      final months = rig.months.last;
+      months.removeAcceptedItem(months.captureAcceptedMonth('2026-04')!, _c);
+      expect(old.canRequestFocus, isFalse, reason: 'disabled before any pump');
+      await rig.untilClosed();
+      expect(disabledAtLeave, isTrue, reason: 'disabled before the pop');
+      rig.expectNoStaleFocus();
+      rig.active = true;
+      await tester.pumpWidget(rig.app(session));
+      await settle(tester, done: () => rig.tile(_a).evaluate().isNotEmpty);
+      await rig.expectReplacementTakesFocus(old, _a);
+    },
+  );
+
+  testWidgets('photos_library_still_stale_callback_after_epoch_moved_is_noop', (
+    tester,
+  ) async {
+    platform(TargetPlatform.android);
+    final rig = _Rig(tester);
+    final session = await rig.session('stale');
+    await rig.mount(session);
+    final first = await rig.open(_a);
+    final callback = retireCallback(tester);
+    rig.client.fail(_a, _forbidden, 403);
+    await rig.untilClosed();
+    await tester.pumpAndSettle();
+    final second = rig.gridScope(_b);
+    expect(identical(first, second), isFalse, reason: 'epoch 1 is live');
+
+    callback();
+    callback();
+    await tester.pumpAndSettle();
+    expect(second.canRequestFocus, isTrue, reason: 'a stale callback is inert');
+    expect(identical(rig.gridScope(_b), second), isTrue, reason: 'no rebump');
+    await rig.expectReplacementTakesFocus(first, _b);
+  });
+
+  testWidgets(
+    'photos_library_still_session_replacement_during_build_disables_old_scope_and_replaces_it',
+    (tester) async {
+      platform(TargetPlatform.android);
+      final rig = _Rig(tester);
+      final first = await rig.session('first');
+      final second = await rig.session('second');
+      await rig.mount(first);
+      final old = await rig.open(_a);
+      // The screen's didUpdateWidget builds the new loader after it revoked.
+      var disabledInBuild = false;
+      rig.onCreateLoader.add(() => disabledInBuild = !old.canRequestFocus);
+
+      await tester.pumpWidget(rig.app(second));
+      expect(disabledInBuild, isTrue, reason: 'disabled during the build');
+      expect(old.canRequestFocus, isFalse);
+      await settle(tester, done: () => rig.tile(_a).evaluate().isNotEmpty);
+      rig.expectNoStaleFocus();
+      await rig.expectReplacementTakesFocus(old, _a);
+    },
+  );
+
+  testWidgets(
+    'photos_library_still_keyed_session_replacement_never_restores_old_tile',
+    (tester) async {
+      // The keyed tree is the one signed_in_screen.dart builds: ObjectKey(session).
+      platform(TargetPlatform.android);
+      final rig = _Rig(tester);
+      final first = await rig.session('first');
+      final second = await rig.session('second');
+      await rig.mount(first, keyed: true);
+      final old = await rig.open(_a);
+
+      await tester.pumpWidget(rig.app(second, keyed: true));
+      expect(old.canRequestFocus, isFalse, reason: 'deactivate disabled it');
+      await rig.untilClosed();
+      await settle(tester, done: () => rig.tile(_a).evaluate().isNotEmpty);
+      rig.expectNoStaleFocus();
+      expect(
+        tester.takeException(),
+        isNull,
+        reason: 'dispose skipped the bump',
+      );
+      await rig.expectReplacementTakesFocus(old, _a);
+    },
+  );
+
+  testWidgets(
+    'photos_library_still_rebuild_before_bump_does_not_reenable_old_node',
+    (tester) async {
+      platform(TargetPlatform.android);
+      final rig = _Rig(tester);
+      final session = await rig.session('rebuild');
+      await rig.mount(session);
+      final old = await rig.open(_a);
+      // Registered before the retirement, so it runs before the bump, after the
+      // build that the refresh below forces in the same frame.
+      var enabledAfterRebuild = true;
+      var oldNodeStillMounted = false;
+      tester.binding.addPostFrameCallback((_) {
+        enabledAfterRebuild = old.canRequestFocus;
+        oldNodeStillMounted = old.parent != null;
+      });
+      rig.client.fail(_a, _forbidden, 403);
+      rig.refreshRequest++;
+      await tester.pumpWidget(rig.app(session));
+      expect(oldNodeStillMounted, isTrue, reason: 'rebuilt before the bump');
+      expect(
+        enabledAfterRebuild,
+        isFalse,
+        reason: 'a rebuild did not re-enable',
+      );
+      await rig.untilClosed();
+      await settle(tester, done: () => rig.tile(_b).evaluate().isNotEmpty);
+      rig.expectNoStaleFocus();
+      await rig.expectReplacementTakesFocus(old, _b);
+    },
+  );
+
+  testWidgets(
+    'photos_library_still_same_session_inactive_disables_and_replaces',
+    (tester) async {
+      platform(TargetPlatform.android);
+      final rig = _Rig(tester);
+      final session = await rig.session('same');
+      await rig.mount(session);
+      final old = await rig.open(_a);
+
+      rig.active = false;
+      await tester.pumpWidget(rig.app(session));
+      expect(old.canRequestFocus, isFalse);
+      await rig.untilClosed();
+      rig.active = true;
+      await tester.pumpWidget(rig.app(session));
+      await settle(tester, done: () => rig.tile(_a).evaluate().isNotEmpty);
+      rig.expectNoStaleFocus();
+      await rig.expectReplacementTakesFocus(old, _a);
+    },
+  );
+
+  testWidgets(
+    'photos_library_still_library_unmounted_before_bump_does_nothing',
+    (tester) async {
+      platform(TargetPlatform.android);
+      for (final whileOpen in [false, true]) {
+        final rig = _Rig(tester);
+        final session = await rig.session('unmount');
+        await rig.mount(session);
+        final old = await rig.open(_a);
+        if (!whileOpen) rig.client.fail(_a, _forbidden, 403);
+        // Unmounting runs dispose, which revokes the viewer, before the bump.
+        await tester.pumpWidget(const SizedBox());
+        await tester.pumpAndSettle();
+        expect(old.canRequestFocus, isFalse, reason: 'whileOpen=$whileOpen');
+        expect(
+          tester.takeException(),
+          isNull,
+          reason: 'no setState after dispose',
+        );
+        rig.expectNoStaleFocus();
+      }
+    },
+  );
+
+  testWidgets(
+    'photos_library_still_benign_month_load_and_manual_back_leave_grid_scope_focusable',
+    (tester) async {
+      platform(TargetPlatform.android);
+      final rig = _Rig(tester)..twoMonths = true;
+      final session = await rig.session('benign');
+      await rig.mount(session);
+      final scope = await rig.open(_a);
+
+      unawaited(rig.months.last.loadMonth('2026-03'));
+      await tester.pump();
+      await tester.pump();
+      expect(rig.viewerOpen, isTrue, reason: 'a month load keeps the viewer');
+      expect(scope.canRequestFocus, isTrue);
+
+      await tester.tap(find.byTooltip('Back to Library'));
+      await tester.pumpAndSettle();
+      expect(scope.canRequestFocus, isTrue, reason: 'manual Back is benign');
+      expect(identical(rig.gridScope(_a), scope), isTrue, reason: 'not bumped');
+      expect(rig.tileNode(_a).hasPrimaryFocus, isTrue, reason: 'Back restores');
+
+      // An automatic retirement afterwards still disables and replaces it.
+      rig.focusLog.clear();
+      await rig.open(_a);
+      rig.client.fail(_a, _forbidden, 403);
+      await rig.untilClosed();
+      await tester.pumpAndSettle();
+      expect(scope.canRequestFocus, isFalse);
+      await rig.expectReplacementTakesFocus(scope, _b);
+    },
+  );
+
+  testWidgets(
+    'photos_library_tiles_remain_focusable_after_load_refresh_and_reparent_without_viewer',
+    (tester) async {
+      platform(TargetPlatform.android);
+      final rig = _Rig(tester)..screenKey = GlobalKey();
+      final session = await rig.session('plain');
+      Future<void> expectFocusable(String when) async {
+        final scope = rig.gridScope(_b);
+        expect(scope.canRequestFocus, isTrue, reason: when);
+        final node = rig.tileNode(_b)..requestFocus();
+        await tester.pump();
+        expect(node.hasPrimaryFocus, isTrue, reason: when);
+        expect(scope.canRequestFocus, isTrue, reason: when);
+      }
+
+      await rig.mount(session);
+      await expectFocusable('first load');
+      rig.refreshRequest++;
+      await tester.pumpWidget(rig.app(session));
+      await settle(tester, done: () => rig.tile(_b).evaluate().isNotEmpty);
+      await expectFocusable('refresh');
+      rig.padded = true;
+      await tester.pumpWidget(rig.app(session));
+      await tester.pump();
+      await expectFocusable('reparent');
+    },
   );
 }
