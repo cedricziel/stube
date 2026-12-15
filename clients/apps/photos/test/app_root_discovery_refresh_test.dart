@@ -4,11 +4,12 @@
 
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
-import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:photos/app_root.dart';
 import 'package:photos/main.dart';
 import 'package:stube_core/stube_core.dart';
@@ -132,6 +133,11 @@ void main() {
     expect(state.discovery!.snapshot.status, DiscoveryStatus.pending);
 
     await tester.pumpWidget(const SizedBox());
+    expect(
+      tester.binding.removeObserver(state),
+      isFalse,
+      reason: 'dispose already removed the lifecycle observer',
+    );
     final after = refreshes();
     gate!.complete();
     await foreground(tester);
@@ -148,4 +154,56 @@ void main() {
       reason: 'the round in flight was abandoned, not applied',
     );
   });
+
+  testWidgets('only_the_first_restore_labels_the_launch', (tester) async {
+    await real(tester, () => phone.seed());
+    late _BusyOnce sessions;
+    await tester.pumpWidget(
+      StubeApp(
+        httpClient: network(),
+        openStorage: phone.open,
+        secrets: phone.secrets,
+        lockTimeout: const Duration(milliseconds: 200),
+        createSessions: (base) => sessions = _BusyOnce(base, phone.secrets),
+      ),
+    );
+    await settle(tester);
+    final state = tester.state<AppRootState>(find.byType(AppRoot));
+    expect(find.textContaining('Another task is using'), findsOneWidget);
+    expect(state.lastDiscoveryTrigger, isNull, reason: 'nothing was bound');
+    expect(refreshes(), 0);
+
+    await tester.tap(find.widgetWithText(FilledButton, 'Try again'));
+    await settle(
+      tester,
+      done: () => find.bySemanticsLabel('Account, Alex').evaluate().isNotEmpty,
+    );
+
+    expect(sessions.restores, 2);
+    expect(
+      state.lastDiscoveryTrigger,
+      DiscoveryTrigger.accountChange,
+      reason: 'the first restore found the storage busy; this one is a retry',
+    );
+    expect(refreshes(), 1);
+  });
+}
+
+/// The first restore finds the storage busy, as when another task holds the accounts.
+class _BusyOnce extends AccountSessions {
+  _BusyOnce(Directory base, SecretStore secrets)
+    : super(
+        base: base,
+        secrets: secrets,
+        hooks: const AccountSignOutHooks.none(),
+        restoreLockTimeout: const Duration(milliseconds: 60),
+        storageLockTimeout: const Duration(milliseconds: 60),
+      );
+
+  var restores = 0;
+
+  @override
+  Future<RestoreResult> restore(List<Server> servers) => restores++ == 0
+      ? Future.value(RestoreResult(storage: RestoreStorage.busy))
+      : super.restore(servers);
 }
