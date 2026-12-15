@@ -42,17 +42,17 @@ Before any Previous or Next is exposed, the viewer SHALL bind its ownership guar
 #### Scenario: A covered viewer's own typed denial
 
 - **WHEN** another route covers the viewer, with or without an earlier move from A to B, and the current asset's own held response answers typed 403 `urn:stube:problem:forbidden` or 404 `urn:stube:problem:not-found`
-- **THEN** only that asset is quarantined, its bytes, decoded entry, image and semantics are gone after the first frame, with nothing left offstage, only the viewer's own route is removed, and the covering route keeps focus
+- **THEN** only that asset is quarantined, from the first frame after retirement it has no bytes, decoded entry or image, only the viewer's own route is removed and it is unmounted, and the covering route keeps focus
 
 #### Scenario: A covered viewer's own 401
 
 - **WHEN** another route covers the viewer, with or without an earlier move from A to B, and the current asset's own held response answers 401
-- **THEN** nothing is quarantined and nobody is signed out, the Library shows its reauthentication status, the viewer's bytes, decoded entry, image and semantics are gone after the first frame, with nothing left offstage, only the viewer's own route is removed, and the covering route keeps focus
+- **THEN** nothing is quarantined and nobody is signed out, the Library shows its reauthentication status, from the first frame after retirement the viewer has no bytes, decoded entry or image, only its own route is removed and it is unmounted, and the covering route keeps focus
 
 #### Scenario: The grid quarantines the current asset while covered
 
 - **WHEN** another route covers the viewer, with or without an earlier move from A to B, and the grid's own thumbnail request for the current asset answers typed 403 `urn:stube:problem:forbidden` or 404 `urn:stube:problem:not-found`
-- **THEN** the current asset is quarantined, its bytes, decoded entry, image and semantics are gone after the first frame, with nothing left offstage, only the viewer's own route is removed, and the covering route keeps focus
+- **THEN** the current asset is quarantined, from the first frame after retirement it has no bytes, decoded entry or image, only the viewer's own route is removed and it is unmounted, and the covering route keeps focus
 
 #### Scenario: Late errors after navigation are inert
 
