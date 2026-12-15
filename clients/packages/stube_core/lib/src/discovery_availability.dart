@@ -405,7 +405,9 @@ final class DiscoveryAvailability {
     }
     final hold = _holdAhead(_identity!.origin);
     if (hold != null) {
-      return Future.value(_result(null, hold));
+      return round != null && round.inflight
+          ? _join(round)
+          : Future.value(_result(null, hold));
     }
     if (foreground &&
         inWindow &&
@@ -554,6 +556,15 @@ final class DiscoveryAvailability {
     } on Object {
       result = const DiscoveryFetchFailed(DiscoveryFailureReason.unreachable);
     }
+    final retryAt = switch (result) {
+      DiscoveryFetchFailed(:final retryAt) => retryAt,
+      DiscoveryFetchSuperseded(:final retryAt) => retryAt,
+      DiscoveryFetched() => null,
+    };
+    final kept = _holds[round.key];
+    if (retryAt != null && (kept == null || retryAt.isAfter(kept))) {
+      _holds[round.key] = retryAt;
+    }
     if (!_isCurrent(round)) {
       return;
     }
@@ -579,9 +590,6 @@ final class DiscoveryAvailability {
         _failure = reason;
         _retryAt = retryAt;
         round.failure = reason;
-        if (retryAt != null) {
-          _holds[round.key] = retryAt;
-        }
       case DiscoveryFetchSuperseded():
         _status = DiscoveryStatus.failed;
         _failure = DiscoveryFailureReason.unreachable;
