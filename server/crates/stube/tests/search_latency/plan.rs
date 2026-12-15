@@ -270,10 +270,10 @@ fn check(plan: &Plan, want: &Expect) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::seed::{Corpus, mark};
+    use crate::seed::{Corpus, EXACT_TOTAL, mark};
 
     fn vector(ordinal: u16) -> String {
-        let v = mark(&Corpus::query_vector(0), ordinal);
+        let v = mark(Corpus::new(EXACT_TOTAL).query_vector(0), ordinal);
         format!(
             "[{}]",
             v.iter()
