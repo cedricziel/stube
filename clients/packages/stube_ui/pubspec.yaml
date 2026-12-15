@@ -11,7 +11,7 @@ environment:
 dependencies:
   flutter:
     sdk: flutter
-  flutter_svg: ^2.5.1
+  flutter_svg: ^2.6.0
   material_ui: ^1.13.0
   stube_api: ^0.1.0
   stube_tokens: ^0.1.0
