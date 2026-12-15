@@ -718,6 +718,42 @@ void main() {
       loader.dispose();
     },
   );
+
+  test(
+    'accepted month identity survives item removal, not a server refresh',
+    () async {
+      var monthReads = 0;
+      final loader = _loader(
+        readBuckets: () async => _bucketListFor(['2026-07']),
+        readMonth: (key) async => _monthWithIds(
+          key,
+          monthReads++ == 0
+              ? [
+                  'stube:photos:asset:018f0f3e-8b2a-7c11-9a4d-6d10a2b3c4d5',
+                  'stube:photos:asset:018f0f3e-8b2a-7c11-9a4d-6d10a2b3c4d6',
+                ]
+              : const [],
+        ),
+      );
+      addTearDown(loader.dispose);
+
+      await loader.loadLatest();
+      final original = loader.captureAcceptedMonth('2026-07')!;
+      final originalItems = loader.loadedMonths['2026-07']!;
+      expect(loader.isServerEmptyMonth('2026-07'), isFalse);
+
+      expect(loader.removeAcceptedItem(original, originalItems.first), isTrue);
+      expect(loader.captureAcceptedMonth('2026-07'), same(original));
+      expect(loader.removeAcceptedItem(original, originalItems.last), isTrue);
+      expect(loader.loadedMonths['2026-07'], isEmpty);
+      expect(loader.isServerEmptyMonth('2026-07'), isFalse);
+
+      await loader.loadLatest();
+      final refreshed = loader.captureAcceptedMonth('2026-07')!;
+      expect(refreshed, isNot(same(original)));
+      expect(loader.isServerEmptyMonth('2026-07'), isTrue);
+    },
+  );
 }
 
 PhotosLibraryMonthLoader _loader({

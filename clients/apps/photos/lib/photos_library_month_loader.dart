@@ -223,31 +223,70 @@ class PhotosLibraryMonthLoader extends ChangeNotifier {
   /// without allowing an old request to mutate a refreshed or replaced month.
   PhotosLibraryAcceptedMonth? captureAcceptedMonth(String key) {
     final items = _loadedMonths[key];
+    final accepted = _acceptedMonths[key];
     final generation = _contextGeneration;
     final refresh = _contextRefreshGeneration;
     if (items == null ||
+        accepted == null ||
         generation == null ||
         refresh == null ||
         !_isCurrent(generation, refresh)) {
       return null;
     }
-    return PhotosLibraryAcceptedMonth._(this, key, items, generation, refresh);
+    return accepted;
   }
 
-  /// Removes [item] only from the exact accepted body captured by [accepted].
-  /// Returns false when a refresh, session switch or newer body superseded it.
+  /// Accepted bodies that remain inside the loader's three-month window.
+  Map<PhotosLibraryAcceptedMonth, List<PhotosTimelineBucketItem>>
+  get acceptedMonths {
+    final result =
+        <PhotosLibraryAcceptedMonth, List<PhotosTimelineBucketItem>>{};
+    for (final key in _monthKeys) {
+      final accepted = _acceptedMonths[key];
+      final items = _loadedMonths[key];
+      if (accepted != null && items != null && _isRetained(key)) {
+        result[accepted] = items;
+      }
+    }
+    return Map.unmodifiable(result);
+  }
+
+  /// Whether this exact server response still owns a retained month.
+  bool isAcceptedMonth(PhotosLibraryAcceptedMonth accepted) =>
+      identical(accepted._loader, this) &&
+      identical(_acceptedMonths[accepted.key], accepted) &&
+      _loadedMonths.containsKey(accepted.key) &&
+      _isRetained(accepted.key) &&
+      _isCurrent(accepted._generation, accepted._refreshGeneration) &&
+      _contextGeneration == accepted._generation &&
+      _contextRefreshGeneration == accepted._refreshGeneration;
+
+  /// Whether [item]'s exact rendition is still in the accepted server body.
+  bool containsAcceptedItem(
+    PhotosLibraryAcceptedMonth accepted,
+    PhotosTimelineBucketItem item,
+  ) =>
+      isAcceptedMonth(accepted) &&
+      (_loadedMonths[accepted.key]?.any(
+            (candidate) =>
+                candidate.id == item.id && candidate.thumbV == item.thumbV,
+          ) ??
+          false);
+
+  /// Whether the accepted server response, before item-level denials, was empty.
+  bool isServerEmptyMonth(String key) =>
+      _acceptedMonths[key]?.serverWasEmpty == true &&
+      isAcceptedMonth(_acceptedMonths[key]!);
+
+  /// Removes [item] only from the exact accepted server response captured by
+  /// [accepted]. The token remains valid for sibling denials from that response.
+  /// Returns false when a refresh, session switch, prune, or newer body superseded it.
   bool removeAcceptedItem(
     PhotosLibraryAcceptedMonth accepted,
     PhotosTimelineBucketItem item,
   ) {
-    if (!identical(accepted._loader, this) ||
-        !_isCurrent(accepted._generation, accepted._refreshGeneration) ||
-        _contextGeneration != accepted._generation ||
-        _contextRefreshGeneration != accepted._refreshGeneration ||
-        !identical(_loadedMonths[accepted.key], accepted._items)) {
-      return false;
-    }
-    final current = accepted._items;
+    if (!containsAcceptedItem(accepted, item)) return false;
+    final current = _loadedMonths[accepted.key]!;
     final index = current.indexWhere(
       (candidate) => candidate.id == item.id && candidate.thumbV == item.thumbV,
     );
@@ -308,6 +347,8 @@ class PhotosLibraryMonthLoader extends ChangeNotifier {
 
   List<String> _monthKeys = [];
   final _loadedMonths = <String, List<PhotosTimelineBucketItem>>{};
+  final _acceptedMonths = <String, PhotosLibraryAcceptedMonth>{};
+  var _nextBodyGeneration = 0;
   final _monthErrors = <String, Object>{};
   final _pendingByKey = <String, _MonthRequest>{};
   final Queue<_MonthRequest> _waiting = Queue<_MonthRequest>();
@@ -338,6 +379,7 @@ class PhotosLibraryMonthLoader extends ChangeNotifier {
           : _monthKeys.first;
       _indexError = null;
       _loadedMonths.clear();
+      _acceptedMonths.clear();
       _monthErrors.clear();
       _loadingIndex = false;
       _pruneRetainedData();
@@ -435,7 +477,18 @@ class PhotosLibraryMonthLoader extends ChangeNotifier {
     try {
       final contents = await readMonth(request.key);
       if (_ownsCurrentMonthRequest(request) && _isRetained(request.key)) {
-        _loadedMonths[request.key] = List.unmodifiable(contents.items);
+        final items = List<PhotosTimelineBucketItem>.unmodifiable(
+          contents.items,
+        );
+        _loadedMonths[request.key] = items;
+        _acceptedMonths[request.key] = PhotosLibraryAcceptedMonth._(
+          this,
+          request.key,
+          _nextBodyGeneration++,
+          request.generation,
+          request.refreshGeneration,
+          items.isEmpty,
+        );
         _monthErrors.remove(request.key);
       }
     } on Object catch (error) {
@@ -508,6 +561,7 @@ class PhotosLibraryMonthLoader extends ChangeNotifier {
 
   void _pruneRetainedData() {
     _loadedMonths.removeWhere((key, _) => !_isRetained(key));
+    _acceptedMonths.removeWhere((key, _) => !_isRetained(key));
     _monthErrors.removeWhere((key, _) => !_isRetained(key));
     for (final request in _pendingByKey.values.toList()) {
       if (_isRetained(request.key)) continue;
@@ -550,6 +604,7 @@ class PhotosLibraryMonthLoader extends ChangeNotifier {
     _completeIndexRequest();
     _monthKeys = [];
     _loadedMonths.clear();
+    _acceptedMonths.clear();
     _monthErrors.clear();
     _activeMonthKey = null;
     _indexError = null;
@@ -576,15 +631,21 @@ final class PhotosLibraryAcceptedMonth {
   const PhotosLibraryAcceptedMonth._(
     this._loader,
     this.key,
-    this._items,
+    this.bodyGeneration,
     this._generation,
     this._refreshGeneration,
+    this.serverWasEmpty,
   );
 
   final PhotosLibraryMonthLoader _loader;
   final int _generation;
   final int _refreshGeneration;
-  final List<PhotosTimelineBucketItem> _items;
+
+  /// Monotonically increasing identity for this accepted response.
+  final int bodyGeneration;
+
+  /// Whether the server returned no items before local denials were applied.
+  final bool serverWasEmpty;
 
   /// Server key for the accepted month.
   final String key;

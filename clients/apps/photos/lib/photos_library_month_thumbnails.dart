@@ -5,6 +5,7 @@ import 'package:flutter/widgets.dart';
 import 'package:stube_core/stube_core.dart';
 
 import 'photos_library_month_grid.dart';
+import 'photos_library_month_loader.dart';
 import 'photos_library_thumbnail_loader.dart';
 
 /// Binds one loaded Library month to the screen's thumbnail loader.
@@ -17,8 +18,11 @@ class PhotosLibraryMonthThumbnails extends StatefulWidget {
     required this.bucketKey,
     required this.items,
     required this.loader,
-    required this.onRemoved,
-    required this.onReauthenticate,
+    this.acceptedMonth,
+    this.ownerGeneration = 0,
+    this.scrollIdentity = 0,
+    this.onRemoved,
+    this.onReauthenticate,
     this.onLoadOlder,
     this.now,
     super.key,
@@ -35,10 +39,20 @@ class PhotosLibraryMonthThumbnails extends StatefulWidget {
 
   /// Called once per item version the server reports forbidden or not found;
   /// the screen drops the item from its month.
-  final void Function(PhotosTimelineBucketItem item) onRemoved;
+  final void Function(PhotosTimelineBucketItem item)? onRemoved;
 
   /// Called when a thumbnail request needs a new sign-in.
-  final VoidCallback onReauthenticate;
+  final VoidCallback? onReauthenticate;
+
+  /// Exact accepted server month body that owns visible tile requests.
+  final PhotosLibraryAcceptedMonth? acceptedMonth;
+
+  /// Screen refresh generation that owns those requests.
+  final int ownerGeneration;
+
+  /// Changes only when the selected month changes, so same-month refreshes
+  /// restore their viewport while a dense-to-dense month move starts at top.
+  final int scrollIdentity;
 
   /// Asks the screen to load the next older month. The screen owns cursor and
   /// session state; this binding forwards the stable callback through loader
@@ -124,12 +138,14 @@ class _PhotosLibraryMonthThumbnailsState
       }
     }
     if (!reauthenticate) _reauthenticationReported = false;
-    if (reauthenticate && !_reauthenticationReported) {
+    if (reauthenticate &&
+        widget.onReauthenticate != null &&
+        !_reauthenticationReported) {
       _reauthenticationReported = true;
-      widget.onReauthenticate();
-    } else if (removal != null) {
+      widget.onReauthenticate!();
+    } else if (removal != null && widget.onRemoved != null) {
       _reportedRemovals.add('${removal.id}|${removal.thumbV}');
-      widget.onRemoved(removal);
+      widget.onRemoved!(removal);
     } else {
       return;
     }
@@ -167,9 +183,14 @@ class _PhotosLibraryMonthThumbnailsState
         // A new callback on every notification makes mounted tiles demand
         // again, which is how visible tiles refill after `reset` cleared the
         // loader. The loader ignores demand it already holds.
-        void demand(PhotosTimelineBucketItem item) => loader.demand(item);
+        void demand(PhotosTimelineBucketItem item) => loader.demand(
+          item,
+          scope: widget.acceptedMonth,
+          ownerGeneration: widget.ownerGeneration,
+        );
         return PhotosLibraryMonthGrid(
           bucketKey: widget.bucketKey,
+          scrollIdentity: widget.scrollIdentity,
           items: [
             for (final item in widget.items)
               if (loader.failureFor(item) is! PhotosThumbnailRemoved) item,

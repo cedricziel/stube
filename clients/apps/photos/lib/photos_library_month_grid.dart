@@ -28,6 +28,7 @@ class PhotosLibraryMonthGrid extends StatelessWidget {
     this.onThumbnailDemand,
     this.retryForAsset,
     this.onLoadOlder,
+    this.scrollIdentity = 0,
     super.key,
   });
 
@@ -54,6 +55,9 @@ class PhotosLibraryMonthGrid extends StatelessWidget {
   /// end of this loaded month. The caller owns request and cursor state.
   final VoidCallback? onLoadOlder;
 
+  /// Remains stable across same-month updates and changes on month navigation.
+  final int scrollIdentity;
+
   @override
   Widget build(BuildContext context) {
     final tokens = Theme.of(context).extension<StubeTokens>()!;
@@ -67,7 +71,10 @@ class PhotosLibraryMonthGrid extends StatelessWidget {
             constraints.maxHeight.isFinite && constraints.maxHeight < 420;
         final columns = constraints.maxWidth < 360 ? 2 : 3;
         return _PhotosLibraryVisibilityViewport(
+          key: ValueKey('$scrollIdentity:$bucketKey'),
           onLoadOlder: onLoadOlder,
+          scrollIdentity: scrollIdentity,
+          bucketKey: bucketKey,
           slivers: <Widget>[
             SliverToBoxAdapter(
               child: Padding(
@@ -145,10 +152,15 @@ class _PhotosLibraryDayGroup {
 class _PhotosLibraryVisibilityViewport extends StatefulWidget {
   const _PhotosLibraryVisibilityViewport({
     required this.slivers,
+    required this.bucketKey,
+    required this.scrollIdentity,
     this.onLoadOlder,
+    super.key,
   });
 
   final List<Widget> slivers;
+  final String bucketKey;
+  final int scrollIdentity;
   final VoidCallback? onLoadOlder;
 
   @override
@@ -252,6 +264,9 @@ class _PhotosLibraryVisibilityViewportState
             onNotification: _onScroll,
             child: SizeChangedLayoutNotifier(
               child: CustomScrollView(
+                key: PageStorageKey<String>(
+                  'photos-library:${widget.scrollIdentity}:${widget.bucketKey}',
+                ),
                 controller: _controller,
                 physics: const AlwaysScrollableScrollPhysics(),
                 slivers: <Widget>[
