@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:flutter/semantics.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -59,6 +60,58 @@ PhotosTimelineBucketContents _month(List<PhotosTimelineBucketItem> items) =>
       ],
     });
 
+base class _RecordingIO extends IOOverrides {
+  final created = <String>[];
+
+  @override
+  File createFile(String path) {
+    created.add('file $path');
+    return super.createFile(path);
+  }
+
+  @override
+  Directory createDirectory(String path) {
+    created.add('directory $path');
+    return super.createDirectory(path);
+  }
+
+  @override
+  Link createLink(String path) {
+    created.add('link $path');
+    return super.createLink(path);
+  }
+}
+
+List<String> _interactiveLabels(WidgetTester tester) {
+  const actions = [
+    SemanticsAction.tap,
+    SemanticsAction.longPress,
+    SemanticsAction.scrollLeft,
+    SemanticsAction.scrollRight,
+    SemanticsAction.scrollUp,
+    SemanticsAction.scrollDown,
+    SemanticsAction.increase,
+    SemanticsAction.decrease,
+    SemanticsAction.customAction,
+  ];
+  final labels = <String>[];
+  void visit(SemanticsNode node) {
+    final data = node.getSemanticsData();
+    if (!node.isMergedIntoParent && actions.any(data.hasAction)) {
+      labels.add(data.label.isEmpty ? data.tooltip : data.label);
+    }
+    node.visitChildren((SemanticsNode child) {
+      visit(child);
+      return true;
+    });
+  }
+
+  visit(
+    tester.binding.renderViews.first.owner!.semanticsOwner!.rootSemanticsNode!,
+  );
+  return labels;
+}
+
 class _HeldPreviewClient extends http.BaseClient {
   final started = Completer<http.BaseRequest>();
   final body = StreamController<List<int>>();
@@ -109,12 +162,13 @@ void main() {
   Future<AccountSession> session(
     WidgetTester tester, {
     http.Client? tokenClient,
+    FakeSecrets? secrets,
   }) async {
     final server = serverAt(home);
     final tokens = TokenManager.forAccount(
       server: server.origin,
       accountId: subject,
-      secrets: FakeSecrets(),
+      secrets: secrets ?? FakeSecrets(),
       httpClient: tokenClient ?? silentNetwork(),
       tokenEndpoint: server.metadata!.tokenEndpoint,
       clientId: 'stube-app-photos',
@@ -422,6 +476,190 @@ void main() {
       findsOneWidget,
     );
     client.close();
+  });
+
+  testWidgets('photos_library_preview_is_memory_only', (tester) async {
+    final secrets = FakeSecrets();
+    final active = await session(tester, secrets: secrets);
+    final item = _item(1);
+    final requests = <http.Request>[];
+    final client = MockClient((request) async {
+      requests.add(request);
+      return http.Response.bytes(_pixel, 200);
+    });
+    final channels = <String>[];
+    final messenger = tester.binding.defaultBinaryMessenger;
+    messenger.allMessagesHandler = (channel, handler, message) async {
+      channels.add(channel);
+      return handler?.call(message);
+    };
+    addTearDown(() => messenger.allMessagesHandler = null);
+    Set<String> lockFiles() =>
+        locks.listSync(recursive: true).map((entity) => entity.path).toSet();
+    final storedBefore = Map.of(secrets.values);
+    final filesBefore = lockFiles();
+    final io = _RecordingIO();
+    final cache = PaintingBinding.instance.imageCache;
+    final path = '/api/photos/v1/assets/${_uuid(item)}/thumbnail/preview';
+
+    await IOOverrides.runWithIOOverrides(() async {
+      await tester.pumpWidget(
+        app(
+          screen(
+            session: active,
+            items: [item],
+            bucketReads: () => 0,
+            createPreviewClient: ({required session, required isCurrent}) =>
+                OwnerAlbumContentsClient(
+                  session: session,
+                  httpClient: client,
+                  isCurrent: isCurrent,
+                  onAuthenticationFailure: (_) async {},
+                  endSessionOnAuthenticationFailure: false,
+                ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await openPreview(tester, item);
+      final shown = find.descendant(
+        of: find.byType(PhotosLibraryStillPreview),
+        matching: find.byType(Image),
+      );
+      final provider = tester.widget<Image>(shown).image;
+      expect(provider, isA<MemoryImage>());
+      expect(cache.statusForKey(provider).tracked, isTrue);
+      expect(secrets.values, storedBefore);
+
+      await tester.tap(find.byTooltip('Back to Library'));
+      await tester.pumpAndSettle();
+      expect(find.byType(PhotosLibraryStillPreview), findsNothing);
+      expect(cache.statusForKey(provider).tracked, isFalse);
+      expect(
+        find.byKey(ValueKey('photos-library-item-${item.id}')),
+        findsOneWidget,
+      );
+      expect(requests, hasLength(1));
+
+      await openPreview(tester, item);
+      expect(find.byType(PhotosLibraryStillPreview), findsOneWidget);
+      expect(requests, hasLength(2));
+      await tester.tap(find.byTooltip('Back to Library'));
+      await tester.pumpAndSettle();
+    }, io);
+
+    for (final request in requests) {
+      expect(request.url.path, path);
+      expect(request.headers['authorization'], 'Bearer $accessToken');
+    }
+    expect(io.created, isEmpty);
+    expect(channels.where((name) => !name.startsWith('flutter/')), isEmpty);
+    expect(secrets.values, storedBefore);
+    expect(lockFiles(), filesBefore);
+  });
+
+  testWidgets('photos_library_preview_offers_only_back', (tester) async {
+    final semantics = tester.ensureSemantics();
+    final active = await session(tester);
+    final item = _item(1);
+    var requests = 0;
+    final client = MockClient((_) async {
+      requests++;
+      return http.Response.bytes(_pixel, 200);
+    });
+    await tester.pumpWidget(
+      app(
+        screen(
+          session: active,
+          items: [item],
+          bucketReads: () => 0,
+          createPreviewClient: ({required session, required isCurrent}) =>
+              OwnerAlbumContentsClient(
+                session: session,
+                httpClient: client,
+                isCurrent: isCurrent,
+                onAuthenticationFailure: (_) async {},
+                endSessionOnAuthenticationFailure: false,
+              ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await openPreview(tester, item);
+    final preview = find.byType(PhotosLibraryStillPreview);
+    final shown = find.descendant(of: preview, matching: find.byType(Image));
+    expect(shown, findsOneWidget);
+    expect(find.bySemanticsLabel('Photo preview'), findsOneWidget);
+
+    expect(_interactiveLabels(tester), ['Back to Library']);
+    bool interactive(Widget widget) =>
+        widget is ButtonStyleButton ||
+        widget is IconButton ||
+        widget is InkResponse ||
+        widget is PageView ||
+        widget is Dismissible ||
+        widget is InteractiveViewer ||
+        (widget is Scrollable && widget.axis == Axis.horizontal) ||
+        (widget is GestureDetector &&
+            (widget.onTap != null ||
+                widget.onLongPress != null ||
+                widget.onHorizontalDragUpdate != null ||
+                widget.onPanUpdate != null));
+    final inPreview = find
+        .descendant(of: preview, matching: find.byWidgetPredicate(interactive))
+        .evaluate()
+        .toSet();
+    final insideBack = find
+        .descendant(
+          of: find.byType(IconButton),
+          matching: find.byWidgetPredicate(interactive),
+        )
+        .evaluate()
+        .toSet();
+    expect(inPreview.difference(insideBack).map((e) => e.widget), [
+      isA<IconButton>(),
+    ]);
+    final tooltips = find.descendant(
+      of: preview,
+      matching: find.byType(Tooltip),
+    );
+    expect(tester.widgetList<Tooltip>(tooltips).map((t) => t.message), [
+      'Back to Library',
+    ]);
+    expect(find.byType(ProgressIndicator), findsNothing);
+    expect(
+      find.byWidgetPredicate(
+        (widget) => RegExp(
+          'video|player',
+          caseSensitive: false,
+        ).hasMatch(widget.runtimeType.toString()),
+      ),
+      findsNothing,
+    );
+    final texts = find.descendant(of: preview, matching: find.byType(Text));
+    expect(tester.widgetList<Text>(texts).map((text) => text.data), [
+      'Still preview',
+    ]);
+
+    final before = tester.widget<Image>(shown).image;
+    await tester.pumpAndSettle();
+    final at = tester.getCenter(shown);
+    final previewBox = tester.renderObject(preview);
+    final reachesPreview = tester.hitTestOnBinding(at).path.any((entry) {
+      final target = entry.target;
+      if (target is! RenderObject) return false;
+      for (RenderObject? node = target; node != null; node = node.parent) {
+        if (identical(node, previewBox)) return true;
+      }
+      return false;
+    });
+    expect(reachesPreview, isTrue);
+    await tester.dragFrom(at, const Offset(-300, 0));
+    await tester.pumpAndSettle();
+    expect(find.text('Still preview'), findsOneWidget);
+    expect(tester.widget<Image>(shown).image, same(before));
+    expect(requests, 1);
+    semantics.dispose();
   });
 
   for (final status in [401, 403]) {
