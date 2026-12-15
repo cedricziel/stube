@@ -73,6 +73,20 @@ class _Client extends Fake implements OwnerAlbumContentsClient {
       .lastWhere((call) => call.id == item.id && !call.reply.isCompleted)
       .reply
       .complete(Stream.value(Uint8List.fromList(_png)));
+
+  /// Superseded calls still answering 429, as a transport that ignores its abort.
+  void lateRateLimits() {
+    for (final call in calls.where((c) => c.transfer!.isCancelled)) {
+      call.reply.completeError(
+        const StubeProblem(
+          type: 'urn:stube:problem:rate-limited',
+          title: 'Slow down',
+          status: 429,
+          retryAfter: Duration(seconds: 30),
+        ),
+      );
+    }
+  }
 }
 
 /// A viewer whose item the test moves by rebuilding it, as the Library does.
@@ -83,6 +97,8 @@ class _Host {
   final client = _Client();
   final current = ValueNotifier<PhotosTimelineBucketItem?>(null);
   final ownership = ValueNotifier<int>(0);
+  final retryAfters = <DateTime>[];
+  final holds = <DateTime>[];
 
   Future<void> open(PhotosTimelineBucketItem first) async {
     await _tester.pumpWidget(
@@ -109,7 +125,8 @@ class _Host {
           onAssetDenied: () => ownership.value++,
           onReauthenticationRequired: () {},
           retryDeadline: () => null,
-          onRetryAfter: (_) {},
+          onRetryAfter: retryAfters.add,
+          onViewerHold: holds.add,
         ),
       ),
     );
@@ -192,6 +209,14 @@ void main() {
       [for (final call in host.client.calls) call.transfer!.isCancelled],
       [true, true, true, true, false],
     );
+    expect(tester.takeAnnouncements(), isEmpty);
+    host.client.lateRateLimits();
+    await tester.pump();
+    await tester.pump();
+    expect([...host.retryAfters, ...host.holds], isEmpty, reason: 'inert 429');
+    expect(tester.takeAnnouncements(), isEmpty);
+    expect(find.byType(StubeLoading), findsOneWidget, reason: 'C still loads');
+    expect(host.client.inFlight, 1);
     await host.show(c);
     expect(host.client.inFlight, 0);
     expect(find.byType(Image), findsOneWidget);
@@ -375,20 +400,33 @@ void main() {
       await screen.openPreview(a);
       screen.move(PhotosLibraryStillDirection.next);
       await settle(tester, done: () => screen.client.requested(b));
+      expect(tester.takeAnnouncements(), isEmpty, reason: 'B only loads');
       screen.client.answer(a, 429);
       await settle(tester);
+      expect(tester.takeAnnouncements(), isEmpty, reason: 'nothing for A');
       expect(find.textContaining('Retry in'), findsNothing);
-      expect(find.text('Still preview'), findsOneWidget);
+      expect(
+        find.byType(StubeLoading),
+        findsOneWidget,
+        reason: 'B still loads',
+      );
+      expect(screen.client.count(b), 1);
 
       screen.client.answer(b, 200);
       await settle(
         tester,
         done: () => find.byType(Image).evaluate().isNotEmpty,
       );
-      expect(find.byType(Image), findsOneWidget);
       expect(screen.move(PhotosLibraryStillDirection.next), isTrue);
       await tester.pump();
       expect(screen.client.requestedIds, [a.id, b.id, c.id], reason: 'no hold');
+      await tester.tap(find.byTooltip('Back to Library'));
+      await tester.pumpAndSettle();
+      await screen.openPreview(b);
+      expect(screen.move(PhotosLibraryStillDirection.previous), isTrue);
+      await tester.pump();
+      expect(screen.client.count(b), 2, reason: 'no deadline written for B');
+      expect(screen.client.count(a), 2, reason: 'none written for A either');
       expect(find.textContaining('Retry in'), findsNothing);
     },
   );
@@ -434,12 +472,7 @@ void main() {
     wire.answer(b, 200);
     await settle(tester, done: () => find.byType(Image).evaluate().isNotEmpty);
     await tester.pump(const Duration(seconds: 5));
-    expect(
-      [
-        for (final x in [a, b, c]) wire.count(x),
-      ],
-      [0, 1, 0],
-    );
+    expect(wire.requestedIds, [b.id], reason: 'no neighbour is read ahead');
 
     // Each move reads exactly the asset it lands on, and no other.
     for (final (direction, landed) in [
@@ -460,12 +493,7 @@ void main() {
       );
       expect(wire.requestedIds.length, before + 1, reason: 'no read-ahead');
     }
-    expect(
-      [
-        for (final x in [a, b, c]) wire.count(x),
-      ],
-      [1, 2, 1],
-    );
+    expect(wire.requestedIds, [b.id, c.id, b.id, a.id]);
   });
 
   Future<void> tick(WidgetTester tester, Duration by) async {
