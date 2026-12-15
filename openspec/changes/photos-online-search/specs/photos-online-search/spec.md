@@ -500,7 +500,7 @@ The Photos app SHALL offer and send a Search only from the current round's own `
 #### Scenario: Disabled submit and announcements
 
 - **WHEN** the screen shows "cannot confirm" or the disabled state, or a state changes
-- **THEN** the submit control is disabled with disabled semantics and a readable reason, each change (cannot confirm, held, disabled, recovered) is announced once through a live region, and announcements are deferred with focus until the current screen instance is revealed, never made for a previous instance or a stale state
+- **THEN** the submit control is disabled with disabled semantics and a readable reason, each change (cannot confirm, held, disabled, recovered) is announced once through a live region, and announcements are deferred with focus to the current visible instance, applied once only if that instance is still in that state and dropped if the state changed by then, and never made for a previous instance or a stale state
 
 #### Scenario: A repeated Retry gives feedback once
 
@@ -520,7 +520,7 @@ The Photos app SHALL offer and send a Search only from the current round's own `
 #### Scenario: Focus has one destination per case
 
 - **WHEN** a pending foreground, bind or Retry disables or removes a focused control (the Retry control, a results tile or the scoped reauthentication action), a result is held or failed, a foreground recovers with a retained query, a Retry recovers, or the disabled state shows
-- **THEN** focus moves once to the loading heading when the focused Retry, results tile or scoped reauthentication action is disabled or removed, to the "cannot confirm" heading on held or failed (also when a focused results tile is removed), to the results heading on a foreground recovery with a retained query, to the search field on a Retry recovery and to the disabled state's heading; when the reauthentication route, the only covering route that can be on top at a result, covers the screen, focus and announcements are deferred together and happen once when this screen instance is revealed again, only if it is current
+- **THEN** focus moves once to the loading heading when the focused Retry, results tile or scoped reauthentication action is disabled or removed, to the "cannot confirm" heading on held or failed (also when a focused results tile is removed), to the results heading on a foreground recovery with a retained query, to the search field on a Retry recovery and to the disabled state's heading; when the reauthentication route, the only covering route that can be on top at a result, covers the screen, focus and the announcement are deferred together to the current visible instance, apply once and only if that instance is still in that state, and are dropped if the state changed by then
 
 #### Scenario: Older trigger results are ignored by token
 
