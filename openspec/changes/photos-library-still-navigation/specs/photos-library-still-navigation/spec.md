@@ -105,7 +105,7 @@ The viewer SHALL move between the available still photos of the opened asset's m
 #### Scenario: A sibling is quarantined elsewhere
 
 - **WHEN** a thumbnail denial removes a sibling while another still is shown
-- **THEN** the accepted-month token is unchanged so the viewer stays open, the controls and the count update at once, an endpoint control disappears if nothing remains in its direction, and no control targets the removed sibling
+- **THEN** the accepted-month token is unchanged so the viewer stays open, the controls and the count update at once, no control targets the removed sibling, and if the focused Previous or Next vanishes focus moves to the surviving opposite control, else the position label, while the new "Photo N of M" is announced once without revealing the removed item
 
 ### Requirement: Navigation is announced and never depends on a gesture
 
@@ -149,6 +149,11 @@ The viewer SHALL support pinch and double-tap zoom up to 2x of the preview rendi
 
 - **WHEN** the viewer is at 1x, then zoomed above 1x, then restored to 1x
 - **THEN** Reset is absent and not announced at 1x, present and announced while zoomed, and absent again afterwards with focus following the focus rule above
+
+#### Scenario: A zoomed drag pans
+
+- **WHEN** the viewer is zoomed above 1x and the person drags
+- **THEN** the same asset and decoded image stay, the offset changes, the viewer does not navigate, and no new preview request is made
 
 #### Scenario: Pinch past 2x
 
@@ -289,10 +294,10 @@ When the person returns with Back after a successful Previous, Next or swipe mov
 - **WHEN** the person moves from A to B, the grid then quarantines A, and the person activates Back
 - **THEN** Back targets B's tile, and A has no tile or announcement
 
-#### Scenario: Revealing tiles requests only newly visible uncached thumbnails
+#### Scenario: Revealing tiles requests their thumbnails
 
-- **WHEN** the return makes tiles visible whose thumbnails the Library has not cached, including row-mates of the target
-- **THEN** the normal first thumbnail request for each such tile may occur, and no retained month data or cached thumbnail reloads
+- **WHEN** the return makes tiles visible whose thumbnails are uncached and that are eligible (authorized and not quarantined), including row-mates of the target
+- **THEN** the normal first thumbnail request is made for every such tile, and no retained month data or cached thumbnail reloads
 
 ### Requirement: Automatic dismissal focuses a safe target
 
@@ -312,34 +317,6 @@ When the viewer closes without Back, by a session, account, access, refresh-gene
 
 - **WHEN** the safe target is not visible after dismissal
 - **THEN** the offset is kept if the heading is visible, and otherwise the list scrolls minimally to show it
-
-### Requirement: Pending user decision, do not implement until approved: an unavailable current asset keeps the viewer open
-
-If approved, a typed 403 `urn:stube:problem:forbidden` or 404 `urn:stube:problem:not-found` on the current asset SHALL instead keep the viewer open on an unavailable state with Back and each of Previous and Next that has an available still, announcing "This photo is unavailable" without any position or count. An external quarantine of the current item SHALL show the same state after clearing its bytes, decoded entry, paint and semantics on that frame.
-
-#### Scenario: Stay open after denial
-
-- **WHEN** the current asset is denied and the user has approved this requirement
-- **THEN** the viewer shows the unavailable state with Back and only the Previous and Next that have an available still, does not advance on its own, and announces the new "Photo N of M" only after the next move
-
-#### Scenario: The last remaining still is revoked
-
-- **WHEN** the current asset is denied and no other still remains
-- **THEN** the unavailable state offers Back only
-
-### Requirement: Pending user decision, do not implement until approved: Back from an unavailable item restores a safe target
-
-If the stay-open state is approved, Back while an unavailable item is shown SHALL focus the retained month heading, or the safe Library status or heading when none exists, and disclose nothing about the removed item. This takes priority over any earlier authorized item or successful move.
-
-#### Scenario: Denied first, then a successful move
-
-- **WHEN** A was denied and kept the viewer open, the person moved to authorized B, and then activates Back
-- **THEN** Back targets B's tile, and A has no tile or announcement
-
-#### Scenario: Back while the unavailable state is shown
-
-- **WHEN** the person activates Back while the unavailable state is shown, even after earlier successful moves
-- **THEN** no tile, label or announcement exists for the removed item, and focus is on the safe target
 
 ### Requirement: The full viewer reconciles with this layer when it ships
 

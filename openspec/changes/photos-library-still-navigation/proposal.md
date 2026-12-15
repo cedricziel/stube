@@ -17,15 +17,15 @@ This change is a small, independently approvable layer between the two: an onlin
 
 ## Size
 
-This proposal is large (about 550 lines) because its access, focus and return requirements must be approved together to stay consistent; it is not split. Binding results to the current asset and failing closed on every invalidation ship in group 1, before any control exists, because splitting them would leave an unsafe intermediate layer. The rules are stated once in the spec; design and tasks refer to them.
+This proposal is large (about 520 lines) because its access, focus and return requirements must be approved together to stay consistent; it is not split. Binding results to the current asset and failing closed on every invalidation ship in group 1, before any control exists, because splitting them would leave an unsafe intermediate layer. The rules are stated once in the spec; design and tasks refer to them.
 
 ## Relationship to existing changes
 
 photos-online-library 3.1 stays as written; this change builds on it. mobile-apps 20.1 keeps the full viewer: the original past 2x, video and Live Photo with Range seeking, the info sheet and the Files link. The 2x cap is this layer's ceiling and 20.1 replaces it, reusing this pager. Its test `deleted_while_open_moves_to_next` moves on, where this layer closes on 404 `not-found`; 20.1 reconciles that in its own change. No mobile-apps edit is made here.
 
-## Pending user decision
+## Deferred decision
 
-After a typed 403 `urn:stube:problem:forbidden` or 404 `urn:stube:problem:not-found` on the current asset, groups 1 to 5 close the viewer, as 3.1 does. Group 6, marked "pending user decision, do not implement until approved", would instead keep it open on an unavailable state with Back and the available Previous and Next. No other group requires it. If it is rejected, delete group 6 and its two pending requirements.
+After a typed 403 `urn:stube:problem:forbidden` or 404 `urn:stube:problem:not-found` on the current asset, the viewer closes, as 3.1 does. Keeping it open on an unavailable state is deferred and is not decided here. Approving it later needs a separate amendment or change that revises the baseline denial, automatic-dismissal focus, covered-viewer and zoom tests and the guide.
 
 ## Compatibility with photos-online-library 3.1
 
@@ -35,14 +35,14 @@ Task 3.1 is shipped and `photos-online-library` is not edited. A change of the a
 | --- | --- | --- |
 | `photos_library_still_preview_reuses_album_preview_contract` | `photos_library_preview_test.dart` | Kept |
 | `photos_library_preview_back_retains_scroll_and_month_data` | same | Kept for offset and data; focus restoration is new (group 4) |
-| `photos_library_preview_access_loss_quarantines_only_asset` | same | Kept by groups 1 to 5; amended only by group 6 |
+| `photos_library_preview_access_loss_quarantines_only_asset` | same | Kept |
 | `photos_library_preview_late_body_after_back_is_discarded` | same | Kept |
 | `photos_library_preview_late_${status}_after_back_is_inert` (401, 403) | same | Kept; group 1 binds the same rule to the current asset |
 | `photos_library_preview_is_memory_only` | same | Kept; group 1 adds tighter tests |
 | `photos_library_preview_offers_only_back` | same | Replaced in group 2 by `photos_library_preview_offers_back_and_navigation_only_when_siblings_exist` |
-| `covered_preview_${status}_removes_only_its_owned_route` (401, 403) | `photos_library_preview_signed_in_test.dart` | Amended in group 1 to assert the covering route keeps focus and to cover external quarantine of the current item while covered; its 403 case is amended again by group 6 |
+| `covered_preview_${status}_removes_only_its_owned_route` (401, 403) | `photos_library_preview_signed_in_test.dart` | Amended in group 1 to assert the covering route keeps focus and to cover external quarantine of the current item while covered |
 | `unrelated_month_and_sibling_denial_preserve_preview_then_rendition_loss_hides_first_frame` | same | Amended in group 1 to cover external quarantine of the current item |
-| Every other existing preview and signed-in test | both files | Kept unchanged: decode and derivative retry, untyped 403 and 404 retry, thumbnail 401, keyed revocation, exact offset, invalidation before build, reparenting, short landscape and live-region errors. Only typed `urn:stube:problem:forbidden` or `not-found` quarantines, in groups 1 to 5 and 6 |
+| Every other existing preview and signed-in test | both files | Kept unchanged: decode and derivative retry, untyped 403 and 404 retry, thumbnail 401, keyed revocation, exact offset, invalidation before build, reparenting, short landscape and live-region errors. Only typed `urn:stube:problem:forbidden` or `not-found` quarantines |
 | `preview_retry_after_survives_back_and_reopen`, `preview_retry_after_is_not_read_by_another_account` | same | Kept; group 1 checks them against the cross-asset hold |
 | `session_replacement_retires_preview_before_late_body`, `account_replacement_removes_only_covered_preview_route` | same | Kept (group 1) |
 
@@ -50,7 +50,7 @@ Task 3.1 is shipped and `photos-online-library` is not edited. A change of the a
 
 ## Spec amendments
 
-Each implementation PR lists its amendments under "Spec amendments": group 1 the covered-route and `unrelated_month_and_sibling_denial…` tests, group 2 the `offers_only_back` replacement, group 4 the group 2 control tests for Reset, group 5 the guide sentence, and pending group 6 the access-loss test and the 403 covered-route case. This proposal edits none of them.
+Each implementation PR lists its amendments under "Spec amendments": group 1 the covered-route and `unrelated_month_and_sibling_denial…` tests, group 2 the `offers_only_back` replacement, group 4 the group 2 control tests for Reset, and group 5 the guide sentence. This proposal edits none of them.
 
 ## Follow-ups
 

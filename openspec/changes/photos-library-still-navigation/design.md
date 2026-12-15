@@ -12,7 +12,7 @@ A client-only layer on shipped photos-online-library 3.1. `PhotosLibraryStillPre
 
 ## Layering
 
-Group 1 gives the viewer a current-asset slot and enforces every invalidation before any control exists: the ownership guard, denial, 401 and retry callbacks, late-result discard, eviction on a move, zero completed entries, the cross-asset 429 hold, and fail-closed refresh, token, session, access-loss and external-quarantine handling. Group 2 only exposes Previous, Next and swipe, which all call the one move path group 1 tests. Group 3 adds only the focus target after an automatic dismissal. 3.1's close-on-denial stays; the stay-open state is pending group 6, required by no group.
+Group 1 gives the viewer a current-asset slot and enforces every invalidation before any control exists: the ownership guard, denial, 401 and retry callbacks, late-result discard, eviction on a move, zero completed entries, the cross-asset 429 hold, and fail-closed refresh, token, session, access-loss and external-quarantine handling. Group 2 only exposes Previous, Next and swipe, which all call the one move path group 1 tests. Group 3 adds only the focus target after an automatic dismissal. 3.1's close-on-denial stays.
 
 **Seam (read from the code).** `PhotosLibraryStillPreview` is a public widget whose `item` is a constructor field (`photos_library_still_preview.dart:140,157`) read only as `widget.item` (lines 270, 272). Its `didUpdateWidget` (line 238) only rechecks ownership and never reloads, and `_load` (256) and `_retry` (343) each bump `_generation`. Group 1 makes a rebuild with a different `item` the move: `didUpdateWidget` bumps the generation, cancels the transfer, evicts the image and loads once. The Library screen's callbacks captured the opened item (`_openStillPreview`, `photos_library_screen.dart:2139,2148,2149,2156`), so group 1 changes `isCurrent`, `retryDeadline`, `onRetryAfter` and `onAssetDenied` to take the current item. Tests host the public widget with its injected dependencies (`createClient`, `ownershipChanges`, `isCurrent`) inside a `ValueListenableBuilder` that changes the item, or reach it through the existing `screen(...)` helper in `photos_library_preview_test.dart`. No public control or new API is needed.
 
@@ -47,7 +47,7 @@ Body invalidation means the accepted month-response token: `PhotosLibraryAccepte
 
 ## Compatibility with photos-online-library 3.1
 
-The proposal tables each 3.1 test by file, name and group. Token, refresh and session changes close the viewer, matching 3.1, with no rebind. Only the exact scroll offset is shipped behavior on Back; focus on the source tile is new. The stay-open decision stays pending.
+The proposal tables each 3.1 test by file, name and group. Token, refresh and session changes close the viewer, matching 3.1, with no rebind. Only the exact scroll offset is shipped behavior on Back; focus on the source tile is new. Stay-open is a deferred decision, below.
 
 ## Back target table
 
@@ -58,16 +58,19 @@ The currently shown item decides, whatever happened earlier.
 | Authorized, no successful Previous, Next or swipe move (zoomed or not) | The source tile at the exact original offset (case 1) |
 | Authorized after moves, including after the grid quarantined a sibling | The last-viewed tile, offset kept if visible, else nearest edge within 1dp (case 2) |
 | Authorized but loading, rate-limit held or derivative-unavailable | Its tile, by case 1 or 2 |
-| Unavailable, shown only in the pending group 6 stay-open state | The month heading, else the Library status or heading; overrides any earlier success |
 | Dismissed without Back by session, account, access, refresh-generation, accepted-token or quarantine change, or a 401 | Once, if the viewer is the top route: the month heading if still in the accepted body and authorized, else the status or heading region (the reauthentication status for a 401); never a tile, and no later re-focus, including when a covering route is popped afterwards |
 
 ## Return reveal
 
-Back pops the route, so month data, thumbnails and the scroll controller are retained. The lazy grid may not have built the target tile and variable-height day headings may be unmeasured, so the tile is located by its rendered position and the reveal re-runs after layout for at most two passes. A pass is cancelled when the target or month is invalidated, and the Library falls back to the safe target, which is kept if visible and otherwise scrolled into view minimally. The reveal may issue the normal first thumbnail request for every newly visible uncached tile, row-mates included, and reloads nothing retained. A nearest-sibling target for a removed item is rejected because it would imply that item's position.
+Back pops the route, so month data, thumbnails and the scroll controller are retained. The lazy grid may not have built the target tile and variable-height day headings may be unmeasured, so the tile is located by its rendered position and the reveal re-runs after layout for at most two passes. A pass is cancelled when the target or month is invalidated, and the Library falls back to the safe target, which is kept if visible and otherwise scrolled into view minimally. The reveal makes the normal first thumbnail request for every newly visible, uncached, eligible tile, row-mates included, and reloads nothing retained. A nearest-sibling target for a removed item is rejected because it would imply that item's position.
 
 ## Chrome and focus
 
 The leading "Back to Library" control and "Still preview" title are kept. Control sizes use `tokens.targetMin` and `tokens.touchTarget`. System Back and Escape reuse the Back path. One focus rule: only when the control that disappears had focus, focus goes to the surviving opposite control, else the position label or status; a swipe never moves focus except through that rule. The position label and the month heading are programmatically focusable but never tab stops.
+
+## Deferred decision
+
+Keeping the viewer open on an unavailable state after a denial is not part of this change. Approving it later needs a separate amendment or change that revises the baseline denial, automatic-dismissal focus, covered-viewer and zoom tests and the guide.
 
 ## Rollback
 
