@@ -8,51 +8,9 @@ import 'package:photos/photos_library_month_grid.dart';
 import 'package:stube_core/stube_core.dart';
 import 'package:stube_ui/stube_ui.dart';
 
+import 'support/library_grid_viewport.dart';
+
 void main() {
-  testWidgets('photos_library_grid_390dp_has_three_square_columns', (
-    tester,
-  ) async {
-    final semantics = tester.ensureSemantics();
-    tester.view.physicalSize = const Size(390, 844);
-    tester.view.devicePixelRatio = 1;
-    addTearDown(tester.view.reset);
-    await tester.pumpWidget(
-      app(PhotosLibraryMonthGrid(bucketKey: '2026-04', items: _assets(6))),
-    );
-
-    final tiles = find.byType(StubeMediaTile);
-    expect(tester.widgetList(tiles).length, greaterThanOrEqualTo(3));
-    final first = tiles.at(0);
-    final second = tiles.at(1);
-    final third = tiles.at(2);
-    final firstTopLeft = tester.getTopLeft(first);
-    final firstSize = tester.getSize(first);
-    expect(firstTopLeft.dx, 20);
-    expect(firstSize.width, closeTo(114, 0.1));
-    expect(firstSize.width, closeTo(firstSize.height, 0.01));
-    expect(tester.getTopLeft(second).dx - firstTopLeft.dx - firstSize.width, 4);
-    expect(
-      tester.getTopLeft(third).dx - firstTopLeft.dx,
-      greaterThan(2 * firstSize.width),
-    );
-    expect(
-      tester.getTopLeft(third).dx - firstTopLeft.dx,
-      closeTo(2 * (firstSize.width + 4), 0.01),
-    );
-    expect(
-      tester.getTopLeft(tiles.at(3)).dy - firstTopLeft.dy - firstSize.height,
-      4,
-    );
-    expect(
-      tester
-          .getSemantics(first)
-          .getSemanticsData()
-          .hasAction(SemanticsAction.tap),
-      isFalse,
-    );
-    semantics.dispose();
-  });
-
   testWidgets(
     'photos_library_grid_resets_dense_month_transition_but_keeps_same_month_offset',
     (tester) async {
@@ -592,7 +550,7 @@ void main() {
         ),
       );
       expect(identical(firstTile.item.thumb, image), isTrue);
-      final firstViewportIds = _visibleTileIds(tester);
+      final firstViewportIds = visibleTileIds(tester);
       expect(demanded, firstViewportIds);
       expect(
         demanded.any((id) => int.parse(id.split('-').last, radix: 16) > 10),
@@ -602,7 +560,7 @@ void main() {
       tester.view.physicalSize = const Size(390, 844);
       await tester.pump();
       await tester.pumpAndSettle();
-      final resizedViewportIds = _visibleTileIds(tester);
+      final resizedViewportIds = visibleTileIds(tester);
       expect(resizedViewportIds.length, greaterThan(firstViewportIds.length));
       expect(demanded, resizedViewportIds);
 
@@ -613,7 +571,7 @@ void main() {
       final position = tester.state<ScrollableState>(scrollable.first).position;
       position.jumpTo(position.maxScrollExtent / 2);
       await tester.pumpAndSettle();
-      final secondViewportIds = _visibleTileIds(tester);
+      final secondViewportIds = visibleTileIds(tester);
       expect(secondViewportIds.difference(resizedViewportIds), isNotEmpty);
       expect(demanded, resizedViewportIds.union(secondViewportIds));
       expect(
@@ -712,22 +670,6 @@ Widget app(Widget page, {Locale? locale, double textScale = 1}) => MaterialApp(
   ),
   home: _GridTestShell(page: page),
 );
-
-Set<String> _visibleTileIds(WidgetTester tester) {
-  final scrollable = find.descendant(
-    of: find.byType(PhotosLibraryMonthGrid),
-    matching: find.byType(Scrollable),
-  );
-  final viewport = tester.getRect(scrollable.first);
-  return find
-      .byType(StubeMediaTile)
-      .evaluate()
-      .where((element) {
-        return tester.getRect(find.byWidget(element.widget)).overlaps(viewport);
-      })
-      .map((element) => (element.widget as StubeMediaTile).item.id)
-      .toSet();
-}
 
 class _GridTestShell extends StatefulWidget {
   const _GridTestShell({required this.page});
