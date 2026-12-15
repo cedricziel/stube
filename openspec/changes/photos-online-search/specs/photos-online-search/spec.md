@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Defines the narrow, online-only lexical search of a signed-in member's own Photos library: a search-only hit-summary contribution in core, the Photos search source and summaries, how core search authorizes and renders them, and the Photos app's search screen from query to still preview and back. It adds no REST route, MCP tool, table or event, enables no resolver, share, link or activity behavior for assets, and leaves photos groups 16 and 17 and mobile-apps task 19.3 as they are.
+Defines the narrow, online-only lexical search of a signed-in member's own Photos library: a search-only hit-summary contribution in core, the Photos search source and summaries, how core search authorizes and renders them, and the Photos app's search screen from query to still preview and back. It adds no REST route, MCP tool or event and, only if the user approves it in the separate migration review (O6), one Photos table, the search-sync membership table of migration `0010`; it enables no resolver, share, link or activity behavior for assets, and leaves photos groups 16 and 17 and mobile-apps task 19.3 as they are.
 
 ## ADDED Requirements
 
