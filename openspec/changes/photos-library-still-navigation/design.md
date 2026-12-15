@@ -12,7 +12,22 @@ A client-only layer on shipped photos-online-library 3.1. `PhotosLibraryStillPre
 
 ## Layering
 
-Group 1 gives the viewer a current-asset slot and binds the ownership guard, denial, 401 and retry callbacks, late-result discard, eviction on a move, the zero-completed-entries rule and the cross-asset 429 hold to it, driven by a test-only move seam with no visible control. Group 2 exposes Previous and Next, so the controls never exist in a group that lacks those protections. 3.1's close-on-denial stays throughout. The stay-open unavailable state is the pending group 6, required by no other group.
+Group 1 gives the viewer a current-asset slot and enforces every invalidation before any control exists: the ownership guard, denial, 401 and retry callbacks, late-result discard, eviction on a move, zero completed entries, the cross-asset 429 hold, and fail-closed refresh, token, session, access-loss and external-quarantine handling. Group 2 only exposes Previous, Next and swipe, which all call the one move path group 1 tests. Group 3 adds only the focus target after an automatic dismissal. 3.1's close-on-denial stays; the stay-open state is pending group 6, required by no group.
+
+**Seam (read from the code).** `PhotosLibraryStillPreview` is a public widget whose `item` is a constructor field (`photos_library_still_preview.dart:140,157`) read only as `widget.item` (lines 270, 272). Its `didUpdateWidget` (line 238) only rechecks ownership and never reloads, and `_load` (256) and `_retry` (343) each bump `_generation`. Group 1 makes a rebuild with a different `item` the move: `didUpdateWidget` bumps the generation, cancels the transfer, evicts the image and loads once. The Library screen's callbacks captured the opened item (`_openStillPreview`, `photos_library_screen.dart:2139,2148,2149,2156`), so group 1 changes `isCurrent`, `retryDeadline`, `onRetryAfter` and `onAssetDenied` to take the current item. Tests host the public widget with its injected dependencies (`createClient`, `ownershipChanges`, `isCurrent`) inside a `ValueListenableBuilder` that changes the item, or reach it through the existing `screen(...)` helper in `photos_library_preview_test.dart`. No public control or new API is needed.
+
+**Check matrix.** Next, Previous and swipe all reduce to that rebuild, so each invalidation below is already enforced and tested in group 1 after a move before group 2 exists.
+
+| Invalidation after a move | Group 1 test |
+| --- | --- |
+| Refresh generation | `photos_library_still_refresh_generation_change_closes_viewer_first_frame`, `photos_library_still_refresh_drops_b_after_navigation_closes_viewer` |
+| Session generation | `photos_library_still_session_change_is_distinct_from_refresh`, `photos_library_still_late_results_after_session_change_are_discarded` |
+| 401 | `photos_library_still_unauthenticated_after_navigation_closes_without_signing_out` |
+| Accepted-token replacement | `photos_library_still_accepted_token_change_closes_but_sibling_quarantine_does_not` |
+| Library access loss | `photos_library_still_library_access_loss_clears_and_closes_first_frame` |
+| External denial of the current item | amended `unrelated_month_and_sibling_denial_preserve_preview_then_rendition_loss_hides_first_frame` |
+| Stale callback | `photos_library_still_late_errors_after_navigation_are_inert` |
+| Covered viewer | amended `covered_preview_${status}_removes_only_its_owned_route` |
 
 ## Navigation order
 
