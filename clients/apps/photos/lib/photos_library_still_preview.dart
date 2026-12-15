@@ -75,7 +75,7 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
   @override
   void initState() {
     super.initState();
-    widget.ownershipChanges.addListener(_checkOwnership);
+    widget.ownershipChanges.addListener(_onOwnershipInvalidated);
     unawaited(_load(++_generation));
   }
 
@@ -90,8 +90,8 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
   void didUpdateWidget(PhotosLibraryStillPreview oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (!identical(oldWidget.ownershipChanges, widget.ownershipChanges)) {
-      oldWidget.ownershipChanges.removeListener(_checkOwnership);
-      widget.ownershipChanges.addListener(_checkOwnership);
+      oldWidget.ownershipChanges.removeListener(_onOwnershipInvalidated);
+      widget.ownershipChanges.addListener(_onOwnershipInvalidated);
     }
     _checkOwnership();
   }
@@ -156,7 +156,7 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
         _retirePreview();
         widget.onReauthenticationRequired();
         _handlingTerminalResult = false;
-        if (mounted) Navigator.of(context).pop();
+        _dismissOwnedRoute();
         return;
       }
       final derivativeUnavailable =
@@ -171,7 +171,7 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
         _retirePreview();
         widget.onAssetDenied();
         _handlingTerminalResult = false;
-        if (mounted) Navigator.of(context).pop();
+        _dismissOwnedRoute();
         return;
       }
       setState(() {
@@ -202,6 +202,15 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
   void _checkOwnership() {
     if (_closed || _retired || _handlingTerminalResult) return;
     if (_isCurrent(_generation)) return;
+    _retireAndDismiss();
+  }
+
+  void _onOwnershipInvalidated() {
+    if (_closed || _retired || _handlingTerminalResult) return;
+    _retireAndDismiss();
+  }
+
+  void _retireAndDismiss() {
     _retirePreview();
     _closed = true;
     _loading = false;
@@ -211,7 +220,6 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _popScheduled = false;
       if (!mounted) return;
-      setState(() => _closed = true);
       _popOwnedRoute();
     });
   }
@@ -230,9 +238,20 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
     }
   }
 
-  void _popOwnedRoute() {
-    if (_route?.isCurrent != true || _navigator?.canPop() != true) return;
-    _navigator!.pop();
+  void _popOwnedRoute() => _dismissOwnedRoute();
+
+  void _dismissOwnedRoute() {
+    final route = _route;
+    final navigator = _navigator;
+    if (!mounted || route == null || navigator == null || !route.isActive) {
+      return;
+    }
+    if (!identical(route.navigator, navigator)) return;
+    if (route.isCurrent) {
+      if (navigator.canPop()) navigator.pop();
+    } else {
+      navigator.removeRoute(route);
+    }
   }
 
   void _onPopInvoked(bool didPop) {
@@ -255,7 +274,7 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
 
   @override
   void dispose() {
-    widget.ownershipChanges.removeListener(_checkOwnership);
+    widget.ownershipChanges.removeListener(_onOwnershipInvalidated);
     _retirePreview();
     super.dispose();
   }
