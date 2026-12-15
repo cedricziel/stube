@@ -248,7 +248,7 @@ A change of active account, server or session SHALL clear the query text, pages,
 #### Scenario: Foreground return clears before it revalidates
 
 - **WHEN** the app returns to the foreground with the same account, server and session
-- **THEN** results, decoded images, semantics and any open preview are removed before the new request and stay removed if it fails, paging and scroll reset, the retained query text re-runs once from the first page, and focus moves once to the results heading unless a covering route keeps it
+- **THEN** results, decoded images, semantics and any open preview are removed before the new request and stay removed if it fails, paging and scroll reset, a loading state shows with no query sent while the refresh is pending, a failed refresh shows the retryable "cannot confirm search on this server" state, and only after a successful refresh with the same identity and `photos/asset` still listed does the retained query text re-run once from the first page, with focus moving once to the results heading unless a covering route keeps it
 
 ### Requirement: A still result opens in a single-result preview and Back returns to the results
 
@@ -295,7 +295,7 @@ An `image/*` result SHALL open one still in a new single-result preview that rea
 
 ### Requirement: Search follows the active server's current capability
 
-The Photos app SHALL offer Search only while discovery of the active server lists `photos/asset`, refreshed for that server on launch and foreground without re-adding it or signing in again. A refresh SHALL NOT change the stored server, `public_url` or OIDC pin; a failed one, or one naming another `public_url` or issuer, SHALL keep the last known value and never newly enable Search. No matches SHALL be shown only after a successful refresh in this run, which a foreground return awaits.
+The Photos app SHALL offer Search only while discovery of the active server lists `photos/asset`, refreshed for that server on launch and foreground without re-adding it or signing in again. A refresh SHALL NOT change the stored server, `public_url`, links or OIDC pin; a failed one, or one naming another `public_url` or `openid-configuration` link, SHALL keep the last known value and never newly enable Search. No matches SHALL follow only a successful refresh in this run.
 
 #### Scenario: Server upgrade
 
@@ -312,15 +312,15 @@ The Photos app SHALL offer Search only while discovery of the active server list
 - **WHEN** a refresh fails, or another server or account is active
 - **THEN** the last known value of the active server is kept, Search is never newly enabled, and no value crosses servers or accounts
 
-#### Scenario: Refresh that would change the server or issuer
+#### Scenario: Refresh that would change the server or OpenID link
 
-- **WHEN** a refresh response names another `public_url`, `openid-configuration` link or issuer
-- **THEN** it counts as failed: the server identity, pin and capability are unchanged, Search is not newly enabled, no OpenID metadata is refetched, and only the existing switch confirmation can change the server
+- **WHEN** a refresh response names another normalized `public_url` or `openid-configuration` link
+- **THEN** it counts as failed: origin, links, metadata, pin and capability are unchanged, Search is not newly enabled, no OpenID metadata is fetched, and only the existing confirmed switch, which validates the issuer, can change the server
 
 #### Scenario: Unconfirmed support and an empty page
 
-- **WHEN** support is only the stored value (a foreground refresh has not succeeded or failed) and a query would report an empty page
-- **THEN** the query waits, a retryable "cannot confirm search on this server" state is shown with retry, and no matches is never shown
+- **WHEN** support is only the stored value and the foreground refresh is pending, has failed, or succeeded without `photos/asset`
+- **THEN** no query is sent; pending shows loading, failure shows the retryable "cannot confirm search on this server" state, success without support removes Search, and no matches is never shown
 
 #### Scenario: Rollback during a query
 
