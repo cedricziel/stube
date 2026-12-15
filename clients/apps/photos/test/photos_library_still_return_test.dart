@@ -1,13 +1,16 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math' show min;
 
+import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart' as http_testing;
 import 'package:material_ui/material_ui.dart';
 import 'package:photos/photos_library_month_grid.dart';
 import 'package:photos/photos_library_month_loader.dart';
+import 'package:photos/photos_library_month_thumbnails.dart';
 import 'package:photos/photos_library_screen.dart';
 import 'package:photos/photos_library_still_preview.dart';
 import 'package:photos/photos_library_thumbnail_loader.dart';
@@ -27,13 +30,13 @@ String _id(int n) =>
     'stube:photos:asset:018f0f3e-8b2a-7c11-9a4d-'
     '${n.toString().padLeft(12, '0')}';
 
-Map<String, Object?> _item(int n) => {
+Map<String, Object?> _item(int n, {String day = '2026-04-05'}) => {
   'archived': false,
   'favourite': false,
   'has_motion': false,
   'id': _id(n),
   'kind': 'photo',
-  'taken_local': '2026-04-05T12:00:00',
+  'taken_local': '${day}T12:00:00',
   'thumb_v': 'revision-$n',
 };
 
@@ -76,6 +79,9 @@ class _Rig {
   final loaders = <PhotosLibraryMonthLoader>[];
   final thumbnails = <PhotosLibraryThumbnailLoader>[];
   var bucketReads = 0;
+  int? secondDayFrom;
+  DateTime? retryDeliveredAt;
+  ({int inFlight, List<String> fetched})? at401;
   var refreshRequest = 0;
   var clock = DateTime.utc(2026, 4, 5, 12);
   final retryLater = <String>{};
@@ -111,13 +117,14 @@ class _Rig {
     WidgetTester tester, {
     int at = 4,
     bool revoked = false,
+    int? secondDayFrom,
   }) async {
     platform(TargetPlatform.android);
     tester.view
       ..devicePixelRatio = 1
       ..physicalSize = const Size(390, 844);
     addTearDown(tester.view.reset);
-    final rig = _Rig(tester);
+    final rig = _Rig(tester)..secondDayFrom = secondDayFrom;
     final locks = (await tester.runAsync(
       () => Directory.systemTemp.createTemp('photos-return-test'),
     ))!;
@@ -166,10 +173,12 @@ class _Rig {
       events.add('start:$id');
       if (retryLater.contains(id)) {
         events.add('done:$id:503');
+        retryDeliveredAt = clock;
         return _problem('urn:stube:problem:unavailable', 503, retryAfter: 30);
       }
       if (unauthorized.contains(id)) {
         events.add('done:$id:401');
+        at401 = (inFlight: thumbnails.single.inFlight, fetched: [...fetched]);
         return _problem('urn:stube:problem:unauthenticated', 401);
       }
       if (denied.contains(id)) {
@@ -200,13 +209,17 @@ class _Rig {
         required thumbV,
         required transfer,
         required canSendRequest,
-      }) => _grid.getAssetThumbnail(
-        assetId: assetId,
-        variant: 'thumb',
-        version: thumbV,
-        transfer: transfer,
-        canSendRequest: canSendRequest,
-      );
+      }) {
+        // The loader's own decision to start one, before the transport sees it.
+        events.add('ask:${assetId.split(':').last}');
+        return _grid.getAssetThumbnail(
+          assetId: assetId,
+          variant: 'thumb',
+          version: thumbV,
+          transfer: transfer,
+          canSendRequest: canSendRequest,
+        );
+      };
 
   final _screenKey = GlobalKey();
 
@@ -248,7 +261,15 @@ class _Rig {
         readMonth: (_) async {
           monthReads++;
           return PhotosTimelineBucketContents.fromJson({
-            'items': [for (var n = 0; n < count; n++) _item(n)],
+            'items': [
+              for (var n = 0; n < count; n++)
+                _item(
+                  n,
+                  day: n >= (secondDayFrom ?? count)
+                      ? '2026-04-03'
+                      : '2026-04-05',
+                ),
+            ],
           });
         },
         isSessionCurrent: () => true,
@@ -324,6 +345,97 @@ class _Rig {
     }
     return dialogFocus;
   }
+
+  /// Taps Back and, in the frame that runs the deferred return, asks for a
+  /// refresh, so the accepted month is no longer the one the viewer opened.
+  Future<void> backThenRefresh() async {
+    await tester.tap(find.byTooltip('Back to Library'));
+    refreshRequest++;
+    await tester.pumpWidget(_app());
+    await tester.pump(const Duration(milliseconds: 400));
+    for (var i = 0; i < 4; i++) {
+      await tester.pump(const Duration(milliseconds: 16));
+    }
+    await settle(tester, done: () => true);
+  }
+
+  /// The first built tile that is cut off at the bottom edge by at least 20dp
+  /// with at least 20dp showing, or -1.
+  int get clippedTile {
+    for (var n = 0; n < count; n++) {
+      if (tile(n).evaluate().isEmpty) continue;
+      final rect = tester.getRect(tile(n));
+      if (rect.top < viewport.bottom - 20 &&
+          rect.bottom > viewport.bottom + 20) {
+        return n;
+      }
+    }
+    return -1;
+  }
+
+  /// Opens [n] by tapping its visible part, without moving the grid.
+  Future<void> tapOpen(int n) async {
+    final rect = tester.getRect(tile(n));
+    final before = client.requests.length;
+    await tester.tapAt(
+      Offset(
+        rect.center.dx,
+        (rect.top + min(rect.bottom, viewport.bottom)) / 2,
+      ),
+    );
+    await settle(tester, done: () => client.requests.length == before + 1);
+  }
+
+  /// Demands [n]'s thumbnail through the screen's own loader, under the
+  /// accepted month and generation its tiles use.
+  Future<void> demandOnGrid(int n) async {
+    final grid = tester.widget<PhotosLibraryMonthThumbnails>(
+      find.byType(PhotosLibraryMonthThumbnails, skipOffstage: false),
+    );
+    final item = PhotosTimelineBucketItem.fromJson(_item(n));
+    final loader = thumbnails.last;
+    loader.demand(
+      item,
+      scope: grid.acceptedMonth,
+      ownerGeneration: grid.ownerGeneration,
+    );
+    await settle(tester, done: () => loader.inFlight == 0);
+    expect(fetched, contains(_local(n)));
+  }
+
+  /// Puts keyboard focus on tile [n] and returns whether it took it.
+  Future<bool> focusTile(int n) async {
+    final inner = find
+        .descendant(
+          of: tile(n),
+          matching: find.byType(StubeMediaTile, skipOffstage: false),
+          skipOffstage: false,
+        )
+        .first;
+    Focus.of(tester.element(inner)).requestFocus();
+    await tester.pump();
+    return focusedIn(tile(n));
+  }
+
+  /// Focuses a viewer control by key, then presses [key].
+  Future<void> pressOn(String control, LogicalKeyboardKey key) async {
+    final inner = find
+        .descendant(
+          of: find.byKey(ValueKey(control)),
+          matching: find.byWidgetPredicate(
+            (w) => w is Icon || w is StubeIcon || w is Text,
+          ),
+        )
+        .first;
+    Focus.of(tester.element(inner)).requestFocus();
+    await tester.pump();
+    final before = client.requests.length;
+    await tester.sendKeyEvent(key);
+    await tester.pump();
+    await settle(tester, done: () => client.requests.length == before + 1);
+  }
+
+  String? get primaryLabel => FocusManager.instance.primaryFocus?.debugLabel;
 
   Future<void> back() async {
     await tester.tap(find.byTooltip('Back to Library'));
@@ -554,6 +666,13 @@ void main() {
       (unauthenticated ? rig.unauthorized : rig.retryLater).add(_local(44));
       await rig.back();
       await tester.pump(const Duration(milliseconds: 100));
+      final eligible = [
+        for (var n = 0; n < rig.count; n++)
+          if (rig.tile(n).evaluate().isNotEmpty &&
+              rig.viewport.overlaps(tester.getRect(rig.tile(n))) &&
+              !before.contains(_local(n)))
+            _local(n),
+      ];
       expect(rig.peakHeld, lessThanOrEqualTo(6), reason: 'six in flight');
       final signIn = find.text('Sign in again to view your library.');
       final target = _local(44);
@@ -590,17 +709,29 @@ void main() {
               'inFlight=${rig.thumbnails.single.inFlight} '
               'texts=${tester.widgetList<Text>(find.byType(Text)).map((t) => t.data).whereType<String>().where((t) => t.contains('ign') || t.contains('Retry')).toList()}',
         );
-        final started = rig.events.where((e) => e.startsWith('start:')).length;
+        // The cap was full and eligible work was still queued behind it when
+        // the 401 arrived, so "no start after it" has something to prove.
+        final at = rig.at401!;
+        expect(at.inFlight, 6, reason: 'at the cap when the 401 arrives');
+        final queued = eligible.where((id) => !at.fetched.contains(id));
+        expect(queued, isNotEmpty, reason: 'eligible tiles still queued');
         while (rig.held.any((c) => !c.isCompleted)) {
           rig.held.firstWhere((c) => !c.isCompleted).complete();
           await tester.pump(const Duration(milliseconds: 50));
         }
+        await settle(tester, done: () => rig.thumbnails.single.inFlight == 0);
         await tester.pump(const Duration(seconds: 5));
-        expect(
-          rig.events.where((e) => e.startsWith('start:')),
-          hasLength(started),
-          reason: 'nothing starts after the 401: ${rig.events.join(' ')}',
+        // Everything after the 401, from the notice to the last release.
+        final suffix = rig.events.sublist(
+          rig.events.indexOf('done:$target:401') + 1,
         );
+        expect(suffix, contains('refresh:invalid_grant'));
+        expect(
+          suffix.where((e) => e.startsWith('start:') || e.startsWith('ask:')),
+          isEmpty,
+          reason: 'no thumbnail starts after the 401: ${suffix.join(' ')}',
+        );
+        expect(signIn, findsOneWidget, reason: 'still asking to sign in');
         expect(rig.peakHeld, lessThanOrEqualTo(6), reason: 'six in flight');
         return;
       }
@@ -625,17 +756,56 @@ void main() {
       int tries() => rig.fetched.where((id) => id == _local(44)).length;
       expect(retry, findsOneWidget, reason: 'the throttled tile only');
       expect(tester.widget<FilledButton>(retry).onPressed, isNull);
+      final t0 = rig.retryDeliveredAt!;
+      final grid = tester.widget<PhotosLibraryMonthThumbnails>(
+        find.byType(PhotosLibraryMonthThumbnails, skipOffstage: false),
+      );
+      final failure = rig.thumbnails.single.failureFor(
+        PhotosTimelineBucketItem.fromJson(_item(44)),
+        scope: grid.acceptedMonth,
+        ownerGeneration: grid.ownerGeneration,
+      );
+      expect(
+        (failure! as PhotosThumbnailRetryable).retryAt,
+        t0.add(const Duration(seconds: 30)),
+        reason: 'the loader honours Retry-After: 30 from delivery',
+      );
+      // 29 s on the injected clock: the fake pump moves the retry timer, the
+      // clock says the deadline is still ahead.
+      rig.clock = t0.add(const Duration(seconds: 29));
+      await tester.pump(const Duration(seconds: 31));
+      expect(retry, findsOneWidget);
+      expect(
+        tester.widget<FilledButton>(retry).onPressed,
+        isNull,
+        reason: 'disabled at +29 s',
+      );
       await tester.tap(retry, warnIfMissed: false);
-      await tester.pump(const Duration(seconds: 10));
+      await tester.pump(const Duration(seconds: 1));
       expect(tries(), 1, reason: 'not requested again before its deadline');
       rig.retryLater.clear();
-      rig.clock = rig.clock.add(const Duration(seconds: 31));
+      rig.holdThumbnails = false;
+      rig.clock = t0.add(const Duration(seconds: 30));
       await tester.pump(const Duration(seconds: 31));
-      expect(tester.widget<FilledButton>(retry).onPressed, isNotNull);
+      expect(
+        tester.widget<FilledButton>(retry).onPressed,
+        isNotNull,
+        reason: 'available at +30 s',
+      );
       await tester.tap(retry);
       await settle(tester, done: () => tries() == 2);
       expect(tries(), 2, reason: 'requested once after the deadline');
+      await settle(tester, done: () => retry.evaluate().isEmpty);
       expect(retry, findsNothing);
+      expect(
+        find.descendant(
+          of: rig.tile(44),
+          matching: find.byType(Image),
+          skipOffstage: false,
+        ),
+        findsOneWidget,
+        reason: 'the retried thumbnail shows',
+      );
     });
   }
 
@@ -824,6 +994,239 @@ void main() {
       identity.value = -1;
       await tester.pump();
       expect(tileReturn.scrollTo, isNull, reason: 'the only viewport is gone');
+    },
+  );
+
+  testWidgets(
+    'photos_library_still_back_falls_back_to_a_safe_target_when_the_target_is_invalidated_after_the_pop',
+    (tester) async {
+      final rig = await _Rig.open(tester);
+      final offset = rig.pixels;
+      await rig.openStill(4);
+      await rig.move(PhotosLibraryStillDirection.next, 40);
+      tester.takeAnnouncements();
+      await rig.backThenRefresh();
+      expect(
+        rig.primaryLabel,
+        'photos-library-region',
+        reason: 'the safe target while the refreshed month loads',
+      );
+      expect(
+        rig.tile(44),
+        findsNothing,
+        reason: 'the last-viewed tile is not used',
+      );
+      expect(
+        rig.pixels,
+        lessThanOrEqualTo(offset),
+        reason: 'heading reveal only',
+      );
+      expect(tester.takeAnnouncements(), isEmpty);
+    },
+  );
+
+  testWidgets(
+    'photos_library_still_back_without_navigation_keeps_a_partly_clipped_source_where_it_is',
+    (tester) async {
+      final rig = await _Rig.open(tester);
+      var n = rig.clippedTile;
+      if (n < 0) {
+        await tester.drag(rig.scrollable, const Offset(0, -37));
+        await settle(tester, done: () => true);
+        n = rig.clippedTile;
+      }
+      expect(n, isNonNegative, reason: 'a tile is cut off at the bottom');
+      final rect = tester.getRect(rig.tile(n));
+      expect(rect.bottom, greaterThan(rig.viewport.bottom + 20));
+      final offset = rig.pixels;
+      await rig.tapOpen(n);
+      tester.takeAnnouncements();
+      await rig.back();
+      expect(rig.pixels, offset, reason: 'no reveal without a move');
+      expect(tester.getRect(rig.tile(n)), rect);
+      expect(rig.focusedIn(rig.tile(n)), isTrue, reason: 'the source tile');
+      expect(tester.takeAnnouncements(), isEmpty);
+    },
+  );
+
+  testWidgets(
+    'photos_library_still_back_after_navigation_moves_a_clipped_last_viewed_tile_only_by_the_clipped_amount',
+    (tester) async {
+      final rig = await _Rig.open(tester);
+      if (rig.clippedTile < 0) {
+        await tester.drag(rig.scrollable, const Offset(0, -37));
+        await settle(tester, done: () => true);
+      }
+      final x = rig.clippedTile;
+      expect(x, greaterThan(0));
+      expect(x % 3, 0, reason: 'the first tile of the cut-off row');
+      final clipped = tester.getRect(rig.tile(x)).bottom - rig.viewport.bottom;
+      expect(clipped, greaterThan(20));
+      final offset = rig.pixels;
+      await rig.openStill(x - 1);
+      await rig.move(PhotosLibraryStillDirection.next, 1);
+      await rig.back();
+      expect(rig.pixels - offset, closeTo(clipped, 1), reason: 'clipped part');
+      final after = tester.getRect(rig.tile(x));
+      expect(after.bottom, closeTo(rig.viewport.bottom, 1), reason: 'flush');
+      expect(rig.focusedIn(rig.tile(x)), isTrue);
+    },
+  );
+
+  testWidgets(
+    'photos_library_still_back_across_a_day_heading_reveals_the_next_groups_tile_to_its_nearest_edge',
+    (tester) async {
+      final rig = await _Rig.open(tester, secondDayFrom: 30);
+      while (rig.tile(29).evaluate().isEmpty) {
+        await tester.drag(rig.scrollable, const Offset(0, -300));
+        await settle(tester, done: () => true);
+      }
+      await rig.reveal(29);
+      final room = rig.viewport.bottom - tester.getRect(rig.tile(29)).bottom;
+      final position = tester.state<ScrollableState>(rig.scrollable).position;
+      position.jumpTo(position.pixels - (room - 2));
+      await settle(tester, done: () => true);
+      expect(
+        rig.viewport.contains(tester.getRect(rig.tile(29)).bottomRight),
+        isTrue,
+      );
+      if (rig.tile(30).evaluate().isNotEmpty) {
+        expect(
+          tester.getRect(rig.tile(30)).top,
+          greaterThanOrEqualTo(rig.viewport.bottom),
+          reason: 'the next group is below the view',
+        );
+      }
+      await rig.openStill(29);
+      await rig.move(PhotosLibraryStillDirection.next, 1);
+      await rig.back();
+      final next = tester.getRect(rig.tile(30));
+      expect(
+        next.bottom,
+        closeTo(rig.viewport.bottom, 1),
+        reason: 'nearest edge',
+      );
+      expect(next.top, greaterThanOrEqualTo(rig.viewport.top));
+      final within =
+          tester.getRect(rig.tile(29)).top -
+          tester.getRect(rig.tile(26)).bottom;
+      final across = next.top - tester.getRect(rig.tile(29)).bottom;
+      expect(
+        across,
+        greaterThan(within + 8),
+        reason: 'a day heading sits between',
+      );
+      expect(rig.focusedIn(rig.tile(30)), isTrue);
+    },
+  );
+
+  for (final system in [false, true]) {
+    testWidgets(
+      'photos_library_still_back_after_keyboard_moves_by_${system ? 'system_back' : 'escape'}_focuses_the_last_viewed_tile',
+      (tester) async {
+        final rig = await _Rig.open(tester);
+        expect(
+          await rig.focusTile(4),
+          isTrue,
+          reason: 'keyboard focus on the tile',
+        );
+        final before = rig.client.requests.length;
+        await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+        await tester.pump();
+        await settle(
+          tester,
+          done: () => rig.client.requests.length == before + 1,
+        );
+        expect(find.byType(PhotosLibraryStillPreview), findsOneWidget);
+        await rig.pressOn(
+          'photos-library-still-next',
+          LogicalKeyboardKey.enter,
+        );
+        await rig.pressOn(
+          'photos-library-still-next',
+          LogicalKeyboardKey.enter,
+        );
+        expect(rig.client.requests.last, _id(6));
+        if (system) {
+          await tester.binding.handlePopRoute();
+        } else {
+          await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+        }
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 400));
+        for (var i = 0; i < 4; i++) {
+          await tester.pump(const Duration(milliseconds: 16));
+        }
+        expect(find.byType(PhotosLibraryStillPreview), findsNothing);
+        expect(rig.focusedIn(rig.tile(6)), isTrue, reason: 'the last-viewed');
+        expect(rig.focusedIn(rig.tile(4)), isFalse);
+      },
+    );
+  }
+
+  testWidgets(
+    'photos_library_still_back_reveal_starts_six_at_a_time_and_skips_deferred_and_quarantined_tiles',
+    (tester) async {
+      final rig = await _Rig.open(tester);
+      await settle(tester, done: () => rig.thumbnails.single.inFlight == 0);
+      await rig.denyOnGrid(46);
+      await settle(tester, done: () => rig.thumbnails.single.inFlight == 0);
+      rig.retryLater.add(_local(43));
+      await rig.demandOnGrid(43);
+      final seeded = [...rig.fetched];
+      await rig.openStill(4);
+      await rig.move(PhotosLibraryStillDirection.next, 40);
+      rig.holdThumbnails = true;
+      await rig.back();
+      await tester.pump(const Duration(milliseconds: 100));
+      List<String> fresh() => rig.fetched.skip(seeded.length).toList();
+      int open() => rig.held.where((c) => !c.isCompleted).length;
+      final onScreen = [
+        for (var n = 0; n < rig.count; n++)
+          if (rig.tile(n).evaluate().isNotEmpty &&
+              rig.viewport.overlaps(tester.getRect(rig.tile(n))))
+            n,
+      ];
+      final eligible = [
+        for (final n in onScreen)
+          if (!seeded.contains(_local(n)) && n != 43 && n != 46) _local(n),
+      ];
+      expect(eligible.length, greaterThan(6), reason: 'more than one batch');
+      expect(onScreen, contains(43), reason: 'the deferred tile is on screen');
+      expect(fresh(), hasLength(6), reason: 'exactly six start');
+      expect(open(), 6);
+      await tester.pump(const Duration(milliseconds: 200));
+      expect(fresh(), hasLength(6), reason: 'the seventh waits');
+
+      final deltas = <int>[];
+      while (open() > 0) {
+        final started = fresh().length;
+        rig.held.firstWhere((c) => !c.isCompleted).complete();
+        var steady = 0;
+        var seen = started;
+        while (steady < 3) {
+          await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 10)),
+          );
+          await tester.pump(const Duration(milliseconds: 50));
+          steady = fresh().length == seen ? steady + 1 : 0;
+          seen = fresh().length;
+        }
+        deltas.add(seen - started);
+      }
+      await tester.pump(const Duration(seconds: 1));
+      final total = fresh();
+      expect(rig.peakHeld, 6, reason: 'six, never seven');
+      expect(deltas.every((d) => d <= 1), isTrue, reason: '$deltas');
+      expect(
+        deltas.take(total.length - 6),
+        everyElement(1),
+        reason: 'each release starts exactly one: $deltas',
+      );
+      expect(total.toSet(), hasLength(total.length), reason: 'once each');
+      expect(total.toSet(), containsAll(eligible));
+      expect(total, isNot(contains(_local(43))), reason: 'under its deadline');
+      expect(total, isNot(contains(_local(46))), reason: 'quarantined');
     },
   );
 }
