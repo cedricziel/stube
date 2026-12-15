@@ -25,18 +25,62 @@ enum PhotosLibraryStillDirection {
   next,
 }
 
+/// The stills of one accepted month in grid order and where the current one sits.
+class PhotosLibraryStillOrder {
+  /// Orders [stills] and finds [current] among them by id and `thumb_v`.
+  PhotosLibraryStillOrder(
+    List<PhotosTimelineBucketItem> stills,
+    PhotosTimelineBucketItem current,
+  ) : stills = List.unmodifiable(stills),
+      index = stills.indexWhere(
+        (still) => still.id == current.id && still.thumbV == current.thumbV,
+      );
+
+  /// Every still the month shows, in the order the grid renders them.
+  final List<PhotosTimelineBucketItem> stills;
+
+  /// Position of the current still, or -1 once it left the month.
+  final int index;
+
+  /// How many stills the month shows.
+  int get count => stills.length;
+
+  /// Whether a still precedes the current one.
+  bool get hasPrevious => index > 0;
+
+  /// Whether a still follows the current one.
+  bool get hasNext => index >= 0 && index < count - 1;
+
+  /// The still before the current one, if any.
+  PhotosTimelineBucketItem? get previous =>
+      hasPrevious ? stills[index - 1] : null;
+
+  /// The still after the current one, if any.
+  PhotosTimelineBucketItem? get next => hasNext ? stills[index + 1] : null;
+}
+
 /// Moves the open Library still preview through the same path its controls use.
 class PhotosLibraryStillPreviewDriver {
   bool Function(PhotosLibraryStillDirection direction)? _move;
+  PhotosLibraryStillOrder? Function()? _order;
 
-  /// Binds the Library screen's move path to the preview it just opened.
-  void attach(bool Function(PhotosLibraryStillDirection direction) move) =>
-      _move = move;
+  /// Binds the Library screen's move path and order read to the preview it just opened.
+  void attach(
+    bool Function(PhotosLibraryStillDirection direction) move,
+    PhotosLibraryStillOrder? Function() order,
+  ) {
+    _move = move;
+    _order = order;
+  }
 
   /// Moves the most recently opened preview; false at an edge or when none is open.
   @visibleForTesting
   bool debugMoveStillPreview(PhotosLibraryStillDirection direction) =>
       _move?.call(direction) ?? false;
+
+  /// Reads the most recently opened preview's order; null when it cannot move.
+  @visibleForTesting
+  PhotosLibraryStillOrder? debugStillOrder() => _order?.call();
 }
 
 /// Creates the account-bound client used to read a Library still preview.

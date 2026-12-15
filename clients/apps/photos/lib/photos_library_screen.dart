@@ -5,6 +5,7 @@ import 'package:stube_core/stube_core.dart';
 import 'package:stube_ui/stube_ui.dart';
 
 import 'photos_library_failure.dart';
+import 'photos_library_month_grid.dart' show photosLibraryRenderedStills;
 import 'photos_library_month_loader.dart';
 import 'photos_library_month_thumbnails.dart';
 import 'photos_library_status.dart';
@@ -2149,30 +2150,29 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
         ),
       ),
     );
+    PhotosLibraryStillOrder? readOrder() => _stillOrder(
+      current: current.value,
+      owner: owner,
+      accepted: accepted,
+      session: session,
+      generation: generation,
+    );
     widget.stillPreviewDriver?.attach(
       (direction) =>
-          route.isActive &&
-          _moveStill(
-            current: current,
-            owner: owner,
-            accepted: accepted,
-            session: session,
-            generation: generation,
-            direction: direction,
-          ),
+          route.isActive && _moveStill(current, readOrder, direction),
+      readOrder,
     );
     unawaited(Navigator.of(context).push<void>(route));
   }
 
-  /// Moves a route's current item to the adjacent still of the accepted month.
-  /// Returns false at an edge or when the month, session or screen has moved on.
-  bool _moveStill({
-    required ValueNotifier<PhotosTimelineBucketItem> current,
+  /// The stills of the accepted month in grid order around [current].
+  /// Null when the month, session or screen has moved on.
+  PhotosLibraryStillOrder? _stillOrder({
+    required PhotosTimelineBucketItem current,
     required PhotosLibraryMonthLoader owner,
     required PhotosLibraryAcceptedMonth accepted,
     required AccountSession session,
     required int generation,
-    required PhotosLibraryStillDirection direction,
   }) {
     final items = owner.acceptedMonths[accepted];
     if (items == null ||
@@ -2181,16 +2181,24 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
         !identical(owner, _loader) ||
         !identical(session, widget.session) ||
         generation != _loadGeneration) {
-      return false;
+      return null;
     }
-    final stills = items.where((item) => item.kind == 'photo').toList();
-    final at = stills.indexWhere(
-      (item) =>
-          item.id == current.value.id && item.thumbV == current.value.thumbV,
-    );
-    final to = at + (direction == PhotosLibraryStillDirection.next ? 1 : -1);
-    if (at < 0 || to < 0 || to >= stills.length) return false;
-    current.value = stills[to];
+    return PhotosLibraryStillOrder(photosLibraryRenderedStills(items), current);
+  }
+
+  /// Moves a route's current item to the adjacent still in grid order.
+  /// Returns false at an edge or when the month, session or screen has moved on.
+  bool _moveStill(
+    ValueNotifier<PhotosTimelineBucketItem> current,
+    PhotosLibraryStillOrder? Function() readOrder,
+    PhotosLibraryStillDirection direction,
+  ) {
+    final order = readOrder();
+    final to = direction == PhotosLibraryStillDirection.next
+        ? order?.next
+        : order?.previous;
+    if (to == null) return false;
+    current.value = to;
     return true;
   }
 

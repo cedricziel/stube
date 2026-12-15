@@ -318,6 +318,16 @@ class _PhotosLibraryVisibilitySignal
       ?.notifier;
 }
 
+/// The photos of [items] in the order the grid renders them, the order a
+/// viewer steps through: by local day in first-seen order, videos left out.
+List<PhotosTimelineBucketItem> photosLibraryRenderedStills(
+  List<PhotosTimelineBucketItem> items,
+) => [
+  for (final group in _groupByLocalDay(items))
+    for (final item in group.items)
+      if (item.kind == 'photo') item,
+];
+
 List<_PhotosLibraryDayGroup> _groupByLocalDay(
   List<PhotosTimelineBucketItem> items,
 ) {
