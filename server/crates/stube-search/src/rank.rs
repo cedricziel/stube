@@ -217,7 +217,8 @@ mod tests {
     #[test]
     fn prefilter_scores_ranks_to_200_only() {
         // C3: P is lexical #5 (1/65) and semantic #250; Q is lexical #1 only (1/61).
-        // Scoring the deep rank would add 1/310 to P and put it ahead of Q.
+        // Scoring the deep rank would add 1/310 to P and put it ahead of Q. The cut is
+        // above the candidate count, so a tier-1 copy of P would show.
         let (p, q) = (9_000, 9_001);
         let lexical = [
             candidate(q, 1),
@@ -229,9 +230,11 @@ mod tests {
         let mut semantic: Vec<_> = (1_000..1_249).map(|id| candidate(id, 1)).collect();
         semantic.push(candidate(p, 1));
 
-        let found = fuse(&lexical, &semantic, FusionPath::Prefilter, 200);
+        let found = fuse(&lexical, &semantic, FusionPath::Prefilter, 1_000);
 
         let ids = order(&found);
+        assert_eq!(ids.len(), 254, "every candidate appears once");
+        assert_eq!(ids.iter().filter(|id| **id == p).count(), 1);
         let q_at = ids.iter().position(|id| *id == q).expect("Q is in the cut");
         let p_at = ids.iter().position(|id| *id == p).expect("P is in the cut");
         assert!(q_at < p_at, "Q outranks P");
@@ -240,20 +243,23 @@ mod tests {
 
     #[test]
     fn tier_one_follows_tier_zero_in_rrf_order() {
-        // C4: A is lexical #201 only; B is lexical #202 and semantic #201, so its deeper
-        // ranks add up to more than any tier-0 candidate's single rank-200 term. Tier 1
-        // still follows every tier-0 candidate, B before A.
+        // C4: A is lexical #201 only (1/261) and newer; B is lexical #202 and semantic
+        // #201, so its deeper ranks add up to 1/262 + 1/261 and no tie decides the order.
+        // Tier 1 follows every tier-0 candidate, B before A. Scoring rank 201 as tier 0
+        // would tie A and B at 1/261 and put the newer A first.
         let (a, b) = (9_000, 9_001);
         let mut lexical: Vec<_> = (1..=200).map(|id| candidate(id, 1)).collect();
-        lexical.push(candidate(a, 1));
+        lexical.push(candidate(a, 2));
         lexical.push(candidate(b, 1));
         let mut semantic: Vec<_> = (1_000..1_200).map(|id| candidate(id, 1)).collect();
         semantic.push(candidate(b, 1));
 
-        let found = order(&fuse(&lexical, &semantic, FusionPath::Prefilter, 1_000));
+        let found = fuse(&lexical, &semantic, FusionPath::Prefilter, 1_000);
 
         assert_eq!(found.len(), 402);
-        assert_eq!(found[400..], [b, a]);
+        assert_eq!(order(&found)[400..], [b, a]);
+        assert_eq!(found[400].score, 1.0_f32 / 262.0_f32 + 1.0_f32 / 261.0_f32);
+        assert_eq!(found[401].score, 1.0_f32 / 261.0_f32);
     }
 
     #[test]
