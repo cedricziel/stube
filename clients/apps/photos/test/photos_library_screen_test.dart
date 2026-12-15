@@ -1132,6 +1132,16 @@ void main() {
       );
       expect(_cached(neighborProvider), isTrue);
       await tester.pumpAndSettle();
+      final neighborTile = find.byWidgetPredicate(
+        (widget) => widget is StubeMediaTile && widget.item.id == neighbor,
+      );
+      expect(neighborTile, findsOneWidget);
+      final neighborRawImage = find.descendant(
+        of: neighborTile,
+        matching: find.byType(RawImage),
+      );
+      expect(neighborRawImage, findsOneWidget);
+      expect(tester.widget<RawImage>(neighborRawImage).image, isNotNull);
       expect(neighborRequests, 1);
       expect(deniedRequests, 1);
       expect(tester.takeException(), isNull);
