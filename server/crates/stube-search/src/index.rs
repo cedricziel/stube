@@ -171,6 +171,9 @@ struct BrowseContinuation {
     prefiltered: Option<Vec<Uuid>>,
     /// Whether candidates beyond `after` may still exist.
     more: bool,
+    /// Pre-filter rows the lookahead past a full page fetched so far; `None` while the
+    /// page fills, which the check budget does not bound in this mode.
+    lookahead_rows: Option<usize>,
 }
 
 /// The keyset a browse scan resumes after, or `None` for the first page.
@@ -688,6 +691,7 @@ impl SearchService {
                     checked: 0,
                     prefiltered: visible_ids,
                     more,
+                    lookahead_rows: None,
                 },
             ));
         }
@@ -750,6 +754,7 @@ impl SearchService {
                 checked,
                 prefiltered: None,
                 more,
+                lookahead_rows: None,
             },
         ))
     }
@@ -764,14 +769,26 @@ impl SearchService {
         if !continuation.more {
             return Ok(None);
         }
+        let budget = usize::try_from(self.config.check_budget).unwrap_or(usize::MAX);
         if let Some(visible) = &continuation.prefiltered {
             let window = usize::try_from(self.config.scan_window).unwrap_or(usize::MAX);
+            let fetch_limit = match continuation.lookahead_rows {
+                None => window,
+                Some(rows) => {
+                    let remaining = budget.saturating_sub(rows);
+                    if remaining == 0 {
+                        continuation.more = true;
+                        return Ok(None);
+                    }
+                    window.min(remaining)
+                }
+            };
             let batch = crate::query::browse_candidates(
                 tx,
                 context.filters,
                 Some(visible),
                 continuation.after,
-                window,
+                fetch_limit,
             )
             .await
             .map_err(|error| Problem::internal(&error))?;
@@ -779,13 +796,15 @@ impl SearchService {
                 continuation.more = false;
                 return Ok(None);
             }
-            continuation.more = batch.len() >= window;
+            continuation.more = batch.len() >= fetch_limit;
             continuation.after = batch
                 .last()
                 .map(|candidate| (candidate.updated_at, candidate.object_id));
+            if let Some(rows) = &mut continuation.lookahead_rows {
+                *rows = rows.saturating_add(batch.len());
+            }
             return Ok(Some(batch));
         }
-        let budget = usize::try_from(self.config.check_budget).unwrap_or(usize::MAX);
         let remaining = budget.saturating_sub(continuation.checked);
         if remaining == 0 {
             continuation.more = true;
@@ -923,8 +942,47 @@ impl SearchService {
         Ok((rendered.into_iter().take(context.limit).collect(), more))
     }
 
+    /// Whether a renderable document follows a full browse page, scanning ahead through
+    /// `continue_browse` until one is found, the scan ends or its bound is spent
+    /// (search-browse-tail D1). A witness is discarded. `true` for a witness and for a spent
+    /// bound, whose cursor reaches what the next request's own bound reaches; `false`
+    /// only when the scan provably ended.
+    async fn browse_has_tail(
+        &self,
+        tx: &mut stube_sdk::HouseholdTx,
+        context: &QueryContext<'_>,
+        continuation: &mut BrowseContinuation,
+    ) -> Result<bool, Problem> {
+        if !continuation.more {
+            return Ok(false);
+        }
+        continuation.lookahead_rows = Some(0);
+        while let Some(batch) = self.continue_browse(tx, context, continuation).await? {
+            let candidates: Vec<_> = batch
+                .into_iter()
+                .map(|candidate| crate::render::RenderCandidate {
+                    candidate,
+                    score: 0.0,
+                    snippet: String::new(),
+                })
+                .collect();
+            let ids: Vec<_> = candidates
+                .iter()
+                .filter_map(|candidate| global_id(&candidate.candidate))
+                .collect();
+            let summaries = self
+                .resolve_summaries(context.runtime, context.scope, &ids)
+                .await?;
+            if !crate::render::render_page(&candidates, &summaries, 1).is_empty() {
+                return Ok(true);
+            }
+        }
+        Ok(continuation.more)
+    }
+
     /// Renders browse batches until the page fills, the scan ends, or the check
-    /// budget is spent, continuing past objects their resolver omits.
+    /// budget is spent, continuing past objects their resolver omits. A full page then
+    /// looks ahead for a renderable document (`browse_has_tail`).
     async fn browse_page(
         &self,
         tx: &mut stube_sdk::HouseholdTx,
@@ -939,8 +997,12 @@ impl SearchService {
             let remaining = limit.saturating_sub(page_hits.len());
             let more_in_batch = rendered.len() > remaining;
             page_hits.extend(rendered.into_iter().take(remaining));
-            if page_hits.len() >= limit || !continuation.more {
-                break more_in_batch || continuation.more;
+            if page_hits.len() >= limit {
+                break more_in_batch
+                    || self.browse_has_tail(tx, context, &mut continuation).await?;
+            }
+            if !continuation.more {
+                break false;
             }
             let Some(next) = self.continue_browse(tx, context, &mut continuation).await? else {
                 break continuation.more;
