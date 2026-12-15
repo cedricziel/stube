@@ -2810,55 +2810,6 @@ mod tests {
         asked.iter().map(Vec::len).collect()
     }
 
-    // [T] pins of today's behavior, replaced by their [R] targets in the commit that adds
-    // the lookahead.
-
-    #[tokio::test]
-    async fn browse_prefilter_full_page_with_omitted_tail_has_cursor_to_an_empty_page() {
-        let table = Table::new(true, 5, 2000, 2, "RROOO").await;
-
-        let steps = table.walk().await;
-
-        assert_eq!(shape(&steps), [(vec![1, 2], true), (vec![], false)]);
-        assert_eq!(lengths(&steps[0].asked), [5]);
-    }
-
-    #[tokio::test]
-    async fn browse_prefilter_exact_scan_window_without_tail_has_cursor_to_an_empty_page() {
-        let table = Table::new(true, 5, 2000, 5, "RRRRR").await;
-
-        let steps = table.walk().await;
-
-        assert_eq!(
-            shape(&steps),
-            [(vec![1, 2, 3, 4, 5], true), (vec![], false)]
-        );
-    }
-
-    #[tokio::test]
-    async fn browse_postfilter_authorized_batch_with_omitted_tail_has_cursor_to_an_empty_page() {
-        let table = Table::new(false, 500, 2000, 2, &rows(&[('R', 2), ('O', 10)])).await;
-
-        let steps = table.walk().await;
-
-        assert_eq!(shape(&steps), [(vec![1, 2], true), (vec![], false)]);
-        assert_eq!(steps[0].fetches, [8]);
-    }
-
-    #[tokio::test]
-    async fn browse_postfilter_authorized_batch_with_denied_tail_has_cursor_to_an_empty_page() {
-        let spec = rows(&[('R', 2), ('O', 6), ('D', 10)]);
-        let table = Table::new(false, 500, 2000, 2, &spec).await;
-
-        let steps = table.walk().await;
-
-        assert_eq!(shape(&steps), [(vec![1, 2], true), (vec![], false)]);
-        assert_eq!(
-            (&steps[0].fetches[..], &steps[1].fetches[..]),
-            (&[8][..], &[8, 8][..])
-        );
-    }
-
     // [G] guards: the same answer before and after the lookahead.
 
     #[tokio::test]
@@ -2891,6 +2842,226 @@ mod tests {
             shape(&steps),
             [(vec![1, 2], true), (vec![3, 4], true), (vec![5], false)]
         );
+    }
+
+    // Lookahead past a full page: witness, end or spent bound (search-browse-tail D1).
+
+    #[tokio::test]
+    async fn browse_surplus_in_the_last_batch_needs_no_lookahead() {
+        let table = Table::new(false, 500, 2000, 2, &rows(&[('R', 8)])).await;
+
+        let step = table.page(None).await;
+
+        assert_eq!((step.rows, step.cursor.is_some()), (vec![1, 2], true));
+        assert_eq!((step.fetches, lengths(&step.asked)), (vec![8], vec![8]));
+    }
+
+    #[tokio::test]
+    async fn browse_prefilter_full_page_with_only_omitted_tail_reports_no_more() {
+        let table = Table::new(true, 5, 2000, 2, "RROOO").await;
+
+        let steps = table.walk().await;
+
+        assert_eq!(shape(&steps), [(vec![1, 2], false)]);
+        assert_eq!(lengths(&steps[0].asked), [5]);
+    }
+
+    #[tokio::test]
+    async fn browse_prefilter_exact_scan_window_without_tail_reports_no_more() {
+        let table = Table::new(true, 5, 2000, 5, "RRRRR").await;
+
+        let steps = table.walk().await;
+
+        assert_eq!(shape(&steps), [(vec![1, 2, 3, 4, 5], false)]);
+    }
+
+    #[tokio::test]
+    async fn browse_postfilter_authorized_batch_with_omitted_tail_reports_no_more() {
+        let table = Table::new(false, 500, 2000, 2, &rows(&[('R', 2), ('O', 10)])).await;
+
+        let steps = table.walk().await;
+
+        assert_eq!(shape(&steps), [(vec![1, 2], false)]);
+        assert_eq!(steps[0].fetches, [8, 4]);
+    }
+
+    #[tokio::test]
+    async fn browse_postfilter_authorized_batch_with_denied_tail_reports_no_more() {
+        let spec = rows(&[('R', 2), ('O', 6), ('D', 10)]);
+        let table = Table::new(false, 500, 2000, 2, &spec).await;
+
+        let steps = table.walk().await;
+
+        assert_eq!(shape(&steps), [(vec![1, 2], false)]);
+        assert_eq!(steps[0].fetches, [8, 8, 2]);
+    }
+
+    #[tokio::test]
+    async fn browse_omitted_run_longer_than_a_batch_then_a_real_item_reports_a_cursor() {
+        let spec = rows(&[('R', 1), ('O', 15), ('R', 1), ('O', 5)]);
+        let table = Table::new(false, 500, 2000, 1, &spec).await;
+
+        let steps = table.walk().await;
+
+        assert_eq!(shape(&steps), [(vec![1], true), (vec![17], false)]);
+        assert_eq!(steps[0].fetches, [4, 4, 4, 4, 4]);
+        assert!(steps[0].asked.iter().flatten().any(|row| *row == 17));
+    }
+
+    #[tokio::test]
+    async fn browse_omitted_run_of_several_batches_then_the_end_reports_no_more() {
+        let table = Table::new(false, 500, 2000, 1, &rows(&[('R', 1), ('O', 15)])).await;
+
+        let steps = table.walk().await;
+
+        assert_eq!(shape(&steps), [(vec![1], false)]);
+        assert_eq!(steps[0].fetches, [4, 4, 4, 4]);
+    }
+
+    #[tokio::test]
+    async fn browse_prefilter_end_of_visible_set_within_bound_reports_no_more() {
+        let spec = rows(&[('R', 2), ('O', 88)]);
+        let table = Table::new(true, 30, 100, 2, &spec).await;
+
+        let steps = table.walk().await;
+
+        assert_eq!(shape(&steps), [(vec![1, 2], false)]);
+        assert_eq!(lengths(&steps[0].asked), [30, 30, 30]);
+    }
+
+    /// Pre-filter, `scan_window` 30, `K` 100, `limit` 2: the filling batch is `RR` and 28
+    /// `O`, then `tail`. The lookahead fetches 30, 30, 30 and a last one that asks 10.
+    async fn prefilter_lookahead(tail: &str) -> Vec<Step> {
+        let spec = format!("{}{tail}", rows(&[('R', 2), ('O', 28)]));
+        Table::new(true, 30, 100, 2, &spec).await.walk().await
+    }
+
+    #[tokio::test]
+    async fn browse_prefilter_witness_one_row_either_side_of_the_lookahead_bound_is_reached() {
+        let after = rows(&[('O', 60)]);
+        for (before, witness) in [(98, 129), (99, 130), (100, 131)] {
+            let tail = format!("{}R{after}", rows(&[('O', before)]));
+
+            let steps = prefilter_lookahead(&tail).await;
+
+            assert_eq!(
+                shape(&steps),
+                [(vec![1, 2], true), (vec![witness], false)],
+                "witness at row {witness}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn browse_prefilter_full_short_fetch_is_not_the_end() {
+        // The last lookahead fetch asks 10 and gets 10, which is not an end.
+        let witness = format!("{}R{}", rows(&[('O', 100)]), rows(&[('O', 60)]));
+        let silent = rows(&[('O', 100)]);
+
+        let found = prefilter_lookahead(&witness).await;
+        let ended = prefilter_lookahead(&silent).await;
+
+        assert_eq!(shape(&found), [(vec![1, 2], true), (vec![131], false)]);
+        assert_eq!(shape(&ended), [(vec![1, 2], true), (vec![], false)]);
+    }
+
+    #[tokio::test]
+    async fn browse_prefilter_short_fetch_one_row_short_is_the_end() {
+        let steps = prefilter_lookahead(&rows(&[('O', 99)])).await;
+
+        assert_eq!(shape(&steps), [(vec![1, 2], false)]);
+        assert_eq!(lengths(&steps[0].asked), [30, 30, 30, 30, 9]);
+    }
+
+    #[tokio::test]
+    async fn browse_prefilter_bound_not_a_multiple_of_the_window() {
+        let ends = |count: usize| rows(&[('O', count)]);
+        let beyond = format!("{}R{}", ends(100), ends(60));
+
+        let short = prefilter_lookahead(&ends(99)).await;
+        let exact = prefilter_lookahead(&ends(100)).await;
+        let past = prefilter_lookahead(&beyond).await;
+
+        assert_eq!(shape(&short), [(vec![1, 2], false)]);
+        assert_eq!(shape(&exact), [(vec![1, 2], true), (vec![], false)]);
+        assert_eq!(shape(&past), [(vec![1, 2], true), (vec![131], false)]);
+    }
+
+    #[tokio::test]
+    async fn browse_prefilter_lookahead_does_not_count_the_filling_batch_remainder() {
+        // (a) 72 rows then the end: the lookahead sees the short last fetch, 12 of 30.
+        let ended = prefilter_lookahead(&rows(&[('O', 72)])).await;
+        assert_eq!(shape(&ended), [(vec![1, 2], false)]);
+        assert_eq!(lengths(&ended[0].asked), [30, 30, 30, 12]);
+
+        // (b) a witness at lookahead row 73, 90 or 100 is reached in whole batches.
+        for (row, examined) in [(73, 90), (90, 90), (100, 100)] {
+            let tail = format!("{}R{}", rows(&[('O', row - 1)]), rows(&[('O', 60)]));
+
+            let steps = prefilter_lookahead(&tail).await;
+
+            assert!(steps[0].cursor.is_some(), "witness at lookahead row {row}");
+            assert!(steps[0].asked.iter().flatten().any(|id| *id == 30 + row));
+            assert_eq!(
+                lengths(&steps[0].asked[1..]).iter().sum::<usize>(),
+                examined
+            );
+        }
+    }
+
+    /// Post-filter, `limit` 2 (batches of 8), `K` 10: `spec`'s first page and the walk.
+    async fn small_budget(spec: &str) -> Vec<Step> {
+        Table::new(false, 500, 10, 2, spec).await.walk().await
+    }
+
+    #[tokio::test]
+    async fn browse_postfilter_full_short_fetch_is_not_the_end_in_the_first_scan() {
+        // The first scan fetches 8 then 2 of 2: all ten rows, a full fetch is not the end.
+        let steps = small_budget(&rows(&[('R', 2), ('D', 8)])).await;
+
+        assert_eq!(shape(&steps), [(vec![1, 2], true), (vec![], false)]);
+    }
+
+    #[tokio::test]
+    async fn browse_postfilter_full_short_fetch_is_not_the_end_in_the_lookahead() {
+        // The first fetch holds 8 candidates and ends the first scan; the lookahead asks 2
+        // and gets 2.
+        let silent = small_budget(&rows(&[('R', 2), ('O', 8)])).await;
+        let witness = small_budget(&rows(&[('R', 2), ('O', 8), ('R', 1)])).await;
+
+        assert_eq!(shape(&silent), [(vec![1, 2], true), (vec![], false)]);
+        assert_eq!(shape(&witness), [(vec![1, 2], true), (vec![11], false)]);
+    }
+
+    #[tokio::test]
+    async fn browse_postfilter_short_fetch_one_row_short_is_the_end() {
+        let steps = small_budget(&rows(&[('R', 2), ('O', 7)])).await;
+
+        assert_eq!(shape(&steps), [(vec![1, 2], false)]);
+    }
+
+    #[tokio::test]
+    async fn browse_postfilter_first_scan_short_fetch_one_row_short_is_the_end() {
+        let steps = small_budget(&rows(&[('R', 2), ('D', 7)])).await;
+
+        assert_eq!(shape(&steps), [(vec![1, 2], false)]);
+    }
+
+    #[tokio::test]
+    async fn browse_postfilter_bound_not_a_multiple_of_the_batch() {
+        // A witness at row 10, 11 or 12 with `K` 10; row 12 is at distance 10 from row 2.
+        for (omitted, expected) in [
+            (7, vec![(vec![1, 2], true), (vec![10], false)]),
+            (8, vec![(vec![1, 2], true), (vec![11], false)]),
+            (
+                9,
+                vec![(vec![1, 2], true), (vec![12], true), (vec![], false)],
+            ),
+        ] {
+            let steps = small_budget(&rows(&[('R', 2), ('O', omitted), ('R', 1)])).await;
+
+            assert_eq!(shape(&steps), expected, "{omitted} omitted rows");
+        }
     }
 
     #[tokio::test]
