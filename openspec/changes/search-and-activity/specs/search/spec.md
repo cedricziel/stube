@@ -333,12 +333,7 @@ Responses SHALL use `{ "items": [...], "next_cursor": ... }`; `limit` defaults t
 #### Scenario: Hidden tail of a browse leaves no trace in cursors
 
 - **WHEN** Bob browses without `query`, his page is full, and only documents hidden, stale, withheld or denied for him follow it, and the scan reaches the end of the list within its bound
-- **THEN** `next_cursor` is `null`, the same as when no older document exists; when a document he may see follows, `next_cursor` is a string
-
-#### Scenario: An exhausted bound keeps the cursor
-
-- **WHEN** the check budget (post-filter) or the pre-filter lookahead bound is spent before a renderable document or the end of the list is found
-- **THEN** `next_cursor` is not `null`, even though the next page may be empty or partial; `null` is returned only when the end of the list is proven within the bound
+- **THEN** `next_cursor` is `null`, the same as when no older document exists; when a document he may see follows, `next_cursor` is a string; an empty page always has `next_cursor` `null`
 
 ### Requirement: Search is exposed at GET /api/v1/search
 
