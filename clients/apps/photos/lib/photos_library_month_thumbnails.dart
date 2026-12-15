@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/widgets.dart';
 import 'package:stube_core/stube_core.dart';
@@ -17,6 +19,7 @@ class PhotosLibraryMonthThumbnails extends StatefulWidget {
     required this.loader,
     required this.onRemoved,
     required this.onReauthenticate,
+    this.now,
     super.key,
   });
 
@@ -36,6 +39,10 @@ class PhotosLibraryMonthThumbnails extends StatefulWidget {
   /// Called when a thumbnail request needs a new sign-in.
   final VoidCallback onReauthenticate;
 
+  /// The clock Retry-After is judged by; defaults to [DateTime.now]. Pass the
+  /// loader's clock.
+  final DateTime Function()? now;
+
   @override
   State<PhotosLibraryMonthThumbnails> createState() =>
       _PhotosLibraryMonthThumbnailsState();
@@ -46,6 +53,9 @@ class _PhotosLibraryMonthThumbnailsState
   final _reportedRemovals = <String>{};
   var _reauthenticationReported = false;
   var _inspectionScheduled = false;
+  Timer? _retryTimer;
+
+  DateTime _now() => (widget.now ?? DateTime.now)();
 
   @override
   void initState() {
@@ -69,6 +79,7 @@ class _PhotosLibraryMonthThumbnailsState
 
   @override
   void dispose() {
+    _retryTimer?.cancel();
     widget.loader.removeListener(_scheduleInspection);
     super.dispose();
   }
@@ -92,6 +103,7 @@ class _PhotosLibraryMonthThumbnailsState
   /// and the rest is looked at again after the next frame, once the parent has
   /// applied whatever the callback asked for.
   void _inspectFailures() {
+    _armRetryTimer();
     final loader = widget.loader;
     PhotosTimelineBucketItem? removal;
     var reauthenticate = false;
@@ -118,6 +130,28 @@ class _PhotosLibraryMonthThumbnailsState
     if (mounted) _scheduleInspection();
   }
 
+  /// One timer for the earliest Retry-After still ahead, so a disabled Retry
+  /// button enables itself without another loader notification.
+  void _armRetryTimer() {
+    _retryTimer?.cancel();
+    _retryTimer = null;
+    final now = _now();
+    DateTime? earliest;
+    for (final item in widget.items) {
+      final failure = widget.loader.failureFor(item);
+      final at = failure is PhotosThumbnailRetryable ? failure.retryAt : null;
+      if (at != null && at.isAfter(now)) {
+        if (earliest == null || at.isBefore(earliest)) earliest = at;
+      }
+    }
+    if (earliest == null) return;
+    _retryTimer = Timer(earliest.difference(now), () {
+      if (!mounted) return;
+      setState(() {});
+      _armRetryTimer();
+    });
+  }
+
   @override
   Widget build(BuildContext context) {
     final loader = widget.loader;
@@ -136,6 +170,15 @@ class _PhotosLibraryMonthThumbnailsState
           ],
           imageForAsset: loader.imageFor,
           onThumbnailDemand: demand,
+          retryForAsset: (item) {
+            final failure = loader.failureFor(item);
+            if (failure is! PhotosThumbnailRetryable) return null;
+            final retryAt = failure.retryAt;
+            final ready = retryAt == null || !_now().isBefore(retryAt);
+            return PhotosLibraryTileRetry(
+              onRetry: ready ? () => loader.retry(item) : null,
+            );
+          },
         );
       },
     );

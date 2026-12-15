@@ -3,6 +3,18 @@ import 'package:material_ui/material_ui.dart';
 import 'package:stube_core/stube_core.dart';
 import 'package:stube_ui/stube_ui.dart';
 
+/// A thumbnail that failed for a reason that may pass.
+///
+/// [onRetry] is null while a Retry-After delay still applies.
+@immutable
+class PhotosLibraryTileRetry {
+  /// Creates the retry affordance for one tile.
+  const PhotosLibraryTileRetry({this.onRetry});
+
+  /// Asks for the thumbnail again; null while the button is disabled.
+  final VoidCallback? onRetry;
+}
+
 /// Presents one already-loaded Library month in server order.
 ///
 /// The caller owns loading, request limits, authorization, retries and image
@@ -14,6 +26,7 @@ class PhotosLibraryMonthGrid extends StatelessWidget {
     required this.items,
     this.imageForAsset,
     this.onThumbnailDemand,
+    this.retryForAsset,
     super.key,
   });
 
@@ -31,6 +44,10 @@ class PhotosLibraryMonthGrid extends StatelessWidget {
   /// This can be called again after a tile is rebuilt or remounted; the caller
   /// owns request deduplication and all cache state.
   final ValueChanged<PhotosTimelineBucketItem>? onThumbnailDemand;
+
+  /// Returns the retry affordance for a tile whose thumbnail is unavailable.
+  final PhotosLibraryTileRetry? Function(PhotosTimelineBucketItem item)?
+  retryForAsset;
 
   @override
   Widget build(BuildContext context) {
@@ -97,6 +114,7 @@ class PhotosLibraryMonthGrid extends StatelessWidget {
                       item: group.items[index],
                       thumb: imageForAsset?.call(group.items[index]),
                       onThumbnailDemand: onThumbnailDemand,
+                      retry: retryForAsset?.call(group.items[index]),
                       dayLabel: localizations.formatFullDate(group.day),
                     ),
                     childCount: group.items.length,
@@ -238,8 +256,10 @@ class _PhotosLibraryTile extends StatefulWidget {
     required this.dayLabel,
     this.thumb,
     this.onThumbnailDemand,
+    this.retry,
   });
 
+  final PhotosLibraryTileRetry? retry;
   final PhotosTimelineBucketItem item;
   final String dayLabel;
   final ImageProvider? thumb;
@@ -321,10 +341,36 @@ class _PhotosLibraryTileState extends State<_PhotosLibraryTile> {
       thumbhash: item.thumbhash,
       video: item.kind == 'video',
     );
-    return Semantics(
+    final tile = Semantics(
       label: caption,
       image: item.kind == 'photo',
       child: ExcludeSemantics(child: StubeMediaTile(item: mediaItem)),
+    );
+    final retry = widget.retry;
+    if (retry == null) return tile;
+    final tokens = Theme.of(context).extension<StubeTokens>()!;
+    return Stack(
+      fit: StackFit.expand,
+      children: <Widget>[
+        tile,
+        Center(
+          child: Semantics(
+            container: true,
+            button: true,
+            enabled: retry.onRetry != null,
+            label: 'Retry thumbnail, $caption',
+            excludeSemantics: true,
+            onTap: retry.onRetry,
+            child: FilledButton.tonal(
+              style: FilledButton.styleFrom(
+                minimumSize: Size.square(tokens.targetMin),
+              ),
+              onPressed: retry.onRetry,
+              child: const Text('Retry'),
+            ),
+          ),
+        ),
+      ],
     );
   }
 }
