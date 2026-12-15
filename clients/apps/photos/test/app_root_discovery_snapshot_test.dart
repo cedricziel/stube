@@ -1,0 +1,243 @@
+// What a refresh may not do (mobile-search-availability-refresh group 3, task 3.2): the app's
+// consumers read the refreshed snapshot, and a refresh never prompts, never writes the saved
+// server and never adds or changes a screen, whatever the answer.
+
+import 'dart:convert';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:photos/app_root.dart';
+import 'package:photos/main.dart';
+import 'package:stube_core/stube_core.dart';
+
+import 'support/app_fixture.dart';
+
+const _other = 'https://other.example.org';
+
+void main() {
+  late Phone phone;
+  late DateTime clock;
+  late List<http.Request> asked;
+
+  /// Answers the next discovery request; everything else is not found.
+  late http.Response Function(http.Request request) discovery;
+
+  http.Response json(Object body, [int status = 200]) => http.Response(
+    jsonEncode(body),
+    status,
+    headers: {'content-type': 'application/json'},
+  );
+
+  Map<String, Object?> doc({
+    String name = 'Home',
+    String? publicUrl,
+    String link = '$home/.well-known/openid-configuration',
+    Map<String, Object?> extra = const {},
+  }) => {
+    'name': name,
+    'version': '0.1.0',
+    'public_url': ?publicUrl,
+    'modules': const <Object?>[],
+    'links': {'openid-configuration': link},
+    ...extra,
+  };
+
+  setUp(() async {
+    phone = await Phone.create();
+    clock = DateTime.utc(2030, 1, 1);
+    asked = [];
+    discovery = (_) => json(doc());
+  });
+  tearDown(() => phone.dispose());
+
+  Future<AppRootState> open(WidgetTester tester) async {
+    await real(tester, phone.seed);
+    await tester.pumpWidget(
+      StubeApp(
+        httpClient: MockClient((request) async {
+          asked.add(request);
+          return request.url.path == '/.well-known/stube'
+              ? discovery(request)
+              : http.Response('', 404);
+        }),
+        openStorage: phone.open,
+        secrets: phone.secrets,
+        lockTimeout: const Duration(milliseconds: 200),
+        now: () => clock,
+      ),
+    );
+    await settle(
+      tester,
+      done: () => find.bySemanticsLabel('Account, Alex').evaluate().isNotEmpty,
+    );
+    await elapse(tester);
+    final state = tester.state<AppRootState>(find.byType(AppRoot));
+    expect(state.discoveryView, isNotNull, reason: 'consumers can read it');
+    return state;
+  }
+
+  Future<void> foreground(WidgetTester tester) async {
+    clock = clock.add(const Duration(seconds: 5));
+    for (final state in [
+      AppLifecycleState.inactive,
+      AppLifecycleState.hidden,
+      AppLifecycleState.paused,
+      AppLifecycleState.hidden,
+      AppLifecycleState.inactive,
+      AppLifecycleState.resumed,
+    ]) {
+      tester.binding.handleAppLifecycleStateChanged(state);
+    }
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+  }
+
+  int refreshes() => asked
+      .where((r) => r.url.path == '/.well-known/stube' && !r.followRedirects)
+      .length;
+
+  /// Everything the app keeps in its folder, with contents.
+  Map<String, String> saved() => phone.files();
+
+  /// What is on screen and what could be above it.
+  ({Set<String> texts, int screens, bool popup, bool canPop}) screen(
+    WidgetTester tester,
+  ) {
+    final texts = {
+      for (final text in tester.widgetList<Text>(find.byType(Text)))
+        text.data ?? text.textSpan!.toPlainText(),
+    };
+    return (
+      texts: texts,
+      screens: tester.widgetList(find.byType(Scaffold)).length,
+      popup:
+          find.byType(Dialog).evaluate().isNotEmpty ||
+          find.byType(AlertDialog).evaluate().isNotEmpty ||
+          find.byType(BottomSheet).evaluate().isNotEmpty ||
+          find.byType(SnackBar).evaluate().isNotEmpty,
+      canPop: Navigator.of(tester.element(find.byType(Scaffold).first))
+          .canPop(),
+    );
+  }
+
+  testWidgets(
+    'server_identity_changed_opens_no_prompt_saves_nothing_and_offers_nothing',
+    (tester) async {
+      final state = await open(tester);
+      final view = state.discoveryView!;
+      expect(view.snapshot.status, DiscoveryStatus.succeeded);
+      expect(
+        view.snapshot.capability('search').lastKnown,
+        CapabilityKind.unsupported,
+      );
+      final before = screen(tester);
+      final files = saved();
+      final asks = asked.length;
+
+      discovery = (_) => json(
+        doc(
+          publicUrl: _other,
+          extra: {
+            'search': {'source_types': <Object?>[]},
+          },
+        ),
+      );
+      await foreground(tester);
+      await settle(
+        tester,
+        done: () => view.snapshot.status == DiscoveryStatus.failed,
+      );
+
+      expect(
+        view.snapshot.failure,
+        DiscoveryFailureReason.serverIdentityChanged,
+      );
+      final search = view.snapshot.capability('search');
+      expect(search.kind, CapabilityKind.failed);
+      expect(search.offered, isFalse, reason: 'never newly offered');
+      expect(search.confirmed, isFalse);
+      expect(asked.length, asks + 1, reason: 'one request, no metadata fetch');
+      expect(asked.last.url.path, '/.well-known/stube');
+      expect(asked.where((r) => r.url.path.contains('openid')), isEmpty);
+      expect(screen(tester), before, reason: 'no prompt, route or change');
+      expect(saved(), files, reason: 'nothing was written');
+    },
+  );
+
+  testWidgets('a_refresh_never_changes_the_saved_server', (tester) async {
+    final state = await open(tester);
+    final view = state.discoveryView!;
+    final files = saved();
+    expect(files.keys.any((k) => k.endsWith('servers.json')), isTrue);
+
+    discovery = (_) => json(
+      doc(
+        name: 'Renamed',
+        extra: {
+          'version': '9.9.9',
+          'search': {
+            'source_types': <Object?>['photos/asset'],
+          },
+        },
+      ),
+    );
+    await foreground(tester);
+    await settle(
+      tester,
+      done: () => view.snapshot.capability('search').confirmed,
+    );
+
+    expect(view.snapshot.status, DiscoveryStatus.succeeded);
+    expect(refreshes(), 2, reason: 'launch and the foreground');
+    expect(saved(), files, reason: 'name, version and links stay as saved');
+    expect(
+      asked.where(
+        (r) => r.followRedirects && r.url.path == '/.well-known/stube',
+      ),
+      isEmpty,
+      reason: 'nothing went through registry.add',
+    );
+  });
+
+  testWidgets(
+    'a_failed_refresh_shows_no_new_screen_and_changes_no_existing_one',
+    (tester) async {
+      final state = await open(tester);
+      final view = state.discoveryView!;
+      final before = screen(tester);
+      final files = saved();
+      final cases = <(http.Response, DiscoveryFailureReason)>[
+        (http.Response('', 500), DiscoveryFailureReason.unreachable),
+        (http.Response('', 404), DiscoveryFailureReason.notAStubeDocument),
+        (http.Response('', 403), DiscoveryFailureReason.unexpectedStatus),
+        (
+          http.Response('', 302, headers: {'location': '$home/elsewhere'}),
+          DiscoveryFailureReason.redirected,
+        ),
+        (
+          http.Response('', 429, headers: {'retry-after': '5'}),
+          DiscoveryFailureReason.rateLimited,
+        ),
+      ];
+
+      var sent = refreshes();
+      for (final (answer, reason) in cases) {
+        discovery = (_) => answer;
+        await foreground(tester);
+        await settle(
+          tester,
+          done: () => view.snapshot.status == DiscoveryStatus.failed,
+        );
+        sent++;
+        expect(view.snapshot.failure, reason);
+        expect(refreshes(), sent, reason: 'one request for $reason');
+        expect(view.snapshot.capability('search').offered, isFalse);
+        expect(screen(tester), before, reason: 'no screen for $reason');
+        expect(saved(), files, reason: 'nothing written for $reason');
+        clock = clock.add(const Duration(minutes: 11));
+      }
+    },
+  );
+}

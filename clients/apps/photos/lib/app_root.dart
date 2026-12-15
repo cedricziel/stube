@@ -242,6 +242,20 @@ class AppRoot extends StatefulWidget {
   State<AppRoot> createState() => AppRootState();
 }
 
+/// What the app's consumers may read of the active server's discovery availability: the latest
+/// snapshot and its changes. There is no way through it to bind, refresh or unbind.
+final class DiscoveryView {
+  const DiscoveryView._(this._discovery);
+
+  final DiscoveryAvailability _discovery;
+
+  /// What the latest round of the bound account established; idle while nobody is bound.
+  DiscoverySnapshot get snapshot => _discovery.snapshot;
+
+  /// One event for every change of [snapshot].
+  Stream<DiscoverySnapshot> get snapshots => _discovery.snapshots;
+}
+
 /// The state of [AppRoot]; public only so tests can read what it keeps.
 class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
   AppStorage? _storage;
@@ -310,6 +324,9 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
   /// The discovery coordinator, once the folder is granted; tests read what it holds.
   @visibleForTesting
   DiscoveryAvailability? get discovery => _services?.discovery;
+
+  /// The read-only discovery availability of the active server; null until the folder is granted.
+  DiscoveryView? get discoveryView => null;
 
   /// The identity the coordinator was last bound to, null while it is unbound.
   DiscoveryIdentity? _discoveryBound;
