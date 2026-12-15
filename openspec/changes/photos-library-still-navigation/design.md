@@ -12,7 +12,7 @@ A client-only layer on shipped photos-online-library 3.1. `PhotosLibraryStillPre
 
 ## Layering
 
-Group 1 gives the viewer a current-asset slot and enforces every invalidation before any control exists: the ownership guard, denial, 401 and retry callbacks, late-result discard, eviction on a move, zero completed entries, the cross-asset 429 hold, and fail-closed refresh, token, session, access-loss and external-quarantine handling. Group 2 only exposes Previous, Next and swipe, which all call the one move path group 1 tests. Group 3 adds only the focus target after an automatic dismissal. 3.1's close-on-denial stays. The group 1 stack 1a, 1b, 1c is a documented exception to one group, one PR. The coordinator approved that structure only, not the spec, coding or merge, and size is rechecked before implementation.
+Group 1 gives the viewer a current-asset slot and enforces every invalidation before any control exists: the ownership guard, denial, 401 and retry callbacks, late-result discard, eviction on a move, zero completed entries, the cross-asset 429 hold, and fail-closed refresh, token, session, access-loss and external-quarantine handling. Group 2 only exposes Previous, Next and swipe, which all call the one move path group 1 tests. Group 3 adds only the focus target after an automatic dismissal and its one announcement. 3.1's close-on-denial stays. The group 1 stack 1a, 1b, 1c is a documented exception to one group, one PR. The coordinator approved that structure only, not the spec, coding or merge, and size is rechecked before implementation.
 
 **Seam (read from the code).** `_openStillPreview` (`photos_library_screen.dart:2109`) builds each route with closures that capture one fixed `item`, the accepted month token, the refresh generation (`_loadGeneration`), the session, and the per-account `_previewRetryDeadlines` (line 155, key from lines 2089-2096). A widget-only host with fake callbacks cannot exercise those, and the screen state is private, so a method on it cannot be `@visibleForTesting`. Group 1 therefore adds a per-route state object that holds the CURRENT item in place of the fixed one, and a public `@visibleForTesting` `PhotosLibraryStillPreviewDriver` injected through the `PhotosLibraryScreen` constructor like the existing `createPreviewClient` and `now` seams (lines 94-95). Its `debugMoveStillPreview(direction)` calls exactly the move path the controls call in group 2. `PhotosLibraryStillPreview` reads `widget.item` only at `photos_library_still_preview.dart:270,272`, and its `didUpdateWidget` (line 238) never reloads, so a move rebuilds it with the new item, bumps the generation, cancels the transfer, evicts the image and loads once. Production callbacks and stale-result guards bind to the request identity: session, refresh generation, accepted token, asset id with `thumb_v`, and route.
 
@@ -29,9 +29,9 @@ Group 1 gives the viewer a current-asset slot and enforces every invalidation be
 | Stale callback | W | same | `photos_library_still_late_errors_after_navigation_are_inert` |
 | Unrelated sibling or month denial, or grid thumbnail 403 quarantines A (i) | S | `photos_library_preview_signed_in_test.dart` | amended `unrelated_month_and_sibling_denial_preserve_preview_then_rendition_loss_hides_first_frame`, post-move case |
 | Grid thumbnail 403 quarantines B (ii) | S | same | same test, post-move case; the no-move case stays |
-| Covered viewer, own held typed 403 or 404 (iii-a) | S | same | amended `covered_preview_${status}_removes_only_its_owned_route`: shipped `403` (no move) stays; planned `unmoved_own_404`, `moved_own_403`, `moved_own_404` quarantine the current asset |
+| Covered viewer, own held typed 403 or 404 (iii-a) | S | same | amended `covered_preview_${status}_removes_only_its_owned_route`: shipped `403` (no move) stays and also asserts paint suppression, semantics removal, no decoded image and the cover's focus; planned `unmoved_own_404`, `moved_own_403`, `moved_own_404` quarantine the current asset, with `late_held_response_after_close_is_inert` |
 | Covered viewer, own 401 (iii-b) | S | same | same test: shipped `401` (no move) stays; planned `moved_own_401`: reauthentication status, no quarantine, no sign-out |
-| Covered viewer, grid thumbnail typed 403 on the current asset (iii-c) | S | same | same test, planned `unmoved_grid_403` and `moved_grid_403`: quarantine the current asset |
+| Covered viewer, grid thumbnail typed 403 on the current asset (iii-c) | S | same | same test, planned `unmoved_grid_403` and `moved_grid_403`: quarantine the current asset and evict its decoded image; a grid typed 404 has no case because `photos_library_thumbnail_loader.dart:509-510` classifies `forbidden` and `not-found` in one branch and the fake sets status codes only |
 | Late 429 for A | S | `photos_library_still_navigation_fetch_test.dart` | `photos_library_still_driver_move_then_late_429_for_a_does_not_hold_b` |
 | 429 hold after a move | S | same | `photos_library_still_429_holds_viewer_preview_requests_until_retry_after`: rate-limited state shown, zero requests for B before the deadline, exactly one after |
 | Per-asset deadline across viewer lifetimes, forward: 429 on A, Back, fresh open of B, move B to A | S | same | extended `photos_library_still_429_on_a_then_back_then_fresh_open_of_b_requests_b_while_a_stays_held`: B is requested; for A the rate-limited state is shown, zero requests are made before A's deadline and exactly one after |
@@ -70,7 +70,18 @@ A valid Library is mounted, not disposed, and in the current session, including 
 | Authorized, no successful Previous, Next or swipe move (zoomed or not) | The source tile at the exact original offset (case 1) |
 | Authorized after moves, including after the grid quarantined a sibling | The last-viewed tile, offset kept if visible, else nearest edge within 1dp (case 2) |
 | Authorized but loading, rate-limit held or derivative-unavailable | Its tile, by case 1 or 2 |
-| Dismissed without Back by session, account, access, refresh-generation, accepted-token or quarantine change, or a 401 | Once, with or without an earlier move, and with one announcement, when the Library is valid and the viewer is the top route or a covering route pops, even after a refresh that retains the tile: the spec's safe target, never any tile, including A or B, and never the last-viewed tile |
+| Dismissed without Back by session, account, access, refresh-generation, accepted-token or quarantine change, or a 401 | The safe target of the spec, with or without an earlier move, never any tile, including A or B, and never the last-viewed tile, even after a refresh that retains the tile; when and whether, see the table below |
+
+Automatic dismissal has four states, each with exactly one outcome. The eligible moment is the viewer closing with no route above it, or the pop of the route that covered it, evaluated once.
+
+| State | Focus | Announcement | Route change |
+| --- | --- | --- | --- |
+| 1 Uncovered at dismissal, Library valid | Safe target, once | One: "Preview closed", or for a 401 only the reauthentication live region | Viewer's route removed |
+| 2 Covered, awaiting the pop | Cover keeps focus | None | Only the viewer's own route removed |
+| 3 Cover popped, Library valid and top | Then-current safe target, once | One at the pop, same rule as state 1 | The cover is popped by the person |
+| 4 At the eligible moment the Library is invalid or disposed, or another route is still on top | None, now or later | None | None beyond the dismissal itself |
+
+Every WHEN of the spec maps to one row: the denial, 401, session, refresh, token and access scenarios close the viewer, and the two dismissal requirements decide the rest; "An uncovered dismissal" is 1, "A covered dismissal awaits the pop" is 2, "The cover pops onto a valid, top Library" is 3, and the two "no focus moves" scenarios are 4. A pop that leaves another route on top ends the eligibility, which is state 4 by design, so a later pop of that route moves nothing and the route on top keeps focus.
 
 ## Return reveal
 

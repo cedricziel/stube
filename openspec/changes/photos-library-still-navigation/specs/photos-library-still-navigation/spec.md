@@ -231,7 +231,7 @@ A `429 urn:stube:problem:rate-limited` with a `Retry-After` on the request that 
 #### Scenario: A 429 on the moved-to asset holds it across reopen
 
 - **WHEN** the person moves from A to B, B's own owning request answers 429 with a `Retry-After` that has not elapsed, and the person goes Back and reopens B before the deadline
-- **THEN** no request for B is made before B's deadline, and exactly one is made after it
+- **THEN** B shows the rate-limited state, zero requests are made for B before B's deadline, and exactly one is made after it
 
 #### Scenario: A superseded 429 is inert
 
@@ -331,36 +331,70 @@ When the person returns with Back after a successful Previous, Next or swipe mov
 
 ### Requirement: Automatic dismissal focuses a safe target
 
-When the viewer closes without Back, by a session, account, access, refresh-generation, accepted-token or quarantine change or a 401, with or without an earlier move, focus SHALL go to the safe target. The safe target is the retained, authorized month heading in the accepted body, otherwise the Library status or heading region, and for a 401 the reauthentication status. It SHALL never be a tile, and Back's last-viewed rule SHALL NOT apply.
+The safe target is the retained, authorized month heading in the accepted body, otherwise the Library status or heading region, and for a 401 the reauthentication status. If focus moves after the viewer closes without Back, by a session, account, access, refresh-generation, accepted-token or quarantine change or a 401, with or without an earlier move, it SHALL go to the safe target, never to a tile and never by Back's last-viewed rule.
 
-#### Scenario: Auto-dismissal focuses the safe target
+#### Scenario: The month heading is the target
 
-- **WHEN** the viewer is the top route and closes by session change, account change, Library access loss, refresh-generation change, accepted-token change without a refresh-generation change, quarantine of the current item or a 401, without an earlier move
-- **THEN** focus lands once on the safe target, the Library makes exactly one neutral announcement, and no tile is focused later, even when a refresh retains the source tile
+- **WHEN** focus moves after an automatic dismissal, with or without an earlier move, and the month heading is retained and authorized
+- **THEN** focus goes to the heading
 
-#### Scenario: Auto-dismissal after a move
+#### Scenario: The status or heading region is the target
 
-- **WHEN** the person moved from A to B by Next, Previous or swipe and the viewer then closes by any cause above
-- **THEN** focus lands once on the same safe target, the Library makes exactly one neutral announcement, Back's last-viewed rule is not applied, and neither A's nor B's tile is focused later, even when a refresh retains it
+- **WHEN** focus moves after an automatic dismissal and the month heading is gone, or the dismissal was a 401
+- **THEN** focus goes to the Library status or heading region, which for a 401 is the reauthentication status
+
+#### Scenario: A refresh that retains the tiles
+
+- **WHEN** a refresh-generation change closes the viewer with the source tile retained, or after a move from A to B with A and B both retained
+- **THEN** focus goes to the safe target and never to the source, A's or B's tile, and Back's last-viewed rule is not applied
 
 #### Scenario: The safe target is made visible
 
-- **WHEN** the safe target is not visible after dismissal
+- **WHEN** focus moves to a safe target that is not visible
 - **THEN** the offset is kept if the heading is visible, and otherwise the list scrolls minimally to show it
 
-### Requirement: Automatic dismissal moves focus once, when the Library can take it
+### Requirement: Automatic dismissal moves focus once, at the eligible moment
 
-Focus and its one neutral announcement SHALL move once, together, and only when the Library is valid and the top route. A route that covers the dismissed viewer keeps focus until it pops, and focus then moves once to the then-current safe target under the same condition. Nothing SHALL re-focus later.
+The eligible moment is the viewer closing with no route above it, or the pop of the route that covered it. At that moment, and only if the Library is valid and the top route, focus and one neutral announcement SHALL move once, together. While the dismissed viewer is covered the covering route keeps focus and nothing is announced. Nothing SHALL re-focus or announce later, whatever happens at the eligible moment.
 
-#### Scenario: A covering route pops after dismissal
+#### Scenario: An uncovered dismissal
 
-- **WHEN** the viewer was dismissed while another route covered it, with or without an earlier move, and that route is later popped while the Library is valid and the top route
-- **THEN** the cover kept focus until the pop, then focus goes once to the then-current safe target with one neutral announcement, never to a tile, and nothing re-focuses later
+- **WHEN** the viewer closes with no route above it while the Library is valid, with or without an earlier move
+- **THEN** focus goes once to the safe target with one neutral announcement, and nothing re-focuses or announces later
 
-#### Scenario: The Library cannot take focus
+#### Scenario: A covered dismissal awaits the pop
 
-- **WHEN** the viewer is dismissed, or its covering route pops, while the Library is not valid or another route is on top
-- **THEN** no focus moves and no announcement is made, and nothing re-focuses later
+- **WHEN** the viewer is dismissed while another route covers it
+- **THEN** only the viewer's own route is removed, the covering route keeps focus, nothing is announced, and no eligibility is evaluated until that route pops
+
+#### Scenario: The cover pops onto a valid, top Library
+
+- **WHEN** the covering route pops while the Library is valid and the top route, with or without an earlier move
+- **THEN** focus goes once to the then-current safe target with one neutral announcement at the pop, and nothing re-focuses or announces later
+
+#### Scenario: An invalid Library at an uncovered dismissal
+
+- **WHEN** the viewer closes with no route above it while the Library is invalid or disposed
+- **THEN** no focus moves and nothing is announced, at that moment or later
+
+#### Scenario: Another route is still on top at the pop
+
+- **WHEN** the covering route pops while the Library is invalid or another route is still on top
+- **THEN** no focus moves and nothing is announced, at that moment or later
+
+### Requirement: Automatic dismissal makes one neutral announcement
+
+The announcement SHALL be the neutral text "Preview closed", which names no asset. For a 401 the Library's existing reauthentication live region, which says "Sign in again to view your library.", is the only announcement, and the viewer SHALL NOT also announce. The viewer SHALL announce nothing while covered.
+
+#### Scenario: A direct 401
+
+- **WHEN** the viewer closes with no route above it by a 401 while the Library is valid
+- **THEN** the reauthentication live region is announced once and "Preview closed" is not
+
+#### Scenario: A 401 under a cover
+
+- **WHEN** the viewer is dismissed by a 401 while another route covers it, and that route later pops onto a valid, top Library
+- **THEN** nothing is announced while covered, the reauthentication live region is announced once at the pop, and "Preview closed" is not
 
 ### Requirement: The full viewer reconciles with this layer when it ships
 
