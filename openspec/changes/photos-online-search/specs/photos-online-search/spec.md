@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Defines the narrow, online-only lexical search of a signed-in member's own Photos library: the Photos search source and resolver, how core search authorizes and renders them, and the Photos app's search screen from query to still preview and back. It adds no REST route, MCP tool, table or event and leaves photos group 16 and mobile-apps task 19.3 as they are.
+Defines the narrow, online-only lexical search of a signed-in member's own Photos library: a search-only hit-summary contribution in core, the Photos search source and summaries, how core search authorizes and renders them, and the Photos app's search screen from query to still preview and back. It adds no REST route, MCP tool, table or event, enables no resolver, share, link or activity behavior for assets, and leaves photos groups 16 and 17 and mobile-apps task 19.3 as they are.
 
 ## ADDED Requirements
 
@@ -27,7 +27,7 @@ Photos SHALL declare the `search` capability and contribute one `SearchSource` f
 
 ### Requirement: Documents hold only shipped, readable metadata
 
-A document SHALL hold only the title (the first non-empty line of the effective description, else the file name), the description, the file name, camera make, model and lens, English month and year words, `video` for videos, and the facets `kind` and `year`. It SHALL NOT hold person or face data or ids, embeddings, place names, folder or file paths, coordinates, Files identity or `source`, content hashes, ratings or per-account flags.
+A document SHALL hold only the title (the first non-empty line of the effective description, else the file name), the description, the file name, camera make, model and lens, English month and year words and `video` for videos. It SHALL carry no facets and SHALL NOT hold person or face data or ids, embeddings, place names, folder or file paths, coordinates, Files identity or `source`, content hashes, ratings or per-account flags.
 
 #### Scenario: Fields outside the contract are not searchable
 
@@ -41,7 +41,7 @@ A document SHALL hold only the title (the first non-empty line of the effective 
 
 ### Requirement: Search authorizes the library permission at query time
 
-Core search SHALL return a `photos/asset` result only to a caller who holds `library` on the asset when the query runs, using live authorization tuples. A holder of only album membership or a share link SHALL receive a successful result without that asset. Per-account `hidden` SHALL NOT be an authorization tuple; it is honored when results are rendered.
+Core search SHALL return a `photos/asset` result only to a caller who holds `library` on the asset when the query runs, using live authorization tuples. A holder of only album membership SHALL receive a successful result without that asset, and a real share-link token SHALL be refused by core search with `403`. Per-account `hidden` SHALL NOT be an authorization tuple; it is honored when results are rendered.
 
 #### Scenario: A Files grant adds and its revocation removes the match
 
@@ -53,24 +53,43 @@ Core search SHALL return a `photos/asset` result only to a caller who holds `lib
 - **WHEN** a person who can view a photo only through a shared album searches a word in its description
 - **THEN** the search succeeds and returns no `photos/asset` result for it
 
-#### Scenario: Denied variant, share-link principal
+#### Scenario: Denied variant, share-link token
 
-- **WHEN** a share-link principal for one photo or album calls `GET /api/v1/search?type=photos/asset`
-- **THEN** the response is `200` without any `photos/asset` item
+- **WHEN** a real redeemed share-link token, which holds `photos:read` but not `core:read`, calls `GET /api/v1/search?type=photos/asset`
+- **THEN** the response is `403` with problem type `urn:stube:problem:forbidden`, and a principal given `core:read` by fixture still receives no `photos/asset` item because the source needs `library`
 
-#### Scenario: Missing scope
+#### Scenario: Missing core scope
 
 - **WHEN** a token without `core:read` calls the search endpoint
 - **THEN** the response is `403` with problem type `urn:stube:problem:forbidden`
 
-#### Scenario: Disabled module or missing module scope
+#### Scenario: Token without the Photos scope
 
-- **WHEN** the household turned Photos off, or the token lacks `photos:read`, and a member searches
-- **THEN** the response is `200` without `photos/asset` items, because core search cannot distinguish this from no matches
+- **WHEN** a token with `core:read` but without `photos:read` searches
+- **THEN** the response is `200` without `photos/asset` items
 
-### Requirement: The Photos resolver omits assets a caller must not see
+#### Scenario: Disabled module
 
-Photos SHALL contribute an `ObjectResolver` for `photos/asset` that returns a summary only for eligible assets and SHALL omit, for the calling principal, an asset that account hid, a Live Photo clip withheld by its still under the same pairing condition as the timeline, and every asset when the caller is a share-link principal or has no account. The summary SHALL carry no folder path, location or Files identity. Another account's hidden flag SHALL NOT affect the caller.
+- **WHEN** the household turned Photos off and a member searches
+- **THEN** the response is `200` without `photos/asset` items, because core search cannot tell this from no matches
+
+### Requirement: Core renders search hits through search-only summaries
+
+`SearchSource` SHALL be able to carry a summary provider that core search uses only to render that source's hits, in the shared search service and in the REST and MCP renderers. It SHALL NOT make the type resolvable by `POST /api/v1/objects/resolve`, creatable or listable as a share or share link, or renderable in activity. It is an additive module-contract change.
+
+#### Scenario: Hit renders without a resolver
+
+- **WHEN** a source with a summary provider and no `ObjectResolver` has a matching document the caller may access
+- **THEN** the hit is returned with the provider's summary through REST and `core_search` alike
+
+#### Scenario: Denied variant, no other surface is enabled
+
+- **WHEN** a client calls `POST /api/v1/objects/resolve`, `POST /api/v1/shares` or `POST /api/v1/share-links` for such an object, or lists shares, links or activity
+- **THEN** resolve lists the id as not found, creation answers `404` with `urn:stube:problem:not-found`, and listings and activity are unchanged
+
+### Requirement: Photos summaries omit what a caller must not see
+
+Photos SHALL contribute no `photos/asset` `ObjectResolver`. Its search summaries SHALL cover only assets that are, at query time, not trashed, `ready` and without `motion_of`, and SHALL omit the calling account's hidden assets and every asset for a link principal or accountless principal. A summary SHALL carry no folder path, location or Files identity, and its `deep_link` SHALL be `/photos`, which opens because no per-asset route exists.
 
 #### Scenario: Hidden by the caller
 
@@ -82,15 +101,24 @@ Photos SHALL contribute an `ObjectResolver` for `photos/asset` that returns a su
 - **WHEN** another member hid a photo and this member, who can see it, searches
 - **THEN** the photo is still returned to this member
 
-#### Scenario: Denied variant, trashed after indexing
+#### Scenario: Denied variant, stale document of an ineligible asset
 
-- **WHEN** a photo is trashed and a stale document is still in the index
-- **THEN** the resolver omits it and no result or thumbnail request is possible for it
+- **WHEN** a photo became pending, failed or trashed, or was paired as a clip, and its old document is still indexed
+- **THEN** it is omitted at query time and no result or thumbnail request is possible for it
 
-#### Scenario: Withheld clip
+#### Scenario: Hidden assets do not alter sharing surfaces
 
-- **WHEN** a Live Photo's clip matches a query while its still holds the pair
-- **THEN** the clip is not returned, and after the pair is cleared it is returned as an ordinary video
+- **WHEN** a member hides an asset
+- **THEN** no share or link listing changes and an existing link on it can still be revoked
+
+### Requirement: Search discloses no count of hidden, stale or ineligible photos
+
+Photos documents SHALL carry no facets, so no facet count over `photos/asset` exists. A `facets` request SHALL return no values for photos, and no response SHALL carry a total.
+
+#### Scenario: Facet request
+
+- **WHEN** a member requests `facets=kind,year` while hidden, pending and trashed photos exist
+- **THEN** REST and `core_search` return no photo facet values
 
 ### Requirement: The index follows asset changes
 
