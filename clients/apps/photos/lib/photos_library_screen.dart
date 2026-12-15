@@ -256,6 +256,19 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
       _destinationVisibility?.value ?? _destinationVisible;
 
   @override
+  void deactivate() {
+    _disposedForPreview = true;
+    _previewOwnership.invalidate();
+    super.deactivate();
+  }
+
+  @override
+  void activate() {
+    super.activate();
+    _disposedForPreview = false;
+  }
+
+  @override
   void dispose() {
     _disposedForPreview = true;
     _previewOwnership.invalidate();

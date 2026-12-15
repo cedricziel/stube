@@ -14,6 +14,7 @@ import 'package:http/testing.dart' as http_testing;
 import 'package:material_ui/material_ui.dart';
 import 'package:photos/main.dart';
 import 'package:photos/photos_library_month_loader.dart';
+import 'package:photos/photos_library_navigation.dart';
 import 'package:photos/photos_library_screen.dart';
 import 'package:photos/photos_library_still_preview.dart';
 import 'package:photos/photos_library_thumbnail_loader.dart';
@@ -379,6 +380,7 @@ bool _previewPaintSuppressed(WidgetTester tester) => tester
     .paintSuppressed;
 
 PhotosLibraryScreen _screen({
+  Key? key,
   required AccountSession session,
   required _LibraryClient client,
   PhotosThumbnailFetch? thumbnailFetch,
@@ -389,6 +391,7 @@ PhotosLibraryScreen _screen({
   Future<PhotosTimelineBucketList> Function()? readBuckets,
   Future<PhotosTimelineBucketContents> Function(String key)? readMonth,
 }) => PhotosLibraryScreen(
+  key: key,
   session: session,
   createLoader: (active) {
     final loader = PhotosLibraryMonthLoader(
@@ -456,6 +459,55 @@ PhotosLibraryScreen _screen({
       ? null
       : () => onReauthenticate(session),
 );
+
+Widget _keyedApp(
+  ValueListenable<AccountSession?> session,
+  _LibraryClient client,
+  NavigatorObserver observer,
+) => MaterialApp(
+  theme: StubeTheme.light(),
+  navigatorObservers: [observer],
+  home: ValueListenableBuilder<AccountSession?>(
+    valueListenable: session,
+    builder: (_, active, _) => active == null
+        ? const Scaffold(body: Text('Signed out'))
+        : PhotosLibraryNavigation(
+            key: ObjectKey(active),
+            library: _screen(session: active, client: client),
+            albums: const SizedBox.shrink(),
+            accountName: 'Synthetic Alex',
+            onAccount: () {},
+          ),
+  ),
+);
+
+Future<void> _openJunePreview(
+  WidgetTester tester,
+  _LibraryClient client,
+) async {
+  await settle(
+    tester,
+    done: () => find
+        .byKey(ValueKey('photos-library-item-${_item(7, 0, kind: 'video').id}'))
+        .evaluate()
+        .isNotEmpty,
+  );
+  final older = find.byKey(const ValueKey('photos-library-older-action'));
+  await tester.ensureVisible(older);
+  await tester.tap(older);
+  final tile = find.byKey(ValueKey('photos-library-item-${_item(6, 0).id}'));
+  await settle(tester, done: () => tile.evaluate().isNotEmpty);
+  await tester.ensureVisible(tile);
+  await tester.tap(tile);
+  await settle(tester, done: () => client.previewStarted.isCompleted);
+}
+
+const _keyedRemovals = [
+  (name: 'sign_out', signOut: true, cover: false, decoded: true),
+  (name: 'account_replacement', signOut: false, cover: false, decoded: true),
+  (name: 'covered_replacement', signOut: false, cover: true, decoded: true),
+  (name: 'pending_sign_out', signOut: true, cover: false, decoded: false),
+];
 
 void main() {
   testWidgets(
@@ -1309,18 +1361,21 @@ void main() {
         client.thumbnailStatus = 401;
         targetThumbnailGate.complete();
         for (var attempt = 0; attempt < 80; attempt++) {
-          await tester.pump();
+          await tester.idle();
           if (thumbnailLoader!.inFlight == 0) break;
           await tester.runAsync(
             () => Future<void>.delayed(const Duration(milliseconds: 25)),
           );
         }
+        await tester.idle();
+        expect(thumbnailLoader!.inFlight, 0, reason: 'the 401 was delivered');
         await tester.pump();
         expect(
           _previewPaintSuppressed(tester),
           isTrue,
           reason: 'the first frame after the 401 paints nothing of the photo',
         );
+        expect(find.semantics.byLabel('Photo preview'), findsNothing);
         expect(find.bySemanticsLabel('Photo preview'), findsNothing);
         expect(
           find.text('Still preview'),
@@ -1457,4 +1512,136 @@ void main() {
       },
     );
   }
+
+  for (final variant in _keyedRemovals) {
+    testWidgets(
+      'keyed_removal_revokes_${variant.name}_preview_on_first_frame',
+      (tester) async {
+        final oldLocks = (await tester.runAsync(
+          () => Directory.systemTemp.createTemp('photos-keyed-old'),
+        ))!;
+        final newLocks = (await tester.runAsync(
+          () => Directory.systemTemp.createTemp('photos-keyed-new'),
+        ))!;
+        addTearDown(() async {
+          await tester.runAsync(() => oldLocks.delete(recursive: true));
+          await tester.runAsync(() => newLocks.delete(recursive: true));
+        });
+        final oldSession = await _session(tester, oldLocks, id: 'keyed-old');
+        final newSession = await _session(tester, newLocks, id: 'keyed-new');
+        final client = _LibraryClient()..autoPreviewBytes = variant.decoded;
+        addTearDown(client.close);
+        final observer = _RecordingNavigatorObserver();
+        final active = ValueNotifier<AccountSession?>(oldSession);
+        addTearDown(active.dispose);
+        await tester.pumpWidget(_keyedApp(active, client, observer));
+        await _openJunePreview(tester, client);
+        final previewRoute = observer.pushed.last;
+        final provider = variant.decoded
+            ? await _visibleDecodedPreview(tester)
+            : null;
+        MaterialPageRoute<void>? cover;
+        if (variant.cover) {
+          cover = MaterialPageRoute<void>(
+            builder: (_) =>
+                const Scaffold(body: Text('Account picker remains')),
+          );
+          final navigator = tester.state<NavigatorState>(
+            find.byType(Navigator),
+          );
+          unawaited(navigator.push<void>(cover));
+          await tester.pumpAndSettle();
+        }
+
+        final announced = find.semantics.byLabel('Photo preview');
+        if (variant.decoded && !variant.cover) {
+          expect(announced, findsOneWidget);
+        }
+        active.value = variant.signOut ? null : newSession;
+        await tester.pump();
+
+        if (!variant.cover) {
+          expect(
+            _previewPaintSuppressed(tester),
+            isTrue,
+            reason: 'the first frame after the keyed removal paints no photo',
+          );
+          expect(announced, findsNothing);
+        }
+        if (provider != null) {
+          expect(
+            PaintingBinding.instance.imageCache.containsKey(provider),
+            isFalse,
+          );
+        }
+        await tester.pumpAndSettle();
+
+        expect(previewRoute.isActive, isFalse);
+        expect(find.text('Still preview'), findsNothing);
+        expect(observer.pops, variant.cover ? 0 : 1);
+        expect(observer.removes, variant.cover ? 1 : 0);
+        if (cover != null) {
+          expect(cover.isCurrent, isTrue);
+          expect(find.text('Account picker remains'), findsOneWidget);
+        }
+        if (!variant.decoded) {
+          expect(client.previewBodyCancelled.single, isTrue);
+        }
+        expect(tester.takeException(), isNull);
+      },
+    );
+  }
+
+  testWidgets('reparented_library_screen_revokes_preview_and_opens_new_one', (
+    tester,
+  ) async {
+    final locks = (await tester.runAsync(
+      () => Directory.systemTemp.createTemp('photos-reparent'),
+    ))!;
+    addTearDown(() => tester.runAsync(() => locks.delete(recursive: true)));
+    final active = await _session(tester, locks, id: 'reparent');
+    final client = _LibraryClient()..autoPreviewBytes = true;
+    addTearDown(client.close);
+    final observer = _RecordingNavigatorObserver();
+    final screen = _screen(key: GlobalKey(), session: active, client: client);
+    final moved = ValueNotifier<bool>(false);
+    addTearDown(moved.dispose);
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: StubeTheme.light(),
+        navigatorObservers: [observer],
+        home: ValueListenableBuilder<bool>(
+          valueListenable: moved,
+          builder: (_, value, _) => Scaffold(
+            body: value
+                ? Padding(padding: EdgeInsets.zero, child: screen)
+                : screen,
+          ),
+        ),
+      ),
+    );
+    await _openJunePreview(tester, client);
+    final previewRoute = observer.pushed.last;
+    final provider = await _visibleDecodedPreview(tester);
+
+    moved.value = true;
+    await tester.pump();
+
+    expect(_previewPaintSuppressed(tester), isTrue);
+    expect(find.semantics.byLabel('Photo preview'), findsNothing);
+    expect(PaintingBinding.instance.imageCache.containsKey(provider), isFalse);
+    await tester.pumpAndSettle();
+    expect(previewRoute.isActive, isFalse);
+    expect(observer.pops, 1);
+    expect(find.text('Still preview'), findsNothing);
+    expect(find.byType(PhotosLibraryScreen), findsOneWidget);
+
+    final tile = find.byKey(ValueKey('photos-library-item-${_item(6, 0).id}'));
+    await tester.ensureVisible(tile);
+    await tester.tap(tile);
+    await _visibleDecodedPreview(tester);
+    expect(find.text('Still preview'), findsOneWidget);
+    expect(_previewPaintSuppressed(tester), isFalse);
+    expect(tester.takeException(), isNull);
+  });
 }
