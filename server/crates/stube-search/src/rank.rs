@@ -125,6 +125,60 @@ mod tests {
         assert_eq!(ranked.len(), MAX_RANKED_CANDIDATES);
     }
 
+    fn order(ranked: &[RankedCandidate]) -> Vec<u128> {
+        ranked
+            .iter()
+            .map(|hit| hit.candidate.object_id.as_u128())
+            .collect()
+    }
+
+    #[test]
+    fn post_filter_scores_every_survivor() {
+        // C1: X is survivor #201 in both lists (2/261) and Y is #100 in one (1/160). The
+        // first 99 of each list are the same notes, so Y stays inside the cut of 200.
+        let (x, y) = (9_000, 9_001);
+        let shared: Vec<_> = (1..=99).map(|id| candidate(id, 1)).collect();
+        let mut lexical = shared.clone();
+        lexical.push(candidate(y, 5));
+        lexical.extend((1_000..1_100).map(|id| candidate(id, 1)));
+        lexical.push(candidate(x, 1));
+        let mut semantic = shared;
+        semantic.push(candidate(2_000, 1));
+        semantic.extend((2_001..2_101).map(|id| candidate(id, 1)));
+        semantic.push(candidate(x, 1));
+
+        let found = order(&fuse(&lexical, &semantic, 200));
+
+        let x_at = found
+            .iter()
+            .position(|id| *id == x)
+            .expect("X is in the cut");
+        let y_at = found
+            .iter()
+            .position(|id| *id == y)
+            .expect("Y is in the cut");
+        assert!(x_at < y_at, "X scores 2/261 and Y 1/160");
+
+        // C2: Z is semantic #5 and lexical #300 (about 0.01816); W is lexical #1 only
+        // (1/61). Dropping Z's lexical term would put W first.
+        let (z, w) = (8_000, 8_001);
+        let mut lexical = vec![candidate(w, 1)];
+        lexical.extend((3_000..3_298).map(|id| candidate(id, 1)));
+        lexical.push(candidate(z, 1));
+        let semantic = [
+            candidate(4_000, 1),
+            candidate(4_001, 1),
+            candidate(4_002, 1),
+            candidate(4_003, 1),
+            candidate(z, 1),
+        ];
+
+        let found = order(&fuse(&lexical, &semantic, 200));
+
+        assert_eq!(found[0], z);
+        assert!(found.contains(&w));
+    }
+
     #[test]
     fn hybrid_falls_back_to_lexical_without_embedder() {
         assert_eq!(
