@@ -31,8 +31,8 @@ pub(crate) struct Connection {
 }
 
 /// Parses a `postgres://` URL for the one shape the gate accepts: no query string (so no
-/// `host=`, `hostaddr=`, `options=` or `sslmode=` override), one literal loopback address
-/// (`127.0.0.1` or `[::1]`) and a plain database name. The effective host is judged after
+/// `host=`, `hostaddr=`, `options=` or `sslmode=` override), one loopback host (`127.0.0.1`,
+/// `[::1]` or `localhost`) and a plain database name. The effective host is judged after
 /// parsing, so `postgres://127.0.0.1@evil.example/db` is the host `evil.example`.
 pub(crate) fn parse_connection(url: &str) -> Result<Connection, String> {
     let rest = url
@@ -63,7 +63,7 @@ pub(crate) fn parse_connection(url: &str) -> Result<Connection, String> {
             None => (host_port, None),
         },
     };
-    if !matches!(host, "127.0.0.1" | "::1") {
+    if !matches!(host, "127.0.0.1" | "::1" | "localhost") {
         return Err("the database host is not a loopback address".to_owned());
     }
     let port = match port {
@@ -108,6 +108,18 @@ fn bound<'a>(run: &'a Run, key: &str) -> Result<&'a str, String> {
 fn check_run(run: &Run, debug_assertions: bool) -> Result<(), String> {
     check_hash("revision", &run.revision)?;
     check_hash("tree", &run.tree)?;
+    check_hash("support_hash", bound(run, "support_hash")?)?;
+    check_hash("harness_blob", bound(run, "harness_blob")?)?;
+    let digest = bound(run, "image_digest")?;
+    let strong = digest.strip_prefix("sha256:").is_some_and(|hex| {
+        hex.len() == 64
+            && hex
+                .bytes()
+                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    });
+    if !strong {
+        return Err("image_digest is not sha256: followed by 64 lowercase hex digits".to_owned());
+    }
     if bound(run, "seed")? != SEED.to_string() {
         return Err(format!(
             "the recorded seed is not the harness's seed {SEED}"
@@ -129,27 +141,26 @@ fn check_run(run: &Run, debug_assertions: bool) -> Result<(), String> {
     {
         return Err("the recorded cargo command does not build with --release".to_owned());
     }
-    if run.connection.database != format!("{DATABASE_PREFIX}{}", run.nonce) {
-        return Err("the database is not this run's nonce database".to_owned());
-    }
     Ok(())
 }
 
 /// What the timing server reports about itself.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ServerFacts {
-    pub(crate) database: String,
+    /// Whether `pg_database` lists this run's database `stube_latency_timing_<nonce>`.
+    pub(crate) nonce_database_listed: bool,
     pub(crate) shared_preload_libraries: String,
     pub(crate) session_preload_libraries: String,
     /// `auto_explain.log_min_duration` if the module is loaded, else `None`.
     pub(crate) auto_explain_setting: Option<String>,
-    /// `stube.latency_proof` if the server was started for a proof run, else `None`.
+    /// `stube.latency_proof` if the server was started for a proof run, else `None`: SQL
+    /// NULL and nothing else, so even an empty string is a value.
     pub(crate) proof_setting: Option<String>,
 }
 
-fn check_server(run: &Run, facts: &ServerFacts) -> Result<(), String> {
-    if facts.database != run.connection.database {
-        return Err("the connected database is not this run's nonce database".to_owned());
+fn check_server(facts: &ServerFacts) -> Result<(), String> {
+    if !facts.nonce_database_listed {
+        return Err("pg_database does not list this run's nonce database".to_owned());
     }
     if facts.shared_preload_libraries.contains("auto_explain") {
         return Err("shared_preload_libraries loads auto_explain on the timing server".to_owned());
@@ -175,7 +186,7 @@ pub(crate) fn verify_timing_run(
     debug_assertions: bool,
 ) -> Result<Verified, String> {
     check_run(run, debug_assertions)?;
-    check_server(run, facts)?;
+    check_server(facts)?;
     Ok(Verified { _private: () })
 }
 
@@ -184,32 +195,35 @@ pub(crate) fn verify_run_only(run: &Run, debug_assertions: bool) -> Result<(), S
     check_run(run, debug_assertions)
 }
 
-/// Reads the facts from the server the URL names. Errors never include the URL.
-pub(crate) async fn read_server_facts(url: &str) -> Result<ServerFacts, String> {
+/// Reads the facts from the server the (admin) URL names, for the database
+/// `stube_latency_timing_<nonce>`. Read-only catalog reads; errors never include the URL.
+pub(crate) async fn read_server_facts(url: &str, nonce: &str) -> Result<ServerFacts, String> {
     use sqlx::Connection as _;
     let mut connection = sqlx::postgres::PgConnection::connect(url)
         .await
         .map_err(|_| "cannot connect to the timing server".to_owned())?;
-    let (database, shared, session, auto_explain, proof): (
-        String,
+    let (listed, shared, session, auto_explain, proof): (
+        bool,
         String,
         String,
         Option<String>,
         Option<String>,
     ) = sqlx::query_as(
-        "SELECT current_database()::text, current_setting('shared_preload_libraries'), \
+        "SELECT EXISTS (SELECT 1 FROM pg_database WHERE datname = $1), \
+                current_setting('shared_preload_libraries'), \
                 current_setting('session_preload_libraries'), \
                 current_setting('auto_explain.log_min_duration', true), \
                 current_setting('stube.latency_proof', true)",
     )
+    .bind(format!("{DATABASE_PREFIX}{nonce}"))
     .fetch_one(&mut connection)
     .await
     .map_err(|_| "cannot read the timing server's settings".to_owned())?;
     Ok(ServerFacts {
-        database,
+        nonce_database_listed: listed,
         shared_preload_libraries: shared,
         session_preload_libraries: session,
-        auto_explain_setting: auto_explain.filter(|value| !value.is_empty()),
-        proof_setting: proof.filter(|value| !value.is_empty()),
+        auto_explain_setting: auto_explain,
+        proof_setting: proof,
     })
 }
