@@ -187,6 +187,40 @@ void main() {
       },
     );
 
+    test('an_account_switch_while_another_origin_is_held_clears_the_confirmation_and_the_hold_stays_on_its_own_origin', () {
+      withRig((rig) {
+        _rateLimited(rig, seconds: 60);
+        final y = rig.bind(hostY);
+        rig.answerOk(1, hostY, {'search': <String, Object?>{}});
+        rig.flush();
+        expect(rig.availability.snapshot.confirmation, isNotNull);
+        expect(y.result!.confirms, isTrue);
+
+        final b = rig.bind(hostY, account: 'b', trigger: _T.accountChange);
+        expect(rig.requests, 3, reason: "X's hold is not Y's");
+        expect(rig.availability.snapshot.status, DiscoveryStatus.pending);
+        expect(
+          rig.availability.snapshot.confirmation,
+          isNull,
+          reason: 'a new binding is unconfirmed until its own round succeeds',
+        );
+        expect(b.count, 0);
+        rig.answerOk(2, hostY);
+        rig.flush();
+        expect(
+          rig.availability.snapshot.confirmation!.identity.accountKey,
+          'b',
+        );
+
+        final x = rig.bind(hostX, account: 'b', trigger: _T.accountChange);
+        rig.flush();
+        expect(rig.requests, 3, reason: 'the hold outlives the account');
+        expect(x.result!.held, isTrue);
+        expect(rig.availability.snapshot.confirmation, isNull);
+        expect(rig.availability.snapshot.identity!.origin.host, 'x.example');
+      });
+    });
+
     test('two_spellings_of_one_origin_share_one_retry_after_deadline', () {
       withRig((rig) {
         _rateLimited(rig, seconds: 60);
