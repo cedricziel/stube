@@ -10,6 +10,8 @@
 
 #[path = "search_latency/child.rs"]
 mod child;
+#[path = "search_latency/container.rs"]
+mod container;
 #[path = "search_latency/docker.rs"]
 mod docker;
 #[path = "search_latency/fixture.rs"]
