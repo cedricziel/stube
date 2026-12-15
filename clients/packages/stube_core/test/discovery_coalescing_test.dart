@@ -70,7 +70,20 @@ void main() {
         }
         rig.answerOk(0, hostX, _search);
         rig.flush();
-        expect(sender.count, 1);
+        expect(
+          [sender.count, retry.count],
+          [1, 1],
+          reason: 'no second outcome',
+        );
+        for (final o in [sender, retry]) {
+          expect(o.result!.discardReason, DiscoveryDiscard.superseded);
+          expect(
+            o.result!.shared,
+            isNull,
+            reason: 'no round result reaches it',
+          );
+          expect(o.result!.confirms, isFalse);
+        }
         expect(rig.availability.snapshot.status, DiscoveryStatus.pending);
         expect(
           rig.availability.snapshot.capability('search').lastKnown,
@@ -124,7 +137,14 @@ void main() {
         }
         rig.answerOk(0, hostX);
         rig.flush();
-        expect(sender.count, 1);
+        expect(
+          [sender, retry, early, late].map((o) => o.count),
+          everyElement(1),
+          reason: 'the late reply completes no one a second time',
+        );
+        for (final o in [sender, retry, early, late]) {
+          expect(o.result!.discardReason, DiscoveryDiscard.storedServerChanged);
+        }
       });
     });
 
@@ -163,8 +183,26 @@ void main() {
       withRig((rig) {
         final sender = rig.bind(hostX);
         final retry = rig.refresh(_T.manualRetry);
+        final generation = rig.availability.snapshot.generation;
         rig.removed.add(hostY);
         final bind = rig.bind(hostY, trigger: _T.accountChange);
+        final snapshot = rig.availability.snapshot;
+        expect(snapshot.status, DiscoveryStatus.idle, reason: 'T(a)');
+        expect(snapshot.identity, isNull);
+        expect(snapshot.generation, greaterThan(generation));
+        expect(rig.requests, 1, reason: 'row 6 sends nothing');
+        final events = <DiscoverySnapshot>[];
+        rig.availability.snapshots.listen(events.add);
+        final fg = rig.refresh(_T.foreground);
+        final manual = rig.refresh(_T.manualRetry);
+        expect(rig.requests, 1, reason: 'row 1: nothing is sent while unbound');
+        expect([sender, retry, bind, fg, manual].map((o) => o.count), [
+          0,
+          0,
+          0,
+          0,
+          0,
+        ], reason: 'T(a): no caller has completed yet');
         rig.flush();
         expect(sender.result!.discardReason, DiscoveryDiscard.identityChanged);
         expect(retry.result!.discardReason, DiscoveryDiscard.identityChanged);
@@ -172,6 +210,26 @@ void main() {
           bind.result!.discardReason,
           DiscoveryDiscard.storedServerChanged,
         );
+        for (final o in [fg, manual]) {
+          expect(o.result!.discardReason, DiscoveryDiscard.unbound);
+        }
+        expect(
+          [sender, retry, bind, fg, manual].map((o) => o.count),
+          everyElement(1),
+          reason: 'T(b): exactly once each',
+        );
+        expect(events, isEmpty, reason: 'row 1 is a no-op');
+        expect(() {
+          rig.answerOk(0, hostX, _search);
+          rig.flush();
+        }, returnsNormally);
+        expect(
+          [sender, retry, bind, fg, manual].map((o) => o.count),
+          everyElement(1),
+          reason: 'the late reply produces no second outcome',
+        );
+        expect(rig.availability.snapshot.status, DiscoveryStatus.idle);
+        expect(rig.requests, 1);
       });
     });
 
