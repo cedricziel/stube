@@ -162,7 +162,9 @@ impl BuildSamples {
                 });
             }
         }
-        let mut per_query: Vec<Vec<u64>> = vec![Vec::with_capacity(SAMPLES_PER_QUERY); QUERIES];
+        let mut per_query: Vec<Vec<u64>> = (0..QUERIES)
+            .map(|_| Vec::with_capacity(SAMPLES_PER_QUERY))
+            .collect();
         for queries in blocks {
             for (query, samples) in queries.into_iter().enumerate() {
                 per_query[query].extend(samples);
@@ -285,7 +287,7 @@ pub(crate) struct GateVerdict {
 impl GateVerdict {
     /// Each of the three scenarios must be present exactly once: a missing one fails
     /// instead of passing vacuously, and a repeated one fails instead of being dropped.
-    pub(crate) fn new(verdicts: Vec<(Scenario, ScenarioVerdict)>) -> Result<Self, GateError> {
+    pub(crate) fn new(verdicts: &[(Scenario, ScenarioVerdict)]) -> Result<Self, GateError> {
         let mut scenarios = Vec::with_capacity(Scenario::ALL.len());
         for scenario in Scenario::ALL {
             let mut found = verdicts.iter().filter(|(have, _)| *have == scenario);
@@ -498,19 +500,15 @@ mod tests {
         let fail = evaluate(&flat(100), &flat(200)).unwrap();
 
         assert_eq!(
-            GateVerdict::new(vec![
+            GateVerdict::new(&[
                 (Scenario::Lexical, pass.clone()),
                 (Scenario::HybridExact, pass.clone()),
             ]),
             Err(GateError::MissingScenario("hybrid-hnsw"))
         );
-        let all_pass = GateVerdict::new(
-            Scenario::ALL
-                .map(|scenario| (scenario, pass.clone()))
-                .to_vec(),
-        );
+        let all_pass = GateVerdict::new(&Scenario::ALL.map(|scenario| (scenario, pass.clone())));
         assert!(all_pass.unwrap().passed());
-        let one_fails = GateVerdict::new(vec![
+        let one_fails = GateVerdict::new(&[
             (Scenario::HybridHnsw, fail),
             (Scenario::Lexical, pass.clone()),
             (Scenario::HybridExact, pass),
@@ -527,7 +525,7 @@ mod tests {
                 .map(|scenario| (scenario, pass.clone()))
                 .into();
             verdicts.push(extra);
-            GateVerdict::new(verdicts)
+            GateVerdict::new(&verdicts)
         };
 
         assert_eq!(
@@ -536,7 +534,7 @@ mod tests {
             "pass then fail"
         );
         assert_eq!(
-            GateVerdict::new(vec![
+            GateVerdict::new(&[
                 (Scenario::HybridExact, fail),
                 (Scenario::Lexical, pass.clone()),
                 (Scenario::HybridHnsw, pass.clone()),
@@ -551,7 +549,7 @@ mod tests {
             "exact duplicate"
         );
         assert_eq!(
-            GateVerdict::new(vec![(Scenario::Lexical, pass)]),
+            GateVerdict::new(&[(Scenario::Lexical, pass)]),
             Err(GateError::MissingScenario("hybrid-exact")),
             "missing"
         );
