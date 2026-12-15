@@ -52,7 +52,7 @@ class CountingStorage extends InMemoryServerStorage {
   }
 }
 
-ServerRegistry registryOn(Wire wire, {ServerStorage? storage}) =>
+ServerRegistry registryOn(http.Client wire, {ServerStorage? storage}) =>
     ServerRegistry.release(
       httpClient: wire,
       storage: storage ?? InMemoryServerStorage(),
@@ -110,13 +110,22 @@ Matcher failed(DiscoveryFailureReason reason, {DateTime? retryAt}) =>
 Matcher superseded([DateTime? retryAt]) => isA<DiscoveryFetchSuperseded>()
     .having((s) => s.retryAt, 'retryAt', retryAt);
 
-/// A response body the test controls; it is closed when the test ends.
+/// A response body the test controls; it is closed when the test ends. [listens] counts the
+/// subscriptions ever made, so a test can prove a body was never read, not just not read now.
 class Body {
-  Body({bool sync = false}) : _controller = StreamController(sync: sync) {
+  Body({bool sync = false, bool failCancel = false}) {
+    _controller = StreamController(
+      sync: sync,
+      onListen: () => listens++,
+      onCancel: failCancel
+          ? () => Future<void>.error(StateError('cleanup'))
+          : null,
+    );
     addTearDown(close);
   }
 
-  final StreamController<List<int>> _controller;
+  late final StreamController<List<int>> _controller;
+  var listens = 0;
 
   Stream<List<int>> get stream => _controller.stream;
   bool get hasListener => _controller.hasListener;
@@ -124,4 +133,26 @@ class Body {
   void add(List<int> chunk) => _controller.add(chunk);
   void addError(Object error) => _controller.addError(error);
   void close() => unawaited(_controller.close());
+}
+
+/// Records the abort but leaves every send pending, so a test can complete it late with an
+/// error or a response and see what the fetch does with it.
+class PendingWire extends http.BaseClient {
+  final sends = <Completer<http.StreamedResponse>>[];
+  var aborts = 0;
+
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) {
+    final pending = Completer<http.StreamedResponse>();
+    sends.add(pending);
+    unawaited((request as http.Abortable).abortTrigger?.then((_) => aborts++));
+    return pending.future;
+  }
+}
+
+/// A client whose `send` throws before it returns a future.
+class ThrowingWire extends http.BaseClient {
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) =>
+      throw http.ClientException('send failed at once');
 }
