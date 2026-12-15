@@ -65,6 +65,20 @@ class _Client extends Fake implements OwnerAlbumContentsClient {
       .lastWhere((call) => call.id == item.id && !call.reply.isCompleted)
       .reply
       .complete(Stream.value(Uint8List.fromList(_png)));
+
+  /// Superseded calls still answering 429, as a transport that ignores its abort.
+  void lateRateLimits() {
+    for (final call in calls.where((c) => c.transfer!.isCancelled)) {
+      call.reply.completeError(
+        const StubeProblem(
+          type: 'urn:stube:problem:rate-limited',
+          title: 'Slow down',
+          status: 429,
+          retryAfter: Duration(seconds: 30),
+        ),
+      );
+    }
+  }
 }
 
 /// A viewer whose item the test moves by rebuilding it, as the Library does.
@@ -75,6 +89,7 @@ class _Host {
   final client = _Client();
   final current = ValueNotifier<PhotosTimelineBucketItem?>(null);
   final ownership = ValueNotifier<int>(0);
+  final retryAfters = <DateTime>[];
 
   Future<void> open(PhotosTimelineBucketItem first) async {
     await _tester.pumpWidget(
@@ -101,7 +116,7 @@ class _Host {
           onAssetDenied: () => ownership.value++,
           onReauthenticationRequired: () {},
           retryDeadline: () => null,
-          onRetryAfter: (_) {},
+          onRetryAfter: retryAfters.add,
         ),
       ),
     );
@@ -184,6 +199,14 @@ void main() {
       [for (final call in host.client.calls) call.transfer!.isCancelled],
       [true, true, true, true, false],
     );
+    expect(tester.takeAnnouncements(), isEmpty);
+    host.client.lateRateLimits();
+    await tester.pump();
+    await tester.pump();
+    expect(host.retryAfters, isEmpty, reason: 'a superseded 429 is inert');
+    expect(tester.takeAnnouncements(), isEmpty);
+    expect(find.byType(StubeLoading), findsOneWidget, reason: 'C still loads');
+    expect(host.client.inFlight, 1);
     await host.show(c);
     expect(host.client.inFlight, 0);
     expect(find.byType(Image), findsOneWidget);
