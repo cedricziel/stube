@@ -541,19 +541,6 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
     if (mounted) setState(() {});
   }
 
-  /// The zoom with its pan held inside the image's current size.
-  Matrix4 _fitted() {
-    final size = _size;
-    final zoom = _zoom.value;
-    if (size == null || !_zoomed) return zoom;
-    final s = zoom.getMaxScaleOnAxis();
-    return zoom.clone()..setTranslationRaw(
-      zoom.storage[12].clamp(size.width * (1 - s), 0),
-      zoom.storage[13].clamp(size.height * (1 - s), 0),
-      0,
-    );
-  }
-
   void _clearZoom() {
     _zoomed = false;
     _zoom.value = Matrix4.identity();
@@ -910,7 +897,7 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
                                   child: ListenableBuilder(
                                     listenable: _zoom,
                                     builder: (_, image) => Transform(
-                                      transform: _fitted(),
+                                      transform: _zoom.value,
                                       child: image,
                                     ),
                                     child: Image(
