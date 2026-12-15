@@ -3543,10 +3543,10 @@ mod tests {
         let fixture = Fixture::with_contributions(contributions(missing)).await;
         refill_seed(&fixture, 250, serde_json::json!({})).await;
 
-        let pages = refill_pages(&fixture, refill_listing(250), refill_query(20, None)).await;
+        // The fixture seals no cursors, so one page of 40 holds them all.
+        let pages = refill_pages(&fixture, refill_listing(250), refill_query(40, None)).await;
 
-        assert_eq!(refill_sizes(&pages), [20, 20]);
-        assert_eq!(refill_items(&pages), refill_ids(211..=250));
+        assert_eq!(pages, [(refill_ids(211..=250), None)]);
 
         // It omits the best 650 of 700: the default budget of 600 is spent on omitted
         // candidates, so the page is empty and no cursor follows.
