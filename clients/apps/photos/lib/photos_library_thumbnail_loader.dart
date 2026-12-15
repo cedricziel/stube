@@ -420,6 +420,7 @@ class PhotosLibraryThumbnailLoader extends ChangeNotifier {
     try {
       if (_stale(job)) {
         job.cancel();
+        _forget(job);
         _inFlight--;
         _pump();
         return;
@@ -458,8 +459,20 @@ class PhotosLibraryThumbnailLoader extends ChangeNotifier {
     // reports that nothing of this call remains open.
     await job.transfer.released;
     _inFlight--;
-    if (!_stale(job)) _settle(job, bytes, error);
+    if (_stale(job)) {
+      _forget(job);
+    } else {
+      _settle(job, bytes, error);
+    }
     _pump();
+  }
+
+  /// Lets a tile ask again for a job that ended without an outcome, for example because the
+  /// Library was hidden when its turn came; demand would otherwise see the finished job.
+  void _forget(_Job job) {
+    final entry = _entries[job.item.id];
+    if (entry == null || !identical(entry.job, job)) return;
+    _entries.remove(job.item.id);
   }
 
   void _settle(_Job job, BytesBuilder bytes, Object? error) {
