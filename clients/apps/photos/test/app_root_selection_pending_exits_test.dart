@@ -161,12 +161,15 @@ void main() {
       );
 
       await tester.tap(button(dontFollow));
-      await until(tester, 'Signed in as');
-      expect(text('Signed in as Alex'), findsOneWidget);
+      await settle(
+        tester,
+        done: () => find.byTooltip('Account').evaluate().isNotEmpty,
+      );
+      expect(find.bySemanticsLabel('Account, Alex'), findsOneWidget);
       expect(stored(), {'account': null, 'pendingServer': null});
 
       await pump(tester, result);
-      expect(text('Signed in as Alex'), findsOneWidget);
+      expect(find.bySemanticsLabel('Account, Alex'), findsOneWidget);
       expect(find.textContaining('Sign in to'), findsNothing);
     });
 
@@ -249,7 +252,11 @@ void main() {
       expect(stored(), {'account': null, 'pendingServer': null});
 
       await pump(tester, result, network: network);
-      expect(text('Signed in as Alex'), findsOneWidget, reason: 'stays gone');
+      expect(
+        find.bySemanticsLabel('Account, Alex'),
+        findsOneWidget,
+        reason: 'stays gone',
+      );
     });
 
     testWidgets('saving_the_pending_server_itself_keeps_it', (tester) async {
@@ -321,7 +328,8 @@ void main() {
         } else {
           await settle(
             tester,
-            done: () => find.text('Signed in as Alex').evaluate().isNotEmpty,
+            done: () =>
+                find.bySemanticsLabel('Account, Alex').evaluate().isNotEmpty,
           );
         }
 
@@ -336,7 +344,7 @@ void main() {
             reason: 'back again',
           );
         } else {
-          expect(text('Signed in as Alex'), findsOneWidget);
+          expect(find.bySemanticsLabel('Account, Alex'), findsOneWidget);
         }
       });
     }

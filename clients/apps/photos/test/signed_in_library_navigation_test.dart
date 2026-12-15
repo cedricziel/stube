@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
+import 'package:jose_plus/jose.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:photos/main.dart';
 import 'package:photos/photos_library_navigation.dart';
@@ -16,6 +17,7 @@ import 'package:stube_core/stube_core.dart';
 import 'package:stube_ui/stube_ui.dart';
 
 import 'support/app_fixture.dart';
+import 'support/identity_fixture.dart';
 
 const _secondServer = 'https://second.example.org';
 
@@ -201,11 +203,15 @@ void main() {
       await tester.pumpAndSettle();
       expect(indexReads, 1, reason: 'account-picker rebuilds are not returns');
 
-      await _selectDestination(tester, 'Albums');
-      await tester.tap(find.text('Load albums'));
-      await tester.pumpAndSettle();
-      expect(find.text('No albums yet'), findsOneWidget);
+      await tester.tap(find.bySemanticsLabel(RegExp(r'^Albums\nTab ')));
+      await tester.pump();
+      expect(find.text('Load albums'), findsOneWidget);
+      expect(find.bySemanticsLabel('Albums\nTab 2 of 2'), findsOneWidget);
       expect(indexReads, 1, reason: 'opening Albums does not refresh Library');
+
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(indexReads, 1, reason: 'a hidden Library does no resume refresh');
 
       await _selectDestination(tester, 'Library');
       await settle(tester, done: () => indexReads == 2);
@@ -219,7 +225,210 @@ void main() {
         reason: 'all Photos surfaces use the active session and shared client',
       );
       expect(find.text('Library for Alex'), findsNothing);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await settle(tester, done: () => indexReads == 3);
+      expect(
+        indexReads,
+        3,
+        reason: 'a visible Library still refreshes on resume',
+      );
       client.close();
+    },
+  );
+
+  testWidgets(
+    'hidden_library_discards_late_month_without_thumbnail_demand_then_recovers',
+    (tester) async {
+      platform(TargetPlatform.android);
+      _size(tester);
+      final heldMonth = Completer<http.Response>();
+      final monthStarted = Completer<void>();
+      const asset = 'stube:photos:asset:018f0f3e-8b2a-7c11-9a4d-6d10a2b3c4d5';
+      var indexReads = 0;
+      var monthReads = 0;
+      var thumbnailReads = 0;
+      final fixture = await _phone(tester);
+      final client = MockClient((request) async {
+        if (request.url.path == '/api/photos/v1/timeline/buckets') {
+          indexReads++;
+          return http.Response(
+            jsonEncode({
+              'buckets': [
+                {'count': 1, 'etag': 'july', 'key': '2026-07'},
+              ],
+            }),
+            200,
+            headers: {'content-type': 'application/json'},
+          );
+        }
+        if (request.url.path == '/api/photos/v1/timeline/buckets/2026-07') {
+          monthReads++;
+          if (monthReads == 1) {
+            monthStarted.complete();
+            return heldMonth.future;
+          }
+          return http.Response(
+            jsonEncode({
+              'items': [
+                {
+                  'archived': false,
+                  'favourite': false,
+                  'has_motion': false,
+                  'id': asset,
+                  'kind': 'photo',
+                  'taken_local': '2026-07-05T23:30:00',
+                  'thumb_v': 'v1',
+                },
+              ],
+            }),
+            200,
+            headers: {'content-type': 'application/json'},
+          );
+        }
+        if (request.url.path.endsWith('/thumbnail/thumb')) {
+          thumbnailReads++;
+          return http.Response('{}', 503);
+        }
+        return http.Response('{}', 404);
+      });
+      await _start(tester, fixture, client);
+      await tester.runAsync(
+        () => monthStarted.future.timeout(const Duration(seconds: 2)),
+      );
+
+      await _selectDestination(tester, 'Albums');
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(indexReads, 1, reason: 'resume while hidden must not read');
+      heldMonth.complete(
+        http.Response(
+          jsonEncode({
+            'items': [
+              {
+                'archived': false,
+                'favourite': false,
+                'has_motion': false,
+                'id': asset,
+                'kind': 'photo',
+                'taken_local': '2026-07-05T23:30:00',
+                'thumb_v': 'v1',
+              },
+            ],
+          }),
+          200,
+          headers: {'content-type': 'application/json'},
+        ),
+      );
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 50)),
+      );
+      await tester.pump();
+      expect(
+        indexReads,
+        1,
+        reason: 'late hidden response must not restart reads',
+      );
+      expect(
+        thumbnailReads,
+        0,
+        reason: 'late hidden month must not demand bytes',
+      );
+
+      await _selectDestination(tester, 'Library');
+      await settle(tester, done: () => thumbnailReads == 1);
+      expect(indexReads, 2);
+      expect(monthReads, 2);
+      expect(
+        thumbnailReads,
+        1,
+        reason: 'visible return reloads and demands once',
+      );
+      client.close();
+    },
+  );
+
+  testWidgets(
+    'accepted_library_refreshes_invalidate_held_401_before_token_replay',
+    (tester) async {
+      platform(TargetPlatform.android);
+      _size(tester);
+      for (final trigger in ['pull', 'resume', 'return']) {
+        await tester.pumpWidget(const SizedBox());
+        final heldIndex = Completer<http.Response>();
+        final indexStarted = Completer<void>();
+        var indexReads = 0;
+        var tokenRefreshes = 0;
+        final client = MockClient((request) async {
+          if (request.url.path == '/oauth/token') {
+            tokenRefreshes++;
+            return http.Response(
+              jsonEncode({'error': 'invalid_grant'}),
+              400,
+              headers: {'content-type': 'application/json'},
+            );
+          }
+          if (request.url.path == '/api/photos/v1/timeline/buckets') {
+            indexReads++;
+            if (indexReads == 1) {
+              indexStarted.complete();
+              return heldIndex.future;
+            }
+            return http.Response(
+              jsonEncode({'buckets': <Object>[]}),
+              200,
+              headers: {'content-type': 'application/json'},
+            );
+          }
+          return http.Response('{}', 404);
+        });
+        // The account's AuthHandler uses the same fake transport as Library reads.
+        final tokenFixture = await _phone(tester, tokenClient: client);
+        await _start(tester, tokenFixture, client);
+        await tester.runAsync(
+          () => indexStarted.future.timeout(const Duration(seconds: 2)),
+        );
+
+        switch (trigger) {
+          case 'pull':
+            await tester.drag(
+              find.byType(CustomScrollView).first,
+              const Offset(0, 360),
+            );
+            await tester.pump(const Duration(milliseconds: 100));
+            break;
+          case 'resume':
+            tester.binding.handleAppLifecycleStateChanged(
+              AppLifecycleState.resumed,
+            );
+            await tester.pump(const Duration(milliseconds: 100));
+            break;
+          case 'return':
+            await _selectDestination(tester, 'Albums');
+            await _selectDestination(tester, 'Library');
+            break;
+        }
+
+        heldIndex.complete(
+          http.Response(
+            jsonEncode({
+              'type': 'urn:stube:problem:unauthenticated',
+              'title': 'Sign in required',
+              'status': 401,
+            }),
+            401,
+            headers: {'content-type': 'application/problem+json'},
+          ),
+        );
+        await settle(tester, done: () => indexReads == 2);
+        expect(
+          tokenRefreshes,
+          0,
+          reason: '$trigger made the old request stale',
+        );
+        expect(indexReads, 2);
+        expect(find.byTooltip('Account'), findsOneWidget);
+        client.close();
+      }
     },
   );
 
@@ -311,6 +520,192 @@ void main() {
     expect(appSessions.signOutCalls, 0);
     client.close();
   });
+
+  testWidgets(
+    'library_401_reauthentication_cancel_failure_and_matching_success_keep_account',
+    (tester) async {
+      platform(TargetPlatform.android);
+      _size(tester);
+      final browser = FakeBrowser();
+      final identity = FakeServer(
+        JsonWebKey.generate('RS256', keyBitLength: 2048),
+      )..browser = browser;
+      late _Sessions appSessions;
+      final client = MockClient((request) async {
+        if (request.url.path == '/oauth/token' &&
+            request.bodyFields['grant_type'] == 'refresh_token') {
+          return http.Response(
+            jsonEncode({'error': 'invalid_grant'}),
+            400,
+            headers: {'content-type': 'application/json'},
+          );
+        }
+        if (request.url.path.startsWith('/.well-known/') ||
+            request.url.path == '/oauth/token') {
+          return http.Response.fromStream(await identity.client.send(request));
+        }
+        if (request.url.path == '/api/photos/v1/timeline/buckets') {
+          return http.Response(
+            jsonEncode({
+              'type': 'urn:stube:problem:unauthenticated',
+              'title': 'Sign in required',
+              'status': 401,
+            }),
+            401,
+            headers: {'content-type': 'application/problem+json'},
+          );
+        }
+        if (request.url.path == '/api/photos/v1/albums') {
+          return http.Response(
+            jsonEncode({'items': <Object>[], 'next_cursor': null}),
+            200,
+            headers: {'content-type': 'application/json'},
+          );
+        }
+        return http.Response('{}', 404);
+      });
+      final fixture = await _phone(tester, tokenClient: client);
+      await _start(
+        tester,
+        fixture,
+        client,
+        browser: browser,
+        onSessions: (sessions) => appSessions = sessions,
+      );
+      await settle(
+        tester,
+        done: () => find.text('Sign in again').evaluate().isNotEmpty,
+      );
+      final before = fixture.phone.accountsSelectionFile.readAsStringSync();
+      final originalSession = tester
+          .widget<SignedInScreen>(find.byType(SignedInScreen))
+          .session;
+
+      await tester.tap(find.text('Sign in again'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Cancel sign-in'));
+      await tester.pumpAndSettle();
+      expect(find.byTooltip('Account'), findsOneWidget);
+      expect(fixture.phone.accountsSelectionFile.readAsStringSync(), before);
+
+      browser.answer = FakeBrowser.refused('access_denied');
+      await tester.tap(find.text('Sign in again'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(FilledButton, 'Sign in'));
+      await settle(
+        tester,
+        done: () => find
+            .text(
+              "The server didn't let you in. Try again, or ask whoever runs it.",
+            )
+            .evaluate()
+            .isNotEmpty,
+      );
+      expect(find.byTooltip('Account'), findsOneWidget);
+      expect(fixture.phone.accountsSelectionFile.readAsStringSync(), before);
+      await tester.tap(find.byTooltip('Cancel sign-in'));
+      await tester.pumpAndSettle();
+
+      await _selectDestination(tester, 'Albums');
+      expect(find.text('Load albums'), findsOneWidget);
+      expect(find.bySemanticsLabel('Albums\nTab 2 of 2'), findsOneWidget);
+      expect(appSessions.signOutCalls, 0);
+      await tester.tap(find.bySemanticsLabel(RegExp(r'^Library\nTab ')));
+      await tester.pump();
+
+      await settle(
+        tester,
+        done: () => find.text('Sign in again').evaluate().isNotEmpty,
+      );
+      browser.answer = FakeBrowser.approveOwn;
+      await tester.tap(find.text('Sign in again'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(FilledButton, 'Sign in'));
+      await settle(
+        tester,
+        done: () =>
+            browser.opened.length == 2 &&
+            !identical(
+              tester
+                  .widget<SignedInScreen>(find.byType(SignedInScreen))
+                  .session,
+              originalSession,
+            ),
+      );
+      final replacement = tester
+          .widget<SignedInScreen>(find.byType(SignedInScreen))
+          .session;
+      expect(replacement.record.accountKey, fixture.alex.record.accountKey);
+      expect(
+        (jsonDecode(fixture.phone.accountsSelectionFile.readAsStringSync())
+            as Map<String, Object?>)['account'],
+        fixture.alex.record.accountKey,
+      );
+      expect(appSessions.signOutCalls, 0);
+      expect(fixture.phone.accountsSelectionFile.readAsStringSync(), before);
+      client.close();
+    },
+  );
+
+  testWidgets(
+    'stale_library_reauthentication_action_is_rejected_after_switch',
+    (tester) async {
+      platform(TargetPlatform.android);
+      _size(tester);
+      final browser = FakeBrowser();
+      final fixture = await _phone(tester);
+      final client = MockClient((request) async {
+        if (request.url.path == '/api/photos/v1/timeline/buckets') {
+          return http.Response(
+            jsonEncode({
+              'type': 'urn:stube:problem:unauthenticated',
+              'title': 'Sign in required',
+              'status': 401,
+            }),
+            401,
+            headers: {'content-type': 'application/problem+json'},
+          );
+        }
+        return http.Response('{}', 404);
+      });
+      await _start(tester, fixture, client, browser: browser);
+      await settle(
+        tester,
+        done: () => find.text('Sign in again').evaluate().isNotEmpty,
+      );
+      final staleAction = tester
+          .widget<PhotosLibraryScreen>(find.byType(PhotosLibraryScreen))
+          .onReauthenticate!;
+
+      await tester.tap(find.byTooltip('Account'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Bea on $_secondServer'));
+      await settle(
+        tester,
+        done: () =>
+            tester
+                .widget<SignedInScreen>(find.byType(SignedInScreen))
+                .session
+                .record
+                .accountKey ==
+            fixture.bea.record.accountKey,
+      );
+
+      staleAction();
+      await tester.pump();
+      expect(browser.opened, isEmpty);
+      expect(find.byTooltip('Account'), findsOneWidget);
+      expect(
+        tester
+            .widget<SignedInScreen>(find.byType(SignedInScreen))
+            .session
+            .record
+            .accountKey,
+        fixture.bea.record.accountKey,
+      );
+      client.close();
+    },
+  );
 
   testWidgets(
     'signed_in_library_discards_held_old_account_index_after_switch',
@@ -1244,6 +1639,7 @@ Future<void> _start(
   WidgetTester tester,
   _AppFixture fixture,
   http.Client client, {
+  BrowserAuthenticator? browser,
   Widget Function(AccountSession session)? libraryContentBuilder,
   List<AccountSession>? sessions,
   String? failRestoreAccount,
@@ -1252,6 +1648,7 @@ Future<void> _start(
   await tester.pumpWidget(
     StubeApp(
       httpClient: client,
+      browser: browser,
       openStorage: fixture.phone.open,
       secrets: fixture.phone.secrets,
       createSessions: (base) {

@@ -9,6 +9,7 @@ import 'photos_library_month_loader.dart';
 import 'photos_library_month_thumbnails.dart';
 import 'photos_library_status.dart';
 import 'photos_library_thumbnail_loader.dart';
+import 'photos_library_visibility.dart';
 
 /// Builds the currently accepted month from server-ordered items.
 ///
@@ -83,6 +84,9 @@ class PhotosLibraryScreen extends StatefulWidget {
     this.createThumbnailLoader,
     this.now,
     this.refreshRequest = 0,
+    this.onRefreshStarted,
+    this.onDestinationVisibilityChanged,
+    this.onReauthenticate,
     super.key,
   }) : assert(renderMonth != null || createThumbnailLoader != null);
 
@@ -108,6 +112,15 @@ class PhotosLibraryScreen extends StatefulWidget {
 
   /// Incremented by the parent when navigation returns to Library.
   final int refreshRequest;
+
+  /// Invalidates requests synchronously before a refresh starts.
+  final VoidCallback? onRefreshStarted;
+
+  /// Invalidates requests when Library becomes hidden or visible.
+  final ValueChanged<bool>? onDestinationVisibilityChanged;
+
+  /// Opens sign-in again without ending this account's session.
+  final VoidCallback? onReauthenticate;
 
   @override
   State<PhotosLibraryScreen> createState() => _PhotosLibraryScreenState();
@@ -142,6 +155,7 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
   bool _autoSkipEmptyAfterLoad = false;
   final _refreshWaiters = <Completer<void>>[];
   bool _wasInactive = false;
+  var _destinationVisible = true;
   String? _olderAdvanceToken;
   var _olderAdvanceSerial = 0;
   DateTime? _retryNotBefore;
@@ -197,8 +211,18 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
   }
 
   @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final visible = PhotosLibraryVisibility.of(context);
+    if (_destinationVisible != visible) {
+      _destinationVisible = visible;
+      widget.onDestinationVisibilityChanged?.call(visible);
+    }
+  }
+
+  @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed) {
+    if (state == AppLifecycleState.resumed && _destinationVisible) {
       unawaited(_loadLatest(resetMissingMonthRetries: true));
     }
   }
@@ -765,6 +789,7 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
       _clearForSessionLoss();
       return;
     }
+    widget.onRefreshStarted?.call();
     final previousTraversal = _emptyTraversal;
     final previousContinuation = _pendingIndexContinuation;
     _discardStaleIndexContinuation(_loader);
@@ -926,7 +951,9 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
     if (generation != _loadGeneration) return;
     if (failureGeneration != _failureGeneration) return;
     if (requestRefreshGeneration != loader.refreshGeneration()) {
-      unawaited(_loadLatest(resetMissingMonthRetries: true));
+      if (_destinationVisible) {
+        unawaited(_loadLatest(resetMissingMonthRetries: true));
+      }
       return;
     }
     if (!_isCurrentSession()) {
@@ -1304,11 +1331,17 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
         _retryMonth = null;
         _retryMonthSourceKey = null;
       });
-      if (_loadingLatest) {
+      if (_destinationVisible && _loadingLatest) {
         _refreshAfterLoad = true;
         _resetRetriesAfterLoad = true;
-      } else {
+      } else if (_destinationVisible) {
         unawaited(_loadLatest(resetMissingMonthRetries: true));
+      } else {
+        // A request from the now-hidden destination may finish, but it must
+        // not cause another index read until the person returns to Library.
+        _refreshAfterLoad = false;
+        _resetRetriesAfterLoad = false;
+        _autoSkipEmptyAfterLoad = false;
       }
       return;
     }
@@ -1730,11 +1763,21 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
   );
 
   Widget _reauthenticationMessage() => _scrollableStatus(
-    Semantics(
-      liveRegion: true,
-      child: StubeMessageBlock.info(
-        message: 'Sign in again to view your library.',
-      ),
+    Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Semantics(
+          liveRegion: true,
+          child: StubeMessageBlock.info(
+            message: 'Sign in again to view your library.',
+          ),
+        ),
+        if (widget.onReauthenticate != null)
+          FilledButton(
+            onPressed: _destinationVisible ? widget.onReauthenticate : null,
+            child: const Text('Sign in again'),
+          ),
+      ],
     ),
   );
 
@@ -1893,6 +1936,7 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
       onLoadOlder: owner.monthKeys.indexOf(key) + 1 < owner.monthKeys.length
           ? loadOlder
           : null,
+      isVisible: _destinationVisible,
       now: widget.now,
     );
   }

@@ -29,7 +29,7 @@ void main() {
   tearDown(() => c.tearDown());
 
   bool signedInAs(String who) =>
-      c.text('Signed in as $who').evaluate().isNotEmpty;
+      find.bySemanticsLabel('Account, $who').evaluate().isNotEmpty;
 
   Finder around(Finder inner) =>
       find.ancestor(of: inner, matching: find.byType(TextButton));
@@ -503,7 +503,7 @@ void main() {
       expect(c.text('Sign in to $home'), findsOneWidget);
       expect(c.textContaining('Open Dan'), findsOneWidget);
       expect(c.textContaining('Open Alex'), findsOneWidget);
-      expect(c.textContaining('Signed in as'), findsNothing);
+      expect(find.byTooltip('Account'), findsNothing);
       expect(c.selectionFile.readAsStringSync(), selection);
 
       await tester.tap(c.textButton("Don't follow $home"));
@@ -512,7 +512,7 @@ void main() {
       }
       await elapse(tester);
       expect(
-        c.text('Signed in as Dan'),
+        find.bySemanticsLabel('Account, Dan'),
         findsOneWidget,
         reason: 'oldest first',
       );

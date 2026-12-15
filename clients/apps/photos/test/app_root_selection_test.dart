@@ -119,10 +119,10 @@ void main() {
         final result = RestoreResult(sessions: sessions);
 
         await pump(tester, result);
-        expect(text('Signed in as Bea'), findsOneWidget);
+        expect(find.bySemanticsLabel('Account, Bea'), findsOneWidget);
 
         await pump(tester, result);
-        expect(text('Signed in as Bea'), findsOneWidget);
+        expect(find.bySemanticsLabel('Account, Bea'), findsOneWidget);
         expect(accountData(), before, reason: 'no account data changed');
       },
     );
@@ -134,7 +134,7 @@ void main() {
 
       await pump(tester, RestoreResult(sessions: sessions));
 
-      expect(text('Signed in as Alex'), findsOneWidget);
+      expect(find.bySemanticsLabel('Account, Alex'), findsOneWidget);
       expect(selectionFile().existsSync(), isFalse);
     });
 
@@ -155,7 +155,7 @@ void main() {
 
         expect(text('Sign in to $home'), findsOneWidget);
         expect(text('You were signed out. Sign in again.'), findsOneWidget);
-        expect(text('Signed in as Alex'), findsNothing);
+        expect(find.bySemanticsLabel('Account, Alex'), findsNothing);
         expect(accountData(), before);
       },
     );
@@ -183,7 +183,7 @@ void main() {
         text("Your last sign-in didn't finish. Sign in again."),
         findsOneWidget,
       );
-      expect(text('Signed in as Alex'), findsNothing);
+      expect(find.bySemanticsLabel('Account, Alex'), findsNothing);
     });
   });
 
@@ -226,10 +226,10 @@ void main() {
       final result = RestoreResult(sessions: sessions);
 
       await pump(tester, result, servers: servers);
-      expect(text('Signed in as Alex'), findsOneWidget);
+      expect(find.bySemanticsLabel('Account, Alex'), findsOneWidget);
 
       await pump(tester, result, servers: servers);
-      expect(text('Signed in as Alex'), findsOneWidget);
+      expect(find.bySemanticsLabel('Account, Alex'), findsOneWidget);
       expect(
         jsonDecode(selectionFile().readAsStringSync()),
         containsPair('pendingServer', _second),
@@ -249,7 +249,7 @@ void main() {
 
       await pump(tester, RestoreResult(sessions: [sessions[0]]));
 
-      expect(text('Signed in as Alex'), findsOneWidget);
+      expect(find.bySemanticsLabel('Account, Alex'), findsOneWidget);
       expect(selectionFile().readAsStringSync(), before, reason: 'not dropped');
       expect(logged, ['selection_pending_unknown']);
     });
@@ -271,7 +271,7 @@ void main() {
 
           await pump(tester, result, rawServers: broken.value);
           expect(
-            text('Signed in as Bea'),
+            find.bySemanticsLabel('Account, Bea'),
             findsOneWidget,
             reason: 'live selected wins',
           );
@@ -280,7 +280,7 @@ void main() {
           final unselected = selectionFile().readAsStringSync();
           await pump(tester, result, rawServers: broken.value);
           expect(
-            text('Signed in as Alex'),
+            find.bySemanticsLabel('Account, Alex'),
             findsOneWidget,
             reason: 'tiers, not the pending step',
           );
@@ -351,7 +351,7 @@ void main() {
 
       await pump(tester, RestoreResult(sessions: sessions));
 
-      expect(text('Signed in as Alex'), findsOneWidget);
+      expect(find.bySemanticsLabel('Account, Alex'), findsOneWidget);
       expect(logged, ['selection_account_unknown']);
     });
 
@@ -363,7 +363,7 @@ void main() {
 
       await pump(tester, RestoreResult(sessions: sessions));
 
-      expect(text('Signed in as Alex'), findsOneWidget);
+      expect(find.bySemanticsLabel('Account, Alex'), findsOneWidget);
       expect(selectionFile().readAsStringSync(), '{"account": ');
       expect(logged, ['selection_invalid']);
     });
@@ -421,7 +421,7 @@ void main() {
     );
     await settle(tester);
 
-    expect(text('Signed in as Alex'), findsOneWidget);
+    expect(find.bySemanticsLabel('Account, Alex'), findsOneWidget);
     expect(logged, isEmpty);
   });
 }

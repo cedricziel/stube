@@ -23,7 +23,7 @@ void main() {
   tearDown(() => c.tearDown());
 
   bool signedInAs(String who) =>
-      c.text('Signed in as $who').evaluate().isNotEmpty;
+      find.bySemanticsLabel('Account, $who').evaluate().isNotEmpty;
 
   group('while the sign-in is being kept', () {
     Finder around(Finder inner) =>
@@ -263,7 +263,7 @@ void main() {
         expect(c.text('Sign in to $home'), findsOneWidget);
         expect(c.textContaining('Open Dan'), findsOneWidget);
         expect(c.textContaining('Open Alex'), findsOneWidget);
-        expect(c.textContaining('Signed in as'), findsNothing);
+        expect(find.byTooltip('Account'), findsNothing);
       },
     );
 
@@ -293,7 +293,7 @@ void main() {
       await settle(tester, done: () => signedInAs('Alex'));
 
       expect(c.selectionFile.existsSync(), isFalse);
-      expect(c.text('Signed in as Alex'), findsOneWidget);
+      expect(find.bySemanticsLabel('Account, Alex'), findsOneWidget);
     });
   });
 }

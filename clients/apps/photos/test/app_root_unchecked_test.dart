@@ -290,7 +290,7 @@ void main() {
 
       await tapRetry(tester);
 
-      expect(text('Signed in as Alex'), findsOneWidget);
+      expect(find.bySemanticsLabel('Account, Alex'), findsOneWidget);
       expect(net.asked.map((u) => u.path), contains('/.well-known/stube'));
     });
   });

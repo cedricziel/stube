@@ -258,6 +258,7 @@ class AppRootState extends State<AppRoot> {
       if (!identical(_libraryRefreshSession, page.session)) {
         _libraryRefreshSession = page.session;
         _libraryRefreshRequest = 0;
+        _libraryRequestGeneration = 0;
       }
     }
     _shown = page;
@@ -287,6 +288,8 @@ class AppRootState extends State<AppRoot> {
   final Map<String, DateTime> _ownerAlbumRetryDeadlines = {};
   AccountSession? _libraryRefreshSession;
   var _libraryRefreshRequest = 0;
+  var _libraryRequestGeneration = 0;
+  var _libraryReauthenticationOpen = false;
 
   /// The one browser sign-in at a time. Reaching its commit point holds every competing action
   /// ([_saving]) until the sign-in is kept.
@@ -1395,6 +1398,32 @@ class AppRootState extends State<AppRoot> {
   int _libraryRefreshRequestFor(AccountSession session) =>
       identical(_libraryRefreshSession, session) ? _libraryRefreshRequest : 0;
 
+  int _libraryRequestGenerationFor(AccountSession session) =>
+      identical(_libraryRefreshSession, session)
+      ? _libraryRequestGeneration
+      : 0;
+
+  void _beginLibraryRefresh(AccountSession session) {
+    if (!_isActiveSession(session) ||
+        !identical(_libraryRefreshSession, session)) {
+      return;
+    }
+    _libraryRequestGeneration++;
+  }
+
+  void _libraryDestinationVisibilityChanged(
+    AccountSession session,
+    bool visible,
+  ) {
+    if (!_isActiveSession(session) ||
+        !identical(_libraryRefreshSession, session)) {
+      return;
+    }
+    // Hiding the retained Library invalidates its outstanding reads before a
+    // late 401 can refresh credentials. Returning starts one fresh index read.
+    _libraryRequestGeneration++;
+  }
+
   void _onLibraryReturned(AccountSession session) {
     if (!_isActiveSession(session)) return;
     setState(() {
@@ -1406,12 +1435,97 @@ class AppRootState extends State<AppRoot> {
     });
   }
 
+  bool _isLibraryReplacement(
+    AccountSession expected,
+    AccountSession replacement,
+  ) =>
+      expected.record.accountKey == replacement.record.accountKey &&
+      canonicalOrigin(expected.record.server) ==
+          canonicalOrigin(replacement.record.server);
+
+  Future<void> _reauthenticateLibrary(AccountSession expected) async {
+    final services = _services;
+    if (!_isActiveSession(expected) ||
+        services == null ||
+        _libraryReauthenticationOpen) {
+      return;
+    }
+    _libraryReauthenticationOpen = true;
+    final capturedChoice = _choice;
+    var wrongAccount = false;
+    try {
+      final replacement = await showDialog<AccountSession>(
+        context: context,
+        builder: (dialogContext) => Scaffold(
+          appBar: AppBar(
+            title: const Text('Sign in again to view your library'),
+            leading: IconButton(
+              tooltip: 'Cancel sign-in',
+              onPressed: () => Navigator.of(dialogContext).pop(),
+              icon: const Icon(Icons.close),
+            ),
+          ),
+          body: SafeArea(
+            child: Center(
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 480),
+                child: SignInPanel(
+                  key: const ValueKey<String>('photos-library-reauth'),
+                  server: expected.server,
+                  title:
+                      'Sign in to ${canonicalOrigin(expected.server.origin)}',
+                  sessions: services.sessions,
+                  browser: widget.browser,
+                  httpClient: widget.httpClient,
+                  flow: _flow,
+                  busy: _saving,
+                  onSignedIn: (session) {
+                    if (!_isActiveSession(expected) ||
+                        _choice != capturedChoice) {
+                      Navigator.of(dialogContext).pop();
+                      return;
+                    }
+                    if (!_isLibraryReplacement(expected, session)) {
+                      wrongAccount = true;
+                      Navigator.of(dialogContext).pop();
+                      return;
+                    }
+                    Navigator.of(dialogContext).pop(session);
+                  },
+                ),
+              ),
+            ),
+          ),
+        ),
+        barrierDismissible: true,
+        useRootNavigator: true,
+        routeSettings: const RouteSettings(name: 'photos.library-reauth'),
+      );
+      if (replacement != null &&
+          _choice == capturedChoice &&
+          _isActiveSession(expected) &&
+          _isLibraryReplacement(expected, replacement)) {
+        await _openAccount(replacement, reauthenticated: true);
+      } else if (wrongAccount && _isActiveSession(expected)) {
+        _show(
+          capturedChoice,
+          _signedIn(
+            expected,
+            notice: 'That sign-in did not restore this account. No account was switched.',
+          ),
+        );
+      }
+    } finally {
+      _libraryReauthenticationOpen = false;
+    }
+  }
+
   Widget _buildLibraryContent(AccountSession session) {
     final libraryClient = PhotosLibraryClient(
       session: session,
       httpClient: widget.httpClient,
       isCurrent: () => _isActiveSession(session),
-      refreshGeneration: () => _libraryRefreshRequestFor(session),
+      refreshGeneration: () => _libraryRequestGenerationFor(session),
     );
     return PhotosLibraryScreen(
       session: session,
@@ -1420,7 +1534,7 @@ class AppRootState extends State<AppRoot> {
         readMonth: (key) => libraryClient.getTimelineBucket(key: key),
         isSessionCurrent: () =>
             identical(activeSession, session) && _isActiveSession(session),
-        refreshGeneration: () => _libraryRefreshRequestFor(session),
+        refreshGeneration: () => _libraryRequestGenerationFor(session),
       ),
       isSessionActive: _isActiveSession,
       createThumbnailLoader: (activeSession, _) => PhotosLibraryThumbnailLoader(
@@ -1435,6 +1549,10 @@ class AppRootState extends State<AppRoot> {
       ),
       now: widget.now,
       refreshRequest: _libraryRefreshRequestFor(session),
+      onRefreshStarted: () => _beginLibraryRefresh(session),
+      onDestinationVisibilityChanged: (visible) =>
+          _libraryDestinationVisibilityChanged(session, visible),
+      onReauthenticate: () => unawaited(_reauthenticateLibrary(session)),
     );
   }
 

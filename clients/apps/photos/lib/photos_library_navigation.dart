@@ -1,6 +1,8 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:stube_ui/stube_ui.dart';
 
+import 'photos_library_visibility.dart';
+
 /// Photos' two destinations, Library first, with the Account avatar on the bar.
 ///
 /// [StubeScaffold] builds only the current page, so each slot sits in its own
@@ -76,7 +78,10 @@ class _PhotosLibraryNavigationState extends State<PhotosLibraryNavigation> {
         'photos-library',
         PrimaryScrollController(
           controller: _libraryController,
-          child: widget.library,
+          child: PhotosLibraryVisibility(
+            visible: _current == 0,
+            child: widget.library,
+          ),
         ),
       ),
       _slot(
