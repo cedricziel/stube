@@ -62,6 +62,7 @@ class PhotosLibraryClient {
     required String assetId,
     required String thumbV,
     ThumbnailTransfer? transfer,
+    bool Function()? canSendRequest,
   }) {
     final generation = refreshGeneration();
     return _client.getAssetThumbnail(
@@ -70,6 +71,7 @@ class PhotosLibraryClient {
       version: thumbV,
       isFresh: () => refreshGeneration() == generation,
       transfer: transfer,
+      canSendRequest: canSendRequest,
     );
   }
 }

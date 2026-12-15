@@ -202,19 +202,26 @@ void main() {
     );
     return PhotosLibraryThumbnailLoader(
       accountKey: activeSession.record.accountId,
-      fetch: ({required assetId, required thumbV, required transfer}) {
-        final opened = Completer<Stream<List<int>>>();
-        Zone.root.run(() {
-          library
-              .getAssetThumbnail(
-                assetId: assetId,
-                thumbV: thumbV,
-                transfer: transfer,
-              )
-              .then(opened.complete, onError: opened.completeError);
-        });
-        return opened.future;
-      },
+      fetch:
+          ({
+            required assetId,
+            required thumbV,
+            required transfer,
+            required canSendRequest,
+          }) {
+            final opened = Completer<Stream<List<int>>>();
+            Zone.root.run(() {
+              library
+                  .getAssetThumbnail(
+                    assetId: assetId,
+                    thumbV: thumbV,
+                    transfer: transfer,
+                    canSendRequest: canSendRequest,
+                  )
+                  .then(opened.complete, onError: opened.completeError);
+            });
+            return opened.future;
+          },
       now: now,
     );
   }
@@ -5548,6 +5555,88 @@ void main() {
       expect(tester.takeException(), isNull);
     },
   );
+
+  testWidgets('photos_library_pull_after_queued_older_retry_keeps_the_target', (
+    tester,
+  ) async {
+    final activeSession = await session(tester);
+    var now = DateTime.utc(2026, 12, 15, 12);
+    var refreshGeneration = 1;
+    var indexReads = 0;
+    var juneReads = 0;
+    final order = <String>[];
+    const julyId = 'stube:photos:asset:018f0f3e-8b2a-7c11-9a4d-6d10a2b3c4d5';
+    const juneId = 'stube:photos:asset:018f0f3e-8b2a-7c11-9a4d-6d10a2b3c4d6';
+
+    await tester.pumpWidget(
+      app(
+        screen(
+          session: activeSession,
+          now: () => now,
+          refreshGeneration: () => refreshGeneration,
+          onRefreshStarted: () => refreshGeneration++,
+          readBuckets: () async {
+            indexReads++;
+            order.add('index:$indexReads');
+            return buckets(['2026-07', '2026-06', '2026-05']);
+          },
+          readMonth: (key) async {
+            if (key == '2026-07') return month([julyId], key);
+            if (key == '2026-06') {
+              juneReads++;
+              order.add('june:$juneReads');
+              if (juneReads == 1) {
+                throw const StubeProblem(
+                  type: 'urn:stube:problem:rate-limited',
+                  title: 'Month cooldown',
+                  status: 429,
+                  retryAfter: Duration(seconds: 30),
+                );
+              }
+              return month([juneId], key);
+            }
+            return month(const [], key);
+          },
+          renderMonth: (_, key, items, loadOlder) => ListView(
+            physics: const AlwaysScrollableScrollPhysics(),
+            children: [
+              Text('Rendered $key'),
+              for (final item in items) Text(item.id),
+              TextButton(onPressed: loadOlder, child: const Text('Older')),
+            ],
+          ),
+        ),
+      ),
+    );
+    await pumpUpdates(tester);
+    await tester.tap(find.text('Older'));
+    await pumpUpdates(tester);
+    expect(find.text('Retry in 30 s'), findsOneWidget);
+    expect((indexReads, juneReads), (1, 1));
+    await tester.tap(find.text('Retry in 30 s'));
+    await tester.pump();
+    expect((indexReads, juneReads), (1, 1), reason: 'queued, not early');
+
+    final scroll = find.byType(Scrollable).first;
+    await tester.dragFrom(
+      tester.getTopLeft(scroll) + const Offset(12, 12),
+      const Offset(0, 360),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 1));
+    await pumpUpdates(tester);
+    expect((indexReads, juneReads), (1, 1), reason: 'no early retry');
+    expect(find.text('Retry in 30 s'), findsOneWidget);
+
+    now = now.add(const Duration(seconds: 31));
+    await tester.pump(const Duration(seconds: 31));
+    await pumpUpdates(tester);
+    expect((indexReads, juneReads), (2, 2));
+    expect(order.indexOf('index:2'), lessThan(order.indexOf('june:2')));
+    expect(find.text('Rendered 2026-06'), findsOneWidget);
+    expect(find.text(juneId), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
 
   testWidgets(
     'photos_library_screen_maps_terminal_and_retryable_index_states',

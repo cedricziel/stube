@@ -84,6 +84,7 @@ class PhotosLibraryScreen extends StatefulWidget {
     this.createThumbnailLoader,
     this.now,
     this.refreshRequest = 0,
+    this.currentRefreshRequest,
     this.onRefreshStarted,
     this.onDestinationVisibilityChanged,
     this.onReauthenticate,
@@ -112,6 +113,12 @@ class PhotosLibraryScreen extends StatefulWidget {
 
   /// Incremented by the parent when navigation returns to Library.
   final int refreshRequest;
+
+  /// Reads the app-owned refresh request before this retained widget rebuilds.
+  ///
+  /// Stale completions can then yield to a return refresh requested by
+  /// navigation, even before [didUpdateWidget] receives the new value.
+  final int Function()? currentRefreshRequest;
 
   /// Invalidates requests synchronously before a refresh starts.
   final VoidCallback? onRefreshStarted;
@@ -269,6 +276,7 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
             identical(session, widget.session) &&
             generation == _loadGeneration &&
             _isCurrentSession() &&
+            _isDestinationVisible &&
             owner.containsAcceptedItem(month, item),
       );
       _thumbnailListener = () =>
@@ -794,26 +802,38 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
       _clearForSessionLoss();
       return;
     }
+    final generationBeforeRefresh = _loader.refreshGeneration();
     widget.onRefreshStarted?.call();
     final requestRefreshGeneration = _loader.refreshGeneration();
+    // Publish the accepted generation before loadLatest synchronously notifies
+    // listeners. Otherwise _onLoaderChanged can interpret this intentional
+    // refresh as stale and launch a duplicate replacement request.
+    _requestRefreshGeneration = requestRefreshGeneration;
     final previousTraversal = _emptyTraversal;
     final previousContinuation = _pendingIndexContinuation;
     if (preservePendingContinuation) {
+      // Only a bump this call made may carry intent forward; one that was
+      // already pending made that intent stale.
       if (previousTraversal != null &&
           identical(previousTraversal.loader, _loader) &&
-          identical(previousTraversal.session, widget.session)) {
+          identical(previousTraversal.session, widget.session) &&
+          previousTraversal.refreshGeneration == generationBeforeRefresh) {
         previousTraversal.refreshGeneration = requestRefreshGeneration;
       }
       if (previousContinuation != null &&
           identical(previousContinuation.loader, _loader) &&
-          identical(previousContinuation.session, widget.session)) {
+          identical(previousContinuation.session, widget.session) &&
+          previousContinuation.issuedRefreshGeneration ==
+              generationBeforeRefresh) {
         _rebindIndexContinuation(
           previousContinuation.issuedGeneration,
           requestRefreshGeneration,
         );
       }
     }
-    if (preserveDeferredRetryIntent && _hasDeferredRetryIntent) {
+    if (preserveDeferredRetryIntent &&
+        _hasDeferredRetryIntent &&
+        _deferredRefreshGeneration == generationBeforeRefresh) {
       _deferredRefreshGeneration = requestRefreshGeneration;
     }
     _discardStaleIndexContinuation(_loader);
@@ -839,7 +859,19 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
       _clearDeferredRetryIntent();
     }
     if (_retryIsBlocked) {
-      _scheduleRetryAtDeadline(refreshIndex: true);
+      // A pull during an Older-month cooldown keeps that month queued, so
+      // the deadline rechecks the index and then retries the same month.
+      final queuedMonth =
+          preserveDeferredRetryIntent && !_hasDeferredRetryIntent
+          ? _retryMonth
+          : null;
+      final queuedSource = queuedMonth == null ? null : _retryMonthSourceKey;
+      _scheduleRetryAtDeadline(
+        refreshIndex: true,
+        olderSourceKey: queuedSource,
+        retryMonth: queuedMonth,
+        retrySourceKey: queuedSource,
+      );
       return;
     }
     final deferred = _takeDeferredRetryIntent();
@@ -916,6 +948,7 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
     bool autoSkipEmptyMonth,
   ) async {
     final loader = _loader;
+    final refreshRequest = widget.refreshRequest;
     _autoSkipEmptyMonthGeneration = autoSkipEmptyMonth ? generation : null;
     if (autoSkipEmptyMonth) _ensureDiscoveryTraversal();
     _retryTimer?.cancel();
@@ -983,9 +1016,7 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
     if (generation != _loadGeneration) return;
     if (failureGeneration != _failureGeneration) return;
     if (requestRefreshGeneration != loader.refreshGeneration()) {
-      if (_isDestinationVisible) {
-        unawaited(_loadLatest(resetMissingMonthRetries: true));
-      }
+      _scheduleUnclaimedStaleRefresh(loader, refreshRequest);
       return;
     }
     if (!_isCurrentSession()) {
@@ -1363,11 +1394,19 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
         _retryMonth = null;
         _retryMonthSourceKey = null;
       });
-      if (_isDestinationVisible && _loadingLatest) {
+      if (_parentRefreshRequest != widget.refreshRequest) {
+        // Navigation already owns the return refresh; didUpdateWidget will
+        // start it when the parent rebuilds with that request.
+      } else if (_isDestinationVisible && _loadingLatest) {
         _refreshAfterLoad = true;
         _resetRetriesAfterLoad = true;
       } else if (_isDestinationVisible) {
-        unawaited(_loadLatest(resetMissingMonthRetries: true));
+        // A return from Albums advances the app's generation before the
+        // retained widget receives its new refreshRequest. Let that explicit
+        // parent update own the refresh; dispatching here can race it and
+        // start a duplicate index read. If no parent refresh arrives, recover
+        // after the current frame.
+        _scheduleUnclaimedStaleRefresh(owner, widget.refreshRequest);
       } else {
         // A request from the now-hidden destination may finish, but it must
         // not cause another index read until the person returns to Library.
@@ -1447,6 +1486,27 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
     // A loader notification from an older body request cannot clear a newer
     // terminal or retryable status. Explicit refresh/retry clears status.
     setState(() {});
+  }
+
+  int get _parentRefreshRequest =>
+      widget.currentRefreshRequest?.call() ?? widget.refreshRequest;
+
+  void _scheduleUnclaimedStaleRefresh(
+    PhotosLibraryMonthLoader owner,
+    int requestAtInvalidation,
+  ) {
+    if (_parentRefreshRequest != requestAtInvalidation) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted ||
+          !identical(owner, _loader) ||
+          !_isDestinationVisible ||
+          widget.refreshRequest != requestAtInvalidation ||
+          _parentRefreshRequest != requestAtInvalidation ||
+          _requestRefreshGeneration == _loader.refreshGeneration()) {
+        return;
+      }
+      unawaited(_loadLatest(resetMissingMonthRetries: true));
+    });
   }
 
   void _handleFailure(
@@ -1550,17 +1610,6 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
               : null;
           _retryMonthSourceKey = _retryMonth == null ? null : sourceMonth;
         }, clearLibrary: clearsLibrary);
-        if (status is PhotosLibraryRetryable &&
-            status.problem.retryAfter != null &&
-            month != null &&
-            sourceMonth != null) {
-          _scheduleRetryAtDeadline(
-            refreshIndex: true,
-            olderSourceKey: sourceMonth,
-            retryMonth: month,
-            retrySourceKey: sourceMonth,
-          );
-        }
     }
   }
 
@@ -1852,7 +1901,6 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
   @override
   Widget build(BuildContext context) {
     final active = _loader.activeMonthKey;
-    final items = active == null ? null : _loader.loadedMonths[active];
     final activeIndex = active == null ? -1 : _loader.monthKeys.indexOf(active);
     final olderAvailable =
         activeIndex >= 0 && activeIndex + 1 < _loader.monthKeys.length;
@@ -1862,6 +1910,9 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
     final accepted = active == null
         ? null
         : loader.captureAcceptedMonth(active);
+    final items = active == null || accepted == null
+        ? null
+        : loader.loadedMonths[active];
     final loadOlder = active == null
         ? null
         : () => unawaited(_loadOlderMonth(loader, session, generation, active));

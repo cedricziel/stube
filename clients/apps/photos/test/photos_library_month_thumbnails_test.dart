@@ -262,6 +262,7 @@ class _Source {
     required String assetId,
     required String thumbV,
     required ThumbnailTransfer transfer,
+    required bool Function() canSendRequest,
   }) {
     // The token lock uses real timers and files, so the call runs outside the
     // test's fake-async zone.
@@ -272,6 +273,7 @@ class _Source {
             assetId: assetId,
             thumbV: thumbV,
             transfer: transfer,
+            canSendRequest: canSendRequest,
           )
           .then(opened.complete, onError: opened.completeError);
     });

@@ -17,6 +17,7 @@ typedef PhotosThumbnailFetch = Future<Stream<List<int>>> Function({
   required String assetId,
   required String thumbV,
   required ThumbnailTransfer transfer,
+  required bool Function() canSendRequest,
 });
 
 /// Confirms a request still belongs to the accepted account, month, body and
@@ -427,6 +428,7 @@ class PhotosLibraryThumbnailLoader extends ChangeNotifier {
         assetId: job.item.id,
         thumbV: job.item.thumbV,
         transfer: job.transfer,
+        canSendRequest: () => !_stale(job),
       );
       if (_stale(job)) {
         job.cancel();
