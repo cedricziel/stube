@@ -394,7 +394,7 @@ The Library, never the viewer, SHALL make the announcement, after the viewer's r
 #### Scenario: A 401 under a cover
 
 - **WHEN** the viewer is dismissed by a 401 while another route covers it, and that route later pops onto a valid, top Library
-- **THEN** no reauthentication node is exposed and nothing is announced while covered, and at the pop exactly one such node is exposed with no explicit announcement
+- **THEN** the reauthentication message is built but not exposed and nothing is announced while covered, and at the pop exactly one live-region node is exposed with no explicit announcement
 
 ### Requirement: The full viewer reconciles with this layer when it ships
 
