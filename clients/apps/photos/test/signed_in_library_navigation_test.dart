@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -31,9 +32,11 @@ class _Sessions extends AccountSessions {
 
   final List<AccountSession> sessions;
   String? failRestoreAccount;
+  var signOutCalls = 0;
 
   @override
   Future<SignOutOutcome> signOut(AccountSession session) async {
+    signOutCalls++;
     sessions.removeWhere(
       (candidate) => candidate.record.accountKey == session.record.accountKey,
     );
@@ -410,20 +413,106 @@ void main() {
     semantics.dispose();
     client.close();
   });
+
+  testWidgets(
+    'hidden_album_auth_expiry_dismisses_picker_and_rejects_stale_choice',
+    (tester) async {
+      platform(TargetPlatform.android);
+      _size(tester);
+      final albumResponse = Completer<http.Response>();
+      final albumStarted = Completer<void>();
+      final client = MockClient((request) async {
+        if (request.url.path == '/api/photos/v1/albums') {
+          albumStarted.complete();
+          return albumResponse.future;
+        }
+        if (request.url.path == '/oauth/token') {
+          return http.Response(
+            jsonEncode({'error': 'invalid_grant'}),
+            400,
+            headers: {'content-type': 'application/json'},
+          );
+        }
+        return http.Response('{}', 404);
+      });
+      final fixture = await _phone(tester, tokenClient: client);
+      late _Sessions appSessions;
+      await _start(
+        tester,
+        fixture,
+        client,
+        libraryContentBuilder: _library,
+        onSessions: (sessions) => appSessions = sessions,
+      );
+
+      await _selectDestination(tester, 'Albums');
+      await tester.tap(find.text('Load albums'));
+      await tester.pump();
+      expect(albumStarted.isCompleted, isTrue);
+      await _selectDestination(tester, 'Library');
+      await tester.tap(find.byTooltip('Account'));
+      await tester.pumpAndSettle();
+      final choice = tester.widget<ListTile>(
+        find.ancestor(
+          of: find.text('Bea on $_secondServer'),
+          matching: find.byType(ListTile),
+        ),
+      );
+      final staleChoice = choice.onTap!;
+
+      albumResponse.complete(
+        http.Response(
+          jsonEncode({
+            'type': 'urn:stube:problem:unauthenticated',
+            'title': 'Sign in required',
+            'status': 401,
+          }),
+          401,
+          headers: {'content-type': 'application/problem+json'},
+        ),
+      );
+      await settle(
+        tester,
+        done: () => find.textContaining('Signed out').evaluate().isNotEmpty,
+      );
+
+      expect(appSessions.signOutCalls, 1);
+      expect(find.text('Bea on $_secondServer'), findsNothing);
+      expect(find.textContaining('Signed out'), findsOneWidget);
+      staleChoice();
+      await tester.pumpAndSettle();
+      expect(appSessions.signOutCalls, 1);
+      expect(find.textContaining('Signed out'), findsOneWidget);
+      expect(find.byType(PhotosLibraryNavigation), findsNothing);
+      expect(tester.takeException(), isNull);
+      client.close();
+    },
+  );
 }
 
-Future<_AppFixture> _phone(WidgetTester tester) async {
+Future<_AppFixture> _phone(
+  WidgetTester tester, {
+  http.Client? tokenClient,
+}) async {
   final phone = (await tester.runAsync(Phone.create))!;
   addTearDown(phone.dispose);
   final accounts = await tester.runAsync(() async {
     final second = serverAt(_secondServer, name: 'Second server');
-    final alex = (await phone.seed(
-      servers: [
-        serverAt(home, name: 'Home server'),
-        second,
-      ],
-    ))!;
-    final beaResult = await phone.sessions().adopt(
+    final servers = [serverAt(home, name: 'Home server'), second];
+    final sessionManager = tokenClient == null
+        ? phone.sessions()
+        : AccountSessions(
+            base: phone.accounts,
+            secrets: phone.secrets,
+            hooks: const AccountSignOutHooks.none(),
+            httpClient: tokenClient,
+          );
+    await phone.accounts.create(recursive: true);
+    await FileServerStorage(File('${phone.root.path}/servers.json'))
+        .save(servers);
+    final alexResult = await sessionManager.adopt(servers.first, signedIn());
+    final alex = (alexResult as SessionAdopted).session;
+    final beaResult = await sessionManager.adopt(
       second,
       signedIn(
         account: 'stube:identity:account:bea',
@@ -447,17 +536,22 @@ Future<void> _start(
   Widget Function(AccountSession session)? libraryContentBuilder,
   List<AccountSession>? sessions,
   String? failRestoreAccount,
+  void Function(_Sessions sessions)? onSessions,
 }) async {
   await tester.pumpWidget(
     StubeApp(
       httpClient: client,
       openStorage: fixture.phone.open,
       secrets: fixture.phone.secrets,
-      createSessions: (base) => _Sessions(
-        base,
-        fixture.phone.secrets,
-        sessions ?? [fixture.alex, fixture.bea],
-      )..failRestoreAccount = failRestoreAccount,
+      createSessions: (base) {
+        final created = _Sessions(
+          base,
+          fixture.phone.secrets,
+          sessions ?? [fixture.alex, fixture.bea],
+        )..failRestoreAccount = failRestoreAccount;
+        onSessions?.call(created);
+        return created;
+      },
       libraryContentBuilder: libraryContentBuilder,
     ),
   );

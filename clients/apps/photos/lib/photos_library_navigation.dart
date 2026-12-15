@@ -40,6 +40,8 @@ class PhotosLibraryNavigation extends StatefulWidget {
 class _PhotosLibraryNavigationState extends State<PhotosLibraryNavigation> {
   final _libraryBucket = PageStorageBucket();
   final _albumsBucket = PageStorageBucket();
+  final _libraryController = ScrollController();
+  final _albumsController = ScrollController();
   int _current = 0;
 
   Widget _slot(PageStorageBucket bucket, String key, Widget child) =>
@@ -49,26 +51,58 @@ class _PhotosLibraryNavigationState extends State<PhotosLibraryNavigation> {
       );
 
   @override
+  void dispose() {
+    _libraryController.dispose();
+    _albumsController.dispose();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
     final pages = <Widget>[
-      _slot(_libraryBucket, 'photos-library', widget.library),
-      _slot(_albumsBucket, 'photos-albums', widget.albums),
+      _slot(
+        _libraryBucket,
+        'photos-library',
+        PrimaryScrollController(
+          controller: _libraryController,
+          child: widget.library,
+        ),
+      ),
+      _slot(
+        _albumsBucket,
+        'photos-albums',
+        PrimaryScrollController(
+          controller: _albumsController,
+          child: widget.albums,
+        ),
+      ),
     ];
     final retainedPages = _RetainedPages(
       current: _current,
       pages: pages,
       notice: widget.notice,
     );
-    return StubeScaffold(
-      current: _current,
-      onSelected: (index) => setState(() => _current = index),
-      destinations: <StubeDestination>[
-        StubeDestination(label: 'Library', icon: 'photos', page: retainedPages),
-        StubeDestination(label: 'Albums', icon: 'folder', page: retainedPages),
-      ],
-      actions: <Widget>[
-        _AccountAvatar(name: widget.accountName, onPressed: widget.onAccount),
-      ],
+    return PrimaryScrollController(
+      controller: _current == 0 ? _libraryController : _albumsController,
+      child: StubeScaffold(
+        current: _current,
+        onSelected: (index) => setState(() => _current = index),
+        destinations: <StubeDestination>[
+          StubeDestination(
+            label: 'Library',
+            icon: 'photos',
+            page: retainedPages,
+          ),
+          StubeDestination(
+            label: 'Albums',
+            icon: 'folder',
+            page: retainedPages,
+          ),
+        ],
+        actions: <Widget>[
+          _AccountAvatar(name: widget.accountName, onPressed: widget.onAccount),
+        ],
+      ),
     );
   }
 }
