@@ -169,6 +169,7 @@ class PhotosLibraryStillPreview extends StatefulWidget {
     required this.onReauthenticationRequired,
     required this.retryDeadline,
     required this.onRetryAfter,
+    this.onViewerHold = _noHold,
     this.onAutomaticRetire = _noRetireHook,
     this.now = DateTime.now,
     super.key,
@@ -206,6 +207,10 @@ class PhotosLibraryStillPreview extends StatefulWidget {
   /// does not skip it.
   final ValueChanged<DateTime> onRetryAfter;
 
+  /// Remembers a `429 urn:stube:problem:rate-limited` wait for every preview
+  /// request of this viewer, whichever asset it names. No other status starts it.
+  final ValueChanged<DateTime> onViewerHold;
+
   /// Called once, before any pop or route removal, when this preview retires on
   /// its own: ownership lost, a typed denial or a 401. Never on manual Back.
   final VoidCallback onAutomaticRetire;
@@ -219,6 +224,8 @@ class PhotosLibraryStillPreview extends StatefulWidget {
 }
 
 void _noRetireHook() {}
+
+void _noHold(DateTime _) {}
 
 class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
   final _paintRevocation = ValueNotifier<int>(0);
@@ -382,7 +389,12 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
       }
       final wait = problem.retryAfter;
       if (wait != null && wait > Duration.zero) {
-        widget.onRetryAfter(widget.now().add(wait));
+        final until = widget.now().add(wait);
+        widget.onRetryAfter(until);
+        if (problem.status == 429 &&
+            problem.type == 'urn:stube:problem:rate-limited') {
+          widget.onViewerHold(until);
+        }
       }
       setState(() {
         _problem = problem;
