@@ -31,7 +31,7 @@ A document SHALL hold only the title (the first non-empty line of the effective 
 
 ### Requirement: Search authorizes the library permission at query time
 
-Core search SHALL return a `photos/asset` result only to a caller who holds `library` on the asset when the query runs, using live authorization tuples. A holder of only album membership SHALL receive a successful result without that asset, and a real share-link token SHALL be refused by core search with `403`. Per-account `hidden` SHALL NOT be an authorization tuple; it is honored when results are rendered.
+Core search SHALL return a `photos/asset` result only to a caller who holds `library` on the asset when the query runs, using live authorization tuples. A holder of only album membership SHALL receive a successful result without that asset, and a real link token (it carries no `core:read`) SHALL be refused by core search with `403`, and a link principal SHALL never receive an asset summary. Per-account `hidden` SHALL NOT be an authorization tuple; it is honored when results are rendered.
 
 #### Scenario: A Files grant adds and its revocation removes the match
 
@@ -45,18 +45,13 @@ Core search SHALL return a `photos/asset` result only to a caller who holds `lib
 
 #### Scenario: Denied variant, share-link token
 
-- **WHEN** a real redeemed share-link token, which holds `photos:read` but not `core:read`, calls `GET /api/v1/search?type=photos/asset`
-- **THEN** the response is `403` with problem type `urn:stube:problem:forbidden`, and a principal given `core:read` by fixture still receives no `photos/asset` item because the source needs `library`
+- **WHEN** a real redeemed link token on a Files source file, which holds `files:read` but not `core:read`, calls `GET /api/v1/search?type=photos/asset`
+- **THEN** the response is `403` with problem type `urn:stube:problem:forbidden`, and the same token given `core:read` and `photos:read` by fixture still receives no `photos/asset` item, because the summary provider omits link principals
 
-#### Scenario: Missing core scope
+#### Scenario: Missing scope or disabled module
 
-- **WHEN** a token without `core:read` calls the search endpoint
-- **THEN** the response is `403` with problem type `urn:stube:problem:forbidden`
-
-#### Scenario: Token without the Photos scope, or Photos disabled
-
-- **WHEN** a token with `core:read` but without `photos:read` searches, or the household turned Photos off
-- **THEN** the response is `200` without `photos/asset` items, because core search cannot tell this from no matches
+- **WHEN** a token without `core:read` searches, or one with `core:read` but without `photos:read`, or the household turned Photos off
+- **THEN** the first gets `403` with `urn:stube:problem:forbidden`; the others get `200` without `photos/asset` items, because core search cannot tell this from no matches
 
 ### Requirement: Core renders search hits through search-only summaries
 
@@ -118,6 +113,11 @@ Photos SHALL submit or remove an asset's document in the transaction that change
 
 - **WHEN** a photo is moved to the trash
 - **THEN** its document is removed and a search no longer returns it
+
+#### Scenario: A freed clip is searchable again
+
+- **WHEN** a clip is paired (removed), its still is trashed and the pair is cleared
+- **THEN** the clip is resubmitted at a higher revision and found by search, through single sync, the bulk job and reindex alike
 
 #### Scenario: Bulk trash and restore
 
