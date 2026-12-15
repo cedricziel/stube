@@ -1820,47 +1820,6 @@ mod http {
             tx.commit().await.unwrap();
             generation
         }
-    }
-}
-
-mod discovery {
-    mod tests {
-        use super::super::fixture::{Fixture, SearchNotes, SearchNotesWithEmbedder};
-
-        #[tokio::test(flavor = "multi_thread")]
-        async fn lists_semantic_spaces_with_embedder() {
-            let f = Fixture::with_modules(vec![Box::new(SearchNotesWithEmbedder)]).await;
-
-            let response = f.rest("invalid", "GET", "/.well-known/stube", None);
-
-            assert_eq!(response.status, 200, "{}", response.text);
-            assert_eq!(response.body["search"]["full_text"], true);
-            assert!(
-                response.body["search"]["languages"]
-                    .as_array()
-                    .unwrap()
-                    .contains(&serde_json::json!("english"))
-            );
-            assert_eq!(
-                response.body["search"]["semantic_spaces"],
-                serde_json::json!([{"name": "clip-vit-b32", "dimension": 768}])
-            );
-            f.stop().await;
-        }
-
-        #[tokio::test(flavor = "multi_thread")]
-        async fn semantic_spaces_empty_without_embedder() {
-            let f = Fixture::with_modules(vec![Box::new(SearchNotes)]).await;
-
-            let response = f.rest("invalid", "GET", "/.well-known/stube", None);
-
-            assert_eq!(response.status, 200, "{}", response.text);
-            assert_eq!(
-                response.body["search"]["semantic_spaces"],
-                serde_json::json!([])
-            );
-            f.stop().await;
-        }
 
         /// A fixture whose only searchable type has summaries and no resolver, with one
         /// note the caller may view.
@@ -1977,6 +1936,47 @@ mod discovery {
             assert_eq!(mcp_body, rest.body);
             assert_eq!(rest.body["items"][0]["title"], "Summarized note");
             assert_eq!(rest.body["items"][0]["updated_at"], "1970-01-01T00:00:00Z");
+            f.stop().await;
+        }
+    }
+}
+
+mod discovery {
+    mod tests {
+        use super::super::fixture::{Fixture, SearchNotes, SearchNotesWithEmbedder};
+
+        #[tokio::test(flavor = "multi_thread")]
+        async fn lists_semantic_spaces_with_embedder() {
+            let f = Fixture::with_modules(vec![Box::new(SearchNotesWithEmbedder)]).await;
+
+            let response = f.rest("invalid", "GET", "/.well-known/stube", None);
+
+            assert_eq!(response.status, 200, "{}", response.text);
+            assert_eq!(response.body["search"]["full_text"], true);
+            assert!(
+                response.body["search"]["languages"]
+                    .as_array()
+                    .unwrap()
+                    .contains(&serde_json::json!("english"))
+            );
+            assert_eq!(
+                response.body["search"]["semantic_spaces"],
+                serde_json::json!([{"name": "clip-vit-b32", "dimension": 768}])
+            );
+            f.stop().await;
+        }
+
+        #[tokio::test(flavor = "multi_thread")]
+        async fn semantic_spaces_empty_without_embedder() {
+            let f = Fixture::with_modules(vec![Box::new(SearchNotes)]).await;
+
+            let response = f.rest("invalid", "GET", "/.well-known/stube", None);
+
+            assert_eq!(response.status, 200, "{}", response.text);
+            assert_eq!(
+                response.body["search"]["semantic_spaces"],
+                serde_json::json!([])
+            );
             f.stop().await;
         }
     }
