@@ -76,6 +76,9 @@ class FakeBrowser implements BrowserAuthenticator {
   /// Holds the sheet open until it completes, as a person who is still signing in.
   Completer<void>? gate;
 
+  /// How many sheets have handed their answer back to the app.
+  var answered = 0;
+
   @override
   Future<Uri?> authenticate(Uri authorizationUrl) async {
     opened.add(authorizationUrl);
@@ -83,6 +86,7 @@ class FakeBrowser implements BrowserAuthenticator {
     if (failure case final failure?) {
       throw failure;
     }
+    answered++;
     return answer(authorizationUrl);
   }
 }
