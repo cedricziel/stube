@@ -185,7 +185,7 @@ The search screen SHALL distinguish no matches, denied access, a disabled Photos
 #### Scenario: No matches
 
 - **WHEN** the first page has no items and `GET /api/v1/household/modules` lists `photos`
-- **THEN** the no-matches state is shown without claiming the library is empty, says photos you hid are not searched, and points to a household owner or admin rebuilding the search index; the Library bucket list is never requested
+- **THEN** the empty state says only "No photos found in these search results", claims neither an empty library nor completeness, blames and infers nothing about hidden, stale or trashed photos, and points to a household owner or admin rebuilding the search index; a non-empty page shows no total or completeness claim; the Library bucket list is never requested
 
 #### Scenario: Photos is disabled
 
@@ -305,7 +305,7 @@ An `image/*` result SHALL open one still in a new single-result preview that rea
 
 ### Requirement: Search follows the active server's current capability
 
-The Photos app SHALL offer Search only while discovery of the active server lists `photos/asset`, refreshed on launch and foreground without re-adding the server or signing in again. A refresh SHALL NOT change the stored server, `public_url`, links or OIDC pin; a failed one, or one naming another `public_url` or `openid-configuration` link, SHALL keep the last known value and never newly enable Search. A search SHALL be sent only after a successful refresh of the current cycle for this identity.
+The Photos app SHALL offer Search only while discovery of the active server lists `photos/asset`, refreshed on launch, foreground, account change, confirmed server switch and session replacement without re-adding the server or signing in again. A refresh SHALL NOT change the stored server, `public_url`, links or OIDC pin; a failed one, or one naming another `public_url` or `openid-configuration` link, SHALL keep the last known value and never newly enable Search. A search SHALL be sent only after a successful refresh of the current cycle for this identity.
 
 #### Scenario: Server upgrade
 
@@ -330,7 +330,7 @@ The Photos app SHALL offer Search only while discovery of the active server list
 #### Scenario: Fresh cycle after an identity change
 
 - **WHEN** the account switches, a server switch is confirmed, or the session is replaced, reauthentication included
-- **THEN** a fresh pending capability cycle starts at once, the old results and query are discarded, nothing is sent until it confirms, and a fresh user submit then works without backgrounding
+- **THEN** the old results and query are discarded, a discovery fetch of the active server starts and reaches a terminal status, nothing is sent before, and only after success with `photos/asset` listed does a fresh user submit work, without backgrounding; the confirmed-switch fetch itself does not confirm the new identity's cycle
 
 #### Scenario: Submit or resume while capability is unconfirmed
 
