@@ -1,3 +1,4 @@
+use std::cmp::Ordering;
 use std::collections::BTreeMap;
 
 use http::StatusCode;
@@ -7,7 +8,8 @@ use uuid::Uuid;
 
 use crate::query::Candidate;
 
-const MAX_RANKED_CANDIDATES: usize = 200;
+/// The deepest rank per list that scores on the prefilter path (tier 0).
+const SCORED_RANKS: usize = 200;
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct RankedCandidate {
@@ -15,35 +17,67 @@ pub(crate) struct RankedCandidate {
     pub(crate) score: f32,
 }
 
+/// How the lists were retrieved, which decides what scores.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum FusionPath {
+    /// Authorized after retrieval: every survivor scores at its position in its list.
+    PostFilter,
+    /// Retrieved from the caller's visible set: only ranks up to `SCORED_RANKS` score
+    /// (tier 0), and candidates whose every rank is deeper follow them (tier 1).
+    Prefilter,
+}
+
+/// Fuses the lexical and semantic lists by reciprocal rank and keeps the first `cut`.
+///
+/// Tier 0 holds the candidates with a rank the path scores, ordered by score, then
+/// `updated_at`, then object id, all descending. Tier 1, on `FusionPath::Prefilter`
+/// only, holds the candidates whose every rank is deeper, ordered the same way by the
+/// score of their deeper ranks, and always follows tier 0.
 pub(crate) fn fuse(
     lexical: &[Candidate],
     semantic: &[Candidate],
-    limit: usize,
+    path: FusionPath,
+    cut: usize,
 ) -> Vec<RankedCandidate> {
-    let mut ranked = BTreeMap::<Uuid, RankedCandidate>::new();
+    let scored_ranks = match path {
+        FusionPath::PostFilter => usize::MAX,
+        FusionPath::Prefilter => SCORED_RANKS,
+    };
+    let mut scored = BTreeMap::<Uuid, RankedCandidate>::new();
+    let mut deeper = BTreeMap::<Uuid, RankedCandidate>::new();
     for list in [lexical, semantic] {
         for (index, candidate) in list.iter().enumerate() {
             let rank = u16::try_from(index + 1).unwrap_or(u16::MAX);
             let reciprocal_rank = 1.0_f32 / (60.0_f32 + f32::from(rank));
-            let entry = ranked
-                .entry(candidate.object_id)
+            let tier = if index < scored_ranks {
+                &mut scored
+            } else {
+                &mut deeper
+            };
+            tier.entry(candidate.object_id)
                 .or_insert_with(|| RankedCandidate {
                     candidate: candidate.clone(),
                     score: 0.0,
-                });
-            entry.score += reciprocal_rank;
+                })
+                .score += reciprocal_rank;
         }
     }
-    let mut ranked: Vec<_> = ranked.into_values().collect();
-    ranked.sort_by(|left, right| {
-        right
-            .score
-            .total_cmp(&left.score)
-            .then_with(|| right.candidate.updated_at.cmp(&left.candidate.updated_at))
-            .then_with(|| right.candidate.object_id.cmp(&left.candidate.object_id))
-    });
-    ranked.truncate(limit.min(MAX_RANKED_CANDIDATES));
+    deeper.retain(|object_id, _| !scored.contains_key(object_id));
+    let mut ranked: Vec<_> = scored.into_values().collect();
+    ranked.sort_by(by_rank);
+    let mut tier_one: Vec<_> = deeper.into_values().collect();
+    tier_one.sort_by(by_rank);
+    ranked.extend(tier_one);
+    ranked.truncate(cut);
     ranked
+}
+
+fn by_rank(left: &RankedCandidate, right: &RankedCandidate) -> Ordering {
+    right
+        .score
+        .total_cmp(&left.score)
+        .then_with(|| right.candidate.updated_at.cmp(&left.candidate.updated_at))
+        .then_with(|| right.candidate.object_id.cmp(&left.candidate.object_id))
 }
 
 pub(crate) fn select_mode(
@@ -93,6 +127,7 @@ mod tests {
         let ranked = fuse(
             &[both.clone(), lexical_only],
             &[both.clone(), semantic_only],
+            FusionPath::PostFilter,
             200,
         );
 
@@ -105,7 +140,7 @@ mod tests {
         let lexical = [candidate(4, 2), candidate(8, 1), candidate(1, 1)];
         let semantic = [candidate(9, 1), candidate(3, 1), candidate(2, 1)];
 
-        let ranked = fuse(&lexical, &semantic, 200);
+        let ranked = fuse(&lexical, &semantic, FusionPath::PostFilter, 200);
 
         assert_eq!(
             ranked
@@ -120,9 +155,9 @@ mod tests {
     fn fused_results_are_capped_at_200() {
         let lexical: Vec<_> = (1_u128..=201).map(|id| candidate(id, 1)).collect();
 
-        let ranked = fuse(&lexical, &[], usize::MAX);
+        let ranked = fuse(&lexical, &[], FusionPath::PostFilter, 200);
 
-        assert_eq!(ranked.len(), MAX_RANKED_CANDIDATES);
+        assert_eq!(ranked.len(), 200);
     }
 
     fn order(ranked: &[RankedCandidate]) -> Vec<u128> {
@@ -147,7 +182,7 @@ mod tests {
         semantic.extend((2_001..2_101).map(|id| candidate(id, 1)));
         semantic.push(candidate(x, 1));
 
-        let found = order(&fuse(&lexical, &semantic, 200));
+        let found = order(&fuse(&lexical, &semantic, FusionPath::PostFilter, 200));
 
         let x_at = found
             .iter()
@@ -173,10 +208,63 @@ mod tests {
             candidate(z, 1),
         ];
 
-        let found = order(&fuse(&lexical, &semantic, 200));
+        let found = order(&fuse(&lexical, &semantic, FusionPath::PostFilter, 200));
 
         assert_eq!(found[0], z);
         assert!(found.contains(&w));
+    }
+
+    #[test]
+    fn prefilter_scores_ranks_to_200_only() {
+        // C3: P is lexical #5 (1/65) and semantic #250; Q is lexical #1 only (1/61).
+        // Scoring the deep rank would add 1/310 to P and put it ahead of Q.
+        let (p, q) = (9_000, 9_001);
+        let lexical = [
+            candidate(q, 1),
+            candidate(1, 1),
+            candidate(2, 1),
+            candidate(3, 1),
+            candidate(p, 1),
+        ];
+        let mut semantic: Vec<_> = (1_000..1_249).map(|id| candidate(id, 1)).collect();
+        semantic.push(candidate(p, 1));
+
+        let found = fuse(&lexical, &semantic, FusionPath::Prefilter, 200);
+
+        let ids = order(&found);
+        let q_at = ids.iter().position(|id| *id == q).expect("Q is in the cut");
+        let p_at = ids.iter().position(|id| *id == p).expect("P is in the cut");
+        assert!(q_at < p_at, "Q outranks P");
+        assert_eq!(found[p_at].score, 1.0_f32 / 65.0_f32);
+    }
+
+    #[test]
+    fn tier_one_follows_tier_zero_in_rrf_order() {
+        // C4: A is lexical #201 only; B is lexical #202 and semantic #201, so its deeper
+        // ranks add up to more than any tier-0 candidate's single rank-200 term. Tier 1
+        // still follows every tier-0 candidate, B before A.
+        let (a, b) = (9_000, 9_001);
+        let mut lexical: Vec<_> = (1..=200).map(|id| candidate(id, 1)).collect();
+        lexical.push(candidate(a, 1));
+        lexical.push(candidate(b, 1));
+        let mut semantic: Vec<_> = (1_000..1_200).map(|id| candidate(id, 1)).collect();
+        semantic.push(candidate(b, 1));
+
+        let found = order(&fuse(&lexical, &semantic, FusionPath::Prefilter, 1_000));
+
+        assert_eq!(found.len(), 402);
+        assert_eq!(found[400..], [b, a]);
+    }
+
+    #[test]
+    fn sequence_is_cut_at_the_given_limit() {
+        let lexical: Vec<_> = (1_u128..=300).map(|id| candidate(id, 1)).collect();
+
+        for path in [FusionPath::PostFilter, FusionPath::Prefilter] {
+            assert_eq!(fuse(&lexical, &[], path, 250).len(), 250, "{path:?}");
+            assert_eq!(fuse(&lexical, &[], path, 10).len(), 10, "{path:?}");
+            assert_eq!(fuse(&lexical, &[], path, 1_000).len(), 300, "{path:?}");
+        }
     }
 
     #[test]
