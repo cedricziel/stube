@@ -2097,58 +2097,60 @@ void main() {
     expect(find.text('No photos yet'), findsOneWidget);
   });
 
-  testWidgets('photos_library_screen_scoped_401_clears_without_sign_out', (
-    tester,
-  ) async {
-    final activeSession = await session(tester);
-    var indexReads = 0;
-    const assetId = 'stube:photos:asset:018f0f3e-8b2a-7c11-9a4d-6d10a2b3c4d5';
-    PhotosLibraryScreen screenFor(int refreshRequest) => screen(
-      session: activeSession,
-      refreshRequest: refreshRequest,
-      readBuckets: () async {
-        indexReads++;
-        if (indexReads == 1) return buckets(['2026-07']);
-        if (indexReads == 2) {
+  testWidgets(
+    'photos_library_unauthenticated_clears_active_library_without_signing_out',
+    (tester) async {
+      final activeSession = await session(tester);
+      var indexReads = 0;
+      const assetId = 'stube:photos:asset:018f0f3e-8b2a-7c11-9a4d-6d10a2b3c4d5';
+      PhotosLibraryScreen screenFor(int refreshRequest) => screen(
+        session: activeSession,
+        refreshRequest: refreshRequest,
+        readBuckets: () async {
+          indexReads++;
+          if (indexReads == 1) return buckets(['2026-07']);
+          if (indexReads == 2) {
+            throw const StubeProblem(
+              type: 'urn:stube:problem:forbidden',
+              title: 'No access',
+              status: 403,
+            );
+          }
           throw const StubeProblem(
-            type: 'urn:stube:problem:forbidden',
-            title: 'No access',
-            status: 403,
+            type: 'urn:stube:problem:unauthenticated',
+            title: 'Sign in required',
+            status: 401,
           );
-        }
-        throw const StubeProblem(
-          type: 'urn:stube:problem:unauthenticated',
-          title: 'Sign in required',
-          status: 401,
-        );
-      },
-      readMonth: (key) async => month([assetId], key),
-      renderMonth: (_, key, items, _) => ListView(
-        children: [Text('Month $key'), for (final item in items) Text(item.id)],
-      ),
-    );
-    await tester.pumpWidget(app(screenFor(0)));
-    await pumpUpdates(tester);
-    expect(find.text(assetId), findsOneWidget);
+        },
+        readMonth: (key) async => month([assetId], key),
+        renderMonth: (_, key, items, _) => ListView(
+          children: [
+            Text('Month $key'),
+            for (final item in items) Text(item.id),
+          ],
+        ),
+      );
+      await tester.pumpWidget(app(screenFor(0)));
+      await pumpUpdates(tester);
+      expect(find.text(assetId), findsOneWidget);
 
-    await tester.pumpWidget(app(screenFor(1)));
-    await pumpUpdates(tester);
-    expect(find.text('No access to Photos'), findsOneWidget);
-    expect(find.text(assetId), findsNothing);
-    expect(find.text('Retry'), findsNothing);
+      await tester.pumpWidget(app(screenFor(1)));
+      await pumpUpdates(tester);
+      expect(find.text('No access to Photos'), findsOneWidget);
+      expect(find.text(assetId), findsNothing);
+      expect(find.text('Retry'), findsNothing);
 
-    await tester.pumpWidget(app(screenFor(2)));
-    await pumpUpdates(tester);
+      await tester.pumpWidget(app(screenFor(2)));
+      await pumpUpdates(tester);
 
-    expect(find.text('Sign in again to view your library.'), findsOneWidget);
-    expect(find.text(assetId), findsNothing);
-    expect(find.text('Sign out'), findsNothing);
-    expect(find.text('Retry'), findsNothing);
-  });
+      expect(find.text('Sign in again to view your library.'), findsOneWidget);
+      expect(find.text(assetId), findsNothing);
+      expect(find.text('Sign out'), findsNothing);
+      expect(find.text('Retry'), findsNothing);
+    },
+  );
 
-  testWidgets('photos_library_screen_retries_only_the_failed_month', (
-    tester,
-  ) async {
+  testWidgets('photos_library_retries_only_failed_request', (tester) async {
     final activeSession = await session(tester);
     var indexReads = 0;
     var monthReads = 0;

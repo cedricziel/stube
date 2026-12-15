@@ -322,34 +322,35 @@ void main() {
   final items = [for (var i = 1; i <= 4; i++) _item(i)];
   final x = items[1];
 
-  testWidgets('thumbnail_retry_unavailable_then_succeeds_in_place', (
-    tester,
-  ) async {
-    final failures = {_key(x, 'v1'): _problem(_unavailable, 404)};
-    final w = await _mount(tester, items, failures);
-    final slot = tester.getRect(_tile(x));
-    final neighbours = [
-      for (final i in [0, 2, 3]) w.loader.imageFor(items[i]),
-    ];
-    expect(_retry, findsOneWidget);
-    expect(w.transport.count(x), 1);
+  testWidgets(
+    'photos_library_derivative_unavailable_keeps_item_and_retries_thumb',
+    (tester) async {
+      final failures = {_key(x, 'v1'): _problem(_unavailable, 404)};
+      final w = await _mount(tester, items, failures);
+      final slot = tester.getRect(_tile(x));
+      final neighbours = [
+        for (final i in [0, 2, 3]) w.loader.imageFor(items[i]),
+      ];
+      expect(_retry, findsOneWidget);
+      expect(w.transport.count(x), 1);
 
-    failures.clear();
-    await tester.tap(_retry);
-    await _settle(tester, w);
+      failures.clear();
+      await tester.tap(_retry);
+      await _settle(tester, w);
 
-    expect(w.transport.count(x), 2, reason: 'exactly one new fetch for X');
-    expect(w.transport.requests.where((r) => r == _key(x, 'v1')).length, 2);
-    for (final i in [0, 2, 3]) {
-      expect(w.transport.count(items[i]), 1, reason: 'neighbours untouched');
-    }
-    expect(_retry, findsNothing);
-    expect(tester.getRect(_tile(x)), slot, reason: 'same slot');
-    await _expectOwnFrame(tester, x);
-    expect([
-      for (final i in [0, 2, 3]) w.loader.imageFor(items[i]),
-    ], neighbours);
-  });
+      expect(w.transport.count(x), 2, reason: 'exactly one new fetch for X');
+      expect(w.transport.requests.where((r) => r == _key(x, 'v1')).length, 2);
+      for (final i in [0, 2, 3]) {
+        expect(w.transport.count(items[i]), 1, reason: 'neighbours untouched');
+      }
+      expect(_retry, findsNothing);
+      expect(tester.getRect(_tile(x)), slot, reason: 'same slot');
+      await _expectOwnFrame(tester, x);
+      expect([
+        for (final i in [0, 2, 3]) w.loader.imageFor(items[i]),
+      ], neighbours);
+    },
+  );
 
   testWidgets('thumbnail_retry_is_accessible', (tester) async {
     final semantics = tester.ensureSemantics();
