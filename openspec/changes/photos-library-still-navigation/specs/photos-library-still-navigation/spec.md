@@ -42,17 +42,17 @@ Before any Previous or Next is exposed, the viewer SHALL bind its ownership guar
 #### Scenario: A covered viewer's own typed denial
 
 - **WHEN** another route covers the viewer, with or without an earlier move from A to B, and the current asset's own held response answers typed 403 `urn:stube:problem:forbidden` or 404 `urn:stube:problem:not-found`
-- **THEN** only that asset is quarantined, its bytes, decoded entry, paint and semantics clear on the first frame, only the viewer's own route is removed, and the covering route keeps focus
+- **THEN** only that asset is quarantined, its bytes, decoded entry, image and semantics are gone after the first frame, with nothing left offstage, only the viewer's own route is removed, and the covering route keeps focus
 
 #### Scenario: A covered viewer's own 401
 
 - **WHEN** another route covers the viewer, with or without an earlier move from A to B, and the current asset's own held response answers 401
-- **THEN** nothing is quarantined and nobody is signed out, the Library shows its reauthentication status, the viewer's bytes, decoded entry, paint and semantics clear on the first frame, only the viewer's own route is removed, and the covering route keeps focus
+- **THEN** nothing is quarantined and nobody is signed out, the Library shows its reauthentication status, the viewer's bytes, decoded entry, image and semantics are gone after the first frame, with nothing left offstage, only the viewer's own route is removed, and the covering route keeps focus
 
 #### Scenario: The grid quarantines the current asset while covered
 
 - **WHEN** another route covers the viewer, with or without an earlier move from A to B, and the grid's own thumbnail request for the current asset answers typed 403 `urn:stube:problem:forbidden` or 404 `urn:stube:problem:not-found`
-- **THEN** the current asset is quarantined, its bytes, decoded entry, paint and semantics clear on the first frame, only the viewer's own route is removed, and the covering route keeps focus
+- **THEN** the current asset is quarantined, its bytes, decoded entry, image and semantics are gone after the first frame, with nothing left offstage, only the viewer's own route is removed, and the covering route keeps focus
 
 #### Scenario: Late errors after navigation are inert
 
@@ -331,7 +331,7 @@ When the person returns with Back after a successful Previous, Next or swipe mov
 
 ### Requirement: Automatic dismissal focuses a safe target
 
-The safe target is the retained, authorized month heading in the accepted body, otherwise the Library status or heading region, and for a 401 the reauthentication status. If focus moves after the viewer closes without Back, by a session, account, access, refresh-generation, accepted-token or quarantine change or a 401, with or without an earlier move, it SHALL go to the safe target, never to a tile and never by Back's last-viewed rule.
+The safe target is the retained, authorized month heading in the accepted body, otherwise the Library status or heading region, and for a 401 the reauthentication status. If focus moves after the viewer closes without Back, with or without an earlier move, by a session, account, access, refresh-generation, accepted-token or quarantine change or a 401, it SHALL go to the safe target, never to a tile, by Back's last-viewed rule or by the route's remembered focus, not even for one frame.
 
 #### Scenario: The month heading is the target
 
@@ -345,8 +345,8 @@ The safe target is the retained, authorized month heading in the accepted body, 
 
 #### Scenario: A refresh that retains the tiles
 
-- **WHEN** a refresh-generation change closes the viewer with the source tile retained, or after a move from A to B with A and B both retained
-- **THEN** focus goes to the safe target and never to the source, A's or B's tile, and Back's last-viewed rule is not applied
+- **WHEN** a refresh-generation change closes the viewer with the source tile retained, or after a move from A to B with A and B both retained, and the remembered focus pointed at that tile
+- **THEN** on no frame, from the viewer's own pop through the pop of every route that covered it, is focus on the source, A's or B's tile, and a cover still present keeps its focus
 
 #### Scenario: The safe target is made visible
 
@@ -355,12 +355,12 @@ The safe target is the retained, authorized month heading in the accepted body, 
 
 ### Requirement: Automatic dismissal moves focus once, at the eligible moment
 
-The eligible moment is the viewer closing with no route above it, or the pop of the route that covered it. At that moment, and only if the Library is valid and the top route, focus and one neutral announcement SHALL move once, together. While the dismissed viewer is covered the covering route keeps focus and nothing is announced. Nothing SHALL re-focus or announce later, whatever happens at the eligible moment.
+The eligible moment is the viewer closing with no route above it, or the pop of the route that covered it. At that moment, and only if the Library is valid and the top route, focus and one neutral announcement SHALL move once, together. While the dismissed viewer is covered the covering route keeps focus, the Library SHALL NOT take it, and nothing is announced. Nothing SHALL re-focus or announce later, whatever happens at the eligible moment.
 
 #### Scenario: An uncovered dismissal
 
 - **WHEN** the viewer closes with no route above it while the Library is valid, with or without an earlier move
-- **THEN** focus goes once to the safe target with one neutral announcement, and nothing re-focuses or announces later
+- **THEN** focus goes once to the safe target with one neutral announcement ("Preview closed", or for a 401 only the reauthentication live region), made after the viewer's route is removed, and nothing re-focuses or announces later
 
 #### Scenario: A covered dismissal awaits the pop
 
@@ -384,17 +384,17 @@ The eligible moment is the viewer closing with no route above it, or the pop of 
 
 ### Requirement: Automatic dismissal makes one neutral announcement
 
-The announcement SHALL be the neutral text "Preview closed", which names no asset. For a 401 the Library's existing reauthentication live region, which says "Sign in again to view your library.", is the only announcement, and the viewer SHALL NOT also announce. The viewer SHALL announce nothing while covered.
+The Library, never the viewer, SHALL make the announcement, after the viewer's route is removed. Except for a 401 it is one explicit announcement of "Preview closed", naming no asset. After a 401 the Library's existing reauthentication live region ("Sign in again to view your library.") is the only announcement: one labelled semantics node, present only once exposed, and no explicit announcement. Nothing is announced while covered.
 
 #### Scenario: A direct 401
 
 - **WHEN** the viewer closes with no route above it by a 401 while the Library is valid
-- **THEN** the reauthentication live region is announced once and "Preview closed" is not
+- **THEN** exactly one reauthentication live-region node is present, no explicit announcement is made, and "Preview closed" is not
 
 #### Scenario: A 401 under a cover
 
 - **WHEN** the viewer is dismissed by a 401 while another route covers it, and that route later pops onto a valid, top Library
-- **THEN** nothing is announced while covered, the reauthentication live region is announced once at the pop, and "Preview closed" is not
+- **THEN** no reauthentication node is exposed and nothing is announced while covered, and at the pop exactly one such node is exposed with no explicit announcement
 
 ### Requirement: The full viewer reconciles with this layer when it ships
 
