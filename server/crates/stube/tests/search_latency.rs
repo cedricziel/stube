@@ -1,0 +1,7 @@
+//! The ranked-refill latency gate (`search-ranked-refill` task 2.7).
+//!
+//! The pure parts (statistics and the gate rule) run as plain tests in every CI run. The
+//! measuring tests are `#[ignore]`d and are driven only by `.github/workflows/search-latency.yml`.
+
+#[path = "search_latency/stats.rs"]
+mod stats;
