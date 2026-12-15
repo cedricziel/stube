@@ -5706,4 +5706,209 @@ void main() {
       }
     },
   );
+
+  String denseId(int index) =>
+      'stube:photos:asset:018f0f3e-8b2a-7c11-9a4d-${index.toRadixString(16).padLeft(12, '0')}';
+
+  Widget localizedApp(Widget library, Locale locale) => MaterialApp(
+    key: ValueKey(locale),
+    theme: StubeTheme.light(),
+    locale: locale,
+    localizationsDelegates: GlobalMaterialLocalizations.delegates,
+    supportedLocales: const [Locale('en', 'GB'), Locale('fr', 'FR')],
+    home: Scaffold(body: library),
+  );
+
+  PhotosLibraryScreen realLibrary(
+    AccountSession activeSession,
+    List<Map<String, Object?>> items, {
+    List<String>? requested,
+  }) => PhotosLibraryScreen(
+    session: activeSession,
+    createLoader: (_) => PhotosLibraryMonthLoader(
+      readBuckets: () async => buckets(['2026-04']),
+      readMonth: (_) async =>
+          PhotosTimelineBucketContents.fromJson({'items': items}),
+      isSessionCurrent: () => true,
+      refreshGeneration: () => 1,
+    ),
+    isSessionActive: (_) => true,
+    createThumbnailLoader: (active, onReauthenticationRequired) =>
+        thumbnailLoader(active, (request) async {
+          requested?.add(request.url.path);
+          return http.Response.bytes(
+            _pngWide(1),
+            200,
+            headers: {'content-type': 'image/png'},
+          );
+        }, onReauthenticationRequired: onReauthenticationRequired),
+  );
+
+  Map<String, Object?> rawItem(int index, String takenLocal) => {
+    'archived': false,
+    'favourite': false,
+    'has_motion': false,
+    'id': denseId(index),
+    'kind': 'photo',
+    'taken_local': takenLocal,
+    'thumb_v': 'synthetic-v1',
+  };
+
+  Future<void> drain(WidgetTester tester) async {
+    for (var i = 0; i < 6; i++) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 10)),
+      );
+      await tester.pump(const Duration(milliseconds: 50));
+    }
+  }
+
+  testWidgets('photos_library_groups_by_localized_day', (tester) async {
+    tester.view.physicalSize = const Size(390, 1600);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final activeSession = await session(tester);
+    final items = [
+      rawItem(1, '2026-04-10T23:45:00-11:00'),
+      rawItem(2, '2026-04-10T08:30:00'),
+      rawItem(3, '2026-04-09T23:59:00Z'),
+      rawItem(4, '2026-04-09T00:05:00'),
+      rawItem(5, '2026-04-08T12:00:00'),
+    ];
+    final cases = <(Locale, String, List<String>)>[
+      (
+        const Locale('en', 'GB'),
+        'April 2026',
+        [
+          'Friday, 10 April 2026',
+          'Thursday, 9 April 2026',
+          'Wednesday, 8 April 2026',
+        ],
+      ),
+      (
+        const Locale('fr', 'FR'),
+        'avril 2026',
+        [
+          'vendredi 10 avril 2026',
+          'jeudi 9 avril 2026',
+          'mercredi 8 avril 2026',
+        ],
+      ),
+    ];
+    for (final (locale, month, labels) in cases) {
+      await tester.pumpWidget(
+        localizedApp(realLibrary(activeSession, items), locale),
+      );
+      await drain(tester);
+
+      expect(find.text(month), findsOneWidget);
+      final tops = [
+        for (final label in labels) tester.getTopLeft(find.text(label)).dy,
+      ];
+      expect(tops[0], lessThan(tops[1]));
+      expect(tops[1], lessThan(tops[2]));
+      final tiles = tester.widgetList<StubeMediaTile>(
+        find.byType(StubeMediaTile),
+      );
+      expect(tiles.map((tile) => tile.item.id), [
+        for (var i = 1; i <= 5; i++) denseId(i),
+      ]);
+      await tester.pumpWidget(const SizedBox.shrink());
+    }
+    expect(tester.takeException(), isNull);
+  });
+
+  List<Map<String, Object?>> denseItems() => [
+    for (var i = 0; i < 300; i++)
+      rawItem(i, '2026-04-10T12:${(i % 60).toString().padLeft(2, '0')}:00'),
+  ];
+
+  Set<String> builtTileIds(WidgetTester tester) => {
+    for (final tile in tester.widgetList<StubeMediaTile>(
+      find.byType(StubeMediaTile),
+    ))
+      tile.item.id,
+  };
+
+  Finder gridScrollable() => find
+      .descendant(
+        of: find.byType(PhotosLibraryMonthGrid),
+        matching: find.byType(Scrollable),
+      )
+      .first;
+
+  testWidgets('photos_library_dense_month_keeps_every_row_reachable', (
+    tester,
+  ) async {
+    final activeSession = await session(tester);
+    await tester.pumpWidget(
+      localizedApp(
+        realLibrary(activeSession, denseItems()),
+        const Locale('en', 'GB'),
+      ),
+    );
+    await drain(tester);
+
+    final position = tester.state<ScrollableState>(gridScrollable()).position;
+    final seen = builtTileIds(tester);
+    expect(seen, contains(denseId(0)));
+    expect(seen.length, lessThan(300), reason: 'the grid builds lazily');
+    while (position.pixels < position.maxScrollExtent) {
+      position.jumpTo(
+        (position.pixels + 300).clamp(0, position.maxScrollExtent).toDouble(),
+      );
+      await tester.pump();
+      seen.addAll(builtTileIds(tester));
+    }
+
+    expect(seen, {for (var i = 0; i < 300; i++) denseId(i)});
+    final last = tester.getRect(
+      find.byWidgetPredicate(
+        (widget) => widget is StubeMediaTile && widget.item.id == denseId(299),
+      ),
+    );
+    expect(
+      last.bottom,
+      lessThanOrEqualTo(tester.getRect(gridScrollable()).bottom),
+    );
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('photos_library_dense_month_requests_visible_thumbnails_only', (
+    tester,
+  ) async {
+    final activeSession = await session(tester);
+    final paths = <String>[];
+    await tester.pumpWidget(
+      localizedApp(
+        realLibrary(activeSession, denseItems(), requested: paths),
+        const Locale('en', 'GB'),
+      ),
+    );
+    await drain(tester);
+
+    Set<String> requestedIds() => {
+      for (var i = 0; i < 300; i++)
+        if (paths.any(
+          (path) => path.contains(i.toRadixString(16).padLeft(12, '0')),
+        ))
+          denseId(i),
+    };
+    final built = builtTileIds(tester);
+    expect(built.length, lessThan(300));
+    expect(requestedIds(), isNotEmpty);
+    expect(built.containsAll(requestedIds()), isTrue);
+    expect(requestedIds(), isNot(contains(denseId(299))));
+
+    final position = tester.state<ScrollableState>(gridScrollable()).position;
+    position.jumpTo(position.maxScrollExtent);
+    await tester.pump();
+    await drain(tester);
+
+    final afterJump = requestedIds();
+    expect(afterJump, contains(denseId(299)));
+    expect(afterJump, isNot(contains(denseId(150))));
+    expect(afterJump.length, lessThan(300));
+    expect(tester.takeException(), isNull);
+  });
 }
