@@ -27,6 +27,7 @@ class PhotosLibraryMonthGrid extends StatelessWidget {
     this.imageForAsset,
     this.onThumbnailDemand,
     this.retryForAsset,
+    this.onOpen,
     this.onLoadOlder,
     this.scrollIdentity = 0,
     super.key,
@@ -50,6 +51,9 @@ class PhotosLibraryMonthGrid extends StatelessWidget {
   /// Returns the retry affordance for a tile whose thumbnail is unavailable.
   final PhotosLibraryTileRetry? Function(PhotosTimelineBucketItem item)?
   retryForAsset;
+
+  /// Opens a still preview for a photo tile. Video items are never opened.
+  final ValueChanged<PhotosTimelineBucketItem>? onOpen;
 
   /// Requests the next older month after a deliberate user scroll reaches the
   /// end of this loaded month. The caller owns request and cursor state.
@@ -128,6 +132,7 @@ class PhotosLibraryMonthGrid extends StatelessWidget {
                       thumb: imageForAsset?.call(group.items[index]),
                       onThumbnailDemand: onThumbnailDemand,
                       retry: retryForAsset?.call(group.items[index]),
+                      onOpen: onOpen,
                       dayLabel: localizations.formatFullDate(group.day),
                     ),
                     childCount: group.items.length,
@@ -360,6 +365,7 @@ class _PhotosLibraryTile extends StatefulWidget {
     this.thumb,
     this.onThumbnailDemand,
     this.retry,
+    this.onOpen,
   });
 
   final PhotosLibraryTileRetry? retry;
@@ -367,6 +373,7 @@ class _PhotosLibraryTile extends StatefulWidget {
   final String dayLabel;
   final ImageProvider? thumb;
   final ValueChanged<PhotosTimelineBucketItem>? onThumbnailDemand;
+  final ValueChanged<PhotosTimelineBucketItem>? onOpen;
 
   @override
   State<_PhotosLibraryTile> createState() => _PhotosLibraryTileState();
@@ -444,10 +451,25 @@ class _PhotosLibraryTileState extends State<_PhotosLibraryTile> {
       thumbhash: item.thumbhash,
       video: item.kind == 'video',
     );
-    final tile = Semantics(
-      label: caption,
-      image: item.kind == 'photo',
-      child: ExcludeSemantics(child: StubeMediaTile(item: mediaItem)),
+    final open = item.kind == 'photo' && widget.onOpen != null
+        ? () => widget.onOpen!(item)
+        : null;
+    final tile = Material(
+      type: MaterialType.transparency,
+      child: Semantics(
+        container: true,
+        key: ValueKey('photos-library-item-${item.id}'),
+        label: open == null ? caption : 'Open photo, $caption',
+        image: item.kind == 'photo',
+        button: open != null,
+        onTap: open,
+        child: InkWell(
+          onTap: open,
+          canRequestFocus: open != null,
+          excludeFromSemantics: true,
+          child: ExcludeSemantics(child: StubeMediaTile(item: mediaItem)),
+        ),
+      ),
     );
     final retry = widget.retry;
     if (retry == null) return tile;

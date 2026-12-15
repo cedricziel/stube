@@ -1587,6 +1587,7 @@ class AppRootState extends State<AppRoot> {
   }
 
   Widget _buildLibraryContent(AccountSession session) {
+    final activeSession = session;
     final libraryClient = PhotosLibraryClient(
       session: session,
       httpClient: widget.httpClient,
@@ -1619,6 +1620,17 @@ class AppRootState extends State<AppRoot> {
             ),
         now: widget.now,
       ),
+      createPreviewClient: ({required session, required isCurrent}) =>
+          OwnerAlbumContentsClient(
+            session: session,
+            httpClient: widget.httpClient,
+            isCurrent: () =>
+                identical(session, activeSession) &&
+                _isActiveSession(activeSession) &&
+                isCurrent(),
+            onAuthenticationFailure: (_) async {},
+            endSessionOnAuthenticationFailure: false,
+          ),
       now: widget.now,
       refreshRequest: _libraryRefreshRequestFor(session),
       currentRefreshRequest: () => _libraryRefreshRequestFor(session),

@@ -24,6 +24,7 @@ class PhotosLibraryMonthThumbnails extends StatefulWidget {
     this.onRemoved,
     this.onReauthenticate,
     this.onLoadOlder,
+    this.onOpen,
     this.isVisible = true,
     this.now,
     super.key,
@@ -59,6 +60,9 @@ class PhotosLibraryMonthThumbnails extends StatefulWidget {
   /// session state; this binding forwards the stable callback through loader
   /// notifications without wrapping it.
   final VoidCallback? onLoadOlder;
+
+  /// Opens a still preview for a visible photo item.
+  final ValueChanged<PhotosTimelineBucketItem>? onOpen;
 
   /// Whether this retained destination may request visible thumbnail bytes.
   final bool isVisible;
@@ -224,6 +228,7 @@ class _PhotosLibraryMonthThumbnailsState
           ),
           onThumbnailDemand: demand,
           onLoadOlder: widget.onLoadOlder,
+          onOpen: widget.onOpen,
           retryForAsset: (item) {
             final failure = _failureFor(item);
             if (failure is! PhotosThumbnailRetryable) return null;

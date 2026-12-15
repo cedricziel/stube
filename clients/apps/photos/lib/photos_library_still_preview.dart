@@ -1,0 +1,562 @@
+import 'dart:async';
+import 'dart:typed_data';
+
+import 'package:flutter/foundation.dart'
+    show ValueListenable, ValueNotifier, visibleForTesting;
+import 'package:flutter/rendering.dart'
+    show
+        BoxHitTestResult,
+        OpacityLayer,
+        PaintingContext,
+        PipelineOwner,
+        RenderObjectVisitor,
+        RenderProxyBox;
+import 'package:flutter/scheduler.dart' show SchedulerPhase;
+import 'package:material_ui/material_ui.dart';
+import 'package:stube_core/stube_core.dart';
+import 'package:stube_ui/stube_ui.dart';
+
+/// Creates the account-bound client used to read a Library still preview.
+typedef PhotosLibraryPreviewClientFactory = OwnerAlbumContentsClient Function({
+  required AccountSession session,
+  required bool Function() isCurrent,
+});
+
+/// Stops stale preview pixels and semantics synchronously on ownership loss.
+@visibleForTesting
+class PhotosLibraryPreviewPaintGate extends SingleChildRenderObjectWidget {
+  /// Creates a paint gate for one preview lifetime.
+  const PhotosLibraryPreviewPaintGate({
+    required this.revocation,
+    required super.child,
+    super.key,
+  });
+
+  /// Advances once when the selected preview can no longer be shown.
+  final ValueListenable<int> revocation;
+
+  @override
+  PhotosLibraryPreviewPaintGateRenderObject createRenderObject(
+    BuildContext context,
+  ) => PhotosLibraryPreviewPaintGateRenderObject(revocation);
+
+  @override
+  void updateRenderObject(
+    BuildContext context,
+    covariant PhotosLibraryPreviewPaintGateRenderObject renderObject,
+  ) => renderObject.updateRevocation(revocation);
+}
+
+/// Render state for [PhotosLibraryPreviewPaintGate].
+@visibleForTesting
+class PhotosLibraryPreviewPaintGateRenderObject extends RenderProxyBox {
+  /// Creates a render gate subscribed to one preview lifetime.
+  PhotosLibraryPreviewPaintGateRenderObject(this._revocation)
+    : _paintSuppressed = _revocation.value > 0;
+
+  ValueListenable<int> _revocation;
+  bool _paintSuppressed;
+  bool _listening = false;
+
+  /// Whether this render object suppresses its child immediately.
+  bool get paintSuppressed =>
+      _paintSuppressed && (layer as OpacityLayer?)?.alpha == 0;
+
+  @override
+  bool get alwaysNeedsCompositing => true;
+
+  /// Switches the signal when the framework reuses this render object.
+  void updateRevocation(ValueListenable<int> revocation) {
+    if (identical(_revocation, revocation)) return;
+    if (_listening) _revocation.removeListener(_onRevoked);
+    _revocation = revocation;
+    _paintSuppressed = revocation.value > 0;
+    if (attached) {
+      revocation.addListener(_onRevoked);
+      _listening = true;
+      _onRevoked();
+    }
+    markNeedsPaint();
+    markNeedsSemanticsUpdate();
+  }
+
+  @override
+  void attach(PipelineOwner owner) {
+    super.attach(owner);
+    _revocation.addListener(_onRevoked);
+    _listening = true;
+    _onRevoked();
+  }
+
+  @override
+  void detach() {
+    if (_listening) _revocation.removeListener(_onRevoked);
+    _listening = false;
+    super.detach();
+  }
+
+  @override
+  void dispose() {
+    if (_listening) _revocation.removeListener(_onRevoked);
+    _listening = false;
+    super.dispose();
+  }
+
+  void _onRevoked() {
+    if (_paintSuppressed || _revocation.value == 0) return;
+    _paintSuppressed = true;
+    markNeedsPaint();
+    markNeedsSemanticsUpdate();
+  }
+
+  @override
+  void paint(PaintingContext context, Offset offset) {
+    layer = context.pushOpacity(
+      offset,
+      _paintSuppressed ? 0 : 255,
+      _paintSuppressed ? (_, _) {} : super.paint,
+      oldLayer: layer as OpacityLayer?,
+    );
+  }
+
+  @override
+  bool hitTest(BoxHitTestResult result, {required Offset position}) =>
+      !_paintSuppressed && super.hitTest(result, position: position);
+
+  @override
+  void visitChildrenForSemantics(RenderObjectVisitor visitor) {
+    if (!_paintSuppressed) super.visitChildrenForSemantics(visitor);
+  }
+}
+
+/// A memory-only still preview for one accepted Library item.
+///
+/// The caller owns navigation, accepted-item quarantine, and the active
+/// account. This page owns only the current preview request and decoded bytes.
+class PhotosLibraryStillPreview extends StatefulWidget {
+  /// Creates a preview of one authorized photo rendition.
+  const PhotosLibraryStillPreview({
+    required this.session,
+    required this.item,
+    required this.isSessionActive,
+    required this.isCurrent,
+    required this.ownershipChanges,
+    required this.createClient,
+    required this.onAssetDenied,
+    required this.onReauthenticationRequired,
+    required this.retryDeadline,
+    required this.onRetryAfter,
+    this.now = DateTime.now,
+    super.key,
+  });
+
+  /// The account that owns [item].
+  final AccountSession session;
+
+  /// Exact accepted Library item, including its current thumbnail version.
+  final PhotosTimelineBucketItem item;
+
+  /// Confirms that [session] is still the active account.
+  final bool Function(AccountSession session) isSessionActive;
+
+  /// Confirms the originating accepted month and rendition are still current.
+  final bool Function() isCurrent;
+
+  /// Notifies when the screen, accepted body, or session may have changed.
+  final ValueListenable<int> ownershipChanges;
+
+  /// Builds the session-scoped owner client with Library auth policy.
+  final PhotosLibraryPreviewClientFactory createClient;
+
+  /// Removes only this exact item from its still-current accepted month.
+  final VoidCallback onAssetDenied;
+
+  /// Clears the Library into its scoped reauthentication state.
+  final VoidCallback onReauthenticationRequired;
+
+  /// When the server last asked this account to wait before another request
+  /// for [item]'s preview, if that moment has not passed.
+  final DateTime? Function() retryDeadline;
+
+  /// Remembers a server-requested wait, so closing and reopening this preview
+  /// does not skip it.
+  final ValueChanged<DateTime> onRetryAfter;
+
+  /// Where the preview reads the time; a test passes a fake.
+  final DateTime Function() now;
+
+  @override
+  State<PhotosLibraryStillPreview> createState() =>
+      _PhotosLibraryStillPreviewState();
+}
+
+class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
+  final _paintRevocation = ValueNotifier<int>(0);
+  ThumbnailTransfer? _transfer;
+  StreamIterator<List<int>>? _iterator;
+  MemoryImage? _image;
+  MemoryImage? _retiredImage;
+  StubeProblem? _problem;
+  var _generation = 0;
+  var _loading = true;
+  var _closed = false;
+  var _retired = false;
+  var _handlingTerminalResult = false;
+  var _popScheduled = false;
+  late int _ownershipRevision;
+  ModalRoute<dynamic>? _route;
+  NavigatorState? _navigator;
+
+  @override
+  void initState() {
+    super.initState();
+    _ownershipRevision = widget.ownershipChanges.value;
+    widget.ownershipChanges.addListener(_onOwnershipChanged);
+    final deadline = widget.retryDeadline();
+    final wait = deadline?.difference(widget.now());
+    if (wait != null && wait > Duration.zero) {
+      _loading = false;
+      _problem = StubeProblem(
+        type: 'urn:stube:problem:rate-limited',
+        title: 'Too many requests',
+        status: 429,
+        retryAfter: wait,
+      );
+      return;
+    }
+    unawaited(_load(++_generation));
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _route = ModalRoute.of(context);
+    _navigator = Navigator.of(context);
+  }
+
+  @override
+  void didUpdateWidget(PhotosLibraryStillPreview oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!identical(oldWidget.ownershipChanges, widget.ownershipChanges)) {
+      oldWidget.ownershipChanges.removeListener(_onOwnershipChanged);
+      _ownershipRevision = widget.ownershipChanges.value;
+      widget.ownershipChanges.addListener(_onOwnershipChanged);
+    }
+    _checkOwnership();
+  }
+
+  bool _isCurrent(int generation) =>
+      mounted &&
+      !_closed &&
+      !_retired &&
+      generation == _generation &&
+      widget.isCurrent() &&
+      widget.isSessionActive(widget.session);
+
+  Future<void> _load(int generation) async {
+    if (!_isCurrent(generation)) return;
+    final transfer = ThumbnailTransfer();
+    _transfer = transfer;
+    StreamIterator<List<int>>? iterator;
+    try {
+      final client = widget.createClient(
+        session: widget.session,
+        isCurrent: () => _isCurrent(generation) && !transfer.isCancelled,
+      );
+      if (client.endSessionOnAuthenticationFailure) {
+        throw StateError('Library preview cannot end the active session');
+      }
+      final stream = await client.getAssetThumbnail(
+        assetId: widget.item.id,
+        variant: 'preview',
+        version: widget.item.thumbV,
+        transfer: transfer,
+      );
+      if (!_isCurrent(generation)) {
+        await _discard(stream);
+        return;
+      }
+      iterator = StreamIterator<List<int>>(stream);
+      _iterator = iterator;
+      final bytes = BytesBuilder(copy: false);
+      while (await iterator.moveNext()) {
+        if (!_isCurrent(generation)) return;
+        bytes.add(iterator.current);
+      }
+      if (!_isCurrent(generation)) return;
+      final image = MemoryImage(bytes.takeBytes());
+      setState(() {
+        _image = image;
+        _problem = null;
+        _loading = false;
+      });
+    } on Object catch (error) {
+      if (!_isCurrent(generation)) return;
+      final problem = error is StubeProblem
+          ? error
+          : const StubeProblem(
+              type: 'urn:stube:problem:internal',
+              title: 'Could not load preview',
+              status: 500,
+            );
+      if (problem.status == 401 ||
+          problem.type == 'urn:stube:problem:unauthenticated') {
+        _handlingTerminalResult = true;
+        _closed = true;
+        _loading = false;
+        _problem = null;
+        _retirePreview();
+        widget.onReauthenticationRequired();
+        _handlingTerminalResult = false;
+        _dismissOwnedRoute();
+        return;
+      }
+      if (problem.type == 'urn:stube:problem:forbidden' ||
+          problem.type == 'urn:stube:problem:not-found') {
+        _handlingTerminalResult = true;
+        _closed = true;
+        _loading = false;
+        _problem = null;
+        _retirePreview();
+        widget.onAssetDenied();
+        _handlingTerminalResult = false;
+        _dismissOwnedRoute();
+        return;
+      }
+      final wait = problem.retryAfter;
+      if (wait != null && wait > Duration.zero) {
+        widget.onRetryAfter(widget.now().add(wait));
+      }
+      setState(() {
+        _problem = problem;
+        _loading = false;
+      });
+    } finally {
+      if (iterator != null) {
+        if (identical(_iterator, iterator)) _iterator = null;
+        await _cancelIterator(iterator);
+      }
+      if (identical(_transfer, transfer)) _transfer = null;
+    }
+  }
+
+  Future<void> _retry() async {
+    if (_loading || !_isCurrent(_generation)) return;
+    final image = _image;
+    if (image != null) PaintingBinding.instance.imageCache.evict(image);
+    setState(() {
+      _image = null;
+      _problem = null;
+      _loading = true;
+    });
+    unawaited(_load(++_generation));
+  }
+
+  void _checkOwnership() {
+    if (_closed || _retired || _handlingTerminalResult) return;
+    if (_isCurrent(_generation)) return;
+    _retireAndDismiss();
+  }
+
+  void _onOwnershipChanged() {
+    if (_closed || _retired || _handlingTerminalResult) return;
+    final revision = widget.ownershipChanges.value;
+    final revoked = revision != _ownershipRevision;
+    _ownershipRevision = revision;
+    if (revoked) {
+      _retireAndDismiss();
+    } else {
+      _checkOwnership();
+    }
+  }
+
+  void _retireAndDismiss() {
+    _retirePreview();
+    _closed = true;
+    _loading = false;
+    _problem = null;
+    if (_popScheduled) return;
+    _popScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _popScheduled = false;
+      if (!mounted) return;
+      _popOwnedRoute();
+    });
+  }
+
+  void _close() {
+    if (_closed) return;
+    _retirePreview();
+    if (mounted) {
+      setState(() {
+        _closed = true;
+        _loading = false;
+        _problem = null;
+      });
+    } else {
+      _closed = true;
+    }
+  }
+
+  void _popOwnedRoute() => _dismissOwnedRoute();
+
+  void _dismissOwnedRoute() {
+    final route = _route;
+    final navigator = _navigator;
+    if (!mounted || route == null || navigator == null || !route.isActive) {
+      return;
+    }
+    if (!identical(route.navigator, navigator)) return;
+    if (route.isCurrent) {
+      if (navigator.canPop()) navigator.pop();
+    } else {
+      navigator.removeRoute(route);
+    }
+  }
+
+  void _onPopInvoked(bool didPop) {
+    if (didPop) _close();
+  }
+
+  void _retirePreview({bool rebuild = true}) {
+    if (_retired) return;
+    _retired = true;
+    ++_generation;
+    _transfer?.cancel();
+    _transfer = null;
+    final iterator = _iterator;
+    _iterator = null;
+    if (iterator != null) unawaited(_cancelIterator(iterator));
+    final image = _image;
+    _image = null;
+    _retiredImage = image;
+    _evictRetiredImage();
+    _paintRevocation.value++;
+    if (rebuild) _showRetired();
+  }
+
+  /// Evicts now, and again once the displaced [Image] has left the tree: until then it can
+  /// resolve the same provider again and put the decoded pixels back in the cache.
+  void _evictRetiredImage() {
+    final image = _retiredImage;
+    if (image != null) PaintingBinding.instance.imageCache.evict(image);
+  }
+
+  /// Replaces the retired preview's widgets so none of them outlive the revocation.
+  void _showRetired() {
+    if (!mounted) return;
+    void rebuild() {
+      if (!mounted) return;
+      setState(() {});
+      WidgetsBinding.instance.addPostFrameCallback((_) => _evictRetiredImage());
+    }
+
+    if (WidgetsBinding.instance.schedulerPhase ==
+        SchedulerPhase.persistentCallbacks) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => rebuild());
+    } else {
+      rebuild();
+    }
+  }
+
+  @override
+  void dispose() {
+    widget.ownershipChanges.removeListener(_onOwnershipChanged);
+    _retirePreview(rebuild: false);
+    _evictRetiredImage();
+    _paintRevocation.dispose();
+    super.dispose();
+  }
+
+  Future<void> _cancelIterator(StreamIterator<List<int>> iterator) async {
+    try {
+      await iterator.cancel();
+    } on Object {
+      // Leaving this page makes any transport cleanup error irrelevant.
+    }
+  }
+
+  Future<void> _discard(Stream<List<int>> stream) async {
+    try {
+      await stream.listen((_) {}).cancel();
+    } on Object {
+      // A stale response is never presented.
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final canRender = !_closed && !_retired && _isCurrent(_generation);
+    if (!canRender && !_closed && !_retired && !_handlingTerminalResult) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _checkOwnership();
+      });
+    }
+    return PopScope<void>(
+      onPopInvokedWithResult: (didPop, _) => _onPopInvoked(didPop),
+      child: Scaffold(
+        appBar: AppBar(
+          leading: IconButton(
+            tooltip: 'Back to Library',
+            onPressed: () => Navigator.of(context).maybePop(),
+            icon: const Icon(Icons.arrow_back),
+          ),
+          title: const Text('Still preview'),
+        ),
+        body: Center(
+          child: PhotosLibraryPreviewPaintGate(
+            revocation: _paintRevocation,
+            child: !canRender
+                ? const SizedBox.shrink()
+                : _loading
+                ? const StubeLoading(label: 'Loading still preview')
+                : _image != null
+                ? Semantics(
+                    image: true,
+                    label: 'Photo preview',
+                    child: Image(
+                      image: _image!,
+                      fit: BoxFit.contain,
+                      errorBuilder: (context, error, stackTrace) {
+                        _showDecodeFailure(_image!);
+                        return const SizedBox.shrink();
+                      },
+                    ),
+                  )
+                : _previewError(_problem!),
+          ),
+        ),
+      ),
+    );
+  }
+
+  void _showDecodeFailure(MemoryImage image) {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !identical(_image, image)) return;
+      PaintingBinding.instance.imageCache.evict(image);
+      setState(() {
+        _image = null;
+        _problem = const StubeProblem(
+          type: 'urn:stube:problem:internal',
+          title: 'Could not display preview',
+          status: 500,
+        );
+      });
+    });
+  }
+
+  Widget _previewError(StubeProblem problem) => SingleChildScrollView(
+    child: Semantics(
+      liveRegion: true,
+      container: true,
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 480),
+        child: StubeProblemView(
+          problem: problem,
+          onRetry: _retry,
+          now: widget.now,
+        ),
+      ),
+    ),
+  );
+}

@@ -8,6 +8,7 @@ import 'photos_library_failure.dart';
 import 'photos_library_month_loader.dart';
 import 'photos_library_month_thumbnails.dart';
 import 'photos_library_status.dart';
+import 'photos_library_still_preview.dart';
 import 'photos_library_thumbnail_loader.dart';
 import 'photos_library_visibility.dart';
 
@@ -35,6 +36,14 @@ typedef PhotosLibraryThumbnailLoaderFactory =
       AccountSession session,
       Future<void> Function(AccountSession session) onReauthenticationRequired,
     );
+
+class _PhotosLibraryPreviewOwnership extends ValueNotifier<int> {
+  _PhotosLibraryPreviewOwnership() : super(0);
+
+  void invalidate() => value++;
+
+  void recheck() => notifyListeners();
+}
 
 class _PhotosLibraryEmptyTraversal {
   _PhotosLibraryEmptyTraversal({
@@ -82,6 +91,7 @@ class PhotosLibraryScreen extends StatefulWidget {
     required this.isSessionActive,
     this.renderMonth,
     this.createThumbnailLoader,
+    this.createPreviewClient,
     this.now,
     this.refreshRequest = 0,
     this.currentRefreshRequest,
@@ -107,6 +117,10 @@ class PhotosLibraryScreen extends StatefulWidget {
   /// Creates the memory-only authenticated thumbnail loader for [session].
   /// When omitted, [renderMonth] must provide the month body.
   final PhotosLibraryThumbnailLoaderFactory? createThumbnailLoader;
+
+  /// Builds the same account-bound client used by album still previews.
+  /// The client must use Library policy and must not end the active session.
+  final PhotosLibraryPreviewClientFactory? createPreviewClient;
 
   /// Clock used for retry deadlines.
   final DateTime Function()? now;
@@ -137,6 +151,9 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
     with WidgetsBindingObserver {
   late PhotosLibraryMonthLoader _loader;
   PhotosLibraryThumbnailLoader? _thumbnailLoader;
+  final _previewOwnership = _PhotosLibraryPreviewOwnership();
+  final _previewRetryDeadlines = <String, DateTime>{};
+  var _disposedForPreview = false;
   var _indexAccepted = false;
   var _clearing = false;
   var _reauthenticationRequired = false;
@@ -200,6 +217,7 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
   void didUpdateWidget(PhotosLibraryScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (!identical(oldWidget.session, widget.session)) {
+      _previewRetryDeadlines.clear();
       _replaceLoader();
       return;
     }
@@ -240,7 +258,22 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
       _destinationVisibility?.value ?? _destinationVisible;
 
   @override
+  void deactivate() {
+    _disposedForPreview = true;
+    _previewOwnership.invalidate();
+    super.deactivate();
+  }
+
+  @override
+  void activate() {
+    super.activate();
+    _disposedForPreview = false;
+  }
+
+  @override
   void dispose() {
+    _disposedForPreview = true;
+    _previewOwnership.invalidate();
     WidgetsBinding.instance.removeObserver(this);
     _retryTimer?.cancel();
     final listener = _loaderListener;
@@ -251,6 +284,7 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
     }
     _loader.dispose();
     _thumbnailLoader?.dispose();
+    _previewOwnership.dispose();
     for (final waiter in _refreshWaiters) {
       if (!waiter.isCompleted) waiter.complete();
     }
@@ -289,6 +323,7 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
 
   void _replaceLoader() {
     ++_loadGeneration;
+    _previewOwnership.invalidate();
     _retryTimer?.cancel();
     _retryTimer = null;
     final listener = _loaderListener;
@@ -928,6 +963,7 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
   }
 
   void _invalidateForRefresh() {
+    _previewOwnership.invalidate();
     _clearing = true;
     _loader.clear();
     _clearing = false;
@@ -950,6 +986,7 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
     bool autoSkipEmptyMonth,
   ) async {
     final loader = _loader;
+    _previewOwnership.invalidate();
     final refreshRequest = widget.refreshRequest;
     _autoSkipEmptyMonthGeneration = autoSkipEmptyMonth ? generation : null;
     if (autoSkipEmptyMonth) _ensureDiscoveryTraversal();
@@ -1365,6 +1402,7 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
 
   void _onLoaderChanged(PhotosLibraryMonthLoader owner) {
     if (_clearing || !mounted || !identical(owner, _loader)) return;
+    _previewOwnership.recheck();
     if (!_isCurrentSession()) {
       _clearForSessionLoss();
       return;
@@ -1629,6 +1667,7 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
     _refreshAfterLoad = false;
     _resetRetriesAfterLoad = false;
     _olderAdvanceToken = null;
+    _previewOwnership.invalidate();
     _clearing = true;
     _loader.clear();
     _clearing = false;
@@ -1653,6 +1692,7 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
 
   void _clearBeforeStatus(VoidCallback update, {bool clearLibrary = true}) {
     if (clearLibrary) {
+      _previewOwnership.invalidate();
       _retryTimer?.cancel();
       _retryTimer = null;
       _clearDeferredRetryIntent();
@@ -2032,8 +2072,107 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
       onLoadOlder: owner.monthKeys.indexOf(key) + 1 < owner.monthKeys.length
           ? loadOlder
           : null,
+      onOpen: widget.createPreviewClient == null
+          ? null
+          : (item) => _openStillPreview(
+              owner: owner,
+              accepted: accepted,
+              session: widget.session,
+              generation: generation,
+              item: item,
+            ),
       isVisible: _isDestinationVisible,
       now: widget.now,
+    );
+  }
+
+  String _previewRetryKey(
+    AccountSession session,
+    PhotosTimelineBucketItem item,
+  ) =>
+      '${canonicalOrigin(session.record.server)}\u0000'
+      '${session.record.accountId}\u0000${item.id}\u0000${item.thumbV}';
+
+  DateTime? _previewRetryDeadline(
+    AccountSession session,
+    PhotosTimelineBucketItem item,
+  ) {
+    final key = _previewRetryKey(session, item);
+    final deadline = _previewRetryDeadlines[key];
+    if (deadline != null && !deadline.isAfter((widget.now ?? DateTime.now)())) {
+      _previewRetryDeadlines.remove(key);
+      return null;
+    }
+    return deadline;
+  }
+
+  void _openStillPreview({
+    required PhotosLibraryMonthLoader owner,
+    required PhotosLibraryAcceptedMonth? accepted,
+    required AccountSession session,
+    required int generation,
+    required PhotosTimelineBucketItem item,
+  }) {
+    final createClient = widget.createPreviewClient;
+    if (item.kind != 'photo' ||
+        createClient == null ||
+        accepted == null ||
+        !mounted ||
+        !_isCurrentSession() ||
+        !identical(owner, _loader) ||
+        !identical(session, widget.session) ||
+        generation != _loadGeneration ||
+        !owner.containsAcceptedItem(accepted, item)) {
+      return;
+    }
+    unawaited(
+      Navigator.of(context).push<void>(
+        MaterialPageRoute<void>(
+          // A route transition paints a cached snapshot of the page, so a photo revoked
+          // while the route animates would stay on screen until the animation ends.
+          allowSnapshotting: false,
+          builder: (_) => PhotosLibraryStillPreview(
+            session: session,
+            item: item,
+            isSessionActive: widget.isSessionActive,
+            ownershipChanges: _previewOwnership,
+            isCurrent: () =>
+                mounted &&
+                !_disposedForPreview &&
+                identical(owner, _loader) &&
+                identical(session, widget.session) &&
+                generation == _loadGeneration &&
+                owner.containsAcceptedItem(accepted, item),
+            createClient: createClient,
+            now: widget.now ?? DateTime.now,
+            retryDeadline: () => _previewRetryDeadline(session, item),
+            onRetryAfter: (deadline) {
+              final key = _previewRetryKey(session, item);
+              final previous = _previewRetryDeadlines[key];
+              if (previous == null || deadline.isAfter(previous)) {
+                _previewRetryDeadlines[key] = deadline;
+              }
+            },
+            onAssetDenied: () {
+              if (!mounted ||
+                  !identical(owner, _loader) ||
+                  !identical(session, widget.session) ||
+                  generation != _loadGeneration ||
+                  !owner.containsAcceptedItem(accepted, item)) {
+                return;
+              }
+              if (owner.removeAcceptedItem(accepted, item)) {
+                _thumbnailLoader?.evict(item.id);
+              }
+            },
+            onReauthenticationRequired: () {
+              unawaited(
+                _handleThumbnailReauthentication(owner, session, generation),
+              );
+            },
+          ),
+        ),
+      ),
     );
   }
 
