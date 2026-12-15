@@ -8,7 +8,7 @@ Defines how a signed-in Stube app learns the current discovery capabilities of i
 
 ### Requirement: A refresh is a separate read-only fetch
 
-The app SHALL refresh the active server's discovery with its own credential-free request to `/.well-known/stube` and return its capabilities: top-level members named `[a-z][a-z0-9-]*` whose value is a JSON object, never the reserved `name`, `version`, `public_url`, `modules` and `links` (`discovery.rs:16`). A refresh SHALL NOT call `add`, `confirmSwitch` or `_accept`, write the stored server or start sign-in, and keeps one 15 s deadline from the send to the end of the body and the 256 KiB bound.
+The app SHALL refresh the active server's discovery with its own credential-free request to `/.well-known/stube` and return its capabilities: top-level members named `[a-z][a-z0-9-]*` whose value is a JSON object, never the reserved `name`, `version`, `public_url`, `modules` and `links` (`discovery.rs:16`). A refresh SHALL NOT call `add`, `confirmSwitch` or `_accept`, write the stored server or start sign-in, and keeps one 15 s deadline (headers, and a 2xx body) and the 256 KiB bound.
 
 #### Scenario: Capability appears after a server upgrade
 
@@ -93,8 +93,8 @@ Per origin the app SHALL have at most one applicable request in flight. A manual
 
 #### Scenario: A request with no reply times out
 
-- **WHEN** a current round's request gets no reply, or its headers arrive at 10 seconds and the body then stalls, with a joiner waiting, and the clock reaches 14.999 and then 15.001 seconds from the send
-- **THEN** the coordinator retires that request id and the sender and the joiner each receive `failed(unreachable)` once; later headers, body or result of it are never applied (no state, no last-known value, no second outcome, no throw), headers arriving after the deadline record no Retry-After (headers before it did), the fetch aborts the transport through its own private abort (never the coordinator's `abandoned`) and cancels the stream, with the shared client never closed, and the result is still pending at 14.999 and `failed(unreachable)` by 15.001
+- **WHEN** a current round's request gets no reply, or its 200 headers arrive at 10 seconds and the body then stalls, with a joiner waiting, and the clock reaches 14.999 and then 15.001 seconds from the send
+- **THEN** the fetch's single timer fires at 15 seconds: the fetch aborts the transport through its own private abort (never the coordinator's `abandoned`), cancels the stream and returns `failed(unreachable)`; the coordinator starts no timer, retires that request id on receiving the return, and the sender and the joiner each receive `failed(unreachable)` once; the settled fetch ignores later headers, data and errors, a late send-future error (`RequestAbortedException` included) raises no uncaught error, and nothing of the retired id is ever applied (no state, no last-known value, no second outcome, no throw); headers arriving after the deadline record no Retry-After, the shared client is never closed, and the result is still pending at 14.999 and `failed(unreachable)` by 15.001
 
 #### Scenario: Window boundary
 
@@ -152,8 +152,8 @@ The coordinator alone SHALL issue and compare the generation, incrementing it on
 
 #### Scenario: A reply that resolves after another identity is bound
 
-- **WHEN** X's round is in flight, before its headers or with its body streaming, X is removed or replaced and Y is bound with its own round
-- **THEN** with the body streaming, the fetch has resolved `Superseded(retryAt)`, cancelled it and aborted once microtasks flush, and no chunk, even one queued in the bind's turn, is consumed or parsed; before the headers a later reply records only its Retry-After and its body is never read; either way `storedNow` is never called, nothing unbinds, X's Retry-After is recorded under X's key, and Y's round completes normally
+- **WHEN** X's round is in flight, before its headers or with its 200 body streaming, X is removed or replaced and Y is bound with its own round
+- **THEN** with the 200 body streaming, the fetch has resolved `Superseded(null)`, cancelled it and aborted once microtasks flush, and no chunk, even one queued in the bind's turn, is consumed or parsed; before the headers a later 429 or 503 reply records only its Retry-After (any other status none) and its body is never read, because every non-2xx status ends at its headers; either way `storedNow` is never called, nothing unbinds, any Retry-After is recorded under X's key, and Y's round completes normally
 
 #### Scenario: The coordinator re-checks after the fetch resolves
 
