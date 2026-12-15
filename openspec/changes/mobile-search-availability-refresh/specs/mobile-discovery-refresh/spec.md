@@ -94,7 +94,7 @@ Per origin the app SHALL have at most one applicable request in flight. A manual
 #### Scenario: A request with no reply times out
 
 - **WHEN** a current round's request gets no reply, or its headers arrive at 10 seconds and the body then stalls, with a joiner waiting, and the clock reaches 14.999 and then 15.001 seconds from the send
-- **THEN** the coordinator retires that request id and the sender and the joiner each receive `failed(unreachable)` once; later headers, body or result of it are never applied (no state, no last-known value, no second outcome, no throw), headers arriving after the deadline record no Retry-After (headers before it did), the request is aborted through its abort trigger and its stream cancelled with the shared client never closed, and the result is still pending at 14.999 and `failed(unreachable)` by 15.001
+- **THEN** the coordinator retires that request id and the sender and the joiner each receive `failed(unreachable)` once; later headers, body or result of it are never applied (no state, no last-known value, no second outcome, no throw), headers arriving after the deadline record no Retry-After (headers before it did), the fetch aborts the transport through its own private abort (never the coordinator's `abandoned`) and cancels the stream, with the shared client never closed, and the result is still pending at 14.999 and `failed(unreachable)` by 15.001
 
 #### Scenario: Window boundary
 
@@ -153,7 +153,7 @@ The coordinator alone SHALL issue and compare the generation, incrementing it on
 #### Scenario: A reply that resolves after another identity is bound
 
 - **WHEN** X's round is in flight, before its headers or with its body streaming, X is removed or replaced and Y is bound with its own round
-- **THEN** with the body streaming it is cancelled and the request aborted in the bind's turn, and no further chunk is consumed or parsed; before the headers a later reply records only its Retry-After and its body is never read; either way `storedNow` is never called, nothing unbinds, X's Retry-After is recorded under X's key, and Y's round completes normally
+- **THEN** with the body streaming, the fetch has resolved `Superseded(retryAt)`, cancelled it and aborted once microtasks flush, and no chunk, even one queued in the bind's turn, is consumed or parsed; before the headers a later reply records only its Retry-After and its body is never read; either way `storedNow` is never called, nothing unbinds, X's Retry-After is recorded under X's key, and Y's round completes normally
 
 #### Scenario: The coordinator re-checks after the fetch resolves
 
@@ -173,7 +173,7 @@ The coordinator alone SHALL issue and compare the generation, incrementing it on
 #### Scenario: Retry-After in a dropped reply
 
 - **WHEN** a round is abandoned (superseded, identity-changed, unbound or `storedServerChanged`) at 5 seconds, and its headers arrive at 10 seconds with 429 or 503 and `Retry-After`, or no headers arrive by 15 seconds
-- **THEN** the first records the deadline under the round's stored origin key (holding that origin only), reads no body and cancels the stream; the second aborts at 15 seconds and records nothing
+- **THEN** no transport abort fires at 5 seconds; in the first the fetch returns `Superseded` with `retryAt` and the coordinator records it once under the round's stored origin key (holding that origin only), no body is read, and the transport aborts after the headers; the second returns `Superseded(null)` and aborts at 15 seconds, recording nothing
 
 #### Scenario: No usable stored server
 
