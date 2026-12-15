@@ -20,6 +20,7 @@ These facts were read on `origin/main` (`d268eb8f`) and each task re-verifies th
 | photos 14 (intelligence hook, 14.1/14.2) | No | No `document_extras`, embedding, `EmbeddingSpace` or `PhotoIntelligence` is used. |
 | photos 15 (person filter) | No | No `person=` and no person data. |
 | photos 16.1 (sources, document building) | Overlaps, does not duplicate | This change ships the asset source for the shipped fields only. It does not tick 16.1 or edit its text. When 16.1 is implemented it extends `search.rs` (place names, extras, embeddings, album source) and owns any widening of `library` to `view`. Test names here differ from 16.1's named tests. |
+| photos 17.1 (resolvers, surface, settings, snapshot) | Overlaps, does not duplicate | This change ships only the `photos/asset` resolver that search needs to render hits. It does not tick 17.1 or edit its text, gate or unticked state. 17.1 later extends `resolve.rs` with the other resolvers, the `ClientSurface`, settings and the snapshot source; when it lands, its test `resolve::tests::invisible_asset_in_not_found` must hold for the resolver added here. Resolver test names here differ from 17.1's. |
 | photos 16.2 (facade, status) | No | The app uses core search. The resolver supplies the "drop the caller's hidden assets" behavior the facade would otherwise add. |
 | photos 20 (OpenAPI and Dart client) | No | No route changes. The generated `CoreApi.search` and `PhotosApi.getAssetThumbnail` already ship. |
 | photos 10.1b, 10.2d, 11, 7.x, 6.2 | No | Not read. Search reads shipped asset rows and the shipped thumbnail route. |
@@ -98,4 +99,4 @@ Nothing new is written to disk and nothing is exported: the index is derived and
 - Search-and-activity cannot report a disabled module; the empty-result probe adds one request only for empty first pages.
 - Archived assets are searchable and appear in results although the Library timeline hides them; this follows photos D8 and is stated in the guide.
 - A clip-only viewer cannot find the clip by search although the timeline shows it as an ordinary video; this is a conservative residual.
-- The submission hooks touch `derive.rs` and `ingest.rs`; if the group exceeds the size target it splits at task 3.1 and 3.2.
+- The submission hooks touch `derive.rs` and `ingest.rs`, which the ingestion track owns. Group 3 therefore requires coordinator sequencing with the ingestion owner before it starts, and its edits are limited to one-line calls into `search::submit` and `search::remove` at the existing state transitions, with all logic in `search.rs`; the transitions themselves are not redesigned. If the group exceeds the size target it splits at task 3.1 and 3.2.

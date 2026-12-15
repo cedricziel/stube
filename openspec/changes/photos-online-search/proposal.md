@@ -4,7 +4,7 @@
 
 A signed-in person cannot find a photo in the Photos app by typing. Core search is shipped (`GET /api/v1/search`, `core_search`, the generated Dart `CoreApi.search`), but Photos contributes no `SearchSource` and no `ObjectResolver`, so core search returns no `photos/asset` result today: documents are never indexed, and a hit without a resolver is dropped at render time.
 
-The planned route to Photos search is photos group 16 ("Search source, facade and status") and mobile-apps task 19.3 ("Search screen through core search restricted to `photos/asset`"). Both are gated behind unfinished work this outcome does not need: place names (photos group 9), the intelligence hook (14), the person filter (15), the OpenAPI/Dart client group (20) and the timeline screen (19.1, 19.2). This change defines the smallest independently usable slice that lets a person search their own photos, open a result in the existing still preview and return to the results with Back, online only. It leaves group 16, task 19.3 and every other existing requirement and gate untouched.
+The planned route to Photos search is photos group 16 ("Search source, facade and status"), whose resolver prerequisite is photos task 17.1, and mobile-apps task 19.3 ("Search screen through core search restricted to `photos/asset`"). Both are gated behind unfinished work this outcome does not need: place names (photos group 9), the intelligence hook (14), the person filter (15), the OpenAPI/Dart client group (20) and the timeline screen (19.1, 19.2). This change defines the smallest independently usable slice that lets a person search their own photos, open a result in the existing still preview and return to the results with Back, online only. It leaves group 16, task 19.3 and every other existing requirement and gate untouched.
 
 ## What Changes
 
@@ -23,7 +23,7 @@ The planned route to Photos search is photos group 16 ("Search source, facade an
 
 ### Modified Capabilities
 
-- None. Photos group 16, photos `photo-search`, mobile-apps task 19.3 and `photos-online-library` keep their text, gates and ticks. Group 16.1 later extends the source this change adds (place names, intelligence extras, embeddings, the album source, and a possible widening of the permission to `view`); group 16.2 later adds the Photos facade.
+- None. Photos groups 16 and 17, photos `photo-search`, mobile-apps task 19.3 and `photos-online-library` keep their text, gates and ticks. Group 16.1 later extends the source this change adds, and task 17.1 later extends the resolver it adds (place names, intelligence extras, embeddings, the album source, and a possible widening of the permission to `view`); group 16.2 later adds the Photos facade.
 
 ## Impact
 
