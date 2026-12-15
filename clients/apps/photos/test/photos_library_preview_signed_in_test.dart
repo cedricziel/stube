@@ -493,7 +493,11 @@ Future<Finder> _showJune(WidgetTester tester) async {
         .isNotEmpty,
   );
   final older = find.byKey(const ValueKey('photos-library-older-action'));
-  await tester.ensureVisible(older);
+  await tester.scrollUntilVisible(
+    older,
+    100,
+    scrollable: find.byType(Scrollable).first,
+  );
   await tester.tap(older);
   final tile = find.byKey(ValueKey('photos-library-item-${_item(6, 0).id}'));
   await settle(tester, done: () => tile.evaluate().isNotEmpty);
@@ -1788,4 +1792,191 @@ void main() {
       expect(tester.takeException(), isNull);
     });
   }
+
+  for (final decode in [false, true]) {
+    Future<void> openError(
+      WidgetTester tester,
+      _LibraryClient client, {
+      VoidCallback? whileLoading,
+    }) async {
+      final held = Completer<http.StreamedResponse>();
+      client.heldPreviewResponse = held;
+      await tester.tap(await _showJune(tester));
+      await settle(tester, done: () => client.previewStarted.isCompleted);
+      whileLoading?.call();
+      held.complete(
+        decode
+            ? http.StreamedResponse(
+                Stream.value(const [1, 2, 3]),
+                200,
+                headers: {'content-type': 'image/png'},
+              )
+            : _problemResponse(500, type: 'urn:stube:problem:internal'),
+      );
+      await settle(
+        tester,
+        done: () => find.text('Retry').evaluate().isNotEmpty,
+      );
+    }
+
+    final kind = decode ? 'decode' : 'request';
+    testWidgets('preview_${kind}_error_fits_short_landscape_at_double_text', (
+      tester,
+    ) async {
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      addTearDown(tester.platformDispatcher.clearAllTestValues);
+      final locks = (await tester.runAsync(
+        () => Directory.systemTemp.createTemp('photos-short-error'),
+      ))!;
+      addTearDown(() => tester.runAsync(() => locks.delete(recursive: true)));
+      final active = await _session(tester, locks);
+      final client = _LibraryClient()..autoPreviewBytes = true;
+      addTearDown(client.close);
+      await tester.pumpWidget(_app(_screen(session: active, client: client)));
+      await openError(
+        tester,
+        client,
+        whileLoading: () {
+          tester.view.physicalSize = const Size(640, 240);
+          tester.platformDispatcher.textScaleFactorTestValue = 2;
+        },
+      );
+
+      expect(tester.takeException(), isNull);
+      client.heldPreviewResponse = null;
+      await tester.ensureVisible(find.text('Retry'));
+      await tester.tap(find.text('Retry'));
+      await _visibleDecodedPreview(tester);
+      expect(_previewRequests(client), hasLength(2));
+    });
+
+    testWidgets('preview_${kind}_error_is_a_live_region_outside_image_label', (
+      tester,
+    ) async {
+      final semantics = tester.ensureSemantics();
+      final locks = (await tester.runAsync(
+        () => Directory.systemTemp.createTemp('photos-live-error'),
+      ))!;
+      addTearDown(() => tester.runAsync(() => locks.delete(recursive: true)));
+      final active = await _session(tester, locks);
+      final client = _LibraryClient();
+      addTearDown(client.close);
+      await tester.pumpWidget(_app(_screen(session: active, client: client)));
+      FocusNode? focusWhileLoading;
+      await openError(
+        tester,
+        client,
+        whileLoading: () =>
+            focusWhileLoading = FocusManager.instance.primaryFocus,
+      );
+
+      final title = decode ? 'Could not display preview' : 'Slow down';
+      final flags = tester
+          .getSemantics(find.text(title))
+          .getSemanticsData()
+          .flagsCollection;
+      expect(flags.isLiveRegion, isTrue);
+      expect(flags.isImage, isFalse);
+      expect(find.semantics.byLabel('Photo preview'), findsNothing);
+      expect(FocusManager.instance.primaryFocus, focusWhileLoading);
+      semantics.dispose();
+    });
+  }
+
+  testWidgets('preview_and_thumbnail_transfers_release_slots_in_the_sdk', (
+    tester,
+  ) async {
+    final locks = (await tester.runAsync(
+      () => Directory.systemTemp.createTemp('photos-transfer-release'),
+    ))!;
+    addTearDown(() => tester.runAsync(() => locks.delete(recursive: true)));
+    final active = await _session(tester, locks);
+    final client = _LibraryClient();
+    addTearDown(client.close);
+    final sdk = _sdkClient(active, client);
+    final id = _item(6, 0).id;
+    Future<Stream<List<int>>> preview(ThumbnailTransfer transfer) =>
+        sdk.getAssetThumbnail(
+          assetId: id,
+          variant: 'preview',
+          version: 'v1',
+          transfer: transfer,
+        );
+    const wait = Duration(seconds: 2);
+    await tester.runAsync(() async {
+      client.autoPreviewBytes = true;
+      final completed = ThumbnailTransfer();
+      await (await preview(completed)).drain<void>();
+      await completed.released.timeout(wait);
+
+      client.previewResponses.add(
+        _problemResponse(500, type: 'urn:stube:problem:internal'),
+      );
+      final failed = ThumbnailTransfer();
+      await expectLater(preview(failed), throwsA(isA<StubeProblem>()));
+      await failed.released.timeout(wait);
+
+      client.autoPreviewBytes = false;
+      final cancelled = ThumbnailTransfer();
+      final subscription = (await preview(cancelled)).listen((_) {});
+      cancelled.cancel();
+      await subscription.cancel();
+      await cancelled.released.timeout(wait);
+    });
+  });
+
+  testWidgets('thumbnail_queue_advances_when_sdk_transfers_release', (
+    tester,
+  ) async {
+    final locks = (await tester.runAsync(
+      () => Directory.systemTemp.createTemp('photos-queue-release'),
+    ))!;
+    addTearDown(() => tester.runAsync(() => locks.delete(recursive: true)));
+    final active = await _session(tester, locks);
+    final client = _LibraryClient();
+    addTearDown(client.close);
+    final sdk = _sdkClient(active, client);
+    final loader = PhotosLibraryThumbnailLoader(
+      accountKey: active.record.accountId,
+      fetch:
+          ({
+            required assetId,
+            required thumbV,
+            required transfer,
+            required canSendRequest,
+          }) => sdk.getAssetThumbnail(
+            assetId: assetId,
+            variant: 'thumb',
+            version: thumbV,
+            transfer: transfer,
+            canSendRequest: canSendRequest,
+          ),
+    );
+    addTearDown(loader.dispose);
+    for (var n = 0; n < 9; n++) {
+      loader.demand(_item(6, n));
+    }
+    int thumbnailRequests() => client.requests
+        .where((request) => request.url.path.endsWith('/thumbnail/thumb'))
+        .length;
+    await tester.runAsync(() async {
+      for (var i = 0; i < 80; i++) {
+        if (thumbnailRequests() == 9 && loader.inFlight == 0) break;
+        await Future<void>.delayed(const Duration(milliseconds: 25));
+      }
+    });
+
+    expect(thumbnailRequests(), 9, reason: 'queued requests started');
+    expect(loader.inFlight, 0);
+  });
 }
+
+OwnerAlbumContentsClient _sdkClient(AccountSession s, _LibraryClient http) =>
+    OwnerAlbumContentsClient(
+      session: s,
+      httpClient: http,
+      isCurrent: () => true,
+      onAuthenticationFailure: (_) async {},
+      endSessionOnAuthenticationFailure: false,
+    );

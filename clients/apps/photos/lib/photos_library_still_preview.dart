@@ -517,14 +517,10 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
                     child: Image(
                       image: _image!,
                       fit: BoxFit.contain,
-                      errorBuilder: (context, error, stackTrace) =>
-                          _previewError(
-                            const StubeProblem(
-                              type: 'urn:stube:problem:internal',
-                              title: 'Could not display preview',
-                              status: 500,
-                            ),
-                          ),
+                      errorBuilder: (context, error, stackTrace) {
+                        _showDecodeFailure(_image!);
+                        return const SizedBox.shrink();
+                      },
                     ),
                   )
                 : _previewError(_problem!),
@@ -534,12 +530,33 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
     );
   }
 
-  Widget _previewError(StubeProblem problem) => ConstrainedBox(
-    constraints: const BoxConstraints(maxWidth: 480),
-    child: StubeProblemView(
-      problem: problem,
-      onRetry: _retry,
-      now: widget.now,
+  void _showDecodeFailure(MemoryImage image) {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !identical(_image, image)) return;
+      PaintingBinding.instance.imageCache.evict(image);
+      setState(() {
+        _image = null;
+        _problem = const StubeProblem(
+          type: 'urn:stube:problem:internal',
+          title: 'Could not display preview',
+          status: 500,
+        );
+      });
+    });
+  }
+
+  Widget _previewError(StubeProblem problem) => SingleChildScrollView(
+    child: Semantics(
+      liveRegion: true,
+      container: true,
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 480),
+        child: StubeProblemView(
+          problem: problem,
+          onRetry: _retry,
+          now: widget.now,
+        ),
+      ),
     ),
   );
 }
