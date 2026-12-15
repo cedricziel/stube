@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:photos/photos_library_month_loader.dart';
 import 'package:photos/photos_library_screen.dart';
+import 'package:photos/photos_library_status.dart';
 import 'package:stube_core/stube_core.dart';
 import 'package:stube_ui/stube_ui.dart';
 
@@ -1547,6 +1548,96 @@ void main() {
       expect(reads['2026-03'], 1);
       expect(find.text('Rendered 2026-03'), findsOneWidget);
       expect(find.text(marchId), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'photos_library_screen_duplicate_retry_uses_the_rendered_month_intent',
+    (tester) async {
+      final activeSession = await session(tester);
+      final heldApril = Completer<PhotosTimelineBucketContents>();
+      final reads = <String, int>{};
+      var indexReads = 0;
+      const aprilId = 'stube:photos:asset:018f0f3e-8b2a-7c11-9a4d-6d10a2b3c4dc';
+      await tester.pumpWidget(
+        app(
+          screen(
+            session: activeSession,
+            readBuckets: () async {
+              indexReads++;
+              return buckets([
+                '2026-07',
+                '2026-06',
+                '2026-05',
+                '2026-04',
+                '2026-03',
+              ]);
+            },
+            readMonth: (key) {
+              final count = reads.update(
+                key,
+                (value) => value + 1,
+                ifAbsent: () => 1,
+              );
+              switch (key) {
+                case '2026-07':
+                case '2026-06':
+                case '2026-05':
+                  return Future.value(month(const [], key));
+                case '2026-04':
+                  if (count == 1) {
+                    throw const StubeProblem(
+                      type: 'urn:stube:problem:unavailable',
+                      title: 'Month unavailable',
+                      status: 503,
+                    );
+                  }
+                  if (count == 2) return heldApril.future;
+                  return Future.value(month([aprilId], key));
+                default:
+                  return Future.value(month(const [], key));
+              }
+            },
+            renderMonth: (_, key, items, loadOlder) => ListView(
+              children: [
+                Text('Rendered $key'),
+                for (final item in items) Text(item.id),
+                TextButton(onPressed: loadOlder, child: const Text('Older')),
+              ],
+            ),
+          ),
+        ),
+      );
+      await pumpUpdates(tester);
+      expect(indexReads, 4);
+      expect(reads['2026-04'], 1);
+
+      final retry = tester
+          .widget<PhotosLibraryStatusView>(find.byType(PhotosLibraryStatusView))
+          .onRetry!;
+      retry();
+      retry();
+      await tester.pump();
+      expect(find.text('Loading your library'), findsOneWidget);
+      expect(indexReads, 4);
+      expect(reads['2026-04'], 2);
+
+      heldApril.complete(month([aprilId], '2026-04'));
+      await pumpUpdates(tester);
+      expect(indexReads, 4);
+      expect(reads['2026-04'], 2);
+      expect(find.text('Rendered 2026-04'), findsOneWidget);
+      expect(find.text(aprilId), findsOneWidget);
+
+      final refresh = tester
+          .widget<RefreshIndicator>(find.byType(RefreshIndicator))
+          .onRefresh;
+      final refreshFuture = refresh();
+      await pumpUpdates(tester);
+      await refreshFuture;
+      expect(indexReads, 5);
+      expect(find.text('Rendered 2026-04'), findsOneWidget);
+      expect(find.text(aprilId), findsOneWidget);
     },
   );
 

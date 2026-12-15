@@ -109,6 +109,7 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
   String? _retryMonth;
   String? _retryMonthSourceKey;
   PhotosLibraryStatus? _status;
+  PhotosLibraryStatus? _retryIntentInFlight;
   final _revalidatedMissingMonths = <String>{};
   Object? _handledError;
   PhotosLibraryRequest? _handledRequest;
@@ -1426,49 +1427,64 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
     });
   }
 
-  Future<void> _retry() async {
-    if (_retryIsBlocked) {
-      final continuation = _pendingIndexContinuation;
-      _scheduleRetryAtDeadline(
-        refreshIndex: _retryIndex || _retryMonth == null,
-        olderSourceKey: continuation?.olderSourceKey,
-        retryMonth: _retryMonth ?? continuation?.retryMonth,
-        retrySourceKey: _retryMonthSourceKey ?? continuation?.retrySourceKey,
-        explicitRetry: true,
+  VoidCallback _retryCallbackFor(PhotosLibraryStatus status) =>
+      () => unawaited(_retry(status));
+
+  Future<void> _retry(PhotosLibraryStatus renderedStatus) async {
+    if (!identical(_status, renderedStatus) ||
+        renderedStatus is! PhotosLibraryRetryable ||
+        identical(_retryIntentInFlight, renderedStatus)) {
+      return;
+    }
+    _retryIntentInFlight = renderedStatus;
+    try {
+      if (_retryIsBlocked) {
+        final continuation = _pendingIndexContinuation;
+        _scheduleRetryAtDeadline(
+          refreshIndex: _retryIndex || _retryMonth == null,
+          olderSourceKey: continuation?.olderSourceKey,
+          retryMonth: _retryMonth ?? continuation?.retryMonth,
+          retrySourceKey: _retryMonthSourceKey ?? continuation?.retrySourceKey,
+          explicitRetry: true,
+        );
+        return;
+      }
+      final deferred = _takeDeferredRetryIntent();
+      if (deferred != null) {
+        final retryTarget = _retryMonth;
+        final retrySource = _retryMonthSourceKey;
+        final intent = deferred.refreshIndex && retryTarget != null
+            ? (
+                refreshIndex: deferred.refreshIndex,
+                olderSourceKey: deferred.olderSourceKey,
+                retryMonth: deferred.retryMonth ?? retryTarget,
+                retrySourceKey: deferred.retrySourceKey ?? retrySource,
+              )
+            : deferred;
+        await _runDeferredRetryIntent(intent, _loader, widget.session);
+        return;
+      }
+      if (_retryIndex || _retryMonth == null) {
+        await _loadLatest(
+          resetMissingMonthRetries: true,
+          autoSkipEmptyMonth: _autoSkipEmptyMonthGeneration == _loadGeneration,
+          preservePendingContinuation: true,
+        );
+        return;
+      }
+      final month = _retryMonth!;
+      await _retryMonthRequest(
+        month,
+        _loader,
+        widget.session,
+        _loadGeneration,
+        sourceKey: _retryMonthSourceKey,
       );
-      return;
+    } finally {
+      if (identical(_retryIntentInFlight, renderedStatus)) {
+        _retryIntentInFlight = null;
+      }
     }
-    final deferred = _takeDeferredRetryIntent();
-    if (deferred != null) {
-      final retryTarget = _retryMonth;
-      final retrySource = _retryMonthSourceKey;
-      final intent = deferred.refreshIndex && retryTarget != null
-          ? (
-              refreshIndex: deferred.refreshIndex,
-              olderSourceKey: deferred.olderSourceKey,
-              retryMonth: deferred.retryMonth ?? retryTarget,
-              retrySourceKey: deferred.retrySourceKey ?? retrySource,
-            )
-          : deferred;
-      await _runDeferredRetryIntent(intent, _loader, widget.session);
-      return;
-    }
-    if (_retryIndex || _retryMonth == null) {
-      await _loadLatest(
-        resetMissingMonthRetries: true,
-        autoSkipEmptyMonth: _autoSkipEmptyMonthGeneration == _loadGeneration,
-        preservePendingContinuation: true,
-      );
-      return;
-    }
-    final month = _retryMonth!;
-    await _retryMonthRequest(
-      month,
-      _loader,
-      widget.session,
-      _loadGeneration,
-      sourceKey: _retryMonthSourceKey,
-    );
   }
 
   Future<void> _retryMonthRequest(
@@ -1648,7 +1664,7 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
             child: _scrollableStatus(
               PhotosLibraryStatusView(
                 status: _status!,
-                onRetry: _retry,
+                onRetry: _retryCallbackFor(_status!),
                 now: widget.now,
               ),
             ),
@@ -1659,7 +1675,9 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
       content = _scrollableStatus(
         PhotosLibraryStatusView(
           status: status,
-          onRetry: status is PhotosLibraryRetryable ? _retry : null,
+          onRetry: status is PhotosLibraryRetryable
+              ? _retryCallbackFor(status)
+              : null,
           now: widget.now,
         ),
       );
