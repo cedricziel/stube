@@ -4,10 +4,16 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
 import 'package:material_ui/material_ui.dart';
+import 'package:photos/photos_library_month_loader.dart';
+import 'package:photos/photos_library_screen.dart';
 import 'package:photos/photos_library_still_preview.dart';
+import 'package:photos/photos_library_thumbnail_loader.dart';
 import 'package:stube_core/stube_core.dart';
 import 'package:stube_ui/stube_ui.dart';
+
+import 'support/app_fixture.dart';
 
 PhotosTimelineBucketItem _item(int n) => PhotosTimelineBucketItem.fromJson({
   'archived': false,
@@ -280,4 +286,293 @@ void main() {
     expect(host.client.requested, [a.id, b.id]);
     expect(touched, isEmpty, reason: 'bytes and decoded images stay in memory');
   });
+
+  late _Screen screen;
+
+  Future<void> openScreen(WidgetTester tester) async {
+    final locks = (await tester.runAsync(
+      () => Directory.systemTemp.createTemp('photos-still-fetch'),
+    ))!;
+    addTearDown(() => tester.runAsync(() => locks.delete(recursive: true)));
+    screen = _Screen(tester, await _session(tester, locks));
+    addTearDown(screen.close);
+    await screen.open();
+  }
+
+  testWidgets(
+    'photos_library_still_429_holds_viewer_preview_requests_until_retry_after',
+    (tester) async {
+      await openScreen(tester);
+      await screen.openPreview(a);
+      screen.client.answer(a, 429);
+      await settle(
+        tester,
+        done: () => find.text('Retry in 30 s').evaluate().isNotEmpty,
+      );
+
+      expect(screen.move(PhotosLibraryStillDirection.next), isTrue);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(find.text('Retry in 30 s'), findsOneWidget, reason: 'B is held');
+      expect(screen.client.requestedIds, [a.id], reason: 'no request for B');
+
+      screen.clock = screen.clock.add(const Duration(seconds: 31));
+      await tester.pump(const Duration(seconds: 1));
+      expect(screen.client.requestedIds, [a.id]);
+      await tester.tap(find.text('Retry'));
+      await tester.pump();
+      expect(screen.client.requestedIds, [a.id, b.id], reason: 'exactly one');
+    },
+  );
+
+  testWidgets(
+    'photos_library_still_429_on_a_then_back_then_fresh_open_of_b_requests_b_while_a_stays_held',
+    (tester) async {
+      await openScreen(tester);
+      await screen.openPreview(a);
+      screen.client.answer(a, 429);
+      await settle(
+        tester,
+        done: () => find.text('Retry in 30 s').evaluate().isNotEmpty,
+      );
+      await tester.tap(find.byTooltip('Back to Library'));
+      await tester.pumpAndSettle();
+
+      await screen.openPreview(b);
+      expect(screen.client.requestedIds, [a.id, b.id], reason: 'B is not held');
+
+      expect(screen.move(PhotosLibraryStillDirection.previous), isTrue);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(find.text('Retry in 30 s'), findsOneWidget, reason: 'A is held');
+      expect(screen.client.requestedIds, [a.id, b.id], reason: 'none for A');
+
+      screen.clock = screen.clock.add(const Duration(seconds: 31));
+      await tester.pump(const Duration(seconds: 1));
+      expect(screen.client.requestedIds, [a.id, b.id]);
+      await tester.tap(find.text('Retry'));
+      await tester.pump();
+      expect(screen.client.requestedIds, [a.id, b.id, a.id]);
+    },
+  );
+
+  testWidgets(
+    'photos_library_still_driver_move_then_late_429_for_a_does_not_hold_b',
+    (tester) async {
+      await openScreen(tester);
+      await screen.openPreview(a);
+      screen.move(PhotosLibraryStillDirection.next);
+      await settle(tester, done: () => screen.client.requested(b));
+      screen.client.answer(a, 429);
+      await settle(tester);
+      expect(find.textContaining('Retry in'), findsNothing);
+      expect(find.text('Still preview'), findsOneWidget);
+
+      screen.client.answer(b, 200);
+      await settle(
+        tester,
+        done: () => find.byType(Image).evaluate().isNotEmpty,
+      );
+      expect(find.byType(Image), findsOneWidget);
+      expect(screen.move(PhotosLibraryStillDirection.next), isTrue);
+      await tester.pump();
+      expect(screen.client.requestedIds, [a.id, b.id, c.id], reason: 'no hold');
+      expect(find.textContaining('Retry in'), findsNothing);
+    },
+  );
+
+  testWidgets(
+    'photos_library_still_move_then_b_429_then_back_and_reopen_b_stays_held',
+    (tester) async {
+      await openScreen(tester);
+      await screen.openPreview(a);
+      screen.move(PhotosLibraryStillDirection.next);
+      await settle(tester, done: () => screen.client.requested(b));
+      screen.client.answer(b, 429);
+      await settle(
+        tester,
+        done: () => find.text('Retry in 30 s').evaluate().isNotEmpty,
+      );
+      await tester.tap(find.byTooltip('Back to Library'));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(ValueKey('photos-library-item-${b.id}')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(find.text('Retry in 30 s'), findsOneWidget, reason: 'B is held');
+      expect(screen.client.requestedIds, [a.id, b.id], reason: 'none for B');
+
+      screen.clock = screen.clock.add(const Duration(seconds: 31));
+      await tester.pump(const Duration(seconds: 1));
+      expect(screen.client.requestedIds, [a.id, b.id]);
+      await tester.tap(find.text('Retry'));
+      await tester.pump();
+      expect(screen.client.requestedIds, [a.id, b.id, b.id]);
+    },
+  );
+}
+
+Future<AccountSession> _session(WidgetTester tester, Directory locks) async {
+  final server = serverAt(home);
+  final tokens = TokenManager.forAccount(
+    server: server.origin,
+    accountId: subject,
+    secrets: FakeSecrets(),
+    httpClient: silentNetwork(),
+    tokenEndpoint: server.metadata!.tokenEndpoint,
+    clientId: 'stube-app-photos',
+    lockDirectory: locks,
+  );
+  await tester.runAsync(
+    () => tokens.adopt(
+      TokenSet(
+        accessToken: accessToken,
+        refreshToken: refreshToken,
+        expiresAt: DateTime.now().add(const Duration(hours: 1)),
+        scopes: const ['photos:read'],
+      ),
+      SignedInAccount(
+        subject: subject,
+        sessionId: 'fetch-session',
+        household: 'stube:identity:household:h1',
+      ),
+      server: server.origin,
+    ),
+  );
+  return AccountSession(
+    record: AccountRecord(
+      server: Uri.parse(home),
+      accountId: subject,
+      name: 'Synthetic Alex',
+    ),
+    server: server,
+    tokens: tokens,
+  );
+}
+
+/// Holds each preview request until the test answers it, keyed by asset.
+class _HeldHttp extends http.BaseClient {
+  final requestedIds = <String>[];
+  final _held = <String, Completer<http.StreamedResponse>>{};
+
+  bool requested(PhotosTimelineBucketItem item) =>
+      requestedIds.contains(item.id);
+
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) {
+    final local = request.url.path.split('/assets/').last.split('/').first;
+    final id = 'stube:photos:asset:$local';
+    requestedIds.add(id);
+    return (_held[id] = Completer<http.StreamedResponse>()).future;
+  }
+
+  void answer(PhotosTimelineBucketItem item, int status) {
+    _held[item.id]!.complete(switch (status) {
+      200 => http.StreamedResponse(Stream.value(_png), 200),
+      _ => http.StreamedResponse(
+        Stream.value(
+          utf8.encode(
+            jsonEncode({
+              'type': 'urn:stube:problem:rate-limited',
+              'title': 'Slow down',
+              'status': status,
+            }),
+          ),
+        ),
+        status,
+        headers: const {
+          'content-type': 'application/problem+json',
+          'retry-after': '30',
+        },
+      ),
+    });
+  }
+
+  @override
+  void close() {}
+}
+
+class _Screen {
+  _Screen(this._tester, this.session);
+
+  final WidgetTester _tester;
+  final AccountSession session;
+  final client = _HeldHttp();
+  final driver = PhotosLibraryStillPreviewDriver();
+  var clock = DateTime.utc(2026, 7, 5, 12);
+
+  bool move(PhotosLibraryStillDirection direction) =>
+      driver.debugMoveStillPreview(direction);
+
+  Future<void> open() async {
+    final items = [for (var n = 1; n <= 3; n++) _item(n)];
+    await _tester.pumpWidget(
+      MaterialApp(
+        theme: StubeTheme.light(),
+        home: Scaffold(
+          body: PhotosLibraryScreen(
+            session: session,
+            now: () => clock,
+            createLoader: (active) => PhotosLibraryMonthLoader(
+              readBuckets: () async => PhotosTimelineBucketList.fromJson({
+                'buckets': [
+                  {'count': 3, 'etag': 'april', 'key': '2026-04'},
+                ],
+              }),
+              readMonth: (_) async => PhotosTimelineBucketContents.fromJson({
+                'items': [
+                  for (final item in items)
+                    {
+                      'archived': false,
+                      'favourite': false,
+                      'has_motion': false,
+                      'id': item.id,
+                      'kind': 'photo',
+                      'taken_local': item.takenLocal,
+                      'thumb_v': item.thumbV,
+                    },
+                ],
+              }),
+              isSessionCurrent: () => true,
+              refreshGeneration: () => 1,
+            ),
+            isSessionActive: (_) => true,
+            createThumbnailLoader: (active, _) => PhotosLibraryThumbnailLoader(
+              accountKey: active.record.accountId,
+              fetch: ({
+                required assetId,
+                required thumbV,
+                required transfer,
+                required canSendRequest,
+              }) async => Stream<List<int>>.value(_png),
+            ),
+            createPreviewClient: ({required session, required isCurrent}) =>
+                OwnerAlbumContentsClient(
+                  session: session,
+                  httpClient: client,
+                  isCurrent: isCurrent,
+                  onAuthenticationFailure: (_) async {},
+                  endSessionOnAuthenticationFailure: false,
+                ),
+            stillPreviewDriver: driver,
+          ),
+        ),
+      ),
+    );
+    await settle(
+      _tester,
+      done: () => find
+          .byKey(ValueKey('photos-library-item-${_item(1).id}'))
+          .evaluate()
+          .isNotEmpty,
+    );
+  }
+
+  Future<void> openPreview(PhotosTimelineBucketItem item) async {
+    final before = client.requestedIds.length;
+    await _tester.tap(find.byKey(ValueKey('photos-library-item-${item.id}')));
+    await settle(_tester, done: () => client.requestedIds.length > before);
+  }
+
+  void close() => client.close();
 }

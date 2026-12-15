@@ -2131,6 +2131,7 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
       return;
     }
     final current = ValueNotifier<PhotosTimelineBucketItem>(item);
+    final hold = ValueNotifier<DateTime?>(null);
     final route = MaterialPageRoute<void>(
       // A route transition paints a cached snapshot of the page, so a photo revoked
       // while the route animates would stay on screen until the animation ends.
@@ -2144,6 +2145,7 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
           generation: generation,
           item: shown,
           createClient: createClient,
+          hold: hold,
         ),
       ),
     );
@@ -2200,6 +2202,7 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
     required int generation,
     required PhotosTimelineBucketItem item,
     required PhotosLibraryPreviewClientFactory createClient,
+    required ValueNotifier<DateTime?> hold,
   }) => PhotosLibraryStillPreview(
     session: session,
     item: item,
@@ -2214,8 +2217,16 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
         owner.containsAcceptedItem(accepted, item),
     createClient: createClient,
     now: widget.now ?? DateTime.now,
-    retryDeadline: () => _previewRetryDeadline(session, item),
+    retryDeadline: () {
+      final own = _previewRetryDeadline(session, item);
+      final viewer = hold.value;
+      final now = (widget.now ?? DateTime.now)();
+      if (viewer == null || !viewer.isAfter(now)) return own;
+      return own != null && own.isAfter(viewer) ? own : viewer;
+    },
     onRetryAfter: (deadline) {
+      final held = hold.value;
+      if (held == null || deadline.isAfter(held)) hold.value = deadline;
       final key = _previewRetryKey(session, item);
       final previous = _previewRetryDeadlines[key];
       if (previous == null || deadline.isAfter(previous)) {
