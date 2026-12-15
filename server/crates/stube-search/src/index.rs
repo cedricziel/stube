@@ -171,6 +171,15 @@ enum Provider<'a> {
 }
 
 impl<'p> Provider<'p> {
+    /// Whether `summary` may be shown for `type_name`: a search-only provider's summary
+    /// must name the type it serves, since nothing else vouches for it.
+    fn serves(self, summary: &ObjectSummary, type_name: &str) -> bool {
+        match self {
+            Self::Resolver(_) => true,
+            Self::Search(_) => summary.r#type == type_name,
+        }
+    }
+
     fn summarize<'a>(
         self,
         ctx: &'a ModuleCtx,
@@ -1162,7 +1171,9 @@ impl SearchService {
             match provider.summarize(&context, scope, &group).await {
                 Ok(found) => {
                     for summary in found {
-                        if group.iter().any(|id| id == &summary.id) {
+                        if group.iter().any(|id| id == &summary.id)
+                            && provider.serves(&summary, &type_name)
+                        {
                             summaries.insert(summary.id.clone(), summary);
                         }
                     }
@@ -1175,7 +1186,7 @@ impl SearchService {
                         {
                             Ok(found) => {
                                 for summary in found {
-                                    if summary.id == *id {
+                                    if summary.id == *id && provider.serves(&summary, &type_name) {
                                         summaries.insert(summary.id.clone(), summary);
                                     }
                                 }
@@ -2924,6 +2935,8 @@ mod tests {
     struct StrayingSummaries {
         stray: GlobalId,
         retry: bool,
+        /// Stamps the requested ids with a `notes/other` summary type instead.
+        wrong_type: bool,
         seen: Arc<std::sync::Mutex<Vec<Uuid>>>,
     }
 
@@ -2946,13 +2959,16 @@ mod tests {
                 return Box::pin(async { Err(Problem::core(CoreProblem::NotFound)) });
             }
             let foreign = GlobalId::from_parts(MODULE, "other", ids[0].uuid()).unwrap();
+            let kind = if self.wrong_type {
+                "notes/other"
+            } else {
+                "notes/note"
+            };
             let summaries = ids
                 .iter()
                 .cloned()
                 .chain([self.stray.clone(), foreign])
-                .map(|id| {
-                    ObjectSummary::new(id, "notes/note", "Stray", "note", at(), "/notes/stray")
-                })
+                .map(|id| ObjectSummary::new(id, kind, "Stray", "note", at(), "/notes/stray"))
                 .collect();
             Box::pin(async move { Ok(summaries) })
         }
@@ -2971,6 +2987,7 @@ mod tests {
                     StrayingSummaries {
                         stray: self.0.stray.clone(),
                         retry: self.0.retry,
+                        wrong_type: self.0.wrong_type,
                         seen: self.0.seen.clone(),
                     },
                 )),
@@ -2985,13 +3002,18 @@ mod tests {
     }
 
     /// Renders `requested` through a provider that strays, and returns what rendering kept.
-    async fn render_through_straying(retry: bool, requested: &[Uuid]) -> Vec<GlobalId> {
+    async fn render_through_straying(
+        retry: bool,
+        wrong_type: bool,
+        requested: &[Uuid],
+    ) -> Vec<GlobalId> {
         let stray = GlobalId::from_parts(MODULE, "note", object(99)).unwrap();
         let mut registry = Registry::default();
         registry
             .register(Box::new(Straying(StrayingSummaries {
                 stray,
                 retry,
+                wrong_type,
                 seen: Arc::default(),
             })))
             .unwrap();
@@ -3023,7 +3045,7 @@ mod tests {
     #[tokio::test]
     async fn summaries_for_unrequested_or_foreign_ids_are_dropped() {
         // One id: the batch call answers directly with strays alongside it.
-        let kept = render_through_straying(false, &[object(1)]).await;
+        let kept = render_through_straying(false, false, &[object(1)]).await;
 
         assert_eq!(
             kept,
@@ -3034,7 +3056,7 @@ mod tests {
     #[tokio::test]
     async fn summaries_for_unrequested_or_foreign_ids_are_dropped_after_a_not_found_retry() {
         // Two ids: the batch answers `not-found`, and each id is retried alone.
-        let kept = render_through_straying(true, &[object(1), object(2)]).await;
+        let kept = render_through_straying(true, false, &[object(1), object(2)]).await;
 
         assert_eq!(
             kept,
@@ -3043,6 +3065,17 @@ mod tests {
                 GlobalId::from_parts(MODULE, "note", object(2)).unwrap(),
             ]
         );
+    }
+
+    #[tokio::test]
+    async fn summary_naming_a_wrong_type_for_a_requested_id_is_dropped() {
+        // The exact requested id, stamped `notes/other`: dropped on the batch path.
+        let batch = render_through_straying(false, true, &[object(1)]).await;
+        // And on the individual-retry path after a `not-found` batch.
+        let retried = render_through_straying(true, true, &[object(1), object(2)]).await;
+
+        assert!(batch.is_empty(), "{batch:?}");
+        assert!(retried.is_empty(), "{retried:?}");
     }
 
     /// Summaries that record every id they are asked about.
