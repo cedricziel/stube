@@ -317,6 +317,9 @@ final class DiscoveryAvailability {
   final Server? Function(Uri key) _lookup;
   final _events = StreamController<DiscoverySnapshot>.broadcast();
   final _lastKnown = <(Uri, String), Map<String, Map<String, Object?>>>{};
+
+  /// Retry-After deadline per normalized origin, kept in memory across accounts and generations.
+  final _holds = <Uri, DateTime>{};
   DiscoveryIdentity? _identity;
   var _generation = 0;
   var _requestIds = 0;
@@ -374,10 +377,14 @@ final class DiscoveryAvailability {
     if (!_stored(identity.origin)) {
       return _unbound(old, DiscoveryDiscard.identityChanged);
     }
+    final hold = _holdAhead(identity.origin);
+    if (hold != null) {
+      return _heldBind(old, hold);
+    }
     return _send(old, DiscoveryDiscard.identityChanged);
   }
 
-  /// Runs a round for a foreground or a manual retry of the bound identity (rows 1, 2, 4, 5, 6, 7).
+  /// Runs a round for a foreground or a manual retry of the bound identity (rows 1 to 7).
   Future<DiscoveryResult> refresh(DiscoveryTrigger trigger) {
     if (trigger != DiscoveryTrigger.foreground &&
         trigger != DiscoveryTrigger.manualRetry) {
@@ -395,6 +402,10 @@ final class DiscoveryAvailability {
     }
     if (!_stored(_identity!.origin)) {
       return _unbound(_detach(), DiscoveryDiscard.storedServerChanged);
+    }
+    final hold = _holdAhead(_identity!.origin);
+    if (hold != null) {
+      return Future.value(_result(null, hold));
     }
     if (foreground &&
         inWindow &&
@@ -448,8 +459,29 @@ final class DiscoveryAvailability {
     _capabilities = null;
   }
 
-  DiscoveryResult _result([DiscoveryDiscard? discard]) =>
-      DiscoveryResult(_snapshot, _snapshot.generation, discardReason: discard);
+  DiscoveryResult _result([DiscoveryDiscard? discard, DateTime? heldUntil]) =>
+      DiscoveryResult(
+        _snapshot,
+        _snapshot.generation,
+        discardReason: discard,
+        heldUntil: heldUntil,
+      );
+
+  /// Row 3: this origin's Retry-After deadline, if it is still ahead; one reached counts as past.
+  DateTime? _holdAhead(Uri key) {
+    final deadline = _holds[key];
+    return deadline != null && deadline.isAfter(_clock()) ? deadline : null;
+  }
+
+  /// Row 3 for a bind: bound, `failed(rateLimited, hold)`, no confirmation, nothing sent.
+  Future<DiscoveryResult> _heldBind(_Round? old, DateTime hold) {
+    _status = DiscoveryStatus.failed;
+    _failure = DiscoveryFailureReason.rateLimited;
+    _retryAt = hold;
+    _publish();
+    _discard(old, DiscoveryDiscard.identityChanged);
+    return Future.value(_result(null, hold));
+  }
 
   /// Abandons the round in flight in this turn; its callers complete when [_discard] runs, each
   /// stamped with its own round's generation, never the current one.
@@ -547,6 +579,9 @@ final class DiscoveryAvailability {
         _failure = reason;
         _retryAt = retryAt;
         round.failure = reason;
+        if (retryAt != null) {
+          _holds[round.key] = retryAt;
+        }
       case DiscoveryFetchSuperseded():
         _status = DiscoveryStatus.failed;
         _failure = DiscoveryFailureReason.unreachable;

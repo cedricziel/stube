@@ -2,6 +2,7 @@ import 'package:stube_core/stube_core.dart';
 import 'package:test/test.dart';
 
 import 'support/availability_rig.dart';
+import 'support/discovery_wire.dart' show reply;
 
 typedef _T = DiscoveryTrigger;
 
@@ -353,5 +354,65 @@ void main() {
         });
       });
     }
+  });
+
+  group('row 3', () {
+    void limited(Rig rig) {
+      rig.bind(hostX);
+      rig.held[0].complete(reply(429, '', {'retry-after': '60'}));
+      rig.flush();
+    }
+
+    final until = t0.add(const Duration(seconds: 60));
+
+    for (final trigger in [_T.foreground, _T.manualRetry]) {
+      test(
+        'decision_table_row_3_${trigger == _T.foreground ? 'foreground' : 'manual_retry'}',
+        () {
+          withRig((rig) {
+            limited(rig);
+            rig.advance(const Duration(seconds: 5));
+            final before = rig.availability.snapshot;
+            final out = rig.refresh(trigger);
+            rig.flush();
+            expect(rig.requests, 1);
+            expect(out.result!.heldUntil, until);
+            expect(out.result!.discarded || out.result!.confirms, isFalse);
+            expect(out.result!.shared, isNull);
+            expect(identical(rig.availability.snapshot, before), isTrue);
+          });
+        },
+      );
+    }
+
+    test('decision_table_row_3_bind', () {
+      withRig((rig) {
+        limited(rig);
+        final out = rig.bind(hostX, account: 'b', trigger: _T.accountChange);
+        rig.flush();
+        expect(rig.requests, 1);
+        expect(out.result!.heldUntil, until);
+        expect(out.result!.confirms, isFalse);
+        final snapshot = rig.availability.snapshot;
+        expect(snapshot.status, DiscoveryStatus.failed);
+        expect(snapshot.failure, DiscoveryFailureReason.rateLimited);
+        expect(snapshot.retryAt, until);
+        expect(snapshot.confirmation, isNull);
+      });
+    });
+
+    test('decision_table_row_3_unbind', () {
+      withRig((rig) {
+        limited(rig);
+        rig.bind(hostX, account: 'b', trigger: _T.accountChange);
+        final events = <DiscoverySnapshot>[];
+        rig.availability.snapshots.listen(events.add);
+        rig.availability.unbind(reason: DiscoveryUnbind.signOut);
+        rig.flush();
+        expect(rig.availability.snapshot.status, DiscoveryStatus.idle);
+        expect(events.map((e) => e.status), [DiscoveryStatus.idle]);
+        expect(rig.requests, 1);
+      });
+    });
   });
 }
