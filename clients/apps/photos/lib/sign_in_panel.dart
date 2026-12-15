@@ -18,14 +18,20 @@ class SignInAttempt {
   final SignInFlow _flow;
   final int _turn;
   bool _left = false;
+  bool _commitAccepted = false;
 
   /// Set when adoption starts so another attempt cannot overlap its commit.
   bool _kept = false;
 
   /// Whether the person has not chosen anything else since the attempt started and the panel it
-  /// started from is still on screen. An abandoned attempt keeps nothing, writes nothing and shows
-  /// nothing.
-  bool get isCurrent => !_left && !_flow._closed && _turn == _flow.generation();
+  /// started from is still on screen, or the attempt is already being kept. An abandoned attempt
+  /// keeps nothing, writes nothing and shows nothing.
+  bool get isCurrent =>
+      !_left && (!_flow._closed || _kept) && _turn == _flow.generation();
+
+  /// Whether the account record and credentials were committed, so the attempt can no longer be
+  /// abandoned.
+  bool get commitAccepted => _commitAccepted;
 }
 
 /// The one browser sign-in a page allows at a time. The page owns it; a panel only asks to
@@ -75,8 +81,14 @@ class SignInFlow extends ChangeNotifier {
   /// panel is gone while the tree is being rebuilt, and whatever shows next reads [running] when
   /// it builds. A kept attempt stays running until its guarded adoption settles.
   void leave(SignInAttempt attempt) {
-    attempt._left = true;
+    // A regular sign-in that has already been kept outlives its panel while
+    // adoption settles. Reauthentication still has its owning route guard in
+    // [isAttemptCurrent], so dismissing that route before commit abandons it.
+    if (!attempt._kept) attempt._left = true;
   }
+
+  /// Records that [attempt] crossed its irrevocable commit boundary.
+  void acceptCommit(SignInAttempt attempt) => attempt._commitAccepted = true;
 
   /// Marks [attempt] as the one being kept and holds the page.
   void keep(SignInAttempt attempt) {
@@ -126,6 +138,7 @@ class SignInPanel extends StatefulWidget {
     required this.httpClient,
     required this.flow,
     required this.onSignedIn,
+    this.onCommitAccepted,
     this.canAdopt,
     this.isAttemptCurrent,
     this.onUseAnotherAddress,
@@ -162,6 +175,10 @@ class SignInPanel extends StatefulWidget {
 
   /// Called with the session once it is stored.
   final void Function(AccountSession session) onSignedIn;
+
+  /// Runs when credential and account-record writes have crossed their
+  /// irrevocable commit boundary.
+  final VoidCallback? onCommitAccepted;
 
   /// Validates a completed identity before account state is adopted.
   final bool Function(Server server, SignInSucceeded result)? canAdopt;
@@ -216,8 +233,11 @@ class _SignInPanelState extends State<SignInPanel> {
     final onSignedIn = widget.onSignedIn;
     final canAdopt = widget.canAdopt;
     final isAttemptCurrent = widget.isAttemptCurrent;
+    final onCommitAccepted = widget.onCommitAccepted;
     bool current() =>
-        mounted && attempt.isCurrent && (isAttemptCurrent?.call() ?? true);
+        (mounted || attempt._kept) &&
+        attempt.isCurrent &&
+        (isAttemptCurrent?.call() ?? true);
     setState(() => _outcome = null);
     final client = OAuthClient(
       server: server,
@@ -247,7 +267,15 @@ class _SignInPanelState extends State<SignInPanel> {
             break;
           }
           flow.keep(attempt);
-          switch (await sessions.adopt(server, done, isCurrent: current)) {
+          switch (await sessions.adopt(
+            server,
+            done,
+            isCurrent: current,
+            onCommitAccepted: () {
+              flow.acceptCommit(attempt);
+              onCommitAccepted?.call();
+            },
+          )) {
             case SessionAdopted(:final session):
               signedIn = session;
             case AdoptFailed(:final failure):
@@ -270,7 +298,7 @@ class _SignInPanelState extends State<SignInPanel> {
     } finally {
       flow.end(attempt);
     }
-    if (!current()) {
+    if (!current() && !(signedIn != null && attempt.commitAccepted)) {
       return;
     }
     if (signedIn != null) {

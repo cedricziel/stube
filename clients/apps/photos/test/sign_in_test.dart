@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -31,9 +32,15 @@ class _Sessions extends AccountSessions {
     Server server,
     SignInSucceeded result, {
     bool Function()? isCurrent,
+    FutureOr<void> Function()? onCommitAccepted,
   }) async => refuse
       ? const AdoptFailed(AdoptFailure.noRefreshToken)
-      : super.adopt(server, result, isCurrent: isCurrent);
+      : super.adopt(
+          server,
+          result,
+          isCurrent: isCurrent,
+          onCommitAccepted: onCommitAccepted,
+        );
 }
 
 void main() {

@@ -27,11 +27,17 @@ class _Sessions extends AccountSessions {
     Server server,
     SignInSucceeded result, {
     bool Function()? isCurrent,
+    FutureOr<void> Function()? onCommitAccepted,
   }) async {
     final failure = refuse;
     return failure != null
         ? AdoptFailed(failure)
-        : super.adopt(server, result, isCurrent: isCurrent);
+        : super.adopt(
+            server,
+            result,
+            isCurrent: isCurrent,
+            onCommitAccepted: onCommitAccepted,
+          );
   }
 }
 
