@@ -102,7 +102,7 @@ void main() {
     expect(loader.indexedRenditionCount(refreshed), isNull);
   });
 
-  test('photos_library_replaces_smaller_month_body_and_keeps_empty', () async {
+  test('photos_library_replaces_smaller_or_empty_month_body', () async {
     const orderedIds = [
       'stube:photos:asset:018f0f3e-8b2a-7c11-9a4d-6d10a2b3c4d7',
       'stube:photos:asset:018f0f3e-8b2a-7c11-9a4d-6d10a2b3c4d5',

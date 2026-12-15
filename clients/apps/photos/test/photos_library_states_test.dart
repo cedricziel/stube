@@ -11,7 +11,7 @@ import 'package:photos/photos_library_thumbnail_loader.dart';
 import 'package:stube_core/stube_core.dart';
 import 'package:stube_ui/stube_ui.dart';
 
-import 'support/app_fixture.dart';
+import 'support/library_session.dart';
 
 http.Response _problem(String name, int status) => http.Response(
   jsonEncode({
@@ -28,44 +28,6 @@ http.Response _json(Object body) => http.Response(
   200,
   headers: {'content-type': 'application/json'},
 );
-
-Future<AccountSession> _session(WidgetTester tester, Directory locks) async {
-  final server = serverAt(home);
-  final tokens = TokenManager.forAccount(
-    server: server.origin,
-    accountId: subject,
-    secrets: FakeSecrets(),
-    httpClient: silentNetwork(),
-    tokenEndpoint: server.metadata!.tokenEndpoint,
-    clientId: 'stube-app-photos',
-    lockDirectory: locks,
-  );
-  await tester.runAsync(
-    () => tokens.adopt(
-      TokenSet(
-        accessToken: accessToken,
-        refreshToken: refreshToken,
-        expiresAt: DateTime.now().add(const Duration(hours: 1)),
-        scopes: const ['photos:read'],
-      ),
-      SignedInAccount(
-        subject: subject,
-        sessionId: 'synthetic-session',
-        household: 'stube:identity:household:h1',
-      ),
-      server: server.origin,
-    ),
-  );
-  return AccountSession(
-    record: AccountRecord(
-      server: Uri.parse(home),
-      accountId: subject,
-      name: 'Synthetic Alex',
-    ),
-    server: server,
-    tokens: tokens,
-  );
-}
 
 PhotosLibraryClient _client(AccountSession session, http.Client client) =>
     PhotosLibraryClient(
@@ -139,7 +101,9 @@ void main() {
       return respond(request);
     });
     addTearDown(client.close);
-    await tester.pumpWidget(_library(await _session(tester, locks), client));
+    await tester.pumpWidget(
+      _library(await librarySession(tester, locks), client),
+    );
     expect(find.text('Loading your library'), findsOneWidget);
     await _pump(tester);
     return requests;
