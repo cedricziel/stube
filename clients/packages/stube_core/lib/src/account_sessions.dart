@@ -98,6 +98,9 @@ enum AdoptFailure {
   /// the account reads as having a pending sign-in until a later sign-in
   /// succeeds.
   inconsistent,
+
+  /// The sign-in attempt ended before adoption committed; nothing was kept.
+  abandoned,
 }
 
 /// Why [AccountSessions.restore] could not restore an account right now.
@@ -386,8 +389,17 @@ class AccountSessions {
   /// on the server's own origin and the previous session id is known and
   /// differs from the new one (revoking a token also ends its session, which
   /// a re-sign-in in the same browser session shares). A failed revocation
-  /// changes nothing locally.
-  Future<AdoptResult> adopt(Server server, SignInSucceeded result) async {
+  /// changes nothing locally. When [isCurrent] is supplied, adoption checks
+  /// that the owning attempt remains current before writes and rolls back if
+  /// it ends before the account commit completes.
+  Future<AdoptResult> adopt(
+    Server server,
+    SignInSucceeded result, {
+    bool Function()? isCurrent,
+  }) async {
+    bool current() => isCurrent?.call() ?? true;
+
+    if (!current()) return const AdoptFailed(AdoptFailure.abandoned);
     final metadata = server.metadata;
     if (metadata == null) {
       return const AdoptFailed(AdoptFailure.serverNotReady);
@@ -437,6 +449,14 @@ class AccountSessions {
             began = true;
           },
           commit: () async => previous = await _accounts.upsert(record),
+          rollback: () async {
+            final before = previous;
+            if (before == null) {
+              await _accounts.remove(record.accountKey);
+            } else {
+              await _accounts.upsert(before);
+            }
+          },
           end: (committed) async {
             if (committed || !earlierMarker) {
               // A marker an earlier sign-in left says the stored token and
@@ -455,6 +475,7 @@ class AccountSessions {
             }
           },
         ),
+        isCurrent: current,
       );
     } on AdoptRefused catch (refused) {
       return AdoptFailed(switch (refused.problem) {
@@ -463,6 +484,7 @@ class AccountSessions {
         AdoptProblem.accountLocked => AdoptFailure.accountLocked,
         AdoptProblem.lockUnavailable ||
         AdoptProblem.secretStoreUnavailable => AdoptFailure.storageUnavailable,
+        AdoptProblem.abandoned => AdoptFailure.abandoned,
         _ => AdoptFailure.inconsistent,
       });
     } on Object {

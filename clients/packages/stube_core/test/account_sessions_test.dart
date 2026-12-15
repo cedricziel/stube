@@ -256,6 +256,25 @@ void main() {
     expect(hooks.calls, isEmpty);
   });
 
+  test(
+    'adopt_abandoned_after_secret_write_rolls_back_every_side_effect',
+    () async {
+      var current = true;
+      store.afterWrite = (_) async {
+        current = false;
+      };
+
+      final result = await sessions().adopt(
+        _server(),
+        _signedIn(),
+        isCurrent: () => current,
+      );
+
+      expect(result, _failed(AdoptFailure.abandoned));
+      expectNothingStored();
+    },
+  );
+
   test('adopt_refuses_an_issuer_that_is_not_the_server_origin', () async {
     final result = await sessions().adopt(
       _server(issuer: 'https://evil.example.test'),

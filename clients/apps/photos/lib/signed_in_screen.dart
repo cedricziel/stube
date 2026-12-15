@@ -33,6 +33,7 @@ class SignedInScreen extends StatefulWidget {
     this.accountChoices = const [],
     this.libraryContentBuilder,
     this.onLibraryReturned,
+    this.onLibraryWillHide,
     this.busy = false,
     super.key,
   });
@@ -72,6 +73,9 @@ class SignedInScreen extends StatefulWidget {
 
   /// Called after the active account deliberately returns from Albums to Library.
   final void Function(AccountSession session)? onLibraryReturned;
+
+  /// Invalidates pending Library work before Albums becomes visible.
+  final void Function(AccountSession session)? onLibraryWillHide;
 
   /// Whether an account action is already running.
   final bool busy;
@@ -235,6 +239,8 @@ class _SignedInScreenState extends State<SignedInScreen> {
           onAccount: () => _pickAccount(context, renderedSession),
           onLibraryReturned: () =>
               widget.onLibraryReturned?.call(renderedSession),
+          onLibraryWillHide: () =>
+              widget.onLibraryWillHide?.call(renderedSession),
           notice: notice,
         );
       }

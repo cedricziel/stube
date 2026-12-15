@@ -1419,9 +1419,10 @@ class AppRootState extends State<AppRoot> {
         !identical(_libraryRefreshSession, session)) {
       return;
     }
-    // Hiding the retained Library invalidates its outstanding reads before a
-    // late 401 can refresh credentials. Returning starts one fresh index read.
-    _libraryRequestGeneration++;
+    // Hide is invalidated synchronously by the navigation callback before the
+    // inherited visibility update reaches the retained screen. The return
+    // callback advances freshness together with its one refresh request.
+    if (!visible) _libraryRequestGeneration++;
   }
 
   void _onLibraryReturned(AccountSession session) {
@@ -1431,6 +1432,7 @@ class AppRootState extends State<AppRoot> {
         _libraryRefreshSession = session;
         _libraryRefreshRequest = 0;
       }
+      _libraryRequestGeneration++;
       _libraryRefreshRequest++;
     });
   }
@@ -1453,50 +1455,84 @@ class AppRootState extends State<AppRoot> {
     _libraryReauthenticationOpen = true;
     final capturedChoice = _choice;
     var wrongAccount = false;
+    var routeDismissed = false;
     try {
       final replacement = await showDialog<AccountSession>(
         context: context,
-        builder: (dialogContext) => Scaffold(
-          appBar: AppBar(
-            title: const Text('Sign in again to view your library'),
-            leading: IconButton(
-              tooltip: 'Cancel sign-in',
-              onPressed: () => Navigator.of(dialogContext).pop(),
-              icon: const Icon(Icons.close),
-            ),
-          ),
-          body: SafeArea(
-            child: Center(
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 480),
-                child: SignInPanel(
-                  key: const ValueKey<String>('photos-library-reauth'),
-                  server: expected.server,
-                  title:
-                      'Sign in to ${canonicalOrigin(expected.server.origin)}',
-                  sessions: services.sessions,
-                  browser: widget.browser,
-                  httpClient: widget.httpClient,
-                  flow: _flow,
-                  busy: _saving,
-                  onSignedIn: (session) {
-                    if (!_isActiveSession(expected) ||
-                        _choice != capturedChoice) {
-                      Navigator.of(dialogContext).pop();
-                      return;
-                    }
-                    if (!_isLibraryReplacement(expected, session)) {
-                      wrongAccount = true;
-                      Navigator.of(dialogContext).pop();
-                      return;
-                    }
-                    Navigator.of(dialogContext).pop(session);
-                  },
+        builder: (dialogContext) {
+          final route = ModalRoute.of(dialogContext);
+          bool routeIsCurrent() =>
+              mounted &&
+              _isActiveSession(expected) &&
+              _choice == capturedChoice &&
+              !routeDismissed &&
+              dialogContext.mounted &&
+              route?.isActive == true &&
+              route?.isCurrent == true;
+          bool canAdopt(Server server, SignInSucceeded result) {
+            if (!routeIsCurrent()) return false;
+            final issuer = server.metadata?.issuer;
+            final matches =
+                canonicalOrigin(server.origin) == expected.record.server &&
+                issuer != null &&
+                canonicalOrigin(issuer) == expected.record.server &&
+                accountKeyFor(server.origin, result.account.subject) ==
+                    expected.record.accountKey;
+            if (!matches) wrongAccount = true;
+            return matches;
+          }
+
+          return PopScope<Object?>(
+            canPop: true,
+            onPopInvokedWithResult: (didPop, _) {
+              if (didPop) routeDismissed = true;
+            },
+            child: Scaffold(
+              appBar: AppBar(
+                title: const Text('Sign in again to view your library'),
+                leading: IconButton(
+                  tooltip: 'Cancel sign-in',
+                  onPressed: routeIsCurrent()
+                      ? () {
+                          routeDismissed = true;
+                          Navigator.of(dialogContext).pop();
+                        }
+                      : null,
+                  icon: const Icon(Icons.close),
+                ),
+              ),
+              body: SafeArea(
+                child: Center(
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 480),
+                    child: SignInPanel(
+                      key: const ValueKey<String>('photos-library-reauth'),
+                      server: expected.server,
+                      title:
+                          'Sign in to ${canonicalOrigin(expected.server.origin)}',
+                      sessions: services.sessions,
+                      browser: widget.browser,
+                      httpClient: widget.httpClient,
+                      flow: _flow,
+                      busy: _saving,
+                      canAdopt: canAdopt,
+                      isAttemptCurrent: routeIsCurrent,
+                      onSignedIn: (session) {
+                        if (!routeIsCurrent()) return;
+                        if (!_isLibraryReplacement(expected, session)) {
+                          wrongAccount = true;
+                          Navigator.of(dialogContext).pop();
+                          return;
+                        }
+                        Navigator.of(dialogContext).pop(session);
+                      },
+                    ),
+                  ),
                 ),
               ),
             ),
-          ),
-        ),
+          );
+        },
         barrierDismissible: true,
         useRootNavigator: true,
         routeSettings: const RouteSettings(name: 'photos.library-reauth'),
@@ -1963,6 +1999,7 @@ class AppRootState extends State<AppRoot> {
           libraryContentBuilder:
               widget.libraryContentBuilder ?? _buildLibraryContent,
           onLibraryReturned: _onLibraryReturned,
+          onLibraryWillHide: _beginLibraryRefresh,
         ),
     };
   }

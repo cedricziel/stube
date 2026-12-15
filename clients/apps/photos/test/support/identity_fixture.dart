@@ -89,10 +89,14 @@ class FakeBrowser implements BrowserAuthenticator {
 
 /// A Stube server that discovers, publishes its keys and mints tokens for [subject].
 class FakeServer {
-  FakeServer(this.key);
+  FakeServer(this.key, {String? signedInSubject})
+    : identitySubject = signedInSubject ?? subject;
 
   /// The key the ID tokens are signed with and the JWKS publishes.
   final JsonWebKey key;
+
+  /// The verified account minted by this fake identity server.
+  final String identitySubject;
 
   /// The browser whose last request holds the `nonce` the ID token must echo.
   late FakeBrowser browser;
@@ -162,13 +166,13 @@ class FakeServer {
         : browser.opened.last.queryParameters['nonce'];
     final input =
         '${_segment({'alg': 'RS256', 'typ': 'JWT', 'kid': key.keyId})}.'
-        '${_segment({'iss': home, 'aud': appClientId, 'sub': subject, 'sid': 'session-1', 'name': 'Alex', 'exp': DateTime.now().add(const Duration(minutes: 10)).millisecondsSinceEpoch ~/ 1000, 'nonce': nonce})}';
+        '${_segment({'iss': home, 'aud': appClientId, 'sub': identitySubject, 'sid': 'session-1', 'name': 'Alex', 'exp': DateTime.now().add(const Duration(minutes: 10)).millisecondsSinceEpoch ~/ 1000, 'nonce': nonce})}';
     final signature = _base64Url(
       key.sign(utf8.encode(input), algorithm: 'RS256'),
     );
     return {
       'access_token':
-          'e30.${_segment({'sub': subject, 'sid': 'session-1', 'hh': 'stube:identity:household:h1'})}.sig',
+          'e30.${_segment({'sub': identitySubject, 'sid': 'session-1', 'hh': 'stube:identity:household:h1'})}.sig',
       'refresh_token': refreshToken,
       'id_token': '$input.$signature',
       'token_type': 'Bearer',

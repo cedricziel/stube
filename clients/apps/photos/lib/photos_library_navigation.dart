@@ -16,6 +16,7 @@ class PhotosLibraryNavigation extends StatefulWidget {
     required this.accountName,
     required this.onAccount,
     this.onLibraryReturned,
+    this.onLibraryWillHide,
     this.notice,
     super.key,
   });
@@ -35,6 +36,10 @@ class PhotosLibraryNavigation extends StatefulWidget {
   /// Runs only when the person switches from Albums back to Library.
   final VoidCallback? onLibraryReturned;
 
+  /// Invalidates Library requests before a retained Albums destination is
+  /// shown, without waiting for inherited visibility dependencies.
+  final VoidCallback? onLibraryWillHide;
+
   /// One account-scoped AppRoot notice, announced once as a live region.
   final String? notice;
 
@@ -48,10 +53,13 @@ class _PhotosLibraryNavigationState extends State<PhotosLibraryNavigation> {
   final _albumsBucket = PageStorageBucket();
   final _libraryController = ScrollController();
   final _albumsController = ScrollController();
+  final _libraryVisibility = ValueNotifier(true);
   int _current = 0;
 
   void _selectDestination(int index) {
     if (index == _current) return;
+    _libraryVisibility.value = index == 0;
+    if (_current == 0 && index == 1) widget.onLibraryWillHide?.call();
     final returningToLibrary = _current == 1 && index == 0;
     setState(() => _current = index);
     if (returningToLibrary) widget.onLibraryReturned?.call();
@@ -65,6 +73,7 @@ class _PhotosLibraryNavigationState extends State<PhotosLibraryNavigation> {
 
   @override
   void dispose() {
+    _libraryVisibility.dispose();
     _libraryController.dispose();
     _albumsController.dispose();
     super.dispose();
@@ -80,6 +89,7 @@ class _PhotosLibraryNavigationState extends State<PhotosLibraryNavigation> {
           controller: _libraryController,
           child: PhotosLibraryVisibility(
             visible: _current == 0,
+            visibility: _libraryVisibility,
             child: widget.library,
           ),
         ),

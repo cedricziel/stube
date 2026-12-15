@@ -27,10 +27,13 @@ class _Sessions extends AccountSessions {
   final bool refuse;
 
   @override
-  Future<AdoptResult> adopt(Server server, SignInSucceeded result) async =>
-      refuse
+  Future<AdoptResult> adopt(
+    Server server,
+    SignInSucceeded result, {
+    bool Function()? isCurrent,
+  }) async => refuse
       ? const AdoptFailed(AdoptFailure.noRefreshToken)
-      : super.adopt(server, result);
+      : super.adopt(server, result, isCurrent: isCurrent);
 }
 
 void main() {
