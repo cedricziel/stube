@@ -380,17 +380,19 @@ void main() {
   ) async {
     final lib = _Library();
     final secondIndex = Completer<http.StreamedResponse>();
-    Completer<http.StreamedResponse>? heldMonth;
+    final lateBody = Completer<http.StreamedResponse>();
     var second = false;
     lib.serve = (request) {
       final path = request.url.path;
       if (path.contains('/thumbnail/')) return Future.value(_png());
       if (path == _index) {
-        return second ? secondIndex.future : Future.value(_months(['2026-07']));
+        return second
+            ? secondIndex.future
+            : Future.value(_months(['2026-07', '2026-06']));
       }
-      final held = heldMonth;
-      heldMonth = null;
-      return held?.future ?? Future.value(_month([second ? 5 : 1]));
+      return !second && path.endsWith('2026-06')
+          ? lateBody.future
+          : Future.value(_month([second ? 5 : 1]));
     };
     final first = await librarySession(tester, locks);
     final other = await librarySession(tester, locks, account: 'other');
@@ -401,8 +403,12 @@ void main() {
     final image = _thumb(tester, 1);
     expect(_decoded(image), isTrue);
 
-    final lateBody = heldMonth = Completer<http.StreamedResponse>();
-    await _pull(tester);
+    await tester.tap(find.byKey(const ValueKey('photos-library-older-action')));
+    await _settle(tester);
+    expect(lib.reads('$_index/2026-06'), 1);
+    expect(lateBody.isCompleted, isFalse);
+    expect(_tiles(tester), {_id(1)});
+    expect(_decoded(image), isTrue);
     second = true;
     current = other;
     await tester.pumpWidget(_library(lib, other, isSessionActive: isActive));

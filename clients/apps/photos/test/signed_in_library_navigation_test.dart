@@ -1958,6 +1958,8 @@ void main() {
       expect(_libraryTileIds(tester), {alexAsset, alexLate});
       expect(decoded(alexImage), isTrue);
       final oldLibrary = tester.state(find.byType(PhotosLibraryScreen));
+      expect(_thumbnailRequests(requests, alexLate), hasLength(1));
+      expect(lateThumbnail.isCompleted, isFalse);
 
       await tester.tap(find.byTooltip('Account'));
       await tester.pump();
