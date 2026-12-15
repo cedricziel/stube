@@ -45,4 +45,4 @@ The post-filter bound is the existing `check_budget`, counted from the request's
 
 ## Open decisions (all unapproved)
 
-`design.md` "Decisions needing approval" lists them: the rule and its case (iii) residual, the pre-filter bound, response padding, and (O5) whether the landed fix lets `photos-online-search` group 2 rely on it. O5 is the user's decision alone, taken after both per-path disclosure rows are presented, and it gates no work in this change. Merging this text approves none of them.
+`design.md` "Decisions needing approval" lists them: the rule and its case (iii) residual, the pre-filter bound, response padding, and (O5) whether the landed fix lets `photos-online-search` group 2 rely on it. O5 is the user's decision alone, taken after both per-path disclosure rows are presented, and it gates no work in this change. Accepting the case (iii) residual covers only what remains after the fix lands; before production group 1 is on `main`, an acceptance that `photos-online-search` relies on must explicitly cover the wider behavior on `main` too (design O5). Merging this text approves none of them.
