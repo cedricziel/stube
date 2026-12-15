@@ -2654,6 +2654,245 @@ mod tests {
         assert_eq!(page.next_cursor, None);
     }
 
+    impl Fixture {
+        /// Inserts one indexed row per `(object, updated_at)` in one transaction.
+        async fn index_rows(&self, rows: &[(Uuid, OffsetDateTime)]) {
+            let mut tx = self.begin().await;
+            for (object, updated_at) in rows {
+                sqlx::query(
+                    "INSERT INTO core.search_documents \
+                     (household_id, object_id, kind, revision, title, body, lang, facets, \
+                      created_at, updated_at, generation, tsv) \
+                     VALUES ($1, $2, 'notes/note', 1, 'note', 'body', 'simple', '{}', $3, $3, 1, \
+                             to_tsvector('simple', 'note body'))",
+                )
+                .bind(self.household)
+                .bind(object)
+                .bind(updated_at)
+                .execute(tx.conn())
+                .await
+                .unwrap();
+            }
+            tx.commit().await.unwrap();
+        }
+    }
+
+    /// `parts` as a row string, e.g. `[('R', 2), ('O', 3)]` is `RROOO`.
+    fn rows(parts: &[(char, usize)]) -> String {
+        parts
+            .iter()
+            .map(|(class, count)| class.to_string().repeat(*count))
+            .collect()
+    }
+
+    /// The 1-based row of an object `object(row)` made.
+    fn row_of(id: Uuid) -> usize {
+        usize::try_from(id.as_u128() & 0xffff_ffff_ffff).unwrap()
+    }
+
+    /// What one browse request returned and which fetches it made.
+    struct Step {
+        /// The rows of the returned items.
+        rows: Vec<usize>,
+        cursor: Option<String>,
+        /// The `check_batch` sizes of the request (post-filter fetches that returned rows).
+        fetches: Vec<usize>,
+        /// The rows each resolver call received, one entry per rendered batch.
+        asked: Vec<Vec<usize>>,
+    }
+
+    /// A browse table, rows newest first. `R` renders, `O` is authorized but omitted by the
+    /// resolver, `D` is denied. Row `n` is `object(n)`.
+    struct Table {
+        fixture: Fixture,
+        resolved: ResolvedLog,
+        listing: ListedObjects,
+        limit: u32,
+        fetches_seen: std::cell::Cell<usize>,
+        asked_seen: std::cell::Cell<usize>,
+    }
+
+    impl Table {
+        /// A post-filter table (`prefilter` false: the caller's visible set is unbounded) or
+        /// a pre-filter one over the `R` and `O` rows, with `scan_window`, `check_budget`
+        /// and the page `limit` stated by the test.
+        async fn new(
+            prefilter: bool,
+            scan_window: u32,
+            check_budget: u32,
+            limit: u32,
+            spec: &str,
+        ) -> Self {
+            let classes: Vec<char> = spec.chars().collect();
+            let omitted = (1..=classes.len())
+                .filter(|row| classes[row - 1] == 'O')
+                .map(|row| object(row as u128))
+                .collect();
+            let resolved = ResolvedLog::default();
+            let config = SearchConfig {
+                scan_window,
+                check_budget,
+                post_filter_floor_ms: 0,
+                ..SearchConfig::default()
+            };
+            let fixture =
+                Fixture::with_config(config, recording_contributions(omitted, resolved.clone()))
+                    .await;
+            let mut indexed = Vec::new();
+            let mut visible = Vec::new();
+            for (index, class) in classes.iter().enumerate() {
+                let id = object(index as u128 + 1);
+                indexed.push((id, at_seconds(-i64::try_from(index).unwrap())));
+                if *class != 'D' {
+                    fixture.authz.grant(id, true);
+                    visible.push(id);
+                }
+            }
+            fixture.index_rows(&indexed).await;
+            let listing = if prefilter {
+                ListedObjects::page(visible, None)
+            } else {
+                ListedObjects::all()
+            };
+            Self {
+                fixture,
+                resolved,
+                listing,
+                limit,
+                fetches_seen: std::cell::Cell::new(0),
+                asked_seen: std::cell::Cell::new(0),
+            }
+        }
+
+        /// One request after `cursor`, with the fetches it made.
+        async fn page(&self, cursor: Option<&str>) -> Step {
+            self.fixture.authz.listing(self.listing.clone());
+            let mut query = SearchQuery::default();
+            query.limit = Some(self.limit);
+            query.cursor = cursor.map(str::to_owned);
+            let page = self.fixture.search(query).await;
+            let sizes = self.fixture.authz.batch_sizes();
+            let asked = self.resolved.lock().unwrap().clone();
+            Step {
+                rows: page.items.iter().map(|hit| row_of(hit.id.uuid())).collect(),
+                cursor: page.next_cursor,
+                fetches: sizes[self.fetches_seen.replace(sizes.len())..].to_vec(),
+                asked: asked[self.asked_seen.replace(asked.len())..]
+                    .iter()
+                    .map(|ids| ids.iter().copied().map(row_of).collect())
+                    .collect(),
+            }
+        }
+
+        /// Every request until `next_cursor` is `null`.
+        async fn walk(&self) -> Vec<Step> {
+            let mut steps: Vec<Step> = Vec::new();
+            loop {
+                let cursor = steps.last().and_then(|step| step.cursor.clone());
+                if !steps.is_empty() && cursor.is_none() {
+                    return steps;
+                }
+                assert!(steps.len() < 20, "the walk does not end");
+                steps.push(self.page(cursor.as_deref()).await);
+            }
+        }
+    }
+
+    /// The items and whether a cursor followed, per page of `steps`.
+    fn shape(steps: &[Step]) -> Vec<(Vec<usize>, bool)> {
+        steps
+            .iter()
+            .map(|step| (step.rows.clone(), step.cursor.is_some()))
+            .collect()
+    }
+
+    fn lengths(asked: &[Vec<usize>]) -> Vec<usize> {
+        asked.iter().map(Vec::len).collect()
+    }
+
+    // [T] pins of today's behavior, replaced by their [R] targets in the commit that adds
+    // the lookahead.
+
+    #[tokio::test]
+    async fn browse_prefilter_full_page_with_omitted_tail_has_cursor_to_an_empty_page() {
+        let table = Table::new(true, 5, 2000, 2, "RROOO").await;
+
+        let steps = table.walk().await;
+
+        assert_eq!(shape(&steps), [(vec![1, 2], true), (vec![], false)]);
+        assert_eq!(lengths(&steps[0].asked), [5]);
+    }
+
+    #[tokio::test]
+    async fn browse_prefilter_exact_scan_window_without_tail_has_cursor_to_an_empty_page() {
+        let table = Table::new(true, 5, 2000, 5, "RRRRR").await;
+
+        let steps = table.walk().await;
+
+        assert_eq!(
+            shape(&steps),
+            [(vec![1, 2, 3, 4, 5], true), (vec![], false)]
+        );
+    }
+
+    #[tokio::test]
+    async fn browse_postfilter_authorized_batch_with_omitted_tail_has_cursor_to_an_empty_page() {
+        let table = Table::new(false, 500, 2000, 2, &rows(&[('R', 2), ('O', 10)])).await;
+
+        let steps = table.walk().await;
+
+        assert_eq!(shape(&steps), [(vec![1, 2], true), (vec![], false)]);
+        assert_eq!(steps[0].fetches, [8]);
+    }
+
+    #[tokio::test]
+    async fn browse_postfilter_authorized_batch_with_denied_tail_has_cursor_to_an_empty_page() {
+        let spec = rows(&[('R', 2), ('O', 6), ('D', 10)]);
+        let table = Table::new(false, 500, 2000, 2, &spec).await;
+
+        let steps = table.walk().await;
+
+        assert_eq!(shape(&steps), [(vec![1, 2], true), (vec![], false)]);
+        assert_eq!(
+            (&steps[0].fetches[..], &steps[1].fetches[..]),
+            (&[8][..], &[8, 8][..])
+        );
+    }
+
+    // [G] guards: the same answer before and after the lookahead.
+
+    #[tokio::test]
+    async fn browse_postfilter_two_allowed_then_denied_tail_reports_no_more() {
+        let table = Table::new(false, 500, 2000, 2, &rows(&[('R', 2), ('D', 12)])).await;
+
+        let steps = table.walk().await;
+
+        assert_eq!(shape(&steps), [(vec![1, 2], false)]);
+        assert_eq!(steps[0].fetches, [8, 6]);
+    }
+
+    #[tokio::test]
+    async fn browse_budget_exhausted_cursor_reaches_a_result_beyond_the_budget() {
+        let spec = rows(&[('R', 1), ('D', 74), ('R', 1), ('D', 29), ('R', 1)]);
+        let table = Table::new(false, 500, 100, 3, &spec).await;
+
+        let steps = table.walk().await;
+
+        assert_eq!(shape(&steps), [(vec![1, 76], true), (vec![106], false)]);
+    }
+
+    #[tokio::test]
+    async fn browse_prefilter_full_page_with_a_renderable_next_has_a_cursor() {
+        let table = Table::new(true, 5, 2000, 2, "RRRRR").await;
+
+        let steps = table.walk().await;
+
+        assert_eq!(
+            shape(&steps),
+            [(vec![1, 2], true), (vec![3, 4], true), (vec![5], false)]
+        );
+    }
+
     #[tokio::test]
     async fn post_filter_page_reports_inexact_facets() {
         let fixture = Fixture::new().await;
