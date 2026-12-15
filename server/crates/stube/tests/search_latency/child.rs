@@ -158,7 +158,7 @@ pub(crate) async fn guarded<T, F, Fut>(
 ) -> Result<T, String>
 where
     F: FnOnce(Verified) -> Fut,
-    Fut: std::future::Future<Output = Result<T, String>>,
+    Fut: Future<Output = Result<T, String>>,
 {
     let verified = verify_timing_run(run, facts, debug_assertions)?;
     measure(verified).await
