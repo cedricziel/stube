@@ -15,8 +15,8 @@ mod net;
 mod http {
     mod tests {
         use super::super::fixture::{
-            Fixture, ReindexGate, SearchNotes, SearchNotesWithGate, SearchSummaryNotes,
-            SearchWrongTypeNotes, UNAVAILABLE_NOTE,
+            Fixture, ReindexGate, SearchNotes, SearchNotesWithGate, SearchSharedNotes,
+            SearchSharedSummaryNotes, SearchSummaryNotes, SearchWrongTypeNotes, UNAVAILABLE_NOTE,
         };
         use serde_json::{Value, json};
         use std::sync::Arc;
@@ -1930,18 +1930,22 @@ mod http {
             )
         }
 
-        /// Control for the link listing below: with a resolver the same row is listed, so the
-        /// empty listing there is the resolver-only rule and not a quirk of the seeded row.
+        /// Control for the listings below: with a resolver the same share and link rows are
+        /// listed, so their absence there is the resolver-only rule, not a row the listing
+        /// would drop anyway (the type has a share role, so the share row is eligible).
         #[tokio::test(flavor = "multi_thread")]
-        async fn household_link_listing_shows_a_link_to_a_resolver_rendered_object() {
-            let f = Fixture::with_modules(vec![Box::new(SearchNotes)]).await;
+        async fn share_and_link_listings_show_a_resolver_rendered_object() {
+            let f = Fixture::with_modules(vec![Box::new(SearchSharedNotes)]).await;
             let id = f
                 .seed_search_note("Invoice", "household invoice text")
                 .await;
             let token = admin_token_with_link_to(&f, &id).await;
 
+            let shares = f.rest(&token, "GET", "/api/v1/shares?subject=me", None);
             let links = f.rest(&token, "GET", "/api/v1/share-links", None);
 
+            assert_eq!(shares.status, 200, "{}", shares.text);
+            assert_eq!(shares.body["items"][0]["object"]["id"], id.to_string());
             assert_eq!(links.status, 200, "{}", links.text);
             assert_eq!(links.body["items"][0]["object"]["id"], id.to_string());
             f.stop().await;
@@ -1949,7 +1953,10 @@ mod http {
 
         #[tokio::test(flavor = "multi_thread")]
         async fn summaries_do_not_enter_share_link_listings_or_activity() {
-            let (f, id) = summarized().await;
+            let f = Fixture::with_modules(vec![Box::new(SearchSharedSummaryNotes)]).await;
+            let id = f
+                .seed_search_note("Invoice", "household invoice text")
+                .await;
             let token = admin_token_with_link_to(&f, &id).await;
             f.seed_activity("Create", &id, activity_time(0)).await;
 
