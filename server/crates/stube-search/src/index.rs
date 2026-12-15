@@ -174,6 +174,9 @@ struct BrowseContinuation {
     /// Pre-filter rows the lookahead past a full page fetched so far; `None` while the
     /// page fills, which the check budget does not bound in this mode.
     lookahead_rows: Option<usize>,
+    /// When the post-filter scan began, for the response floor applied once at the end of
+    /// `browse_page`; `None` in pre-filter mode, which has no floor.
+    started: Option<std::time::Instant>,
 }
 
 /// The keyset a browse scan resumes after, or `None` for the first page.
@@ -692,6 +695,7 @@ impl SearchService {
                     prefiltered: visible_ids,
                     more,
                     lookahead_rows: None,
+                    started: None,
                 },
             ));
         }
@@ -742,11 +746,6 @@ impl SearchService {
                 break;
             }
         }
-        if let Some(remaining) = Duration::from_millis(u64::from(self.config.post_filter_floor_ms))
-            .checked_sub(started.elapsed())
-        {
-            tokio::time::sleep(remaining).await;
-        }
         Ok((
             vec![candidates],
             BrowseContinuation {
@@ -755,6 +754,7 @@ impl SearchService {
                 prefiltered: None,
                 more,
                 lookahead_rows: None,
+                started: Some(started),
             },
         ))
     }
@@ -942,6 +942,19 @@ impl SearchService {
         Ok((rendered.into_iter().take(context.limit).collect(), more))
     }
 
+    /// Waits until `post_filter_floor_ms` have passed since `started`, adding nothing when
+    /// they already have. Called once at the end of a post-filter browse request, after
+    /// its last batch; the time before it is not constant.
+    async fn pad_post_filter(&self, started: std::time::Instant) {
+        #[cfg(test)]
+        crate::testing::record_timing(crate::testing::TimingEvent::Pad);
+        if let Some(remaining) = Duration::from_millis(u64::from(self.config.post_filter_floor_ms))
+            .checked_sub(started.elapsed())
+        {
+            tokio::time::sleep(remaining).await;
+        }
+    }
+
     /// Whether a renderable document follows a full browse page, scanning ahead through
     /// `continue_browse` until one is found, the scan ends or its bound is spent
     /// (search-browse-tail D1). A witness is discarded. `true` for a witness and for a spent
@@ -982,7 +995,8 @@ impl SearchService {
 
     /// Renders browse batches until the page fills, the scan ends, or the check
     /// budget is spent, continuing past objects their resolver omits. A full page then
-    /// looks ahead for a renderable document (`browse_has_tail`).
+    /// looks ahead for a renderable document (`browse_has_tail`). A post-filter request
+    /// is padded to the response floor once, after its last batch and render.
     async fn browse_page(
         &self,
         tx: &mut stube_sdk::HouseholdTx,
@@ -1009,6 +1023,9 @@ impl SearchService {
             };
             batch = next.into_iter().map(|candidate| (candidate, 0.0)).collect();
         };
+        if let Some(started) = continuation.started {
+            self.pad_post_filter(started).await;
+        }
         Ok((page_hits, more))
     }
 
@@ -1948,6 +1965,7 @@ mod tests {
     use time::OffsetDateTime;
 
     use super::*;
+    use crate::testing::TimingEvent;
 
     const MODULE: &str = "notes";
 
@@ -2761,6 +2779,8 @@ mod tests {
         fetches: Vec<usize>,
         /// The rows each resolver call received, one entry per rendered batch.
         asked: Vec<Vec<usize>>,
+        /// The permission-check batches and the response floor decision, in order.
+        timing: Vec<TimingEvent>,
     }
 
     /// A browse table, rows newest first. `R` renders, `O` is authorized but omitted by the
@@ -2829,10 +2849,12 @@ mod tests {
         /// One request after `cursor`, with the fetches it made.
         async fn page(&self, cursor: Option<&str>) -> Step {
             self.fixture.authz.listing(self.listing.clone());
+            crate::testing::take_timing();
             let mut query = SearchQuery::default();
             query.limit = Some(self.limit);
             query.cursor = cursor.map(str::to_owned);
             let page = self.fixture.search(query).await;
+            let timing = crate::testing::take_timing();
             let sizes = self.fixture.authz.batch_sizes();
             let asked = self.resolved.lock().unwrap().clone();
             Step {
@@ -2843,6 +2865,7 @@ mod tests {
                     .iter()
                     .map(|ids| ids.iter().copied().map(row_of).collect())
                     .collect(),
+                timing,
             }
         }
 
@@ -3127,6 +3150,62 @@ mod tests {
 
             assert_eq!(shape(&steps), expected, "{omitted} omitted rows");
         }
+    }
+
+    // The response floor is applied once, at the end of a post-filter request (O4). The
+    // hook records the decision in order, so the test needs no clock and the fixtures'
+    // floor of 0 ms still shows it.
+
+    #[tokio::test]
+    async fn browse_pads_once_after_the_last_batch() {
+        use TimingEvent::{Batch, Pad};
+        let cases = [
+            // The lookahead reads a further batch of a hidden tail: no pad before it.
+            (rows(&[('R', 2), ('O', 10)]), vec![Batch(8), Batch(4), Pad]),
+            (
+                rows(&[('R', 2), ('O', 6), ('D', 10)]),
+                vec![Batch(8), Batch(8), Batch(2), Pad],
+            ),
+            // No lookahead: the first scan ends the list.
+            (rows(&[('R', 2), ('D', 12)]), vec![Batch(8), Batch(6), Pad]),
+            // A denied principal: an empty page is padded too.
+            (rows(&[('D', 12)]), vec![Batch(8), Batch(4), Pad]),
+        ];
+        for (spec, expected) in cases {
+            let table = Table::new(false, 500, 2000, 2, &spec).await;
+
+            let step = table.page(None).await;
+
+            assert_eq!(step.timing, expected, "{spec}");
+        }
+    }
+
+    #[tokio::test]
+    async fn browse_pads_each_request_of_a_walk_once_at_its_end() {
+        // Page two continues from a cursor: its own fetches, then one pad.
+        let spec = rows(&[('R', 2), ('O', 10), ('R', 2)]);
+        let table = Table::new(false, 500, 2000, 2, &spec).await;
+
+        let steps = table.walk().await;
+
+        assert_eq!(steps.len(), 2);
+        for step in &steps {
+            let pads = step
+                .timing
+                .iter()
+                .filter(|event| **event == TimingEvent::Pad);
+            assert_eq!(pads.count(), 1, "{:?}", step.timing);
+            assert_eq!(step.timing.last(), Some(&TimingEvent::Pad));
+        }
+    }
+
+    #[tokio::test]
+    async fn browse_prefilter_has_no_response_floor() {
+        let table = Table::new(true, 5, 2000, 2, "RROOO").await;
+
+        let steps = table.walk().await;
+
+        assert!(steps[0].timing.is_empty(), "{:?}", steps[0].timing);
     }
 
     #[tokio::test]
