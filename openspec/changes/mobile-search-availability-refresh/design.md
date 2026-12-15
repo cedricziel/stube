@@ -1,6 +1,6 @@
 # Design
 
-The rules live once, in `specs/mobile-discovery-refresh/spec.md`; this file records the seams, the interfaces and the open decisions. Everything is client-side Dart. Line numbers are from `fce9f9c5` and are re-checked before implementation.
+The decision table below is the single source for what each trigger does in each state; `specs/mobile-discovery-refresh/spec.md` states the rules and scenarios that name its rows, and this file records the seams, the interfaces and the open decisions. Everything is client-side Dart. Line numbers are from `fce9f9c5` and are re-checked before implementation.
 
 ## Seams read from the code (`server_registry.dart` unless noted)
 
@@ -15,10 +15,10 @@ The rules live once, in `specs/mobile-discovery-refresh/spec.md`; this file reco
 
 **Registry fetch (group 1).** `Future<DiscoveryFetch> ServerRegistry.fetchDiscovery(Uri key, {required bool Function() isCurrent, required Server? Function() storedNow})` is the one authoritative path: it does the request and the comparison, so the coordinator never sees the response's identity fields. `key` is the round's normalized stored origin. `storedNow` is **the one lookup** (production: the coordinator's lookup over `registry.servers`, `server_registry.dart:144`; a test returns null or a rewritten server); `isCurrent` is the coordinator's generation and request guard.
 
-- Before sending, it calls `storedNow()`: null sends nothing and returns `failed(storedServerChanged)`. It builds `http.Request('GET', url)..followRedirects = false` for that server's origin, sends it with `_http.send` under the existing 15 s and 256 KiB bounds, with `accept: application/json` only.
-- On the reply it reads `Retry-After` first, then calls `isCurrent()`. If false it returns `DiscoveryFetchSuperseded(retryAt)` and **never calls `storedNow`**. Otherwise it calls `storedNow()` once and compares the response's `public_url` and `openid-configuration` link with that one `Server` (`Server.origin`, `server.dart:43`; `ServerInfo.publicUrl`, `server_info.dart:49`; `ServerInfo.links`, :55).
+- Before sending, it calls `storedNow()`: null, or a server whose origin does not normalize to `key`, sends nothing and returns `failed(storedServerChanged)` (decision-table row 6; the same named path as at reply time). It builds `http.Request('GET', url)..followRedirects = false` for that server's origin, sends it with `_http.send` under the existing 15 s and 256 KiB bounds, with `accept: application/json` only.
+- On the reply it reads `Retry-After` first, then calls `isCurrent()` after the headers, after the body read (a streamed body can finish after another identity is bound) and right before `storedNow()`. Any false returns `DiscoveryFetchSuperseded(retryAt)` and **never calls `storedNow`**. Otherwise it calls `storedNow()` once and compares the response's `public_url` and `openid-configuration` link with that one `Server` (`Server.origin`, `server.dart:43`; `ServerInfo.publicUrl`, `server_info.dart:49`; `ServerInfo.links`, :55).
 - It never calls `add`, `confirmSwitch`, `_accept` or `_storage.save`, never mutates `_servers`, and never requests `openid-configuration`.
-- A sealed result: `DiscoveryFetched(capabilities)` (non-reserved top-level JSON objects, an unmodifiable deep copy), `DiscoveryFetchFailed(reason, retryAt)` (reasons include `serverIdentityChanged` and `storedServerChanged`) or `DiscoveryFetchSuperseded(retryAt)`.
+- A sealed result: `DiscoveryFetched(capabilities)` (top-level JSON objects other than the reserved `name`, `version`, `public_url`, `modules` and `links`, `discovery.rs:16`, which are never capabilities; an unmodifiable deep copy), `DiscoveryFetchFailed(reason, retryAt)` (reasons include `serverIdentityChanged` and `storedServerChanged`) or `DiscoveryFetchSuperseded(retryAt)`.
 
 **Coordinator (group 2).** `DiscoveryAvailability`, pure Dart, in a new file:
 
@@ -55,37 +55,35 @@ The refresh reuses `_normalized` (:409-413) and adds no rule of its own. Origins
 
 **Key source.** The (origin, account) key of `lastKnown` and the per-origin Retry-After key are derived from the registered server's **stored origin** (`Server.origin`, which the app passes in the identity), normalized with `_normalized` through a public alias `ServerRegistry.normalizedOrigin(Uri)` (additive, no behavior change). They are never derived from the request URL or from a response's `public_url`, so two spellings of one origin share one key and a response cannot choose its own key.
 
-## The six triggers and debounce
+## Decision table (the single source)
 
-Every trigger runs one round: fetch the active server, reach `succeeded` or `failed`, confirm for the bound identity and generation, and send nothing for another identity.
+Spec scenarios and tasks name a row. Entry points: **B** `bind` (launch, accountChange, confirmedSwitch once an account of the new origin is bound, sessionReplacement and reauthentication; `confirmSwitch`'s own fetch, :216, confirms nothing), **F** `refresh(foreground)`, **M** `refresh(manualRetry)`, **U** `unbind` (signOut, confirmedSwitch). B always starts a new generation, abandons any in-flight round (its joiners complete `identityChanged`), is never joined, reused or debounced, then continues at rows 3, 6, 7. The first matching row wins; "sent" counts requests; the 2 s window runs on the injected clock from the send of the latest round that **sent**, and only a send starts it. "Fresh" below means `pending`: `unknown`, last known shown, nothing newly offered, no confirmation.
 
-| Trigger | Entry | New generation | Never debounced | Notes |
-| --- | --- | --- | --- | --- |
-| `launch` | `bind` after the first restore | yes | yes | no identity bound (signed out) means no refresh |
-| `foreground` | `refresh` | no | no | always a fresh round: it unconfirms (`unknown`, last known shown) and `supported` returns only from its own success; coalesces or supersedes as below |
-| `accountChange` | `bind`, another `accountKey` | yes | yes | old state and confirmation are gone before the fetch |
-| `confirmedSwitch` | `unbind`, then `bind` once an account of the new origin is active | yes, at the bind | yes | the switch unbinds at once (below); `confirmSwitch`'s own fetch (:216) confirms nothing; the bound identity's round fetches again |
-| `sessionReplacement` | `bind`, same identity | yes | yes | covers reauthentication, which also replaces the session |
-| `manualRetry` | `refresh` | no | yes | joins an in-flight round; honours Retry-After |
+| # | State before | B bind | F foreground | M manual retry | U unbind |
+| --- | --- | --- | --- | --- | --- |
+| 1 | Unbound | as above | 0 sent; no-op, `discarded(unbound)` | as F | no-op |
+| 2 | In flight, F ≤2 s after its send (M: any age) | as above | 0 sent; joined, `shared`, stays pending, window unchanged | as F | idle, unbound; request abandoned, joiners `discarded(unbound)`; 0 sent |
+| 3 | Hold: this origin's Retry-After deadline is still ahead | 0 sent; bound; `failed(rateLimited, retryAt)` at once; confirmation cleared; no window | 0 sent; held: same snapshot, no window, no reuse; an in-flight round older than 2 s is joined, not superseded | 0 sent; held, same | as row 2 |
+| 4 | Success, F ≤2 s after its send | as above | 0 sent; reused, `shared`; stays `succeeded` with that round's confirmation; no new window | to row 6 or 7: never reused | as row 2 |
+| 5 | Failure other than `rateLimited`, F ≤2 s | as above | 0 sent; reused, `shared`; stays `failed`; offers nothing new | to row 6 or 7 | as row 2 |
+| 6 | Would send, stored server missing or mismatched | 0 sent; `storedServerChanged`: nothing written or offered; **idle and unbound**; no window | same | same | as row 2 |
+| 7 | Would send, stored server matches: F with a round in flight >2 s, any older finished round, a `rateLimited` round at or past its deadline, any M or B | 1 sent; fresh; window starts | 1 sent; fresh; window starts; an in-flight round is superseded, its joiners `discarded(superseded)` | 1 sent; fresh; window starts | as row 2 |
 
-Coalescing, the only debounce, runs on the injected clock from the start of the latest round **that sent a request**: a `foreground` at most 2 s (inclusive) after it joins it (in flight) or takes its finished result; one later supersedes it. A superseded request may still be in flight (a slow server): a new round sends its own request, and the earlier reply is dropped with no state and no `lastKnown` write. Callers that had joined the superseded round are **completed as superseded** at that moment (`discarded`, `superseded`), never given the old or the new outcome; they read the snapshot.
+- **Hold (row 3)** wins over reuse: while a deadline is ahead even a success under 2 s old is not served (the snapshot is `failed(rateLimited, retryAt)`, last known stays readable). Held triggers neither start nor reset the window, and a held trigger never replaces "the latest round that sent". A finished `failed(rateLimited)` round has no reuse row: before its deadline row 3, at or after it row 7, even within 2 s.
+- **Retry-After** comes from 429 or 503 (delay-seconds or HTTP-date, capped at 10 minutes; missing or unparsable sets none) and is kept per normalized origin in memory, outliving account, session and generation changes. It is recorded even from a dropped reply. Passing the deadline sends nothing: no timer exists, and only the next trigger sends. Nothing retries inside a generation, `unexpectedStatus` included; automatic rounds are B and F, and M can retry every failure, `serverIdentityChanged` included.
+- **Shared results.** A joined or reused result is the shared round's, flagged `shared`, never a fresh round of the caller; a joined round leaves the snapshot pending until it ends. A caller needing more reads `snapshot.confirmation`, never the future. A pending status always has a request in flight: rows 3 and 6 end terminal or idle at once.
+- **After `storedServerChanged` (row 6)** the coordinator is unbound: F and M are row 1 and send nothing, nothing from the old stored server is offered, and the next B (the registry's current server on launch, account selection, sign-in or session replacement) starts a new generation, subject to its own origin's hold.
+- **Unbinding.** After U, every capability is `unknown` with `lastKnown` `unknown`, nothing is offered or sent, and only the next B starts a round, so no refresh request goes out between U and that B. The old (origin, account) `lastKnown` stays keyed but unreadable; `forgetAccount` drops an account's entries on sign-out. A new B sends its own request (its answer must postdate its bind); an abandoned request ends within 15 s.
 
-- **Precedence (D1a).** A finished `failed(rateLimited)` round is never reused: only its Retry-After deadline governs. Before the deadline a trigger sends nothing and ends `failed(rateLimited)` at once; at or after it a foreground sends a fresh request even within 2 s of that round. Any other finished round is reused within 2 s, so a reused success offers only what it confirmed and a reused failure offers nothing new.
-- **Held triggers (D1b).** A trigger that sent nothing (held) neither starts nor resets the window.
-- **Shared results (D1c).** A joined or reused result is the shared round's result, flagged `shared`, never a fresh round of the caller. A joined round leaves the snapshot pending until it ends; a reused `succeeded` keeps its confirmation, whose round began at most 2 s before the foreground. A caller needing more reads `snapshot.confirmation`, never its future.
+**Reply table.** `fetchDiscovery` re-checks `isCurrent()` after the headers, after the body read and right before `storedNow()`; the first false returns `DiscoveryFetchSuperseded(retryAt)`.
 
-The window absorbs duplicate lifecycle events. A pending status always has a request in flight; if Retry-After forbids the request the round ends `failed` at once.
+| Reply | Retry-After | Effect |
+| --- | --- | --- |
+| Superseded or abandoned (generation or request id changed at any of those points) | recorded under the round's key | dropped: no lookup, no unbind, no state, no `lastKnown` |
+| Current; the one reply-time `storedNow()` matches the key | recorded; 429 or 503 sets the hold | applied: `succeeded` (`lastKnown` written, member present or absent) or `failed(reason)` |
+| Current; stored server missing or mismatched | recorded | as row 6, so no state, no `lastKnown`, idle and unbound; the only reply path that may unbind |
 
-## Unbinding
-
-Sign-out and a confirmed server switch call `unbind`. The snapshot becomes `idle` with no identity: every capability is `unknown` with `lastKnown` `unknown`, so nothing is offered and nothing is sent, the in-flight request is abandoned and its reply discarded. It stays unbound until the app binds a new identity, which for a confirmed switch is the account that signs in to the new origin (an account of the new origin that was already signed in binds at once). Only that `bind` starts a generation and a round: no discovery request goes out between `unbind` and the bind (other than the registry's own requests inside `confirmSwitch`), and the first refresh request is sent after it. The previous account's and origin's `lastKnown` stays keyed to its own (origin, account) and is unreadable while unbound, because reads come from the bound identity; `forgetAccount` drops an account's entries on sign-out.
-
-## In flight, Retry-After and terminal states
-
-- At most one applicable request is in flight per origin. A new generation sends its own request (its answer must postdate its bind) and abandons the older one; an abandoned request ends within the 15 s timeout.
-- Retry-After is kept **per normalized origin, in memory**, from 429 or 503 (delay-seconds or HTTP-date, capped at 10 minutes), in a map that outlives account, session and generation changes, so a switch cannot bypass it. A missing or unparsable header sets no deadline.
-- **Order on a reply (D3, D4).** (1) Record any Retry-After under the **round's key**, the normalized stored origin read before the request, whatever follows (superseded, identity changed, unbound or `storedServerChanged` replies included: it paces requests and carries no identity data). (2) Drop a superseded generation or request: no lookup, no unbind, no state, no `lastKnown`. (3) Only the current round's reply goes on: `fetchDiscovery` reads the stored server once, and the coordinator applies the result. If the server is absent or its origin no longer normalizes to the key, the reply is discarded (`storedServerChanged`): no state, no `lastKnown`, no Search, and the coordinator is `idle` and unbound, so no round stays pending without a request. Only this step may unbind.
-- **After `storedServerChanged`** nothing from the old stored server is offered and the old key's `lastKnown` is never consulted for another key. `foreground` and `manualRetry` send nothing while unbound; the next `bind` (the app binds the registry's current server on launch, account selection, sign-in or session replacement) starts a fresh generation and round, subject to that origin's own Retry-After.
+Terminal states of a round are `succeeded` and `failed(reason)`; a superseded round is never shown. Triggers: `launch` is B after the first restore (signed out, nothing bound, means no refresh); `accountChange` is B with another account key; `sessionReplacement` is B with the same identity.
 - Terminal states of a round: `succeeded`; `failed(reason)`; or superseded, which is never shown, since the generation is gone and its reply discarded. Nothing retries on its own inside a generation (no timer, no backoff loop), `unexpectedStatus` included; a Retry-After hold ends only when a trigger arrives after the deadline, never by a timer. Automatic rounds are exactly the identity triggers and `foreground`, each a new round; every failure, `serverIdentityChanged` included, can be retried by `manualRetry` and re-evaluated by the next automatic round.
 
 ## Failure handling
@@ -106,19 +104,15 @@ Discovery has no `issuer` field, so a refresh detects no issuer drift. On `serve
 
 ## Needed in photos-online-search (not edited here)
 
-#815 (read at origin head f5dcfe6a) already cites this change in its group 6 gate, uses these names, reads only the current round's own `supported`, drops the switch-prompt claim, uses the memory-only (origin, account) meaning and names the confirmed-switch tests. Still missing, for its own PR:
-
-1. Its spec requirement "Search follows the active server's current capability" (`spec.md:313`) still says "each identity change": it should name `accountChange`, `confirmedSwitch` (an unbind, then a bind after sign-in) and `sessionReplacement`, with reauthentication one trigger.
-2. Its foreground wording ("this foreground's refresh pending") should allow a foreground no more than 2 s after the latest round's start to join that round, and say that a later foreground supersedes a slow in-flight request.
-3. Group 6 must not act on a `DiscoveryResult` with `discarded` set, which includes a joiner of a superseded round, and reads the snapshot instead; before any bind, and while unbound, it offers and sends nothing.
-
-The `TODO-REQUIRES` line and its tests stay as #815 has them until this change is approved and landed.
+#815 at origin head `8f0eb4af` already names the six triggers, `confirmedSwitch` as an unbind then a bind, the 2 s join and supersede wording and ignoring `discarded` results. One wording still differs, for its own PR: its foreground scenario (`spec.md:357-358`) exempts only a finished `failed(rateLimited)` round from reuse, while row 3 also withholds a fresh success while any Retry-After deadline for the origin is ahead (a dropped 429 sets one). The `TODO-REQUIRES` line and its tests stay as #815 has them until this change is approved and landed.
 
 ## Walkthroughs
 
-**(i) X to Y.** Round R1 (generation 1) for account A on server X is in flight. The app confirms a switch to Y: `unbind`, then, after sign-in, `bind(Y)` starts generation 2 and round R2 (in flight). X is gone from the registry. R1's reply arrives, 429 with `Retry-After: 60`. Step 1 records 60 s under X's key. Step 2 sees generation 1 is not current, so `fetchDiscovery` returns `DiscoveryFetchSuperseded` without calling `storedNow`: no lookup, no unbind, R2 untouched. R2's reply arrives, is current, reads Y once, compares and succeeds; Y is `supported` and offered. Nothing of X is offered, and X stays held for 60 s.
-
-**(ii) A 1 s hold and a foreground at 1.5 s.** At t=0 a round sends its request (count 1) and gets 429 with `Retry-After: 1`: `failed(rateLimited, retryAt=1.0)`, nothing newly offered. A foreground at t=0.5 is held: no request (count 1), `failed(rateLimited)` at once, and no window starts. A foreground at t=1.5 finds the hold expired and the finished round `rateLimited`, which is never reused, so it sends a fresh request even though it is within 2 s of that round (count 2); the snapshot is pending (`unknown`, nothing newly offered). A 200 with the member then makes it `succeeded`, `supported` and offered. At t=0.999 instead of 1.5 it would be held, and at exactly t=1.0 it sends.
+- **(i) Missing on bind.** `bind(Y)` finds no stored server for Y's key (row 6): 0 requests, `storedServerChanged`, idle and unbound, never pending. A later foreground is row 1 (0 sent); a later `bind` of the registry's current server is row 7 (1 sent).
+- **(ii) Late X after Y.** X's round (generation 1) has its headers and its body read held (`MockClient.streaming`). `bind(Y)` starts generation 2. X's body read then completes: `isCurrent()` is false after the read, so X's `Retry-After` is recorded under X's key and the reply is dropped (reply row 1): no `storedNow`, no unbind, Y's round untouched and Y completes normally.
+- **(iii) Hold over a fresh success (P4).** t=0: round R1 (generation 1) is in flight; a session replacement binds generation 2, R2 sends and succeeds (count 2, window from 0). R1's late reply, 429 `Retry-After: 1`, is dropped by generation but records a hold until t=1. t=0.5: a foreground (and a manual retry) is row 3: 0 sent, `failed(rateLimited, retryAt=1)`, the success is not served, last known readable, no window. t=2.3: the hold is past and R2 is older than 2 s, so row 7 sends (count 3); had the held triggers reset the window, 2.3 would have reused.
+- **(iv) A 1 s hold, a foreground at 0.5, 0.999, 1.0 and 1.5.** At t=0 a round sends (count 1) and gets 429 `Retry-After: 1`. At 0.5 and 0.999 a foreground is row 3 (count 1). At 1.0 and at 1.5, which is within 2 s of that round, the `rateLimited` round is never reused: row 7 sends (count 2).
+- **(v) X to Y.** R1 (generation 1, account A, server X) is in flight; the switch to Y is confirmed (U), X leaves the registry, and after sign-in `bind(Y)` starts generation 2 and R2. R1's reply, 429 `Retry-After: 60`, records 60 s under X's key and is dropped by generation (no `storedNow`, no unbind, R2 untouched). R2 reads Y once, compares and succeeds: Y is `supported` and offered, nothing of X is, and X stays held for 60 s.
 
 ## Portability, rollback, SDK
 
