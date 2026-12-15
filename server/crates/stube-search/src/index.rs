@@ -3243,8 +3243,9 @@ mod tests {
     }
 
     // Guards of group 2 (tasks 2.2, 2.3, 2.4 and 2.6) that are green before the rounds
-    // pager: they bound what the pager may examine, show and seal, and each fails once the
-    // retrieval depth rises under the old pager.
+    // pager: they bound what a ranked page may examine, show and seal. Only the shown-cap,
+    // at-cap, no-room and work-bound guards also fail once the retrieval depth rises under
+    // the old pager; the others pin behavior the rounds must keep.
 
     /// `query` with a cursor sealed over the `shown` best notes, as the request that
     /// follows a page showing exactly those.
@@ -3257,8 +3258,9 @@ mod tests {
         query
     }
 
-    fn refill_seen(seen: &RefillSeen) -> BTreeSet<Uuid> {
-        seen.lock().unwrap().iter().copied().collect()
+    /// Every id the resolver was asked for, in call order, repeats included.
+    fn refill_seen(seen: &RefillSeen) -> Vec<Uuid> {
+        seen.lock().unwrap().clone()
     }
 
     #[tokio::test]
@@ -3316,10 +3318,7 @@ mod tests {
         let ids: Vec<_> = page.items.iter().map(|hit| hit.id.uuid()).collect();
         assert_eq!(ids, refill_ids(191..=200));
         assert_eq!(page.next_cursor, None);
-        assert_eq!(
-            refill_seen(&seen),
-            refill_ids(191..=200).into_iter().collect()
-        );
+        assert_eq!(refill_seen(&seen), refill_ids(191..=200));
     }
 
     #[tokio::test]
@@ -3334,7 +3333,7 @@ mod tests {
         let ids: Vec<_> = page.items.iter().map(|hit| hit.id.uuid()).collect();
         assert_eq!(ids, Vec::<Uuid>::new());
         assert_eq!(page.next_cursor, None);
-        assert_eq!(refill_seen(&seen), BTreeSet::new());
+        assert_eq!(refill_seen(&seen), Vec::<Uuid>::new());
     }
 
     #[tokio::test]
@@ -3349,10 +3348,7 @@ mod tests {
         let pages = refill_pages(&fixture, refill_listing(401), refill_query(20, None)).await;
 
         assert_eq!(pages, [(Vec::new(), None)]);
-        assert_eq!(
-            refill_seen(&seen),
-            refill_ids(1..=200).into_iter().collect()
-        );
+        assert_eq!(refill_seen(&seen), refill_ids(1..=200));
     }
 
     #[tokio::test]
@@ -3367,10 +3363,7 @@ mod tests {
         let pages = refill_pages(&fixture, listing, refill_query(20, None)).await;
 
         assert_eq!(pages, [(refill_ids(301..=305), None)]);
-        assert_eq!(
-            refill_seen(&seen),
-            refill_ids(301..=305).into_iter().collect()
-        );
+        assert_eq!(refill_seen(&seen), refill_ids(301..=305));
     }
 
     #[tokio::test]
