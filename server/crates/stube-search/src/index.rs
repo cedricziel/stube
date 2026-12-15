@@ -3331,9 +3331,10 @@ mod tests {
         let query = refill_resume(&fixture, refill_query(20, None), 200);
         let page = fixture.search(query).await;
 
-        assert!(page.items.is_empty());
+        let ids: Vec<_> = page.items.iter().map(|hit| hit.id.uuid()).collect();
+        assert_eq!(ids, Vec::<Uuid>::new());
         assert_eq!(page.next_cursor, None);
-        assert!(refill_seen(&seen).is_empty());
+        assert_eq!(refill_seen(&seen), BTreeSet::new());
     }
 
     #[tokio::test]
