@@ -1209,7 +1209,16 @@ void main() {
       }
 
       final may = monthLoader!.captureAcceptedMonth('2026-05')!;
-      final mayItem = _item(5, 0);
+      // The unrelated month was accepted with a replacement thumb_v, so the
+      // denied item is the accepted one, not a rebuilt revision.
+      final mayItem = monthLoader!.acceptedMonths[may]!.first;
+      expect(mayItem.thumbV, 'unrelated-new-v');
+      expect(
+        monthLoader!.containsAcceptedItem(may, mayItem),
+        isTrue,
+        reason: 'the denial will hit an item the accepted month holds',
+      );
+      final popsBefore = observer.pops;
       await _denyOnGrid(
         tester,
         client: client,
@@ -1220,8 +1229,14 @@ void main() {
         fetch: fetch,
         item: mayItem,
       );
-      expect(monthLoader!.containsAcceptedItem(may, mayItem), isFalse);
+      expect(
+        monthLoader!.containsAcceptedItem(may, mayItem),
+        isFalse,
+        reason: 'the unrelated month denial removed its accepted item',
+      );
       expectBStaysOpen();
+      expect(observer.pops, popsBefore, reason: 'nothing was popped');
+      expect(observer.removed, isEmpty, reason: 'nothing was removed');
       await deny(other);
       expect(monthLoader!.containsAcceptedItem(accepted, other), isFalse);
       expectBStaysOpen();
@@ -1747,6 +1762,14 @@ void main() {
         await tester.pump();
       }
       final reason = 'late $lateStatus for A';
+      expect(client.delivered, [
+        (asset: _localId(b), status: 403, type: _problemTypes[403]!),
+        (
+          asset: _localId(a),
+          status: lateStatus,
+          type: lateStatus == 200 ? 'none' : _problemTypes[lateStatus]!,
+        ),
+      ], reason: '$reason was received, and ignored');
       expect(
         find.byType(PhotosLibraryStillPreview),
         findsNothing,
