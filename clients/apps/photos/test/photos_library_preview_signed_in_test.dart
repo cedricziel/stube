@@ -1208,6 +1208,20 @@ void main() {
         expect(movedRoute.isCurrent, isTrue);
       }
 
+      final may = monthLoader!.captureAcceptedMonth('2026-05')!;
+      final mayItem = _item(5, 0);
+      await _denyOnGrid(
+        tester,
+        client: client,
+        thumbnails: thumbnailLoader!,
+        months: monthLoader!,
+        accepted: may,
+        session: active,
+        fetch: fetch,
+        item: mayItem,
+      );
+      expect(monthLoader!.containsAcceptedItem(may, mayItem), isFalse);
+      expectBStaysOpen();
       await deny(other);
       expect(monthLoader!.containsAcceptedItem(accepted, other), isFalse);
       expectBStaysOpen();
@@ -1690,6 +1704,11 @@ void main() {
       expect(find.text('Still preview'), findsNothing);
       expect(months!.containsAcceptedItem(accepted, b), isFalse);
       final pushes = observer.pushed.length;
+      expect(
+        tester.binding.takeAnnouncements(),
+        isEmpty,
+        reason: "B's own dismissal announces nothing yet; group 3.2 adds it",
+      );
 
       held[a.id]!.complete(
         lateStatus == 200
