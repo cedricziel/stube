@@ -7,6 +7,7 @@ import 'package:stube_core/stube_core.dart';
 import 'photos_library_month_grid.dart';
 import 'photos_library_month_loader.dart';
 import 'photos_library_thumbnail_loader.dart';
+import 'photos_library_tile_return.dart';
 
 /// Binds one loaded Library month to the screen's thumbnail loader.
 ///
@@ -23,6 +24,7 @@ class PhotosLibraryMonthThumbnails extends StatefulWidget {
     this.scrollIdentity = 0,
     this.headingFocus,
     this.semanticsEpoch = 0,
+    this.tileReturn,
     this.onRemoved,
     this.onReauthenticate,
     this.onLoadOlder,
@@ -63,6 +65,9 @@ class PhotosLibraryMonthThumbnails extends StatefulWidget {
 
   /// See [PhotosLibraryMonthGrid.semanticsEpoch].
   final int semanticsEpoch;
+
+  /// See [PhotosLibraryMonthGrid.tileReturn].
+  final PhotosLibraryTileReturn? tileReturn;
 
   /// Asks the screen to load the next older month. The screen owns cursor and
   /// session state; this binding forwards the stable callback through loader
@@ -227,6 +232,7 @@ class _PhotosLibraryMonthThumbnailsState
           scrollIdentity: widget.scrollIdentity,
           headingFocus: widget.headingFocus,
           semanticsEpoch: widget.semanticsEpoch,
+          tileReturn: widget.tileReturn,
           items: [
             for (final item in widget.items)
               if (_failureFor(item) is! PhotosThumbnailRemoved) item,

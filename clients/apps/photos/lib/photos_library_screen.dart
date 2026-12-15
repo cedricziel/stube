@@ -13,6 +13,7 @@ import 'photos_library_month_thumbnails.dart';
 import 'photos_library_status.dart';
 import 'photos_library_still_preview.dart';
 import 'photos_library_thumbnail_loader.dart';
+import 'photos_library_tile_return.dart';
 import 'photos_library_visibility.dart';
 
 /// Builds the currently accepted month from server-ordered items.
@@ -184,6 +185,9 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
   final _retiredGridScopes = <FocusScopeNode>[];
   var _gridEpoch = 0;
   var _gridBumpScheduled = false;
+
+  /// Where a viewer closed by Back returns focus and scroll to.
+  final _tileReturn = PhotosLibraryTileReturn();
   var _gridScopesDisposed = false;
 
   /// The safe targets of an automatic dismissal: the month heading, and the
@@ -453,7 +457,7 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
     );
   }
 
-  void _focusSafeTarget([int frame = 0]) {
+  void _focusSafeTarget({int frame = 0, bool announce = true}) {
     if (!mounted ||
         _disposedForPreview ||
         !_isCurrentSession() ||
@@ -472,14 +476,16 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
       if (!identical(heading.enclosingScope, _gridScope) && frame < 4) {
         // Still under the retired scope: wait for the replacement.
         WidgetsBinding.instance
-          ..addPostFrameCallback((_) => _focusSafeTarget(frame + 1))
+          ..addPostFrameCallback(
+            (_) => _focusSafeTarget(frame: frame + 1, announce: announce),
+          )
           ..ensureVisualUpdate();
         return;
       }
       if (identical(heading.enclosingScope, _gridScope) &&
           heading.canRequestFocus) {
         heading.requestFocus();
-        _announceClosed();
+        if (announce) _announceClosed();
         unawaited(
           Scrollable.ensureVisible(
             headingContext,
@@ -492,7 +498,7 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
     final region = _regionFocus;
     if (region.context?.mounted == true && region.parent != null) {
       region.requestFocus();
-      _announceClosed();
+      if (announce) _announceClosed();
     }
   }
 
@@ -2264,6 +2270,7 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
       scrollIdentity: _monthScrollIdentity,
       headingFocus: _headingFocus,
       semanticsEpoch: _gridEpoch,
+      tileReturn: _tileReturn,
       onLoadOlder: owner.monthKeys.indexOf(key) + 1 < owner.monthKeys.length
           ? loadOlder
           : null,
@@ -2335,8 +2342,13 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
             generation: generation,
           )
         : null;
-    bool move(PhotosLibraryStillDirection direction) =>
-        _moveStill(current, readOrder, direction);
+    var moves = 0;
+    bool move(PhotosLibraryStillDirection direction) {
+      final moved = _moveStill(current, readOrder, direction);
+      if (moved) moves++;
+      return moved;
+    }
+
     final changes = ValueNotifier<int>(0);
     _stillOrderChanges = changes;
     final rebuild = Listenable.merge([current, changes]);
@@ -2369,6 +2381,30 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
     );
     widget.stillPreviewDriver?.attach(move, readOrder);
     unawaited(Navigator.of(context).push<void>(route));
+    // A manual Back returns to the tile last shown. An automatic dismissal has
+    // set [retired] first and keeps group 3's safe target.
+    unawaited(
+      route.popped.then<void>((_) {
+        if (retired) return;
+        final target = current.value;
+        bool valid() =>
+            !retired &&
+            mounted &&
+            _isCurrentSession() &&
+            epoch == _gridEpoch &&
+            identical(owner, _loader) &&
+            identical(session, widget.session) &&
+            generation == _loadGeneration &&
+            owner.containsAcceptedItem(accepted, target);
+        unawaited(
+          _tileReturn.show(target, scroll: moves > 0, valid: valid).then((
+            shown,
+          ) {
+            if (!shown && !retired) _focusSafeTarget(announce: false);
+          }),
+        );
+      }),
+    );
   }
 
   /// The stills of the accepted month in grid order around [current].
