@@ -375,20 +375,33 @@ void main() {
       await screen.openPreview(a);
       screen.move(PhotosLibraryStillDirection.next);
       await settle(tester, done: () => screen.client.requested(b));
+      expect(tester.takeAnnouncements(), isEmpty, reason: 'B only loads');
       screen.client.answer(a, 429);
       await settle(tester);
+      expect(tester.takeAnnouncements(), isEmpty, reason: 'nothing for A');
       expect(find.textContaining('Retry in'), findsNothing);
-      expect(find.text('Still preview'), findsOneWidget);
+      expect(
+        find.byType(StubeLoading),
+        findsOneWidget,
+        reason: 'B still loads',
+      );
+      expect(screen.client.count(b), 1);
 
       screen.client.answer(b, 200);
       await settle(
         tester,
         done: () => find.byType(Image).evaluate().isNotEmpty,
       );
-      expect(find.byType(Image), findsOneWidget);
       expect(screen.move(PhotosLibraryStillDirection.next), isTrue);
       await tester.pump();
       expect(screen.client.requestedIds, [a.id, b.id, c.id], reason: 'no hold');
+      await tester.tap(find.byTooltip('Back to Library'));
+      await tester.pumpAndSettle();
+      await screen.openPreview(b);
+      expect(screen.move(PhotosLibraryStillDirection.previous), isTrue);
+      await tester.pump();
+      expect(screen.client.count(b), 2, reason: 'no deadline written for B');
+      expect(screen.client.count(a), 2, reason: 'none written for A either');
       expect(find.textContaining('Retry in'), findsNothing);
     },
   );
