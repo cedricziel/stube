@@ -161,12 +161,16 @@ void main() {
       final activeSession = await session(tester);
       var renderedKey = '';
       var renderedCount = -1;
+      final readKeys = <String>[];
       await tester.pumpWidget(
         app(
           screen(
             session: activeSession,
             readBuckets: () async => buckets(['2026-07', '2026-06']),
-            readMonth: (key) async => month(const [], key),
+            readMonth: (key) async {
+              readKeys.add(key);
+              return month(const [], key);
+            },
             renderMonth: (context, key, items, loadOlder) {
               renderedKey = key;
               renderedCount = items.length;
@@ -179,7 +183,8 @@ void main() {
 
       expect(find.text('No photos yet'), findsNothing);
       expect(find.text('No photos in this month'), findsOneWidget);
-      expect(find.text('Older'), findsOneWidget);
+      expect(readKeys, contains('2026-06'));
+      expect(find.text('Older'), findsNothing);
       expect(renderedKey, isEmpty);
       expect(renderedCount, -1);
     },
@@ -505,47 +510,96 @@ void main() {
     'photos_library_screen_same_session_loss_clears_and_regain_revalidates',
     (tester) async {
       final activeSession = await session(tester);
+      var currentSession = activeSession;
       final restoredIndex = Completer<PhotosTimelineBucketList>();
+      final supersededIndex = Completer<PhotosTimelineBucketList>();
+      final acceptedAfterSupersession = Completer<PhotosTimelineBucketList>();
+      final replacementIndex = Completer<PhotosTimelineBucketList>();
       var active = true;
       var indexReads = 0;
-      const assetId = 'stube:photos:asset:018f0f3e-8b2a-7c11-9a4d-6d10a2b3c4d5';
+      final callbacks = <VoidCallback>[];
+      const julyId = 'stube:photos:asset:018f0f3e-8b2a-7c11-9a4d-6d10a2b3c4d5';
+      const juneId = 'stube:photos:asset:018f0f3e-8b2a-7c11-9a4d-6d10a2b3c4d6';
       PhotosLibraryScreen view() => screen(
-        session: activeSession,
+        session: currentSession,
         isSessionActive: (_) => active,
         readBuckets: () {
           indexReads++;
-          return indexReads == 1
-              ? Future.value(buckets(['2026-07']))
-              : restoredIndex.future;
+          return switch (indexReads) {
+            1 => Future.value(buckets(['2026-07', '2026-06'])),
+            2 => restoredIndex.future,
+            3 => supersededIndex.future,
+            4 => acceptedAfterSupersession.future,
+            _ => replacementIndex.future,
+          };
         },
-        readMonth: (key) async => month([assetId], key),
-        renderMonth: (_, key, items, _) => ListView(
-          children: [
-            Text('Rendered $key'),
-            for (final item in items) Text(item.id),
-          ],
-        ),
+        readMonth: (key) async =>
+            month([key == '2026-07' ? julyId : juneId], key),
+        renderMonth: (_, key, items, loadOlder) {
+          callbacks.add(loadOlder);
+          return ListView(
+            children: [
+              Text('Rendered $key'),
+              for (final item in items) Text(item.id),
+              TextButton(onPressed: loadOlder, child: const Text('Older')),
+            ],
+          );
+        },
       );
       await tester.pumpWidget(app(view()));
       await pumpUpdates(tester);
-      expect(find.text(assetId), findsOneWidget);
+      await tester.tap(find.text('Older'));
+      await pumpUpdates(tester);
+      expect(find.text(juneId), findsOneWidget);
+      expect(find.text('Rendered 2026-06'), findsOneWidget);
 
       active = false;
       await tester.pumpWidget(app(view()));
-      expect(find.text(assetId), findsNothing);
+      expect(find.text(juneId), findsNothing);
       expect(find.text('Sign in again to view your library.'), findsOneWidget);
 
       active = true;
       await tester.pumpWidget(app(view()));
       await tester.pump();
       expect(indexReads, 2);
-      expect(find.text(assetId), findsNothing);
+      expect(find.text(juneId), findsNothing);
       expect(find.text('Loading your library'), findsOneWidget);
-      restoredIndex.complete(buckets(['2026-06']));
+      restoredIndex.complete(buckets(['2026-07', '2026-06']));
       await pumpUpdates(tester);
 
       expect(find.text('Rendered 2026-06'), findsOneWidget);
-      expect(find.text(assetId), findsOneWidget);
+      expect(find.text(juneId), findsOneWidget);
+      expect(find.text(julyId), findsNothing);
+
+      final firstRefresh = tester
+          .widget<RefreshIndicator>(find.byType(RefreshIndicator))
+          .onRefresh();
+      await tester.pump();
+      final supersedingRefresh = tester
+          .widget<RefreshIndicator>(find.byType(RefreshIndicator))
+          .onRefresh();
+      await pumpUpdates(tester);
+      expect(find.text(juneId), findsNothing);
+      expect(find.text('Loading your library'), findsOneWidget);
+      supersededIndex.complete(buckets(['2026-07', '2026-06']));
+      acceptedAfterSupersession.complete(buckets(['2026-07', '2026-06']));
+      await pumpUpdates(tester);
+      await firstRefresh;
+      await supersedingRefresh;
+      expect(find.text('Rendered 2026-06'), findsOneWidget);
+      expect(find.text(juneId), findsOneWidget);
+
+      final replacementSession = await session(tester);
+      currentSession = replacementSession;
+      await tester.pumpWidget(app(view()));
+      await tester.pump();
+      expect(find.text(juneId), findsNothing);
+      expect(find.text('Loading your library'), findsOneWidget);
+      replacementIndex.complete(buckets(['2026-07', '2026-06']));
+      await pumpUpdates(tester);
+      expect(find.text('Rendered 2026-07'), findsOneWidget);
+      expect(find.text(julyId), findsOneWidget);
+      expect(find.text(juneId), findsNothing);
     },
   );
 
@@ -826,13 +880,12 @@ void main() {
       await start(tester, 0);
       expect(find.text(julyId), findsOneWidget);
       await start(tester, 1);
-      expect(indexReads, 3);
+      expect(indexReads, 2);
       expect(find.text(julyId), findsNothing);
       expect(find.text('No photos yet'), findsNothing);
-      await pumpUpdates(tester);
-      expect(find.text('Rendered 2026-06'), findsOneWidget);
-      expect(find.text(juneId), findsOneWidget);
-      expect(olderLoads, 1);
+      expect(find.text('No photos in this month'), findsOneWidget);
+      expect(find.text('Older'), findsOneWidget);
+      expect(olderLoads, 0);
     },
   );
 
@@ -1194,6 +1247,69 @@ void main() {
       expect(find.text('Photos is unavailable'), findsOneWidget);
 
       await tester.pumpWidget(view(newSession));
+      await pumpUpdates(tester);
+      expect(indexReads, 3);
+      expect(juneReads, 1);
+      expect(find.text('Rendered 2026-07'), findsOneWidget);
+      expect(find.text('Photos is unavailable'), findsNothing);
+    },
+  );
+
+  testWidgets(
+    'photos_library_screen_navigation_return_discards_settled_index_retry',
+    (tester) async {
+      final activeSession = await session(tester);
+      var indexReads = 0;
+      var juneReads = 0;
+      var refreshRequest = 0;
+      const julyId = 'stube:photos:asset:018f0f3e-8b2a-7c11-9a4d-6d10a2b3c4d5';
+      Widget view() => app(
+        screen(
+          session: activeSession,
+          refreshRequest: refreshRequest,
+          readBuckets: () async {
+            indexReads++;
+            if (indexReads == 2) {
+              throw const StubeProblem(
+                type: 'urn:stube:problem:unavailable',
+                title: 'Index unavailable',
+                status: 503,
+              );
+            }
+            return buckets(['2026-07', '2026-06']);
+          },
+          readMonth: (key) {
+            if (key == '2026-07') {
+              return Future.value(month([julyId], key));
+            }
+            juneReads++;
+            throw const StubeProblem(
+              type: 'urn:stube:problem:not-found',
+              title: 'Month missing',
+              status: 404,
+            );
+          },
+          renderMonth: (_, key, items, loadOlder) => ListView(
+            physics: const AlwaysScrollableScrollPhysics(),
+            children: [
+              Text('Rendered $key'),
+              for (final item in items) Text(item.id),
+              TextButton(onPressed: loadOlder, child: const Text('Older')),
+            ],
+          ),
+        ),
+      );
+
+      await tester.pumpWidget(view());
+      await pumpUpdates(tester);
+      await tester.tap(find.text('Older'));
+      await pumpUpdates(tester);
+      expect(indexReads, 2);
+      expect(juneReads, 1);
+      expect(find.text('Photos is unavailable'), findsOneWidget);
+
+      refreshRequest++;
+      await tester.pumpWidget(view());
       await pumpUpdates(tester);
       expect(indexReads, 3);
       expect(juneReads, 1);
@@ -1879,6 +1995,193 @@ void main() {
       expect(find.text(mayId), findsOneWidget);
       expect(find.text('Retry'), findsNothing);
       expect(find.text('Retry in 30 s'), findsNothing);
+    },
+  );
+
+  testWidgets(
+    'photos_library_screen_empty_retried_older_month_stays_when_recheck_populates_it',
+    (tester) async {
+      final activeSession = await session(tester);
+      var now = DateTime.utc(2026, 12, 15, 12);
+      var indexReads = 0;
+      var juneReads = 0;
+      var mayReads = 0;
+      final callbacks = <VoidCallback>[];
+      const julyId = 'stube:photos:asset:018f0f3e-8b2a-7c11-9a4d-6d10a2b3c4d5';
+      const juneId = 'stube:photos:asset:018f0f3e-8b2a-7c11-9a4d-6d10a2b3c4d6';
+      const mayId = 'stube:photos:asset:018f0f3e-8b2a-7c11-9a4d-6d10a2b3c4d7';
+      await tester.pumpWidget(
+        app(
+          screen(
+            session: activeSession,
+            now: () => now,
+            readBuckets: () async {
+              indexReads++;
+              return buckets(['2026-07', '2026-06', '2026-05']);
+            },
+            readMonth: (key) {
+              if (key == '2026-07') {
+                return Future.value(month([julyId], key));
+              }
+              if (key == '2026-06') {
+                juneReads++;
+                if (juneReads == 1) {
+                  throw const StubeProblem(
+                    type: 'urn:stube:problem:rate-limited',
+                    title: 'Month cooldown',
+                    status: 429,
+                    retryAfter: Duration(seconds: 30),
+                  );
+                }
+                return Future.value(
+                  month(juneReads == 2 ? const [] : [juneId], key),
+                );
+              }
+              mayReads++;
+              return Future.value(month([mayId], key));
+            },
+            renderMonth: (_, key, items, loadOlder) {
+              callbacks.add(loadOlder);
+              return ListView(
+                physics: const AlwaysScrollableScrollPhysics(),
+                children: [
+                  Text('Rendered $key'),
+                  for (final item in items) Text(item.id),
+                  TextButton(onPressed: loadOlder, child: const Text('Older')),
+                ],
+              );
+            },
+          ),
+        ),
+      );
+      await pumpUpdates(tester);
+      final older = callbacks.last;
+      older();
+      await pumpUpdates(tester);
+      now = now.add(const Duration(seconds: 31));
+      await tester.pumpWidget(
+        app(
+          screen(
+            session: activeSession,
+            now: () => now,
+            readBuckets: () async {
+              indexReads++;
+              return buckets(['2026-07', '2026-06', '2026-05']);
+            },
+            readMonth: (key) {
+              if (key == '2026-07') return Future.value(month([julyId], key));
+              if (key == '2026-06') {
+                juneReads++;
+                return Future.value(
+                  month(juneReads == 2 ? const [] : [juneId], key),
+                );
+              }
+              mayReads++;
+              return Future.value(month([mayId], key));
+            },
+            renderMonth: (_, key, items, loadOlder) {
+              callbacks.add(loadOlder);
+              return ListView(
+                physics: const AlwaysScrollableScrollPhysics(),
+                children: [
+                  Text('Rendered $key'),
+                  for (final item in items) Text(item.id),
+                  TextButton(onPressed: loadOlder, child: const Text('Older')),
+                ],
+              );
+            },
+          ),
+        ),
+      );
+      older();
+      await pumpUpdates(tester);
+
+      expect(indexReads, 2);
+      expect(juneReads, 3);
+      expect(mayReads, 0);
+      expect(find.text('Rendered 2026-06'), findsOneWidget);
+      expect(find.text(juneId), findsOneWidget);
+      expect(find.text(mayId), findsNothing);
+    },
+  );
+
+  testWidgets(
+    'photos_library_screen_pull_refresh_restores_selected_month_only_if_indexed',
+    (tester) async {
+      final activeSession = await session(tester);
+      for (final keepJune in [true, false]) {
+        var indexReads = 0;
+        var juneReads = 0;
+        var julyReads = 0;
+        var mayReads = 0;
+        const julyId =
+            'stube:photos:asset:018f0f3e-8b2a-7c11-9a4d-6d10a2b3c4d5';
+        const juneId =
+            'stube:photos:asset:018f0f3e-8b2a-7c11-9a4d-6d10a2b3c4d6';
+        const mayId = 'stube:photos:asset:018f0f3e-8b2a-7c11-9a4d-6d10a2b3c4d7';
+        await tester.pumpWidget(
+          app(
+            screen(
+              session: activeSession,
+              readBuckets: () async {
+                indexReads++;
+                return buckets(
+                  indexReads == 1 || keepJune
+                      ? ['2026-07', '2026-06', '2026-05']
+                      : ['2026-07', '2026-05'],
+                );
+              },
+              readMonth: (key) {
+                if (key == '2026-07') {
+                  julyReads++;
+                  return Future.value(month([julyId], key));
+                }
+                if (key == '2026-06') {
+                  juneReads++;
+                  return Future.value(
+                    month(juneReads == 1 ? [juneId] : const [], key),
+                  );
+                }
+                mayReads++;
+                return Future.value(month([mayId], key));
+              },
+              renderMonth: (_, key, items, loadOlder) => ListView(
+                physics: const AlwaysScrollableScrollPhysics(),
+                children: [
+                  Text('Rendered $key'),
+                  for (final item in items) Text(item.id),
+                  TextButton(onPressed: loadOlder, child: const Text('Older')),
+                ],
+              ),
+            ),
+          ),
+        );
+        await pumpUpdates(tester);
+        await tester.tap(find.text('Older'));
+        await pumpUpdates(tester);
+        expect(find.text('Rendered 2026-06'), findsOneWidget);
+
+        final refresh = tester
+            .widget<RefreshIndicator>(find.byType(RefreshIndicator))
+            .onRefresh();
+        await refresh;
+        await pumpUpdates(tester);
+        expect(indexReads, 2, reason: 'keepJune=$keepJune');
+        if (keepJune) {
+          expect(juneReads, 2);
+          expect(find.text('No photos in this month'), findsOneWidget);
+          expect(find.text('Older'), findsOneWidget);
+          expect(find.text(julyId), findsNothing);
+        } else {
+          expect(juneReads, 1);
+          expect(julyReads, 2);
+          expect(mayReads, 0);
+          expect(find.text('Rendered 2026-07'), findsOneWidget);
+          expect(find.text(julyId), findsOneWidget);
+          expect(find.text(juneId), findsNothing);
+        }
+        await tester.pumpWidget(const SizedBox.shrink());
+      }
     },
   );
 
