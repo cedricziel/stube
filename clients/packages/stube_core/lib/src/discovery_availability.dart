@@ -145,6 +145,18 @@ final class DiscoverySnapshot {
   }) : capabilities = _copy(capabilities),
        lastKnown = _copy(lastKnown);
 
+  /// For the coordinator, whose maps are already deep copies made by the fetch.
+  const DiscoverySnapshot._trusted({
+    required this.identity,
+    required this.generation,
+    required this.status,
+    required this.failure,
+    required this.retryAt,
+    required this.confirmation,
+    required this.capabilities,
+    required this.lastKnown,
+  });
+
   static Map<String, Map<String, Object?>>? _copy(
     Map<String, Map<String, Object?>>? source,
   ) => source == null ? null : ServerRegistry.frozenCapabilities(source);
@@ -309,7 +321,7 @@ final class DiscoveryAvailability {
 
   DiscoverySnapshot _build() {
     final id = _identity;
-    return DiscoverySnapshot(
+    return DiscoverySnapshot._trusted(
       identity: id,
       generation: _generation,
       status: _status,
@@ -370,7 +382,8 @@ final class DiscoveryAvailability {
   DiscoveryResult _result([DiscoveryDiscard? discard]) =>
       DiscoveryResult(_snapshot, _snapshot.generation, discardReason: discard);
 
-  /// Abandons the round in flight in this turn; its callers complete when [_discard] runs.
+  /// Abandons the round in flight in this turn; its callers complete when [_discard] runs, each
+  /// stamped with its own round's generation, never the current one.
   _Round? _detach() {
     final round = _round;
     _round = null;
@@ -384,7 +397,9 @@ final class DiscoveryAvailability {
 
   void _discard(_Round? round, DiscoveryDiscard reason) {
     if (round != null && !round.sender.isCompleted) {
-      round.sender.complete(_result(reason));
+      round.sender.complete(
+        DiscoveryResult(_snapshot, round.generation, discardReason: reason),
+      );
     }
   }
 
