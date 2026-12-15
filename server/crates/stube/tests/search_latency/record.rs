@@ -9,6 +9,7 @@ use std::fmt::{self, Write as _};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
+use crate::seed::Corpus;
 use crate::stats::{
     self, BuildSamples, GateError, GateVerdict, MEASURED_PER_BLOCK, QUERIES, Scenario,
 };
@@ -34,26 +35,94 @@ pub(crate) const BLOCK_ORDER: [Build; 4] = [
     Build::Baseline,
 ];
 
+/// One bound input of the common content manifest (task 2.7, step 3 (i) to (iii)).
+///
+/// An intentionally empty setting, such as `RUSTFLAGS=""`, is `Empty`; a missing key is an
+/// error and a `Value` must not be blank.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", content = "value", rename_all = "lowercase")]
+pub(crate) enum Input {
+    /// A recorded value.
+    Value(String),
+    /// A setting that is deliberately empty.
+    Empty,
+}
+
+/// The inputs every record must carry, with whether `Empty` is a legitimate value: the
+/// content manifest shared by both builds.
+const REQUIRED_INPUTS: [(&str, bool); 10] = [
+    ("image_tag", false),
+    ("image_digest", false),
+    ("support_hash", false),
+    ("harness_blob", false),
+    ("cargo_command", false),
+    ("profile", false),
+    ("features", false),
+    ("seed", false),
+    ("rustflags", true),
+    ("stube_env", true),
+];
+
+/// Hash inputs that must be a 40-digit git blob or manifest hash.
+const HASH_INPUTS: [&str; 2] = ["support_hash", "harness_blob"];
+
+fn is_git_hash(value: &str) -> bool {
+    value.len() == 40 && value.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+/// Checks that every mandatory input is present and well formed.
+pub(crate) fn validate_inputs(inputs: &BTreeMap<String, Input>) -> Result<(), RecordError> {
+    for (key, may_be_empty) in REQUIRED_INPUTS {
+        match inputs.get(key) {
+            None => return Err(RecordError::Inputs(format!("missing input {key}"))),
+            Some(Input::Empty) if !may_be_empty => {
+                return Err(RecordError::Inputs(format!("input {key} is empty")));
+            }
+            Some(Input::Value(value)) if value.trim().is_empty() => {
+                return Err(RecordError::Inputs(format!("input {key} is blank")));
+            }
+            Some(Input::Value(value)) => {
+                if HASH_INPUTS.contains(&key) && !is_git_hash(value) {
+                    return Err(RecordError::Inputs(format!(
+                        "input {key} is not a git hash"
+                    )));
+                }
+                if key == "image_digest" && !value.starts_with("sha256:") {
+                    return Err(RecordError::Inputs(
+                        "image_digest is not a sha256 digest".to_owned(),
+                    ));
+                }
+            }
+            Some(Input::Empty) => {}
+        }
+    }
+    Ok(())
+}
+
 /// The completion record of one timing child.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct TimingRecord {
-    /// The timing run's nonce.
+    /// The timing run's nonce: nonblank and distinct in every record of a gate.
     pub(crate) nonce: String,
     /// The build measured.
     pub(crate) build: Build,
+    /// This build's commit, a 40-digit hash: the same in each of its records.
+    pub(crate) revision: String,
+    /// This build's tree object, a 40-digit hash: the same in each of its records.
+    pub(crate) tree: String,
     /// The scenario's [`Scenario::name`].
     pub(crate) scenario: String,
     /// Position in [`BLOCK_ORDER`].
     pub(crate) sequence: usize,
     /// Warm-ups discarded before the samples.
     pub(crate) warmups: usize,
-    /// The query text of each query ordinal, identical in every record of a gate.
+    /// The query text of each query ordinal: exactly `Corpus::term(0)` to `term(19)`.
     pub(crate) queries: Vec<String>,
     /// Measured microseconds, `[query][sample]`.
     pub(crate) samples_us: Vec<Vec<u64>>,
-    /// The bound inputs (merged-tree hashes, cargo command, features, image tag and digest),
-    /// which must be identical on both builds.
-    pub(crate) inputs: BTreeMap<String, String>,
+    /// The common content manifest, identical on both builds. Revision and tree are each
+    /// build's own and live in the fields above, never here.
+    pub(crate) inputs: BTreeMap<String, Input>,
 }
 
 /// Why a set of records is not a recorded gate. Any of these means "not recorded".
@@ -65,8 +134,12 @@ pub(crate) enum RecordError {
     Inputs(String),
     /// A record's warm-ups or shape differ from the procedure.
     Shape(String),
-    /// The records do not measure the same queries.
+    /// The records do not measure exactly the fixed query terms.
     Queries(String),
+    /// A nonce is blank or repeated.
+    Nonce(String),
+    /// A build's revision or tree identity is malformed or inconsistent.
+    Identity(String),
     /// A scenario named by a record is not one of the three.
     UnknownScenario(String),
     /// The statistics cannot be computed.
@@ -80,6 +153,8 @@ impl fmt::Display for RecordError {
             Self::Inputs(why) => write!(f, "bound inputs differ: {why}"),
             Self::Shape(why) => write!(f, "record shape: {why}"),
             Self::Queries(why) => write!(f, "query identity: {why}"),
+            Self::Nonce(why) => write!(f, "nonce: {why}"),
+            Self::Identity(why) => write!(f, "build identity: {why}"),
             Self::UnknownScenario(name) => write!(f, "unknown scenario {name}"),
             Self::Gate(error) => write!(f, "{error}"),
         }
@@ -100,23 +175,55 @@ fn scenario_named(name: &str) -> Result<Scenario, RecordError> {
 }
 
 /// Accepts the records of a full gate: every scenario ran all four blocks in order, with the
-/// procedure's warm-ups and sample counts and identical bound inputs.
+/// procedure's warm-ups and sample counts, the fixed queries, fresh nonces, a stable identity
+/// per build and a complete, identical content manifest.
 pub(crate) fn validate(records: &[TimingRecord]) -> Result<(), RecordError> {
     let Some(first) = records.first() else {
         return Err(RecordError::Blocks("no records".to_owned()));
     };
+    validate_inputs(&first.inputs)?;
+    let terms: Vec<String> = (0..QUERIES).map(Corpus::term).collect();
+    let mut nonces = std::collections::BTreeSet::new();
     for record in records {
         scenario_named(&record.scenario)?;
+        if record.sequence >= BLOCK_ORDER.len() {
+            return Err(RecordError::Blocks(format!(
+                "{} has a record with sequence {}",
+                record.scenario, record.sequence
+            )));
+        }
+        if record.nonce.trim().is_empty() || !nonces.insert(record.nonce.as_str()) {
+            return Err(RecordError::Nonce(format!(
+                "{} block {} has a blank or reused nonce",
+                record.scenario, record.sequence
+            )));
+        }
+        if !is_git_hash(&record.revision) || !is_git_hash(&record.tree) {
+            return Err(RecordError::Identity(format!(
+                "{} block {} has a malformed revision or tree",
+                record.scenario, record.sequence
+            )));
+        }
+        let own = records
+            .iter()
+            .find(|other| other.build == record.build)
+            .unwrap_or(first);
+        if (&record.revision, &record.tree) != (&own.revision, &own.tree) {
+            return Err(RecordError::Identity(format!(
+                "{} block {} names another {:?} revision or tree",
+                record.scenario, record.sequence, record.build
+            )));
+        }
         if record.inputs != first.inputs {
             return Err(RecordError::Inputs(format!(
                 "{} block {} differs from {} block {}",
                 record.scenario, record.sequence, first.scenario, first.sequence
             )));
         }
-        if record.queries != first.queries {
+        if record.queries != terms {
             return Err(RecordError::Queries(format!(
-                "{} block {} measured different queries than {} block {}",
-                record.scenario, record.sequence, first.scenario, first.sequence
+                "{} block {} does not measure exactly term00 to term19 in order",
+                record.scenario, record.sequence
             )));
         }
         let shaped = record.warmups == WARMUPS
@@ -131,6 +238,17 @@ pub(crate) fn validate(records: &[TimingRecord]) -> Result<(), RecordError> {
                 record.scenario, record.sequence
             )));
         }
+    }
+    let revision = |build| {
+        records
+            .iter()
+            .find(|r| r.build == build)
+            .map(|r| &r.revision)
+    };
+    if revision(Build::Baseline) == revision(Build::Candidate) {
+        return Err(RecordError::Identity(
+            "baseline and candidate are the same revision".to_owned(),
+        ));
     }
     for scenario in Scenario::ALL {
         for (sequence, build) in BLOCK_ORDER.into_iter().enumerate() {
@@ -241,7 +359,7 @@ pub(crate) fn markdown(verdict: &GateVerdict) -> String {
 }
 
 /// The machine-readable result.
-pub(crate) fn result_json(verdict: &GateVerdict, inputs: &BTreeMap<String, String>) -> Value {
+pub(crate) fn result_json(verdict: &GateVerdict, inputs: &BTreeMap<String, Input>) -> Value {
     let scenarios: Vec<Value> = verdict
         .scenarios
         .iter()
@@ -270,8 +388,30 @@ pub(crate) fn result_json(verdict: &GateVerdict, inputs: &BTreeMap<String, Strin
 mod tests {
     use super::*;
 
-    fn inputs() -> BTreeMap<String, String> {
-        BTreeMap::from([("image_tag".to_owned(), "pgvector/pgvector:test".to_owned())])
+    const HASH_A: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    const HASH_B: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+    const HASH_C: &str = "cccccccccccccccccccccccccccccccccccccccc";
+
+    fn inputs() -> BTreeMap<String, Input> {
+        let value = |text: &str| Input::Value(text.to_owned());
+        BTreeMap::from([
+            ("image_tag".to_owned(), value("pgvector/pgvector:test")),
+            (
+                "image_digest".to_owned(),
+                value(&format!("sha256:{}", "d".repeat(64))),
+            ),
+            ("support_hash".to_owned(), value(HASH_C)),
+            ("harness_blob".to_owned(), value(HASH_C)),
+            (
+                "cargo_command".to_owned(),
+                value("cargo test --release -p stube --test search_latency"),
+            ),
+            ("profile".to_owned(), value("release")),
+            ("features".to_owned(), value("default")),
+            ("seed".to_owned(), value("0")),
+            ("rustflags".to_owned(), Input::Empty),
+            ("stube_env".to_owned(), Input::Empty),
+        ])
     }
 
     /// Four blocks per scenario; `micros(build)` fills every sample.
@@ -284,13 +424,26 @@ mod tests {
                     .enumerate()
                     .map(move |(sequence, build)| (scenario, sequence, build))
             })
-            .map(|(scenario, sequence, build)| TimingRecord {
-                nonce: format!("n{sequence}"),
+            .enumerate()
+            .map(|(ordinal, (scenario, sequence, build))| TimingRecord {
+                nonce: format!("nonce-{ordinal}"),
                 build,
+                revision: if build == Build::Baseline {
+                    HASH_A
+                } else {
+                    HASH_B
+                }
+                .to_owned(),
+                tree: if build == Build::Baseline {
+                    HASH_A
+                } else {
+                    HASH_B
+                }
+                .to_owned(),
                 scenario: scenario.name().to_owned(),
                 sequence,
                 warmups: WARMUPS,
-                queries: (0..QUERIES).map(|q| format!("term{q:02}")).collect(),
+                queries: (0..QUERIES).map(Corpus::term).collect(),
                 samples_us: vec![vec![micros(build); MEASURED_PER_BLOCK]; QUERIES],
                 inputs: inputs(),
             })
@@ -356,9 +509,10 @@ mod tests {
     #[test]
     fn inputs_that_differ_between_builds_are_not_recorded() {
         let mut records = full_set(|_| 1_000);
-        records[2]
-            .inputs
-            .insert("image_digest".to_owned(), "sha256:other".to_owned());
+        records[2].inputs.insert(
+            "image_digest".to_owned(),
+            Input::Value("sha256:other".to_owned()),
+        );
 
         assert!(matches!(gate(&records), Err(RecordError::Inputs(_))));
     }
@@ -398,15 +552,138 @@ mod tests {
     #[test]
     fn a_scenario_measured_twice_in_one_block_slot_is_not_recorded() {
         let mut records = full_set(|_| 1_000);
-        records[5].scenario = records[4].scenario.clone();
-        records[5].sequence = records[4].sequence;
+        // Record 5 is hybrid-exact block 1; making it block 0 duplicates slot 0.
+        records[5].sequence = 0;
 
-        let Err(RecordError::Blocks(why)) = gate(&records) else {
-            panic!("accepted")
+        assert_eq!(
+            gate(&records),
+            Err(RecordError::Blocks(
+                "hybrid-exact block 0 has 2 records".to_owned()
+            ))
+        );
+    }
+
+    #[test]
+    fn a_thirteenth_record_with_sequence_four_is_not_recorded() {
+        let mut records = full_set(|_| 1_000);
+        let mut extra = records[0].clone();
+        extra.sequence = 4;
+        extra.nonce = "nonce-extra".to_owned();
+        records.push(extra);
+
+        assert_eq!(
+            gate(&records),
+            Err(RecordError::Blocks(
+                "lexical has a record with sequence 4".to_owned()
+            ))
+        );
+    }
+
+    #[test]
+    fn every_mandatory_input_must_be_present_and_well_formed() {
+        for (key, _) in REQUIRED_INPUTS {
+            let mut records = full_set(|_| 1_000);
+            for record in &mut records {
+                record.inputs.remove(key);
+            }
+            assert_eq!(
+                gate(&records),
+                Err(RecordError::Inputs(format!("missing input {key}"))),
+                "{key}"
+            );
+        }
+        let broken = |key: &str, input: Input| {
+            let mut records = full_set(|_| 1_000);
+            for record in &mut records {
+                record.inputs.insert(key.to_owned(), input.clone());
+            }
+            gate(&records)
         };
+        assert_eq!(
+            broken("image_tag", Input::Value("  ".to_owned())),
+            Err(RecordError::Inputs("input image_tag is blank".to_owned()))
+        );
+        assert_eq!(
+            broken("seed", Input::Empty),
+            Err(RecordError::Inputs("input seed is empty".to_owned()))
+        );
+        assert!(matches!(
+            broken("support_hash", Input::Value("not-a-hash".to_owned())),
+            Err(RecordError::Inputs(_))
+        ));
         assert!(
-            why.contains("has 2 records") || why.contains("has 0 records"),
-            "{why}"
+            broken("rustflags", Input::Empty).is_ok(),
+            "an explicit empty setting is recorded"
+        );
+    }
+
+    #[test]
+    fn nonces_must_be_nonblank_and_distinct_across_all_records() {
+        let mut reused = full_set(|_| 1_000);
+        reused[7].nonce = reused[0].nonce.clone();
+        let mut blank = full_set(|_| 1_000);
+        blank[3].nonce = " ".to_owned();
+
+        assert!(matches!(gate(&reused), Err(RecordError::Nonce(_))));
+        assert!(matches!(gate(&blank), Err(RecordError::Nonce(_))));
+    }
+
+    #[test]
+    fn each_build_keeps_one_identity_and_the_builds_differ() {
+        let mut drifting = full_set(|_| 1_000);
+        drifting[2].revision = HASH_C.to_owned();
+        let mut same = full_set(|_| 1_000);
+        for record in &mut same {
+            record.revision = HASH_A.to_owned();
+        }
+
+        assert!(matches!(gate(&drifting), Err(RecordError::Identity(_))));
+        assert!(matches!(gate(&same), Err(RecordError::Identity(_))));
+    }
+
+    #[test]
+    fn the_queries_must_be_exactly_the_twenty_fixed_terms_in_order() {
+        let mutate = |change: &dyn Fn(&mut Vec<String>)| {
+            let mut records = full_set(|_| 1_000);
+            for record in &mut records {
+                change(&mut record.queries);
+            }
+            gate(&records)
+        };
+
+        assert!(
+            matches!(
+                mutate(&|q| q.iter_mut().for_each(String::clear)),
+                Err(RecordError::Queries(_))
+            ),
+            "uniformly empty"
+        );
+        assert!(
+            matches!(
+                mutate(&|q| q[1] = q[0].clone()),
+                Err(RecordError::Queries(_))
+            ),
+            "duplicate"
+        );
+        assert!(
+            matches!(mutate(&|q| q.swap(3, 4)), Err(RecordError::Queries(_))),
+            "reordered"
+        );
+        assert!(
+            matches!(
+                mutate(&|q| q[19] = "term20".to_owned()),
+                Err(RecordError::Queries(_))
+            ),
+            "wrong term"
+        );
+        assert!(
+            matches!(
+                mutate(&|q| {
+                    q.pop();
+                }),
+                Err(RecordError::Queries(_))
+            ),
+            "nineteen"
         );
     }
 
