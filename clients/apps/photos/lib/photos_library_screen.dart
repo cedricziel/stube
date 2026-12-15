@@ -2150,16 +2150,17 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
         ),
       ),
     );
-    PhotosLibraryStillOrder? readOrder() => _stillOrder(
-      current: current.value,
-      owner: owner,
-      accepted: accepted,
-      session: session,
-      generation: generation,
-    );
+    PhotosLibraryStillOrder? readOrder() => route.isActive
+        ? _stillOrder(
+            current: current.value,
+            owner: owner,
+            accepted: accepted,
+            session: session,
+            generation: generation,
+          )
+        : null;
     widget.stillPreviewDriver?.attach(
-      (direction) =>
-          route.isActive && _moveStill(current, readOrder, direction),
+      (direction) => _moveStill(current, readOrder, direction),
       readOrder,
     );
     unawaited(Navigator.of(context).push<void>(route));

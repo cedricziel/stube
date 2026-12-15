@@ -44,6 +44,9 @@ final _interleaved = [
 
 String _id(int n) => _item(n)['id']! as String;
 
+PhotosTimelineBucketItem _model(int n) =>
+    PhotosTimelineBucketItem.fromJson(_item(n));
+
 /// Answers every preview request with a never-ending one, and records it.
 class _Client extends Fake implements OwnerAlbumContentsClient {
   final requests = <String>[];
@@ -221,7 +224,7 @@ class _Rig {
   Future<void> denyOnGrid(int n) async {
     final month = loaders.last;
     final accepted = month.captureAcceptedMonth(_april)!;
-    final item = PhotosTimelineBucketItem.fromJson(_item(n));
+    final item = _model(n);
     deniedThumbnails.add(_id(n).split(':').last);
     final loader = thumbnails.last;
     loader.reset(accountKey: session.record.accountId, fetch: _fetch());
@@ -313,7 +316,14 @@ void main() {
       ],
     });
     await rig.open('months', 0);
-    await settle(tester, done: () => rig.loaders.last.loadedMonths.length == 2);
+    final loader = rig.loaders.last;
+    await tester.runAsync(() => loader.loadOlderThan(_april));
+    final april = loader.captureAcceptedMonth(_april);
+    final march = loader.captureAcceptedMonth(_march);
+    expect(april, isNotNull, reason: 'April stays accepted');
+    expect(march, isNotNull, reason: 'March was loaded');
+    expect(loader.containsAcceptedItem(april!, _model(0)), isTrue);
+    expect(loader.containsAcceptedItem(march!, _model(10)), isTrue);
 
     expect(rig.orderIds, [_id(0), _id(1)], reason: 'April stills only');
     expect(await rig.walk(PhotosLibraryStillDirection.next), [_id(1)]);
@@ -351,4 +361,23 @@ void main() {
       expect(rig.observer.pops + rig.observer.removes, 0);
     },
   );
+
+  testWidgets('photos_library_still_order_is_null_after_the_route_closes', (
+    tester,
+  ) async {
+    platform(TargetPlatform.android);
+    final rig = _Rig(tester, {_april: _interleaved});
+    await rig.open('closed', 0);
+    expect(rig.driver.debugStillOrder(), isNotNull);
+
+    await tester.tap(find.byTooltip('Back to Library'));
+    expect(rig.driver.debugStillOrder(), isNull, reason: 'as Back is pressed');
+    await tester.pumpAndSettle();
+    expect(find.byType(PhotosLibraryStillPreview), findsNothing);
+    expect(rig.driver.debugStillOrder(), isNull);
+    expect(
+      rig.driver.debugMoveStillPreview(PhotosLibraryStillDirection.next),
+      isFalse,
+    );
+  });
 }
