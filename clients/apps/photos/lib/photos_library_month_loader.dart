@@ -216,6 +216,50 @@ class PhotosLibraryMonthLoader extends ChangeNotifier {
     _notify();
   }
 
+  /// Captures the currently accepted [key] body for an item-level result.
+  ///
+  /// The capture is valid only while this exact month body and loader
+  /// generation remain current. Thumbnail results use it to remove an item
+  /// without allowing an old request to mutate a refreshed or replaced month.
+  PhotosLibraryAcceptedMonth? captureAcceptedMonth(String key) {
+    final items = _loadedMonths[key];
+    final generation = _contextGeneration;
+    final refresh = _contextRefreshGeneration;
+    if (items == null ||
+        generation == null ||
+        refresh == null ||
+        !_isCurrent(generation, refresh)) {
+      return null;
+    }
+    return PhotosLibraryAcceptedMonth._(this, key, items, generation, refresh);
+  }
+
+  /// Removes [item] only from the exact accepted body captured by [accepted].
+  /// Returns false when a refresh, session switch or newer body superseded it.
+  bool removeAcceptedItem(
+    PhotosLibraryAcceptedMonth accepted,
+    PhotosTimelineBucketItem item,
+  ) {
+    if (!identical(accepted._loader, this) ||
+        !_isCurrent(accepted._generation, accepted._refreshGeneration) ||
+        _contextGeneration != accepted._generation ||
+        _contextRefreshGeneration != accepted._refreshGeneration ||
+        !identical(_loadedMonths[accepted.key], accepted._items)) {
+      return false;
+    }
+    final current = accepted._items;
+    final index = current.indexWhere(
+      (candidate) => candidate.id == item.id && candidate.thumbV == item.thumbV,
+    );
+    if (index < 0) return false;
+    _loadedMonths[accepted.key] = List.unmodifiable(<PhotosTimelineBucketItem>[
+      ...current.take(index),
+      ...current.skip(index + 1),
+    ]);
+    _notify();
+    return true;
+  }
+
   /// Current server-ordered month keys.
   List<String> get monthKeys => List.unmodifiable(_monthKeys);
 
@@ -525,6 +569,25 @@ class PhotosLibraryMonthLoader extends ChangeNotifier {
     _resetState();
     super.dispose();
   }
+}
+
+/// A guarded reference to one accepted server month body.
+final class PhotosLibraryAcceptedMonth {
+  const PhotosLibraryAcceptedMonth._(
+    this._loader,
+    this.key,
+    this._items,
+    this._generation,
+    this._refreshGeneration,
+  );
+
+  final PhotosLibraryMonthLoader _loader;
+  final int _generation;
+  final int _refreshGeneration;
+  final List<PhotosTimelineBucketItem> _items;
+
+  /// Server key for the accepted month.
+  final String key;
 }
 
 class _MonthRequest {

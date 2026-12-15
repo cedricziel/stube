@@ -156,6 +156,16 @@ class PhotosLibraryThumbnailLoader extends ChangeNotifier {
     if (_drop(assetId)) _notify();
   }
 
+  /// Clears every image and invalidates queued or in-flight results.
+  void clear() {
+    if (_disposed) return;
+    _cancelAll();
+    _generation++;
+    _entries.clear();
+    _queue.clear();
+    _notify();
+  }
+
   /// Starts a new generation for a new session or refresh generation.
   void reset({
     required String accountKey,

@@ -6,7 +6,9 @@ import 'package:stube_ui/stube_ui.dart';
 
 import 'photos_library_failure.dart';
 import 'photos_library_month_loader.dart';
+import 'photos_library_month_thumbnails.dart';
 import 'photos_library_status.dart';
+import 'photos_library_thumbnail_loader.dart';
 
 /// Builds the currently accepted month from server-ordered items.
 ///
@@ -25,6 +27,13 @@ typedef PhotosLibraryMonthRenderer = Widget Function(
 typedef PhotosLibraryLoaderFactory = PhotosLibraryMonthLoader Function(
   AccountSession session,
 );
+
+/// Builds the account-bound thumbnail loader for one signed-in session.
+typedef PhotosLibraryThumbnailLoaderFactory =
+    PhotosLibraryThumbnailLoader Function(
+      AccountSession session,
+      Future<void> Function(AccountSession session) onReauthenticationRequired,
+    );
 
 typedef _PhotosLibraryIndexContinuation = ({
   Object ticket,
@@ -48,11 +57,12 @@ class PhotosLibraryScreen extends StatefulWidget {
     required this.session,
     required this.createLoader,
     required this.isSessionActive,
-    required this.renderMonth,
+    this.renderMonth,
+    this.createThumbnailLoader,
     this.now,
     this.refreshRequest = 0,
     super.key,
-  });
+  }) : assert(renderMonth != null || createThumbnailLoader != null);
 
   /// The account that owns all of the loader's requests and visible items.
   final AccountSession session;
@@ -64,7 +74,12 @@ class PhotosLibraryScreen extends StatefulWidget {
   final bool Function(AccountSession session) isSessionActive;
 
   /// Renders the accepted month without taking over request or cache ownership.
-  final PhotosLibraryMonthRenderer renderMonth;
+  /// Optional custom month renderer, retained for composition and tests.
+  final PhotosLibraryMonthRenderer? renderMonth;
+
+  /// Creates the memory-only authenticated thumbnail loader for [session].
+  /// When omitted, [renderMonth] must provide the month body.
+  final PhotosLibraryThumbnailLoaderFactory? createThumbnailLoader;
 
   /// Clock used for retry deadlines.
   final DateTime Function()? now;
@@ -79,6 +94,7 @@ class PhotosLibraryScreen extends StatefulWidget {
 class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
     with WidgetsBindingObserver {
   late PhotosLibraryMonthLoader _loader;
+  PhotosLibraryThumbnailLoader? _thumbnailLoader;
   var _indexAccepted = false;
   var _clearing = false;
   var _reauthenticationRequired = false;
@@ -157,6 +173,7 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
     final listener = _loaderListener;
     if (listener != null) _loader.removeListener(listener);
     _loader.dispose();
+    _thumbnailLoader?.dispose();
     for (final waiter in _refreshWaiters) {
       if (!waiter.isCompleted) waiter.complete();
     }
@@ -166,6 +183,14 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
   void _createLoader() {
     _loader = widget.createLoader(widget.session);
     final owner = _loader;
+    final session = widget.session;
+    _thumbnailLoader = widget.createThumbnailLoader?.call(session, (
+      reauthSession,
+    ) async {
+      if (identical(reauthSession, session)) {
+        await _handleThumbnailReauthentication(owner, session);
+      }
+    });
     _loaderListener = () => _onLoaderChanged(owner);
     owner.addListener(_loaderListener!);
   }
@@ -177,6 +202,8 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
     final listener = _loaderListener;
     if (listener != null) _loader.removeListener(listener);
     _loader.dispose();
+    _thumbnailLoader?.dispose();
+    _thumbnailLoader = null;
     setState(() {
       _indexAccepted = false;
       _reauthenticationRequired = false;
@@ -509,6 +536,7 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
     _clearing = true;
     _loader.clear();
     _clearing = false;
+    _thumbnailLoader?.clear();
     if (!mounted) return;
     setState(() {
       _indexAccepted = false;
@@ -788,6 +816,7 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
       _clearing = true;
       _loader.clear();
       _clearing = false;
+      _thumbnailLoader?.clear();
       setState(() {
         _indexAccepted = false;
         _status = null;
@@ -933,6 +962,7 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
     _clearing = true;
     _loader.clear();
     _clearing = false;
+    _thumbnailLoader?.clear();
     _clearBeforeStatus(() {
       _indexAccepted = false;
       _reauthenticationRequired = true;
@@ -956,6 +986,7 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
       _clearing = true;
       _loader.clear();
       _clearing = false;
+      _thumbnailLoader?.clear();
     }
     if (!mounted) return;
     setState(() {
@@ -1116,6 +1147,9 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
     final loader = _loader;
     final session = widget.session;
     final generation = _loadGeneration;
+    final accepted = active == null
+        ? null
+        : loader.captureAcceptedMonth(active);
     final loadOlder = active == null
         ? null
         : () => unawaited(_loadOlderMonth(loader, session, generation, active));
@@ -1137,7 +1171,16 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
                     olderAvailable: olderAvailable,
                     loadOlder: loadOlder,
                   )
-                : widget.renderMonth(context, active, items, loadOlder!),
+                : _renderMonthBody(
+                    context,
+                    active,
+                    items,
+                    loadOlder!,
+                    loader,
+                    session,
+                    generation,
+                    accepted,
+                  ),
           ),
           SizedBox(
             height: 180,
@@ -1170,7 +1213,16 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
                 olderAvailable: olderAvailable,
                 loadOlder: loadOlder,
               )
-            : widget.renderMonth(context, active, items, loadOlder!);
+            : _renderMonthBody(
+                context,
+                active,
+                items,
+                loadOlder!,
+                loader,
+                session,
+                generation,
+                accepted,
+              );
       } else {
         content = _scrollableStatus(
           const PhotosLibraryStatusView(status: PhotosLibraryLoading()),
@@ -1181,5 +1233,70 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
       onRefresh: () => _loadLatest(resetMissingMonthRetries: true),
       child: content,
     );
+  }
+
+  Widget _renderMonthBody(
+    BuildContext context,
+    String key,
+    List<PhotosTimelineBucketItem> items,
+    VoidCallback loadOlder,
+    PhotosLibraryMonthLoader owner,
+    AccountSession session,
+    int generation,
+    PhotosLibraryAcceptedMonth? accepted,
+  ) {
+    final renderer = widget.renderMonth;
+    if (renderer != null) return renderer(context, key, items, loadOlder);
+    final thumbnails = _thumbnailLoader;
+    if (thumbnails == null || accepted == null) {
+      return _scrollableStatus(
+        const PhotosLibraryStatusView(status: PhotosLibraryLoading()),
+      );
+    }
+    return PhotosLibraryMonthThumbnails(
+      bucketKey: key,
+      items: items,
+      loader: thumbnails,
+      onLoadOlder: loadOlder,
+      now: widget.now,
+      onRemoved: (item) {
+        if (!mounted ||
+            !identical(owner, _loader) ||
+            !identical(session, widget.session) ||
+            generation != _loadGeneration ||
+            !_isCurrentSession()) {
+          return;
+        }
+        if (owner.removeAcceptedItem(accepted, item)) {
+          thumbnails.evict(item.id);
+        }
+      },
+      onReauthenticate: () {
+        unawaited(_handleThumbnailReauthentication(owner, session, generation));
+      },
+    );
+  }
+
+  Future<void> _handleThumbnailReauthentication(
+    PhotosLibraryMonthLoader owner,
+    AccountSession session, [
+    int? generation,
+  ]) async {
+    if (!mounted ||
+        _reauthenticationRequired ||
+        !identical(owner, _loader) ||
+        !identical(session, widget.session) ||
+        (generation != null && generation != _loadGeneration) ||
+        !_isCurrentSession()) {
+      return;
+    }
+    _clearBeforeStatus(() {
+      _indexAccepted = false;
+      _reauthenticationRequired = true;
+      _status = null;
+      _retryIndex = false;
+      _retryMonth = null;
+      _retryMonthSourceKey = null;
+    });
   }
 }
