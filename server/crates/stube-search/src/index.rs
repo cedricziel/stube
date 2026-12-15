@@ -3353,9 +3353,10 @@ mod tests {
     }
 
     // Guards of group 2 (tasks 2.2, 2.3, 2.4 and 2.6) that are green before the rounds
-    // pager: they bound what a ranked page may examine, show and seal. Only the shown-cap,
-    // at-cap, no-room and work-bound guards also fail once the retrieval depth rises under
-    // the old pager; the others pin behavior the rounds must keep.
+    // pager: they bound what a ranked page may examine, show and seal. Only the at-cap
+    // and no-room guards fail when the retrieval depth is raised under the old pager. The
+    // work-bound guard targets a rounds pager that lacks its budget stop. The shown-cap
+    // guard is only a guard here; the others pin behavior the rounds must keep.
 
     /// `query` with a cursor sealed over the `shown` best notes, as the request that
     /// follows a page showing exactly those.
