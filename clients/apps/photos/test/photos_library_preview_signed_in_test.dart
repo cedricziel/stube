@@ -1464,6 +1464,32 @@ void main() {
       await tester.tap(await _showJune(tester));
       await settle(tester, done: () => _previewRequests(client).isNotEmpty);
       final accepted = months!.captureAcceptedMonth('2026-06')!;
+      final viewerRoute = observer.pushed.last;
+      final viewer = tester.element(find.byType(PhotosLibraryStillPreview));
+      final coverFocus = FocusNode();
+      addTearDown(coverFocus.dispose);
+      // An own answer is held, so its viewer never builds an image; a grid row
+      // loads one and is checked from the moment the grid denies it.
+      var imagesAllowed = dismissal.grid;
+      void expectNoViewerImage() {
+        if (imagesAllowed || !viewer.mounted) return;
+        final within = find.byElementPredicate(
+          (element) => identical(element, viewer),
+          skipOffstage: false,
+        );
+        for (final image in [find.byType(Image), find.byType(RawImage)]) {
+          expect(
+            find.descendant(of: within, matching: image, skipOffstage: false),
+            findsNothing,
+            reason: 'no viewer image is built before unmount',
+          );
+        }
+        if (dismissal.covered && !viewerRoute.isCurrent) {
+          expect(coverFocus.hasPrimaryFocus, isTrue);
+        }
+      }
+
+      expectNoViewerImage();
       if (dismissal.moved) {
         expect(
           driver.debugMoveStillPreview(PhotosLibraryStillDirection.next),
@@ -1476,15 +1502,12 @@ void main() {
           hasLength(2),
           reason: 'B was requested',
         );
+        expectNoViewerImage();
       }
       final provider = dismissal.grid
           ? await _visibleDecodedPreview(tester)
           : null;
-      final viewerRoute = observer.pushed.last;
-      final viewer = tester.element(find.byType(PhotosLibraryStillPreview));
 
-      final coverFocus = FocusNode();
-      addTearDown(coverFocus.dispose);
       final navigator = tester.state<NavigatorState>(find.byType(Navigator));
       final cover = MaterialPageRoute<void>(
         settings: const RouteSettings(name: 'covering-route'),
@@ -1510,6 +1533,7 @@ void main() {
         expect(coverFocus.hasPrimaryFocus, isTrue);
         expect(viewerRoute.isActive, isTrue);
         expect(viewerRoute.isCurrent, isFalse, reason: 'the viewer is covered');
+        expectNoViewerImage();
       }
       var quarantined = false;
       void probeQuarantine() {
@@ -1521,24 +1545,14 @@ void main() {
 
       months!.addListener(probeQuarantine);
       addTearDown(() => months!.removeListener(probeQuarantine));
-
-      void expectNoViewerImage() {
-        if (!viewer.mounted) return;
-        final within = find.byElementPredicate(
-          (element) => identical(element, viewer),
-          skipOffstage: false,
-        );
-        for (final image in [find.byType(Image), find.byType(RawImage)]) {
-          expect(
-            find.descendant(of: within, matching: image, skipOffstage: false),
-            findsNothing,
-            reason: 'no viewer image between retirement and unmount',
-          );
-        }
-        if (dismissal.covered) expect(coverFocus.hasPrimaryFocus, isTrue);
+      for (var frame = 0; frame < 3; frame++) {
+        await tester.pump(const Duration(milliseconds: 50));
+        expectNoViewerImage();
       }
 
+      expectNoViewerImage();
       if (dismissal.grid) {
+        imagesAllowed = false;
         await _denyOnGrid(
           tester,
           client: client,
@@ -1569,6 +1583,7 @@ void main() {
         }
       }
       expect(dismissed(), isTrue, reason: 'the viewer route was dismissed');
+      expectNoViewerImage();
       await tester.pump();
       if (!dismissal.covered) {
         // A pop animates out; allowSnapshotting is off, so every frame is checked.
@@ -1607,11 +1622,11 @@ void main() {
       }
       expect(quarantined, dismissal.status != 401);
       expect(reauthentications, 0, reason: 'no reauthentication callback');
-      if (dismissal.status == 401 && dismissal.covered) {
+      if (dismissal.status == 401) {
         expect(
           find.text('Sign in again to view your library.', skipOffstage: false),
           findsOneWidget,
-          reason: 'built under the cover',
+          reason: 'built, offstage-safe, before any semantics are claimed',
         );
         expect(tester.binding.takeAnnouncements(), isEmpty);
       }
@@ -1636,6 +1651,11 @@ void main() {
       }
       expect(find.byType(PhotosLibraryScreen), findsOneWidget);
       if (dismissal.status == 401) {
+        expect(
+          find.text('Sign in again to view your library.'),
+          findsOneWidget,
+          reason: 'onstage once uncovered',
+        );
         final semantics = tester.ensureSemantics();
         await tester.pump();
         expectLiveNotice(tester, 'Sign in again to view your library.');
