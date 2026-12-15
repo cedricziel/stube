@@ -355,17 +355,27 @@ The Photos app SHALL offer and send a Search only from the current round's own `
 #### Scenario: Foreground reruns only after its own confirmed result
 
 - **WHEN** the app returns to the foreground with a retained query on the same account, server and session
-- **THEN** the rerun follows one rule: whether a foreground sends, joins, reuses or is held, and every timing rule behind it, is decided by #826's decision table (foreground column) and its tests, and none of that is copied here. The foreground rerun rule is as follows. The foreground clears first, as today. The open Search screen then acts on the foreground's own `DiscoveryResult`, never on the snapshot kind alone, and a state recovers only when the result `confirms` (#826's getter: not discarded, not held, and its round ended `succeeded` in the current generation, whether the caller's own, a joined or a reused round) and the snapshot lists `photos/asset` for the same current identity (origin, account, session) and generation; `confirms` alone is not enough, for a Retry and a later trigger alike. When both hold, the retained query reruns once from page 1 after a foreground and nothing runs after a Retry; a joined round that is still pending shows loading and sends nothing; a result that is `held` (`heldUntil` set), failed or discarded, or one this change cannot classify, shows "cannot confirm" with Retry, and a held result also shows `heldUntil`; a result that `confirms` while `photos/asset` is not listed clears the results and query state, sends nothing and shows the existing disabled state of 7.2, not "cannot confirm" and without Retry, and the Library loses its Search action because the snapshot no longer lists the member. This change uses #826's names `confirms`, `held` and `heldUntil` and rechecks them against #826's head before group 7 merges. A later foreground does not always supersede an in-flight round: under a Retry-After hold it is held, or it joins an in-flight round, per #826's decision table (foreground column), and in that case this change reruns the query only when the joined round's own terminal result recovers under the rule above. "Cannot confirm" lives in the app's search-availability gate, keyed by identity and generation, not in a screen instance: Back followed by reopening Search from the Library, which the snapshot may still offer, opens straight into "cannot confirm" with Retry, and a submit sends nothing, even where the SDK guard would allow it. The gate clears only on a result that recovers under the rule above, or on a new generation (any bind) or an identity change, which unbinds as today; it keeps only this flag and `heldUntil`, never a query, results, images or page state, so nothing private survives Back (Back from the preview still retains, and Back from the screen clears). While the screen shows "cannot confirm" or the disabled state, the submit control is disabled, with disabled semantics and a readable reason, not a silent no-op; when held it shows `heldUntil` as a local time ("Try again after HH:MM", localized, through the shared time formatter); each change of state (entering cannot confirm, held, disabled, and recovered) is announced once through a live region; when Retry disappears, focus moves once to the search field on recovery or to the state's heading for the disabled state, and never over a covering route; it uses the existing `ui-components` and names any missing variant instead of a one-off. A manual Retry on the open screen follows the same result and the same recovery rule: `held` stays "cannot confirm", sends 0 and shows `heldUntil`; a joined round waits for that round; a result that recovers enables submit and starts no search automatically; a confirmed result without `photos/asset` goes to the disabled state; anything else stays "cannot confirm". The screen and the gate act only on the result of the latest applicable trigger, the most recent foreground or Retry the screen started, tracked by a per-trigger token or sequence: a result from an older trigger, whatever its kind (a late `discarded` or `superseded` result in the same generation included), changes no state, reruns nothing and sends nothing, and is never treated as a fresh confirmation; a `discarded` result is always ignored, and after ignoring a result the screen reads the current gate state and snapshot; only a latest-trigger result that recovers under the rule above recovers. No send ever comes from a held, discarded, failed or earlier-generation result. Search is offered only from the current round's own `confirmed` (`supported`)
+- **THEN** the rerun follows one rule: whether a foreground sends, joins, reuses or is held, and every timing rule behind it, is decided by #826's decision table (foreground column) and its tests, and none of that is copied here. The foreground rerun rule is as follows. The foreground clears first, as today. The open Search screen then acts on the foreground's own `DiscoveryResult`, never on the snapshot kind alone, and a state recovers only when the result `confirms` (#826's getter: not discarded, not held, and its round ended `succeeded` in the current discovery generation, whether the caller's own, a joined or a reused round) and the snapshot lists `photos/asset` for the same current identity (origin, account, session) and discovery generation; `confirms` alone is not enough, for a Retry and a later trigger alike. When both hold, the retained query reruns once from page 1 after a foreground and nothing runs after a Retry; a joined round that is still pending shows loading and sends nothing; a non-discarded result of the latest trigger that is `held` (`heldUntil` set), failed or one this change cannot classify shows "cannot confirm" with Retry, and a held result also shows `heldUntil`; a result that `confirms` while `photos/asset` is not listed clears the results and query state, sends nothing and shows the disabled state of 7.2, not "cannot confirm" and without Retry, and the Library loses its Search action because the snapshot no longer lists the member. This change uses #826's names `confirms`, `held` and `heldUntil` and rechecks them against #826's head before group 7 merges. Two kinds of result are never applied. A stale callback, the result of an older trigger, is ignored entirely: nothing reads it and nothing derives from it, whatever its kind. A `discarded` result of the latest trigger is also not applied and never sends; the screen instead derives a safe terminal UI from the current binding and gate, never from the discarded result and never by recovering from an earlier success that is now stale: for example row 6, `storedServerChanged`, ends unbound, so the screen leaves loading, clears its results and query state, shows the disabled state of 7.2 without Retry (Search unavailable under the existing rules, and no Search action in the Library) and sends nothing, and the same holds when the binding is gone for any other reason (unbound, or the joined round discarded with nothing newer in flight); loading shows only while the current snapshot is `pending`, which #826 guarantees has a request in flight. A later foreground does not always supersede an in-flight round: under a Retry-After hold it is held, or it joins an in-flight round, per #826's decision table (foreground column), and in that case this change reruns the query only when the joined round's own terminal result recovers under the rule above. "Cannot confirm" lives in the app's search-availability gate, keyed by identity and the discovery generation (#826's bind generation), not in a screen instance. A foreground sets it (held or failed) or clears it (a result that recovers) even while Search is closed: a foreground held while the Library is visible leaves the Library offering Search from the unchanged snapshot, but opening Search then shows "cannot confirm" (held, with the time) and a submit sends nothing, with no bypass, and a later foreground that recovers clears it before Search opens. Back followed by reopening Search from the Library opens straight into the gate's state with Retry in the same way, even where the SDK guard would allow a send. The gate owns the trigger sequence, not the screen: the sequence carries across Back and across foregrounds while the screen is closed, and it advances before a refresh is triggered, so a result can never belong to a sequence that did not exist yet. The screen generation (the results counter of the screen, a different counter from the discovery generation) increments on a new query, Back or reopen and never resets the gate. An identity change (account, server or session) resets the gate and clears the results, and nothing carries over; a reset within the same identity, a new discovery generation from a bind, resets only the gate (its flag, `heldUntil` and sequence start over, the first result of that generation decides, and the existing session rows govern whether the query and results clear); a recovering result clears the gate too, and nothing else does. The gate keeps only the flag, `heldUntil` and the sequence, never a query, results, images or page state, so nothing private survives Back (Back from the preview still retains, and Back from the screen clears). While the screen shows "cannot confirm" or the disabled state, the submit control is disabled, with disabled semantics and a readable reason, not a silent no-op; when held it shows `heldUntil` in a localized "Try again after <time>" sentence, with the time formatted by `MaterialLocalizations.of(context).formatTimeOfDay(TimeOfDay.fromDateTime(heldUntil.toLocal()), alwaysUse24HourFormat: MediaQuery.alwaysUse24HourFormatOf(context))` (signatures checked against the installed Flutter SDK), which honors the device 12/24 h preference, so there is no fixed format string; each change of state (entering cannot confirm, held, disabled, and recovered) is announced once through a live region, and each Retry gives feedback once, so a Retry that returns the same unchanged held or failed result is announced once for that Retry, with no duplicate and no silent state; when Retry disappears, focus moves once to the search field on recovery or to the state's heading for the disabled state, and never over a covering route; it uses the existing `ui-components` and names any missing variant instead of a one-off. A manual Retry on the open screen follows the same latest-trigger result and recovery rule: a held result stays "cannot confirm", sends 0 and shows `heldUntil`; a joined round waits for that round; a result that recovers enables submit and starts no search automatically; a confirmed result without `photos/asset` goes to the disabled state of 7.2; a failed or unclassifiable result stays "cannot confirm"; a `discarded` result changes nothing; and when a pending Retry S1 is followed by Back, a reopen and a Retry S2, S1 is stale and ignored entirely, and S2's recovery clears the gate, runs no query and keeps no S1 query, results or pages. The screen and the gate act only on the result of the latest applicable trigger, the most recent foreground or Retry, tracked by the gate's sequence: a result from an older trigger, whatever its kind (a late `discarded` or `superseded` result in the same discovery generation included), changes no state, reruns nothing and sends nothing, and is never treated as a fresh confirmation; after ignoring a result the screen reads the current gate state and snapshot; only a latest-trigger result that recovers under the rule above recovers. When F2 starts while F1 is pending and F1's result arrives first, it is ignored and F2's applies; the reversed delivery order gives the same final state. No send ever comes from a held, discarded, failed or earlier-generation result. Search is offered only from the current round's own `confirmed` (`supported`)
 
 #### Scenario: Held foreground over a succeeded snapshot
 
 - **WHEN** a foreground returns to an open Search screen with a retained query, a Retry-After hold is ahead and the snapshot is `succeeded` from an earlier round
 - **THEN** the foreground's result is `held` with `heldUntil`, the screen shows "cannot confirm" with Retry and the `heldUntil` time, the query does not rerun and nothing is sent, and the Library still offers Search because the offer is derived from the unchanged snapshot
 
+#### Scenario: Held while Search is closed
+
+- **WHEN** a foreground's result is `held` while the Library is visible and Search is closed, and the person then opens Search and submits
+- **THEN** the screen opens into "cannot confirm" (held, showing the local time), the submit sends nothing, and there is no bypass
+
+#### Scenario: A foreground while Search is closed sets or clears the gate
+
+- **WHEN** a foreground returns while Search is closed and its result is `held` or failed, or later a foreground's result recovers
+- **THEN** the held or failed result sets the gate and the recovering result clears it, so Search opens into "cannot confirm" in the first case and into its idle state, with no automatic query, in the second
+
 #### Scenario: Submit on the cannot-confirm screen
 
 - **WHEN** a person submits while the open Search screen shows "cannot confirm", even where the SDK guard would allow a send
-- **THEN** nothing is sent and nothing is queued, and the state clears only when a later result `confirms` for this identity
+- **THEN** nothing is sent and nothing is queued, the submit control is disabled with a readable reason, and the state clears only when a later result recovers
 
 #### Scenario: Held manual Retry
 
@@ -377,40 +387,80 @@ The Photos app SHALL offer and send a Search only from the current round's own `
 - **WHEN** a Retry joins an in-flight round and that round's result then `confirms` with `photos/asset` listed for the same identity
 - **THEN** the screen waits while the round is pending, recovers when it confirms and enables submit, and starts no search automatically
 
-#### Scenario: Stale-generation result
+#### Scenario: A pending Retry, Back, reopen and a second Retry
 
-- **WHEN** a result belongs to an earlier generation than the current snapshot
+- **WHEN** a Retry S1 is pending, the person goes Back, reopens Search and taps Retry S2, and S2 succeeds with `photos/asset` listed
+- **THEN** S1 is stale and ignored entirely, the gate recovers on S2, no query runs automatically, and no S1 query, results or pages are kept
+
+#### Scenario: Stale discovery generation result
+
+- **WHEN** a result belongs to an earlier discovery generation than the current snapshot
 - **THEN** nothing is sent or rerun from it and the screen reads the current snapshot
 
 #### Scenario: Recovery needs the source listed
 
 - **WHEN** a Retry or a later trigger returns a result that `confirms` on an open Search screen showing "cannot confirm"
-- **THEN** the state clears only if the snapshot also lists `photos/asset` for the same current identity (origin, account, session) and generation; `confirms` alone does not recover it
+- **THEN** the state clears only if the snapshot also lists `photos/asset` for the same current identity (origin, account, session) and discovery generation; `confirms` alone does not recover it
 
 #### Scenario: Confirmed but not listed
 
 - **WHEN** a foreground or a Retry on the open screen returns a result that `confirms` while `photos/asset` is not listed
-- **THEN** the results and query state clear, nothing is sent, the existing disabled state of 7.2 shows without Retry and with submit disabled, and the Library loses its Search action because the snapshot no longer lists the member
+- **THEN** the results and query state clear, nothing is sent, the disabled state of 7.2 shows without Retry and with submit disabled, and the Library loses its Search action because the snapshot no longer lists the member
+
+#### Scenario: A discarded latest-trigger result is not applied
+
+- **WHEN** the latest trigger's own result is `discarded`, for any reason
+- **THEN** it changes neither the gate nor the UI and sends nothing, and the screen derives a safe terminal UI from the current binding and gate, never from the discarded result and never by recovering from an earlier success that is now stale
+
+#### Scenario: The binding is gone while loading
+
+- **WHEN** the screen is loading and the current binding is gone: unbound, `storedServerChanged` (row 6 ends unbound), or the joined round was discarded with nothing newer in flight
+- **THEN** the screen leaves loading, clears its results and query state, shows the disabled state of 7.2 without Retry (Search unavailable under the existing rules, and no Search action in the Library) and sends nothing
 
 #### Scenario: Reopening Search keeps cannot confirm
 
 - **WHEN** a person leaves the Search screen while it shows "cannot confirm" and reopens Search from the Library, which the snapshot may still offer
-- **THEN** the reopened screen opens straight into "cannot confirm" with Retry and a submit sends nothing, and the gate retained only that flag and `heldUntil`, never a query, results, images or page state
+- **THEN** the reopened screen opens straight into "cannot confirm" with Retry and a submit sends nothing, and the gate retained only its flag, `heldUntil` and sequence, never a query, results, images or page state
 
-#### Scenario: The gate resets on a new generation
+#### Scenario: The screen generation never resets the gate
 
-- **WHEN** any bind starts a new generation or the identity changes while the gate holds "cannot confirm"
-- **THEN** the gate clears with the unbind as today and keeps no query or results
+- **WHEN** a new query, Back or a reopen increments the screen generation while the gate holds "cannot confirm"
+- **THEN** the gate is unchanged; it clears only on a recovering result, a new discovery generation or an identity change
 
-#### Scenario: Disabled submit, held time and announcements
+#### Scenario: An identity change resets everything
+
+- **WHEN** the account, server or session changes while the gate holds "cannot confirm"
+- **THEN** the gate resets, the results and query clear and nothing carries over to the new identity
+
+#### Scenario: A new discovery generation within one identity resets only the gate
+
+- **WHEN** a bind starts a new discovery generation for the same identity while the gate holds "cannot confirm"
+- **THEN** the gate's flag, `heldUntil` and sequence start over and the first result of that generation decides; the existing session rows alone govern whether the query and results clear
+
+#### Scenario: The gate owns the trigger sequence
+
+- **WHEN** foregrounds arrive while Search is closed, the screen is closed and reopened, and a Retry starts
+- **THEN** the sequence carries across Back and the closed foregrounds, and each trigger advances it before its refresh starts, so no result belongs to a sequence that did not exist yet
+
+#### Scenario: Disabled submit, localized held time and announcements
 
 - **WHEN** the screen shows "cannot confirm" or the disabled state, or a state changes
-- **THEN** the submit control is disabled with disabled semantics and a readable reason, a held state shows `heldUntil` as a localized local time ("Try again after HH:MM") through the shared time formatter, each change (cannot confirm, held, disabled, recovered) is announced once through a live region, and focus moves once to the search field on recovery or to the state's heading when it becomes disabled, never over a covering route
+- **THEN** the submit control is disabled with disabled semantics and a readable reason, a held state shows `heldUntil` in a localized "Try again after <time>" sentence formatted by `MaterialLocalizations.of(context).formatTimeOfDay(TimeOfDay.fromDateTime(heldUntil.toLocal()), alwaysUse24HourFormat: MediaQuery.alwaysUse24HourFormatOf(context))` (no fixed format string, the device's 12/24 h preference honored), each change (cannot confirm, held, disabled, recovered) is announced once through a live region, and focus moves once to the search field on recovery or to the state's heading when it becomes disabled, never over a covering route
+
+#### Scenario: A repeated Retry gives feedback once
+
+- **WHEN** a person taps Retry again and the result is the same unchanged held or failed result
+- **THEN** that Retry is announced once, with no duplicate announcement and no silent state, and an identical state without a new Retry is not announced again
 
 #### Scenario: A late result from an older trigger
 
-- **WHEN** foreground F1 starts, a later foreground F2 starts, F2's result arrives first and recovers Search (it `confirms` and `photos/asset` is listed), and F1's result then arrives late as `discarded` or `superseded` in the same generation
-- **THEN** F1's result locks nothing back into "cannot confirm", reruns no query and overwrites nothing F2 established; the screen and the gate act only on the latest trigger's result (a per-trigger token or sequence), ignore the older one for state changes and then read the current gate state and snapshot
+- **WHEN** foreground F1 starts, a later foreground F2 starts, F2's result arrives first and recovers Search (it `confirms` and `photos/asset` is listed), and F1's result then arrives late as `discarded` or `superseded` in the same discovery generation
+- **THEN** F1's result is ignored entirely: it locks nothing back into "cannot confirm", reruns no query and overwrites nothing F2 established, and the screen and the gate read the current gate state and snapshot afterwards
+
+#### Scenario: Normal supersede order
+
+- **WHEN** F2 starts while F1 is pending, F1's result arrives first and then F2's
+- **THEN** F1's result is ignored and F2's applies under the recovery rule, with the same final state as the reversed delivery order
 
 #### Scenario: Discarded or superseded outcome
 
