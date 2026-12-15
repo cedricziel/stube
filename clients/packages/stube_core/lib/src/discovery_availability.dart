@@ -588,7 +588,7 @@ final class DiscoveryAvailability {
       case DiscoveryFetchFailed(:final reason, :final retryAt):
         _status = DiscoveryStatus.failed;
         _failure = reason;
-        _retryAt = retryAt;
+        _retryAt = _holdAhead(round.key) ?? retryAt;
         round.failure = reason;
       case DiscoveryFetchSuperseded():
         _status = DiscoveryStatus.failed;

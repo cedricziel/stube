@@ -11,7 +11,7 @@ import 'support/discovery_wire.dart';
 typedef _Reason = DiscoveryFailureReason;
 
 Future<DiscoveryFetch> _fetch(
-  Wire wire, {
+  http.Client wire, {
   bool Function()? isCurrent,
   Server? Function()? storedNow,
   Future<void>? abandoned,
@@ -494,6 +494,57 @@ void main() {
       }
     });
 
+    test('retry_after_accepts_the_obsolete_http_date_forms_with_the_two_digit_year_rule', () async {
+      final cases = {
+        'Thursday, 01-Jan-26 00:02:00 GMT': const Duration(minutes: 2),
+        'Thu Jan  1 00:02:00 2026': const Duration(minutes: 2),
+        'Saturday, 01-Jan-75 00:02:00 GMT': const Duration(minutes: 10),
+        'Saturday, 01-Jan-77 00:02:00 GMT': Duration.zero,
+      };
+      for (final MapEntry(key: value, value: hold) in cases.entries) {
+        expect(
+          await _fetch(
+            _answering(() => reply(429, '', {'retry-after': value})),
+          ),
+          failed(_Reason.rateLimited, retryAt: now.add(hold)),
+          reason: value,
+        );
+      }
+    });
+
+    test('retry_after_rejects_an_invalid_date_before_it_creates_a_hold_and_accepts_a_leap_second', () async {
+      for (final value in [
+        'Thu, 01 Jan 2026 00:01:80 GMT',
+        'Thu, 31 Feb 2026 00:02:00 GMT',
+        'Thu, 01 Jan 2026 24:00:00 GMT',
+        'Thu, 01 Jan 2026 00:60:00 GMT',
+        'Thu, 00 Jan 2026 00:02:00 GMT',
+        'Thursday, 01-Jan-26 00:01:80 GMT',
+        'Thu Jan 32 00:02:00 2026',
+      ]) {
+        expect(
+          await _fetch(
+            _answering(() => reply(503, '', {'retry-after': value})),
+          ),
+          failed(_Reason.rateLimited),
+          reason: value,
+        );
+      }
+      expect(
+        await _fetch(
+          _answering(
+            () => reply(503, '', {
+              'retry-after': 'Thu, 01 Jan 2026 00:01:60 GMT',
+            }),
+          ),
+        ),
+        failed(
+          _Reason.rateLimited,
+          retryAt: now.add(const Duration(minutes: 2)),
+        ),
+      );
+    });
+
     test('fetch_discovery_returns_retry_at_from_429_and_503_headers_and_null_otherwise', () async {
       for (final status in [404, 500, 401]) {
         final result = await _fetch(
@@ -592,6 +643,47 @@ void main() {
         isA<DiscoveryFetched>(),
       );
     });
+
+    test('a_stored_origin_with_userinfo_sends_no_credentials_in_the_discovery_request', () async {
+      final wire = _answering(() => reply(200, doc()));
+      final result = await _fetch(
+        wire,
+        storedNow: () => server(origin: 'https://alex:secret@home.example.org'),
+      );
+      expect(result, isA<DiscoveryFetched>());
+      final sent = wire.sent.single;
+      expect(sent.url.userInfo, isEmpty);
+      expect(sent.url.toString(), isNot(contains('secret')));
+      expect(sent.url.toString(), 'https://home.example.org/.well-known/stube');
+      expect(sent.headers.keys.map((k) => k.toLowerCase()), ['accept']);
+    });
+
+    test(
+      'an_absent_openid_query_or_fragment_differs_from_an_empty_one',
+      () async {
+        for (final (stored, reply_, changed) in [
+          ('$home/openid', '$home/openid?', true),
+          ('$home/openid', '$home/openid#', true),
+          ('$home/openid?', '$home/openid', true),
+          ('$home/openid#', '$home/openid', true),
+          ('$home/openid?', '$home/openid?', false),
+          ('$home/openid#', '$home/openid#', false),
+          ('$home/openid', '$home/openid', false),
+        ]) {
+          final result = await _fetch(
+            _answering(() => reply(200, doc(link: reply_))),
+            storedNow: () => server(body: doc(link: stored)),
+          );
+          expect(
+            result,
+            changed
+                ? failed(_Reason.serverIdentityChanged)
+                : isA<DiscoveryFetched>(),
+            reason: '$stored -> $reply_',
+          );
+        }
+      },
+    );
 
     test('fetch_reads_the_stored_server_once_at_reply_time', () async {
       var reads = 0;
@@ -754,7 +846,7 @@ void main() {
           _fetch(wire).then((r) => result = r);
           async.flushMicrotasks();
           expect(result, isA<DiscoveryFetchFailed>(), reason: '$status');
-          expect(body.hasListener, isFalse, reason: '$status');
+          expect(body.listens, 0, reason: '$status');
           expect(wire.aborts, 1, reason: '$status');
           expect(async.pendingTimers, isEmpty);
         }
@@ -823,7 +915,7 @@ void main() {
         expect(result, isNull);
         async.elapse(const Duration(seconds: 5));
         expect(result, superseded(now.add(const Duration(seconds: 30))));
-        expect(body.hasListener, isFalse);
+        expect(body.listens, 0);
         expect(wire.aborts, 1);
         expect(async.pendingTimers, isEmpty);
       });
@@ -846,7 +938,7 @@ void main() {
           abandoned.complete();
           async.elapse(const Duration(seconds: 5));
           expect(result, superseded(), reason: '$status');
-          expect(body.hasListener, isFalse);
+          expect(body.listens, 0);
           expect(wire.aborts, 1);
         }
       });
@@ -871,46 +963,56 @@ void main() {
 
     test('fetch_discovery_not_abandoned_resolves_failed_unreachable_and_aborts_at_15_s', () {
       fakeAsync((async) {
-        final send = Completer<http.StreamedResponse>();
-        final wire = Wire((_) => send.future);
-        var results = 0;
-        DiscoveryFetch? result;
-        _fetch(wire).then((r) {
-          results++;
-          result = r;
-        });
+        final wire = PendingWire();
+        final results = <DiscoveryFetch>[];
+        _fetch(wire).then(results.add);
         async.elapse(const Duration(seconds: 15));
-        expect(result, failed(_Reason.unreachable));
+        expect(results, [failed(_Reason.unreachable)]);
         expect(wire.aborts, 1);
         expect(async.pendingTimers, isEmpty);
-        send.completeError(http.RequestAbortedException(Uri.parse(home)));
-        async.flushMicrotasks();
-        expect(results, 1);
-        expect(result, failed(_Reason.unreachable));
       });
     });
 
-    test('a_late_send_error_after_settlement_raises_no_uncaught_error_in_a_guarded_zone', () {
+    test('a_send_error_delivered_after_settlement_raises_no_uncaught_error_in_a_guarded_zone', () {
       for (final abandonIt in [false, true]) {
         fakeAsync((async) {
           final errors = <Object>[];
           final results = <DiscoveryFetch>[];
+          final wire = PendingWire();
           runZonedGuarded(() {
-            final send = Completer<http.StreamedResponse>();
             final abandoned = Completer<void>();
-            _fetch(
-              Wire((_) => send.future),
-              abandoned: abandoned.future,
-            ).then(results.add);
+            _fetch(wire, abandoned: abandoned.future).then(results.add);
             if (abandonIt) abandoned.complete();
             async.elapse(const Duration(seconds: 15));
-            send.completeError(http.RequestAbortedException(Uri.parse(home)));
+            wire.sends.single.completeError(http.ClientException('late'));
             async.flushMicrotasks();
           }, (error, _) => errors.add(error));
           expect(results, [
             abandonIt ? superseded() : failed(_Reason.unreachable),
           ]);
           expect(errors, isEmpty, reason: 'abandoned: $abandonIt');
+        });
+      }
+    });
+
+    test('headers_delivered_after_the_deadline_change_nothing_and_a_late_200_body_is_never_subscribed_to', () {
+      for (final (status, headers) in [
+        (429, {'retry-after': '30'}),
+        (200, <String, String>{}),
+      ]) {
+        fakeAsync((async) {
+          final wire = PendingWire();
+          final body = Body();
+          final results = <DiscoveryFetch>[];
+          _fetch(wire).then(results.add);
+          async.elapse(const Duration(seconds: 15));
+          wire.sends.single.complete(
+            http.StreamedResponse(body.stream, status, headers: headers),
+          );
+          async.flushMicrotasks();
+          expect(results, [failed(_Reason.unreachable)], reason: '$status');
+          expect(body.listens, 0, reason: '$status');
+          expect(wire.aborts, 1);
         });
       }
     });
@@ -937,20 +1039,74 @@ void main() {
       });
     });
 
-    test('fetch_discovery_headers_after_the_deadline_return_null_retry_at', () {
+    test('a_failing_subscription_cleanup_after_settlement_raises_no_uncaught_error', () {
       fakeAsync((async) {
-        final wire = Wire(
-          (_) => Future.delayed(
-            const Duration(seconds: 16),
-            () => reply(429, '', {'retry-after': '30'}),
-          ),
-        );
-        DiscoveryFetch? result;
-        _fetch(wire).then((r) => result = r);
-        async.elapse(const Duration(seconds: 17));
-        expect(result, failed(_Reason.unreachable));
+        final errors = <Object>[];
+        final results = <DiscoveryFetch>[];
+        final body = Body(failCancel: true);
+        runZonedGuarded(() {
+          _fetch(Wire((_) async => http.StreamedResponse(body.stream, 200)))
+              .then(results.add);
+          async.elapse(const Duration(seconds: 16));
+        }, (error, _) => errors.add(error));
+        async.flushMicrotasks();
+        expect(results, [failed(_Reason.unreachable)]);
+        expect(errors, isEmpty);
       });
     });
+
+    test('a_stream_or_send_error_when_the_round_is_no_longer_current_is_superseded_not_unreachable', () {
+      fakeAsync((async) {
+        var current = true;
+        final body = Body();
+        final results = <DiscoveryFetch>[];
+        _fetch(
+          Wire((_) async => http.StreamedResponse(body.stream, 200)),
+          isCurrent: () => current,
+        ).then(results.add);
+        async.flushMicrotasks();
+        current = false;
+        body.addError(http.ClientException('reset'));
+        async.flushMicrotasks();
+        expect(results, [superseded()], reason: 'stream error');
+      });
+      fakeAsync((async) {
+        var current = true;
+        final results = <DiscoveryFetch>[];
+        _fetch(
+          Wire((_) async {
+            current = false;
+            throw http.ClientException('refused');
+          }),
+          isCurrent: () => current,
+        ).then(results.add);
+        async.flushMicrotasks();
+        expect(results, [superseded()], reason: 'send error');
+      });
+    });
+
+    test(
+      'a_synchronous_send_failure_is_a_failed_fetch_and_cancels_the_deadline',
+      () {
+        fakeAsync((async) {
+          Object? thrown;
+          DiscoveryFetch? result;
+          try {
+            _fetch(ThrowingWire()).then((r) => result = r);
+          } on http.ClientException catch (error) {
+            thrown = error;
+          }
+          async.flushMicrotasks();
+          expect(
+            thrown,
+            isNull,
+            reason: 'the failure must be a result, not a throw',
+          );
+          expect(result, failed(_Reason.unreachable));
+          expect(async.pendingTimers, isEmpty);
+        });
+      },
+    );
 
     test('a_chunk_queued_before_the_abandon_listener_runs_is_dropped_by_the_per_event_guard', () {
       fakeAsync((async) {
