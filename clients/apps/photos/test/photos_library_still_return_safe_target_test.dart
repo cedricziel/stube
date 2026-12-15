@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/semantics.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -125,6 +126,7 @@ class _Rig {
   var failOlder = false;
   var indexForbidden = false;
   var noThumbnails = false;
+  var gridRequests = 0;
 
   Future<AccountSession> session(String account) async {
     final locks = (await tester.runAsync(
@@ -138,6 +140,7 @@ class _Rig {
     final grid = OwnerAlbumContentsClient(
       session: session,
       httpClient: http_testing.MockClient((request) async {
+        gridRequests++;
         final id = request.url.pathSegments.reversed.elementAt(2);
         if (!deniedThumbnails.contains(id)) {
           return http.Response.bytes(_png(), 200);
@@ -1393,6 +1396,7 @@ void main() {
           );
           await rig.open(_a, moved: true);
           if (flow == 'cover') await rig.cover('c1');
+          final requested = rig.gridRequests;
           if (flow == 'back') {
             rig.navigator.currentState!.pop();
           } else {
@@ -1402,23 +1406,45 @@ void main() {
           if (flow == 'cover') await rig.uncover('c1');
           await tester.pump(const Duration(milliseconds: 500));
           await tester.pumpAndSettle();
+          expect(rig.gridRequests, requested, reason: '$label: no refetch');
+          final live = <int>{};
+          void walk(SemanticsNode node) {
+            live.add(node.id);
+            node.visitChildren((child) {
+              walk(child);
+              return true;
+            });
+          }
+
+          walk(
+            tester
+                .binding
+                .renderViews
+                .first
+                .owner!
+                .semanticsOwner!
+                .rootSemanticsNode!,
+          );
           if (flow == 'back') {
-            expect(
-              sent,
-              contains(idOf(rig.tile(_a))),
-              reason: '$label: control',
-            );
+            final a = idOf(rig.tile(_a));
+            expect(sent, contains(a), reason: '$label: control');
+            expect(live, contains(a), reason: '$label: Back keeps A live');
           } else {
             expect(
-              sent.where(tileIds.contains),
+              sent.where(live.contains),
               isEmpty,
-              reason: '$label: no screen reader event for a tile, sent $sent',
+              reason: '$label: sent $sent names no live node',
             );
-            final heading = tester.getSemantics(
-              find.byKey(const ValueKey('photos-library-month-heading')),
+          }
+          // The denial quarantined B; every other tile stays accessible.
+          for (final tile in flow == 'back' ? [_a, _b, _c] : [_a, _c]) {
+            final node = tester.getSemantics(rig.tile(tile));
+            expect(node.label, startsWith('Open photo'), reason: label);
+            expect(
+              node.getSemanticsData().hasAction(SemanticsAction.tap),
+              isTrue,
+              reason: '$label: tile is still tappable',
             );
-            expect(sent, isNotEmpty, reason: '$label: the platform is told');
-            expect(sent, everyElement(heading.id), reason: '$label: heading');
           }
           if (flow != 'back') rig.expectNoStaleFocus(label);
           tester.binding.defaultBinaryMessenger.setMockDecodedMessageHandler(
