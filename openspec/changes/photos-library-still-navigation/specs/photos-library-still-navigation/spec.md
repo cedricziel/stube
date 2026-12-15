@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Defines an online, memory-only still viewer opened from the Library still preview: adjacent navigation inside the opened month, 2x preview zoom and a stable return position. It builds on photos-online-library task 3.1, fails closed like it, and leaves the full viewer to mobile-apps task 20.1. Each rule is stated once here; design.md holds the Back target table and tasks.md names the tests.
+Defines an online, memory-only still viewer opened from the Library still preview: adjacent navigation inside the opened month, 2x preview zoom and a stable return position. It builds on photos-online-library task 3.1, fails closed like it, and leaves the full viewer to mobile-apps task 20.1. A valid Library is one that is mounted, not disposed, and in the current session, including its reset and reauthentication states. Each rule is stated once here; design.md holds the Back target table and tasks.md names the tests.
 
 ## ADDED Requirements
 
@@ -29,20 +29,20 @@ Before any Previous or Next is exposed, the viewer SHALL bind its ownership guar
 - **WHEN** the person moves from asset A to asset B and B's preview answers typed 403 `urn:stube:problem:forbidden` or 404 `urn:stube:problem:not-found`
 - **THEN** only B is quarantined, A is untouched, and the viewer closes as in 3.1
 
+#### Scenario: The grid quarantines the previous asset
+
+- **WHEN** the person moved from A to B and the grid then quarantines A, or an unrelated sibling or month
+- **THEN** B stays open and unchanged, with its bytes, decoded entry, paint and semantics untouched
+
+#### Scenario: The grid quarantines the current asset after a move, covered
+
+- **WHEN** the person moved from A to B, another route covers the viewer, and the grid then quarantines B
+- **THEN** on the first frame the viewer's bytes, decoded entry, paint and semantics are cleared, only the viewer's own route is removed, and the covering route keeps focus
+
 #### Scenario: Late errors after navigation are inert
 
-- **WHEN** a late typed 403 `urn:stube:problem:forbidden`, a typed 404 `urn:stube:problem:not-found`, a 429 or a body for A completes after the person moved from A to B
-- **THEN** it cannot quarantine or hold B, change what is displayed, or be announced, and, as in 3.1, a superseded request's late result is discarded, so it does not quarantine A either
-
-#### Scenario: A covered viewer loses its asset
-
-- **WHEN** another route covers the viewer and the current asset is denied or externally quarantined
-- **THEN** on the first frame the viewer's bytes, decoded entry, paint and semantics are cleared, only the viewer's own route is removed, and the covering route and its focus are unaffected
-
-#### Scenario: Unrelated denial keeps the preview
-
-- **WHEN** a sibling or an unrelated month is denied through the grid without a refresh or body replacement
-- **THEN** the current preview stays, and a later quarantine of the current asset hides it on the first frame
+- **WHEN** a late typed 403 `urn:stube:problem:forbidden`, a typed 404 `urn:stube:problem:not-found` or a body for A completes after the person moved from A to B
+- **THEN** it cannot quarantine B, change what is displayed, or be announced, and, as in 3.1, a superseded request's late result is discarded, so it does not quarantine A either
 
 ### Requirement: A denied current asset is quarantined and closes the viewer
 
@@ -60,7 +60,7 @@ A typed 403 `urn:stube:problem:forbidden` or 404 `urn:stube:problem:not-found` o
 
 #### Scenario: External quarantine of the current item
 
-- **WHEN** a grid thumbnail typed 403 `urn:stube:problem:forbidden` or 404 `urn:stube:problem:not-found` quarantines the current item while the viewer covers the grid
+- **WHEN** a grid thumbnail typed 403 `urn:stube:problem:forbidden` or 404 `urn:stube:problem:not-found` quarantines the current item while the viewer covers the grid, whether or not the person moved
 - **THEN** on that frame its bytes, decoded entry, paint and semantics are cleared, pending callbacks are invalidated, and the viewer closes
 
 #### Scenario: Untyped 403 or 404 is retryable
@@ -201,12 +201,17 @@ The viewer SHALL keep at most one preview request in flight, cancel or discard t
 
 ### Requirement: A rate limit holds viewer preview requests
 
-A `429 urn:stube:problem:rate-limited` with a `Retry-After` on a viewer preview request SHALL hold all preview requests of that viewer until it expires, including after the person moves to another still. The hold lasts one viewer lifetime, because no existing deadline spans previews across assets, and adds no cross-surface infrastructure.
+A `429 urn:stube:problem:rate-limited` with a `Retry-After` on a viewer preview request SHALL hold all preview requests of that viewer until it expires, including after the person moves to another still. Only a 429 on the request that still owns the current asset starts the hold, and a superseded 429 is inert. The hold lasts one viewer lifetime, because no existing deadline spans previews across assets, and adds no cross-surface infrastructure.
 
 #### Scenario: Moving does not bypass a rate limit
 
 - **WHEN** a preview for A answers 429 with a `Retry-After` that has not elapsed, the person moves to B, and later the deadline passes and the person retries
 - **THEN** no request for B is made before the deadline, the rate-limited state is shown for B, and exactly one request for B is made after it
+
+#### Scenario: A superseded 429 is inert
+
+- **WHEN** the person moves from A to B and a late 429 with a `Retry-After` for A then completes
+- **THEN** no hold applies to B, B's request is not delayed, and nothing is displayed or announced for A
 
 #### Scenario: The hold ends with the viewer
 
@@ -301,7 +306,7 @@ When the person returns with Back after a successful Previous, Next or swipe mov
 
 ### Requirement: Automatic dismissal focuses a safe target
 
-When the viewer closes without Back, by a session, account, access, refresh-generation, accepted-token or quarantine change or a 401, focus SHALL move once to the current safe target, only if the Library is valid and the top route. A covering route keeps focus until it pops. Focus SHALL never go to a stale tile, nothing SHALL re-focus later, and the Library SHALL make one neutral announcement.
+When the viewer closes without Back, by a session, account, access, refresh-generation, accepted-token or quarantine change or a 401, focus SHALL move once to the current safe target: the month heading, else the Library status or heading region (the reauthentication status for a 401), never a tile. It SHALL move only for a valid Library that is the top route, a covering route keeps focus until it pops, nothing re-focuses later, and the Library SHALL make one neutral announcement.
 
 #### Scenario: Auto-dismissal focuses the safe target
 
@@ -311,7 +316,7 @@ When the viewer closes without Back, by a session, account, access, refresh-gene
 #### Scenario: A covering route pops after dismissal
 
 - **WHEN** the viewer was dismissed while another route covered it and that route is later popped
-- **THEN** focus goes once to the then-current safe target (the month heading if still in the accepted body and authorized, else the status or heading region), only if the Library is valid and the top route, never to the stale source tile, and nothing re-focuses later
+- **THEN** focus goes once to the then-current safe target, including the reauthentication status after a 401, only if the Library is valid and the top route, never to a tile, and nothing re-focuses later
 
 #### Scenario: The safe target is made visible
 

@@ -17,7 +17,7 @@ This change is a small, independently approvable layer between the two: an onlin
 
 ## Size
 
-This proposal exceeds 500 lines (about 530) because it carries the rules of five groups, the 3.1 compatibility table and the check matrix, and its access, focus and return requirements must be approved together to stay consistent; separate approvals would contradict each other. Binding results to the current asset and failing closed on every invalidation ship in group 1, before any control exists. Group 1 lands as a 3-layer native `gh stack`, a documented exception to one group, one PR, because safety needs all three layers before the controls and each is safe alone. The rules are stated once in the spec; design and tasks refer to them.
+This proposal exceeds 500 lines (about 540) because it carries the rules of five groups, the 3.1 compatibility table and the check matrix, and its access, focus and return requirements must be approved together to stay consistent; separate approvals would contradict each other. Binding results to the current asset and failing closed on every invalidation ship in group 1, before any control exists. Group 1 lands as a 3-layer native `gh stack`, a documented exception to one group, one PR that is pending coordinator approval, because safety needs all three layers before the controls and each is safe alone. The rules are stated once in the spec; design and tasks refer to them.
 
 ## Relationship to existing changes
 
@@ -40,8 +40,8 @@ Task 3.1 is shipped and `photos-online-library` is not edited. A change of the a
 | `photos_library_preview_late_${status}_after_back_is_inert` (401, 403) | same | Kept; group 1 binds the same rule to the current asset |
 | `photos_library_preview_is_memory_only` | same | Kept; group 1 adds tighter tests |
 | `photos_library_preview_offers_only_back` | same | Replaced in group 2 by `photos_library_preview_offers_back_and_navigation_only_when_siblings_exist` |
-| `covered_preview_${status}_removes_only_its_owned_route` (401, 403) | `photos_library_preview_signed_in_test.dart` | Amended in group 1 to assert the covering route keeps focus and to cover external quarantine of the current item while covered |
-| `unrelated_month_and_sibling_denial_preserve_preview_then_rendition_loss_hides_first_frame` | same | Amended in group 1 to cover external quarantine of the current item |
+| `covered_preview_${status}_removes_only_its_owned_route` (401, 403) | `photos_library_preview_signed_in_test.dart` | Amended in group 1 with a post-move 403 case: after moving A to B, the grid quarantines B while covered; only the viewer's own route is removed and the cover keeps focus. The no-move cases stay |
+| `unrelated_month_and_sibling_denial_preserve_preview_then_rendition_loss_hides_first_frame` | same | Amended in group 1 with post-move cases: after moving A to B, the grid quarantines A or an unrelated sibling or month and B stays open, and the grid quarantines B and the viewer closes with first-frame clearing. The no-move case stays |
 | Every other existing preview and signed-in test | both files | Kept unchanged: decode and derivative retry, untyped 403 and 404 retry, thumbnail 401, keyed revocation, exact offset, invalidation before build, reparenting, short landscape and live-region errors. Only typed `urn:stube:problem:forbidden` or `not-found` quarantines |
 | `preview_retry_after_survives_back_and_reopen`, `preview_retry_after_is_not_read_by_another_account` | same | Kept. The account preview deadline stays per account, asset and `thumb_v`, so it does not span assets: after a 429 on A, Back and a fresh open of B, B is requested and A stays held. The viewer-wide hold lasts one viewer lifetime. Group 1 tests the sequence |
 | `session_replacement_retires_preview_before_late_body`, `account_replacement_removes_only_covered_preview_route` | same | Kept (group 1) |

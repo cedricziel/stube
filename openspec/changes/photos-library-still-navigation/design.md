@@ -12,24 +12,27 @@ A client-only layer on shipped photos-online-library 3.1. `PhotosLibraryStillPre
 
 ## Layering
 
-Group 1 gives the viewer a current-asset slot and enforces every invalidation before any control exists: the ownership guard, denial, 401 and retry callbacks, late-result discard, eviction on a move, zero completed entries, the cross-asset 429 hold, and fail-closed refresh, token, session, access-loss and external-quarantine handling. Group 2 only exposes Previous, Next and swipe, which all call the one move path group 1 tests. Group 3 adds only the focus target after an automatic dismissal. 3.1's close-on-denial stays.
+Group 1 gives the viewer a current-asset slot and enforces every invalidation before any control exists: the ownership guard, denial, 401 and retry callbacks, late-result discard, eviction on a move, zero completed entries, the cross-asset 429 hold, and fail-closed refresh, token, session, access-loss and external-quarantine handling. Group 2 only exposes Previous, Next and swipe, which all call the one move path group 1 tests. Group 3 adds only the focus target after an automatic dismissal. 3.1's close-on-denial stays. The group 1 stack is a documented exception pending coordinator approval.
 
 **Seam (read from the code).** `_openStillPreview` (`photos_library_screen.dart:2109`) builds each route with closures that capture one fixed `item`, the accepted month token, the refresh generation (`_loadGeneration`), the session, and the per-account `_previewRetryDeadlines` (line 155, key from lines 2089-2096). A widget-only host with fake callbacks cannot exercise those, and the screen state is private, so a method on it cannot be `@visibleForTesting`. Group 1 therefore adds a per-route state object that holds the CURRENT item in place of the fixed one, and a public `@visibleForTesting` `PhotosLibraryStillPreviewDriver` injected through the `PhotosLibraryScreen` constructor like the existing `createPreviewClient` and `now` seams (lines 94-95). Its `debugMoveStillPreview(direction)` calls exactly the move path the controls call in group 2. `PhotosLibraryStillPreview` reads `widget.item` only at `photos_library_still_preview.dart:270,272`, and its `didUpdateWidget` (line 238) never reloads, so a move rebuilds it with the new item, bumps the generation, cancels the transfer, evicts the image and loads once. Production callbacks and stale-result guards bind to the request identity: session, refresh generation, accepted token, asset id with `thumb_v`, and route.
 
-**Check matrix.** Next, Previous and swipe all call that one move path, so each invalidation is enforced and tested in group 1 before group 2 exists. W is a widget test with fake callbacks; S is a screen test through the driver. Files are those named by tasks 1.1 to 1.3, under `clients/apps/photos/test/`.
+**Check matrix.** Next, Previous and swipe all call that one move path, so each invalidation is enforced and tested in group 1 before group 2 exists. W is a widget test with fake callbacks, which moves by rebuilding with a new `item`; S is a screen test, which first moves A to B with `debugMoveStillPreview`, except the Back-and-reopen row. Files are those named by tasks 1.1 to 1.3, under `clients/apps/photos/test/`.
 
-| Invalidation after a move | Layer | File | Group 1 test |
+| Invalidation after a move A to B | Layer | File | Group 1 test |
 | --- | --- | --- | --- |
 | Refresh generation | S | `photos_library_still_navigation_session_test.dart` | `photos_library_still_refresh_generation_change_closes_viewer_first_frame`, `photos_library_still_refresh_drops_b_after_navigation_closes_viewer` |
 | Session generation | S | same | `photos_library_still_session_change_is_distinct_from_refresh`, `photos_library_still_late_results_after_session_change_are_discarded` |
 | Accepted-token replacement | S | same | `photos_library_still_accepted_token_change_closes_but_sibling_quarantine_does_not` |
 | Library access loss | S | same | `photos_library_still_library_access_loss_clears_and_closes_first_frame` |
 | 401 | S | `photos_library_still_navigation_ownership_test.dart` | `photos_library_still_unauthenticated_after_navigation_closes_without_signing_out` |
-| Late typed 403 or 429 for A | S | same | `photos_library_still_driver_move_then_late_typed_403_for_a_is_inert_for_b`, `photos_library_still_driver_move_then_late_429_for_a_does_not_hold_b` |
+| Late typed 403 or 404 for A | S | same | `photos_library_still_driver_move_then_late_typed_${status}_for_a_is_inert_for_b` (403, 404) |
 | Stale callback | W | same | `photos_library_still_late_errors_after_navigation_are_inert` |
-| External denial of the current item | S | `photos_library_preview_signed_in_test.dart` | amended `unrelated_month_and_sibling_denial_preserve_preview_then_rendition_loss_hides_first_frame` |
-| Covered viewer | S | same | amended `covered_preview_${status}_removes_only_its_owned_route` |
-| Account preview deadline | S | `photos_library_still_navigation_fetch_test.dart` | `photos_library_still_429_on_a_then_back_then_fresh_open_of_b_requests_b_while_a_stays_held` |
+| Grid quarantines A or an unrelated sibling or month (i) | S | `photos_library_preview_signed_in_test.dart` | amended `unrelated_month_and_sibling_denial_preserve_preview_then_rendition_loss_hides_first_frame`, post-move case |
+| Grid quarantines B (ii) | S | same | same test, post-move case; the no-move case stays |
+| Grid quarantines B while covered (iii) | S | same | amended `covered_preview_${status}_removes_only_its_owned_route`, post-move 403 case; the no-move cases stay |
+| Late 429 for A | S | `photos_library_still_navigation_fetch_test.dart` | `photos_library_still_driver_move_then_late_429_for_a_does_not_hold_b` |
+| 429 hold after a move | S | same | `photos_library_still_429_holds_viewer_preview_requests_until_retry_after` |
+| Account preview deadline, Back and reopen (no move) | S | same | `photos_library_still_429_on_a_then_back_then_fresh_open_of_b_requests_b_while_a_stays_held` |
 
 A late result for a superseded request is discarded before `onAssetDenied` runs (`photos_library_still_preview.dart:293-294`), so in 3.1, and here, a late typed 403 for A does not quarantine A; the grid learns of it from its own thumbnail or a refresh.
 
@@ -55,14 +58,14 @@ The proposal tables each 3.1 test by file, name and group. Token, refresh and se
 
 ## Back target table
 
-The currently shown item decides, whatever happened earlier.
+A valid Library is mounted, not disposed, and in the current session, including its reset and reauthentication states. The currently shown item decides, whatever happened earlier.
 
 | Currently shown item | Back or dismissal target |
 | --- | --- |
 | Authorized, no successful Previous, Next or swipe move (zoomed or not) | The source tile at the exact original offset (case 1) |
 | Authorized after moves, including after the grid quarantined a sibling | The last-viewed tile, offset kept if visible, else nearest edge within 1dp (case 2) |
 | Authorized but loading, rate-limit held or derivative-unavailable | Its tile, by case 1 or 2 |
-| Dismissed without Back by session, account, access, refresh-generation, accepted-token or quarantine change, or a 401 | Once, when the Library is valid and the viewer is the top route, or once when a covering route pops: the month heading if still in the accepted body and authorized, else the status or heading region (the reauthentication status for a 401); never a tile, and nothing re-focuses later |
+| Dismissed without Back by session, account, access, refresh-generation, accepted-token or quarantine change, or a 401 | Once, for a valid Library when the viewer is the top route, or once when a covering route pops: the safe target, the month heading else the Library status or heading region (the reauthentication status for a 401); never a tile, and nothing re-focuses later |
 
 ## Return reveal
 
