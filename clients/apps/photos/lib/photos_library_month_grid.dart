@@ -128,7 +128,6 @@ class PhotosLibraryMonthGrid extends StatelessWidget {
                 ),
               ),
             ],
-            SliverToBoxAdapter(child: SizedBox(height: tokens.space5)),
           ],
         );
       },
@@ -162,9 +161,8 @@ class _PhotosLibraryVisibilityViewportState
   final ScrollController _controller = ScrollController();
   final ValueNotifier<int> _visibilityChanges = ValueNotifier<int>(0);
   bool _visibilityRefreshScheduled = false;
-  bool _userScrollActive = false;
-  bool _userScrolledTowardEnd = false;
-  bool _olderRequestedAtBoundary = false;
+  bool _userDragActive = false;
+  bool _olderRequestedInDrag = false;
   VoidCallback? _gestureOlderCallback;
 
   static const double _olderLoadThreshold = 1;
@@ -178,48 +176,52 @@ class _PhotosLibraryVisibilityViewportState
 
   bool _onScroll(ScrollNotification notification) {
     _scheduleVisibilityRefresh();
-    if (notification.metrics.extentAfter > _olderLoadThreshold) {
-      _olderRequestedAtBoundary = false;
-    }
-
     if (notification is ScrollStartNotification &&
         notification.dragDetails != null) {
-      _userScrollActive = true;
-      _userScrolledTowardEnd = false;
-      _gestureOlderCallback = widget.onLoadOlder;
+      _beginUserDrag();
     } else if (notification is ScrollUpdateNotification &&
         notification.dragDetails != null) {
-      if (!_userScrollActive) {
-        _gestureOlderCallback = widget.onLoadOlder;
-      }
-      _userScrollActive = true;
+      if (!_userDragActive) _beginUserDrag();
       if ((notification.scrollDelta ?? 0) > 0) {
-        _userScrolledTowardEnd = true;
+        _requestOlderFromDrag(notification.metrics);
+      }
+    } else if (notification is OverscrollNotification &&
+        notification.dragDetails != null) {
+      if (!_userDragActive) _beginUserDrag();
+      if (notification.overscroll > 0) {
+        _requestOlderFromDrag(notification.metrics);
       }
     } else if (notification is ScrollEndNotification) {
-      final metrics = notification.metrics;
-      final onLoadOlder = widget.onLoadOlder;
-      if (_userScrollActive &&
-          _userScrolledTowardEnd &&
-          !_olderRequestedAtBoundary &&
-          metrics.maxScrollExtent > 0 &&
-          metrics.extentAfter <= _olderLoadThreshold &&
-          onLoadOlder != null &&
-          identical(_gestureOlderCallback, onLoadOlder)) {
-        _olderRequestedAtBoundary = true;
-        onLoadOlder();
-      }
-      _userScrollActive = false;
-      _userScrolledTowardEnd = false;
+      _userDragActive = false;
       _gestureOlderCallback = null;
     }
     return false;
   }
 
-  bool _onMetrics(ScrollMetricsNotification notification) {
-    if (notification.metrics.extentAfter > _olderLoadThreshold) {
-      _olderRequestedAtBoundary = false;
+  void _beginUserDrag() {
+    _userDragActive = true;
+    _olderRequestedInDrag = false;
+    _gestureOlderCallback = widget.onLoadOlder;
+  }
+
+  void _requestOlderFromDrag(ScrollMetrics metrics) {
+    if (_olderRequestedInDrag ||
+        metrics.maxScrollExtent <= 0 ||
+        metrics.extentAfter > _olderLoadThreshold) {
+      return;
     }
+    _olderRequestedInDrag = true;
+    final callback = _gestureOlderCallback;
+    if (callback != null && identical(callback, widget.onLoadOlder)) {
+      callback();
+    }
+  }
+
+  void _invokeOlderAction(VoidCallback callback) {
+    if (identical(callback, widget.onLoadOlder)) callback();
+  }
+
+  bool _onMetrics(ScrollMetricsNotification _) {
     return _scheduleVisibilityRefresh();
   }
 
@@ -237,25 +239,51 @@ class _PhotosLibraryVisibilityViewportState
   }
 
   @override
-  Widget build(BuildContext context) => _PhotosLibraryVisibilitySignal(
-    notifier: _visibilityChanges,
-    child: NotificationListener<SizeChangedLayoutNotification>(
-      onNotification: _onSizeChanged,
-      child: NotificationListener<ScrollMetricsNotification>(
-        onNotification: _onMetrics,
-        child: NotificationListener<ScrollNotification>(
-          onNotification: _onScroll,
-          child: SizeChangedLayoutNotifier(
-            child: CustomScrollView(
-              controller: _controller,
-              physics: const AlwaysScrollableScrollPhysics(),
-              slivers: widget.slivers,
+  Widget build(BuildContext context) {
+    final tokens = Theme.of(context).extension<StubeTokens>()!;
+    final callback = widget.onLoadOlder;
+    return _PhotosLibraryVisibilitySignal(
+      notifier: _visibilityChanges,
+      child: NotificationListener<SizeChangedLayoutNotification>(
+        onNotification: _onSizeChanged,
+        child: NotificationListener<ScrollMetricsNotification>(
+          onNotification: _onMetrics,
+          child: NotificationListener<ScrollNotification>(
+            onNotification: _onScroll,
+            child: SizeChangedLayoutNotifier(
+              child: CustomScrollView(
+                controller: _controller,
+                physics: const AlwaysScrollableScrollPhysics(),
+                slivers: <Widget>[
+                  ...widget.slivers,
+                  if (callback != null)
+                    SliverToBoxAdapter(
+                      child: Padding(
+                        padding: EdgeInsets.fromLTRB(
+                          tokens.space5,
+                          tokens.space2,
+                          tokens.space5,
+                          tokens.space5,
+                        ),
+                        child: Center(
+                          child: TextButton(
+                            key: const ValueKey('photos-library-older-action'),
+                            onPressed: () => _invokeOlderAction(callback),
+                            child: const Text('Older'),
+                          ),
+                        ),
+                      ),
+                    )
+                  else
+                    SliverToBoxAdapter(child: SizedBox(height: tokens.space5)),
+                ],
+              ),
             ),
           ),
         ),
       ),
-    ),
-  );
+    );
+  }
 }
 
 class _PhotosLibraryVisibilitySignal
