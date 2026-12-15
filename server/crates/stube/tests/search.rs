@@ -1893,9 +1893,9 @@ mod http {
             f.stop().await;
         }
 
-        #[tokio::test(flavor = "multi_thread")]
-        async fn summaries_do_not_enter_share_link_listings_or_activity() {
-            let (f, id) = summarized().await;
+        /// Promotes the fixture account to `admin`, seeds a live share link to `id` and returns
+        /// a token that may list the household's links.
+        async fn admin_token_with_link_to(f: &Fixture, id: &GlobalId) -> String {
             let mut tx = f.db().instance_tx().await.unwrap();
             sqlx::query(
                 "UPDATE core.memberships SET role = 'admin' \
@@ -1922,12 +1922,35 @@ mod http {
             .await
             .unwrap();
             tx.commit().await.unwrap();
-            let token = f.token(
+            f.token(
                 "user",
                 "core:read core:write core:admin notes:read notes:write",
                 "/api",
                 f.home,
-            );
+            )
+        }
+
+        /// Control for the link listing below: with a resolver the same row is listed, so the
+        /// empty listing there is the resolver-only rule and not a quirk of the seeded row.
+        #[tokio::test(flavor = "multi_thread")]
+        async fn household_link_listing_shows_a_link_to_a_resolver_rendered_object() {
+            let f = Fixture::with_modules(vec![Box::new(SearchNotes)]).await;
+            let id = f
+                .seed_search_note("Invoice", "household invoice text")
+                .await;
+            let token = admin_token_with_link_to(&f, &id).await;
+
+            let links = f.rest(&token, "GET", "/api/v1/share-links", None);
+
+            assert_eq!(links.status, 200, "{}", links.text);
+            assert_eq!(links.body["items"][0]["object"]["id"], id.to_string());
+            f.stop().await;
+        }
+
+        #[tokio::test(flavor = "multi_thread")]
+        async fn summaries_do_not_enter_share_link_listings_or_activity() {
+            let (f, id) = summarized().await;
+            let token = admin_token_with_link_to(&f, &id).await;
             f.seed_activity("Create", &id, activity_time(0)).await;
 
             let shares = f.rest(&token, "GET", "/api/v1/shares?subject=me", None);
