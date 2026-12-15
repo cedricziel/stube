@@ -749,6 +749,7 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
               ),
         body: GestureDetector(
           behavior: HitTestBehavior.opaque,
+          excludeFromSemantics: true,
           onHorizontalDragEnd: order == null ? null : _onSwipe,
           child: Center(
             child: PhotosLibraryPreviewPaintGate(

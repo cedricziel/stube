@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/semantics.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -207,6 +208,41 @@ class _Rig {
     );
     await tester.pump();
   }
+
+  /// Every semantics node of the screen, in tree order.
+  List<SemanticsNode> semanticNodes() {
+    final nodes = <SemanticsNode>[];
+    void visit(SemanticsNode node) {
+      nodes.add(node);
+      node.visitChildren((child) {
+        visit(child);
+        return true;
+      });
+    }
+
+    visit(
+      tester
+          .binding
+          .renderViews
+          .first
+          .owner!
+          .semanticsOwner!
+          .rootSemanticsNode!,
+    );
+    return nodes;
+  }
+
+  Future<void> semanticTap(Finder control) async {
+    final id = tester.getSemantics(control).id;
+    tester.binding.renderViews.first.owner!.semanticsOwner!.performAction(
+      id,
+      SemanticsAction.tap,
+    );
+    await tester.pump();
+  }
+
+  bool offers(String tooltip) =>
+      semanticNodes().any((node) => node.tooltip == tooltip);
 
   /// Walks the tab order from the start and names each stop it reaches.
   Future<List<String>> tabbing(LogicalKeyboardKey key, int stops) async {
@@ -458,6 +494,44 @@ void main() {
       );
     },
   );
+
+  testWidgets('photos_library_still_image_exposes_no_inert_swipe_actions', (
+    tester,
+  ) async {
+    final semantics = tester.ensureSemantics();
+    final rig = await _Rig.open(tester);
+    for (final node in rig.semanticNodes()) {
+      final data = node.getSemanticsData();
+      expect(data.hasAction(SemanticsAction.scrollLeft), isFalse);
+      expect(data.hasAction(SemanticsAction.scrollRight), isFalse);
+    }
+    await rig.swipe(const Offset(-300, 0));
+    expect(find.text('Photo 3 of 3'), findsOneWidget, reason: 'touch swipe');
+    semantics.dispose();
+  });
+
+  testWidgets('photos_library_still_buttons_expose_working_tap_actions', (
+    tester,
+  ) async {
+    final semantics = tester.ensureSemantics();
+    final rig = await _Rig.open(tester, at: 0);
+    expect(rig.offers('Previous photo'), isFalse, reason: 'absent, not dim');
+    await rig.semanticTap(rig.next);
+    await settle(tester, done: () => rig.client.requests.length == 2);
+    expect(find.text('Photo 2 of 3'), findsOneWidget);
+    await rig.semanticTap(rig.next);
+    await settle(tester, done: () => rig.client.requests.length == 3);
+    expect(find.text('Photo 3 of 3'), findsOneWidget);
+    expect(rig.offers('Next photo'), isFalse, reason: 'absent, not dim');
+    await rig.semanticTap(rig.previous);
+    await settle(tester, done: () => rig.client.requests.length == 4);
+    expect(find.text('Photo 2 of 3'), findsOneWidget);
+    await rig.semanticTap(rig.back);
+    await tester.pump(const Duration(seconds: 1));
+    await tester.pump();
+    expect(find.byType(PhotosLibraryStillPreview), findsNothing);
+    semantics.dispose();
+  });
 
   testWidgets('photos_library_still_swipe_never_moves_focus', (tester) async {
     final rig = await _Rig.open(tester, count: 5, at: 2);
