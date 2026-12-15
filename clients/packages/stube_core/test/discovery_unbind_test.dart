@@ -26,24 +26,27 @@ void _expectNothingReadable(Rig rig) {
 
 void main() {
   for (final reason in DiscoveryUnbind.values) {
-    test('${reason.name}_unbinds_and_nothing_is_offered_or_sent', () {
-      withRig((rig) {
-        _signedIn(rig);
-        final events = <DiscoverySnapshot>[];
-        rig.availability.snapshots.listen(events.add);
-        rig.availability.unbind(reason: reason);
-        rig.flush();
-        _expectNothingReadable(rig);
-        expect(events.map((e) => e.status), [DiscoveryStatus.idle]);
-        for (final t in [_T.foreground, _T.manualRetry]) {
-          final out = rig.refresh(t);
+    test(
+      '${reason == DiscoveryUnbind.signOut ? 'sign_out' : 'confirmed_switch'}_unbinds_and_nothing_is_offered_or_sent',
+      () {
+        withRig((rig) {
+          _signedIn(rig);
+          final events = <DiscoverySnapshot>[];
+          rig.availability.snapshots.listen(events.add);
+          rig.availability.unbind(reason: reason);
           rig.flush();
-          expect(out.result!.discardReason, DiscoveryDiscard.unbound);
-        }
-        expect(rig.requests, 1);
-        expect(events, hasLength(1), reason: 'row 1 is a no-op');
-      });
-    });
+          _expectNothingReadable(rig);
+          expect(events.map((e) => e.status), [DiscoveryStatus.idle]);
+          for (final t in [_T.foreground, _T.manualRetry]) {
+            final out = rig.refresh(t);
+            rig.flush();
+            expect(out.result!.discardReason, DiscoveryDiscard.unbound);
+          }
+          expect(rig.requests, 1);
+          expect(events, hasLength(1), reason: 'row 1 is a no-op');
+        });
+      },
+    );
   }
 
   test('confirmed_switch_unbinds_until_the_new_account_is_bound', () {
@@ -61,18 +64,89 @@ void main() {
     });
   });
 
-  test('an_in_flight_reply_arriving_while_unbound_is_discarded', () {
+  for (final reason in DiscoveryUnbind.values) {
+    test(
+      reason == DiscoveryUnbind.signOut
+          ? 'unbinding_discards_the_in_flight_reply_and_resets_to_idle'
+          : 'reply_after_confirmed_switch_is_discarded',
+      () {
+        withRig((rig) {
+          final sender = rig.bind(hostX);
+          final requests = rig.requests;
+          rig.availability.unbind(reason: reason);
+          expect(
+            rig.availability.snapshot.status,
+            DiscoveryStatus.idle,
+            reason: 'T(a): public state at once',
+          );
+          expect(rig.availability.snapshot.identity, isNull);
+          expect(rig.requests, requests);
+          expect(
+            sender.count,
+            0,
+            reason: 'completion runs in a later microtask',
+          );
+          rig.flush();
+          expect(sender.result!.discardReason, DiscoveryDiscard.unbound);
+          expect(() {
+            rig.answerOk(0, hostX, _search);
+            rig.flush();
+          }, returnsNormally);
+          expect(sender.count, 1, reason: 'T(b): no second completion');
+          _expectNothingReadable(rig);
+          expect(rig.requests, requests);
+        });
+      },
+    );
+  }
+
+  test('the_senders_own_round_completes_discarded_unbound', () {
     withRig((rig) {
       final sender = rig.bind(hostX);
       rig.availability.unbind(reason: DiscoveryUnbind.signOut);
-      expect(sender.count, 0, reason: 'completion runs in a later microtask');
-      rig.flush();
-      expect(sender.result!.discardReason, DiscoveryDiscard.unbound);
-      rig.answerOk(0, hostX, _search);
       rig.flush();
       expect(sender.count, 1);
-      _expectNothingReadable(rig);
-      expect(rig.requests, 1);
+      expect(sender.result!.discardReason, DiscoveryDiscard.unbound);
+      expect(sender.result!.confirms, isFalse);
+      expect(sender.result!.generation, 1, reason: 'its own round');
+    });
+  });
+
+  test('no_stale_account_state_survives_sign_out_and_no_pending_result_of_the_old_account_confirms_the_next', () {
+    withRig((rig) {
+      _signedIn(rig);
+      final retry = rig.refresh(_T.manualRetry);
+      final events = <DiscoverySnapshot>[];
+      rig.availability.snapshots.listen(events.add);
+      rig.availability.unbind(reason: DiscoveryUnbind.signOut);
+      rig.availability.forgetAccount('a');
+      final next = rig.bind(hostX, account: 'b', trigger: _T.accountChange);
+      rig.flush();
+      expect(retry.result!.discardReason, DiscoveryDiscard.unbound);
+      final pending = rig.availability.snapshot;
+      expect(pending.identity!.accountKey, 'b');
+      expect(pending.confirmation, isNull);
+      expect(pending.capability('search').lastKnown, CapabilityKind.unknown);
+      expect(pending.capability('search').offered, isFalse);
+      rig.answerOk(1, hostX, _search);
+      rig.flush();
+      expect(retry.count, 1);
+      expect(
+        next.count,
+        0,
+        reason: 'the old replies never complete the new bind',
+      );
+      expect(rig.availability.snapshot.status, DiscoveryStatus.pending);
+      expect(rig.availability.snapshot.confirmation, isNull);
+      expect(
+        events.map((e) => e.confirmation).whereType<DiscoveryConfirmation>(),
+        isEmpty,
+        reason: 'no event after sign-out carries the old confirmation',
+      );
+      rig.answerOk(2, hostX);
+      rig.flush();
+      expect(next.result!.confirms, isTrue);
+      expect(rig.availability.snapshot.confirmation!.identity.accountKey, 'b');
     });
   });
 
@@ -86,7 +160,7 @@ void main() {
     });
   });
 
-  test('forgetting_an_account_drops_its_last_known_and_keeps_others', () {
+  test('forgetting_an_account_drops_its_last_known', () {
     withRig((rig) {
       _signedIn(rig);
       _signedIn(rig, account: 'b');
@@ -102,7 +176,7 @@ void main() {
     });
   });
 
-  test('a_bind_after_sign_in_starts_a_new_generation_and_a_round_whose_own_success_confirms', () {
+  test('a_bind_after_sign_in_starts_a_new_generation_and_a_round', () {
     withRig((rig) {
       _signedIn(rig);
       final before = rig.availability.snapshot.generation;
