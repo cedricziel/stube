@@ -1,0 +1,223 @@
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:photos/photos_library_month_grid.dart';
+import 'package:stube_ui/stube_ui.dart';
+
+import 'support/app_fixture.dart';
+import 'support/library_capture_fixture.dart';
+import 'support/library_grid_viewport.dart';
+
+const _syntheticText = {
+  'July 2026',
+  'Sunday, July 5, 2026',
+  'Saturday, July 4, 2026',
+  'Older',
+  'Library',
+  'Albums',
+  'A',
+  'No photos yet',
+  'Photos in your household library will show up here.',
+  'Photos is unavailable',
+  'Try again in a moment.',
+  'Retry',
+};
+
+final _syntheticPath = RegExp(
+  r'^/(oauth/token'
+  r'|api/photos/v1/timeline/buckets(/2026-0[67])?'
+  r'|api/photos/v1/assets/([0-9a-f-]{36})/thumbnail/thumb)$',
+);
+
+void main() {
+  late Phone phone;
+  final channels = <String>[];
+
+  setUp(() async => phone = await Phone.create());
+  tearDown(() => phone.dispose());
+
+  Future<LibraryCaptureFixture> open(
+    WidgetTester tester,
+    LibraryCapture capture, {
+    bool seed = true,
+  }) async {
+    tester.view.physicalSize = capture.size;
+    tester.view.devicePixelRatio = 1;
+    tester.platformDispatcher.textScaleFactorTestValue = 1;
+    addTearDown(tester.view.reset);
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    channels.clear();
+    final messenger = tester.binding.defaultBinaryMessenger;
+    messenger.allMessagesHandler = (channel, handler, message) async {
+      channels.add(channel);
+      return handler?.call(message);
+    };
+    addTearDown(() => messenger.allMessagesHandler = null);
+
+    final fixture = LibraryCaptureFixture(capture);
+    addTearDown(fixture.client.close);
+    await fixture.prepare(tester);
+    if (seed) await real(tester, phone.seed);
+    await tester.pumpWidget(fixture.app(phone));
+    await fixture.settleScreen(tester);
+    expect(tester.takeException(), isNull);
+    return fixture;
+  }
+
+  void expectSyntheticAndQuiet(
+    WidgetTester tester,
+    LibraryCaptureFixture fixture,
+  ) {
+    final texts = {
+      for (final text in tester.widgetList<Text>(find.byType(Text)))
+        text.data ?? text.textSpan!.toPlainText(),
+    };
+    expect(texts.difference(_syntheticText), isEmpty);
+    for (final tile in tester.widgetList<StubeMediaTile>(
+      find.byType(StubeMediaTile),
+    )) {
+      final uuid = tile.item.id.replaceFirst('stube:photos:asset:', '');
+      expect(syntheticLibraryAssets, contains(uuid));
+    }
+    expect(Uri.parse(home).host, endsWith('.example.org'));
+    for (final path in fixture.paths) {
+      expect(path, matches(_syntheticPath));
+      final uuid = _syntheticPath.firstMatch(path)!.group(3);
+      if (uuid != null) expect(syntheticLibraryAssets, contains(uuid));
+    }
+    expect(channels.where((name) => !name.startsWith('flutter/')), isEmpty);
+    expect(
+      channels.where(
+        (name) =>
+            RegExp('permission|photo', caseSensitive: false).hasMatch(name),
+      ),
+      isEmpty,
+    );
+  }
+
+  void expectNoInactiveControls(WidgetTester tester) {
+    for (final button in tester.widgetList<ButtonStyleButton>(
+      find.bySubtype<ButtonStyleButton>(),
+    )) {
+      expect(button.onPressed, isNotNull);
+    }
+    for (final destination in tester.widgetList<NavigationDestination>(
+      find.byType(NavigationDestination),
+    )) {
+      expect(destination.enabled, isTrue);
+    }
+  }
+
+  void expectNavigationReachable(WidgetTester tester) {
+    final height = tester.view.physicalSize.height;
+    final bar = find.byType(NavigationBar);
+    expect(tester.getRect(bar).bottom, lessThanOrEqualTo(height));
+    for (final label in ['Library', 'Albums']) {
+      final tab = find.descendant(of: bar, matching: find.text(label));
+      expect(tab, findsOneWidget);
+    }
+    final account = find.byTooltip('Account');
+    expect(account, findsOneWidget);
+    expect(tester.getRect(account).bottom, lessThan(tester.getRect(bar).top));
+  }
+
+  testWidgets('photos_library_capture_390dp_synthetic', (tester) async {
+    final fixture = await open(tester, LibraryCapture.library);
+
+    final tiles = find.byType(StubeMediaTile);
+    final first = tester.getRect(tiles.at(0));
+    final second = tester.getRect(tiles.at(1));
+    final third = tester.getRect(tiles.at(2));
+    final fourth = tester.getRect(tiles.at(3));
+    expect(first.left, 20);
+    expect(first.width, closeTo(114, 0.1));
+    expect(first.width, closeTo(first.height, 0.01));
+    expect(second.left - first.right, closeTo(4, 0.01));
+    expect(third.left - second.right, closeTo(4, 0.01));
+    expect(third.right, closeTo(390 - 20, 0.01));
+    expect(fourth.left, first.left);
+    expect(fourth.top - first.bottom, closeTo(4, 0.01));
+    expect(visibleTileIds(tester), hasLength(7));
+    expect(find.text('July 2026'), findsOneWidget);
+    expect(find.text('Older'), findsOneWidget);
+
+    expectNavigationReachable(tester);
+    expectNoInactiveControls(tester);
+    expectSyntheticAndQuiet(tester, fixture);
+  });
+
+  testWidgets('photos_library_capture_320dp_short_height_synthetic', (
+    tester,
+  ) async {
+    final fixture = await open(tester, LibraryCapture.compact);
+
+    final tiles = find.byType(StubeMediaTile);
+    final first = tester.getRect(tiles.at(0));
+    final second = tester.getRect(tiles.at(1));
+    final third = tester.getRect(tiles.at(2));
+    expect(first.left, 20);
+    expect(first.width, closeTo(138, 0.1));
+    expect(second.top, first.top);
+    expect(second.right, closeTo(320 - 20, 0.01));
+    expect(third.left, first.left);
+    expect(third.top - first.bottom, closeTo(4, 0.01));
+
+    final scrollable = find.descendant(
+      of: find.byType(PhotosLibraryMonthGrid),
+      matching: find.byType(Scrollable),
+    );
+    final position = tester.state<ScrollableState>(scrollable.first).position;
+    position.jumpTo(position.maxScrollExtent);
+    await tester.pump();
+
+    final barTop = tester.getTopLeft(find.byType(NavigationBar)).dy;
+    final bottoms = [
+      for (final tile in tester.widgetList(tiles))
+        tester.getRect(find.byWidget(tile)).bottom,
+      tester.getRect(find.text('Older')).bottom,
+    ];
+    expect(bottoms.reduce((a, b) => a > b ? a : b), lessThanOrEqualTo(barTop));
+
+    expectNavigationReachable(tester);
+    expectNoInactiveControls(tester);
+    expectSyntheticAndQuiet(tester, fixture);
+  });
+
+  testWidgets('photos_library_capture_states_synthetic', (tester) async {
+    final empty = await open(tester, LibraryCapture.empty);
+
+    expect(find.text('No photos yet'), findsOneWidget);
+    expect(find.byType(StubeMediaTile), findsNothing);
+    expect(find.text('Retry'), findsNothing);
+    expect(find.byType(FilledButton), findsNothing);
+    expect(find.byType(TextButton), findsNothing);
+    expect(find.byType(OutlinedButton), findsNothing);
+    expectNavigationReachable(tester);
+    expectNoInactiveControls(tester);
+    expectSyntheticAndQuiet(tester, empty);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    final failing = await open(tester, LibraryCapture.error, seed: false);
+
+    expect(find.text('Photos is unavailable'), findsOneWidget);
+    expect(find.text('No photos yet'), findsNothing);
+    expect(find.byType(StubeMediaTile), findsNothing);
+    final retry = find.widgetWithText(FilledButton, 'Retry');
+    expect(retry, findsOneWidget);
+    expect(tester.widget<FilledButton>(retry).onPressed, isNotNull);
+    expectNavigationReachable(tester);
+    expectNoInactiveControls(tester);
+    expectSyntheticAndQuiet(tester, failing);
+
+    await tester.tap(retry);
+    await settle(
+      tester,
+      done: () => find.byType(StubeMediaTile).evaluate().isNotEmpty,
+    );
+    expect(find.byType(StubeMediaTile), findsWidgets);
+    expect(find.text('Retry'), findsNothing);
+    const index = '/api/photos/v1/timeline/buckets';
+    expect(failing.paths.where((path) => path == index), hasLength(2));
+    expectNoInactiveControls(tester);
+    expectSyntheticAndQuiet(tester, failing);
+  });
+}

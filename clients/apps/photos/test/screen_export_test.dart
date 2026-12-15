@@ -15,14 +15,16 @@ import 'package:stube_core/stube_core.dart';
 import 'package:stube_ui/stube_ui.dart';
 
 import 'support/app_fixture.dart';
+import 'support/library_capture_fixture.dart';
 
-const _screens = {
+final _screens = {
   'find-your-stube',
   'connected-sign-in',
   'albums',
   'album-contents',
   'album-still-preview',
   'albums-empty',
+  for (final capture in LibraryCapture.values) capture.screen,
 };
 const _forcePreviewUnavailable = bool.fromEnvironment(
   'PHOTOS_PREVIEW_EXPORT_FAIL',
@@ -30,7 +32,9 @@ const _forcePreviewUnavailable = bool.fromEnvironment(
 const _size = Size(393, 852);
 const _pixelRatio = 3.0;
 const _fontFamily = 'Atkinson Hyperlegible Next';
-const _fontPath = '/System/Library/Fonts/Supplemental/Arial.ttf';
+final _fontPath =
+    Platform.environment['PHOTOS_SCREEN_EXPORT_FONT'] ??
+    '/System/Library/Fonts/Supplemental/Arial.ttf';
 const _syntheticThumbnailColors = {
   '00000000-0000-7000-8000-000000000001': 0xffb5122f,
   '00000000-0000-7000-8000-000000000002': 0xff99c62c,
@@ -68,7 +72,12 @@ void main() {
 
   testWidgets('exports a settled production Photos screen', (tester) async {
     expect(_screens, contains(screen));
-    tester.view.physicalSize = _size * _pixelRatio;
+    final libraryCapture = LibraryCapture.named(screen);
+    final library = libraryCapture == null
+        ? null
+        : LibraryCaptureFixture(libraryCapture);
+    final size = libraryCapture?.size ?? _size;
+    tester.view.physicalSize = size * _pixelRatio;
     tester.view.devicePixelRatio = _pixelRatio;
     tester.platformDispatcher.textScaleFactorTestValue = 1;
     addTearDown(tester.view.reset);
@@ -108,6 +117,8 @@ void main() {
         await phone.seed();
         phone.secrets.values.clear();
       });
+    } else if (library != null) {
+      await real(tester, phone.seed);
     } else if (screen == 'albums' ||
         screen == 'album-contents' ||
         screen == 'album-still-preview' ||
@@ -118,7 +129,9 @@ void main() {
     await tester.pumpWidget(
       RepaintBoundary(
         key: const ValueKey('photos-screen-capture'),
-        child: activeSession == null
+        child: library != null
+            ? library.app(phone)
+            : activeSession == null
             ? MaterialApp(
                 debugShowCheckedModeBanner: false,
                 theme: StubeTheme.light(),
@@ -145,9 +158,22 @@ void main() {
               ),
       ),
     );
-    await settle(tester);
+    await (library?.settleScreen(tester) ?? settle(tester));
 
     switch (screen) {
+      case 'library':
+        expect(find.byType(StubeMediaTile), findsWidgets);
+        expect(find.text('Older'), findsOneWidget);
+        break;
+      case 'library-320-short':
+        expect(find.byType(StubeMediaTile), findsWidgets);
+        break;
+      case 'library-empty':
+        expect(find.text('No photos yet'), findsOneWidget);
+        break;
+      case 'library-error':
+        expect(find.widgetWithText(FilledButton, 'Retry'), findsOneWidget);
+        break;
       case 'find-your-stube':
         expect(find.text('Find your Stube'), findsOneWidget);
         break;
@@ -232,7 +258,7 @@ void main() {
     expect(tester.takeException(), isNull);
     expect(
       tester.getSize(find.byKey(const ValueKey('photos-screen-capture'))),
-      _size,
+      size,
     );
 
     final directory = Directory(output!);
@@ -249,8 +275,8 @@ void main() {
       () => ui.instantiateImageCodec(bytes),
     ))!;
     final frame = (await tester.runAsync(() => codec.getNextFrame()))!;
-    expect(frame.image.width, 1179);
-    expect(frame.image.height, 2556);
+    expect(frame.image.width, (size.width * _pixelRatio).round());
+    expect(frame.image.height, (size.height * _pixelRatio).round());
     await tester.runAsync(
       () => File('${directory.path}/$screen.png').writeAsBytes(bytes),
     );
