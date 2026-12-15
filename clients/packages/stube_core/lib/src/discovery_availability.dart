@@ -130,16 +130,24 @@ final class CapabilityAvailability {
 /// What the latest round of the current generation established.
 final class DiscoverySnapshot {
   /// Creates a snapshot; the coordinator is its producer, apps construct one only in tests.
-  const DiscoverySnapshot({
+  ///
+  /// [capabilities] and [lastKnown] are copied into unmodifiable deep copies, so the snapshot
+  /// never aliases the caller's maps.
+  DiscoverySnapshot({
     this.identity,
     this.generation = 0,
     this.status = DiscoveryStatus.idle,
     this.failure,
     this.retryAt,
     this.confirmation,
-    this.capabilities,
-    this.lastKnown,
-  });
+    Map<String, Map<String, Object?>>? capabilities,
+    Map<String, Map<String, Object?>>? lastKnown,
+  }) : capabilities = _copy(capabilities),
+       lastKnown = _copy(lastKnown);
+
+  static Map<String, Map<String, Object?>>? _copy(
+    Map<String, Map<String, Object?>>? source,
+  ) => source == null ? null : ServerRegistry.frozenCapabilities(source);
 
   /// The bound identity, or null when idle.
   final DiscoveryIdentity? identity;
@@ -191,10 +199,29 @@ final class DiscoverySnapshot {
   }
 }
 
+/// How a caller got a round it did not send itself.
+enum DiscoveryShared {
+  /// It joined a request already in flight.
+  joined,
+
+  /// It took a finished round of the current generation.
+  reused,
+}
+
 /// What one trigger did. Act only when [confirms].
 final class DiscoveryResult {
-  /// Creates a result of [snapshot] for [generation].
-  const DiscoveryResult(this.snapshot, this.generation, {this.discardReason});
+  /// Creates a result of [snapshot] for [generation]. A held result is neither discarded nor
+  /// shared.
+  const DiscoveryResult(
+    this.snapshot,
+    this.generation, {
+    this.discardReason,
+    this.shared,
+    this.heldUntil,
+  }) : assert(
+         heldUntil == null || (discardReason == null && shared == null),
+         'a held result is neither discarded nor shared',
+       );
 
   /// The coordinator's snapshot when the result was made.
   final DiscoverySnapshot snapshot;
@@ -205,12 +232,26 @@ final class DiscoveryResult {
   /// Set when the round no longer applies; such a result carries no outcome.
   final DiscoveryDiscard? discardReason;
 
+  /// Set when this caller got another trigger's round: joined or reused.
+  final DiscoveryShared? shared;
+
+  /// The Retry-After deadline that stopped this trigger; null when nothing held it.
+  final DateTime? heldUntil;
+
   /// The round no longer applies.
   bool get discarded => discardReason != null;
 
-  /// True only for a success of the current generation.
+  /// A Retry-After hold stopped the trigger: nothing was sent and nothing is confirmed.
+  bool get held => heldUntil != null;
+
+  /// True only for a same-generation success: own, joined or reused. Never when held,
+  /// discarded, failed or pending, whatever the snapshot shows.
   bool get confirms =>
-      !discarded && snapshot.status == DiscoveryStatus.succeeded;
+      !discarded &&
+      !held &&
+      snapshot.status == DiscoveryStatus.succeeded &&
+      snapshot.generation == generation &&
+      snapshot.confirmation?.generation == generation;
 }
 
 class _Round {
