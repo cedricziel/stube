@@ -2,8 +2,10 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:ui' show SemanticsAction, Tristate;
+import 'dart:ui' as ui show ImageByteFormat, instantiateImageCodec;
 
-import 'package:flutter/foundation.dart' show ValueListenable, ValueNotifier;
+import 'package:flutter/foundation.dart'
+    show ValueListenable, ValueNotifier, listEquals;
 import 'package:flutter/semantics.dart' show SemanticsNode;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -13,6 +15,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:photos/main.dart';
 import 'package:photos/photos_library_month_loader.dart';
 import 'package:photos/photos_library_screen.dart';
+import 'package:photos/photos_library_still_preview.dart';
 import 'package:photos/photos_library_thumbnail_loader.dart';
 import 'package:stube_core/stube_core.dart';
 import 'package:stube_ui/stube_ui.dart';
@@ -48,6 +51,8 @@ class _LibraryClient extends http.BaseClient {
   final previewBodies = <StreamController<List<int>>>[];
   final previewBodyCancelled = <bool>[];
   final previewResponses = <http.StreamedResponse>[];
+  final holdPreviewBodyCalls = <int>{};
+  final thumbnailStatuses = <String, int>{};
   var autoPreviewBytes = false;
   var thumbnailStatus = 200;
   Completer<http.StreamedResponse>? heldPreviewResponse;
@@ -93,18 +98,22 @@ class _LibraryClient extends http.BaseClient {
       });
     }
     if (path.endsWith('/thumbnail/thumb')) {
-      if (thumbnailStatus != 200) {
+      final assetId = path.split('/assets/').last.split('/').first;
+      final status = thumbnailStatuses[assetId] ?? thumbnailStatus;
+      if (status != 200) {
         return http.StreamedResponse(
           Stream.value(
             utf8.encode(
               jsonEncode({
-                'type': 'urn:stube:problem:unauthenticated',
-                'title': 'Sign in required',
-                'status': thumbnailStatus,
+                'type': status == 401
+                    ? 'urn:stube:problem:unauthenticated'
+                    : 'urn:stube:problem:forbidden',
+                'title': status == 401 ? 'Sign in required' : 'Access denied',
+                'status': status,
               }),
             ),
           ),
-          thumbnailStatus,
+          status,
           headers: const {'content-type': 'application/problem+json'},
         );
       }
@@ -121,7 +130,7 @@ class _LibraryClient extends http.BaseClient {
       );
       previewBodies.add(body);
       previewBodyCancelled.add(false);
-      if (autoPreviewBytes) {
+      if (autoPreviewBytes && !holdPreviewBodyCalls.contains(index + 1)) {
         body.add(_pixel);
         unawaited(body.close());
       }
@@ -192,10 +201,12 @@ class _RecordingNavigatorObserver extends NavigatorObserver {
   var removes = 0;
   final pushed = <Route<dynamic>>[];
   final removed = <Route<dynamic>>[];
+  void Function(Route<dynamic> route)? onPush;
 
   @override
   void didPush(Route<dynamic> route, Route<dynamic>? previousRoute) {
     pushed.add(route);
+    onPush?.call(route);
   }
 
   @override
@@ -266,7 +277,7 @@ Future<ImageProvider<Object>> _visibleDecodedPreview(
     tester,
     done: () => find.bySemanticsLabel('Photo preview').evaluate().isNotEmpty,
   );
-  final imageFinder = find.byWidgetPredicate((widget) => widget is Image);
+  final imageFinder = _previewImage(tester);
   final imageWidget = tester.widget<Image>(imageFinder);
   final provider = imageWidget.image;
   final frameResult = Completer<bool>();
@@ -302,6 +313,40 @@ Future<ImageProvider<Object>> _visibleDecodedPreview(
     isTrue,
     reason: 'the preview is decoded and visible, not only represented by an Image widget',
   );
+  await settle(
+    tester,
+    done: () => _previewRawImage(tester).evaluate().isNotEmpty,
+  );
+  final renderedImage = tester.widget<RawImage>(_previewRawImage(tester)).image;
+  expect(renderedImage, isNotNull, reason: 'RawImage holds a decoded frame');
+  final pixelMatch = await tester.runAsync(() async {
+    final expectedCodec = await ui.instantiateImageCodec(_pixel);
+    try {
+      final expectedFrame = await expectedCodec.getNextFrame();
+      try {
+        final expectedPixels = await expectedFrame.image.toByteData(
+          format: ui.ImageByteFormat.rawRgba,
+        );
+        final renderedPixels = await renderedImage!.toByteData(
+          format: ui.ImageByteFormat.rawRgba,
+        );
+        if (expectedPixels == null || renderedPixels == null) return false;
+        return listEquals(
+          renderedPixels.buffer.asUint8List(),
+          expectedPixels.buffer.asUint8List(),
+        );
+      } finally {
+        expectedFrame.image.dispose();
+      }
+    } finally {
+      expectedCodec.dispose();
+    }
+  });
+  expect(
+    pixelMatch,
+    isTrue,
+    reason: 'the mounted RawImage shows the expected preview rendition',
+  );
   return provider;
 }
 
@@ -317,6 +362,22 @@ int _tapActionCount(SemanticsNode node) {
   return count;
 }
 
+Finder _previewImage(WidgetTester tester) => find.descendant(
+  of: find.bySemanticsLabel('Photo preview'),
+  matching: find.byType(Image),
+);
+
+Finder _previewRawImage(WidgetTester tester) => find.descendant(
+  of: find.bySemanticsLabel('Photo preview'),
+  matching: find.byType(RawImage),
+);
+
+bool _previewPaintSuppressed(WidgetTester tester) => tester
+    .renderObject<PhotosLibraryPreviewPaintGateRenderObject>(
+      find.byType(PhotosLibraryPreviewPaintGate),
+    )
+    .paintSuppressed;
+
 PhotosLibraryScreen _screen({
   required AccountSession session,
   required _LibraryClient client,
@@ -324,37 +385,48 @@ PhotosLibraryScreen _screen({
   ValueChanged<AccountSession>? onReauthenticate,
   ValueChanged<AccountSession>? onPreviewAuthenticationFailure,
   ValueChanged<PhotosLibraryThumbnailLoader>? onThumbnailLoaderCreated,
+  ValueChanged<PhotosLibraryMonthLoader>? onMonthLoaderCreated,
+  Future<PhotosTimelineBucketList> Function()? readBuckets,
+  Future<PhotosTimelineBucketContents> Function(String key)? readMonth,
 }) => PhotosLibraryScreen(
   session: session,
-  createLoader: (active) => PhotosLibraryMonthLoader(
-    readBuckets: () async => PhotosTimelineBucketList.fromJson({
-      'buckets': [
-        {'count': 1, 'etag': 'july', 'key': '2026-07'},
-        {'count': 40, 'etag': 'june', 'key': '2026-06'},
-      ],
-    }),
-    readMonth: (key) async => PhotosTimelineBucketContents.fromJson({
-      'items': [
-        for (var n = 0; n < (key == '2026-07' ? 1 : 40); n++)
-          {
-            'archived': false,
-            'favourite': false,
-            'has_motion': false,
-            'id': _item(
-              key == '2026-07' ? 7 : 6,
-              n,
-              kind: key == '2026-07' ? 'video' : 'photo',
-            ).id,
-            'kind': key == '2026-07' ? 'video' : 'photo',
-            'taken_local':
-                '2026-${key.endsWith('07') ? '07' : '06'}-05T23:30:00',
-            'thumb_v': 'revision-${key.endsWith('07') ? '7' : '6'}-$n',
-          },
-      ],
-    }),
-    isSessionCurrent: () => true,
-    refreshGeneration: () => 1,
-  ),
+  createLoader: (active) {
+    final loader = PhotosLibraryMonthLoader(
+      readBuckets:
+          readBuckets ??
+          () async => PhotosTimelineBucketList.fromJson({
+            'buckets': [
+              {'count': 1, 'etag': 'july', 'key': '2026-07'},
+              {'count': 40, 'etag': 'june', 'key': '2026-06'},
+            ],
+          }),
+      readMonth:
+          readMonth ??
+          (key) async => PhotosTimelineBucketContents.fromJson({
+            'items': [
+              for (var n = 0; n < (key == '2026-07' ? 1 : 40); n++)
+                {
+                  'archived': false,
+                  'favourite': false,
+                  'has_motion': false,
+                  'id': _item(
+                    key == '2026-07' ? 7 : 6,
+                    n,
+                    kind: key == '2026-07' ? 'video' : 'photo',
+                  ).id,
+                  'kind': key == '2026-07' ? 'video' : 'photo',
+                  'taken_local':
+                      '2026-${key.endsWith('07') ? '07' : '06'}-05T23:30:00',
+                  'thumb_v': 'revision-${key.endsWith('07') ? '7' : '6'}-$n',
+                },
+            ],
+          }),
+      isSessionCurrent: () => true,
+      refreshGeneration: () => 1,
+    );
+    onMonthLoaderCreated?.call(loader);
+    return loader;
+  },
   isSessionActive: (_) => true,
   createThumbnailLoader: (active, _) {
     final loader = PhotosLibraryThumbnailLoader(
@@ -445,8 +517,7 @@ void main() {
       await tester.pumpAndSettle();
       final scrollable = find.byType(Scrollable).first;
       final scrollState = tester.state<ScrollableState>(scrollable);
-      final offset = scrollState.position.pixels;
-      expect(offset, greaterThan(0));
+      expect(scrollState.position.pixels, greaterThan(0));
 
       final itemData = tester.getSemantics(tile).getSemanticsData();
       expect(itemData.hasAction(SemanticsAction.tap), isTrue);
@@ -477,13 +548,18 @@ void main() {
             Tristate.isTrue;
       }
       expect(isFocused, isTrue, reason: 'still tiles are keyboard reachable');
+      await tester.pumpAndSettle();
+      final enterMonth = item.takenLocal.substring(0, 7);
+      expect(enterMonth, '2026-06');
+      final enterOffset = scrollState.position.pixels;
+      expect(enterOffset, greaterThan(0));
       await tester.sendKeyEvent(LogicalKeyboardKey.enter);
       await settle(tester, done: () => client.previewStarted.isCompleted);
       expect(client.previewStarted.isCompleted, isTrue);
       final previewRequest = await client.previewStarted.future;
       expect(find.text('Still preview'), findsOneWidget);
       await _visibleDecodedPreview(tester);
-      expect(find.byType(Image), findsOneWidget);
+      expect(_previewImage(tester), findsOneWidget);
 
       expect(previewRequest.url.path, endsWith('/thumbnail/preview'));
       expect(previewRequest.url.queryParameters['v'], item.thumbV);
@@ -496,7 +572,13 @@ void main() {
         find.byKey(ValueKey('photos-library-item-${item.id}')),
         findsOneWidget,
       );
-      expect(scrollState.position.pixels, closeTo(offset, 0.01));
+      expect(scrollState.position.pixels, closeTo(enterOffset, 0.01));
+      scrollState.position.jumpTo(0);
+      await tester.pump();
+      expect(find.text('June 2026'), findsOneWidget);
+      scrollState.position.jumpTo(enterOffset);
+      await tester.pumpAndSettle();
+      expect(item.takenLocal.substring(0, 7), enterMonth);
       expect(find.byType(PhotosLibraryScreen), findsOneWidget);
       expect(
         client.requests.where(
@@ -524,6 +606,12 @@ void main() {
             Tristate.isTrue;
       }
       expect(isFocused, isTrue);
+      await tester.pumpAndSettle();
+      final spaceMonth = item.takenLocal.substring(0, 7);
+      expect(spaceMonth, '2026-06');
+      final spaceOffset = scrollState.position.pixels;
+      expect(spaceOffset, greaterThan(0));
+      client.holdPreviewBodyCalls.add(2);
       await tester.sendKeyEvent(LogicalKeyboardKey.space);
       await settle(
         tester,
@@ -539,13 +627,286 @@ void main() {
           .where((request) => request.url.path.endsWith('/thumbnail/preview'))
           .toList();
       expect(previewRequests, hasLength(2));
-      await tester.binding.handlePopRoute();
-      expect(client.previewBodyCancelled.last, isTrue);
+      expect(
+        client.previewBodyCancelled.last,
+        isFalse,
+        reason: 'the second response body is still open before system Back',
+      );
+      unawaited(tester.binding.handlePopRoute());
+      await tester.pump();
+      expect(
+        client.previewBodyCancelled.last,
+        isTrue,
+        reason: 'accepted system Back cancels the held body before disposal',
+      );
+      expect(
+        find.text('Still preview'),
+        findsOneWidget,
+        reason: 'the response was cancelled while the Back transition is open',
+      );
       await tester.pumpAndSettle();
       expect(find.text('Still preview'), findsNothing);
-      expect(scrollState.position.pixels, closeTo(offset, 0.01));
+      expect(scrollState.position.pixels, closeTo(spaceOffset, 0.01));
+      scrollState.position.jumpTo(0);
+      await tester.pump();
+      expect(find.text('June 2026'), findsOneWidget);
+      scrollState.position.jumpTo(spaceOffset);
+      await tester.pumpAndSettle();
+      expect(item.takenLocal.substring(0, 7), spaceMonth);
       expect(tester.takeException(), isNull);
       semantics.dispose();
+    },
+  );
+
+  testWidgets('preview_is_invalidated_before_first_build_without_request', (
+    tester,
+  ) async {
+    final locks = (await tester.runAsync(
+      () => Directory.systemTemp.createTemp('photos-preview-first-frame-loss'),
+    ))!;
+    addTearDown(() => tester.runAsync(() => locks.delete(recursive: true)));
+    final active = await _session(tester, locks);
+    final client = _LibraryClient();
+    addTearDown(client.close);
+    PhotosLibraryMonthLoader? monthLoader;
+    final observer = _RecordingNavigatorObserver();
+    await tester.pumpWidget(
+      _app(
+        _screen(
+          session: active,
+          client: client,
+          onMonthLoaderCreated: (loader) => monthLoader = loader,
+        ),
+        observer: observer,
+      ),
+    );
+    await settle(
+      tester,
+      done: () => find
+          .byKey(
+            ValueKey('photos-library-item-${_item(7, 0, kind: 'video').id}'),
+          )
+          .evaluate()
+          .isNotEmpty,
+    );
+    await tester.tap(find.byKey(const ValueKey('photos-library-older-action')));
+    final item = _item(6, 0);
+    final tile = find.byKey(ValueKey('photos-library-item-${item.id}'));
+    await settle(tester, done: () => tile.evaluate().isNotEmpty);
+    final accepted = monthLoader!.captureAcceptedMonth('2026-06')!;
+    observer.onPush = (_) {
+      if (observer.pushed.length == 2) {
+        expect(monthLoader!.removeAcceptedItem(accepted, item), isTrue);
+      }
+    };
+
+    await tester.tap(tile);
+    final previewRoute = observer.pushed.last;
+    await tester.pump();
+    await settle(
+      tester,
+      done: () => find.text('Still preview').evaluate().isEmpty,
+    );
+    expect(
+      client.requests.where(
+        (request) => request.url.path.endsWith('/thumbnail/preview'),
+      ),
+      isEmpty,
+    );
+    expect(
+      find.byType(StubeLoading),
+      findsNothing,
+      reason: 'no stranded preview spinner',
+    );
+    expect(previewRoute.isActive, isFalse);
+    expect(find.byType(PhotosLibraryScreen), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+    'unrelated_month_and_sibling_denial_preserve_preview_then_rendition_loss_hides_first_frame',
+    (tester) async {
+      final locks = (await tester.runAsync(
+        () => Directory.systemTemp.createTemp('photos-preview-recheck'),
+      ))!;
+      addTearDown(() => tester.runAsync(() => locks.delete(recursive: true)));
+      final active = await _session(tester, locks);
+      final client = _LibraryClient()..autoPreviewBytes = true;
+      addTearDown(client.close);
+      final item = _item(6, 0);
+      final sibling = _item(6, 1);
+      final heldMay = Completer<PhotosTimelineBucketContents>();
+      var holdMay = false;
+      var mayReads = 0;
+      final thumbnailClient = OwnerAlbumContentsClient(
+        session: active,
+        httpClient: client,
+        isCurrent: () => true,
+        onAuthenticationFailure: (_) async {},
+        endSessionOnAuthenticationFailure: false,
+      );
+      var siblingThumbnailCalls = 0;
+      Future<Stream<List<int>>> fetch({
+        required String assetId,
+        required String thumbV,
+        required ThumbnailTransfer transfer,
+      }) {
+        if (assetId == sibling.id) siblingThumbnailCalls++;
+        return thumbnailClient.getAssetThumbnail(
+          assetId: assetId,
+          variant: 'thumb',
+          version: thumbV,
+          transfer: transfer,
+        );
+      }
+
+      PhotosTimelineBucketContents contents(
+        int month,
+        int count, {
+        String? replacementVersion,
+      }) => PhotosTimelineBucketContents.fromJson({
+        'items': [
+          for (var n = 0; n < count; n++)
+            {
+              'archived': false,
+              'favourite': false,
+              'has_motion': false,
+              'id': _item(month, n, kind: month == 7 ? 'video' : 'photo').id,
+              'kind': month == 7 ? 'video' : 'photo',
+              'taken_local':
+                  '2026-${month.toString().padLeft(2, '0')}-05T23:30:00',
+              'thumb_v': replacementVersion ?? 'revision-$month-$n',
+            },
+        ],
+      });
+      Future<PhotosTimelineBucketContents> readMonth(String key) {
+        if (key == '2026-05') {
+          mayReads++;
+          if (holdMay) return heldMay.future;
+        }
+        final month = int.parse(key.substring(5));
+        final count = month == 7
+            ? 1
+            : month == 6
+            ? 40
+            : 2;
+        return Future.value(contents(month, count));
+      }
+
+      PhotosLibraryMonthLoader? monthLoader;
+      PhotosLibraryThumbnailLoader? thumbnailLoader;
+      final observer = _RecordingNavigatorObserver();
+      await tester.pumpWidget(
+        _app(
+          _screen(
+            session: active,
+            client: client,
+            readMonth: readMonth,
+            readBuckets: () async => PhotosTimelineBucketList.fromJson({
+              'buckets': [
+                {'count': 1, 'etag': 'july', 'key': '2026-07'},
+                {'count': 40, 'etag': 'june', 'key': '2026-06'},
+                {'count': 2, 'etag': 'may', 'key': '2026-05'},
+              ],
+            }),
+            onMonthLoaderCreated: (loader) => monthLoader = loader,
+            onThumbnailLoaderCreated: (loader) => thumbnailLoader = loader,
+            thumbnailFetch: fetch,
+          ),
+          observer: observer,
+        ),
+      );
+      await settle(
+        tester,
+        done: () => find
+            .byKey(
+              ValueKey('photos-library-item-${_item(7, 0, kind: 'video').id}'),
+            )
+            .evaluate()
+            .isNotEmpty,
+      );
+      await tester.tap(
+        find.byKey(const ValueKey('photos-library-older-action')),
+      );
+      final tile = find.byKey(ValueKey('photos-library-item-${item.id}'));
+      await settle(tester, done: () => tile.evaluate().isNotEmpty);
+      await tester.ensureVisible(tile);
+      await tester.tap(tile);
+      final provider = await _visibleDecodedPreview(tester);
+      final previewRoute = observer.pushed.last;
+      expect(_previewPaintSuppressed(tester), isFalse);
+      final accepted = monthLoader!.captureAcceptedMonth('2026-06')!;
+
+      holdMay = true;
+      final unrelatedLoad = monthLoader!.loadOlderThan('2026-06');
+      await tester.pump();
+      expect(
+        mayReads,
+        1,
+        reason: 'the unrelated May body request is in flight',
+      );
+      expect(find.text('Still preview'), findsOneWidget);
+      expect(_previewRawImage(tester), findsOneWidget);
+      expect(previewRoute.isCurrent, isTrue);
+      heldMay.complete(contents(5, 2, replacementVersion: 'unrelated-new-v'));
+      await unrelatedLoad;
+      await tester.pump();
+      expect(find.text('Still preview'), findsOneWidget);
+      expect(_previewRawImage(tester), findsOneWidget);
+      expect(previewRoute.isCurrent, isTrue);
+
+      final siblingLocalId = sibling.id.split(':').last;
+      final previousSiblingCalls = siblingThumbnailCalls;
+      client.thumbnailStatuses[siblingLocalId] = 403;
+      thumbnailLoader!.reset(accountKey: active.record.accountId, fetch: fetch);
+      for (
+        var generation = 1;
+        generation <= 4 && siblingThumbnailCalls == previousSiblingCalls;
+        generation++
+      ) {
+        thumbnailLoader!.demand(
+          sibling,
+          scope: accepted,
+          ownerGeneration: generation,
+        );
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 5)),
+        );
+      }
+      expect(siblingThumbnailCalls, previousSiblingCalls + 1);
+      await settle(
+        tester,
+        done: () => !monthLoader!.containsAcceptedItem(accepted, sibling),
+      );
+      expect(monthLoader!.containsAcceptedItem(accepted, item), isTrue);
+      expect(find.text('Still preview'), findsOneWidget);
+      expect(_previewRawImage(tester), findsOneWidget);
+      expect(previewRoute.isCurrent, isTrue);
+
+      expect(monthLoader!.removeAcceptedItem(accepted, item), isTrue);
+      await tester.pump();
+      expect(
+        _previewPaintSuppressed(tester),
+        isTrue,
+        reason: 'the retained route render object suppresses stale pixels now',
+      );
+      await tester.runAsync(() async {
+        for (var attempt = 0; attempt < 40; attempt++) {
+          if (!PaintingBinding.instance.imageCache.containsKey(provider)) {
+            return;
+          }
+          await Future<void>.delayed(const Duration(milliseconds: 25));
+        }
+      });
+      expect(
+        PaintingBinding.instance.imageCache.containsKey(provider),
+        isFalse,
+      );
+      expect(find.text('Still preview'), findsOneWidget);
+      expect(previewRoute.isActive, isTrue);
+      await tester.pumpAndSettle();
+      expect(find.text('Still preview'), findsNothing);
+      expect(tester.takeException(), isNull);
     },
   );
 
@@ -594,7 +955,7 @@ void main() {
     await tester.tap(tile);
     await settle(tester, done: () => client.previewStarted.isCompleted);
     final decodedProvider = await _visibleDecodedPreview(tester);
-    expect(find.byType(Image), findsOneWidget);
+    expect(_previewImage(tester), findsOneWidget);
 
     await tester.pumpWidget(
       _app(
@@ -602,7 +963,7 @@ void main() {
         observer: observer,
       ),
     );
-    expect(find.byType(Image), findsNothing);
+    expect(_previewImage(tester), findsNothing);
     expect(find.bySemanticsLabel('Photo preview'), findsNothing);
     expect(
       PaintingBinding.instance.imageCache.containsKey(decodedProvider),
@@ -665,7 +1026,7 @@ void main() {
     await tester.ensureVisible(tile);
     await tester.tap(tile);
     final decodedProvider = await _visibleDecodedPreview(tester);
-    expect(find.byType(Image), findsOneWidget);
+    expect(_previewImage(tester), findsOneWidget);
     final previewRoute = observer.pushed.last;
 
     final navigator = tester.state<NavigatorState>(find.byType(Navigator));
@@ -684,13 +1045,16 @@ void main() {
       PaintingBinding.instance.imageCache.containsKey(decodedProvider),
       isFalse,
     );
-    expect(previewRoute.isActive, isFalse);
+    expect(observer.removed.where((route) => identical(route, previewRoute)), [
+      previewRoute,
+    ]);
+    expect(observer.pops, 0);
     expect(cover.isCurrent, isTrue);
     expect(find.text('Account picker remains'), findsOneWidget);
     expect(find.text('Still preview'), findsNothing);
     navigator.pop();
     await tester.pumpAndSettle();
-    expect(find.byType(Image), findsNothing);
+    expect(_previewImage(tester), findsNothing);
     expect(find.byType(PhotosLibraryScreen), findsOneWidget);
     expect(
       find.byKey(ValueKey('photos-library-item-${item.id}')),
@@ -856,6 +1220,7 @@ void main() {
         final item = _item(6, 0);
         var targetThumbnailCalls = 0;
         var signOutCalls = 0;
+        final observer = _RecordingNavigatorObserver();
         final thumbnailClient = OwnerAlbumContentsClient(
           session: active,
           httpClient: client,
@@ -878,14 +1243,17 @@ void main() {
         }
 
         PhotosLibraryThumbnailLoader? thumbnailLoader;
+        PhotosLibraryMonthLoader? monthLoader;
         await tester.pumpWidget(
           _app(
             _screen(
               session: active,
               client: client,
               thumbnailFetch: fetch,
+              onMonthLoaderCreated: (loader) => monthLoader = loader,
               onThumbnailLoaderCreated: (loader) => thumbnailLoader = loader,
             ),
+            observer: observer,
           ),
         );
         await settle(
@@ -907,14 +1275,16 @@ void main() {
         await tester.ensureVisible(tile);
         await tester.tap(tile);
         await settle(tester, done: () => client.previewStarted.isCompleted);
+        final previewRoute = observer.pushed.last;
         ImageProvider<Object>? decodedProvider;
         if (decodedPreview) {
           decodedProvider = await _visibleDecodedPreview(tester);
+          expect(_previewPaintSuppressed(tester), isFalse);
           expect(
             PaintingBinding.instance.imageCache.containsKey(decodedProvider),
             isTrue,
           );
-          expect(find.byType(Image), findsOneWidget);
+          expect(_previewImage(tester), findsOneWidget);
         }
 
         client.thumbnailStatus = 401;
@@ -922,15 +1292,51 @@ void main() {
           accountKey: active.record.accountId,
           fetch: fetch,
         );
-        await settle(
-          tester,
-          done: () =>
-              targetThumbnailCalls > 1 &&
-              find.text('Still preview').evaluate().isEmpty,
-        );
-        await tester.pump();
-        expect(find.byType(Image), findsNothing);
+        final accepted = monthLoader!.captureAcceptedMonth('2026-06')!;
+        final previousTargetCalls = targetThumbnailCalls;
+        for (
+          var generation = 1;
+          generation <= 4 && targetThumbnailCalls == previousTargetCalls;
+          generation++
+        ) {
+          thumbnailLoader!.demand(
+            item,
+            scope: accepted,
+            ownerGeneration: generation,
+          );
+          await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 5)),
+          );
+        }
+        await tester.runAsync(() async {
+          for (var attempt = 0; attempt < 80; attempt++) {
+            if (targetThumbnailCalls > previousTargetCalls) return;
+            await Future<void>.delayed(const Duration(milliseconds: 25));
+          }
+        });
+        expect(targetThumbnailCalls, previousTargetCalls + 1);
+        for (var attempt = 0; attempt < 12; attempt++) {
+          if (_previewRawImage(tester).evaluate().isEmpty &&
+              find.byType(StubeLoading).evaluate().isEmpty) {
+            break;
+          }
+          await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 25)),
+          );
+          await tester.pump(const Duration(milliseconds: 16));
+        }
+        expect(_previewPaintSuppressed(tester), isTrue);
         expect(find.bySemanticsLabel('Photo preview'), findsNothing);
+        expect(
+          find.text('Still preview'),
+          findsOneWidget,
+          reason: '401 hides and evicts the preview before route dismissal',
+        );
+        expect(
+          previewRoute.isActive,
+          isTrue,
+          reason: 'the owned route is still in its dismissal transition',
+        );
         if (decodedPreview) {
           expect(
             PaintingBinding.instance.imageCache.containsKey(decodedProvider!),
@@ -1037,7 +1443,7 @@ void main() {
         await tester.tap(find.text('Retry'));
         await _visibleDecodedPreview(tester);
         expect(visibleError, findsNothing);
-        expect(find.byType(Image), findsOneWidget);
+        expect(_previewImage(tester), findsOneWidget);
         final requestsAfterRetry = previewRequests();
         expect(requestsAfterRetry, hasLength(2));
         for (final request in requestsAfterRetry) {
@@ -1051,7 +1457,7 @@ void main() {
           find.byKey(ValueKey('photos-library-item-${item.id}')),
           findsOneWidget,
         );
-        expect(find.byType(Image), findsNothing);
+        expect(_previewImage(tester), findsNothing);
         expect(tester.takeException(), isNull);
       },
     );

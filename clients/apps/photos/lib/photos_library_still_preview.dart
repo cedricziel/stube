@@ -1,7 +1,17 @@
 import 'dart:async';
 import 'dart:typed_data';
 
+import 'package:flutter/foundation.dart'
+    show ValueListenable, ValueNotifier, visibleForTesting;
 import 'package:material_ui/material_ui.dart';
+import 'package:flutter/rendering.dart'
+    show
+        BoxHitTestResult,
+        OpacityLayer,
+        PaintingContext,
+        PipelineOwner,
+        RenderObjectVisitor,
+        RenderProxyBox;
 import 'package:stube_core/stube_core.dart';
 import 'package:stube_ui/stube_ui.dart';
 
@@ -10,6 +20,115 @@ typedef PhotosLibraryPreviewClientFactory = OwnerAlbumContentsClient Function({
   required AccountSession session,
   required bool Function() isCurrent,
 });
+
+/// Stops stale preview pixels and semantics synchronously on ownership loss.
+@visibleForTesting
+class PhotosLibraryPreviewPaintGate extends SingleChildRenderObjectWidget {
+  /// Creates a paint gate for one preview lifetime.
+  const PhotosLibraryPreviewPaintGate({
+    required this.revocation,
+    required super.child,
+    super.key,
+  });
+
+  /// Advances once when the selected preview can no longer be shown.
+  final ValueListenable<int> revocation;
+
+  @override
+  PhotosLibraryPreviewPaintGateRenderObject createRenderObject(
+    BuildContext context,
+  ) => PhotosLibraryPreviewPaintGateRenderObject(revocation);
+
+  @override
+  void updateRenderObject(
+    BuildContext context,
+    covariant PhotosLibraryPreviewPaintGateRenderObject renderObject,
+  ) => renderObject.updateRevocation(revocation);
+}
+
+/// Render state for [PhotosLibraryPreviewPaintGate].
+@visibleForTesting
+class PhotosLibraryPreviewPaintGateRenderObject extends RenderProxyBox {
+  /// Creates a render gate subscribed to one preview lifetime.
+  PhotosLibraryPreviewPaintGateRenderObject(this._revocation)
+    : _paintSuppressed = _revocation.value > 0;
+
+  ValueListenable<int> _revocation;
+  bool _paintSuppressed;
+  bool _listening = false;
+  OpacityLayer? _opacityLayer;
+
+  /// Whether this render object suppresses its child immediately.
+  bool get paintSuppressed => _paintSuppressed && _opacityLayer?.alpha == 0;
+
+  @override
+  bool get alwaysNeedsCompositing => true;
+
+  /// Switches the signal when the framework reuses this render object.
+  void updateRevocation(ValueListenable<int> revocation) {
+    if (identical(_revocation, revocation)) return;
+    if (_listening) _revocation.removeListener(_onRevoked);
+    _revocation = revocation;
+    _paintSuppressed = revocation.value > 0;
+    if (attached) {
+      revocation.addListener(_onRevoked);
+      _listening = true;
+      _onRevoked();
+    }
+    markNeedsPaint();
+    markNeedsSemanticsUpdate();
+    markNeedsCompositingBitsUpdate();
+  }
+
+  @override
+  void attach(PipelineOwner owner) {
+    super.attach(owner);
+    _revocation.addListener(_onRevoked);
+    _listening = true;
+    _onRevoked();
+  }
+
+  @override
+  void detach() {
+    if (_listening) _revocation.removeListener(_onRevoked);
+    _listening = false;
+    super.detach();
+  }
+
+  @override
+  void dispose() {
+    if (_listening) _revocation.removeListener(_onRevoked);
+    _listening = false;
+    super.dispose();
+  }
+
+  void _onRevoked() {
+    if (_paintSuppressed || _revocation.value == 0) return;
+    _paintSuppressed = true;
+    markNeedsPaint();
+    markNeedsSemanticsUpdate();
+    markNeedsCompositingBitsUpdate();
+  }
+
+  @override
+  void paint(PaintingContext context, Offset offset) {
+    _opacityLayer = context.pushOpacity(
+      offset,
+      _paintSuppressed ? 0 : 255,
+      _paintSuppressed ? (_, _) {} : super.paint,
+      oldLayer: _opacityLayer,
+    );
+  }
+
+  @override
+  bool hitTest(BoxHitTestResult result, {required Offset position}) =>
+      !_paintSuppressed && super.hitTest(result, position: position);
+
+  @override
+  void visitChildrenForSemantics(RenderObjectVisitor visitor) {
+    if (!_paintSuppressed) super.visitChildrenForSemantics(visitor);
+  }
+}
 
 /// A memory-only still preview for one accepted Library item.
 ///
@@ -42,7 +161,7 @@ class PhotosLibraryStillPreview extends StatefulWidget {
   final bool Function() isCurrent;
 
   /// Notifies when the screen, accepted body, or session may have changed.
-  final Listenable ownershipChanges;
+  final ValueListenable<int> ownershipChanges;
 
   /// Builds the session-scoped owner client with Library auth policy.
   final PhotosLibraryPreviewClientFactory createClient;
@@ -59,6 +178,7 @@ class PhotosLibraryStillPreview extends StatefulWidget {
 }
 
 class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
+  final _paintRevocation = ValueNotifier<int>(0);
   ThumbnailTransfer? _transfer;
   StreamIterator<List<int>>? _iterator;
   MemoryImage? _image;
@@ -69,13 +189,15 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
   var _retired = false;
   var _handlingTerminalResult = false;
   var _popScheduled = false;
+  late int _ownershipRevision;
   ModalRoute<dynamic>? _route;
   NavigatorState? _navigator;
 
   @override
   void initState() {
     super.initState();
-    widget.ownershipChanges.addListener(_onOwnershipInvalidated);
+    _ownershipRevision = widget.ownershipChanges.value;
+    widget.ownershipChanges.addListener(_onOwnershipChanged);
     unawaited(_load(++_generation));
   }
 
@@ -90,8 +212,9 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
   void didUpdateWidget(PhotosLibraryStillPreview oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (!identical(oldWidget.ownershipChanges, widget.ownershipChanges)) {
-      oldWidget.ownershipChanges.removeListener(_onOwnershipInvalidated);
-      widget.ownershipChanges.addListener(_onOwnershipInvalidated);
+      oldWidget.ownershipChanges.removeListener(_onOwnershipChanged);
+      _ownershipRevision = widget.ownershipChanges.value;
+      widget.ownershipChanges.addListener(_onOwnershipChanged);
     }
     _checkOwnership();
   }
@@ -205,9 +328,16 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
     _retireAndDismiss();
   }
 
-  void _onOwnershipInvalidated() {
+  void _onOwnershipChanged() {
     if (_closed || _retired || _handlingTerminalResult) return;
-    _retireAndDismiss();
+    final revision = widget.ownershipChanges.value;
+    final revoked = revision != _ownershipRevision;
+    _ownershipRevision = revision;
+    if (revoked) {
+      _retireAndDismiss();
+    } else {
+      _checkOwnership();
+    }
   }
 
   void _retireAndDismiss() {
@@ -270,12 +400,14 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
     final image = _image;
     _image = null;
     if (image != null) unawaited(image.evict());
+    _paintRevocation.value++;
   }
 
   @override
   void dispose() {
-    widget.ownershipChanges.removeListener(_onOwnershipInvalidated);
+    widget.ownershipChanges.removeListener(_onOwnershipChanged);
     _retirePreview();
+    _paintRevocation.dispose();
     super.dispose();
   }
 
@@ -296,42 +428,50 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
   }
 
   @override
-  Widget build(BuildContext context) => PopScope<void>(
-    onPopInvokedWithResult: (didPop, _) => _onPopInvoked(didPop),
-    child: Scaffold(
-      appBar: AppBar(
-        leading: IconButton(
-          tooltip: 'Back to Library',
-          onPressed: () => Navigator.of(context).maybePop(),
-          icon: const Icon(Icons.arrow_back),
+  Widget build(BuildContext context) {
+    final canRender = !_closed && _isCurrent(_generation);
+    if (!canRender && !_closed && !_handlingTerminalResult) _retireAndDismiss();
+    return PopScope<void>(
+      onPopInvokedWithResult: (didPop, _) => _onPopInvoked(didPop),
+      child: Scaffold(
+        appBar: AppBar(
+          leading: IconButton(
+            tooltip: 'Back to Library',
+            onPressed: () => Navigator.of(context).maybePop(),
+            icon: const Icon(Icons.arrow_back),
+          ),
+          title: const Text('Still preview'),
         ),
-        title: const Text('Still preview'),
-      ),
-      body: Center(
-        child: _closed
-            ? const SizedBox.shrink()
-            : _loading
-            ? const StubeLoading(label: 'Loading still preview')
-            : _image != null
-            ? Semantics(
-                image: true,
-                label: 'Photo preview',
-                child: Image(
-                  image: _image!,
-                  fit: BoxFit.contain,
-                  errorBuilder: (context, error, stackTrace) => _previewError(
-                    const StubeProblem(
-                      type: 'urn:stube:problem:internal',
-                      title: 'Could not display preview',
-                      status: 500,
+        body: Center(
+          child: PhotosLibraryPreviewPaintGate(
+            revocation: _paintRevocation,
+            child: !canRender
+                ? const SizedBox.shrink()
+                : _loading
+                ? const StubeLoading(label: 'Loading still preview')
+                : _image != null
+                ? Semantics(
+                    image: true,
+                    label: 'Photo preview',
+                    child: Image(
+                      image: _image!,
+                      fit: BoxFit.contain,
+                      errorBuilder: (context, error, stackTrace) =>
+                          _previewError(
+                            const StubeProblem(
+                              type: 'urn:stube:problem:internal',
+                              title: 'Could not display preview',
+                              status: 500,
+                            ),
+                          ),
                     ),
-                  ),
-                ),
-              )
-            : _previewError(_problem!),
+                  )
+                : _previewError(_problem!),
+          ),
+        ),
       ),
-    ),
-  );
+    );
+  }
 
   Widget _previewError(StubeProblem problem) => ConstrainedBox(
     constraints: const BoxConstraints(maxWidth: 480),

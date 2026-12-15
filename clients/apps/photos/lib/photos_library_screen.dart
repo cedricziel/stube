@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart' show ValueNotifier;
 import 'package:material_ui/material_ui.dart';
 import 'package:stube_core/stube_core.dart';
 import 'package:stube_ui/stube_ui.dart';
@@ -37,8 +38,12 @@ typedef PhotosLibraryThumbnailLoaderFactory =
       Future<void> Function(AccountSession session) onReauthenticationRequired,
     );
 
-class _PhotosLibraryPreviewOwnership extends ChangeNotifier {
-  void invalidate() => notifyListeners();
+class _PhotosLibraryPreviewOwnership extends ValueNotifier<int> {
+  _PhotosLibraryPreviewOwnership() : super(0);
+
+  void invalidate() => value++;
+
+  void recheck() => notifyListeners();
 }
 
 class _PhotosLibraryEmptyTraversal {
@@ -1350,7 +1355,7 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
 
   void _onLoaderChanged(PhotosLibraryMonthLoader owner) {
     if (_clearing || !mounted || !identical(owner, _loader)) return;
-    _previewOwnership.invalidate();
+    _previewOwnership.recheck();
     if (!_isCurrentSession()) {
       _clearForSessionLoss();
       return;
