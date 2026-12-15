@@ -18,6 +18,7 @@ import 'package:stube_core/stube_core.dart';
 import 'package:stube_ui/stube_ui.dart';
 
 import 'support/app_fixture.dart';
+import 'support/library_grid_viewport.dart';
 
 Uint8List _pngWide(int width) {
   final crcTable = List<int>.generate(256, (n) {
@@ -5823,13 +5824,6 @@ void main() {
       rawItem(i, '2026-04-10T12:${(i % 60).toString().padLeft(2, '0')}:00'),
   ];
 
-  Set<String> builtTileIds(WidgetTester tester) => {
-    for (final tile in tester.widgetList<StubeMediaTile>(
-      find.byType(StubeMediaTile),
-    ))
-      tile.item.id,
-  };
-
   Finder gridScrollable() => find
       .descendant(
         of: find.byType(PhotosLibraryMonthGrid),
@@ -5877,6 +5871,9 @@ void main() {
   testWidgets('photos_library_dense_month_requests_visible_thumbnails_only', (
     tester,
   ) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
     final activeSession = await session(tester);
     final paths = <String>[];
     await tester.pumpWidget(
@@ -5885,7 +5882,19 @@ void main() {
         const Locale('en', 'GB'),
       ),
     );
-    await drain(tester);
+
+    Future<void> settleRequests() async {
+      var stable = 0;
+      var last = -1;
+      for (var i = 0; i < 40 && stable < 3; i++) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 10)),
+        );
+        await tester.pump(const Duration(milliseconds: 50));
+        stable = paths.length == last ? stable + 1 : 0;
+        last = paths.length;
+      }
+    }
 
     Set<String> requestedIds() => {
       for (var i = 0; i < 300; i++)
@@ -5894,21 +5903,29 @@ void main() {
         ))
           denseId(i),
     };
-    final built = builtTileIds(tester);
-    expect(built.length, lessThan(300));
-    expect(requestedIds(), isNotEmpty);
-    expect(built.containsAll(requestedIds()), isTrue);
-    expect(requestedIds(), isNot(contains(denseId(299))));
+    await settleRequests();
+
+    final visible = visibleTileIds(tester);
+
+    final builtOffscreen = builtTileIds(tester).difference(visible);
+    expect(visible, isNotEmpty);
+    expect(builtOffscreen, isNotEmpty, reason: 'the cache extent builds more');
+    expect(requestedIds(), visible);
+    final before = requestedIds();
 
     final position = tester.state<ScrollableState>(gridScrollable()).position;
-    position.jumpTo(position.maxScrollExtent);
+    position.jumpTo(position.maxScrollExtent / 2);
     await tester.pump();
-    await drain(tester);
+    await settleRequests();
 
-    final afterJump = requestedIds();
-    expect(afterJump, contains(denseId(299)));
-    expect(afterJump, isNot(contains(denseId(150))));
-    expect(afterJump.length, lessThan(300));
+    final nowVisible = visibleTileIds(tester);
+    final stillOffscreen = builtTileIds(tester)
+        .difference(nowVisible)
+        .difference(before);
+    expect(nowVisible.intersection(visible), isEmpty);
+    expect(stillOffscreen, isNotEmpty);
+    expect(requestedIds().difference(before), nowVisible);
+    expect(requestedIds().intersection(stillOffscreen), isEmpty);
     expect(tester.takeException(), isNull);
   });
 }

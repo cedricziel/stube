@@ -8,6 +8,8 @@ import 'package:photos/photos_library_month_grid.dart';
 import 'package:stube_core/stube_core.dart';
 import 'package:stube_ui/stube_ui.dart';
 
+import 'support/library_grid_viewport.dart';
+
 void main() {
   testWidgets(
     'photos_library_grid_resets_dense_month_transition_but_keeps_same_month_offset',
@@ -548,7 +550,7 @@ void main() {
         ),
       );
       expect(identical(firstTile.item.thumb, image), isTrue);
-      final firstViewportIds = _visibleTileIds(tester);
+      final firstViewportIds = visibleTileIds(tester);
       expect(demanded, firstViewportIds);
       expect(
         demanded.any((id) => int.parse(id.split('-').last, radix: 16) > 10),
@@ -558,7 +560,7 @@ void main() {
       tester.view.physicalSize = const Size(390, 844);
       await tester.pump();
       await tester.pumpAndSettle();
-      final resizedViewportIds = _visibleTileIds(tester);
+      final resizedViewportIds = visibleTileIds(tester);
       expect(resizedViewportIds.length, greaterThan(firstViewportIds.length));
       expect(demanded, resizedViewportIds);
 
@@ -569,7 +571,7 @@ void main() {
       final position = tester.state<ScrollableState>(scrollable.first).position;
       position.jumpTo(position.maxScrollExtent / 2);
       await tester.pumpAndSettle();
-      final secondViewportIds = _visibleTileIds(tester);
+      final secondViewportIds = visibleTileIds(tester);
       expect(secondViewportIds.difference(resizedViewportIds), isNotEmpty);
       expect(demanded, resizedViewportIds.union(secondViewportIds));
       expect(
@@ -668,22 +670,6 @@ Widget app(Widget page, {Locale? locale, double textScale = 1}) => MaterialApp(
   ),
   home: _GridTestShell(page: page),
 );
-
-Set<String> _visibleTileIds(WidgetTester tester) {
-  final scrollable = find.descendant(
-    of: find.byType(PhotosLibraryMonthGrid),
-    matching: find.byType(Scrollable),
-  );
-  final viewport = tester.getRect(scrollable.first);
-  return find
-      .byType(StubeMediaTile)
-      .evaluate()
-      .where((element) {
-        return tester.getRect(find.byWidget(element.widget)).overlaps(viewport);
-      })
-      .map((element) => (element.widget as StubeMediaTile).item.id)
-      .toSet();
-}
 
 class _GridTestShell extends StatefulWidget {
   const _GridTestShell({required this.page});
