@@ -27,6 +27,7 @@ class PhotosLibraryMonthGrid extends StatelessWidget {
     this.imageForAsset,
     this.onThumbnailDemand,
     this.retryForAsset,
+    this.onLoadOlder,
     super.key,
   });
 
@@ -49,6 +50,10 @@ class PhotosLibraryMonthGrid extends StatelessWidget {
   final PhotosLibraryTileRetry? Function(PhotosTimelineBucketItem item)?
   retryForAsset;
 
+  /// Requests the next older month after a deliberate user scroll reaches the
+  /// end of this loaded month. The caller owns request and cursor state.
+  final VoidCallback? onLoadOlder;
+
   @override
   Widget build(BuildContext context) {
     final tokens = Theme.of(context).extension<StubeTokens>()!;
@@ -62,6 +67,7 @@ class PhotosLibraryMonthGrid extends StatelessWidget {
             constraints.maxHeight.isFinite && constraints.maxHeight < 420;
         final columns = constraints.maxWidth < 360 ? 2 : 3;
         return _PhotosLibraryVisibilityViewport(
+          onLoadOlder: onLoadOlder,
           slivers: <Widget>[
             SliverToBoxAdapter(
               child: Padding(
@@ -122,7 +128,6 @@ class PhotosLibraryMonthGrid extends StatelessWidget {
                 ),
               ),
             ],
-            SliverToBoxAdapter(child: SizedBox(height: tokens.space5)),
           ],
         );
       },
@@ -138,9 +143,13 @@ class _PhotosLibraryDayGroup {
 }
 
 class _PhotosLibraryVisibilityViewport extends StatefulWidget {
-  const _PhotosLibraryVisibilityViewport({required this.slivers});
+  const _PhotosLibraryVisibilityViewport({
+    required this.slivers,
+    this.onLoadOlder,
+  });
 
   final List<Widget> slivers;
+  final VoidCallback? onLoadOlder;
 
   @override
   State<_PhotosLibraryVisibilityViewport> createState() =>
@@ -152,6 +161,11 @@ class _PhotosLibraryVisibilityViewportState
   final ScrollController _controller = ScrollController();
   final ValueNotifier<int> _visibilityChanges = ValueNotifier<int>(0);
   bool _visibilityRefreshScheduled = false;
+  bool _userDragActive = false;
+  bool _olderRequestedInDrag = false;
+  VoidCallback? _gestureOlderCallback;
+
+  static const double _olderLoadThreshold = 1;
 
   @override
   void dispose() {
@@ -160,9 +174,56 @@ class _PhotosLibraryVisibilityViewportState
     super.dispose();
   }
 
-  bool _onScroll(ScrollNotification _) => _scheduleVisibilityRefresh();
+  bool _onScroll(ScrollNotification notification) {
+    _scheduleVisibilityRefresh();
+    if (notification is ScrollStartNotification &&
+        notification.dragDetails != null) {
+      _beginUserDrag();
+    } else if (notification is ScrollUpdateNotification &&
+        notification.dragDetails != null) {
+      if (!_userDragActive) _beginUserDrag();
+      if ((notification.scrollDelta ?? 0) > 0) {
+        _requestOlderFromDrag(notification.metrics);
+      }
+    } else if (notification is OverscrollNotification &&
+        notification.dragDetails != null) {
+      if (!_userDragActive) _beginUserDrag();
+      if (notification.overscroll > 0) {
+        _requestOlderFromDrag(notification.metrics);
+      }
+    } else if (notification is ScrollEndNotification) {
+      _userDragActive = false;
+      _gestureOlderCallback = null;
+    }
+    return false;
+  }
 
-  bool _onMetrics(ScrollMetricsNotification _) => _scheduleVisibilityRefresh();
+  void _beginUserDrag() {
+    _userDragActive = true;
+    _olderRequestedInDrag = false;
+    _gestureOlderCallback = widget.onLoadOlder;
+  }
+
+  void _requestOlderFromDrag(ScrollMetrics metrics) {
+    if (_olderRequestedInDrag ||
+        metrics.maxScrollExtent <= 0 ||
+        metrics.extentAfter > _olderLoadThreshold) {
+      return;
+    }
+    _olderRequestedInDrag = true;
+    final callback = _gestureOlderCallback;
+    if (callback != null && identical(callback, widget.onLoadOlder)) {
+      callback();
+    }
+  }
+
+  void _invokeOlderAction(VoidCallback callback) {
+    if (identical(callback, widget.onLoadOlder)) callback();
+  }
+
+  bool _onMetrics(ScrollMetricsNotification _) {
+    return _scheduleVisibilityRefresh();
+  }
 
   bool _onSizeChanged(SizeChangedLayoutNotification _) =>
       _scheduleVisibilityRefresh();
@@ -178,24 +239,51 @@ class _PhotosLibraryVisibilityViewportState
   }
 
   @override
-  Widget build(BuildContext context) => _PhotosLibraryVisibilitySignal(
-    notifier: _visibilityChanges,
-    child: NotificationListener<SizeChangedLayoutNotification>(
-      onNotification: _onSizeChanged,
-      child: NotificationListener<ScrollMetricsNotification>(
-        onNotification: _onMetrics,
-        child: NotificationListener<ScrollNotification>(
-          onNotification: _onScroll,
-          child: SizeChangedLayoutNotifier(
-            child: CustomScrollView(
-              controller: _controller,
-              slivers: widget.slivers,
+  Widget build(BuildContext context) {
+    final tokens = Theme.of(context).extension<StubeTokens>()!;
+    final callback = widget.onLoadOlder;
+    return _PhotosLibraryVisibilitySignal(
+      notifier: _visibilityChanges,
+      child: NotificationListener<SizeChangedLayoutNotification>(
+        onNotification: _onSizeChanged,
+        child: NotificationListener<ScrollMetricsNotification>(
+          onNotification: _onMetrics,
+          child: NotificationListener<ScrollNotification>(
+            onNotification: _onScroll,
+            child: SizeChangedLayoutNotifier(
+              child: CustomScrollView(
+                controller: _controller,
+                physics: const AlwaysScrollableScrollPhysics(),
+                slivers: <Widget>[
+                  ...widget.slivers,
+                  if (callback != null)
+                    SliverToBoxAdapter(
+                      child: Padding(
+                        padding: EdgeInsets.fromLTRB(
+                          tokens.space5,
+                          tokens.space2,
+                          tokens.space5,
+                          tokens.space5,
+                        ),
+                        child: Center(
+                          child: TextButton(
+                            key: const ValueKey('photos-library-older-action'),
+                            onPressed: () => _invokeOlderAction(callback),
+                            child: const Text('Older'),
+                          ),
+                        ),
+                      ),
+                    )
+                  else
+                    SliverToBoxAdapter(child: SizedBox(height: tokens.space5)),
+                ],
+              ),
             ),
           ),
         ),
       ),
-    ),
-  );
+    );
+  }
 }
 
 class _PhotosLibraryVisibilitySignal

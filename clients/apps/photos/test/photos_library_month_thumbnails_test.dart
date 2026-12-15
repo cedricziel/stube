@@ -7,6 +7,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:photos/photos_library_month_grid.dart';
 import 'package:photos/photos_library_month_thumbnails.dart';
 import 'package:photos/photos_library_thumbnail_loader.dart';
 import 'package:stube_core/stube_core.dart';
@@ -302,6 +303,7 @@ class _Harness {
   late PhotosLibraryThumbnailLoader loader;
   final removed = <PhotosTimelineBucketItem>[];
   var reauthentications = 0;
+  VoidCallback? onLoadOlder;
 
   /// Callbacks in the order the screen saw them.
   final events = <String>[];
@@ -343,6 +345,7 @@ class _Harness {
               events.add('reauth');
               onReauthenticateHook?.call();
             },
+            onLoadOlder: onLoadOlder,
           );
         },
       ),
@@ -421,6 +424,36 @@ void main() {
     expect(h.removed, isEmpty);
     expect(h.reauthentications, 0);
   });
+
+  testWidgets(
+    'month_thumbnails_keep_older_action_after_real_loader_decode_rebuilds',
+    (tester) async {
+      final items = [_item(21), _item(22)];
+      var actions = 0;
+      void loadOlder() => actions++;
+      _phone(tester);
+      final source = (await tester.runAsync(() => _Source.create()))!;
+      final h = _Harness(items, source)..onLoadOlder = loadOlder;
+      await tester.pumpWidget(h.widget);
+
+      PhotosLibraryMonthGrid currentGrid() =>
+          tester.widget(find.byType(PhotosLibraryMonthGrid));
+
+      expect(identical(currentGrid().onLoadOlder, loadOlder), isTrue);
+
+      await _expectOwnFrames(tester, items);
+      expect(identical(currentGrid().onLoadOlder, loadOlder), isTrue);
+      final olderButton = find.byKey(
+        const ValueKey('photos-library-older-action'),
+      );
+      expect(olderButton, findsOneWidget);
+      expect(tester.widget<TextButton>(olderButton).onPressed, isNotNull);
+      await tester.tap(olderButton);
+
+      expect(actions, 1);
+      expect(tester.takeException(), isNull);
+    },
+  );
 
   for (final (name, type) in [
     ('forbidden', _forbidden),

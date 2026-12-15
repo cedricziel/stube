@@ -19,6 +19,7 @@ class PhotosLibraryMonthThumbnails extends StatefulWidget {
     required this.loader,
     required this.onRemoved,
     required this.onReauthenticate,
+    this.onLoadOlder,
     this.now,
     super.key,
   });
@@ -38,6 +39,11 @@ class PhotosLibraryMonthThumbnails extends StatefulWidget {
 
   /// Called when a thumbnail request needs a new sign-in.
   final VoidCallback onReauthenticate;
+
+  /// Asks the screen to load the next older month. The screen owns cursor and
+  /// session state; this binding forwards the stable callback through loader
+  /// notifications without wrapping it.
+  final VoidCallback? onLoadOlder;
 
   /// The clock Retry-After is judged by; defaults to [DateTime.now]. Pass the
   /// loader's clock.
@@ -170,6 +176,7 @@ class _PhotosLibraryMonthThumbnailsState
           ],
           imageForAsset: loader.imageFor,
           onThumbnailDemand: demand,
+          onLoadOlder: widget.onLoadOlder,
           retryForAsset: (item) {
             final failure = loader.failureFor(item);
             if (failure is! PhotosThumbnailRetryable) return null;
