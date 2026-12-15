@@ -2830,7 +2830,8 @@ mod tests {
                 .await;
             fixture.authz.grant(*object, true);
         }
-        fixture.authz.listing(ListedObjects::all());
+        // Each query lists once; leave enough for the tests that run several.
+        fixture.authz.listings((0..8).map(|_| ListedObjects::all()));
         fixture
     }
 
@@ -2917,9 +2918,13 @@ mod tests {
     }
 
     /// A provider that also answers for an id nobody asked about and for a `notes/other`
-    /// object sharing a requested uuid.
+    /// object sharing a requested uuid, and, when `retry` is set, answers `not-found` to a
+    /// call with several ids so that the core retries them one at a time. It records every
+    /// id it receives.
     struct StrayingSummaries {
         stray: GlobalId,
+        retry: bool,
+        seen: Arc<std::sync::Mutex<Vec<Uuid>>>,
     }
 
     impl SearchSummaries for StrayingSummaries {
@@ -2933,6 +2938,13 @@ mod tests {
             _scope: &'a TxScope,
             ids: &'a [GlobalId],
         ) -> BoxFuture<'a, Result<Vec<ObjectSummary>, Problem>> {
+            self.seen
+                .lock()
+                .unwrap()
+                .extend(ids.iter().map(GlobalId::uuid));
+            if self.retry && ids.len() > 1 {
+                return Box::pin(async { Err(Problem::core(CoreProblem::NotFound)) });
+            }
             let foreign = GlobalId::from_parts(MODULE, "other", ids[0].uuid()).unwrap();
             let summaries = ids
                 .iter()
@@ -2946,34 +2958,43 @@ mod tests {
         }
     }
 
-    #[tokio::test]
-    async fn summaries_for_unrequested_or_foreign_ids_are_dropped() {
-        struct Straying(GlobalId);
-        impl Module for Straying {
-            fn manifest(&self) -> Manifest {
-                Notes::new(BTreeSet::new()).manifest()
-            }
+    struct Straying(StrayingSummaries);
 
-            fn contribute(&self, c: &mut Contributions) -> Result<(), ModuleError> {
-                c.add(
-                    SearchSource::new("notes/note", Arc::new(NoDocuments)).summaries(Arc::new(
-                        StrayingSummaries {
-                            stray: self.0.clone(),
-                        },
-                    )),
-                );
-                c.add(
-                    AuthzTypeDef::new("note")
-                        .permission("view", Vec::<&str>::new())
-                        .visibility("view"),
-                );
-                Ok(())
-            }
+    impl Module for Straying {
+        fn manifest(&self) -> Manifest {
+            Notes::new(BTreeSet::new()).manifest()
         }
-        let note = object(1);
+
+        fn contribute(&self, c: &mut Contributions) -> Result<(), ModuleError> {
+            c.add(
+                SearchSource::new("notes/note", Arc::new(NoDocuments)).summaries(Arc::new(
+                    StrayingSummaries {
+                        stray: self.0.stray.clone(),
+                        retry: self.0.retry,
+                        seen: self.0.seen.clone(),
+                    },
+                )),
+            );
+            c.add(
+                AuthzTypeDef::new("note")
+                    .permission("view", Vec::<&str>::new())
+                    .visibility("view"),
+            );
+            Ok(())
+        }
+    }
+
+    /// Renders `requested` through a provider that strays, and returns what rendering kept.
+    async fn render_through_straying(retry: bool, requested: &[Uuid]) -> Vec<GlobalId> {
         let stray = GlobalId::from_parts(MODULE, "note", object(99)).unwrap();
         let mut registry = Registry::default();
-        registry.register(Box::new(Straying(stray))).unwrap();
+        registry
+            .register(Box::new(Straying(StrayingSummaries {
+                stray,
+                retry,
+                seen: Arc::default(),
+            })))
+            .unwrap();
         registry.provide(Capability::Search);
         registry.provide(Capability::Authz);
         let order = registry.resolve(&ModulesConfig::default()).unwrap();
@@ -2983,23 +3004,155 @@ mod tests {
             .unwrap()
             .contributions;
         let fixture = Fixture::with_contributions(collected).await;
-        let requested = GlobalId::from_parts(MODULE, "note", note).unwrap();
+        let ids: Vec<_> = requested
+            .iter()
+            .map(|object| GlobalId::from_parts(MODULE, "note", *object).unwrap())
+            .collect();
         let scope = TxScope::from_principal(&fixture.principal).unwrap();
         let runtime = fixture.service.query_runtime.get().unwrap();
-
-        let rendered = fixture
+        fixture
             .service
-            .render_search_summaries(runtime, &scope, std::slice::from_ref(&requested))
+            .render_search_summaries(runtime, &scope, &ids)
             .await
-            .unwrap();
+            .unwrap()
+            .into_iter()
+            .map(|summary| summary.id)
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn summaries_for_unrequested_or_foreign_ids_are_dropped() {
+        // One id: the batch call answers directly with strays alongside it.
+        let kept = render_through_straying(false, &[object(1)]).await;
 
         assert_eq!(
-            rendered
-                .iter()
-                .map(|summary| &summary.id)
-                .collect::<Vec<_>>(),
-            [&requested]
+            kept,
+            [GlobalId::from_parts(MODULE, "note", object(1)).unwrap()]
         );
+    }
+
+    #[tokio::test]
+    async fn summaries_for_unrequested_or_foreign_ids_are_dropped_after_a_not_found_retry() {
+        // Two ids: the batch answers `not-found`, and each id is retried alone.
+        let kept = render_through_straying(true, &[object(1), object(2)]).await;
+
+        assert_eq!(
+            kept,
+            [
+                GlobalId::from_parts(MODULE, "note", object(1)).unwrap(),
+                GlobalId::from_parts(MODULE, "note", object(2)).unwrap(),
+            ]
+        );
+    }
+
+    /// Summaries that record every id they are asked about.
+    struct RecordingSummaries {
+        seen: Arc<std::sync::Mutex<Vec<Uuid>>>,
+    }
+
+    impl SearchSummaries for RecordingSummaries {
+        fn object_type(&self) -> &'static str {
+            "notes/note"
+        }
+
+        fn summaries<'a>(
+            &'a self,
+            _ctx: &'a ModuleCtx,
+            _scope: &'a TxScope,
+            ids: &'a [GlobalId],
+        ) -> BoxFuture<'a, Result<Vec<ObjectSummary>, Problem>> {
+            self.seen
+                .lock()
+                .unwrap()
+                .extend(ids.iter().map(GlobalId::uuid));
+            let summaries = ids
+                .iter()
+                .map(|id| {
+                    ObjectSummary::new(
+                        id.clone(),
+                        "notes/note",
+                        "Recorded",
+                        "note",
+                        at_seconds(42),
+                        "/notes",
+                    )
+                })
+                .collect();
+            Box::pin(async move { Ok(summaries) })
+        }
+    }
+
+    struct Recording(Arc<std::sync::Mutex<Vec<Uuid>>>);
+
+    impl Module for Recording {
+        fn manifest(&self) -> Manifest {
+            Notes::new(BTreeSet::new()).manifest()
+        }
+
+        fn contribute(&self, c: &mut Contributions) -> Result<(), ModuleError> {
+            c.add(
+                SearchSource::new("notes/note", Arc::new(NoDocuments)).summaries(Arc::new(
+                    RecordingSummaries {
+                        seen: self.0.clone(),
+                    },
+                )),
+            );
+            c.add(
+                AuthzTypeDef::new("note")
+                    .permission("view", Vec::<&str>::new())
+                    .visibility("view"),
+            );
+            Ok(())
+        }
+    }
+
+    #[tokio::test]
+    async fn denied_objects_never_reach_search_summaries() {
+        let (allowed, denied) = (object(1), object(2));
+        let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let mut registry = Registry::default();
+        registry
+            .register(Box::new(Recording(seen.clone())))
+            .unwrap();
+        registry.provide(Capability::Search);
+        registry.provide(Capability::Authz);
+        let order = registry.resolve(&ModulesConfig::default()).unwrap();
+        let mut validators = Validators::new();
+        stube_authz::AuthzTypeValidator::register(&mut validators).unwrap();
+        let collected = contributions::collect(&order, &validators)
+            .unwrap()
+            .contributions;
+        let fixture = Fixture::with_contributions(collected).await;
+        for (index, (object, visible)) in [(allowed, true), (denied, false)].into_iter().enumerate()
+        {
+            fixture
+                .index_document(
+                    object,
+                    "note",
+                    at_seconds(i64::try_from(index).unwrap()),
+                    serde_json::json!({}),
+                )
+                .await;
+            fixture.authz.grant(object, visible);
+        }
+
+        // Post-filter (every object listed, each one checked), then pre-filter (only the
+        // visible object listed).
+        for listed in [ListedObjects::all as fn() -> ListedObjects, || {
+            ListedObjects::page(vec![object(1)], None)
+        }] {
+            fixture.authz.listings([listed(), listed()]);
+            let browse = fixture.search(SearchQuery::default()).await;
+            let ranked = fixture.search(SearchQuery::new("note")).await;
+
+            // Both result shapes hold the allowed note only.
+            assert_eq!(hit_updates(&browse), [(allowed, at_seconds(42))]);
+            assert_eq!(hit_updates(&ranked), [(allowed, at_seconds(42))]);
+        }
+        // The provider was never asked about the denied note, in any path.
+        let seen = seen.lock().unwrap().clone();
+        assert!(!seen.is_empty());
+        assert!(!seen.contains(&denied), "{seen:?}");
     }
 
     #[tokio::test]
