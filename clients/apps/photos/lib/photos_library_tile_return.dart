@@ -36,6 +36,9 @@ class PhotosLibraryTileReturn {
       final shown = !scroll || (scrollTo?.call(key, jump: pass < 2) ?? false);
       final node = nodes[key];
       if (shown && node != null) {
+        // A tile that left the grid during the scroll has no node to focus.
+        final attached = node.context?.mounted == true;
+        if (!attached || !identical(nodes[key], node)) continue;
         node.requestFocus();
         return true;
       }
