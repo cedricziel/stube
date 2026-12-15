@@ -25,19 +25,9 @@ The app SHALL refresh the active server's discovery with its own request to `/.w
 - **WHEN** any trigger runs a refresh
 - **THEN** exactly one request goes to `<origin>/.well-known/stube` with no `Authorization` header and no cookie, and none goes to any `openid-configuration` link; the document is public and identical for every caller, so there is no authorization to deny
 
-#### Scenario: Capability members
-
-- **WHEN** the document has `name`, `version`, `public_url`, `modules`, `links`, `search` and `mcp`
-- **THEN** only `search` and `mcp` are returned as capability members
-
 ### Requirement: Redirects are not followed
 
 The refresh SHALL send its request with `followRedirects` set to false and SHALL treat any 3xx response as failed. A 3xx whose `Location` resolves to another origin SHALL fail as `serverIdentityChanged`; one whose `Location` is same-origin, missing or unparsable SHALL fail as `redirected`. It SHALL NOT rely on a client reporting a final URL.
-
-#### Scenario: Request cannot follow
-
-- **WHEN** a refresh request reaches a `MockClient`
-- **THEN** it is a GET with `followRedirects == false`
 
 #### Scenario: Redirect fails closed
 
@@ -50,7 +40,7 @@ For each capability name the app SHALL expose `supported`, `unsupported`, `unkno
 
 #### Scenario: Member present or absent
 
-- **WHEN** a round succeeds and the document has the member, or lacks it
+- **WHEN** a round succeeds and the document has the member, or lacks it (an older server of the same version, or no capability members at all)
 - **THEN** the state is `supported`, or `unsupported` and no feature depending on it is offered
 
 #### Scenario: Pending round
@@ -62,11 +52,6 @@ For each capability name the app SHALL expose `supported`, `unsupported`, `unkno
 
 - **WHEN** the state is `unknown` or `failed`
 - **THEN** the capability is offered only if the last known value was supported, and is never newly offered
-
-#### Scenario: Older server without the member
-
-- **WHEN** a server of the same version omits the member, or the document has no capability members at all
-- **THEN** the state is `unsupported` after a successful round and never `supported`
 
 ### Requirement: Six triggers share one contract
 
@@ -94,7 +79,7 @@ The app SHALL run one round on each of launch, foreground, account change, confi
 
 ### Requirement: One request in flight, coalesced
 
-Per origin the app SHALL have at most one applicable request in flight. A manual retry SHALL join an in-flight round. A foreground within 2 seconds of the latest round's start SHALL join it or take its result; a later one SHALL supersede any in-flight request with a new round. No older result SHALL confirm anything. A superseded request's reply SHALL never be applied.
+Per origin the app SHALL have at most one applicable request in flight. A manual retry SHALL join an in-flight round. A foreground within 2 seconds of the start of the latest round that sent a request SHALL join it or take its finished result; a later one SHALL supersede any in-flight request. A finished `rateLimited` round SHALL never be reused: only its `Retry-After` deadline governs. A superseded reply SHALL never be applied.
 
 #### Scenario: Triggers during a round
 
@@ -106,10 +91,20 @@ Per origin the app SHALL have at most one applicable request in flight. A manual
 - **WHEN** an identity trigger arrives within 2 seconds of a round, or a manual retry follows a terminal result
 - **THEN** the identity trigger starts a new generation with its own request, and the retry fetches again unless `Retry-After` forbids it
 
-#### Scenario: Foreground after the window
+#### Scenario: Window boundary
 
-- **WHEN** a foreground arrives 10 seconds after a terminal result
-- **THEN** a new round sends its own request and the old result confirms nothing
+- **WHEN** a round that sent a request succeeded at t=0 and a foreground arrives at exactly 2.000 seconds, or at 2.001 seconds
+- **THEN** the first takes that result and sends nothing, the second sends a new request, and neither uses a clock other than the injected one
+
+#### Scenario: Hold expiry takes precedence over reuse
+
+- **WHEN** a round gets 429 `Retry-After: 1` at t=0, a foreground at 0.5 seconds is held, one at 0.999 seconds is held, and one at 1.5 seconds arrives (within 2 seconds of that round)
+- **THEN** the first two send nothing and end `failed(rateLimited)` at once, the third sends a fresh request (count two), the held ones started no window, and the `rateLimited` round was not reused
+
+#### Scenario: Joined and reused results are shared
+
+- **WHEN** a foreground joins an in-flight round or takes a finished one within 2 seconds
+- **THEN** its result is flagged shared, a joined round leaves the snapshot pending until it ends, and a reused success offers only what it confirmed while a reused failure offers nothing new
 
 #### Scenario: Callers that joined a superseded round
 
@@ -128,32 +123,37 @@ Per origin the app SHALL have at most one applicable request in flight. A manual
 
 ### Requirement: A result applies only to the identity and generation that started it
 
-The coordinator SHALL issue the generation, increment it on every identity trigger and be the only code that compares it. A reply SHALL be applied only if the bound identity, generation and request id still equal those that started it. Otherwise it SHALL be discarded: no state, confirmation or last-known write, and the caller SHALL be told. Last-known values SHALL be keyed by normalized origin and account key and never read across either.
+The coordinator alone SHALL issue and compare the generation, incrementing it on every identity trigger. A reply SHALL be applied only if the bound identity, generation and request id still match; otherwise it SHALL be discarded with no state, confirmation or last-known write, and the caller told. Only the current round's reply SHALL read the stored server or unbind. Last-known values SHALL be keyed by normalized origin and account key.
 
 #### Scenario: Reply after an account change
 
 - **WHEN** account A's request is in flight, the active account becomes B, and A's reply arrives
 - **THEN** it is discarded, B's round is pending with its own request, A's result never confirms B, and B cannot read A's last known value
 
-#### Scenario: Reply after session replacement or server switch
+#### Scenario: Reply after session replacement, switch or sign-out
 
-- **WHEN** the session is replaced or a switch to another origin is confirmed while a request is in flight
-- **THEN** the old reply is discarded, writes no last-known value, and the new generation fetches again
-
-#### Scenario: Sign-out
-
-- **WHEN** an account signs out
-- **THEN** its in-flight reply is discarded, its state is `idle`, and its last known values are forgotten
+- **WHEN** the session is replaced, a switch is confirmed or the account signs out while a request is in flight
+- **THEN** the old reply is discarded and writes no last-known value, a new generation fetches again, and a signed-out account is `idle` with its last known values forgotten
 
 #### Scenario: The stored server is gone or changed
 
-- **WHEN** a reply arrives and the stored server for the round's key was removed, or no longer normalizes to that origin
+- **WHEN** the current round's reply arrives and the stored server for its key was removed, or no longer normalizes to that origin
 - **THEN** the reply is discarded, no state or last-known value is written, nothing is offered, and the coordinator is idle and unbound
 
 #### Scenario: The stored document changes between request and reply
 
 - **WHEN** the stored `public_url` or `openid-configuration` link changes (for example `registry.add` rewrites it) after the request was sent and before its reply arrives
 - **THEN** the reply is compared with the stored server read once at reply time: a link equal to the new stored one is accepted, one equal only to the old one is `serverIdentityChanged`, and a removed or other-origin stored server discards it as `storedServerChanged`
+
+#### Scenario: An old round for a removed server
+
+- **WHEN** a round for server X is in flight, X is removed, Y is bound with its own round in flight, and X's reply arrives
+- **THEN** it is dropped by generation before any registry lookup: no lookup call, no unbind, Y's round untouched, and Y completes normally
+
+#### Scenario: Retry-After in a dropped reply
+
+- **WHEN** a superseded, identity-changed, unbound or `storedServerChanged` reply carries 429 or 503 with `Retry-After`
+- **THEN** the deadline is recorded under the key of the round's stored origin and holds that origin only
 
 #### Scenario: No stored server before the request
 
@@ -198,10 +198,10 @@ Sign-out and a confirmed server switch SHALL unbind availability: the state beco
 
 A failed round SHALL keep the last known capability, origin, links, metadata and pin, end `failed` with a reason, and never newly enable a capability. Each failure SHALL have one reason (the scenario below lists the statuses). 429 or 503 carry the `Retry-After` time (delay-seconds or HTTP-date, capped at 10 minutes). Nothing SHALL retry on its own inside a generation; manual retry and the next automatic round SHALL.
 
-#### Scenario: Failure after success
+#### Scenario: Failure keeps the last known value
 
-- **WHEN** a round succeeded with the member and the next one times out
-- **THEN** the state is `failed`, the last known value is still supported, nothing that needs the capability is sent, and a manual retry fetches again
+- **WHEN** a round succeeded with the member and the next one times out, or the last known value was unsupported or unknown and a round fails
+- **THEN** the state is `failed`, the last known value is kept, nothing that needs the capability is sent, a capability not already supported is not offered, and a manual retry fetches again
 
 #### Scenario: Statuses are classified
 
@@ -223,20 +223,10 @@ A failed round SHALL keep the last known capability, origin, links, metadata and
 - **WHEN** the injected clock is advanced past the `Retry-After` deadline and no trigger arrives
 - **THEN** the request count stays one, and the next qualifying trigger makes it two
 
-#### Scenario: Foreground after the window sends again
-
-- **WHEN** a round failed without a hold, the injected clock is advanced past 2 seconds, and a foreground arrives
-- **THEN** the request count becomes two
-
 #### Scenario: Manual retry and identity triggers send at once
 
 - **WHEN** a round failed without a hold and a manual retry, an account change, a session replacement or a bound confirmed switch arrives, each in its own run
 - **THEN** each makes the request count two at once, with no clock advance
-
-#### Scenario: Failure never enables
-
-- **WHEN** the last known value is unsupported or unknown and a round fails
-- **THEN** the capability is not offered
 
 #### Scenario: Rate limit survives an account switch
 
