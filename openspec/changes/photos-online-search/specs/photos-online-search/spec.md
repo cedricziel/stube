@@ -295,7 +295,7 @@ An `image/*` result SHALL open one still in a new single-result preview that rea
 
 ### Requirement: Search follows the active server's current capability
 
-The Photos app SHALL offer Search only while discovery of the active server lists `photos/asset`, refreshed for that server on launch and foreground without re-adding the server or signing in again. A failed refresh SHALL keep the last known value and never newly enable Search; a refresh that removes support SHALL clear results. An empty page SHALL read as no matches only when support was confirmed by a successful refresh in this run.
+The Photos app SHALL offer Search only while discovery of the active server lists `photos/asset`, refreshed for that server on launch and foreground without re-adding it or signing in again. A refresh SHALL NOT change the stored server, `public_url` or OIDC pin; a failed one, or one naming another `public_url` or issuer, SHALL keep the last known value and never newly enable Search. An empty page SHALL read as no matches only after a successful refresh in this run.
 
 #### Scenario: Server upgrade
 
@@ -311,6 +311,11 @@ The Photos app SHALL offer Search only while discovery of the active server list
 
 - **WHEN** a refresh fails, or another server or account is active
 - **THEN** the last known value of the active server is kept, Search is never newly enabled, and no value crosses servers or accounts
+
+#### Scenario: Refresh that would change the server or issuer
+
+- **WHEN** a refresh response names another `public_url`, `openid-configuration` link or issuer
+- **THEN** it counts as failed: the server identity, pin and capability are unchanged, Search is not newly enabled, no OpenID metadata is refetched, and only the existing switch confirmation can change the server
 
 #### Scenario: Unconfirmed support and an empty page
 
