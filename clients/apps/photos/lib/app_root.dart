@@ -312,7 +312,15 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
 
   /// The identity the coordinator was last bound to, null while it is unbound.
   DiscoveryIdentity? _discoveryBound;
-  var _discoveryLaunched = false;
+
+  /// Whether the first restore is still to run: only it labels a bind as the launch, whatever
+  /// it finds, so a sign-in or a retry after it never does.
+  var _firstRestore = true;
+  DiscoveryTrigger? _discoveryTrigger;
+
+  /// The trigger of the latest bind, for tests of how each account opening is labelled.
+  @visibleForTesting
+  DiscoveryTrigger? get lastDiscoveryTrigger => _discoveryTrigger;
 
   @override
   void initState() {
@@ -340,19 +348,19 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
 
   /// Binds the coordinator to the account that was just opened; the coordinator starts its own
   /// round and abandons any earlier one.
-  void _bindDiscovery(AccountSession session) {
+  void _bindDiscovery(AccountSession session, {required bool launch}) {
     final services = _services;
     if (services == null) return;
     final identity = DiscoveryIdentity(
       origin: session.server.origin,
       accountKey: session.record.accountKey,
     );
-    final trigger = !_discoveryLaunched
+    final trigger = launch
         ? DiscoveryTrigger.launch
         : identity == _discoveryBound
         ? DiscoveryTrigger.sessionReplacement
         : DiscoveryTrigger.accountChange;
-    _discoveryLaunched = true;
+    _discoveryTrigger = trigger;
     _discoveryBound = identity;
     unawaited(services.discovery.bind(identity, trigger: trigger));
   }
@@ -531,6 +539,8 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
       );
       return;
     }
+    final launch = _firstRestore;
+    _firstRestore = false;
     final RestoreResult result;
     try {
       result = await services.sessions.restore(services.registry.servers);
@@ -577,7 +587,9 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
       signOutNotice: signOutNotice,
     );
     _show(turn, page);
-    if (page is _SignedIn && _isCurrent(turn)) _bindDiscovery(page.session);
+    if (page is _SignedIn && _isCurrent(turn)) {
+      _bindDiscovery(page.session, launch: launch);
+    }
   }
 
   /// The stored selection, without what cannot be used in this run. A pending server that the

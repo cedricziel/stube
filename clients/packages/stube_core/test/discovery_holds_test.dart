@@ -218,6 +218,23 @@ void main() {
         expect(x.result!.held, isTrue);
         expect(rig.availability.snapshot.confirmation, isNull);
         expect(rig.availability.snapshot.identity!.origin.host, 'x.example');
+        expect(x.result!.heldUntil, t0.add(const Duration(seconds: 60)));
+
+        rig.advance(const Duration(seconds: 30));
+        final early = rig.refresh(_T.foreground);
+        rig.flush();
+        expect(
+          rig.requests,
+          3,
+          reason: 'still held for account b before the deadline',
+        );
+        expect(early.result!.heldUntil, x.result!.heldUntil);
+
+        rig.advance(const Duration(seconds: 31));
+        final late = rig.refresh(_T.foreground);
+        expect(rig.requests, 4, reason: 'after the deadline account b sends');
+        expect(late.count, 0);
+        expect(rig.availability.snapshot.status, DiscoveryStatus.pending);
       });
     });
 

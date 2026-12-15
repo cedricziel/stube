@@ -158,6 +158,143 @@ void main() {
       });
     });
 
+    /// R1 (dropped, `Retry-After: 60`) and R2 (current, in flight) of one origin; R1's reply
+    /// arrives first, so a 60 s hold is in force while R2 is still pending.
+    void heldWhileCurrentRoundPending(Rig rig) {
+      rig.bind(hostX);
+      rig.bind(hostX, trigger: _T.sessionReplacement);
+      rig.held[0].complete(_limited(60));
+      rig.flush();
+    }
+
+    final sixty = t0.add(const Duration(seconds: 60));
+
+    test('a_current_429_with_a_shorter_retry_after_reports_the_later_retained_deadline', () {
+      withRig((rig) {
+        heldWhileCurrentRoundPending(rig);
+        rig.held[1].complete(_limited(1));
+        rig.flush();
+        final snapshot = rig.availability.snapshot;
+        expect(snapshot.failure, DiscoveryFailureReason.rateLimited);
+        expect(snapshot.retryAt, sixty, reason: 'the effective hold, not 1 s');
+        rig.advance(const Duration(seconds: 5));
+        final held = rig.refresh(_T.foreground);
+        rig.flush();
+        expect(held.result!.heldUntil, sixty);
+        expect(rig.requests, 2);
+      });
+    });
+
+    for (final (label, reply_) in <(String, http.StreamedResponse Function())>[
+      ('a_429_without_a_retry_after', () => reply(429)),
+      ('a_500', () => reply(500)),
+    ]) {
+      test(
+        '${label}_current_round_under_a_retained_hold_reports_that_hold_and_adds_none_of_its_own',
+        () {
+          withRig((rig) {
+            heldWhileCurrentRoundPending(rig);
+            rig.held[1].complete(reply_());
+            rig.flush();
+            final snapshot = rig.availability.snapshot;
+            expect(snapshot.status, DiscoveryStatus.failed);
+            expect(snapshot.retryAt, sixty);
+          });
+        },
+      );
+    }
+
+    test('after_the_effective_deadline_no_stale_hold_state_remains_and_other_errors_create_no_hold', () {
+      withRig((rig) {
+        heldWhileCurrentRoundPending(rig);
+        rig.held[1].complete(_limited(1));
+        rig.flush();
+        rig.advance(const Duration(seconds: 61));
+        final fg = rig.refresh(_T.foreground);
+        expect(rig.requests, 3, reason: 'past the later deadline: row 7');
+        final pending = rig.availability.snapshot;
+        expect(
+          [pending.status, pending.failure, pending.retryAt],
+          [DiscoveryStatus.pending, null, null],
+        );
+        rig.held[2].completeError(Exception('network down'));
+        rig.flush();
+        expect(fg.result!.held, isFalse);
+        expect(
+          rig.availability.snapshot.retryAt,
+          isNull,
+          reason: 'a network error holds nothing',
+        );
+        final again = rig.refresh(_T.manualRetry);
+        expect(
+          rig.requests,
+          4,
+          reason: 'no hold: the next trigger sends at once',
+        );
+        expect(again.count, 0);
+      });
+    });
+
+    test('binding_account_b_on_an_origin_whose_confirmed_round_is_held_clears_the_confirmation_and_keeps_the_hold', () {
+      withRig((rig) {
+        _freshSuccessAndDroppedHold(rig, seconds: 60);
+        final before = rig.availability.snapshot;
+        expect(before.confirmation, isNotNull);
+        expect(before.confirmation!.identity.accountKey, 'a');
+        expect(before.identity!.origin.host, 'x.example');
+        final b = rig.bind(hostX, account: 'b', trigger: _T.accountChange);
+        rig.flush();
+        expect(b.result!.heldUntil, sixty);
+        final after = rig.availability.snapshot;
+        expect(after.confirmation, isNull);
+        expect(after.retryAt, sixty);
+        expect(rig.requests, 2);
+        rig.advance(const Duration(seconds: 30));
+        expect(rig.refresh(_T.foreground).count, 0);
+        rig.flush();
+        expect(rig.requests, 2, reason: 'still held for account b');
+        rig.advance(const Duration(seconds: 31));
+        rig.refresh(_T.foreground);
+        expect(rig.requests, 3);
+      });
+    });
+
+    test('row_6_beats_a_hold_and_a_join_so_an_older_in_flight_round_with_a_joiner_is_abandoned_and_the_late_reply_is_harmless', () {
+      withRig((rig) {
+        final first = rig.bind(hostX);
+        final second = rig.bind(hostX, trigger: _T.sessionReplacement);
+        rig.held[0].complete(_limited(60));
+        rig.flush();
+        rig.advance(const Duration(seconds: 3));
+        final joiner = rig.refresh(_T.manualRetry);
+        expect(rig.requests, 2, reason: 'the hold joins, it does not send');
+        rig.removed.add(hostX);
+        final fg = rig.refresh(_T.foreground);
+        expect(rig.requests, 2);
+        expect(rig.availability.snapshot.status, DiscoveryStatus.idle);
+        expect(rig.availability.snapshot.identity, isNull);
+        rig.flush();
+        for (final o in [second, joiner, fg]) {
+          expect(o.count, 1);
+          expect(o.result!.discardReason, DiscoveryDiscard.storedServerChanged);
+          expect(o.result!.shared, isNull, reason: 'there is no join');
+          expect(o.result!.held, isFalse);
+        }
+        expect(
+          first.count,
+          1,
+          reason: 'R1 was already abandoned by the replacement',
+        );
+        expect(() {
+          rig.answerOk(1, hostX, _search);
+          rig.flush();
+        }, returnsNormally);
+        expect([second.count, joiner.count, fg.count], [1, 1, 1]);
+        expect(rig.availability.snapshot.status, DiscoveryStatus.idle);
+        expect(rig.requests, 2);
+      });
+    });
+
     test('an_older_deadline_never_shortens_a_later_one', () {
       withRig((rig) {
         rig.bind(hostX);

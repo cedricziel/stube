@@ -50,7 +50,11 @@ final class DiscoveryFetchFailed extends DiscoveryFetch {
   final DateTime? retryAt;
 }
 
-/// The round was abandoned or is no longer current; its result must not be applied.
+/// The round was abandoned or is no longer current.
+///
+/// The caller must not apply the round's outcome (no state, no last-known value, no
+/// confirmation), with one exception: a non-null [retryAt] is still recorded under the round's
+/// own origin key, so a 429 or 503 that arrives after the round was abandoned keeps its backoff.
 final class DiscoveryFetchSuperseded extends DiscoveryFetch {
   /// Creates a superseded result carrying the `Retry-After` time of a 429 or 503, if any.
   const DiscoveryFetchSuperseded(this.retryAt);
