@@ -19,6 +19,21 @@ Map<String, Object?> docOf(
   extra: extra,
 );
 
+/// g01's [Wire] double, which also answers the plain (non-abortable) requests of `add` and
+/// `confirmSwitch`.
+class RigWire extends Wire {
+  RigWire(super.handler);
+
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) {
+    if (request is http.Abortable) {
+      return super.send(request);
+    }
+    sent.add(request);
+    return handler(request);
+  }
+}
+
 /// What one caller received: [count] shows "exactly once".
 class Outcome {
   DiscoveryResult? result;
@@ -47,7 +62,7 @@ class Rig {
   }
 
   final FakeAsync async;
-  late final Wire wire = Wire(_handle);
+  late final RigWire wire = RigWire(_handle);
   late final ServerRegistry registry;
   late final DiscoveryAvailability availability;
   final held = <Completer<http.StreamedResponse>>[];
