@@ -310,11 +310,15 @@ void main() {
       await tester.tap(find.text('Sign in again'));
       await settleFrames(tester);
       await tester.tap(find.widgetWithText(FilledButton, 'Sign in'));
-      await settle(tester, done: () => browser.opened.length == 1);
+      await settle(
+        tester,
+        done: () => state.discovery!.snapshot.generation == 2,
+      );
       await elapse(tester);
 
       final next = state.discovery!.snapshot;
       expect(next.generation, 2);
+      expect(state.lastDiscoveryTrigger, DiscoveryTrigger.sessionReplacement);
       expect(next.identity, first.identity, reason: 'the same account');
       expect(next.status, DiscoveryStatus.succeeded);
       expect(net.refreshes(), hasLength(2));
