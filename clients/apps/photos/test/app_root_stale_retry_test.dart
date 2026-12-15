@@ -137,7 +137,7 @@ void main() {
 
       expect(find.text('Use $_moved'), findsNothing, reason: 'no prompt');
       expect(find.byType(AlertDialog), findsNothing);
-      expect(find.text('Signed in as Alex'), findsOneWidget);
+      expect(find.bySemanticsLabel('Account, Alex'), findsOneWidget);
       expect(serversFile().readAsStringSync(), registryBefore);
       expect(asked.where((u) => u.origin == _moved), isEmpty);
     },

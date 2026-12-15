@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:photos/account_selection.dart';
 import 'package:photos/main.dart';
+import 'package:photos/signed_in_screen.dart';
 import 'package:stube_core/stube_core.dart';
 import 'package:stube_ui/stube_ui.dart';
 
@@ -139,10 +140,13 @@ void main() {
     }
   }
 
-  bool onlyAlex() =>
-      find.byType(StubeLoading).evaluate().isEmpty &&
-      find.textContaining('Another task').evaluate().isEmpty &&
-      find.textContaining('Signed in as Alex').evaluate().isNotEmpty;
+  bool onlyAlex() {
+    final screens = find.byType(SignedInScreen).evaluate();
+    return screens.length == 1 &&
+        (screens.single.widget as SignedInScreen).session.record.accountKey ==
+            record('Alex').accountKey &&
+        find.textContaining('Another task').evaluate().isEmpty;
+  }
 
   final dan = record('Dan');
   RestoreResult locked(AccountSession alex) => RestoreResult(
@@ -197,7 +201,7 @@ void main() {
       await pump(tester, signedOut(alex));
 
       expect(text('You were signed out. Sign in again.'), findsOneWidget);
-      expect(find.textContaining('Signed in as'), findsNothing);
+      expect(find.byTooltip('Account'), findsNothing);
     });
   });
 
@@ -282,7 +286,7 @@ void main() {
         alright: () => find.text('Find your Stube').evaluate().isEmpty,
       );
 
-      expect(text('Signed in as Alex'), findsOneWidget);
+      expect(find.bySemanticsLabel('Account, Alex'), findsOneWidget);
     });
 
     testWidgets('coming_back_from_the_address_screen_asks_nothing', (

@@ -18,14 +18,20 @@ class SignInAttempt {
   final SignInFlow _flow;
   final int _turn;
   bool _left = false;
+  bool _commitAccepted = false;
 
-  /// Set at the commit point: from then on only closing the page interrupts the attempt.
+  /// Set when adoption starts so another attempt cannot overlap its commit.
   bool _kept = false;
 
   /// Whether the person has not chosen anything else since the attempt started and the panel it
-  /// started from is still on screen. An abandoned attempt keeps nothing, writes nothing and shows
-  /// nothing.
-  bool get isCurrent => !_left && !_flow._closed && _turn == _flow.generation();
+  /// started from is still on screen, or the attempt is already being kept. An abandoned attempt
+  /// keeps nothing, writes nothing and shows nothing.
+  bool get isCurrent =>
+      !_left && (!_flow._closed || _kept) && _turn == _flow.generation();
+
+  /// Whether the account record and credentials were committed, so the attempt can no longer be
+  /// abandoned.
+  bool get commitAccepted => _commitAccepted;
 }
 
 /// The one browser sign-in a page allows at a time. The page owns it; a panel only asks to
@@ -34,8 +40,8 @@ class SignInAttempt {
 /// A sign-in has two phases. Until it reaches its commit point (the call to
 /// [AccountSessions.adopt]) the person may do anything else on the page; doing so abandons it, and
 /// the next Sign in may start a new attempt while the old browser is still open. From the commit
-/// point until the account is kept, the page holds every competing action ([hold] tells it) and
-/// only closing the page can interrupt.
+/// point until the account is kept or rolled back, the page holds every competing action ([hold]
+/// tells it). Closing the panel invalidates the attempt even while adoption is waiting.
 class SignInFlow extends ChangeNotifier {
   /// Creates the sign-in state of one page.
   SignInFlow({required this.generation, required this.hold, required this.log});
@@ -55,11 +61,14 @@ class SignInFlow extends ChangeNotifier {
   bool _closed = false;
 
   /// Whether a sign-in that was not abandoned is running; Sign in waits until it ends.
-  bool get running => _attempt?.isCurrent ?? false;
+  bool get running {
+    final attempt = _attempt;
+    return attempt != null && (attempt.isCurrent || attempt._kept);
+  }
 
   /// Starts an attempt, or null when one is running. An abandoned attempt does not count.
   SignInAttempt? begin() {
-    if (_closed || running) {
+    if (_closed || running || _attempt?._kept == true) {
       return null;
     }
     final attempt = SignInAttempt._(this, generation());
@@ -70,12 +79,16 @@ class SignInFlow extends ChangeNotifier {
 
   /// The panel the attempt started from is gone: the attempt is abandoned. Nothing is notified: a
   /// panel is gone while the tree is being rebuilt, and whatever shows next reads [running] when
-  /// it builds.
+  /// it builds. A kept attempt stays running until its guarded adoption settles.
   void leave(SignInAttempt attempt) {
-    if (!attempt._kept) {
-      attempt._left = true;
-    }
+    // A regular sign-in that has already been kept outlives its panel while
+    // adoption settles. Reauthentication still has its owning route guard in
+    // [isAttemptCurrent], so dismissing that route before commit abandons it.
+    if (!attempt._kept) attempt._left = true;
   }
+
+  /// Records that [attempt] crossed its irrevocable commit boundary.
+  void acceptCommit(SignInAttempt attempt) => attempt._commitAccepted = true;
 
   /// Marks [attempt] as the one being kept and holds the page.
   void keep(SignInAttempt attempt) {
@@ -125,7 +138,10 @@ class SignInPanel extends StatefulWidget {
     required this.httpClient,
     required this.flow,
     required this.onSignedIn,
-    required this.onUseAnotherAddress,
+    this.onCommitAccepted,
+    this.canAdopt,
+    this.isAttemptCurrent,
+    this.onUseAnotherAddress,
     this.notice,
     this.busy = false,
     this.declineLabel,
@@ -160,6 +176,16 @@ class SignInPanel extends StatefulWidget {
   /// Called with the session once it is stored.
   final void Function(AccountSession session) onSignedIn;
 
+  /// Runs when credential and account-record writes have crossed their
+  /// irrevocable commit boundary.
+  final VoidCallback? onCommitAccepted;
+
+  /// Validates a completed identity before account state is adopted.
+  final bool Function(Server server, SignInSucceeded result)? canAdopt;
+
+  /// Keeps asynchronous adoption tied to its owning route and selection.
+  final bool Function()? isAttemptCurrent;
+
   /// The text of a button that turns the step down; none when null.
   final String? declineLabel;
 
@@ -167,7 +193,7 @@ class SignInPanel extends StatefulWidget {
   final VoidCallback? onDecline;
 
   /// Leaves for the address screen.
-  final VoidCallback onUseAnotherAddress;
+  final VoidCallback? onUseAnotherAddress;
 
   @override
   State<SignInPanel> createState() => _SignInPanelState();
@@ -205,6 +231,13 @@ class _SignInPanelState extends State<SignInPanel> {
     final server = widget.server;
     final sessions = widget.sessions;
     final onSignedIn = widget.onSignedIn;
+    final canAdopt = widget.canAdopt;
+    final isAttemptCurrent = widget.isAttemptCurrent;
+    final onCommitAccepted = widget.onCommitAccepted;
+    bool current() =>
+        (mounted || attempt._kept) &&
+        attempt.isCurrent &&
+        (isAttemptCurrent?.call() ?? true);
     setState(() => _outcome = null);
     final client = OAuthClient(
       server: server,
@@ -221,7 +254,7 @@ class _SignInPanelState extends State<SignInPanel> {
       } on Object {
         result = null;
       }
-      if (!mounted || !attempt.isCurrent) {
+      if (!current()) {
         // The person chose something else while the browser was open: nothing is kept, written or
         // shown. This check and the call to adopt share one turn of the event loop.
         flow.log('sign_in_abandoned');
@@ -229,8 +262,20 @@ class _SignInPanelState extends State<SignInPanel> {
       }
       switch (result) {
         case final SignInSucceeded done:
+          if (canAdopt != null && !canAdopt(server, done)) {
+            said = "That sign-in didn't match this account. Nothing was kept.";
+            break;
+          }
           flow.keep(attempt);
-          switch (await sessions.adopt(server, done)) {
+          switch (await sessions.adopt(
+            server,
+            done,
+            isCurrent: current,
+            onCommitAccepted: () {
+              flow.acceptCommit(attempt);
+              onCommitAccepted?.call();
+            },
+          )) {
             case SessionAdopted(:final session):
               signedIn = session;
             case AdoptFailed(:final failure):
@@ -253,13 +298,15 @@ class _SignInPanelState extends State<SignInPanel> {
     } finally {
       flow.end(attempt);
     }
-    if (!mounted) {
+    if (!current() && !(signedIn != null && attempt.commitAccepted)) {
       return;
     }
     if (signedIn != null) {
       onSignedIn(signedIn);
       return;
     }
+    // A kept sign-in outlives its panel, but a refusal has nothing left to show.
+    if (!mounted) return;
     setState(() => _outcome = said);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) {
@@ -320,4 +367,5 @@ String _adoptCopy(AdoptFailure failure) => switch (failure) {
     "Couldn't save your sign-in on this phone. Try again.",
   AdoptFailure.inconsistent =>
     "Your sign-in couldn't be kept cleanly. Try again to finish it.",
+  AdoptFailure.abandoned => 'That sign-in ended before it could be kept.',
 };

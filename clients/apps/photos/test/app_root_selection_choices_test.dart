@@ -118,7 +118,7 @@ void main() {
     await tester.tap(finder);
     await settle(
       tester,
-      done: () => find.textContaining('Signed in as').evaluate().isNotEmpty,
+      done: () => find.byTooltip('Account').evaluate().isNotEmpty,
     );
     await elapse(tester);
   }
@@ -181,7 +181,7 @@ void main() {
       expect(selectionFile().readAsStringSync(), before, reason: 'none taken');
 
       await tap(tester, button(labels[2]));
-      expect(find.text('Signed in as Cy'), findsOneWidget);
+      expect(find.bySemanticsLabel('Account, Cy'), findsOneWidget);
       expect(stored(), {
         'account': cy.record.accountKey,
         'pendingServer': null,
@@ -211,7 +211,7 @@ void main() {
       expect(button('Open Bea on $home'), findsOneWidget);
 
       await tap(tester, button('Open Bea on $home'));
-      expect(find.text('Signed in as Bea'), findsOneWidget);
+      expect(find.bySemanticsLabel('Account, Bea'), findsOneWidget);
       expect(stored()['account'], bea.record.accountKey);
     });
 

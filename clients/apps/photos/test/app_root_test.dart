@@ -66,7 +66,7 @@ void main() {
 
       await pumpApp(tester);
 
-      expect(text('Signed in as Alex'), findsOneWidget);
+      expect(find.bySemanticsLabel('Account, Alex'), findsOneWidget);
       expect(text('Find your Stube'), findsNothing);
     });
 
@@ -173,7 +173,7 @@ void main() {
       phone.secrets.failReads = false;
       await tapAndSettle(tester, button('Try again'));
 
-      expect(text('Signed in as Alex'), findsOneWidget);
+      expect(find.bySemanticsLabel('Account, Alex'), findsOneWidget);
     });
 
     testWidgets('an_account_in_use_by_another_task_offers_try_again', (
@@ -211,7 +211,7 @@ void main() {
 
       File('${phone.accountsFile.path}.lock').deleteSync();
       await tapAndSettle(tester, button('Try again'));
-      expect(text('Signed in as Alex'), findsOneWidget);
+      expect(find.bySemanticsLabel('Account, Alex'), findsOneWidget);
     });
 
     testWidgets('use_a_different_address_leaves_the_sign_in_step', (
@@ -278,7 +278,7 @@ void main() {
       expect(built, isEmpty);
       expect(phone.secrets.reads, readsBefore, reason: 'no secret read');
       expect(phone.files(), before, reason: 'no account file changed');
-      expect(text('Signed in as Alex'), findsNothing);
+      expect(find.bySemanticsLabel('Account, Alex'), findsNothing);
     });
 
     testWidgets('retry_then_a_granted_folder_routes_as_usual', (tester) async {
@@ -297,7 +297,7 @@ void main() {
       platform(TargetPlatform.android);
       await tapAndSettle(tester, button('Try again'));
 
-      expect(text('Signed in as Alex'), findsOneWidget);
+      expect(find.bySemanticsLabel('Account, Alex'), findsOneWidget);
       expect(built.map((d) => d.path), [phone.accounts.path]);
     });
 
@@ -346,11 +346,11 @@ void main() {
       expect(events, ['opening']);
       expect(find.byType(StubeLoading), findsOneWidget);
       expect(text('Find your Stube'), findsNothing);
-      expect(text('Signed in as Alex'), findsNothing);
+      expect(find.bySemanticsLabel('Account, Alex'), findsNothing);
 
       gate.complete();
       await settle(tester);
-      expect(text('Signed in as Alex'), findsOneWidget);
+      expect(find.bySemanticsLabel('Account, Alex'), findsOneWidget);
     });
 
     testWidgets('a_folder_that_cannot_be_opened_offers_try_again', (

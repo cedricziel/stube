@@ -256,6 +256,78 @@ void main() {
     expect(hooks.calls, isEmpty);
   });
 
+  test(
+    'adopt_abandoned_after_secret_write_rolls_back_every_side_effect',
+    () async {
+      var current = true;
+      store.afterWrite = (_) async {
+        current = false;
+      };
+
+      final result = await sessions().adopt(
+        _server(),
+        _signedIn(),
+        isCurrent: () => current,
+      );
+
+      expect(result, _failed(AdoptFailure.abandoned));
+      expectNothingStored();
+    },
+  );
+
+  test('adopt_reports_the_commit_before_the_journal_is_cleaned', () async {
+    var markerThen = false;
+    var secretThen = '';
+    var recordThen = false;
+
+    final result = await sessions().adopt(
+      _server(),
+      _signedIn(),
+      onCommitAccepted: () {
+        markerThen = markerOf(_subject).existsSync();
+        secretThen = secretOf(_subject);
+        recordThen = accountsFile().readAsStringSync().contains(_subject);
+      },
+    );
+
+    expect(result, isA<SessionAdopted>());
+    expect(markerThen, isTrue, reason: 'journal cleanup comes after');
+    expect(secretThen, _refresh);
+    expect(recordThen, isTrue);
+    expect(markerOf(_subject).existsSync(), isFalse);
+  });
+
+  test('adopt_survives_a_commit_callback_that_throws', () async {
+    final result = await sessions().adopt(
+      _server(),
+      _signedIn(),
+      onCommitAccepted: () => throw StateError('the screen is gone'),
+    );
+
+    expect(result, isA<SessionAdopted>());
+    expect(secretOf(_subject), _refresh);
+    expect(markerOf(_subject).existsSync(), isFalse);
+  });
+
+  test('adopt_abandoned_before_the_commit_never_reports_one', () async {
+    var current = true;
+    var reported = 0;
+    store.afterWrite = (_) async {
+      current = false;
+    };
+
+    final result = await sessions().adopt(
+      _server(),
+      _signedIn(),
+      isCurrent: () => current,
+      onCommitAccepted: () => reported++,
+    );
+
+    expect(result, _failed(AdoptFailure.abandoned));
+    expect(reported, 0);
+    expectNothingStored();
+  });
+
   test('adopt_refuses_an_issuer_that_is_not_the_server_origin', () async {
     final result = await sessions().adopt(
       _server(issuer: 'https://evil.example.test'),

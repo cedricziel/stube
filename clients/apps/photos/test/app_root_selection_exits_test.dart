@@ -114,7 +114,7 @@ void main() {
     await tester.tap(finder);
     await settle(
       tester,
-      done: () => find.textContaining('Signed in as').evaluate().isNotEmpty,
+      done: () => find.byTooltip('Account').evaluate().isNotEmpty,
     );
     await elapse(tester);
   }
@@ -143,18 +143,22 @@ void main() {
       );
       expect(button(openAlex), findsOneWidget);
       expect(button('Use a different address'), findsOneWidget);
-      expect(text('Signed in as Alex'), findsNothing);
+      expect(find.bySemanticsLabel('Account, Alex'), findsNothing);
       expect(selectionFile().readAsStringSync(), before, reason: 'no tap yet');
 
       await tap(tester, button(openAlex));
-      expect(text('Signed in as Alex'), findsOneWidget);
+      expect(find.bySemanticsLabel('Account, Alex'), findsOneWidget);
       expect(stored(), {
         'account': alex.record.accountKey,
         'pendingServer': null,
       });
 
       await pump(tester, result);
-      expect(text('Signed in as Alex'), findsOneWidget, reason: 'kept');
+      expect(
+        find.bySemanticsLabel('Account, Alex'),
+        findsOneWidget,
+        reason: 'kept',
+      );
     });
 
     testWidgets('a_failed_save_still_opens_the_account_with_its_own_code', (
@@ -177,7 +181,7 @@ void main() {
       );
       await tap(tester, button(openAlex));
 
-      expect(text('Signed in as Alex'), findsOneWidget);
+      expect(find.bySemanticsLabel('Account, Alex'), findsOneWidget);
       expect(logged, ['selection_write_failed']);
       expect(selectionFile().readAsStringSync(), before);
     });
@@ -194,7 +198,7 @@ void main() {
 
       await pump(tester, RestoreResult(sessions: [alex, bea]));
 
-      expect(text('Signed in as Alex'), findsOneWidget);
+      expect(find.bySemanticsLabel('Account, Alex'), findsOneWidget);
       expect(selectionFile().readAsStringSync(), before);
     });
 
@@ -223,14 +227,18 @@ void main() {
       );
 
       await tap(tester, button(openBea));
-      expect(text('Signed in as Bea'), findsOneWidget);
+      expect(find.bySemanticsLabel('Account, Bea'), findsOneWidget);
       expect(stored(), {
         'account': bea.record.accountKey,
         'pendingServer': null,
       });
 
       await pump(tester, result);
-      expect(text('Signed in as Bea'), findsOneWidget, reason: 'persists');
+      expect(
+        find.bySemanticsLabel('Account, Bea'),
+        findsOneWidget,
+        reason: 'persists',
+      );
     });
 
     testWidgets('an_unavailable_selected_account_keeps_all_its_data', (
@@ -282,7 +290,7 @@ void main() {
         findsOneWidget,
         reason: 'the spelling of the server does not matter',
       );
-      expect(text('Signed in as Bea'), findsNothing);
+      expect(find.bySemanticsLabel('Account, Bea'), findsNothing);
       expect(selectionFile().readAsStringSync(), before);
     });
   });

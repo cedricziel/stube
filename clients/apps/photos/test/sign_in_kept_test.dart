@@ -23,7 +23,7 @@ void main() {
   tearDown(() => c.tearDown());
 
   bool signedInAs(String who) =>
-      c.text('Signed in as $who').evaluate().isNotEmpty;
+      find.bySemanticsLabel('Account, $who').evaluate().isNotEmpty;
 
   group('while the sign-in is being kept', () {
     Finder around(Finder inner) =>
@@ -104,6 +104,31 @@ void main() {
         expect(tester.takeException(), isNull);
         expect(c.logged, isEmpty);
         c.expectPrivate(tester);
+      },
+    );
+
+    testWidgets(
+      'closing_the_app_while_it_is_kept_then_refused_writes_nothing_and_throws_nothing',
+      (tester) async {
+        await c.followHomeWithDan(tester);
+        await c.pumpApp(tester);
+        final selection = c.selectionFile.readAsStringSync();
+        final before = c.kept();
+        c.sessions.refuse = AdoptFailure.accountLocked;
+        final gate = await c.keeping(tester);
+
+        await c.close(tester);
+        gate.complete();
+        await settle(tester, done: () => c.sessions.returned == 1);
+        await elapse(tester);
+        await elapse(tester);
+
+        expect(c.sessions.adopted, ['$home $subject']);
+        expect(c.sessions.returned, 1);
+        expect(tester.takeException(), isNull);
+        expect(c.selectionFile.readAsStringSync(), selection);
+        expect(c.kept(), before);
+        expect(c.logged, isEmpty);
       },
     );
 
@@ -263,7 +288,7 @@ void main() {
         expect(c.text('Sign in to $home'), findsOneWidget);
         expect(c.textContaining('Open Dan'), findsOneWidget);
         expect(c.textContaining('Open Alex'), findsOneWidget);
-        expect(c.textContaining('Signed in as'), findsNothing);
+        expect(find.byTooltip('Account'), findsNothing);
       },
     );
 
@@ -293,7 +318,7 @@ void main() {
       await settle(tester, done: () => signedInAs('Alex'));
 
       expect(c.selectionFile.existsSync(), isFalse);
-      expect(c.text('Signed in as Alex'), findsOneWidget);
+      expect(find.bySemanticsLabel('Account, Alex'), findsOneWidget);
     });
   });
 }

@@ -230,7 +230,7 @@ class PhotosLibraryMonthLoader extends ChangeNotifier {
         accepted == null ||
         generation == null ||
         refresh == null ||
-        !_isCurrent(generation, refresh)) {
+        !_isContextCurrent(generation, refresh)) {
       return null;
     }
     return accepted;
@@ -239,6 +239,13 @@ class PhotosLibraryMonthLoader extends ChangeNotifier {
   /// Accepted bodies that remain inside the loader's three-month window.
   Map<PhotosLibraryAcceptedMonth, List<PhotosTimelineBucketItem>>
   get acceptedMonths {
+    final generation = _contextGeneration;
+    final refresh = _contextRefreshGeneration;
+    if (generation == null ||
+        refresh == null ||
+        !_isContextCurrent(generation, refresh)) {
+      return const {};
+    }
     final result =
         <PhotosLibraryAcceptedMonth, List<PhotosTimelineBucketItem>>{};
     for (final key in _monthKeys) {
@@ -257,7 +264,7 @@ class PhotosLibraryMonthLoader extends ChangeNotifier {
       identical(_acceptedMonths[accepted.key], accepted) &&
       _loadedMonths.containsKey(accepted.key) &&
       _isRetained(accepted.key) &&
-      _isCurrent(accepted._generation, accepted._refreshGeneration) &&
+      _isContextCurrent(accepted._generation, accepted._refreshGeneration) &&
       _contextGeneration == accepted._generation &&
       _contextRefreshGeneration == accepted._refreshGeneration;
 
@@ -533,13 +540,23 @@ class PhotosLibraryMonthLoader extends ChangeNotifier {
 
   bool _isCurrent(int generation, int refresh) {
     if (_disposed || generation != _generation) return false;
-    if (!isSessionCurrent() || refreshGeneration() != refresh) {
+    if (!_isContextCurrent(generation, refresh)) {
       _resetState();
       _notify();
       return false;
     }
     return true;
   }
+
+  /// A side-effect-free ownership check for render-time snapshots and guards.
+  /// Async request paths use [_isCurrent] to retire stale state explicitly.
+  bool _isContextCurrent(int generation, int refresh) =>
+      !_disposed &&
+      generation == _generation &&
+      _contextGeneration == generation &&
+      _contextRefreshGeneration == refresh &&
+      isSessionCurrent() &&
+      refreshGeneration() == refresh;
 
   bool _ownsIndexRequest(_IndexRequest request) =>
       identical(_indexRequest, request) && request.generation == _generation;

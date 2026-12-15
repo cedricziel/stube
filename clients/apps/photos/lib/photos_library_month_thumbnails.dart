@@ -24,6 +24,7 @@ class PhotosLibraryMonthThumbnails extends StatefulWidget {
     this.onRemoved,
     this.onReauthenticate,
     this.onLoadOlder,
+    this.isVisible = true,
     this.now,
     super.key,
   });
@@ -58,6 +59,9 @@ class PhotosLibraryMonthThumbnails extends StatefulWidget {
   /// session state; this binding forwards the stable callback through loader
   /// notifications without wrapping it.
   final VoidCallback? onLoadOlder;
+
+  /// Whether this retained destination may request visible thumbnail bytes.
+  final bool isVisible;
 
   /// The clock Retry-After is judged by; defaults to [DateTime.now]. Pass the
   /// loader's clock.
@@ -193,6 +197,7 @@ class _PhotosLibraryMonthThumbnailsState
         // loader. The loader ignores demand it already holds.
         void demand(PhotosTimelineBucketItem item) {
           if (!mounted ||
+              !widget.isVisible ||
               !identical(widget.loader, loader) ||
               !identical(widget.acceptedMonth, acceptedMonth) ||
               widget.ownerGeneration != ownerGeneration) {

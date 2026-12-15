@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -27,10 +28,19 @@ class _Sessions extends AccountSessions {
   final bool refuse;
 
   @override
-  Future<AdoptResult> adopt(Server server, SignInSucceeded result) async =>
-      refuse
+  Future<AdoptResult> adopt(
+    Server server,
+    SignInSucceeded result, {
+    bool Function()? isCurrent,
+    FutureOr<void> Function()? onCommitAccepted,
+  }) async => refuse
       ? const AdoptFailed(AdoptFailure.noRefreshToken)
-      : super.adopt(server, result);
+      : super.adopt(
+          server,
+          result,
+          isCurrent: isCurrent,
+          onCommitAccepted: onCommitAccepted,
+        );
 }
 
 void main() {
@@ -92,7 +102,8 @@ void main() {
     await elapse(tester);
   }
 
-  bool signedInAsAlex() => text('Signed in as Alex').evaluate().isNotEmpty;
+  bool signedInAsAlex() =>
+      find.bySemanticsLabel('Account, Alex').evaluate().isNotEmpty;
 
   group('signing in from the sign-in step', () {
     testWidgets('opens_the_browser_and_lands_on_the_signed_in_screen', (
@@ -104,7 +115,7 @@ void main() {
 
       await tapSignIn(tester, signedInAsAlex);
 
-      expect(text('Signed in as Alex'), findsOneWidget);
+      expect(find.bySemanticsLabel('Account, Alex'), findsOneWidget);
       final request = browser.opened.single;
       expect(request.origin, home);
       expect(request.path, '/oauth/authorize');
@@ -151,14 +162,18 @@ void main() {
 
         await tapSignIn(tester, signedInAsAlex);
 
-        expect(text('Signed in as Alex'), findsOneWidget, reason: 'at once');
+        expect(
+          find.bySemanticsLabel('Account, Alex'),
+          findsOneWidget,
+          reason: 'at once',
+        );
         await tester.pumpWidget(const SizedBox());
         await pumpApp(tester);
 
         await settle(tester, done: signedInAsAlex);
         await elapse(tester);
         expect(
-          text('Signed in as Alex'),
+          find.bySemanticsLabel('Account, Alex'),
           findsOneWidget,
           reason: 'after a restart',
         );
@@ -211,7 +226,7 @@ void main() {
 
       await tapSignIn(tester, signedInAsAlex);
 
-      expect(text('Signed in as Alex'), findsOneWidget);
+      expect(find.bySemanticsLabel('Account, Alex'), findsOneWidget);
       expectLiveNotice(tester, _notRemembered);
       expect(find.textContaining('SENTINEL'), findsNothing);
       expect(log, ['selection_write_failed']);
@@ -241,7 +256,7 @@ void main() {
 
       await tapSignIn(tester, signedInAsAlex);
 
-      expect(text('Signed in as Alex'), findsOneWidget);
+      expect(find.bySemanticsLabel('Account, Alex'), findsOneWidget);
       expect(
         browser.opened.single.queryParameters['scope'],
         allOf(contains('photos:read'), contains('files:read')),

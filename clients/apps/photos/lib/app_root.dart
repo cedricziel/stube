@@ -10,6 +10,9 @@ import 'package:stube_ui/stube_ui.dart';
 import 'account_labels.dart';
 import 'account_selection.dart';
 import 'app_storage.dart';
+import 'photos_library_month_loader.dart';
+import 'photos_library_screen.dart';
+import 'photos_library_thumbnail_loader.dart';
 import 'server_connect_screen.dart';
 import 'server_switch_dialog.dart';
 import 'sign_in_panel.dart';
@@ -252,6 +255,11 @@ class AppRootState extends State<AppRoot> {
   set _page(_Page page) {
     if (page is _SignedIn) {
       _draft = '';
+      if (!identical(_libraryRefreshSession, page.session)) {
+        _libraryRefreshSession = page.session;
+        _libraryRefreshRequest = 0;
+        _libraryRequestGeneration = 0;
+      }
     }
     _shown = page;
   }
@@ -278,6 +286,14 @@ class AppRootState extends State<AppRoot> {
   bool _saving = false;
   AccountSession? _pendingAuthenticationFailure;
   final Map<String, DateTime> _ownerAlbumRetryDeadlines = {};
+  AccountSession? _libraryRefreshSession;
+  var _libraryRefreshRequest = 0;
+  var _libraryRequestGeneration = 0;
+  var _libraryReauthenticationOpen = false;
+
+  /// The session an open Library reauthentication is replacing. An authentication failure for it
+  /// waits, so signing it out cannot cancel the replacement that is being installed.
+  AccountSession? _libraryReauthenticationFor;
 
   /// The one browser sign-in at a time. Reaching its commit point holds every competing action
   /// ([_saving]) until the sign-in is kept.
@@ -311,7 +327,9 @@ class AppRootState extends State<AppRoot> {
   }
 
   Future<void> _drainPendingAuthenticationFailure() async {
-    if (!mounted || _saving || _checking) return;
+    if (!mounted || _saving || _checking || _libraryReauthenticationOpen) {
+      return;
+    }
     final session = _pendingAuthenticationFailure;
     if (session == null) return;
     _pendingAuthenticationFailure = null;
@@ -1161,6 +1179,7 @@ class AppRootState extends State<AppRoot> {
     int? turn,
     bool reauthenticated = false,
   }) async {
+    if (!mounted) return;
     final key = session.record.accountKey;
     if (!reauthenticated && _suppressedAccounts.contains(key)) {
       return;
@@ -1383,6 +1402,233 @@ class AppRootState extends State<AppRoot> {
       _page is _SignedIn &&
       isCurrentSignOutSession(session, (_page as _SignedIn).session);
 
+  int _libraryRefreshRequestFor(AccountSession session) =>
+      identical(_libraryRefreshSession, session) ? _libraryRefreshRequest : 0;
+
+  int _libraryRequestGenerationFor(AccountSession session) =>
+      identical(_libraryRefreshSession, session)
+      ? _libraryRequestGeneration
+      : 0;
+
+  void _beginLibraryRefresh(AccountSession session) {
+    if (!_isActiveSession(session) ||
+        !identical(_libraryRefreshSession, session)) {
+      return;
+    }
+    _libraryRequestGeneration++;
+  }
+
+  void _libraryDestinationVisibilityChanged(
+    AccountSession session,
+    bool visible,
+  ) {
+    if (!_isActiveSession(session) ||
+        !identical(_libraryRefreshSession, session)) {
+      return;
+    }
+    // Hide is invalidated synchronously by the navigation callback before the
+    // inherited visibility update reaches the retained screen. The return
+    // callback advances freshness together with its one refresh request.
+    if (!visible) _libraryRequestGeneration++;
+  }
+
+  void _onLibraryReturned(AccountSession session) {
+    if (!_isActiveSession(session)) return;
+    setState(() {
+      if (!identical(_libraryRefreshSession, session)) {
+        _libraryRefreshSession = session;
+        _libraryRefreshRequest = 0;
+      }
+      _libraryRequestGeneration++;
+      _libraryRefreshRequest++;
+    });
+  }
+
+  bool _isLibraryReplacement(
+    AccountSession expected,
+    AccountSession replacement,
+  ) =>
+      expected.record.accountKey == replacement.record.accountKey &&
+      canonicalOrigin(expected.record.server) ==
+          canonicalOrigin(replacement.record.server);
+
+  Future<void> _reauthenticateLibrary(AccountSession expected) async {
+    final services = _services;
+    if (!_isActiveSession(expected) ||
+        services == null ||
+        _libraryReauthenticationOpen) {
+      return;
+    }
+    _libraryReauthenticationOpen = true;
+    _libraryReauthenticationFor = expected;
+    final capturedChoice = _choice;
+    var wrongAccount = false;
+    var routeDismissed = false;
+    final commitAccepted = Completer<void>();
+    final committedSession = Completer<AccountSession>();
+    try {
+      final replacement = await showDialog<AccountSession>(
+        context: context,
+        builder: (dialogContext) {
+          final route = ModalRoute.of(dialogContext);
+          bool routeIsCurrent() =>
+              mounted &&
+              _isActiveSession(expected) &&
+              _choice == capturedChoice &&
+              !routeDismissed &&
+              dialogContext.mounted &&
+              route?.isActive == true &&
+              route?.isCurrent == true;
+          bool canAdopt(Server server, SignInSucceeded result) {
+            if (!routeIsCurrent()) return false;
+            final issuer = server.metadata?.issuer;
+            final matches =
+                canonicalOrigin(server.origin) == expected.record.server &&
+                issuer != null &&
+                canonicalOrigin(issuer) == expected.record.server &&
+                accountKeyFor(server.origin, result.account.subject) ==
+                    expected.record.accountKey;
+            if (!matches) wrongAccount = true;
+            return matches;
+          }
+
+          return PopScope<Object?>(
+            canPop: true,
+            onPopInvokedWithResult: (didPop, _) {
+              if (didPop) routeDismissed = true;
+            },
+            child: Scaffold(
+              appBar: AppBar(
+                title: const Text('Sign in again to view your library'),
+                leading: IconButton(
+                  tooltip: 'Cancel sign-in',
+                  onPressed: routeIsCurrent()
+                      ? () {
+                          routeDismissed = true;
+                          Navigator.of(dialogContext).pop();
+                        }
+                      : null,
+                  icon: const Icon(Icons.close),
+                ),
+              ),
+              body: SafeArea(
+                child: Center(
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 480),
+                    child: SignInPanel(
+                      key: const ValueKey<String>('photos-library-reauth'),
+                      server: expected.server,
+                      title:
+                          'Sign in to ${canonicalOrigin(expected.server.origin)}',
+                      sessions: services.sessions,
+                      browser: widget.browser,
+                      httpClient: widget.httpClient,
+                      flow: _flow,
+                      busy: _saving,
+                      canAdopt: canAdopt,
+                      isAttemptCurrent: routeIsCurrent,
+                      onCommitAccepted: () {
+                        if (!commitAccepted.isCompleted) {
+                          commitAccepted.complete();
+                        }
+                      },
+                      onSignedIn: (session) {
+                        if (!committedSession.isCompleted) {
+                          committedSession.complete(session);
+                        }
+                        if (!_isLibraryReplacement(expected, session)) {
+                          wrongAccount = true;
+                          if (routeIsCurrent()) {
+                            Navigator.of(dialogContext).pop();
+                          }
+                          return;
+                        }
+                        if (routeIsCurrent()) {
+                          Navigator.of(dialogContext).pop(session);
+                        }
+                      },
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          );
+        },
+        barrierDismissible: true,
+        useRootNavigator: true,
+        routeSettings: const RouteSettings(name: 'photos.library-reauth'),
+      );
+      final adopted =
+          replacement ??
+          (commitAccepted.isCompleted ? await committedSession.future : null);
+      if (adopted != null &&
+          _choice == capturedChoice &&
+          _isActiveSession(expected) &&
+          _isLibraryReplacement(expected, adopted)) {
+        if (_pendingAuthenticationFailure case final pending?
+            when isCurrentSignOutSession(expected, pending)) {
+          _pendingAuthenticationFailure = null;
+        }
+        await _openAccount(adopted, reauthenticated: true);
+      } else if (wrongAccount && _isActiveSession(expected)) {
+        _show(
+          capturedChoice,
+          _signedIn(
+            expected,
+            notice: 'That sign-in did not restore this account. No account was switched.',
+          ),
+        );
+      }
+    } finally {
+      _libraryReauthenticationOpen = false;
+      _libraryReauthenticationFor = null;
+      scheduleMicrotask(_drainPendingAuthenticationFailure);
+    }
+  }
+
+  Widget _buildLibraryContent(AccountSession session) {
+    final libraryClient = PhotosLibraryClient(
+      session: session,
+      httpClient: widget.httpClient,
+      isCurrent: () => _isActiveSession(session),
+      refreshGeneration: () => _libraryRequestGenerationFor(session),
+    );
+    return PhotosLibraryScreen(
+      session: session,
+      createLoader: (activeSession) => PhotosLibraryMonthLoader(
+        readBuckets: libraryClient.listTimelineBuckets,
+        readMonth: (key) => libraryClient.getTimelineBucket(key: key),
+        isSessionCurrent: () =>
+            identical(activeSession, session) && _isActiveSession(session),
+        refreshGeneration: () => _libraryRequestGenerationFor(session),
+      ),
+      isSessionActive: _isActiveSession,
+      createThumbnailLoader: (activeSession, _) => PhotosLibraryThumbnailLoader(
+        accountKey: activeSession.record.accountId,
+        fetch:
+            ({
+              required assetId,
+              required thumbV,
+              required transfer,
+              required canSendRequest,
+            }) => libraryClient.getAssetThumbnail(
+              assetId: assetId,
+              thumbV: thumbV,
+              transfer: transfer,
+              canSendRequest: canSendRequest,
+            ),
+        now: widget.now,
+      ),
+      now: widget.now,
+      refreshRequest: _libraryRefreshRequestFor(session),
+      currentRefreshRequest: () => _libraryRefreshRequestFor(session),
+      onRefreshStarted: () => _beginLibraryRefresh(session),
+      onDestinationVisibilityChanged: (visible) =>
+          _libraryDestinationVisibilityChanged(session, visible),
+      onReauthenticate: () => unawaited(_reauthenticateLibrary(session)),
+    );
+  }
+
   /// Confirms the still-active session, persists its safe next route, then delegates all
   /// account cleanup to the SDK. No account data is touched when the chooser cannot be saved.
   Future<void> _authenticationFailure(AccountSession session) =>
@@ -1396,7 +1642,12 @@ class AppRootState extends State<AppRoot> {
     if (page is! _SignedIn || !isCurrentSignOutSession(session, page.session)) {
       return;
     }
-    if (_saving || _checking) {
+    final replacing = _libraryReauthenticationFor;
+    if (_saving ||
+        _checking ||
+        (authenticationFailure &&
+            replacing != null &&
+            isCurrentSignOutSession(session, replacing))) {
       if (authenticationFailure) _pendingAuthenticationFailure = session;
       return;
     }
@@ -1651,7 +1902,9 @@ class AppRootState extends State<AppRoot> {
     busy: _saving,
     declineLabel: declineLabel,
     onDecline: onDecline,
-    onSignedIn: (session) => _openAccount(session, reauthenticated: true),
+    onSignedIn: (session) {
+      if (mounted) unawaited(_openAccount(session, reauthenticated: true));
+    },
     onUseAnotherAddress: useAnotherAddress,
   );
 
@@ -1787,7 +2040,10 @@ class AppRootState extends State<AppRoot> {
           notice: notice,
           accountChoices: accountChoices,
           busy: _saving,
-          libraryContentBuilder: widget.libraryContentBuilder,
+          libraryContentBuilder:
+              widget.libraryContentBuilder ?? _buildLibraryContent,
+          onLibraryReturned: _onLibraryReturned,
+          onLibraryWillHide: _beginLibraryRefresh,
         ),
     };
   }

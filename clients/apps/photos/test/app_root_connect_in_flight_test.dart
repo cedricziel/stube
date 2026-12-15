@@ -248,7 +248,7 @@ void main() {
         tester,
         done: () =>
             text('Sign in to $_second').evaluate().isNotEmpty ||
-            text('Signed in as Alex').evaluate().isNotEmpty,
+            find.bySemanticsLabel('Account, Alex').evaluate().isNotEmpty,
       );
       await tester.tap(button('Use a different address'));
       await tester.pump();
@@ -285,7 +285,7 @@ void main() {
       await tester.tap(button('Open Alex (already signed in on $_second)'));
       await elapse(tester);
 
-      expect(text('Signed in as Alex'), findsOneWidget);
+      expect(find.bySemanticsLabel('Account, Alex'), findsOneWidget);
       expect(root().addressDraft, isEmpty);
     });
   });

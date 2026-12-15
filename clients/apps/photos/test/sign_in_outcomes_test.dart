@@ -23,9 +23,21 @@ class _Sessions extends AccountSessions {
   final AdoptFailure? refuse;
 
   @override
-  Future<AdoptResult> adopt(Server server, SignInSucceeded result) async {
+  Future<AdoptResult> adopt(
+    Server server,
+    SignInSucceeded result, {
+    bool Function()? isCurrent,
+    FutureOr<void> Function()? onCommitAccepted,
+  }) async {
     final failure = refuse;
-    return failure != null ? AdoptFailed(failure) : super.adopt(server, result);
+    return failure != null
+        ? AdoptFailed(failure)
+        : super.adopt(
+            server,
+            result,
+            isCurrent: isCurrent,
+            onCommitAccepted: onCommitAccepted,
+          );
   }
 }
 
@@ -80,7 +92,8 @@ void main() {
   Finder text(String value) => find.text(value);
   Finder signIn() => find.widgetWithText(FilledButton, 'Sign in');
   Finder textButton(String label) => find.widgetWithText(TextButton, label);
-  bool signedInAsAlex() => text('Signed in as Alex').evaluate().isNotEmpty;
+  bool signedInAsAlex() =>
+      find.bySemanticsLabel('Account, Alex').evaluate().isNotEmpty;
 
   /// Taps Sign in and waits until [said] shows.
   Future<void> attempt(WidgetTester tester, String said) async {
@@ -258,6 +271,7 @@ void main() {
           "Couldn't save your sign-in on this phone. Try again.",
       AdoptFailure.inconsistent:
           "Your sign-in couldn't be kept cleanly. Try again to finish it.",
+      AdoptFailure.abandoned: 'That sign-in ended before it could be kept.',
     };
 
     test('every_reason_has_its_own_words', () {
@@ -344,7 +358,7 @@ void main() {
       await settle(tester, done: signedInAsAlex);
       await elapse(tester);
 
-      expect(text('Signed in as Alex'), findsOneWidget);
+      expect(find.bySemanticsLabel('Account, Alex'), findsOneWidget);
       expect(stored(), {'account': alexKey.toString(), 'pendingServer': null});
     });
   });
@@ -364,7 +378,7 @@ void main() {
       await settle(tester, done: signedInAsAlex);
       await elapse(tester);
 
-      expect(text('Signed in as Alex'), findsOneWidget);
+      expect(find.bySemanticsLabel('Account, Alex'), findsOneWidget);
       expect(browser.opened, hasLength(2));
       expect(stored(), {'account': alexKey.toString(), 'pendingServer': null});
     });
@@ -415,7 +429,7 @@ void main() {
       browser.gate!.complete();
       await settle(tester, done: signedInAsAlex);
       await elapse(tester);
-      expect(text('Signed in as Alex'), findsOneWidget);
+      expect(find.bySemanticsLabel('Account, Alex'), findsOneWidget);
       expect(browser.opened, hasLength(1));
     });
 

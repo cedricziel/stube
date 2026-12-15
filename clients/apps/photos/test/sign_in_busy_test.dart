@@ -133,17 +133,15 @@ void main() {
         gate.complete();
         await settle(
           tester,
-          done: () => c
-              .text(fail ? _notSaved : 'Signed in as Dan')
-              .evaluate()
-              .isNotEmpty,
+          done: () =>
+              c.text(fail ? _notSaved : 'Account, Dan').evaluate().isNotEmpty,
         );
         await elapse(tester);
 
         if (fail) {
           expectUsable(tester);
         } else {
-          expect(c.text('Signed in as Dan'), findsOneWidget);
+          expect(find.bySemanticsLabel('Account, Dan'), findsOneWidget);
           expect(c.selection, {'account': null, 'pendingServer': null});
         }
       });

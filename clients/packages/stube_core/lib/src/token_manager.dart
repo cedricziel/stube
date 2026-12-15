@@ -195,14 +195,34 @@ class TokenManager {
   /// when the manager is not bound, [server] or [account] is not the bound
   /// one, [tokens] carries no refresh token, the lock is held past
   /// `lockTimeout`, or the keystore cannot be read; [AdoptProblem.rollbackFailed]
-  /// when the rollback itself failed, which leaves the state as it is.
+  /// when the rollback itself failed, which leaves the state as it is. When
+  /// [isCurrent] is supplied, it is checked through commit; an abandoned
+  /// attempt restores the prior token and account state. [onCommitAccepted]
+  /// runs after that final current check and durable account commit, before
+  /// journal cleanup and lock release. Once called, adoption is irrevocable.
+  ///
+  /// Throws [ArgumentError], before taking the lock or writing anything, when
+  /// [isCurrent] is supplied with a `steps.commit` but no `steps.rollback`: an
+  /// attempt abandoned after that commit could not be undone.
   Future<String?> adoptWith(
     TokenSet tokens,
     SignedInAccount account, {
     required Uri server,
     required AdoptSteps steps,
     Duration? lockTimeout,
+    bool Function()? isCurrent,
+    FutureOr<void> Function()? onCommitAccepted,
   }) async {
+    if (isCurrent != null && steps.commit != null && steps.rollback == null) {
+      throw ArgumentError.value(
+        steps,
+        'steps',
+        'a guarded adopt with a commit step needs a rollback step',
+      );
+    }
+    bool current() => isCurrent?.call() ?? true;
+
+    if (!current()) throw const AdoptRefused(AdoptProblem.abandoned);
     final boundServer = _boundServer;
     final boundAccountId = _boundAccountId;
     if (boundServer == null || boundAccountId == null) {
@@ -230,34 +250,76 @@ class TokenManager {
       throw const AdoptRefused(AdoptProblem.lockUnavailable);
     }
     try {
+      var alreadyRolledBack = false;
       final String? prior;
       try {
         prior = await _secrets.read(_refreshKey);
       } on Object {
         throw const AdoptRefused(AdoptProblem.secretStoreUnavailable);
       }
+      if (!current()) throw const AdoptRefused(AdoptProblem.abandoned);
       await steps.begin?.call();
+      if (!current()) {
+        await _end(steps, committed: false);
+        throw const AdoptRefused(AdoptProblem.abandoned);
+      }
       try {
         try {
           await _secrets.write(_refreshKey, refreshToken);
         } on Object {
           throw const AdoptRefused(AdoptProblem.secretStoreUnavailable);
         }
+        if (!current()) {
+          if (!await _rollBack(prior, refreshToken)) {
+            throw const AdoptRefused(AdoptProblem.rollbackFailed);
+          }
+          await _end(steps, committed: false);
+          alreadyRolledBack = true;
+          throw const AdoptRefused(AdoptProblem.abandoned);
+        }
         await steps.commit?.call();
-      } on Object {
+        if (!current()) {
+          try {
+            await steps.rollback?.call();
+          } on Object {
+            throw const AdoptRefused(AdoptProblem.rollbackFailed);
+          }
+          if (!await _rollBack(prior, refreshToken)) {
+            throw const AdoptRefused(AdoptProblem.rollbackFailed);
+          }
+          await _end(steps, committed: false);
+          alreadyRolledBack = true;
+          throw const AdoptRefused(AdoptProblem.abandoned);
+        }
+      } on Object catch (error) {
+        if (alreadyRolledBack) rethrow;
         if (!await _rollBack(prior, refreshToken)) {
           // The journal stays: the state is not known to be consistent.
           throw const AdoptRefused(AdoptProblem.rollbackFailed);
         }
+        if (error is AdoptRefused &&
+            error.problem == AdoptProblem.rollbackFailed) {
+          rethrow;
+        }
         await _end(steps, committed: false);
         rethrow;
       }
-      await _end(steps, committed: true);
+      // From this point the account record and refresh token are committed.
+      // Tell the owning flow before journal cleanup or lock release can await,
+      // so dismissal cannot leave durable credentials without an active app
+      // session.
+      try {
+        await onCommitAccepted?.call();
+      } on Object {
+        // The durable commit cannot be rolled back after acceptance. The
+        // caller's notification is best-effort; adoption must still complete.
+      }
       _accessToken = tokens.accessToken;
       _serverConfirmedRevocation = false;
       _expiresAt = tokens.expiresAt;
       _household =
           account.household ?? unverifiedClaim(tokens.accessToken, 'hh');
+      await _end(steps, committed: true);
       return prior;
     } finally {
       await lock.release();
@@ -637,7 +699,7 @@ class TokenManager {
 /// What an adopt stores beside the refresh token, inside the account lock.
 class AdoptSteps {
   /// Creates steps; each is optional.
-  const AdoptSteps({this.begin, this.commit, this.end});
+  const AdoptSteps({this.begin, this.commit, this.rollback, this.end});
 
   /// Runs before the new token is written, for example to write a journal. A
   /// failure aborts the adopt with nothing written to the keystore.
@@ -646,6 +708,10 @@ class AdoptSteps {
   /// Runs after the new token is written, for example to save the record. A
   /// failure rolls the token back.
   final Future<void> Function()? commit;
+
+  /// Restores state written by [commit] when the owning attempt is abandoned
+  /// before the account lock is released.
+  final Future<void> Function()? rollback;
 
   /// Runs last, with whether the commit succeeded, to remove the journal.
   /// Never runs after a failed rollback.
@@ -759,6 +825,9 @@ enum AdoptProblem {
 
   /// Another holder kept the account lock past the lock timeout.
   accountLocked,
+
+  /// The owning sign-in attempt ended before adoption committed.
+  abandoned,
 }
 
 /// [TokenManager.adopt] refused the token set and stored nothing.

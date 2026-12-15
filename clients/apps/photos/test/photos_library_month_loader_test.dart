@@ -813,6 +813,35 @@ void main() {
       expect(loader.isServerEmptyMonth('2026-07'), isTrue);
     },
   );
+
+  test(
+    'render snapshot ignores a stale refresh without mutating loader state',
+    () async {
+      var refresh = 1;
+      var notifications = 0;
+      final loader = _loader(
+        readBuckets: () async => _bucketListFor(['2026-07']),
+        readMonth: (key) async => _month(key),
+        refreshGeneration: () => refresh,
+      )..addListener(() => notifications++);
+      addTearDown(loader.dispose);
+
+      await loader.loadLatest();
+      final accepted = loader.captureAcceptedMonth('2026-07')!;
+      final before = notifications;
+      refresh = 2;
+
+      expect(loader.captureAcceptedMonth('2026-07'), isNull);
+      expect(loader.acceptedMonths, isEmpty);
+      expect(loader.isAcceptedMonth(accepted), isFalse);
+      expect(notifications, before);
+      expect(loader.loadedMonths['2026-07'], isNotEmpty);
+
+      await loader.loadLatest();
+      expect(loader.captureAcceptedMonth('2026-07'), isNotNull);
+      expect(notifications, greaterThan(before));
+    },
+  );
 }
 
 PhotosLibraryMonthLoader _loader({

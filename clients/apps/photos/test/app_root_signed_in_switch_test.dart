@@ -264,12 +264,29 @@ void main() {
     return [base, beaSession];
   }
 
+  Future<void> accountMenu(WidgetTester tester) async {
+    if (find
+        .byKey(const ValueKey<String>('photos-account-picker'))
+        .evaluate()
+        .isNotEmpty) {
+      return;
+    }
+    await tester.tap(find.byTooltip('Account'));
+    await tester.pumpAndSettle();
+  }
+
   Future<void> picker(WidgetTester tester) async {
-    await tester.tap(find.widgetWithText(TextButton, 'Switch account'));
+    await accountMenu(tester);
+  }
+
+  Future<void> albums(WidgetTester tester) async {
+    final tab = find.bySemanticsLabel(RegExp(r'^Albums\nTab '));
+    await tester.tap(tab);
     await tester.pumpAndSettle();
   }
 
   Future<void> confirmSignOut(WidgetTester tester) async {
+    await accountMenu(tester);
     await tester.tap(find.widgetWithText(TextButton, 'Sign out'));
     await tester.pumpAndSettle();
     expect(find.textContaining('backup history stays'), findsOneWidget);
@@ -351,6 +368,7 @@ void main() {
         SignOutBlock.accountLocked,
       );
     }
+    await albums(tester);
     await tester.tap(find.text('Load albums'));
     await tester.pump();
     await settle(
@@ -358,7 +376,7 @@ void main() {
       done: () => find.text('Sign in').evaluate().isNotEmpty,
     );
 
-    expect(find.text('Signed in as Alex'), findsNothing);
+    expect(find.bySemanticsLabel('Account, Alex'), findsNothing);
     expect(storedSignOutRecovery()['status'], 'revokedSecret');
     expect(stored()['suppressedAccounts'], contains(alex.record.accountKey));
     expect(
@@ -369,7 +387,7 @@ void main() {
 
     await tester.pumpWidget(const SizedBox());
     await start(tester, [alex, bea], preserveSelection: true);
-    expect(find.text('Signed in as Alex'), findsNothing);
+    expect(find.bySemanticsLabel('Account, Alex'), findsNothing);
     expect(find.textContaining('server ended this session'), findsOneWidget);
     expect(find.textContaining('Open Alex'), findsNothing);
     expect(find.textContaining('Open Bea'), findsOneWidget);
@@ -392,23 +410,23 @@ void main() {
     await picker(tester);
     await tester.tap(find.widgetWithText(TextButton, 'Cancel'));
     await tester.pumpAndSettle();
-    expect(find.text('Signed in as Alex'), findsOneWidget);
+    expect(find.bySemanticsLabel('Account, Alex'), findsOneWidget);
     expect(selectionFile().readAsStringSync(), before);
 
     await picker(tester);
     await tester.binding.handlePopRoute();
     await tester.pumpAndSettle();
-    expect(find.text('Signed in as Alex'), findsOneWidget);
+    expect(find.bySemanticsLabel('Account, Alex'), findsOneWidget);
     expect(selectionFile().readAsStringSync(), before);
 
     await picker(tester);
     await tester.tap(find.text(label('Bea', _second)));
     await finishRestore(
       tester,
-      done: () => find.text('Signed in as Bea').evaluate().isNotEmpty,
+      done: () => find.bySemanticsLabel('Account, Bea').evaluate().isNotEmpty,
     );
     await elapse(tester);
-    expect(find.text('Signed in as Bea'), findsOneWidget);
+    expect(find.bySemanticsLabel('Account, Bea'), findsOneWidget);
     expect(stored()['account'], bea.record.accountKey);
     await tester.pumpWidget(const SizedBox());
     await start(
@@ -417,7 +435,7 @@ void main() {
       realRestore: true,
       selectedAccount: bea.record.accountKey,
     );
-    expect(find.text('Signed in as Bea'), findsOneWidget);
+    expect(find.bySemanticsLabel('Account, Bea'), findsOneWidget);
   });
 
   testWidgets('unavailable_and_unreadable_choices_keep_current_account', (
@@ -436,7 +454,7 @@ void main() {
     await picker(tester);
     final unavailable = label('Dana', _second);
     await tester.tap(find.text(unavailable));
-    expect(find.text('Signed in as Alex'), findsOneWidget);
+    expect(find.bySemanticsLabel('Account, Alex'), findsOneWidget);
     expect(selectionFile().readAsStringSync(), before);
     expect(
       find.text("This account isn't available right now."),
@@ -456,7 +474,7 @@ void main() {
     await tester.tap(find.text(label('Bea', _second)));
     await tester.pumpAndSettle();
     await elapse(tester);
-    expect(find.text('Signed in as Alex'), findsOneWidget);
+    expect(find.bySemanticsLabel('Account, Alex'), findsOneWidget);
     expect(
       find.text(
         "Couldn't read the saved account choice. This account wasn't switched.",
@@ -475,7 +493,7 @@ void main() {
     await tester.tap(find.text(label('Bea', _second)));
     await finishRestore(
       tester,
-      done: () => find.text('Signed in as Bea').evaluate().isNotEmpty,
+      done: () => find.bySemanticsLabel('Account, Bea').evaluate().isNotEmpty,
     );
     expect(
       find.textContaining("This phone couldn't save which account to open"),
@@ -504,7 +522,7 @@ void main() {
           .evaluate()
           .isNotEmpty,
     );
-    expect(find.text('Signed in as Alex'), findsOneWidget);
+    expect(find.bySemanticsLabel('Account, Alex'), findsOneWidget);
     expect(selectionFile().readAsStringSync(), before);
     expect(writes, 0);
     final current = tester.widget<SignedInScreen>(find.byType(SignedInScreen));
@@ -514,7 +532,10 @@ void main() {
       ),
       isFalse,
     );
-    expect(find.widgetWithText(TextButton, 'Switch account'), findsNothing);
+    expect(
+      tester.widget<SignedInScreen>(find.byType(SignedInScreen)).accountChoices,
+      isEmpty,
+    );
   });
 
   testWidgets('revalidation_rejects_a_target_locked_after_restore', (
@@ -551,7 +572,7 @@ void main() {
     } finally {
       if (lock != null) await real(tester, lock.release);
     }
-    expect(find.text('Signed in as Alex'), findsOneWidget);
+    expect(find.bySemanticsLabel('Account, Alex'), findsOneWidget);
     expect(selectionFile().readAsStringSync(), before);
     expect(writes, 0);
     await picker(tester);
@@ -587,9 +608,14 @@ void main() {
             .isNotEmpty,
       );
 
-      expect(find.text('Signed in as Alex'), findsOneWidget);
+      expect(find.bySemanticsLabel('Account, Alex'), findsOneWidget);
       expect(find.text(label('Bea', _second)), findsNothing);
-      expect(find.widgetWithText(TextButton, 'Switch account'), findsNothing);
+      expect(
+        tester
+            .widget<SignedInScreen>(find.byType(SignedInScreen))
+            .accountChoices,
+        isEmpty,
+      );
     },
   );
 
@@ -614,7 +640,7 @@ void main() {
     gate.complete();
     await finishRestore(
       tester,
-      done: () => find.text('Signed in as Bea').evaluate().isNotEmpty,
+      done: () => find.bySemanticsLabel('Account, Bea').evaluate().isNotEmpty,
     );
     expect(restored.restores, 2);
     expect(writes, 1);
@@ -790,7 +816,7 @@ void main() {
           .isNotEmpty,
     );
 
-    expect(find.text('Signed in as Maria'), findsOneWidget);
+    expect(find.bySemanticsLabel('Account, Maria'), findsOneWidget);
     expect(selectionFile().readAsStringSync(), before);
     expect(writes, 0);
     await picker(tester);
@@ -845,7 +871,7 @@ void main() {
           .isNotEmpty,
     );
 
-    expect(find.text('Signed in as Alex'), findsOneWidget);
+    expect(find.bySemanticsLabel('Account, Alex'), findsOneWidget);
     expect(selectionFile().readAsStringSync(), before);
     expect(writes, 0);
     await picker(tester);
@@ -886,7 +912,7 @@ void main() {
           .isNotEmpty,
     );
 
-    expect(find.text('Signed in as Alex'), findsOneWidget);
+    expect(find.bySemanticsLabel('Account, Alex'), findsOneWidget);
     expect(selectionFile().readAsStringSync(), before);
     expect(writes, 0);
     expect(
@@ -907,10 +933,10 @@ void main() {
     await tester.tap(find.text(label('Casey', _second)));
     await finishRestore(
       tester,
-      done: () => find.text('Signed in as Casey').evaluate().isNotEmpty,
+      done: () => find.bySemanticsLabel('Account, Casey').evaluate().isNotEmpty,
     );
     await elapse(tester);
-    expect(find.text('Signed in as Casey'), findsOneWidget);
+    expect(find.bySemanticsLabel('Account, Casey'), findsOneWidget);
     expect(stored()['account'], bea.record.accountKey);
     expect(writes, 1);
   });
@@ -953,7 +979,7 @@ void main() {
     final literalCurrentSemantics = semanticsText(tester);
     await picker(tester);
     expect(
-      find.text('Signed in as Alex (alex.one@example.org)'),
+      find.bySemanticsLabel('Account, Alex (alex.one@example.org)'),
       findsOneWidget,
     );
     expect(find.text(label('Alex (alex.one@example.org)')), findsNothing);
@@ -972,7 +998,7 @@ void main() {
     );
     expect(
       literalCurrentSemantics,
-      contains('Signed in as Alex (alex.one@example.org)'),
+      contains('Account, Alex (alex.one@example.org)'),
     );
   });
 
@@ -1208,7 +1234,7 @@ void main() {
     expect(find.text('alex-one@example.org'), findsNothing);
     expect(tester.takeException(), isNull);
     expect(
-      tester.getSize(find.widgetWithText(TextButton, 'Switch account')).height,
+      tester.getSize(find.byTooltip('Account')).height,
       greaterThanOrEqualTo(48),
     );
     final allText =
@@ -1235,7 +1261,7 @@ void main() {
         ),
       ),
     );
-    expect(mainSemantics, contains(home));
+    expect(mainSemantics, contains('Account, Alex'));
     expect(spoken, contains(home));
     expect(spoken, contains('This account looks like another saved account'));
     semantics.dispose();
@@ -1248,16 +1274,18 @@ void main() {
     final files = phone.files();
     final secrets = Map<String, String>.of(phone.secrets.values);
 
+    await accountMenu(tester);
     await tester.tap(find.widgetWithText(TextButton, 'Sign out'));
     await tester.pumpAndSettle();
     await tester.tap(find.widgetWithText(TextButton, 'Cancel'));
     await tester.pumpAndSettle();
+    await accountMenu(tester);
     await tester.tap(find.widgetWithText(TextButton, 'Sign out'));
     await tester.pumpAndSettle();
     await tester.binding.handlePopRoute();
     await tester.pumpAndSettle();
 
-    expect(find.text('Signed in as Alex'), findsOneWidget);
+    expect(find.bySemanticsLabel('Account, Alex'), findsOneWidget);
     expect(selectionFile().readAsStringSync(), selection);
     expect(phone.files(), files);
     expect(phone.secrets.values, secrets);
@@ -1294,7 +1322,7 @@ void main() {
       done: () =>
           find.textContaining('Choose an account').evaluate().isNotEmpty,
     );
-    expect(find.text('Signed in as Alex'), findsNothing);
+    expect(find.bySemanticsLabel('Account, Alex'), findsNothing);
     expect(
       phone.accountsFile.readAsStringSync(),
       isNot(contains('account:alex')),
@@ -1314,7 +1342,7 @@ void main() {
     await tester.tap(find.textContaining('Open Bea'));
     await settle(
       tester,
-      done: () => find.text('Signed in as Bea').evaluate().isNotEmpty,
+      done: () => find.bySemanticsLabel('Account, Bea').evaluate().isNotEmpty,
     );
     await elapse(tester);
     expect(stored()['account'], bea.record.accountKey);
@@ -1334,7 +1362,7 @@ void main() {
         tester,
         done: () => find.text('Sign in').evaluate().isNotEmpty,
       );
-      expect(find.text('Signed in as Alex'), findsNothing);
+      expect(find.bySemanticsLabel('Account, Alex'), findsNothing);
       expect(find.text('Sign in'), findsOneWidget);
     },
   );
@@ -1351,7 +1379,7 @@ void main() {
       tester,
       done: () => find.textContaining('still signed in').evaluate().isNotEmpty,
     );
-    expect(find.text('Signed in as Alex'), findsOneWidget);
+    expect(find.bySemanticsLabel('Account, Alex'), findsOneWidget);
     expect(phone.secrets.values, contains(phone.secretKeyOf(subject)));
     expect(stored().containsKey('signOutRecovery'), isFalse);
 
@@ -1364,7 +1392,7 @@ void main() {
       done: () =>
           find.textContaining('couldn\'t safely remove').evaluate().isNotEmpty,
     );
-    expect(find.text('Signed in as Alex'), findsOneWidget);
+    expect(find.bySemanticsLabel('Account, Alex'), findsOneWidget);
     expect(phone.secrets.values, contains(phone.secretKeyOf(subject)));
     expect(stored().containsKey('signOutRecovery'), isFalse);
 
@@ -1379,7 +1407,7 @@ void main() {
           .evaluate()
           .isNotEmpty,
     );
-    expect(find.text('Signed in as Alex'), findsOneWidget);
+    expect(find.bySemanticsLabel('Account, Alex'), findsOneWidget);
     expect(find.textContaining('This account is busy'), findsNothing);
     expect(stored().containsKey('signOutRecovery'), isFalse);
   });
@@ -1403,7 +1431,7 @@ void main() {
           tester,
           done: () => find.textContaining(phrase).evaluate().isNotEmpty,
         );
-        expect(find.text('Signed in as Alex'), findsNothing);
+        expect(find.bySemanticsLabel('Account, Alex'), findsNothing);
         expect(storedSignOutRecovery()['status'], leftover.name);
         if (leftover == SignOutLeftover.revokedSecret) {
           expect(find.textContaining('Alex on'), findsNothing);
@@ -1438,7 +1466,7 @@ void main() {
       await tester.tap(find.textContaining('Open Bea'));
       await settle(
         tester,
-        done: () => find.text('Signed in as Bea').evaluate().isNotEmpty,
+        done: () => find.bySemanticsLabel('Account, Bea').evaluate().isNotEmpty,
       );
       expect(
         find.textContaining("couldn't save which account to open"),
@@ -1462,8 +1490,8 @@ void main() {
 
       await tester.pumpWidget(const SizedBox());
       await start(tester, [alex, bea], preserveSelection: true);
-      expect(find.text('Signed in as Alex'), findsNothing);
-      expect(find.text('Signed in as Bea'), findsNothing);
+      expect(find.bySemanticsLabel('Account, Alex'), findsNothing);
+      expect(find.bySemanticsLabel('Account, Bea'), findsNothing);
       expect(find.textContaining('Open Alex'), findsNothing);
       expect(find.text('Sign in'), findsOneWidget);
       expect(stored()['suppressedAccounts'], contains(alex.record.accountKey));
@@ -1554,7 +1582,7 @@ void main() {
         httpClient: offline,
       );
 
-      expect(find.text('Signed in as Alex'), findsNothing);
+      expect(find.bySemanticsLabel('Account, Alex'), findsNothing);
       expect(
         find.textContaining('Sign-out may not have finished'),
         findsOneWidget,
@@ -1601,7 +1629,8 @@ void main() {
         await tester.tap(find.textContaining('Open Bea'));
         await settle(
           tester,
-          done: () => find.text('Signed in as Bea').evaluate().isNotEmpty,
+          done: () =>
+              find.bySemanticsLabel('Account, Bea').evaluate().isNotEmpty,
         );
         expect(
           find.textContaining("couldn't save which account to open"),
@@ -1618,7 +1647,7 @@ void main() {
 
         await tester.pumpWidget(const SizedBox());
         await start(tester, [bea], preserveSelection: true);
-        expect(find.text('Signed in as Bea'), findsNothing);
+        expect(find.bySemanticsLabel('Account, Bea'), findsNothing);
         expect(find.textContaining('Open Bea'), findsOneWidget);
         expect(storedSignOutRecovery()['accountKey'], alex.record.accountKey);
       }
@@ -1653,7 +1682,7 @@ void main() {
     await tester.tap(find.textContaining('Open Bea'));
     await settle(
       tester,
-      done: () => find.text('Signed in as Bea').evaluate().isNotEmpty,
+      done: () => find.bySemanticsLabel('Account, Bea').evaluate().isNotEmpty,
     );
     await confirmSignOut(tester);
     await settle(
@@ -1674,7 +1703,7 @@ void main() {
     );
 
     await start(tester, [bea], preserveSelection: true);
-    expect(find.text('Signed in as Bea'), findsNothing);
+    expect(find.bySemanticsLabel('Account, Bea'), findsNothing);
     expect(find.textContaining('Open Bea'), findsOneWidget);
   });
 
@@ -1692,9 +1721,11 @@ void main() {
         allowMarkerWrite: allowMarkerWrite,
       );
       final oldSessions = restored;
-      expect(find.text('Signed in as Bea'), findsOneWidget);
+      expect(find.bySemanticsLabel('Account, Bea'), findsOneWidget);
+      await accountMenu(tester);
       expect(find.widgetWithText(TextButton, 'Sign out'), findsOneWidget);
 
+      await accountMenu(tester);
       await tester.tap(find.widgetWithText(TextButton, 'Sign out'));
       await tester.pumpAndSettle();
       expect(find.textContaining('backup history stays'), findsOneWidget);
@@ -1743,7 +1774,8 @@ void main() {
       await tester.tap(find.textContaining('Open Alex'));
       await settle(
         tester,
-        done: () => find.text('Signed in as Alex').evaluate().isNotEmpty,
+        done: () =>
+            find.bySemanticsLabel('Account, Alex').evaluate().isNotEmpty,
       );
       await settle(
         tester,
@@ -1779,6 +1811,7 @@ void main() {
       final accounts = await pair(tester);
       await start(tester, accounts);
 
+      await accountMenu(tester);
       await tester.tap(find.widgetWithText(TextButton, 'Sign out'));
       await tester.pumpAndSettle();
       final backup = find.textContaining('upload the same photos again.');
@@ -1834,7 +1867,7 @@ void main() {
       await real(tester, () => selection.select(bea.record.accountKey));
 
       await start(tester, [alex, bea], preserveSelection: true);
-      expect(find.text('Signed in as Bea'), findsOneWidget);
+      expect(find.bySemanticsLabel('Account, Bea'), findsOneWidget);
       await picker(tester);
       expect(find.textContaining('Alex on $home'), findsOneWidget);
     },
@@ -1882,7 +1915,7 @@ void main() {
       );
       await start(tester, [alex, bea], preserveSelection: true);
       expect(find.textContaining('Open Bea'), findsNothing);
-      expect(find.text('Signed in as Alex'), findsNothing);
+      expect(find.bySemanticsLabel('Account, Alex'), findsNothing);
 
       allowSdkOutcome.complete();
       await real(
@@ -1894,7 +1927,7 @@ void main() {
       expect(duringAlex.suppressedAccounts, {bea.record.accountKey});
       expect(duringAlex.revokedAccounts, {bea.record.accountKey});
       expect(find.textContaining('Open Bea'), findsNothing);
-      expect(find.text('Signed in as Bea'), findsNothing);
+      expect(find.bySemanticsLabel('Account, Bea'), findsNothing);
 
       expect(
         await real(tester, () => replacement.rollbackSignOut(alexAttempt)),
@@ -1902,7 +1935,7 @@ void main() {
       );
       await tester.pumpWidget(const SizedBox());
       await start(tester, [alex, bea], preserveSelection: true);
-      expect(find.text('Signed in as Bea'), findsNothing);
+      expect(find.bySemanticsLabel('Account, Bea'), findsNothing);
       expect(
         find.textContaining(
           'server ended this session, but its saved sign-out token could not be removed',
@@ -1937,7 +1970,7 @@ void main() {
 
       await start(tester, [alex, bea], preserveSelection: true);
 
-      expect(find.text('Signed in as Alex'), findsNothing);
+      expect(find.bySemanticsLabel('Account, Alex'), findsNothing);
       expect(
         find.textContaining("Couldn't read the saved account choice"),
         findsOneWidget,
@@ -1953,14 +1986,14 @@ void main() {
         done: () => find.text('Sign in').evaluate().isNotEmpty,
       );
 
-      expect(find.text('Signed in as Alex'), findsNothing);
+      expect(find.bySemanticsLabel('Account, Alex'), findsNothing);
       expect(find.textContaining('Open Bea'), findsOneWidget);
       expect(selectionFile().readAsStringSync(), savedBytes);
 
       await tester.pumpWidget(const SizedBox());
       selectionFile().deleteSync();
       await start(tester, [alex, bea], preserveSelection: true);
-      expect(find.text('Signed in as Alex'), findsOneWidget);
+      expect(find.bySemanticsLabel('Account, Alex'), findsOneWidget);
     },
   );
 
@@ -1984,7 +2017,7 @@ void main() {
 
       await start(tester, [alex, bea], preserveSelection: true);
 
-      expect(find.text('Signed in as Alex'), findsNothing);
+      expect(find.bySemanticsLabel('Account, Alex'), findsNothing);
       expect(find.text('Sign in'), findsOneWidget);
       expect(find.textContaining('Open Bea'), findsOneWidget);
     }
@@ -2012,7 +2045,7 @@ void main() {
       await tester.tap(find.textContaining('Open Bea'));
       await settle(
         tester,
-        done: () => find.text('Signed in as Bea').evaluate().isNotEmpty,
+        done: () => find.bySemanticsLabel('Account, Bea').evaluate().isNotEmpty,
       );
       await elapse(tester);
       expect(stored()['signOutRecovery'], isNull);
@@ -2020,7 +2053,7 @@ void main() {
       await tester.pumpWidget(const SizedBox());
       final cora = account('cora', origin: _third, name: 'Cora');
       await start(tester, [alex, bea, cora], preserveSelection: true);
-      expect(find.text('Signed in as Bea'), findsOneWidget);
+      expect(find.bySemanticsLabel('Account, Bea'), findsOneWidget);
       await picker(tester);
       expect(find.text(label('Alex')), findsNothing);
       expect(find.text(label('Cora', _third)), findsOneWidget);
@@ -2029,7 +2062,7 @@ void main() {
       final stale = stored()..['account'] = alex.record.accountKey;
       selectionFile().writeAsStringSync(jsonEncode(stale));
       await start(tester, [alex, bea, cora], preserveSelection: true);
-      expect(find.text('Signed in as Alex'), findsNothing);
+      expect(find.bySemanticsLabel('Account, Alex'), findsNothing);
       expect(
         find.textContaining('needs a new sign-in before it can be opened'),
         findsOneWidget,
@@ -2071,10 +2104,11 @@ void main() {
       await tester.tap(find.widgetWithText(FilledButton, 'Sign in'));
       await settle(
         tester,
-        done: () => find.text('Signed in as Alex').evaluate().isNotEmpty,
+        done: () =>
+            find.bySemanticsLabel('Account, Alex').evaluate().isNotEmpty,
       );
       await elapse(tester);
-      expect(find.text('Signed in as Alex'), findsOneWidget);
+      expect(find.bySemanticsLabel('Account, Alex'), findsOneWidget);
       expect(stored()['account'], alex.record.accountKey);
       expect(stored().containsKey('suppressedAccounts'), isFalse);
       expect(stored().containsKey('signOutRecovery'), isFalse);
@@ -2131,7 +2165,8 @@ void main() {
       await tester.tap(find.widgetWithText(FilledButton, 'Sign in'));
       await settle(
         tester,
-        done: () => find.text('Signed in as Alex').evaluate().isNotEmpty,
+        done: () =>
+            find.bySemanticsLabel('Account, Alex').evaluate().isNotEmpty,
       );
       await elapse(tester);
       expect(stored().containsKey('suppressedAccounts'), isFalse);
@@ -2150,7 +2185,7 @@ void main() {
       await tester.tap(find.textContaining('Open Bea'));
       await settle(
         tester,
-        done: () => find.text('Signed in as Bea').evaluate().isNotEmpty,
+        done: () => find.bySemanticsLabel('Account, Bea').evaluate().isNotEmpty,
       );
       await elapse(tester);
       expect(stored()['suppressedAccounts'], contains(alex.record.accountKey));
@@ -2160,14 +2195,15 @@ void main() {
       await tester.tap(find.text(label('Cora', _third)));
       await finishRestore(
         tester,
-        done: () => find.text('Signed in as Cora').evaluate().isNotEmpty,
+        done: () =>
+            find.bySemanticsLabel('Account, Cora').evaluate().isNotEmpty,
       );
       expect(stored()['account'], cora.record.accountKey);
       expect(stored()['suppressedAccounts'], contains(alex.record.accountKey));
 
       await tester.pumpWidget(const SizedBox());
       await start(tester, [alex, bea, cora], preserveSelection: true);
-      expect(find.text('Signed in as Cora'), findsOneWidget);
+      expect(find.bySemanticsLabel('Account, Cora'), findsOneWidget);
       await picker(tester);
       expect(find.text(label('Alex')), findsNothing);
       expect(find.text(label('Bea', _second)), findsOneWidget);
@@ -2190,18 +2226,18 @@ void main() {
     await settle(tester, done: () => started.isCompleted);
     expect(restored.signOutCalls, 1);
     expect(
-      tester
-          .widget<TextButton>(find.widgetWithText(TextButton, 'Sign out'))
-          .onPressed,
-      isNull,
+      find.byKey(const ValueKey<String>('photos-account-picker')),
+      findsNothing,
+      reason: 'the in-flight sign-out dismisses the account menu',
     );
+    await tester.tap(find.byTooltip('Account'));
+    await tester.pumpAndSettle();
     expect(
-      tester
-          .widget<TextButton>(find.widgetWithText(TextButton, 'Switch account'))
-          .onPressed,
-      isNull,
+      find.byKey(const ValueKey<String>('photos-account-picker')),
+      findsNothing,
+      reason: 'account actions stay blocked while sign-out is in flight',
     );
-    await tester.tap(find.widgetWithText(TextButton, 'Switch account'));
+    expect(restored.signOutCalls, 1);
     expect(restored.signOutCalls, 1);
     allow.complete();
     await settle(
@@ -2211,7 +2247,7 @@ void main() {
           .evaluate()
           .isNotEmpty,
     );
-    expect(find.text('Signed in as Alex'), findsNothing);
+    expect(find.bySemanticsLabel('Account, Alex'), findsNothing);
     expect(find.text('Sign in'), findsOneWidget);
     expect(find.textContaining('Open Bea'), findsOneWidget);
     expect(restored.signOutCalls, 1);
@@ -2255,6 +2291,9 @@ void main() {
   ) async {
     final [alex, bea] = await pair(tester);
     final requests = <http.Request>[];
+    List<http.Request> albumRequests() => requests
+        .where((request) => request.url.path.endsWith('/albums'))
+        .toList();
     final client = MockClient((request) async {
       requests.add(request);
       final cursor = request.url.queryParameters['cursor'];
@@ -2317,12 +2356,13 @@ void main() {
       httpClient: client,
       now: tester.binding.clock.now,
     );
+    await albums(tester);
     await tester.tap(find.text('Load albums'));
     await settle(tester);
     await tester.tap(find.text('Load more albums'));
     await settle(tester);
     expect(find.text('Retry in 30 s'), findsOneWidget);
-    expect(requests, hasLength(2));
+    expect(albumRequests(), hasLength(2));
 
     await picker(tester);
     await tester.tap(find.text(label('Bea', _second)));
@@ -2331,12 +2371,17 @@ void main() {
     restored.targetResult.complete(restored.targetFreshResult!);
     await settle(
       tester,
-      done: () => find.text('Signed in as Bea').evaluate().isNotEmpty,
+      done: () => find.bySemanticsLabel('Account, Bea').evaluate().isNotEmpty,
     );
+    await albums(tester);
     await tester.tap(find.text('Load albums'));
     await settle(tester);
     expect(find.text('Bea albums'), findsOneWidget);
-    expect(requests, hasLength(3), reason: 'B is not gated by A’s deadline');
+    expect(
+      albumRequests(),
+      hasLength(3),
+      reason: 'B is not gated by A’s deadline',
+    );
 
     await picker(tester);
     await tester.tap(find.text(label('Alex')));
@@ -2345,19 +2390,27 @@ void main() {
     restored.targetResult.complete(restored.targetFreshResult!);
     await settle(
       tester,
-      done: () => find.text('Signed in as Alex').evaluate().isNotEmpty,
+      done: () => find.bySemanticsLabel('Account, Alex').evaluate().isNotEmpty,
     );
+    await albums(tester);
     expect(find.text('Try again later'), findsOneWidget);
     expect(find.text('Load albums'), findsNothing);
-    expect(requests, hasLength(3), reason: 'A cannot request before expiry');
+    expect(
+      albumRequests(),
+      hasLength(3),
+      reason: 'A cannot request before expiry',
+    );
 
     await tester.pump(const Duration(seconds: 30));
     expect(find.text('Load albums'), findsOneWidget);
     await tester.tap(find.text('Load albums'));
     await settle(tester);
-    expect(requests, hasLength(4));
-    expect(requests.last.headers['authorization'], 'Bearer $accessToken');
-    expect(requests.last.url.queryParameters['cursor'], isNull);
+    expect(albumRequests(), hasLength(4));
+    expect(
+      albumRequests().last.headers['authorization'],
+      'Bearer $accessToken',
+    );
+    expect(albumRequests().last.url.queryParameters['cursor'], isNull);
     client.close();
   });
 
@@ -2405,6 +2458,7 @@ void main() {
       return http.Response('{}', 500);
     });
     await start(tester, [alex, bea], httpClient: appClient);
+    await albums(tester);
     await tester.tap(find.text('Load albums'));
     await tester.pump();
     await settle(
@@ -2480,7 +2534,7 @@ void main() {
       done: () =>
           find.textContaining('wasn\'t signed out').evaluate().isNotEmpty,
     );
-    expect(find.text('Signed in as Alex'), findsOneWidget);
+    expect(find.bySemanticsLabel('Account, Alex'), findsOneWidget);
     expect(phone.secrets.values, contains(phone.secretKeyOf(subject)));
     expect(phone.accountsFile.readAsStringSync(), contains('alex'));
   });
