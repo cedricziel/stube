@@ -19,8 +19,9 @@ import 'support/app_fixture.dart';
 import 'support/identity_fixture.dart';
 
 const _second = 'https://second.example.org';
+const _moved = 'https://moved.example.org';
 
-/// A server for every origin that counts what asks for discovery, can hold one origin's answer
+/// A server for every origin that counts what asks for discovery, can hold one origin's refresh
 /// back and, when told, refuses the library's data with a 401 so the person must sign in again.
 class _Net extends http.BaseClient {
   _Net(this.identity);
@@ -29,6 +30,9 @@ class _Net extends http.BaseClient {
   final discovery = <http.BaseRequest>[];
   final holds = <String, Completer<void>>{};
   var libraryUnauthorized = false;
+
+  /// When set, the saved [home] says it now lives here, as a server that moved does.
+  String? claim;
 
   /// Only the refresh asks without following redirects; the registry's own fetch follows them.
   Iterable<http.BaseRequest> refreshes([String? origin]) => discovery.where(
@@ -40,7 +44,18 @@ class _Net extends http.BaseClient {
     final path = request.url.path;
     if (path == '/.well-known/stube') {
       discovery.add(request);
-      await holds[request.url.origin]?.future;
+      if (!request.followRedirects) await holds[request.url.origin]?.future;
+      if (claim != null && request.url.origin == home) {
+        return _reply(200, {
+          'name': 'Home',
+          'version': '0.1.0',
+          'public_url': claim,
+          'modules': const <Object?>[],
+          'links': {
+            'openid-configuration': '$home/.well-known/openid-configuration',
+          },
+        });
+      }
     }
     if (libraryUnauthorized && path == '/api/photos/v1/timeline/buckets') {
       return _reply(401, {'type': 'urn:stube:problem:unauthenticated'});
@@ -423,6 +438,150 @@ void main() {
       reason: 'the first restore found the storage busy; this one is a retry',
     );
     expect(refreshes(), 1);
+  });
+  group('server switches', () {
+    late JsonWebKey key;
+    late FakeBrowser browser;
+    late _Net net;
+
+    setUpAll(() => key = JsonWebKey.generate('RS256', keyBitLength: 2048));
+
+    /// A saved server whose sign-in setup was never confirmed, with an account on it.
+    Future<AppRootState> launchUnchecked(WidgetTester tester) async {
+      await real(tester, () async {
+        await phone.seed(servers: [uncheckedServer(home)], signIn: false);
+        await phone.sessions().adopt(serverAt(home), signedIn());
+      });
+      await tester.pumpWidget(
+        StubeApp(
+          httpClient: net,
+          browser: browser,
+          openStorage: phone.open,
+          secrets: phone.secrets,
+          lockTimeout: const Duration(milliseconds: 200),
+          now: () => clock,
+        ),
+      );
+      await settle(tester);
+      return tester.state<AppRootState>(find.byType(AppRoot));
+    }
+
+    Future<void> tap(WidgetTester tester, Finder finder, String until) async {
+      await tester.tap(finder);
+      await settle(tester, done: () => find.text(until).evaluate().isNotEmpty);
+    }
+
+    /// Asks again, accepts the move and arrives at the sign-in step of the new server.
+    Future<void> followTheMove(WidgetTester tester) async {
+      await tap(
+        tester,
+        find.widgetWithText(FilledButton, 'Try again'),
+        'Use $_moved',
+      );
+      await tap(tester, find.text('Use $_moved'), 'Sign in to $_moved');
+    }
+
+    Future<void> signIn(WidgetTester tester) async {
+      await tester.tap(find.widgetWithText(FilledButton, 'Sign in'));
+      await settle(
+        tester,
+        done: () =>
+            find.bySemanticsLabel('Account, Alex').evaluate().isNotEmpty,
+      );
+      await elapse(tester);
+    }
+
+    final movedAlex = accountKeyFor(Uri.parse(_moved), subject);
+
+    setUp(() {
+      browser = FakeBrowser()..answer = FakeBrowser.approveFor(_moved);
+      net = _Net(FakeServer(key, issuer: _moved)..browser = browser)
+        ..claim = _moved;
+    });
+
+    testWidgets('confirmed_switch_binds_the_new_server_and_fetches_again', (
+      tester,
+    ) async {
+      final state = await launchUnchecked(tester);
+      expect(find.textContaining("Couldn't check"), findsOneWidget);
+      await followTheMove(tester);
+      await signIn(tester);
+
+      final snapshot = state.discovery!.snapshot;
+      expect(
+        snapshot.identity,
+        DiscoveryIdentity(origin: Uri.parse(_moved), accountKey: movedAlex),
+      );
+      expect(state.lastDiscoveryTrigger, DiscoveryTrigger.confirmedSwitch);
+      expect(snapshot.status, DiscoveryStatus.succeeded);
+      expect(net.refreshes(_moved), hasLength(1));
+      expect(net.refreshes(home), isEmpty, reason: 'nothing asks the old one');
+    });
+
+    testWidgets(
+      'confirmed_switch_unbinds_and_the_sign_in_on_the_new_server_binds_and_fetches',
+      (tester) async {
+        final state = await launchUnchecked(tester);
+        var atBrowser = -1;
+        browser.answer = (request) {
+          atBrowser = net.discovery.length;
+          return FakeBrowser.approveFor(_moved)(request);
+        };
+        await followTheMove(tester);
+        final atSwitch = net.discovery.length;
+        expect(net.refreshes(), isEmpty, reason: 'only the switch asked');
+        expect(state.discovery!.snapshot.status, DiscoveryStatus.idle);
+        expect(state.discovery!.snapshot.identity, isNull);
+
+        await signIn(tester);
+
+        expect(atBrowser, atSwitch, reason: 'the sign-in asks nothing');
+        expect(
+          net.discovery.length,
+          atSwitch + 1,
+          reason: 'the bind asks once',
+        );
+        expect(net.refreshes().single.url.origin, _moved);
+        expect(state.discovery!.snapshot.generation, 1);
+        expect(state.lastDiscoveryTrigger, DiscoveryTrigger.confirmedSwitch);
+      },
+    );
+
+    testWidgets(
+      'a_retry_of_a_refused_launch_that_calls_registry_add_rewrites_nothing_the_refresh_relies_on_and_confirms_nothing',
+      (tester) async {
+        net = _Net(FakeServer(key)..browser = browser);
+        final state = await launchUnchecked(tester);
+        expect(find.textContaining("Couldn't check"), findsOneWidget);
+        expect(net.discovery, isEmpty, reason: 'a refused launch asks nothing');
+        expect(state.discovery!.snapshot.status, DiscoveryStatus.idle);
+
+        net.holds[home] = Completer<void>();
+        await tester.tap(find.widgetWithText(FilledButton, 'Try again'));
+        await settle(tester, done: () => net.refreshes().isNotEmpty);
+
+        final added = net.discovery.where((r) => r.followRedirects);
+        expect(added, hasLength(1), reason: 'the retry is registry.add alone');
+        final pending = state.discovery!.snapshot;
+        expect(pending.status, DiscoveryStatus.pending);
+        expect(pending.confirmation, isNull, reason: 'add confirms nothing');
+        final servers = File('${phone.root.path}/servers.json');
+        final saved = servers.readAsStringSync();
+
+        net.holds[home]!.complete();
+        await elapse(tester);
+
+        final done = state.discovery!.snapshot;
+        expect(done.status, DiscoveryStatus.succeeded);
+        expect(done.confirmation!.generation, done.generation);
+        expect(
+          servers.readAsStringSync(),
+          saved,
+          reason: 'the refresh rewrites no saved server',
+        );
+        expect(net.refreshes(), hasLength(1));
+      },
+    );
   });
 }
 
