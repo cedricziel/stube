@@ -98,7 +98,7 @@ Photos documents SHALL carry no facets, so no facet count over `photos/asset` ex
 #### Scenario: Open decision, query-less browse tail
 
 - **WHEN** a query-less browse page fills and only omitted `photos/asset` documents follow
-- **THEN** current core behavior returns a `next_cursor` and then an empty page; this is pinned, not accepted or approved, and it blocks group 2 until the user's explicit residual-risk acceptance is recorded on the PR or the separately approved browse-tail fix has landed
+- **THEN** current core behavior returns a `next_cursor` and then an empty page; this is pinned, not accepted or approved, and it blocks group 2 until the user's explicit residual-risk acceptance is recorded on the PR or an approved C2 fix (the separate, unapproved `search-browse-tail` proposal, #825) has landed
 
 #### Scenario: Open decision, ranked window
 
@@ -310,7 +310,7 @@ An `image/*` result SHALL open one still in a new single-result preview that rea
 
 ### Requirement: Search follows the active server's current capability
 
-The Photos app SHALL offer Search only while discovery of the active server lists `photos/asset`, refreshed on launch, foreground, each identity change and manual retry. A refresh SHALL NOT change the stored server, `public_url`, links or OIDC pin; a failed one, or one naming another `public_url` or `openid-configuration` link, SHALL keep the last known value and never newly enable Search. A search SHALL be sent only after a successful refresh of the current cycle for this identity.
+The Photos app SHALL offer and send a Search only from the current round's own `supported` (`photos/asset` listed) for the current (origin, account), refreshed on launch, foreground, each identity change and manual retry. A refresh SHALL be read-only: it writes nothing, opens no prompt and switches nothing. A failed one, `serverIdentityChanged` included, SHALL NOT offer Search, and no availability SHALL carry across accounts or origins.
 
 #### Scenario: Server upgrade
 
@@ -319,18 +319,23 @@ The Photos app SHALL offer Search only while discovery of the active server list
 
 #### Scenario: Downgrade or stale cache
 
-- **WHEN** a refresh no longer lists `photos/asset` while the stored value said supported
+- **WHEN** a refresh no longer lists `photos/asset` while an earlier round said supported
 - **THEN** Search disappears, results clear and no search request is sent
 
 #### Scenario: Refresh failure or other server
 
 - **WHEN** a refresh fails, or another server or account is active
-- **THEN** the last known value of the active server is kept, Search is never newly enabled, and no value crosses servers or accounts
+- **THEN** Search is not offered from that round, an open screen shows the retryable "cannot confirm search on this server" state, and no availability crosses servers or accounts
 
 #### Scenario: Refresh that would change the server or OpenID link
 
 - **WHEN** a refresh response names another normalized `public_url` or `openid-configuration` link
-- **THEN** it counts as failed: origin, links, metadata, pin and capability are unchanged, Search is not newly enabled, no OpenID metadata is fetched, and only the existing confirmed switch, which validates the issuer, can change the server
+- **THEN** the round ends `serverIdentityChanged`: no prompt opens, nothing is written or switched, no OpenID metadata is fetched and Search is not offered; only a person-initiated add or confirmed switch, outside the refresh, changes the server
+
+#### Scenario: Sign-out or confirmed switch
+
+- **WHEN** the account signs out or a server switch is confirmed
+- **THEN** Search availability is unbound and stays so until sign-in produces the new account, and no previous account's availability or Search action is shown in between
 
 #### Scenario: Fresh cycle after an identity change
 
