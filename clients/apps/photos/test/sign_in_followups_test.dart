@@ -139,7 +139,19 @@ void main() {
       'holds_every_control_then_frees_them_and_the_retry_goes_through',
       (tester) async {
         await c.followHomeWithDan(tester);
-        await c.pumpApp(tester);
+        final selectionWritten = Completer<void>();
+        await c.pumpApp(
+          tester,
+          write: (file, contents) async {
+            await writeSelectionFile(file, contents);
+            final written = jsonDecode(contents) as Map<String, Object?>;
+            if (written['account'] == c.alexKey.toString() &&
+                written['pendingServer'] == null &&
+                !selectionWritten.isCompleted) {
+              selectionWritten.complete();
+            }
+          },
+        );
         c.sessions.refuse = AdoptFailure.accountNotSaved;
         final selection = c.selectionFile.readAsStringSync();
         expect(controls(tester).values, everyElement(isTrue));
@@ -166,7 +178,12 @@ void main() {
         c.sessions.refuse = null;
         await tester.tap(c.signIn());
         await settle(tester, done: () => signedInAs('Alex'));
-        await elapse(tester);
+        await settle(tester, done: () => selectionWritten.isCompleted);
+        expect(
+          selectionWritten.isCompleted,
+          isTrue,
+          reason: 'atomic write completed',
+        );
 
         expect(c.browser.opened, hasLength(2), reason: 'the retry got through');
         expect(c.sessions.adopted, ['$home $subject', '$home $subject']);
