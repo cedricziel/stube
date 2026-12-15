@@ -176,8 +176,12 @@ void main() {
     isSessionActive: isSessionActive ?? (_) => true,
     createThumbnailLoader: (active, _) => PhotosLibraryThumbnailLoader(
       accountKey: active.record.accountId,
-      fetch: ({required assetId, required thumbV, required transfer}) async =>
-          Stream<List<int>>.value(_pixel),
+      fetch: ({
+        required assetId,
+        required thumbV,
+        required transfer,
+        required canSendRequest,
+      }) async => Stream<List<int>>.value(_pixel),
     ),
     createPreviewClient: createPreviewClient,
   );
@@ -445,6 +449,7 @@ void main() {
                 required assetId,
                 required thumbV,
                 required transfer,
+                required canSendRequest,
               }) async => Stream<List<int>>.value(_pixel),
             ),
             createPreviewClient: ({required session, required isCurrent}) =>

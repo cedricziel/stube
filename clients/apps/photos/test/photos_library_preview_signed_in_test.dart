@@ -433,8 +433,12 @@ PhotosLibraryScreen _screen({
       accountKey: active.record.accountId,
       fetch:
           thumbnailFetch ??
-          ({required assetId, required thumbV, required transfer}) async =>
-              Stream<List<int>>.value(_pixel),
+          ({
+            required assetId,
+            required thumbV,
+            required transfer,
+            required canSendRequest,
+          }) async => Stream<List<int>>.value(_pixel),
     );
     onThumbnailLoaderCreated?.call(loader);
     return loader;
@@ -750,6 +754,7 @@ void main() {
         required String assetId,
         required String thumbV,
         required ThumbnailTransfer transfer,
+        required bool Function() canSendRequest,
       }) {
         if (assetId == sibling.id) siblingThumbnailCalls++;
         return thumbnailClient.getAssetThumbnail(
@@ -757,6 +762,7 @@ void main() {
           variant: 'thumb',
           version: thumbV,
           transfer: transfer,
+          canSendRequest: canSendRequest,
         );
       }
 
@@ -1232,6 +1238,7 @@ void main() {
           required String assetId,
           required String thumbV,
           required ThumbnailTransfer transfer,
+          required bool Function() canSendRequest,
         }) async {
           if (assetId == item.id) targetThumbnailCalls++;
           return thumbnailClient.getAssetThumbnail(
@@ -1239,6 +1246,7 @@ void main() {
             variant: 'thumb',
             version: thumbV,
             transfer: transfer,
+            canSendRequest: canSendRequest,
           );
         }
 

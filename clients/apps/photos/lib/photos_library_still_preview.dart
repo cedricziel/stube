@@ -3,7 +3,6 @@ import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart'
     show ValueListenable, ValueNotifier, visibleForTesting;
-import 'package:material_ui/material_ui.dart';
 import 'package:flutter/rendering.dart'
     show
         BoxHitTestResult,
@@ -12,6 +11,7 @@ import 'package:flutter/rendering.dart'
         PipelineOwner,
         RenderObjectVisitor,
         RenderProxyBox;
+import 'package:material_ui/material_ui.dart';
 import 'package:stube_core/stube_core.dart';
 import 'package:stube_ui/stube_ui.dart';
 
