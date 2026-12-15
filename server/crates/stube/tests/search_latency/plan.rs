@@ -615,10 +615,16 @@ mod tests {
         two["Filter"] = serde_json::json!("(distance <= 0.3)");
         assert!(with(two).unwrap_err().contains("2 nodes hold"));
 
-        // The filter is not applied above a Limit.
-        let mut unlimited = real;
-        unlimited["Plans"][0]["Plans"] =
-            serde_json::json!([{"Node Type": "Sort", "Actual Rows": 800}]);
-        assert!(with(unlimited).is_err());
+        // A Limit exists (and satisfies the Limit check) but sits above the filter, so the
+        // filter is not applied above it.
+        let mut unlimited = real["Plans"][0].clone();
+        unlimited["Plans"] = serde_json::json!([{"Node Type": "Sort", "Actual Rows": 800}]);
+        let limit_above = serde_json::json!({
+            "Node Type": "Limit", "Actual Rows": 800, "Plans": [unlimited]
+        });
+        assert_eq!(
+            with(limit_above).unwrap_err(),
+            "Semantic marker 1: the distance predicate is not applied above the Limit"
+        );
     }
 }
