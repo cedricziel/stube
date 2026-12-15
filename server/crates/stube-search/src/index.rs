@@ -463,21 +463,15 @@ impl SearchService {
     }
 
     /// Fuses the ranked lexical and semantic lists using reciprocal rank fusion and keeps
-    /// the first `limit`. `prefiltered` says the lists were retrieved from the caller's
-    /// visible set; otherwise they are post-filter survivors, all of which score.
+    /// the first `limit`; `path` says how the lists were retrieved.
     #[must_use]
-    pub fn fuse_candidates(
+    pub(crate) fn fuse_candidates(
         &self,
         lexical: &[Candidate],
         semantic: &[Candidate],
-        prefiltered: bool,
+        path: crate::rank::FusionPath,
         limit: usize,
     ) -> Vec<(Candidate, f32)> {
-        let path = if prefiltered {
-            crate::rank::FusionPath::Prefilter
-        } else {
-            crate::rank::FusionPath::PostFilter
-        };
         crate::rank::fuse(lexical, semantic, path, limit)
             .into_iter()
             .map(|ranked| (ranked.candidate, ranked.score))
@@ -1014,12 +1008,12 @@ impl SearchService {
             }
         };
         let ordered = if results.ranked {
-            self.fuse_candidates(
-                &results.lists[0],
-                &results.lists[1],
-                context.visible.is_some(),
-                200,
-            )
+            let path = if context.visible.is_some() {
+                crate::rank::FusionPath::Prefilter
+            } else {
+                crate::rank::FusionPath::PostFilter
+            };
+            self.fuse_candidates(&results.lists[0], &results.lists[1], path, 200)
         } else {
             results
                 .candidates
