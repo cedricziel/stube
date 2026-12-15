@@ -152,19 +152,63 @@ class LibraryCaptureFixture {
   );
 
   /// Waits until the screen shows what [capture] is about, and fails if it does not.
+  ///
+  /// Readiness comes in ordered phases: the signed-in shell, then the content, then, for the
+  /// photo screens, decoded pictures. Each phase makes its own call to [settle] with its own
+  /// 80-pass budget, so startup cannot use up the content and decode budgets, and a
+  /// phase that runs out fails here by name instead of passing silently. The trade-off is a
+  /// larger worst case: up to 3 x 80 passes for library and compact, 4 x 80 for the viewer
+  /// captures (which add a "viewer" phase that waits for the opened photo's preview), and
+  /// 2 x 80 for empty and error.
   Future<void> settleScreen(WidgetTester tester) async {
-    await settle(
-      tester,
-      done: () => switch (capture) {
-        LibraryCapture.library ||
-        LibraryCapture.compact ||
-        LibraryCapture.stillViewer ||
-        LibraryCapture.stillViewerCompact => _decodedPictures() >= 3,
-        LibraryCapture.empty =>
-          find.text('No photos yet').evaluate().isNotEmpty,
-        LibraryCapture.error => find.text('Retry').evaluate().isNotEmpty,
-      },
+    final watch = Stopwatch()..start();
+    Future<void> phase(String name, bool Function() ready) async {
+      var passes = 0;
+      var met = false;
+      await settle(
+        tester,
+        done: () {
+          passes++;
+          return met = ready();
+        },
+      );
+      if (met) return;
+      fail(
+        'Library capture "${capture.screen}" did not reach the "$name" phase in $passes passes: '
+        'decoded=${_decodedPictures()}, '
+        'loading=${find.byType(StubeLoading).evaluate().isNotEmpty}, '
+        'tiles=${find.byType(StubeMediaTile).evaluate().length}, '
+        'elapsed=${watch.elapsedMilliseconds} ms',
+      );
+    }
+
+    final decodes = switch (capture) {
+      LibraryCapture.library ||
+      LibraryCapture.compact ||
+      LibraryCapture.stillViewer ||
+      LibraryCapture.stillViewerCompact => true,
+      LibraryCapture.empty || LibraryCapture.error => false,
+    };
+    await phase(
+      'shell',
+      () => find.byType(NavigationBar).evaluate().isNotEmpty,
     );
+    await phase(
+      'content',
+      () =>
+          find.byType(StubeLoading).evaluate().isEmpty &&
+          switch (capture) {
+            LibraryCapture.library ||
+            LibraryCapture.compact ||
+            LibraryCapture.stillViewer ||
+            LibraryCapture.stillViewerCompact =>
+              find.byType(StubeMediaTile).evaluate().isNotEmpty,
+            LibraryCapture.empty =>
+              find.text('No photos yet').evaluate().isNotEmpty,
+            LibraryCapture.error => find.text('Retry').evaluate().isNotEmpty,
+          },
+    );
+    if (decodes) await phase('decoded', () => _decodedPictures() >= 3);
     switch (capture) {
       case LibraryCapture.library ||
           LibraryCapture.compact ||
@@ -177,21 +221,16 @@ class LibraryCaptureFixture {
       case LibraryCapture.error:
         expect(find.text('Retry'), findsOneWidget);
     }
-    if (capture.opensViewer) await _openViewer(tester);
-  }
-
-  /// Opens the third still of the newest month and waits for its preview to
-  /// decode.
-  Future<void> _openViewer(WidgetTester tester) async {
-    await tester.tap(find.byType(StubeMediaTile).at(2));
-    await settle(tester, done: _viewerPictureShown);
-    expect(find.text('Still preview'), findsOneWidget);
-    expect(find.text('Photo 3 of 7'), findsOneWidget);
-    expect(_viewerPictureShown(), isTrue);
-    expect(
-      find.byKey(const ValueKey('photos-library-still-reset')),
-      findsNothing,
-    );
+    if (capture.opensViewer) {
+      await tester.tap(find.byType(StubeMediaTile).at(2));
+      await phase('viewer', _viewerPictureShown);
+      expect(find.text('Still preview'), findsOneWidget);
+      expect(find.text('Photo 3 of 7'), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('photos-library-still-reset')),
+        findsNothing,
+      );
+    }
   }
 }
 
