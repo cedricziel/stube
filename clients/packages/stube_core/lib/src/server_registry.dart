@@ -1,8 +1,10 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:http/http.dart' as http;
 
+import 'discovery_fetch.dart';
 import 'openid_metadata.dart';
 import 'server.dart';
 import 'server_info.dart';
@@ -201,6 +203,320 @@ class ServerRegistry {
     }
     return _accept(origin, info);
   });
+
+  /// The registry's origin normalization: scheme and host lowercased, no path, query or userinfo.
+  static Uri normalizedOrigin(Uri url) => _normalized(url);
+
+  /// Fetches the discovery document of the stored server for [key], read-only.
+  ///
+  /// Never calls [add] or [confirmSwitch], writes nothing and requests no OpenID configuration.
+  /// One 15 s timer, owned here, bounds the headers of every status and the body of a 2xx; a
+  /// non-2xx ends at its headers and its body is never read. [abandoned] is input only: the
+  /// request is aborted through a private trigger that only this fetch completes. The result
+  /// settles exactly once; the caller records the returned `retryAt`, this method records nothing.
+  Future<DiscoveryFetch> fetchDiscovery(
+    Uri key, {
+    required bool Function() isCurrent,
+    required Server? Function() storedNow,
+    required Future<void> abandoned,
+  }) {
+    bool matches(Server? stored) =>
+        stored != null && _normalized(stored.origin) == _normalized(key);
+    final first = storedNow();
+    if (first == null || !matches(first)) {
+      return Future.value(
+        const DiscoveryFetchFailed(DiscoveryFailureReason.storedServerChanged),
+      );
+    }
+    final done = Completer<DiscoveryFetch>();
+    final abort = Completer<void>();
+    StreamSubscription<List<int>>? body;
+    var isAbandoned = false;
+    Timer? deadline;
+
+    void settle(DiscoveryFetch result, {bool abortNow = false}) {
+      if (done.isCompleted) {
+        return;
+      }
+      deadline?.cancel();
+      done.complete(result);
+      if (body != null) {
+        unawaited(body!.cancel());
+      }
+      if (abortNow && !abort.isCompleted) {
+        abort.complete();
+      }
+    }
+
+    DiscoveryFetch failure(DiscoveryFailureReason reason, [DateTime? at]) =>
+        isAbandoned
+        ? DiscoveryFetchSuperseded(at)
+        : DiscoveryFetchFailed(reason, retryAt: at);
+
+    final request =
+        http.AbortableRequest(
+            'GET',
+            first.origin.resolve(_discoveryPath),
+            abortTrigger: abort.future,
+          )
+          ..followRedirects = false
+          ..headers['accept'] = 'application/json';
+
+    void onHeaders(http.StreamedResponse response) {
+      if (done.isCompleted) {
+        return;
+      }
+      final status = response.statusCode;
+      final retryAt = status == 429 || status == 503
+          ? _retryAt(response.headers['retry-after'])
+          : null;
+      if (isAbandoned || !isCurrent()) {
+        settle(DiscoveryFetchSuperseded(retryAt), abortNow: true);
+        return;
+      }
+      if (status < 200 || status >= 300) {
+        settle(
+          _classified(status, response.headers['location'], first, retryAt),
+          abortNow: true,
+        );
+        return;
+      }
+      final bytes = BytesBuilder(copy: false);
+      body = response.stream.listen(
+        (chunk) {
+          if (done.isCompleted || isAbandoned || !isCurrent()) {
+            settle(const DiscoveryFetchSuperseded(null), abortNow: true);
+            return;
+          }
+          bytes.add(chunk);
+          if (bytes.length > _maxDocumentBytes) {
+            settle(
+              const DiscoveryFetchFailed(
+                DiscoveryFailureReason.notAStubeDocument,
+              ),
+              abortNow: true,
+            );
+          }
+        },
+        onError: (Object _) =>
+            settle(failure(DiscoveryFailureReason.unreachable), abortNow: true),
+        onDone: () {
+          if (done.isCompleted) {
+            return;
+          }
+          if (isAbandoned || !isCurrent()) {
+            settle(const DiscoveryFetchSuperseded(null));
+          } else {
+            settle(
+              _compared(
+                bytes.takeBytes(),
+                first,
+                isCurrent,
+                storedNow,
+                matches,
+              ),
+            );
+          }
+        },
+        cancelOnError: true,
+      );
+    }
+
+    deadline = Timer(_timeout, () {
+      settle(failure(DiscoveryFailureReason.unreachable), abortNow: true);
+    });
+    unawaited(
+      abandoned.then((_) {
+        isAbandoned = true;
+        if (body != null) {
+          settle(const DiscoveryFetchSuperseded(null), abortNow: true);
+        }
+      }, onError: (Object _) {}),
+    );
+    _http
+        .send(request)
+        .then(
+          onHeaders,
+          onError: (Object _) => settle(
+            failure(DiscoveryFailureReason.unreachable),
+            abortNow: true,
+          ),
+        );
+    return done.future;
+  }
+
+  /// The failure for a non-2xx [status]; its body is never read.
+  DiscoveryFetch _classified(
+    int status,
+    String? location,
+    Server stored,
+    DateTime? retryAt,
+  ) {
+    if (status >= 300 && status < 400) {
+      final target = location == null ? null : Uri.tryParse(location);
+      final other = target == null
+          ? null
+          : _normalized(stored.origin.resolveUri(target));
+      return DiscoveryFetchFailed(
+        other != null && other != _normalized(stored.origin)
+            ? DiscoveryFailureReason.serverIdentityChanged
+            : DiscoveryFailureReason.redirected,
+      );
+    }
+    return switch (status) {
+      429 || 503 => DiscoveryFetchFailed(
+        DiscoveryFailureReason.rateLimited,
+        retryAt: retryAt,
+      ),
+      404 || 410 => const DiscoveryFetchFailed(
+        DiscoveryFailureReason.notAStubeDocument,
+      ),
+      408 ||
+      >= 500 => const DiscoveryFetchFailed(DiscoveryFailureReason.unreachable),
+      _ => const DiscoveryFetchFailed(DiscoveryFailureReason.unexpectedStatus),
+    };
+  }
+
+  /// Parses a fully read 2xx body and compares it with the stored server read now.
+  DiscoveryFetch _compared(
+    List<int> bytes,
+    Server first,
+    bool Function() isCurrent,
+    Server? Function() storedNow,
+    bool Function(Server?) matches,
+  ) {
+    const notDocument = DiscoveryFetchFailed(
+      DiscoveryFailureReason.notAStubeDocument,
+    );
+    final Map<String, dynamic> json;
+    final ServerInfo info;
+    try {
+      final decoded = jsonDecode(utf8.decode(bytes));
+      if (decoded is! Map) {
+        return notDocument;
+      }
+      json = {for (final e in decoded.entries) e.key.toString(): e.value};
+      info = ServerInfo.fromJson(json);
+    } on FormatException {
+      return notDocument;
+    } on TypeError {
+      return notDocument;
+    }
+    if (!isCurrent()) {
+      return const DiscoveryFetchSuperseded(null);
+    }
+    final stored = storedNow();
+    if (stored == null || !matches(stored)) {
+      return const DiscoveryFetchFailed(
+        DiscoveryFailureReason.storedServerChanged,
+      );
+    }
+    final origin = _normalized(stored.origin);
+    final publicUrl = info.publicUrl;
+    final storedLink = stored.info.links['openid-configuration'];
+    final newLink = info.links['openid-configuration'];
+    final sameOrigin = publicUrl == null
+        ? stored.info.publicUrl == null
+        : _isHttpUrl(publicUrl) && _normalized(publicUrl) == origin;
+    final sameLink =
+        newLink != null &&
+        _isHttpUrl(newLink) &&
+        _normalized(newLink) == origin &&
+        (storedLink == null ||
+            (newLink.path == storedLink.path &&
+                newLink.query == storedLink.query &&
+                newLink.fragment == storedLink.fragment));
+    if (!sameOrigin || !sameLink) {
+      return const DiscoveryFetchFailed(
+        DiscoveryFailureReason.serverIdentityChanged,
+      );
+    }
+    return DiscoveryFetched(_capabilities(json));
+  }
+
+  static final _capabilityName = RegExp(r'^[a-z][a-z0-9-]*$');
+  static const _reserved = {
+    'name',
+    'version',
+    'public_url',
+    'modules',
+    'links',
+  };
+
+  static Map<String, Map<String, Object?>> _capabilities(
+    Map<String, dynamic> json,
+  ) => Map.unmodifiable({
+    for (final e in json.entries)
+      if (!_reserved.contains(e.key) &&
+          _capabilityName.hasMatch(e.key) &&
+          e.value is Map)
+        e.key: _frozen(e.value) as Map<String, Object?>,
+  });
+
+  static Object? _frozen(Object? value) => switch (value) {
+    Map() => Map<String, Object?>.unmodifiable({
+      for (final e in value.entries) e.key.toString(): _frozen(e.value),
+    }),
+    List() => List<Object?>.unmodifiable(value.map(_frozen)),
+    _ => value,
+  };
+
+  /// The time a `Retry-After` header names, capped at ten minutes; null when missing or not
+  /// delay-seconds or an HTTP date.
+  DateTime? _retryAt(String? header) {
+    final value = header?.trim();
+    if (value == null || value.isEmpty) {
+      return null;
+    }
+    const cap = Duration(minutes: 10);
+    final now = _clock();
+    final seconds = RegExp(r'^\d+$').hasMatch(value)
+        ? int.tryParse(value)
+        : null;
+    final Duration? delay = seconds != null
+        ? Duration(seconds: seconds)
+        : _httpDate(value)?.difference(now);
+    if (delay == null) {
+      return null;
+    }
+    final bounded = delay.isNegative
+        ? Duration.zero
+        : (delay > cap ? cap : delay);
+    return now.add(bounded);
+  }
+
+  /// An IMF-fixdate such as `Thu, 01 Jan 2026 00:02:00 GMT`.
+  static DateTime? _httpDate(String value) {
+    final m = RegExp(
+      r'^[A-Za-z]{3}, (\d{2}) ([A-Za-z]{3}) (\d{4}) (\d{2}):(\d{2}):(\d{2}) GMT$',
+    ).firstMatch(value);
+    const months = [
+      'jan',
+      'feb',
+      'mar',
+      'apr',
+      'may',
+      'jun',
+      'jul',
+      'aug',
+      'sep',
+      'oct',
+      'nov',
+      'dec',
+    ];
+    final month = m == null ? -1 : months.indexOf(m[2]!.toLowerCase());
+    if (m == null || month < 0) {
+      return null;
+    }
+    return DateTime.utc(
+      int.parse(m[3]!),
+      month + 1,
+      int.parse(m[1]!),
+      int.parse(m[4]!),
+      int.parse(m[5]!),
+      int.parse(m[6]!),
+    );
+  }
 
   /// Switches [proposal]'s server to its `public_url`.
   ///
