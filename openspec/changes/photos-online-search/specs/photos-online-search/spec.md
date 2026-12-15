@@ -305,7 +305,7 @@ An `image/*` result SHALL open one still in a new single-result preview that rea
 
 ### Requirement: Search follows the active server's current capability
 
-The Photos app SHALL offer Search only while discovery of the active server lists `photos/asset`, refreshed on launch, foreground, account change, confirmed server switch and session replacement without re-adding the server or signing in again. A refresh SHALL NOT change the stored server, `public_url`, links or OIDC pin; a failed one, or one naming another `public_url` or `openid-configuration` link, SHALL keep the last known value and never newly enable Search. A search SHALL be sent only after a successful refresh of the current cycle for this identity.
+The Photos app SHALL offer Search only while discovery of the active server lists `photos/asset`, refreshed on launch, foreground and each identity change. A refresh SHALL NOT change the stored server, `public_url`, links or OIDC pin; a failed one, or one naming another `public_url` or `openid-configuration` link, SHALL keep the last known value and never newly enable Search. A search SHALL be sent only after a successful refresh of the current cycle for this identity.
 
 #### Scenario: Server upgrade
 
