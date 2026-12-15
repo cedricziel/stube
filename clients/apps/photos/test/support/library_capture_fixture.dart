@@ -144,16 +144,28 @@ class LibraryCaptureFixture {
     ),
   );
 
-  /// Waits until the screen shows what [capture] is about.
-  Future<void> settleScreen(WidgetTester tester) => settle(
-    tester,
-    done: () => switch (capture) {
-      LibraryCapture.library ||
-      LibraryCapture.compact => _decodedPictures() >= 3,
-      LibraryCapture.empty => find.text('No photos yet').evaluate().isNotEmpty,
-      LibraryCapture.error => find.text('Retry').evaluate().isNotEmpty,
-    },
-  );
+  /// Waits until the screen shows what [capture] is about, and fails if it does not.
+  Future<void> settleScreen(WidgetTester tester) async {
+    await settle(
+      tester,
+      done: () => switch (capture) {
+        LibraryCapture.library ||
+        LibraryCapture.compact => _decodedPictures() >= 3,
+        LibraryCapture.empty =>
+          find.text('No photos yet').evaluate().isNotEmpty,
+        LibraryCapture.error => find.text('Retry').evaluate().isNotEmpty,
+      },
+    );
+    switch (capture) {
+      case LibraryCapture.library || LibraryCapture.compact:
+        expect(_decodedPictures(), greaterThanOrEqualTo(3));
+        expect(find.text('Retry'), findsNothing);
+      case LibraryCapture.empty:
+        expect(find.text('No photos yet'), findsOneWidget);
+      case LibraryCapture.error:
+        expect(find.text('Retry'), findsOneWidget);
+    }
+  }
 }
 
 class _NoBrowser implements BrowserAuthenticator {

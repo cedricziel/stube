@@ -51,9 +51,11 @@ void main() {
     phone = await Phone.create();
     locks = await Directory.systemTemp.createTemp('photos-screen-locks');
     final font = await File(_fontPath).readAsBytes();
-    final loader = FontLoader(_fontFamily)
-      ..addFont(Future.value(ByteData.sublistView(font)));
-    await loader.load();
+    for (final family in [_fontFamily, 'Roboto']) {
+      await (FontLoader(
+        family,
+      )..addFont(Future.value(ByteData.sublistView(font)))).load();
+    }
     final flutterRoot = Platform.environment['FLUTTER_ROOT'];
     if (flutterRoot == null) {
       fail('Run this exporter through flutter so FLUTTER_ROOT is set.');
@@ -126,6 +128,7 @@ void main() {
       activeSession = await _session(tester, locks);
     }
 
+    await library?.prepare(tester);
     await tester.pumpWidget(
       RepaintBoundary(
         key: const ValueKey('photos-screen-capture'),
