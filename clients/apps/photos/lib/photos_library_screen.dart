@@ -168,6 +168,7 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
   final _refreshWaiters = <Completer<void>>[];
   bool _wasInactive = false;
   var _destinationVisible = true;
+  ValueNotifier<bool>? _destinationVisibility;
   String? _olderAdvanceToken;
   var _olderAdvanceSerial = 0;
   DateTime? _retryNotBefore;
@@ -225,7 +226,8 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    final visible = PhotosLibraryVisibility.of(context);
+    _destinationVisibility = PhotosLibraryVisibility.listenableOf(context);
+    final visible = _isDestinationVisible;
     if (_destinationVisible != visible) {
       _destinationVisible = visible;
       widget.onDestinationVisibilityChanged?.call(visible);
@@ -234,10 +236,13 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed && _destinationVisible) {
+    if (state == AppLifecycleState.resumed && _isDestinationVisible) {
       unawaited(_loadLatest(resetMissingMonthRetries: true));
     }
   }
+
+  bool get _isDestinationVisible =>
+      _destinationVisibility?.value ?? _destinationVisible;
 
   @override
   void dispose() {
@@ -806,8 +811,27 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
       return;
     }
     widget.onRefreshStarted?.call();
+    final requestRefreshGeneration = _loader.refreshGeneration();
     final previousTraversal = _emptyTraversal;
     final previousContinuation = _pendingIndexContinuation;
+    if (preservePendingContinuation) {
+      if (previousTraversal != null &&
+          identical(previousTraversal.loader, _loader) &&
+          identical(previousTraversal.session, widget.session)) {
+        previousTraversal.refreshGeneration = requestRefreshGeneration;
+      }
+      if (previousContinuation != null &&
+          identical(previousContinuation.loader, _loader) &&
+          identical(previousContinuation.session, widget.session)) {
+        _rebindIndexContinuation(
+          previousContinuation.issuedGeneration,
+          requestRefreshGeneration,
+        );
+      }
+    }
+    if (preserveDeferredRetryIntent && _hasDeferredRetryIntent) {
+      _deferredRefreshGeneration = requestRefreshGeneration;
+    }
     _discardStaleIndexContinuation(_loader);
     _discardStaleEmptyTraversal(_loader);
     if ((previousTraversal != null &&
@@ -849,7 +873,7 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
     if (_loadingLatest) {
       final generation = ++_loadGeneration;
       if (preservePendingContinuation) {
-        _rebindIndexContinuation(generation);
+        _rebindIndexContinuation(generation, requestRefreshGeneration);
       }
       _refreshAfterLoad = true;
       _resetRetriesAfterLoad |= resetRetries;
@@ -860,17 +884,19 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
       return waiter.future;
     }
     final generation = ++_loadGeneration;
-    if (preservePendingContinuation) _rebindIndexContinuation(generation);
+    if (preservePendingContinuation) {
+      _rebindIndexContinuation(generation, requestRefreshGeneration);
+    }
     return _runLatest(generation, resetRetries, autoSkipEmptyMonth);
   }
 
-  void _rebindIndexContinuation(int generation) {
+  void _rebindIndexContinuation(int generation, int refreshGeneration) {
     final continuation = _pendingIndexContinuation;
     if (continuation == null) return;
     _pendingIndexContinuation = (
       ticket: continuation.ticket,
       issuedGeneration: generation,
-      issuedRefreshGeneration: continuation.issuedRefreshGeneration,
+      issuedRefreshGeneration: refreshGeneration,
       loader: continuation.loader,
       session: continuation.session,
       olderSourceKey: continuation.olderSourceKey,
@@ -957,6 +983,12 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
       _refreshAfterLoad = false;
       _resetRetriesAfterLoad = false;
       _autoSkipEmptyAfterLoad = false;
+      if (!_isDestinationVisible) {
+        for (final waiter in waiters) {
+          if (!waiter.isCompleted) waiter.complete();
+        }
+        return;
+      }
       try {
         await _runLatest(_loadGeneration, resetRetries, autoSkipEmpty);
       } finally {
@@ -969,7 +1001,7 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
     if (generation != _loadGeneration) return;
     if (failureGeneration != _failureGeneration) return;
     if (requestRefreshGeneration != loader.refreshGeneration()) {
-      if (_destinationVisible) {
+      if (_isDestinationVisible) {
         unawaited(_loadLatest(resetMissingMonthRetries: true));
       }
       return;
@@ -1350,10 +1382,10 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
         _retryMonth = null;
         _retryMonthSourceKey = null;
       });
-      if (_destinationVisible && _loadingLatest) {
+      if (_isDestinationVisible && _loadingLatest) {
         _refreshAfterLoad = true;
         _resetRetriesAfterLoad = true;
-      } else if (_destinationVisible) {
+      } else if (_isDestinationVisible) {
         unawaited(_loadLatest(resetMissingMonthRetries: true));
       } else {
         // A request from the now-hidden destination may finish, but it must
@@ -1537,6 +1569,17 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
               : null;
           _retryMonthSourceKey = _retryMonth == null ? null : sourceMonth;
         }, clearLibrary: clearsLibrary);
+        if (status is PhotosLibraryRetryable &&
+            status.problem.retryAfter != null &&
+            month != null &&
+            sourceMonth != null) {
+          _scheduleRetryAtDeadline(
+            refreshIndex: true,
+            olderSourceKey: sourceMonth,
+            retryMonth: month,
+            retrySourceKey: sourceMonth,
+          );
+        }
     }
   }
 
@@ -1795,7 +1838,7 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
         ),
         if (widget.onReauthenticate != null)
           FilledButton(
-            onPressed: _destinationVisible ? widget.onReauthenticate : null,
+            onPressed: _isDestinationVisible ? widget.onReauthenticate : null,
             child: const Text('Sign in again'),
           ),
       ],
@@ -1966,7 +2009,7 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
               generation: generation,
               item: item,
             ),
-      isVisible: _destinationVisible,
+      isVisible: _isDestinationVisible,
       now: widget.now,
     );
   }

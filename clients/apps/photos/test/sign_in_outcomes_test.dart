@@ -23,9 +23,15 @@ class _Sessions extends AccountSessions {
   final AdoptFailure? refuse;
 
   @override
-  Future<AdoptResult> adopt(Server server, SignInSucceeded result) async {
+  Future<AdoptResult> adopt(
+    Server server,
+    SignInSucceeded result, {
+    bool Function()? isCurrent,
+  }) async {
     final failure = refuse;
-    return failure != null ? AdoptFailed(failure) : super.adopt(server, result);
+    return failure != null
+        ? AdoptFailed(failure)
+        : super.adopt(server, result, isCurrent: isCurrent);
   }
 }
 
@@ -259,6 +265,7 @@ void main() {
           "Couldn't save your sign-in on this phone. Try again.",
       AdoptFailure.inconsistent:
           "Your sign-in couldn't be kept cleanly. Try again to finish it.",
+      AdoptFailure.abandoned: 'That sign-in ended before it could be kept.',
     };
 
     test('every_reason_has_its_own_words', () {

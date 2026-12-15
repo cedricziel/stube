@@ -37,15 +37,23 @@ class SpySessions extends AccountSessions {
   Completer<void>? gate;
 
   @override
-  Future<AdoptResult> adopt(Server server, SignInSucceeded result) async {
+  Future<AdoptResult> adopt(
+    Server server,
+    SignInSucceeded result, {
+    bool Function()? isCurrent,
+  }) async {
     adopted.add('${canonicalOrigin(server.origin)} ${result.account.subject}');
     await gate?.future;
+    if (isCurrent?.call() == false) {
+      returned++;
+      return const AdoptFailed(AdoptFailure.abandoned);
+    }
     final failure = refuse;
     if (failure != null) {
       returned++;
       return AdoptFailed(failure);
     }
-    final kept = await super.adopt(server, result);
+    final kept = await super.adopt(server, result, isCurrent: isCurrent);
     returned++;
     return kept;
   }
