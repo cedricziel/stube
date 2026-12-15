@@ -79,6 +79,16 @@ When the post-filter budget `K`, or the pre-filter lookahead bound of `K` rows, 
 - **WHEN** a pre-filter caller's page is full, `scan_window` is smaller than `K`, and the only renderable document beyond it lies at lookahead row `K`, then at row `K + 1`
 - **THEN** both responses have a non-null `next_cursor` and following it returns that document, since the next request's page fill is unbounded over the visible list
 
+#### Scenario: A full answer to a short request is not the end
+
+- **WHEN** a lookahead fetch asks for `n` rows (the remainder of the bound, smaller than `scan_window`) and the list holds a witness at the row after them, then holds exactly `n - 1` rows and ends
+- **THEN** the first response has a non-null `next_cursor` that opens to the witness; the second has `null`
+
+#### Scenario: Bound that is not a multiple of the window
+
+- **WHEN** `K` is 2000 and `scan_window` 300, and the only renderable document beyond a full page lies at lookahead row 1999, 2000 or 2001
+- **THEN** each response has a non-null `next_cursor` and following it returns that document
+
 #### Scenario: Pre-filter, exactly one bound of rows
 
 - **WHEN** exactly `K` non-renderable rows follow a full page and then the visible list ends, then `K - 1` rows
