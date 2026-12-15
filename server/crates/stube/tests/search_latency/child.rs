@@ -469,7 +469,7 @@ mod tests {
         );
         refuses(
             &[("STUBE_LATENCY_BIND_IMAGE_DIGEST", "md5:abc")],
-            digest,
+            "image_digest is not a sha256 digest",
             false,
         );
         let hash = "is not a 40-digit lowercase hex hash";
