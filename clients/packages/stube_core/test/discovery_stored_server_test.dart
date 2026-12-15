@@ -59,6 +59,13 @@ void main() {
         rig.removed.add(hostX);
         final out = rig.refresh(_T.foreground);
         expect(out.count, 0, reason: 'listeners run in a later microtask');
+        expect(rig.availability.snapshot.status, DiscoveryStatus.idle);
+        expect(rig.availability.snapshot.identity, isNull);
+        expect(
+          rig.requests,
+          1,
+          reason: 'T(a): nothing sent by the abandoning call',
+        );
         rig.flush();
         for (final o in [sender, out]) {
           expect(o.count, 1);
@@ -175,6 +182,60 @@ void main() {
       });
     });
 
+    test('the_senders_own_round_completes_discarded_stored_server_changed', () {
+      withRig((rig) {
+        final sender = rig.bind(hostX);
+        rig.advance(const Duration(seconds: 3));
+        rig.removed.add(hostX);
+        rig.refresh(_T.foreground);
+        expect(sender.count, 0, reason: 'T(a): completes in a later microtask');
+        expect(rig.availability.snapshot.status, DiscoveryStatus.idle);
+        rig.flush();
+        expect(sender.count, 1);
+        expect(
+          sender.result!.discardReason,
+          DiscoveryDiscard.storedServerChanged,
+        );
+        expect(sender.result!.confirms, isFalse);
+        rig.answerOk(0, hostX, _search);
+        rig.flush();
+        expect(
+          sender.count,
+          1,
+          reason: 'T(b): a late reply completes no second time',
+        );
+      });
+    });
+
+    test(
+      'abandoning_calls_leave_the_documented_public_state_before_any_flush',
+      () {
+        withRig((rig) {
+          rig.bind(hostX);
+          final generation = rig.availability.snapshot.generation;
+          rig.bind(hostX, account: 'b', trigger: _T.accountChange);
+          final pending = rig.availability.snapshot;
+          expect(pending.status, DiscoveryStatus.pending);
+          expect(pending.generation, greaterThan(generation));
+          expect(pending.identity!.accountKey, 'b');
+          expect(
+            rig.requests,
+            2,
+            reason: 'a bind sends exactly one new request',
+          );
+          rig.removed.add(hostY);
+          rig.bind(hostY, trigger: _T.accountChange);
+          expect(rig.availability.snapshot.status, DiscoveryStatus.idle);
+          expect(rig.availability.snapshot.identity, isNull);
+          expect(
+            rig.requests,
+            2,
+            reason: 'a bind landing on row 6 sends nothing',
+          );
+        });
+      },
+    );
+
     test('snapshot_row_6_bind_from_unbound_emits_exactly_one_event_with_the_new_generation_and_no_op_calls_emit_none', () {
       withRig((rig) {
         final events = <DiscoverySnapshot>[];
@@ -264,7 +325,7 @@ void main() {
       });
     });
 
-    test('two_spellings_of_one_origin_share_one_last_known_entry_and_the_one_retry_after_deadline_lands_with_holds', () {
+    test('two_spellings_of_one_origin_share_one_last_known_entry', () {
       withRig((rig) {
         rig.bind('https://X.example:443');
         rig.answerOk(0, hostX, _search);
