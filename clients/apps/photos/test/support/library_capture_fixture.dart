@@ -148,10 +148,10 @@ class LibraryCaptureFixture {
   ///
   /// Readiness comes in ordered phases: the signed-in shell, then the content, then, for the
   /// photo screens, decoded pictures. Each phase makes its own call to [settle] with its own
-  /// unchanged 80-pass budget, so startup cannot use up the content and decode budgets, and a
+  /// 80-pass budget, so startup cannot use up the content and decode budgets, and a
   /// phase that runs out fails here by name instead of passing silently. The trade-off is a
   /// larger worst case: up to 3 x 80 passes for library and compact, and 2 x 80 for empty and
-  /// error. No duration or pass count changed.
+  /// error.
   Future<void> settleScreen(WidgetTester tester) async {
     final watch = Stopwatch()..start();
     Future<void> phase(String name, bool Function() ready) async {
