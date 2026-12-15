@@ -52,6 +52,7 @@ typedef _PhotosLibraryIndexContinuation = ({
   String? olderSourceKey,
   String? retryMonth,
   String? retrySourceKey,
+  String? olderAdvanceToken,
   bool preserveMissingMonthRetry,
   _PhotosLibraryEmptyTraversal? emptyTraversal,
   String? emptyMonth,
@@ -123,6 +124,7 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
   final _refreshWaiters = <Completer<void>>[];
   bool _wasInactive = false;
   String? _olderAdvanceToken;
+  var _olderAdvanceSerial = 0;
   DateTime? _retryNotBefore;
   Timer? _retryTimer;
   bool _deferredIndexRefresh = false;
@@ -274,6 +276,19 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
       return existing;
     }
     return _startEmptyTraversal(discovery: true);
+  }
+
+  void _discardStaleIndexContinuation(PhotosLibraryMonthLoader loader) {
+    final continuation = _pendingIndexContinuation;
+    if (continuation == null ||
+        !identical(continuation.loader, loader) ||
+        continuation.issuedRefreshGeneration == loader.refreshGeneration()) {
+      return;
+    }
+    _pendingIndexContinuation = null;
+    if (identical(_emptyTraversal, continuation.emptyTraversal)) {
+      _emptyTraversal = null;
+    }
   }
 
   DateTime get _now => widget.now?.call() ?? DateTime.now();
@@ -475,11 +490,12 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
   }) async {
     final sourceKey = olderSourceKey ?? retrySourceKey;
     final traversal = _emptyTraversal;
-    final issuedRefreshGeneration = loader.refreshGeneration();
+    final olderAdvanceToken = _olderAdvanceToken;
     final refresh = _loadLatest(
       resetMissingMonthRetries: resetMissingMonthRetries,
       preservePendingContinuation: traversal != null,
     );
+    final issuedRefreshGeneration = loader.refreshGeneration();
     final issuedGeneration = _loadGeneration;
     if (sourceKey != null || retryMonth != null) {
       _pendingIndexContinuation = (
@@ -491,6 +507,7 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
         olderSourceKey: olderSourceKey ?? sourceKey,
         retryMonth: retryMonth,
         retrySourceKey: retrySourceKey,
+        olderAdvanceToken: olderAdvanceToken,
         preserveMissingMonthRetry: !resetMissingMonthRetries,
         emptyTraversal: traversal,
         emptyMonth: null,
@@ -507,6 +524,9 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
         continuation.issuedRefreshGeneration !=
             continuation.loader.refreshGeneration()) {
       _pendingIndexContinuation = null;
+      if (identical(_emptyTraversal, continuation.emptyTraversal)) {
+        _emptyTraversal = null;
+      }
       return;
     }
     if (!identical(continuation.ticket, _pendingIndexContinuation?.ticket) ||
@@ -566,6 +586,7 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
           generation,
           sourceKey,
           traversal: continuation.emptyTraversal,
+          advanceToken: continuation.olderAdvanceToken,
         );
       } else {
         _selectedMonthKey = target;
@@ -658,6 +679,7 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
       olderSourceKey: continuation.olderSourceKey,
       retryMonth: continuation.retryMonth,
       retrySourceKey: continuation.retrySourceKey,
+      olderAdvanceToken: continuation.olderAdvanceToken,
       preserveMissingMonthRetry: continuation.preserveMissingMonthRetry,
       emptyTraversal: continuation.emptyTraversal,
       emptyMonth: continuation.emptyMonth,
@@ -724,6 +746,7 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
       }
     }
     if (!mounted || !identical(loader, _loader)) return;
+    _discardStaleIndexContinuation(loader);
     if (_refreshAfterLoad) {
       final resetRetries = _resetRetriesAfterLoad;
       final autoSkipEmpty = _autoSkipEmptyAfterLoad;
@@ -782,33 +805,42 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
     int generation,
     String sourceKey, {
     _PhotosLibraryEmptyTraversal? traversal,
+    String? advanceToken,
   }) async {
     if (!_isCurrentSession()) {
       _clearForSessionLoss();
       return;
     }
     if (!_ownsOlderCallback(loader, session, generation, sourceKey)) return;
-    _autoSkipEmptyMonthGeneration = null;
-    final deferred = _takeDeferredRetryIntent();
-    if (deferred != null) {
-      await _runDeferredRetryIntent(
-        _withIndexRefresh(deferred, olderSourceKey: sourceKey),
-        loader,
-        session,
-      );
+    final token =
+        advanceToken ?? '$generation:$sourceKey:${++_olderAdvanceSerial}';
+    final inheritedToken =
+        advanceToken != null && _olderAdvanceToken == advanceToken;
+    if ((_olderAdvanceToken != null && !inheritedToken) ||
+        (_retryIsBlocked &&
+            _deferredOlderSourceKey == sourceKey &&
+            !inheritedToken)) {
       return;
     }
-    if (_retryIsBlocked) {
-      _scheduleRetryAtDeadline(refreshIndex: true, olderSourceKey: sourceKey);
-      return;
-    }
-    final operation = traversal ?? _startEmptyTraversal(discovery: false);
-    if (!_ownsEmptyTraversal(operation) || operation.discovery) return;
-    final token = '$generation:$sourceKey';
+    if (!inheritedToken) _olderAdvanceToken = token;
     final failureGeneration = _failureGeneration;
-    if (_olderAdvanceToken != null) return;
-    _olderAdvanceToken = token;
+    final operation = traversal ?? _startEmptyTraversal(discovery: false);
     try {
+      if (!_ownsEmptyTraversal(operation) || operation.discovery) return;
+      _autoSkipEmptyMonthGeneration = null;
+      final deferred = _takeDeferredRetryIntent();
+      if (deferred != null) {
+        await _runDeferredRetryIntent(
+          _withIndexRefresh(deferred, olderSourceKey: sourceKey),
+          loader,
+          session,
+        );
+        return;
+      }
+      if (_retryIsBlocked) {
+        _scheduleRetryAtDeadline(refreshIndex: true, olderSourceKey: sourceKey);
+        return;
+      }
       if (!_ownsOlderAdvance(loader, session, generation, sourceKey, token)) {
         return;
       }
@@ -819,6 +851,7 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
         return;
       }
       final older = keys[index + 1];
+      operation.candidateMonth = older;
       if (!loader.loadedMonths.containsKey(older)) {
         await loader.loadOlderThan(sourceKey);
       }
@@ -844,7 +877,21 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
           );
         } else {
           _selectedMonthKey = older;
+          operation.candidateMonth = older;
           await loader.activateMonth(older);
+          if (!_ownsEmptyTraversal(operation) ||
+              generation != _loadGeneration ||
+              _olderAdvanceToken != token ||
+              loader.activeMonthKey != older) {
+            return;
+          }
+          final acceptedKeys = loader.monthKeys;
+          final acceptedIndex = acceptedKeys.indexOf(sourceKey);
+          if (acceptedIndex < 0 ||
+              acceptedIndex + 1 >= acceptedKeys.length ||
+              acceptedKeys[acceptedIndex + 1] != older) {
+            return;
+          }
           _clearRecoveredOlderRetry(
             loader,
             session,
@@ -867,7 +914,9 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
         }
       }
     } finally {
-      if (_olderAdvanceToken == token) _olderAdvanceToken = null;
+      if (!inheritedToken && _olderAdvanceToken == token) {
+        _olderAdvanceToken = null;
+      }
     }
   }
 
@@ -933,13 +982,13 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
     traversal.busy = true;
     traversal.candidateMonth = emptyMonth;
     traversal.recheckedMonths.add(emptyMonth);
-    final issuedRefreshGeneration = loader.refreshGeneration();
     final refresh = _loadLatest(
       resetMissingMonthRetries: false,
       autoSkipEmptyMonth: traversal.discovery,
       preservePendingContinuation: true,
     );
     final refreshGeneration = _loadGeneration;
+    final issuedRefreshGeneration = loader.refreshGeneration();
     _pendingIndexContinuation = (
       ticket: Object(),
       issuedGeneration: refreshGeneration,
@@ -949,6 +998,7 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
       olderSourceKey: emptyMonth,
       retryMonth: null,
       retrySourceKey: null,
+      olderAdvanceToken: null,
       preserveMissingMonthRetry: true,
       emptyTraversal: traversal,
       emptyMonth: emptyMonth,
@@ -1017,6 +1067,7 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
         _emptyTraversal = null;
         return;
       }
+      traversal.candidateMonth = next;
       _selectedMonthKey = next;
       await loader.activateMonth(next);
       if (!_ownsEmptyTraversal(traversal) ||
@@ -1179,7 +1230,23 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
       case PhotosLibraryRefreshIndex():
         if (month != null && _revalidatedMissingMonths.add(month)) {
           final sourceKey = sourceMonth;
-          if (sourceKey == null) {
+          final traversal = _emptyTraversal;
+          if (sourceKey == null &&
+              traversal != null &&
+              traversal.candidateMonth == month) {
+            traversal.busy = false;
+            traversal.advancing = false;
+            unawaited(
+              _refreshIndexThenRetryTarget(
+                _loader,
+                widget.session,
+                null,
+                month,
+                null,
+                resetMissingMonthRetries: false,
+              ),
+            );
+          } else if (sourceKey == null) {
             final autoSkipEmpty =
                 _autoSkipEmptyMonthGeneration == _loadGeneration;
             unawaited(
@@ -1274,6 +1341,12 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
 
   void _clearBeforeStatus(VoidCallback update, {bool clearLibrary = true}) {
     if (clearLibrary) {
+      _retryTimer?.cancel();
+      _retryTimer = null;
+      _clearDeferredRetryIntent();
+      _pendingIndexContinuation = null;
+      _emptyTraversal = null;
+      _olderAdvanceToken = null;
       _clearing = true;
       _loader.clear();
       _clearing = false;
