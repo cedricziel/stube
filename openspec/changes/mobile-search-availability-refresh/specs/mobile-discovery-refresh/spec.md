@@ -60,7 +60,7 @@ The app SHALL run a round on launch, foreground, account change, confirmed serve
 #### Scenario: Every caller reaches one terminal outcome
 
 - **WHEN** each of the six triggers sends against a fake server (row 7), and a joiner, a reuser and a trigger with nothing bound arrive around it
-- **THEN** each sender performs one request and ends `succeeded` or `failed`, or `discarded` as `superseded`, `identityChanged`, `unbound` or `storedServerChanged` if its round is replaced, its identity changes, it is unbound or the stored server is gone; a joiner gets that round's own terminal result flagged `shared`, or `discarded` as `superseded`, `identityChanged` or `unbound` if the round ends first, and never another round's outcome; a reuser gets the reused result; row 1 is a no-op; every caller completes exactly once (a second completion is a no-op), an abandoned caller synchronously in the abandoning trigger's turn, and none stays pending
+- **THEN** each sender performs one request and ends `succeeded` or `failed`, or `discarded` as `superseded` (a later foreground reaching row 7 after the window), `identityChanged`, `unbound` or `storedServerChanged`; a joiner gets that round's own terminal result flagged `shared`, or the same four `discarded` reasons if the round is abandoned first, and never another round's outcome; a reuser gets the reused result; row 1 is a no-op; every caller receives exactly one outcome after microtasks flush (a second completion is a guarded no-op that never throws) and none stays pending
 
 #### Scenario: Identity triggers start a clean generation
 
@@ -89,7 +89,12 @@ Per origin the app SHALL have at most one applicable request in flight. A manual
 #### Scenario: Supersede after the window
 
 - **WHEN** a manual retry joined a still-pending request at 1 second and a foreground arrives at 3 seconds, with no hold ahead (row 7)
-- **THEN** a second request is sent, and the sender and the retry's caller already completed `discarded(superseded)` synchronously in the foreground's turn, before it returned, each once and never with either round's outcome; the first reply arriving late completes no one, changes no state, writes no last-known value and only records Retry-After, and the second reply is applied
+- **THEN** a second request is sent, and the first round is abandoned in the foreground's turn; once microtasks flush the sender and the retry's caller have each received `discarded(superseded)` once, never either round's outcome; the first reply arriving late throws nothing, completes no one, changes no state, writes no last-known value and only records Retry-After, and the second reply is applied
+
+#### Scenario: A request with no reply times out
+
+- **WHEN** a current round's request gets no reply and the fake clock advances past the 15 second timeout, with a joiner waiting
+- **THEN** the sender and the joiner each receive `failed(unreachable)` once, a reply arriving later is stale and only records Retry-After, and an abandoned round's timeout completes no one
 
 #### Scenario: Window boundary
 
@@ -138,12 +143,12 @@ The coordinator alone SHALL issue and compare the generation, incrementing it on
 #### Scenario: Reply after an account change or session replacement
 
 - **WHEN** account A's request is in flight and the active account becomes B, or the session is replaced, and A's reply arrives
-- **THEN** the sender and every joiner already completed `discarded(identityChanged)` synchronously in the bind's turn, before it returned, each once; A's reply completes no one, writes no last-known value and only records Retry-After; the bind fetches with its own request, subject to rows 6 and 3, A's result never confirms B, and B cannot read A's last known value
+- **THEN** the round is abandoned in the bind's turn and, once microtasks flush, the sender and every joiner have each received `discarded(identityChanged)` once; A's late reply throws nothing, completes no one, writes no last-known value and only records Retry-After; the bind fetches with its own request, subject to rows 6 and 3, A's result never confirms B, and B cannot read A's last known value
 
 #### Scenario: Reply after sign-out or a confirmed switch
 
 - **WHEN** A's request is in flight and A signs out or a switch is confirmed (U), and A's reply arrives
-- **THEN** the sender and every joiner already completed `discarded(unbound)` synchronously in the unbind's turn, each once; the late reply completes no one, writes no last-known value and only records Retry-After, the state is `idle` with A's last known values forgotten on sign-out, and the request count stays unchanged until the next bind
+- **THEN** the round is abandoned in the unbind's turn and, once microtasks flush, the sender and every joiner have each received `discarded(unbound)` once; the late reply throws nothing, completes no one, writes no last-known value and only records Retry-After, the state is `idle` with A's last known values forgotten on sign-out, and the request count stays unchanged until the next bind
 
 #### Scenario: A reply that resolves after another identity is bound
 
@@ -173,7 +178,7 @@ The coordinator alone SHALL issue and compare the generation, incrementing it on
 #### Scenario: No usable stored server
 
 - **WHEN** a bind, foreground or manual retry that does not join a round finds no stored server for the key or one that does not normalize to it (row 6), even with a hold ahead or a reusable success, or a foreground more than 2 seconds after an in-flight request finds it while manual-retry callers joined that request
-- **THEN** row 6 is tried before rows 3, 4 and 5: zero requests are sent, it ends `storedServerChanged` by the same path as at reply time, idle and unbound and never pending, nothing is offered, with no held marker and no earlier snapshot kept; an in-flight request is abandoned, the foreground, the original sender and every joiner complete `discarded(storedServerChanged)` (not `superseded`, which only a foreground reaching row 7 causes) synchronously within that trigger's turn, each exactly once, and the late reply completes no one and only records Retry-After
+- **THEN** row 6 is tried before rows 3, 4 and 5: zero requests are sent, it ends `storedServerChanged` by the same path as at reply time, idle and unbound and never pending, nothing is offered, with no held marker and no earlier snapshot kept; an in-flight request is abandoned, the foreground, the original sender and every joiner receive `discarded(storedServerChanged)` once microtasks flush (not `superseded`, which only a foreground reaching row 7 after the window causes), the round being abandoned in that trigger's turn, and the late reply is stale, never a confirmation or current failure, completes no one and only records Retry-After
 
 #### Scenario: Preflight and registration are synchronous
 
