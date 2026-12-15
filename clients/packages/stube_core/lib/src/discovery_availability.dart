@@ -25,6 +25,15 @@ enum DiscoveryTrigger {
   manualRetry,
 }
 
+/// Why the coordinator was unbound.
+enum DiscoveryUnbind {
+  /// The account signed out.
+  signOut,
+
+  /// A server switch was confirmed; nothing is bound until the new identity is.
+  confirmedSwitch,
+}
+
 /// Where the coordinator is: `idle` exactly when no identity is bound.
 enum DiscoveryStatus {
   /// No identity is bound.
@@ -377,6 +386,22 @@ final class DiscoveryAvailability {
     }
     return _send(old, DiscoveryDiscard.superseded);
   }
+
+  /// Unbinds on sign-out or a confirmed switch: idle, nothing offered or sent, the in-flight
+  /// reply discarded. Only the next [bind] starts a round. A no-op while unbound.
+  void unbind({required DiscoveryUnbind reason}) {
+    if (_identity == null) {
+      return;
+    }
+    final old = _detach();
+    _toIdle();
+    _publish();
+    _discard(old, DiscoveryDiscard.unbound);
+  }
+
+  /// Drops the last known values of [accountKey]; call on sign-out.
+  void forgetAccount(String accountKey) =>
+      _lastKnown.removeWhere((key, _) => key.$2 == accountKey);
 
   bool _stored(Uri key) {
     final server = _lookup(key);

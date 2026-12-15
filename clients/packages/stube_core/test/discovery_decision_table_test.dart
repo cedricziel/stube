@@ -128,4 +128,61 @@ void main() {
       });
     });
   }
+
+  group('U column', () {
+    void unbind(Rig rig) =>
+        rig.availability.unbind(reason: DiscoveryUnbind.signOut);
+
+    void expectUnbound(Rig rig, {required int sent}) {
+      expect(rig.availability.snapshot.status, DiscoveryStatus.idle);
+      expect(rig.availability.snapshot.identity, isNull);
+      expect(rig.requests, sent);
+    }
+
+    test('decision_table_row_1_unbind', () {
+      withRig((rig) {
+        final events = <DiscoverySnapshot>[];
+        rig.availability.snapshots.listen(events.add);
+        unbind(rig);
+        rig.flush();
+        expectUnbound(rig, sent: 0);
+        expect(events, isEmpty, reason: 'a no-op');
+      });
+    });
+
+    test('decision_table_row_2_unbind', () {
+      withRig((rig) {
+        final sender = rig.bind(hostX);
+        unbind(rig);
+        rig.flush();
+        expect(sender.result!.discardReason, DiscoveryDiscard.unbound);
+        expectUnbound(rig, sent: 1);
+      });
+    });
+
+    test('decision_table_row_6_unbind', () {
+      withRig((rig) {
+        rig.removed.add(hostX);
+        rig.bind(hostX);
+        rig.flush();
+        final events = <DiscoverySnapshot>[];
+        rig.availability.snapshots.listen(events.add);
+        unbind(rig);
+        expectUnbound(rig, sent: 0);
+        expect(events, isEmpty, reason: 'row 6 already left it unbound');
+      });
+    });
+
+    test('decision_table_row_7_unbind', () {
+      withRig((rig) {
+        _succeeded(rig);
+        final events = <DiscoverySnapshot>[];
+        rig.availability.snapshots.listen(events.add);
+        unbind(rig);
+        rig.flush();
+        expectUnbound(rig, sent: 1);
+        expect(events.map((e) => e.status), [DiscoveryStatus.idle]);
+      });
+    });
+  });
 }
