@@ -106,15 +106,15 @@ Core caps a ranked query at 200 results. A new query, account change, access los
 
 A search is sent only when the current cycle's refresh succeeded for this identity and lists `photos/asset`. On each trigger (account change, confirmed server switch, which unbinds first so that the round starts at the bind after sign-in on the new origin, session replacement or reauthentication) the old results and query are discarded at once and the registry path runs: trigger, then a discovery fetch of the active server, then a terminal status; only on success with `photos/asset` listed, and the same identity, does a fresh user submit work, without backgrounding, and nothing is sent before. A confirmed switch's own fetch (`confirmSwitch` from `public_url`, `server_registry.dart:209`) does **not** confirm the cycle: it precedes the new identity's account and session, so it confirms nothing, and the new identity's round fetches again, one cheap extra request. A foreground no more than 2 s after the latest round's start joins that round; a later one supersedes any in-flight round and starts a fresh one, and Search is offered only from that round's own `confirmed`. Group 6 ignores a `discarded` result and a `superseded` completion, including for a caller that joined a superseded round (a manual retry too): it reads the current snapshot instead and offers Search only when the current round is `confirmed` (`supported`) and lists `photos/asset`; unbound, it offers and sends nothing. A user submit is never queued; the only automatic send is the same-identity foreground re-run, once, after that foreground's cycle confirms. A manual Retry after "cannot confirm" runs `DiscoveryAvailability.refresh(manualRetry)` for the active server (pending, then terminal, bound to account, server, session and generation); success with `photos/asset` listed confirms the cycle and enables a user submit and starts no search, so nothing re-runs (K2); failure stays "cannot confirm"; a changed identity discards the outcome. All six triggers (launch, foreground, account change, confirmed server switch, session replacement or reauthentication, manual Retry) follow one contract: trigger, registry fetch, terminal status, identity- and cycle-bound confirmation, submit enabled only on success with `photos/asset`, and no cross-identity send:
 
-On the Library destination of an open Photos screen, one action slot follows the availability, and nothing in the Library is hidden or cleared because search availability is pending or failed:
+On the Library destination of an open Photos screen, the one Search action follows the availability, no other action is added, and nothing in the Library is hidden or cleared because search availability is pending or failed:
 
-| Availability | Library action slot | Library |
+| Availability | Library actions | Library |
 | --- | --- | --- |
-| pending (round in flight, or `unknown` after an unbind or foreground) | empty: Search not yet offered, no Retry | visible and usable |
-| failed | one Retry action calling `refresh(manualRetry)`, subject to `Retry-After`; no Search | visible and usable |
+| pending (round in flight, or `unknown` after an unbind or foreground) | none: Search not yet offered | visible and usable |
+| failed | none: no Search and no new action; recovery uses only the existing triggers, a later foreground or identity event, subject to `Retry-After` | visible and usable |
 | `confirmed` (`supported`), `photos/asset` listed, Library read succeeded | Search | visible and usable |
 
-The rows below govern an already-open Search screen:
+The rows below govern an already-open Search screen, the only place a Retry (`refresh(manualRetry)`, subject to `Retry-After`) exists:
 
 | Refresh status of the cycle | User submit | Launch, foreground, retry |
 | --- | --- | --- |

@@ -365,7 +365,7 @@ The Photos app SHALL offer and send a Search only from the current round's own `
 #### Scenario: Pending or failed availability on an open Photos screen
 
 - **WHEN** the availability is pending (a round in flight, or `unknown` after an unbind or foreground) or failed
-- **THEN** pending shows no Search and no Retry and clears nothing; failed shows no Search but one Retry action that calls `refresh(manualRetry)` subject to `Retry-After`; in both, the Library stays visible and usable and only Search is withheld
+- **THEN** the Library shows no Search and no new action in either state and clears nothing, and stays visible and usable; recovery from failed uses only the existing triggers, a later foreground or identity event, subject to `Retry-After`, and Retry exists only on an already-open Search screen
 
 #### Scenario: Submit or resume while capability is unconfirmed
 
