@@ -177,6 +177,14 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
   PhotosLibraryThumbnailLoader? _thumbnailLoader;
   final _previewOwnership = _PhotosLibraryPreviewOwnership();
 
+  /// The grid's own focus scope, replaced after an automatic dismissal so the
+  /// route's remembered focus can never lead back to a stale tile.
+  var _gridScope = FocusScopeNode(debugLabel: 'photos-library-grid');
+  final _retiredGridScopes = <FocusScopeNode>[];
+  var _gridEpoch = 0;
+  var _gridBumpScheduled = false;
+  var _gridScopesDisposed = false;
+
   /// Tells the open still preview's route that the accepted month changed. It
   /// carries no data: the route re-reads the order. The route disposes it.
   ValueNotifier<int>? _stillOrderChanges;
@@ -313,6 +321,11 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
     _loader.dispose();
     _thumbnailLoader?.dispose();
     _previewOwnership.dispose();
+    _gridScopesDisposed = true;
+    _gridScope.dispose();
+    for (final scope in _retiredGridScopes) {
+      scope.dispose();
+    }
     _stillOrderChanges = null;
     for (final waiter in _refreshWaiters) {
       if (!waiter.isCompleted) waiter.complete();
@@ -403,6 +416,25 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
   }
 
   bool _isCurrentSession() => mounted && widget.isSessionActive(widget.session);
+
+  /// Called by a viewer that retires on its own, with the epoch it opened in.
+  /// The scope that holds the remembered tile stops taking focus at once, so
+  /// the pop cannot restore it; a fresh scope replaces it after the frame.
+  void _retireGridScope(int epoch) {
+    if (_gridScopesDisposed || epoch != _gridEpoch) return;
+    _gridScope.canRequestFocus = false;
+    if (_gridBumpScheduled) return;
+    _gridBumpScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _gridBumpScheduled = false;
+      if (!mounted || epoch != _gridEpoch) return;
+      setState(() {
+        _retiredGridScopes.add(_gridScope);
+        _gridScope = FocusScopeNode(debugLabel: 'photos-library-grid');
+        _gridEpoch++;
+      });
+    });
+  }
 
   void _onThumbnailChanged(
     PhotosLibraryThumbnailLoader thumbnails,
@@ -2086,7 +2118,10 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
         resetMissingMonthRetries: true,
         preserveDeferredRetryIntent: true,
       ),
-      child: content,
+      child: FocusScope.withExternalFocusNode(
+        focusScopeNode: _gridScope,
+        child: content,
+      ),
     );
   }
 
@@ -2170,6 +2205,7 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
         !owner.containsAcceptedItem(accepted, item)) {
       return;
     }
+    final epoch = _gridEpoch;
     final current = ValueNotifier<PhotosTimelineBucketItem>(item);
     final hold = ValueNotifier<DateTime?>(null);
     late final _StillPreviewRoute route;
@@ -2205,6 +2241,7 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
           order: readOrder(),
           monthLabel: _monthLabel(context, accepted),
           onMove: move,
+          gridEpoch: epoch,
         ),
       ),
     );
@@ -2272,9 +2309,11 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
     required PhotosLibraryStillOrder? order,
     required String monthLabel,
     required bool Function(PhotosLibraryStillDirection direction) onMove,
+    required int gridEpoch,
   }) => PhotosLibraryStillPreview(
     session: session,
     item: item,
+    onAutomaticRetire: () => _retireGridScope(gridEpoch),
     order: order,
     monthLabel: monthLabel,
     onMove: onMove,
