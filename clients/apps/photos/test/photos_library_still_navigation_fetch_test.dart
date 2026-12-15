@@ -254,30 +254,62 @@ void main() {
   });
 
   testWidgets('photos_library_still_is_memory_only', (tester) async {
-    final touched = <String>[];
-    await IOOverrides.runZoned(
-      () async {
-        await open(tester);
-        await host.show(a);
-        await host.moveTo(b);
-        await host.show(b);
-        await tester.tap(find.byTooltip('Back to Library'));
-        await tester.pumpAndSettle();
-      },
-      createFile: (path) {
-        touched.add(path);
-        return IOOverrides.current?.createFile(path) ?? File(path);
-      },
-      createDirectory: (path) {
-        touched.add(path);
-        return Directory(path);
-      },
-      createLink: (path) {
-        touched.add(path);
-        return Link(path);
-      },
-    );
+    final scratch = (await tester.runAsync(
+      () => Directory.systemTemp.createTemp('photos-still-memory'),
+    ))!;
+    addTearDown(() => tester.runAsync(() => scratch.delete(recursive: true)));
+    final io = _RecordingIO();
+    final channels = <String>[];
+    final messenger = tester.binding.defaultBinaryMessenger;
+    messenger.allMessagesHandler = (channel, handler, message) async {
+      channels.add(channel);
+      return handler?.call(message);
+    };
+    addTearDown(() => messenger.allMessagesHandler = null);
+    bool plugin(String name) => !name.startsWith('flutter/');
+
+    await IOOverrides.runWithIOOverrides(() async {
+      // Positive control: the recorders see a file write and a plugin message.
+      final control = '${scratch.path}/control';
+      File(control).writeAsBytesSync(const [1]);
+      await messenger.send('stube/control', null);
+      expect(io.created, contains('file $control'));
+      expect(channels.where(plugin), ['stube/control']);
+      io.created.clear();
+      channels.clear();
+
+      await open(tester);
+      await host.show(a);
+      await host.moveTo(b);
+      await host.show(b);
+      await tester.tap(find.byTooltip('Back to Library'));
+      await tester.pumpAndSettle();
+    }, io);
+
     expect(host.client.requested, [a.id, b.id]);
-    expect(touched, isEmpty, reason: 'bytes and decoded images stay in memory');
+    expect(io.created, isEmpty, reason: 'nothing is written to disk');
+    expect(channels.where(plugin), isEmpty, reason: 'no plugin is called');
   });
+}
+
+base class _RecordingIO extends IOOverrides {
+  final created = <String>[];
+
+  @override
+  File createFile(String path) {
+    created.add('file $path');
+    return super.createFile(path);
+  }
+
+  @override
+  Directory createDirectory(String path) {
+    created.add('directory $path');
+    return super.createDirectory(path);
+  }
+
+  @override
+  Link createLink(String path) {
+    created.add('link $path');
+    return super.createLink(path);
+  }
 }
