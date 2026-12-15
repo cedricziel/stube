@@ -157,8 +157,8 @@ The coordinator alone SHALL issue and compare the generation, incrementing it on
 
 #### Scenario: The coordinator re-checks after the fetch resolves
 
-- **WHEN** X's stored server is removed, X's fetch resolves `storedServerChanged` (from a 2xx whose reply-time `storedNow()` returns null, or a preflight miss; never a 429 or 503, which end at their headers), and `bind(Y)` runs synchronously before the coordinator continues, with no await between them
-- **THEN** the coordinator's own generation and request id check after the await fails, so X's result is not applied and does not unbind Y: Y stays bound with its round pending, no Retry-After is recorded (X's result has none), and there is no extra `storedNow` call
+- **WHEN** X's stored server is removed, X's fetch resolves `storedServerChanged` (only from an applicable 2xx whose reply-time `storedNow()` returns null, so its `retryAt` is null; a row 6 never calls the fetch, and a 429 or 503 ends at its headers), the test completes X's fetch future and, in the same synchronous turn before any microtask flush, calls `bind(Y)`
+- **THEN** the coordinator's continuation after `await fetchDiscovery` runs in a later microtask, finds the generation and request id no longer match and drops X, so X's result is not applied and does not unbind Y: Y stays bound with its round pending and no Retry-After is recorded (X's result has none); after X's fetch resolved there is no `storedNow` call for X, while Y's own preflight and pre-send reads are allowed
 
 #### Scenario: The stored server is gone or changed
 
@@ -202,7 +202,7 @@ Sign-out and a confirmed server switch SHALL unbind availability: the state beco
 #### Scenario: Nothing from the previous identity is shown
 
 - **WHEN** account A on server X signs out, or a switch to server Y is confirmed, no account of Y is signed in yet, or a coordinator was never bound, and a foreground or manual retry then arrives (rows 1, 2)
-- **THEN** it is idle, every capability is `unknown`, no capability of A or X is offered, readable or sent, and the request count stays unchanged
+- **THEN** it is idle, every capability is `unknown`, no capability of A or X is offered, readable or sent, and the request count stays unchanged; `status` is `idle` exactly when no identity is bound, and `snapshots` emits exactly one idle event on every transition to `idle` (an unbind of a bound coordinator, a row 6 result, a reply-time `storedServerChanged`), while a bind that does not land on row 6 is never idle
 
 #### Scenario: Bind after sign-in
 
