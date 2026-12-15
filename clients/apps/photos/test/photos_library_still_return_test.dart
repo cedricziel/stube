@@ -76,6 +76,10 @@ class _Rig {
   final thumbnails = <PhotosLibraryThumbnailLoader>[];
   var bucketReads = 0;
   var refreshRequest = 0;
+  var clock = DateTime.utc(2026, 4, 5, 12);
+  final retryLater = <String>{};
+  final events = <String>[];
+  final unauthorized = <String>{};
   var monthReads = 0;
   var holdThumbnails = false;
   final held = <Completer<void>>[];
@@ -119,6 +123,16 @@ class _Rig {
     return rig;
   }
 
+  http.Response _problem(String type, int status, {int? retryAfter}) =>
+      http.Response(
+        jsonEncode({'type': type, 'title': 'Synthetic', 'status': status}),
+        status,
+        headers: {
+          'content-type': 'application/problem+json',
+          'retry-after': ?retryAfter?.toString(),
+        },
+      );
+
   /// The grid's thumbnail client over a synthetic server: a typed 403 for a
   /// denied asset, a held answer while [holdThumbnails], a photo otherwise.
   late final _grid = OwnerAlbumContentsClient(
@@ -126,6 +140,15 @@ class _Rig {
     httpClient: http_testing.MockClient((request) async {
       final id = request.url.pathSegments.reversed.elementAt(2);
       fetched.add(id);
+      events.add('start:$id');
+      if (retryLater.contains(id)) {
+        events.add('done:$id:503');
+        return _problem('urn:stube:problem:unavailable', 503, retryAfter: 30);
+      }
+      if (unauthorized.contains(id)) {
+        events.add('done:$id:401');
+        return _problem('urn:stube:problem:unauthenticated', 401);
+      }
       if (denied.contains(id)) {
         return http.Response(
           jsonEncode({'type': _forbidden, 'title': 'Synthetic', 'status': 403}),
@@ -140,6 +163,7 @@ class _Rig {
         if (open > peakHeld) peakHeld = open;
         await pending.future;
       }
+      events.add('done:$id:200');
       return http.Response.bytes(_png, 200);
     }),
     isCurrent: () => true,
@@ -168,6 +192,7 @@ class _Rig {
         session: session,
         stillPreviewDriver: driver,
         refreshRequest: refreshRequest,
+        now: () => clock,
         isSessionActive: (_) => true,
         createLoader: (_) {
           final loader = PhotosLibraryMonthLoader(
@@ -195,6 +220,7 @@ class _Rig {
           final loader = PhotosLibraryThumbnailLoader(
             accountKey: session.record.accountId,
             fetch: _fetch,
+            now: () => clock,
           );
           thumbnails.add(loader);
           return loader;
@@ -447,9 +473,9 @@ void main() {
     expect(rig.loaders, hasLength(1), reason: 'month data is retained');
   });
 
-  testWidgets(
-    'photos_library_still_back_reveal_requests_every_newly_visible_eligible_uncached_thumbnail_and_reloads_nothing',
-    (tester) async {
+  for (final unauthenticated in [false, true]) {
+    testWidgets('photos_library_still_back_reveal_requests_every_newly_visible_eligible_uncached_thumbnail_and_reloads_nothing'
+        '${unauthenticated ? '_and_stops_at_a_401' : ''}', (tester) async {
       final rig = await _Rig.open(tester);
       await settle(tester, done: () => rig.thumbnails.single.inFlight == 0);
       final before = [...rig.fetched];
@@ -457,13 +483,53 @@ void main() {
       await rig.openStill(4);
       await rig.move(PhotosLibraryStillDirection.next, 40);
       rig.holdThumbnails = true;
+      (unauthenticated ? rig.unauthorized : rig.retryLater).add(_local(44));
       await rig.back();
       await tester.pump(const Duration(milliseconds: 100));
       expect(rig.peakHeld, lessThanOrEqualTo(6), reason: 'six in flight');
-      while (rig.held.any((c) => !c.isCompleted)) {
-        rig.held.firstWhere((c) => !c.isCompleted).complete();
+      final signIn = find.text('Sign in again to view your library.');
+      final target = _local(44);
+      bool happened(String event) => rig.events.contains(event);
+      // Releasing the held answers one at a time lets the queue reach the
+      // tile that is answered with a 401.
+      for (var i = 0; i < 200; i++) {
+        final pending = rig.held.where((c) => !c.isCompleted);
+        if (unauthenticated && happened('done:$target:401')) break;
+        if (pending.isEmpty && !unauthenticated) break;
+        if (pending.isNotEmpty) pending.first.complete();
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 10)),
+        );
         await tester.pump(const Duration(milliseconds: 50));
       }
+      if (unauthenticated) {
+        final trace = rig.events.join(' ');
+        expect(happened('start:$target'), isTrue, reason: 'started: $trace');
+        expect(happened('done:$target:401'), isTrue, reason: 'delivered');
+        await settle(tester, done: () => signIn.evaluate().isNotEmpty);
+        expect(
+          signIn,
+          findsOneWidget,
+          reason:
+              'the 401 asks to sign in; events: ${rig.events.join(' ')}; '
+              'inFlight=${rig.thumbnails.single.inFlight} '
+              'texts=${tester.widgetList<Text>(find.byType(Text)).map((t) => t.data).whereType<String>().where((t) => t.contains('ign') || t.contains('Retry')).toList()}',
+        );
+        final started = rig.events.where((e) => e.startsWith('start:')).length;
+        while (rig.held.any((c) => !c.isCompleted)) {
+          rig.held.firstWhere((c) => !c.isCompleted).complete();
+          await tester.pump(const Duration(milliseconds: 50));
+        }
+        await tester.pump(const Duration(seconds: 5));
+        expect(
+          rig.events.where((e) => e.startsWith('start:')),
+          hasLength(started),
+          reason: 'nothing starts after the 401: ${rig.events.join(' ')}',
+        );
+        expect(rig.peakHeld, lessThanOrEqualTo(6), reason: 'six in flight');
+        return;
+      }
+      await tester.pump(const Duration(milliseconds: 100));
       final visible = [
         for (var n = 0; n < rig.count; n++)
           if (rig.tile(n).evaluate().isNotEmpty &&
@@ -479,8 +545,24 @@ void main() {
         reason: 'nothing retained reloads',
       );
       expect(rig.fetched.toSet(), hasLength(rig.fetched.length));
-    },
-  );
+
+      final retry = find.widgetWithText(FilledButton, 'Retry');
+      int tries() => rig.fetched.where((id) => id == _local(44)).length;
+      expect(retry, findsOneWidget, reason: 'the throttled tile only');
+      expect(tester.widget<FilledButton>(retry).onPressed, isNull);
+      await tester.tap(retry, warnIfMissed: false);
+      await tester.pump(const Duration(seconds: 10));
+      expect(tries(), 1, reason: 'not requested again before its deadline');
+      rig.retryLater.clear();
+      rig.clock = rig.clock.add(const Duration(seconds: 31));
+      await tester.pump(const Duration(seconds: 31));
+      expect(tester.widget<FilledButton>(retry).onPressed, isNotNull);
+      await tester.tap(retry);
+      await settle(tester, done: () => tries() == 2);
+      expect(tries(), 2, reason: 'requested once after the deadline');
+      expect(retry, findsNothing);
+    });
+  }
 
   testWidgets(
     'photos_library_still_back_after_swipe_only_move_targets_current_tile',
