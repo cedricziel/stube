@@ -484,7 +484,7 @@ void main() {
     });
 
     testWidgets(
-      'month_thumbnails_${name}_after_a_new_version_drops_the_old_frame',
+      'photos_library_thumbnail_${name}_removes_only_asset_and_evicts_decoded_image',
       (tester) async {
         final items = [for (var i = 1; i <= 3; i++) _item(i)];
         final h = await _mount(tester, items, {
