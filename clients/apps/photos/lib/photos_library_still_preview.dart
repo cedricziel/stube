@@ -442,7 +442,16 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
       _surface.currentContext?.findRenderObject() as RenderBox?;
 
   bool get _canZoom =>
-      _image != null && !_loading && !_closed && !_retired && _box != null;
+      _image != null &&
+      !_loading &&
+      !_closed &&
+      !_retired &&
+      _size?.isEmpty == false;
+
+  Size? get _size {
+    final box = _box;
+    return box != null && box.hasSize ? box.size : null;
+  }
 
   /// One recognizer owns every touch, so a swipe, a pinch and a pan never race.
   void _onScaleStart(ScaleStartDetails details) {
@@ -493,7 +502,7 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
 
   /// Zooms to [scale] (1x to 2x) keeping the point at [from] under [focal].
   void _zoomAt(Offset focal, Offset from, Matrix4 start, double scale) {
-    final size = _box!.size;
+    final size = _size!;
     final s0 = start.getMaxScaleOnAxis();
     final s = scale < 1.02 ? 1.0 : scale.clamp(1.0, _maxZoom);
     final held = (from - Offset(start.storage[12], start.storage[13])) / s0;
@@ -530,6 +539,19 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
     if (_resetFocus.hasFocus) _imageFocus.requestFocus();
     _clearZoom();
     if (mounted) setState(() {});
+  }
+
+  /// The zoom with its pan held inside the image's current size.
+  Matrix4 _fitted() {
+    final size = _size;
+    final zoom = _zoom.value;
+    if (size == null || !_zoomed) return zoom;
+    final s = zoom.getMaxScaleOnAxis();
+    return zoom.clone()..setTranslationRaw(
+      zoom.storage[12].clamp(size.width * (1 - s), 0),
+      zoom.storage[13].clamp(size.height * (1 - s), 0),
+      0,
+    );
   }
 
   void _clearZoom() {
@@ -845,12 +867,14 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
           ),
           title: const Text('Still preview'),
         ),
-        bottomNavigationBar: order == null && !showReset
+        // The bar holds its space whenever an image is shown, so Reset appearing
+        // or leaving never resizes the image the zoom was clamped against.
+        bottomNavigationBar: order == null && !showImage
             ? null
             : PhotosLibraryPreviewPaintGate(
                 revocation: _paintRevocation,
                 child: order == null
-                    ? _resetBar(tokens)
+                    ? _resetBar(tokens, showReset)
                     : _navigationBar(context, order, showReset),
               ),
         body: GestureDetector(
@@ -886,7 +910,7 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
                                   child: ListenableBuilder(
                                     listenable: _zoom,
                                     builder: (_, image) => Transform(
-                                      transform: _zoom.value,
+                                      transform: _fitted(),
                                       child: image,
                                     ),
                                     child: Image(
@@ -1043,15 +1067,19 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
     ),
   );
 
-  Widget _resetBar(StubeTokens tokens) => SafeArea(
+  Widget _resetBar(StubeTokens tokens, bool showReset) => SafeArea(
     child: Padding(
       padding: EdgeInsets.symmetric(
         horizontal: tokens.space4,
         vertical: tokens.space2,
       ),
-      child: Align(
-        alignment: Alignment.centerRight,
-        child: _resetControl(tokens),
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.end,
+        children: <Widget>[
+          showReset
+              ? _resetControl(tokens)
+              : SizedBox.square(dimension: tokens.touchTarget),
+        ],
       ),
     ),
   );

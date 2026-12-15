@@ -56,7 +56,7 @@ class _Host {
   final ownership = ValueNotifier<int>(0);
   var sessionActive = true;
 
-  static Future<_Host> open(WidgetTester tester) async {
+  static Future<_Host> open(WidgetTester tester, {bool lone = false}) async {
     PaintingBinding.instance.imageCache
       ..clear()
       ..clearLiveImages();
@@ -66,7 +66,10 @@ class _Host {
         ui.Color(StubeTheme.light().extension<StubeTokens>()!.colors.focus),
         ui.BlendMode.src,
       );
-      final image = await recorder.endRecording().toImage(400, 300);
+      final image = await recorder.endRecording().toImage(
+        lone ? 300 : 400,
+        lone ? 600 : 300,
+      );
       final data = await image.toByteData(format: ui.ImageByteFormat.png);
       return data!.buffer.asUint8List();
     }))!;
@@ -96,7 +99,9 @@ class _Host {
                   onReauthenticationRequired: () {},
                   retryDeadline: () => null,
                   onRetryAfter: (_) {},
-                  order: PhotosLibraryStillOrder(host.stills, host.stills[i]),
+                  order: lone
+                      ? null
+                      : PhotosLibraryStillOrder(host.stills, host.stills[i]),
                   onMove: host.move,
                 ),
               ),
@@ -161,10 +166,10 @@ class _Host {
     for (final announcement in tester.takeAnnouncements()) announcement.message,
   ];
 
-  Future<void> doubleTap() async {
-    await tester.tapAt(center);
+  Future<void> doubleTap([Offset? at]) async {
+    await tester.tapAt(at ?? center);
     await tester.pump(const Duration(milliseconds: 60));
-    await tester.tapAt(center);
+    await tester.tapAt(at ?? center);
     await tester.pump(const Duration(milliseconds: 400));
   }
 
@@ -311,6 +316,46 @@ void main() {
     semantics.dispose();
   });
 
+  testWidgets(
+    'photos_library_still_lone_still_denied_while_zoomed_gates_the_bar',
+    (tester) async {
+      final semantics = tester.ensureSemantics();
+      final host = await _Host.open(tester, lone: true);
+      await host.show();
+      await host.zoomIn();
+      expect(host.reset, findsOneWidget);
+      expect(find.byTooltip('Reset zoom'), findsOneWidget);
+      final gate = find.ancestor(
+        of: host.reset,
+        matching: find.byType(PhotosLibraryPreviewPaintGate),
+      );
+      expect(gate, findsOneWidget, reason: 'the bar sits behind its own gate');
+      expect(
+        tester
+            .renderObject<PhotosLibraryPreviewPaintGateRenderObject>(gate)
+            .paintSuppressed,
+        isFalse,
+        reason: 'shown while the session is active',
+      );
+      host.sessionActive = false;
+      host.ownership.value++;
+      await tester.pump();
+      expect(gate, findsNothing, reason: 'the bar left with the image');
+      expect(host.reset, findsNothing, reason: 'the first revoked frame');
+      expect(
+        find.byIcon(Icons.zoom_out_map, skipOffstage: false),
+        findsNothing,
+      );
+      expect(
+        find.bySemanticsLabel(RegExp('Photo preview|Reset zoom')),
+        findsNothing,
+      );
+      expect(find.byType(RawImage, skipOffstage: false), findsNothing);
+      await tester.pump(const Duration(seconds: 1));
+      semantics.dispose();
+    },
+  );
+
   testWidgets('photos_library_still_double_tap_zoom_and_reset', (tester) async {
     final host = await _Host.open(tester);
     await host.show();
@@ -384,4 +429,58 @@ void main() {
     }
     expect(host.client.requests, hasLength(3));
   });
+
+  testWidgets(
+    'photos_library_still_lone_still_reset_appearing_and_leaving_never_moves_the_image',
+    (tester) async {
+      final host = await _Host.open(tester, lone: true);
+      await host.show();
+      await tester.pumpAndSettle();
+      final frames = <String>[];
+      Rect measured(String frame) {
+        final rect = tester.getRect(host.surface);
+        final raw = tester.widget<RawImage>(
+          find.descendant(of: host.surface, matching: find.byType(RawImage)),
+        );
+        frames.add(
+          '$frame: surface $rect, decoded ${raw.image?.width}x${raw.image?.height}',
+        );
+        expect(raw.image, isNotNull, reason: '$frame: decoded image');
+        expect(raw.image!.width, greaterThan(0), reason: frames.join('\n'));
+        expect(raw.image!.height, greaterThan(0), reason: frames.join('\n'));
+        expect(rect.width, greaterThan(0), reason: frames.join('\n'));
+        expect(rect.height, greaterThan(0), reason: frames.join('\n'));
+        expect(
+          tester.getRect(host.image).isEmpty,
+          isFalse,
+          reason: frames.join('\n'),
+        );
+        return rect;
+      }
+
+      final surface = measured('before zoom');
+      final resting = tester.getRect(host.image);
+      final corner = surface.topLeft + const Offset(6, 6);
+      await host.doubleTap(corner);
+      expect(host.scale, 2);
+      expect(host.reset, findsOneWidget);
+      expect(
+        measured('Reset shown'),
+        surface,
+        reason: 'Reset moves nothing\n${frames.join('\n')}',
+      );
+      final zoomed = tester.getRect(host.image);
+      expect(zoomed.left, lessThanOrEqualTo(surface.left + 0.01));
+      expect(zoomed.top, lessThanOrEqualTo(surface.top + 0.01));
+      expect(zoomed.right, greaterThanOrEqualTo(surface.right - 0.01));
+      expect(zoomed.bottom, greaterThanOrEqualTo(surface.bottom - 0.01));
+      final held = zoomed.topLeft + (corner - resting.topLeft) * 2;
+      expect((held - corner).distance, lessThan(1), reason: 'the focal point');
+      await tester.tap(host.reset);
+      await tester.pump();
+      expect(host.scale, 1);
+      expect(measured('after Reset'), surface, reason: frames.join('\n'));
+      expect(tester.getRect(host.image), resting, reason: 'no jump on Reset');
+    },
+  );
 }

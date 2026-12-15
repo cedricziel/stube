@@ -186,8 +186,22 @@ class _Rig {
         .requestFocus();
   }
 
+  /// Waits until the shown image is decoded, so its surface has a size.
+  Future<void> decoded() async {
+    await tester.pump();
+    await tester.runAsync(
+      () => precacheImage(
+        tester.widget<Image>(find.byType(Image)).image,
+        tester.element(find.byType(Image)),
+      ),
+    );
+    await tester.pump();
+    expect(tester.getSize(find.byType(Image)).isEmpty, isFalse);
+  }
+
   /// Double-taps the shown image to 2x, which offers Reset.
   Future<void> zoomIn() async {
+    await decoded();
     final at = tester.getCenter(find.byType(Image));
     await tester.tapAt(at);
     await tester.pump(const Duration(milliseconds: 60));
@@ -372,6 +386,73 @@ void main() {
       await fit([rig.back, rig.previous, rig.next, rig.reset]);
     });
   }
+
+  for (final (name, size, padding) in [
+    (
+      'photos_library_still_lone_still_reset_fits_safe_area_at_390dp',
+      const Size(390, 844),
+      const FakeViewPadding(left: 20, top: 47, right: 20, bottom: 34),
+    ),
+    (
+      'photos_library_still_lone_still_reset_fits_safe_area_at_320dp_short_height',
+      const Size(320, 240),
+      const FakeViewPadding(left: 20, top: 24, right: 20, bottom: 16),
+    ),
+  ]) {
+    testWidgets(name, (tester) async {
+      final rig = await _Rig.open(
+        tester,
+        count: 1,
+        at: 0,
+        size: size,
+        padding: padding,
+        shows: true,
+      );
+      final safe = Rect.fromLTRB(
+        padding.left,
+        padding.top,
+        size.width - padding.right,
+        size.height - padding.bottom,
+      );
+      final tokens = rig.tokens;
+      expect(rig.reset, findsNothing, reason: 'nothing to reset at 1x');
+      expect(rig.previous, findsNothing);
+      expect(rig.next, findsNothing);
+      await rig.zoomIn();
+      final rect = tester.getRect(rig.reset);
+      expect(safe.contains(rect.topLeft), isTrue, reason: '$rect in $safe');
+      expect(safe.contains(rect.bottomRight), isTrue, reason: '$rect');
+      expect(rect.width, greaterThanOrEqualTo(tokens.touchTarget));
+      expect(rect.height, greaterThanOrEqualTo(tokens.touchTarget));
+      final glyph = tester.getSize(
+        find.descendant(
+          of: rig.reset,
+          matching: find.byWidgetPredicate((w) => w is Icon || w is StubeIcon),
+        ),
+      );
+      expect(glyph.shortestSide, greaterThanOrEqualTo(tokens.targetMin));
+      expect(
+        tester.getRect(rig.back).overlaps(rect),
+        isFalse,
+        reason: 'Back and Reset never share a spot',
+      );
+    });
+  }
+
+  testWidgets('photos_library_still_lone_still_tab_order_is_back_image_reset', (
+    tester,
+  ) async {
+    final rig = await _Rig.open(tester, count: 1, at: 0, shows: true);
+    await rig.zoomIn();
+    FocusManager.instance.primaryFocus?.unfocus();
+    await tester.pump();
+    expect(await rig.tabbing(LogicalKeyboardKey.tab, 4), [
+      'back',
+      'image',
+      'reset',
+      'back',
+    ], reason: 'Reset is the only control after the image');
+  });
 
   testWidgets('photos_library_still_buttons_have_accessible_names', (
     tester,
