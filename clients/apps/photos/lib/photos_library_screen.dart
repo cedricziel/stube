@@ -326,6 +326,7 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
     for (final scope in _retiredGridScopes) {
       scope.dispose();
     }
+    _retiredGridScopes.clear();
     _stillOrderChanges = null;
     for (final waiter in _refreshWaiters) {
       if (!waiter.isCompleted) waiter.complete();
