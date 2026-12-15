@@ -224,9 +224,15 @@ void main() {
             reason: 'a bind sends exactly one new request',
           );
           rig.removed.add(hostY);
+          final beforeRow6 = rig.availability.snapshot.generation;
           rig.bind(hostY, trigger: _T.accountChange);
           expect(rig.availability.snapshot.status, DiscoveryStatus.idle);
           expect(rig.availability.snapshot.identity, isNull);
+          expect(
+            rig.availability.snapshot.generation,
+            greaterThan(beforeRow6),
+            reason: 'a bind that lands on row 6 still advances the generation',
+          );
           expect(
             rig.requests,
             2,
