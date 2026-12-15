@@ -47,6 +47,8 @@ pub(crate) struct TimingRecord {
     pub(crate) sequence: usize,
     /// Warm-ups discarded before the samples.
     pub(crate) warmups: usize,
+    /// The query text of each query ordinal, identical in every record of a gate.
+    pub(crate) queries: Vec<String>,
     /// Measured microseconds, `[query][sample]`.
     pub(crate) samples_us: Vec<Vec<u64>>,
     /// The bound inputs (merged-tree hashes, cargo command, features, image tag and digest),
@@ -63,6 +65,8 @@ pub(crate) enum RecordError {
     Inputs(String),
     /// A record's warm-ups or shape differ from the procedure.
     Shape(String),
+    /// The records do not measure the same queries.
+    Queries(String),
     /// A scenario named by a record is not one of the three.
     UnknownScenario(String),
     /// The statistics cannot be computed.
@@ -75,6 +79,7 @@ impl fmt::Display for RecordError {
             Self::Blocks(why) => write!(f, "blocks: {why}"),
             Self::Inputs(why) => write!(f, "bound inputs differ: {why}"),
             Self::Shape(why) => write!(f, "record shape: {why}"),
+            Self::Queries(why) => write!(f, "query identity: {why}"),
             Self::UnknownScenario(name) => write!(f, "unknown scenario {name}"),
             Self::Gate(error) => write!(f, "{error}"),
         }
@@ -105,6 +110,12 @@ pub(crate) fn validate(records: &[TimingRecord]) -> Result<(), RecordError> {
         if record.inputs != first.inputs {
             return Err(RecordError::Inputs(format!(
                 "{} block {} differs from {} block {}",
+                record.scenario, record.sequence, first.scenario, first.sequence
+            )));
+        }
+        if record.queries != first.queries {
+            return Err(RecordError::Queries(format!(
+                "{} block {} measured different queries than {} block {}",
                 record.scenario, record.sequence, first.scenario, first.sequence
             )));
         }
@@ -157,18 +168,16 @@ fn build_samples(
     scenario: Scenario,
     build: Build,
 ) -> Result<BuildSamples, RecordError> {
-    let mut per_query = vec![Vec::new(); QUERIES];
     let mut blocks: Vec<&TimingRecord> = records
         .iter()
         .filter(|r| r.scenario == scenario.name() && r.build == build)
         .collect();
     blocks.sort_by_key(|record| record.sequence);
-    for record in blocks {
-        for (query, samples) in record.samples_us.iter().enumerate() {
-            per_query[query].extend_from_slice(samples);
-        }
-    }
-    Ok(BuildSamples::new(per_query)?)
+    let blocks = blocks
+        .into_iter()
+        .map(|record| record.samples_us.clone())
+        .collect();
+    Ok(BuildSamples::from_blocks(blocks)?)
 }
 
 /// The gate over validated records.
@@ -180,7 +189,7 @@ pub(crate) fn gate(records: &[TimingRecord]) -> Result<GateVerdict, RecordError>
         let candidate = build_samples(records, scenario, Build::Candidate)?;
         verdicts.push((scenario, stats::evaluate(&baseline, &candidate)?));
     }
-    Ok(GateVerdict::new(verdicts)?)
+    Ok(GateVerdict::new(&verdicts)?)
 }
 
 /// Every measured timing as CSV, labelled so any statistic can be recomputed.
@@ -281,6 +290,7 @@ mod tests {
                 scenario: scenario.name().to_owned(),
                 sequence,
                 warmups: WARMUPS,
+                queries: (0..QUERIES).map(|q| format!("term{q:02}")).collect(),
                 samples_us: vec![vec![micros(build); MEASURED_PER_BLOCK]; QUERIES],
                 inputs: inputs(),
             })
@@ -375,5 +385,36 @@ mod tests {
         assert!(
             csv.starts_with("build,scenario,query,block,sample,micros\nbaseline,lexical,0,0,0,7\n")
         );
+    }
+
+    #[test]
+    fn blocks_that_measured_different_queries_are_not_recorded() {
+        let mut records = full_set(|_| 1_000);
+        records[6].queries[11] = "term99".to_owned();
+
+        assert!(matches!(gate(&records), Err(RecordError::Queries(_))));
+    }
+
+    #[test]
+    fn a_scenario_measured_twice_in_one_block_slot_is_not_recorded() {
+        let mut records = full_set(|_| 1_000);
+        records[5].scenario = records[4].scenario.clone();
+        records[5].sequence = records[4].sequence;
+
+        let Err(RecordError::Blocks(why)) = gate(&records) else {
+            panic!("accepted")
+        };
+        assert!(
+            why.contains("has 2 records") || why.contains("has 0 records"),
+            "{why}"
+        );
+    }
+
+    #[test]
+    fn identical_blocks_for_both_builds_pass_with_every_scenario_complete() {
+        let verdict = gate(&full_set(|_| 1_000)).unwrap();
+
+        assert_eq!(verdict.scenarios.len(), 3);
+        assert!(verdict.passed());
     }
 }

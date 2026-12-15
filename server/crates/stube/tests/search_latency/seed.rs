@@ -5,6 +5,8 @@
 //! the proof embedder writes a per-call sign pattern there, which `auto_explain` logs as the
 //! leading part of the bound vector and which leaves every dot product unchanged.
 
+use std::fmt::Write as _;
+
 use sha2::{Digest as _, Sha256};
 use uuid::Uuid;
 
@@ -26,22 +28,33 @@ pub(crate) const HNSW_TOTAL: usize = 50_001;
 pub(crate) const MAX_DISTANCE: f64 = 0.3;
 /// `200 + budget` at the default budget of 600.
 pub(crate) const DEPTH: usize = 800;
-/// The seed of every generator below.
-pub(crate) const SEED: u64 = 0x5eed_1a7e;
+/// The seed of every generator below, chosen with `find_seed`: the first of 0 to 63
+/// whose corpus passes every check in `tests::check`.
+pub(crate) const SEED: u64 = 0;
 /// Adjacent ranked distances at the measured cuts must differ by more than this.
 pub(crate) const MIN_CUT_GAP: f64 = 1e-6;
+
+const _: () = assert!(
+    EXACT_TOTAL <= 50_000,
+    "the exact arm needs at most exact_scan_max"
+);
+const _: () = assert!(
+    HNSW_TOTAL > 50_000,
+    "the HNSW arm needs more than exact_scan_max"
+);
+const _: () = assert!(VISIBLE >= DEPTH && VISIBLE <= 20_000);
 
 const VISIBILITY_STRIDE: usize = 7919;
 const TERM_PROBABILITY: f64 = 0.5;
 
-/// SplitMix64: a small, stable generator, so the corpus never depends on a crate version.
+/// `SplitMix64`: a small, stable generator, so the corpus never depends on a crate version.
 struct Rng(u64);
 
 impl Rng {
+    /// An independent stream per `(seed, stream)`: the stream number is hashed first, so
+    /// neighbouring streams never overlap.
     fn for_stream(seed: u64, stream: u64) -> Self {
-        let mut rng = Self(seed ^ stream.wrapping_mul(0x9e37_79b9_7f4a_7c15));
-        rng.next_u64();
-        rng
+        Self(seed ^ Self(stream).next_u64())
     }
 
     fn next_u64(&mut self) -> u64 {
@@ -105,11 +118,18 @@ pub(crate) struct Doc {
     pub(crate) terms: Vec<usize>,
 }
 
+/// Distances to any query this close to `MAX_DISTANCE` are resampled away, so the marker's
+/// small norm shift (below 0.001) cannot move a document across the boundary.
+const BOUNDARY_MARGIN: f64 = 0.002;
+
 /// The corpus of one scenario: `total` documents, each with one embedding.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub(crate) struct Corpus {
     /// Documents, and embeddings, in the household and space.
     pub(crate) total: usize,
+    seed: u64,
+    base: Vec<f64>,
+    queries: Vec<Vec<f32>>,
 }
 
 impl Corpus {
@@ -118,42 +138,67 @@ impl Corpus {
         format!("term{q:02}")
     }
 
-    fn base() -> Vec<f64> {
-        Rng::for_stream(SEED, u64::MAX).direction()
+    /// The corpus of `total` documents under [`SEED`].
+    pub(crate) fn new(total: usize) -> Self {
+        Self::with_seed(total, SEED)
+    }
+
+    fn with_seed(total: usize, seed: u64) -> Self {
+        let base = Rng::for_stream(seed, u64::MAX).direction();
+        let queries = (0..QUERIES)
+            .map(|q| {
+                let jitter = Rng::for_stream(seed, u64::MAX - 1 - q as u64).direction();
+                let content: Vec<f64> = base
+                    .iter()
+                    .zip(&jitter)
+                    .map(|(base, jitter)| base + 0.15 * jitter)
+                    .collect();
+                embed(&content)
+            })
+            .collect();
+        Self {
+            total,
+            seed,
+            base,
+            queries,
+        }
     }
 
     /// The unmarked, unit-norm query vector of query `q`: close to the document cluster
     /// and to every other query.
-    pub(crate) fn query_vector(q: usize) -> Vec<f32> {
-        let mut rng = Rng::for_stream(SEED, u64::MAX - 1 - q as u64);
-        let jitter = rng.direction();
-        let content: Vec<f64> = Self::base()
-            .iter()
-            .zip(&jitter)
-            .map(|(base, jitter)| base + 0.15 * jitter)
-            .collect();
-        embed(&content)
+    pub(crate) fn query_vector(&self, q: usize) -> &[f32] {
+        &self.queries[q]
     }
 
     /// Document `index`.
     pub(crate) fn doc(&self, index: usize) -> Doc {
-        let mut rng = Rng::for_stream(SEED, index as u64);
+        let mut rng = Rng::for_stream(self.seed, index as u64);
         let terms: Vec<usize> = (0..QUERIES)
             .filter(|_| rng.unit() < TERM_PROBABILITY)
             .collect();
-        let spread = 0.2 + 1.2 * rng.unit();
-        let content: Vec<f64> = Self::base()
-            .iter()
-            .zip(rng.direction())
-            .map(|(base, noise)| base + spread * noise)
-            .collect();
+        let vector = loop {
+            let spread = 0.2 + 1.2 * rng.unit();
+            let content: Vec<f64> = self
+                .base
+                .iter()
+                .zip(rng.direction())
+                .map(|(base, noise)| base + spread * noise)
+                .collect();
+            let vector = embed(&content);
+            let near_boundary = self.queries.iter().any(|query| {
+                (cosine_distance(&vector, query) - MAX_DISTANCE).abs() < BOUNDARY_MARGIN
+            });
+            if !near_boundary {
+                break vector;
+            }
+        };
         let words: Vec<String> = terms.iter().map(|&q| Self::term(q)).collect();
         Doc {
             index,
             object_id: Uuid::from_u128((0x0192_0000_0000_7000_8000_u128 << 48) | index as u128),
             title: format!("Latency note {index:06}"),
             body: format!("synthetic filler {}", words.join(" ")),
-            vector: embed(&content),
+            vector,
             visible: index * VISIBILITY_STRIDE % self.total < VISIBLE,
             updated_secs: i64::try_from(index).unwrap_or(i64::MAX),
             terms,
@@ -286,8 +331,10 @@ impl BlobManifest {
             sha256: hasher
                 .finalize()
                 .iter()
-                .map(|byte| format!("{byte:02x}"))
-                .collect(),
+                .fold(String::new(), |mut hex, byte| {
+                    let _ = write!(hex, "{byte:02x}");
+                    hex
+                }),
         }
     }
 }
@@ -296,67 +343,70 @@ impl BlobManifest {
 mod tests {
     use super::*;
 
-    const EXACT: Corpus = Corpus { total: EXACT_TOTAL };
+    fn exact() -> Corpus {
+        Corpus::new(EXACT_TOTAL)
+    }
+
+    /// Every property the gate relies on, for `corpus`'s seed: `Ok` or the first violation.
+    fn check(corpus: &Corpus) -> Result<(), String> {
+        let visible = corpus.visible_docs();
+        let manifest = BlobManifest::of(corpus);
+        for (q, matches) in manifest.lexical_matches.iter().enumerate() {
+            if *matches < DEPTH {
+                return Err(format!("query {q}: {matches} lexical matches"));
+            }
+            let plain = rank_visible(&visible, corpus.query_vector(q));
+            if plain.len() < DEPTH {
+                return Err(format!("query {q}: {} semantic candidates", plain.len()));
+            }
+            for cut in [200, DEPTH] {
+                let gap = plain[cut].distance - plain[cut - 1].distance;
+                if gap <= MIN_CUT_GAP {
+                    return Err(format!("query {q}, cut {cut}: gap {gap:e}"));
+                }
+            }
+            let marked = rank_visible(&visible, &mark(corpus.query_vector(q), 0xa5a5));
+            let order = |hits: &[Hit]| hits.iter().map(|hit| hit.index).collect::<Vec<_>>();
+            if order(&plain) != order(&marked) {
+                return Err(format!(
+                    "query {q}: the marker changed the candidate set or order"
+                ));
+            }
+        }
+        Ok(())
+    }
 
     #[test]
     fn the_corpus_is_a_pure_function_of_the_seed() {
-        assert_eq!(EXACT.doc(1234), EXACT.doc(1234));
-        assert_eq!(Corpus::query_vector(3), Corpus::query_vector(3));
-        assert_ne!(EXACT.doc(1).vector, EXACT.doc(2).vector);
-        assert_eq!(BlobManifest::of(&EXACT), BlobManifest::of(&EXACT));
+        let (a, b) = (exact(), exact());
+
+        assert_eq!(a.doc(1234), b.doc(1234));
+        assert_eq!(a.query_vector(3), b.query_vector(3));
+        assert_ne!(a.doc(1).vector, a.doc(2).vector);
+        assert_eq!(BlobManifest::of(&a), BlobManifest::of(&b));
     }
 
     #[test]
     fn scenarios_have_the_stated_counts() {
-        let exact = BlobManifest::of(&EXACT);
+        let manifest = BlobManifest::of(&exact());
         assert_eq!(
-            (exact.docs, exact.embeddings, exact.visible),
+            (manifest.docs, manifest.embeddings, manifest.visible),
             (4_000, 4_000, VISIBLE)
         );
-        assert!(
-            exact.embeddings <= 50_000,
-            "exact arm needs at most exact_scan_max"
-        );
 
-        let hnsw = Corpus { total: HNSW_TOTAL };
+        let hnsw = Corpus::new(HNSW_TOTAL);
         let visible = hnsw.docs().filter(|doc| doc.visible).count();
         assert_eq!(visible, VISIBLE);
-        assert!(
-            HNSW_TOTAL > 50_000,
-            "HNSW arm needs more than exact_scan_max"
-        );
-        assert!((DEPTH..=20_000).contains(&visible));
     }
 
     #[test]
-    fn every_query_has_the_depth_in_lexical_and_semantic_matches() {
-        let visible = EXACT.visible_docs();
-        for (q, matches) in BlobManifest::of(&EXACT).lexical_matches.iter().enumerate() {
-            assert!(*matches >= DEPTH, "query {q}: {matches} lexical matches");
-            let within = rank_visible(&visible, &Corpus::query_vector(q));
-            assert!(
-                within.len() >= DEPTH,
-                "query {q}: {} semantic candidates",
-                within.len()
-            );
-        }
+    fn the_seed_gives_depth_distinct_cuts_and_a_marker_that_keeps_the_candidate_set() {
+        assert_eq!(check(&exact()), Ok(()));
     }
 
     #[test]
-    fn distances_at_the_measured_cuts_are_distinct() {
-        let visible = EXACT.visible_docs();
-        for q in 0..QUERIES {
-            let hits = rank_visible(&visible, &Corpus::query_vector(q));
-            for cut in [200, DEPTH] {
-                let gap = hits[cut].distance - hits[cut - 1].distance;
-                assert!(gap > MIN_CUT_GAP, "query {q}, cut {cut}: gap {gap}");
-            }
-        }
-    }
-
-    #[test]
-    fn the_marker_round_trips_and_keeps_the_candidate_set() {
-        let visible = EXACT.visible_docs();
+    fn the_marker_round_trips() {
+        let corpus = exact();
         let literal = |v: &[f32]| {
             format!(
                 "[{}]",
@@ -367,34 +417,43 @@ mod tests {
             )
         };
         for ordinal in [0_u16, 1, 255, 4660, u16::MAX] {
-            let marked = mark(&Corpus::query_vector(0), ordinal);
+            let marked = mark(corpus.query_vector(0), ordinal);
             assert_eq!(
                 decode_marker(&format!("'{}'", literal(&marked))),
                 Some(ordinal)
             );
         }
         assert_eq!(decode_marker("'[0.5,0.5]'"), None, "not a marker");
-        for q in 0..QUERIES {
-            let plain = rank_visible(&visible, &Corpus::query_vector(q));
-            let marked = rank_visible(&visible, &mark(&Corpus::query_vector(q), 0xa5a5));
-            assert_eq!(
-                plain.len(),
-                marked.len(),
-                "query {q}: marker moved the candidate set"
-            );
-            let order = |hits: &[Hit]| hits.iter().map(|hit| hit.index).collect::<Vec<_>>();
-            assert_eq!(
-                order(&plain),
-                order(&marked),
-                "query {q}: marker changed the order"
-            );
-        }
     }
 
     #[test]
     fn seeded_vectors_keep_the_marker_components_zero() {
-        let doc = EXACT.doc(0);
+        let doc = exact().doc(0);
         assert!(doc.vector[..MARKER_DIMS].iter().all(|x| *x == 0.0));
         assert_eq!(doc.vector.len(), DIM);
+    }
+
+    /// Tries seeds 0 to 63 and writes each verdict to `search-latency-seed-search.txt` in
+    /// the temp directory; run by hand after changing the recipe:
+    /// `cargo test -p stube --test search_latency find_seed -- --ignored`.
+    #[test]
+    #[ignore = "a development aid for choosing SEED, not a check"]
+    fn find_seed() {
+        let verdicts: Vec<(u64, Result<(), String>)> = (0..64_u64)
+            .map(|seed| (seed, check(&Corpus::with_seed(EXACT_TOTAL, seed))))
+            .collect();
+        let mut report = String::new();
+        for (seed, result) in &verdicts {
+            let _ = writeln!(report, "seed {seed}: {result:?}");
+        }
+        std::fs::write(
+            std::env::temp_dir().join("search-latency-seed-search.txt"),
+            report,
+        )
+        .unwrap();
+        assert!(
+            verdicts.iter().any(|(_, result)| result.is_ok()),
+            "no seed below 64 passes"
+        );
     }
 }
