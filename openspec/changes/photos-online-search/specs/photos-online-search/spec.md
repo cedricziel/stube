@@ -350,12 +350,12 @@ The Photos app SHALL offer and send a Search only from the current round's own `
 #### Scenario: Manual retry after a failed refresh
 
 - **WHEN** a person taps Retry on "cannot confirm search on this server"
-- **THEN** `DiscoveryAvailability.refresh(manualRetry)` fetches discovery of the active server unless the per-origin `Retry-After` forbids it (then it ends `failed(rateLimited)` at once), its status goes pending then terminal, bound to the current account, server, session and generation; success with `photos/asset` listed enables a user submit and starts no search, failure keeps the retryable state, and a changed identity discards the outcome and sends nothing
+- **THEN** `DiscoveryAvailability.refresh(manualRetry)` fetches discovery of the active server subject to #826's Retry-After rules, its status goes pending then terminal, bound to the current account, server, session and generation; success with `photos/asset` listed enables a user submit and starts no search, failure keeps the retryable state, and a changed identity discards the outcome and sends nothing
 
-#### Scenario: Foreground joins or supersedes a round
+#### Scenario: Foreground reruns only after its own confirmed result
 
-- **WHEN** a foreground arrives no more than 2 seconds after the latest round started, or later than that while a slow round is still in flight
-- **THEN** the first joins the round if it is in flight or, if it has already finished, takes that round's result with no new request, unless it finished `failed(rateLimited)`, which is never reused (only its Retry-After deadline governs: before it nothing is sent, at or after it a fresh request goes out even within 2 s), and the later one supersedes it and starts a fresh round; Search is offered only from that round's own `confirmed` (`supported`), and a late reply of the superseded round changes nothing
+- **WHEN** the app returns to the foreground with a retained query on the same account, server and session
+- **THEN** the rerun follows one rule: whether a foreground sends, joins, reuses or is held, and every timing rule behind it, is decided by #826's decision table (foreground column) and its tests, and none of that is copied here. The foreground rerun rule is as follows. The foreground clears first, as today. The retained query reruns once from page 1 only when the foreground's own `DiscoveryResult` is not `discarded`, is not #826's held result, and its own round ends `succeeded` with `photos/asset` for the same identity (fresh, `shared: joined` after completion, or `shared: reused`). The snapshot kind alone never decides a rerun. Any other result, held, failed, discarded or one this change cannot classify, means no rerun, and the open Search screen shows "cannot confirm" with Retry (subject to Retry-After). "#826's held result" is the explicit, observable held marker that #826 adds to `DiscoveryResult` (a named marker or a sealed variant); this change depends on it, does not infer a held result from the absence of a send or of a `shared` marker, and rechecks its exact name against #826 before group 7 merges. Search is offered only from the current round's own `confirmed` (`supported`)
 
 #### Scenario: Discarded or superseded outcome
 
