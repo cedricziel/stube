@@ -61,6 +61,9 @@ class _LibraryClient extends http.BaseClient {
   /// One held preview response per asset, keyed by the id in the request path.
   final heldPreviewResponses = <String, Completer<http.StreamedResponse>>{};
 
+  /// What each held preview request was answered with, in delivery order.
+  final delivered = <({String asset, int status, String type})>[];
+
   @override
   Future<http.StreamedResponse> send(http.BaseRequest request) async {
     requests.add(request);
@@ -126,10 +129,18 @@ class _LibraryClient extends http.BaseClient {
     if (path.endsWith('/thumbnail/preview')) {
       if (!previewStarted.isCompleted) previewStarted.complete(request);
       if (previewResponses.isNotEmpty) return previewResponses.removeAt(0);
-      final held =
-          heldPreviewResponses[path.split('/assets/').last.split('/').first] ??
-          heldPreviewResponse;
-      if (held != null) return held.future;
+      final asset = path.split('/assets/').last.split('/').first;
+      final held = heldPreviewResponses[asset] ?? heldPreviewResponse;
+      if (held != null) {
+        return held.future.then((response) {
+          delivered.add((
+            asset: asset,
+            status: response.statusCode,
+            type: response.headers['x-problem-type'] ?? 'none',
+          ));
+          return response;
+        });
+      }
       final index = previewBodies.length;
       final body = StreamController<List<int>>(
         onCancel: () => previewBodyCancelled[index] = true,
@@ -546,13 +557,16 @@ List<http.BaseRequest> _previewRequests(_LibraryClient client) => client
 
 String _localId(PhotosTimelineBucketItem item) => item.id.split(':').last;
 
+const _problemTypes = {
+  401: 'urn:stube:problem:unauthenticated',
+  403: 'urn:stube:problem:forbidden',
+  404: 'urn:stube:problem:not-found',
+};
+
 http.StreamedResponse _typedProblem(int status) => _problemResponse(
   status,
-  type: const {
-    401: 'urn:stube:problem:unauthenticated',
-    403: 'urn:stube:problem:forbidden',
-    404: 'urn:stube:problem:not-found',
-  }[status],
+  type: _problemTypes[status],
+  headers: {'x-problem-type': _problemTypes[status]!},
 );
 
 /// Fetches grid thumbnails through the same fake client the viewer uses.
@@ -1350,6 +1364,7 @@ void main() {
       final driver = PhotosLibraryStillPreviewDriver();
       final fetch = _gridFetch(active, client);
       var signOutCalls = 0;
+      var reauthentications = 0;
       PhotosLibraryMonthLoader? months;
       PhotosLibraryThumbnailLoader? thumbnails;
       await tester.pumpWidget(
@@ -1362,6 +1377,7 @@ void main() {
             onMonthLoaderCreated: (loader) => months = loader,
             onThumbnailLoaderCreated: (loader) => thumbnails = loader,
             onPreviewAuthenticationFailure: (_) => signOutCalls++,
+            onReauthenticate: (_) => reauthentications++,
           ),
           observer: observer,
         ),
@@ -1401,19 +1417,31 @@ void main() {
           ),
         ),
       );
+      if (provider != null) {
+        expect(
+          PaintingBinding.instance.imageCache.containsKey(provider),
+          isTrue,
+          reason: 'the decoded preview is cached before any cover is pushed',
+        );
+      }
       if (dismissal.covered) {
         unawaited(navigator.push<void>(cover));
         await tester.pumpAndSettle();
         expect(cover.isCurrent, isTrue);
         expect(coverFocus.hasPrimaryFocus, isTrue);
+        expect(viewerRoute.isActive, isTrue);
+        expect(viewerRoute.isCurrent, isFalse, reason: 'the viewer is covered');
       }
-      if (provider != null) {
-        expect(
-          PaintingBinding.instance.imageCache.containsKey(provider),
-          isTrue,
-          reason: 'the decoded preview is cached before the grid denies it',
-        );
+      var quarantined = false;
+      void probeQuarantine() {
+        if (months!.isAcceptedMonth(accepted) &&
+            !months!.containsAcceptedItem(accepted, shown)) {
+          quarantined = true;
+        }
       }
+
+      months!.addListener(probeQuarantine);
+      addTearDown(() => months!.removeListener(probeQuarantine));
 
       void expectNoViewerImage() {
         if (!viewer.mounted) return;
@@ -1448,19 +1476,25 @@ void main() {
       bool dismissed() => dismissal.covered
           ? observer.removed.contains(viewerRoute)
           : observer.pops > 0;
+      // An own answer arrives through real async work and removes the route in
+      // the same call; a grid removal is post-frame, so frames must run.
       for (var i = 0; i < 80 && !dismissed(); i++) {
         await tester.idle();
+        if (dismissed()) break;
         await tester.runAsync(
           () => Future<void>.delayed(const Duration(milliseconds: 25)),
         );
-        await tester.pump();
-        expectNoViewerImage();
+        if (dismissal.grid) {
+          await tester.pump();
+          expectNoViewerImage();
+        }
       }
       expect(dismissed(), isTrue, reason: 'the viewer route was dismissed');
-      await tester.pump(const Duration(milliseconds: 50));
-      for (var i = 0; i < 20 && viewer.mounted; i++) {
+      await tester.pump();
+      if (!dismissal.covered) {
+        // A pop animates out; allowSnapshotting is off, so every frame is checked.
         expectNoViewerImage();
-        await tester.pump(const Duration(milliseconds: 50));
+        await tester.pump(const Duration(milliseconds: 500));
       }
       expect(viewer.mounted, isFalse, reason: 'the viewer element unmounted');
       expect(viewerRoute.isActive, isFalse);
@@ -1479,7 +1513,23 @@ void main() {
       }
 
       if (!dismissal.grid) {
-        expect(client.previewBodies, isEmpty, reason: 'no 200 body delivered');
+        expect(client.delivered, [
+          (
+            asset: _localId(shown),
+            status: dismissal.status,
+            type: _problemTypes[dismissal.status]!,
+          ),
+        ], reason: 'only the typed error was delivered, never a 200 body');
+      }
+      expect(quarantined, dismissal.status != 401);
+      expect(reauthentications, 0, reason: 'no reauthentication callback');
+      if (dismissal.status == 401 && dismissal.covered) {
+        expect(
+          find.text('Sign in again to view your library.', skipOffstage: false),
+          findsOneWidget,
+          reason: 'built under the cover',
+        );
+        expect(tester.binding.takeAnnouncements(), isEmpty);
       }
       if (dismissal.covered) {
         expect(observer.removed.where((r) => identical(r, viewerRoute)), [
@@ -1502,10 +1552,11 @@ void main() {
       }
       expect(find.byType(PhotosLibraryScreen), findsOneWidget);
       if (dismissal.status == 401) {
-        expect(
-          find.text('Sign in again to view your library.'),
-          findsOneWidget,
-        );
+        final semantics = tester.ensureSemantics();
+        await tester.pump();
+        expectLiveNotice(tester, 'Sign in again to view your library.');
+        expect(tester.binding.takeAnnouncements(), isEmpty);
+        semantics.dispose();
         expect(
           signOutCalls,
           0,
