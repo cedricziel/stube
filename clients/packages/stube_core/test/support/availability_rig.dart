@@ -80,9 +80,9 @@ class Rig {
     return removed.contains(key.toString()) ? null : stored(key);
   }
 
-  Server stored(Uri key) => registry.servers.firstWhere(
-    (s) => ServerRegistry.normalizedOrigin(s.origin) == key,
-  );
+  Server? stored(Uri key) => registry.servers
+      .where((s) => ServerRegistry.normalizedOrigin(s.origin) == key)
+      .firstOrNull;
 
   Future<http.StreamedResponse> _handle(http.BaseRequest request) {
     if (respond != null) {
