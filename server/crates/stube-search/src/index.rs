@@ -3212,34 +3212,61 @@ mod tests {
         }
     }
 
+    // Bounded ranked refill (tasks 2.2 and 2.5): a prefilter page walks the sequence in
+    // rounds past candidates the resolver omits, within the render budget.
+
     #[tokio::test]
-    async fn ranked_prefilter_201st_is_unreachable_until_refill() {
+    async fn ranked_refills_past_omitted_candidates_without_exceeding_the_result_limit() {
         let missing = refill_ids(1..=200).into_iter().collect();
         let (fixture, _) = refill_fixture(missing, false, |_| {}).await;
         refill_seed(&fixture, 201, serde_json::json!({})).await;
 
         let pages = refill_pages(&fixture, refill_listing(201), refill_query(20, None)).await;
 
-        assert_eq!(pages, [(Vec::new(), None)]);
+        assert_eq!(pages, [(refill_ids(201..=201), None)]);
     }
 
     #[tokio::test]
-    async fn ranked_prefilter_230_with_150_omitted_reaches_only_50_until_refill() {
+    async fn ranked_partial_page_after_omissions() {
+        let missing = refill_ids(1..=195).into_iter().collect();
+        let (fixture, _) = refill_fixture(missing, false, |_| {}).await;
+        refill_seed(&fixture, 205, serde_json::json!({})).await;
+
+        let pages = refill_pages(&fixture, refill_listing(205), refill_query(20, None)).await;
+
+        assert_eq!(pages, [(refill_ids(196..=205), None)]);
+    }
+
+    #[tokio::test]
+    async fn ranked_cursor_under_omissions_yields_a_non_empty_next_page() {
         let missing = refill_ids(1..=150).into_iter().collect();
         let (fixture, _) = refill_fixture(missing, false, |_| {}).await;
         refill_seed(&fixture, 230, serde_json::json!({})).await;
 
         let pages = refill_pages(&fixture, refill_listing(230), refill_query(20, None)).await;
 
-        assert_eq!(refill_sizes(&pages), [20, 20, 10]);
-        assert_eq!(
-            pages
-                .iter()
-                .map(|(_, cursor)| cursor.is_some())
-                .collect::<Vec<_>>(),
-            [true, true, false]
-        );
-        assert_eq!(refill_items(&pages), refill_ids(151..=200));
+        assert_eq!(refill_sizes(&pages), [20, 20, 20, 20]);
+        assert!(pages[..3].iter().all(|(_, cursor)| cursor.is_some()));
+        assert_eq!(pages[3].1, None);
+        assert_eq!(refill_items(&pages), refill_ids(151..=230));
+    }
+
+    #[tokio::test]
+    async fn ranked_snippets_are_built_only_for_page_items() {
+        let missing = refill_ids(1..=400).into_iter().collect();
+        let (fixture, _) = refill_fixture(missing, false, |_| {}).await;
+        refill_seed(&fixture, 420, serde_json::json!({})).await;
+        fixture.authz.listing(refill_listing(420)());
+        let recorder = Arc::new(std::sync::Mutex::new(Vec::new()));
+
+        let page = crate::query::SNIPPET_INPUT
+            .scope(recorder.clone(), fixture.search(refill_query(20, None)))
+            .await;
+
+        let ids: Vec<_> = page.items.iter().map(|hit| hit.id.uuid()).collect();
+        assert_eq!(ids, refill_ids(401..=420));
+        let received = recorder.lock().unwrap().clone();
+        assert_eq!(received, ids);
     }
 
     // Guards of group 2 (tasks 2.2, 2.3, 2.4 and 2.6) that are green before the rounds

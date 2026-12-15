@@ -212,6 +212,12 @@ pub async fn household_language(tx: &mut HouseholdTx) -> Result<String, sqlx::Er
     Ok(language.unwrap_or_else(|| "simple".to_owned()))
 }
 
+#[cfg(test)]
+tokio::task_local! {
+    /// The object ids every `snippets` call of the running test received, in call order.
+    pub(crate) static SNIPPET_INPUT: std::sync::Arc<std::sync::Mutex<Vec<Uuid>>>;
+}
+
 /// Builds snippets from at most the first 16 KiB of each indexed body.
 pub(crate) async fn snippets(
     tx: &mut HouseholdTx,
@@ -219,6 +225,12 @@ pub(crate) async fn snippets(
     query: &str,
     candidates: &[Candidate],
 ) -> Result<BTreeMap<Uuid, String>, sqlx::Error> {
+    #[cfg(test)]
+    let _ = SNIPPET_INPUT.try_with(|seen| {
+        seen.lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .extend(candidates.iter().map(|candidate| candidate.object_id));
+    });
     let ids: Vec<_> = candidates
         .iter()
         .map(|candidate| candidate.object_id)
