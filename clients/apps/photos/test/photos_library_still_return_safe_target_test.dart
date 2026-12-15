@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/semantics.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -1020,6 +1021,33 @@ void main() {
           if (covered) {
             rig.expectNoTarget(label);
             expect(rig.said(), isEmpty, reason: '$label: silent while covered');
+            if (cause == 'unauthenticated') {
+              const text = 'Sign in again to view your library.';
+              expect(
+                find.text(text, skipOffstage: false),
+                findsOneWidget,
+                reason: '$label: built while covered',
+              );
+              final exposed = <String>[];
+              void walk(SemanticsNode node) {
+                if (node.label.contains(text)) exposed.add(node.label);
+                node.visitChildren((child) {
+                  walk(child);
+                  return true;
+                });
+              }
+
+              walk(
+                tester
+                    .binding
+                    .renderViews
+                    .first
+                    .owner!
+                    .semanticsOwner!
+                    .rootSemanticsNode!,
+              );
+              expect(exposed, isEmpty, reason: '$label: not exposed covered');
+            }
             await rig.uncover('c1');
           }
           final status = cause == 'access' || cause == 'unauthenticated';
