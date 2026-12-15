@@ -21,11 +21,14 @@ import 'touch_target.dart';
 
 /// What the app has once account storage is granted.
 class _Services {
-  _Services(this.registry, this.sessions, this.selection);
+  _Services(this.registry, this.sessions, this.selection, this.discovery);
 
   final ServerRegistry registry;
   final AccountSessions sessions;
   final AccountSelection selection;
+
+  /// Keeps the active server's discovery capabilities current; bound to the open account.
+  final DiscoveryAvailability discovery;
 }
 
 /// Another signed-in account the person can open from a page that is about something else. It is
@@ -303,6 +306,10 @@ class AppRootState extends State<AppRoot> {
     log: (code) => _services?.selection.noteUnusable(code),
   );
 
+  /// The discovery coordinator, once the folder is granted; tests read what it holds.
+  @visibleForTesting
+  DiscoveryAvailability? get discovery => _services?.discovery;
+
   @override
   void initState() {
     super.initState();
@@ -410,6 +417,7 @@ class AppRootState extends State<AppRoot> {
         readFile: widget.selectionRead,
         afterWrite: widget.selectionAfterWrite,
       ),
+      DiscoveryAvailability(registry: registry, clock: widget.now),
     );
   }
 
