@@ -107,7 +107,7 @@ Photos documents SHALL carry no facets, so no facet count over `photos/asset` ex
 
 ### Requirement: The index follows asset changes
 
-Photos SHALL submit or remove an asset's document in the transaction that changes it: when derivation makes it `ready`, when its file name changes, and when it is trashed, restored, paired or unpaired. A failed submission SHALL fail and roll back the change with the retryable code `search-index-failed`.
+Photos SHALL submit or remove an asset's document in the transaction that changes it (ready, rename, trash, restore, pair, unpair); a failure SHALL roll the change back with `search-index-failed`. When a trash or restore touches more than 500 assets, the same transaction SHALL enqueue a durable `photos.search-sync` job and an enqueue failure SHALL roll it back; the job then runs asynchronously, as an explicit exception, and cannot undo the commit.
 
 #### Scenario: A new photo becomes searchable
 
@@ -136,8 +136,8 @@ Photos SHALL submit or remove an asset's document in the transaction that change
 
 #### Scenario: Bulk trash and restore
 
-- **WHEN** a folder or file holding many photos is trashed and later restored
-- **THEN** every affected photo leaves search at once and returns after its batch syncs, in batches of at most 500, with trashed photos hidden at query time before the batch runs
+- **WHEN** a folder or file holding more than 500 photos is trashed and later restored
+- **THEN** trashed photos are hidden at query time at once and restored ones return as the job's batches of at most 500 commit; if the job fails it retries from the same cursor and never undoes the restore, and a household owner or admin's reindex repairs what it left
 
 #### Scenario: Existing library
 
@@ -185,7 +185,7 @@ The search screen SHALL distinguish no matches, denied access, a disabled Photos
 #### Scenario: No matches
 
 - **WHEN** the first page has no items and `GET /api/v1/household/modules` lists `photos`
-- **THEN** the no-matches state is shown without claiming the library is empty, and points to a household owner or admin rebuilding the search index; the Library bucket list is never requested
+- **THEN** the no-matches state is shown without claiming the library is empty, says photos you hid are not searched, and points to a household owner or admin rebuilding the search index; the Library bucket list is never requested
 
 #### Scenario: Photos is disabled
 
@@ -327,10 +327,15 @@ The Photos app SHALL offer Search only while discovery of the active server list
 - **WHEN** a refresh response names another normalized `public_url` or `openid-configuration` link
 - **THEN** it counts as failed: origin, links, metadata, pin and capability are unchanged, Search is not newly enabled, no OpenID metadata is fetched, and only the existing confirmed switch, which validates the issuer, can change the server
 
+#### Scenario: Fresh cycle after an identity change
+
+- **WHEN** the account switches, a server switch is confirmed, or the session is replaced, reauthentication included
+- **THEN** a fresh pending capability cycle starts at once, the old results and query are discarded, nothing is sent until it confirms, and a fresh user submit then works without backgrounding
+
 #### Scenario: Submit or resume while capability is unconfirmed
 
 - **WHEN** a person submits, or launch, foreground or retry would resume a query, while the refresh is pending, has failed, or succeeded without `photos/asset` or for a changed identity
-- **THEN** no search request is sent and nothing is queued for later; pending disables submit with loading, failure shows the retryable "cannot confirm search on this server" state, and no matches is never shown
+- **THEN** no search request is sent and nothing is queued for later; pending disables submit with loading, failure shows the retryable "cannot confirm search on this server" state, a successful manual retry confirms the cycle and re-runs no query, and no matches is never shown
 
 #### Scenario: Rollback during a query
 
