@@ -50,7 +50,7 @@ pub(crate) enum Input {
 
 /// The inputs every record must carry, with whether `Empty` is a legitimate value: the
 /// content manifest shared by both builds.
-const REQUIRED_INPUTS: [(&str, bool); 10] = [
+const REQUIRED_INPUTS: [(&str, bool); 11] = [
     ("image_tag", false),
     ("image_digest", false),
     ("support_hash", false),
@@ -59,6 +59,7 @@ const REQUIRED_INPUTS: [(&str, bool); 10] = [
     ("profile", false),
     ("features", false),
     ("seed", false),
+    ("toolchain", false),
     ("rustflags", true),
     ("stube_env", true),
 ];
@@ -70,7 +71,64 @@ fn is_git_hash(value: &str) -> bool {
     value.len() == 40 && value.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
-/// Checks that every mandatory input is present and well formed.
+/// Whether `value` is the full output of `rustc -vV`: the `rustc` banner and the release,
+/// commit hash, commit date, host and LLVM version, each well formed. A channel name such as
+/// `stable` pins nothing, so it is not an identity.
+fn is_rustc_identity(value: &str) -> bool {
+    let mut lines = value.lines();
+    if !lines
+        .next()
+        .is_some_and(|banner| banner.starts_with("rustc "))
+    {
+        return false;
+    }
+    let field = |name: &str| {
+        value
+            .lines()
+            .filter_map(|line| line.strip_prefix(name)?.strip_prefix(": "))
+            .collect::<Vec<_>>()
+    };
+    let one = |name: &str, ok: fn(&str) -> bool| matches!(field(name)[..], [v] if ok(v));
+    let dotted = |v: &str, parts: usize| {
+        let core = v.split('-').next().unwrap_or_default();
+        let numbers: Vec<&str> = core.split('.').collect();
+        numbers.len() == parts
+            && numbers
+                .iter()
+                .all(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+    };
+    one("commit-hash", is_git_hash)
+        && one("commit-date", |v| {
+            v.len() == 10
+                && v.bytes().enumerate().all(|(i, b)| {
+                    if i == 4 || i == 7 {
+                        b == b'-'
+                    } else {
+                        b.is_ascii_digit()
+                    }
+                })
+        })
+        && one("host", |v| !v.is_empty() && !v.contains(' '))
+        && matches!(field("release")[..], [v] if dotted(v, 3))
+        && matches!(field("LLVM version")[..], [v] if dotted(v, 3) || dotted(v, 2))
+}
+
+/// The input a producer records for the toolchain: the full `rustc -vV` output of the
+/// compiler that built the test binary, line endings normalized and the trailing newline
+/// dropped. Anything that is not that output is refused, never recorded as a guess.
+pub(crate) fn toolchain_input(rustc_vv: &str) -> Result<Input, RecordError> {
+    let text = rustc_vv.replace("\r\n", "\n").trim_end().to_owned();
+    if is_rustc_identity(&text) {
+        Ok(Input::Value(text))
+    } else {
+        Err(RecordError::Inputs(TOOLCHAIN_REJECTED.to_owned()))
+    }
+}
+
+const TOOLCHAIN_REJECTED: &str = "input toolchain is not the full `rustc -vV` output";
+
+/// Checks that every mandatory input is present and well formed: a missing, empty, blank or
+/// malformed input is rejected here, and a difference between builds in `check_record`.
 pub(crate) fn validate_inputs(inputs: &BTreeMap<String, Input>) -> Result<(), RecordError> {
     for (key, may_be_empty) in REQUIRED_INPUTS {
         match inputs.get(key) {
@@ -86,6 +144,9 @@ pub(crate) fn validate_inputs(inputs: &BTreeMap<String, Input>) -> Result<(), Re
                     return Err(RecordError::Inputs(format!(
                         "input {key} is not a git hash"
                     )));
+                }
+                if key == "toolchain" && !is_rustc_identity(value) {
+                    return Err(RecordError::Inputs(TOOLCHAIN_REJECTED.to_owned()));
                 }
                 if key == "image_digest" && !value.starts_with("sha256:") {
                     return Err(RecordError::Inputs(
@@ -130,7 +191,7 @@ pub(crate) struct TimingRecord {
 pub(crate) enum RecordError {
     /// A block is missing, repeated, or ran in the wrong order or on the wrong build.
     Blocks(String),
-    /// Records of one gate disagree on the bound inputs.
+    /// A bound input is missing, empty or malformed, or the records of one gate disagree on it.
     Inputs(String),
     /// A record's warm-ups or shape differ from the procedure.
     Shape(String),
@@ -150,7 +211,7 @@ impl fmt::Display for RecordError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Blocks(why) => write!(f, "blocks: {why}"),
-            Self::Inputs(why) => write!(f, "bound inputs differ: {why}"),
+            Self::Inputs(why) => write!(f, "bound inputs missing, malformed or differing: {why}"),
             Self::Shape(why) => write!(f, "record shape: {why}"),
             Self::Queries(why) => write!(f, "query identity: {why}"),
             Self::Nonce(why) => write!(f, "nonce: {why}"),
@@ -400,6 +461,7 @@ mod tests {
     const HASH_A: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
     const HASH_B: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
     const HASH_C: &str = "cccccccccccccccccccccccccccccccccccccccc";
+    const TOOLCHAIN: &str = "rustc 1.95.0 (aaaaaaaaa 2026-04-14)\nbinary: rustc\ncommit-hash: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\ncommit-date: 2026-04-14\nhost: x86_64-unknown-linux-gnu\nrelease: 1.95.0\nLLVM version: 21.1.1";
 
     fn inputs() -> BTreeMap<String, Input> {
         let value = |text: &str| Input::Value(text.to_owned());
@@ -418,6 +480,7 @@ mod tests {
             ("profile".to_owned(), value("release")),
             ("features".to_owned(), value("default")),
             ("seed".to_owned(), value("0")),
+            ("toolchain".to_owned(), value(TOOLCHAIN)),
             ("rustflags".to_owned(), Input::Empty),
             ("stube_env".to_owned(), Input::Empty),
         ])
@@ -626,6 +689,108 @@ mod tests {
             broken("rustflags", Input::Empty).is_ok(),
             "an explicit empty setting is recorded"
         );
+    }
+
+    fn with_toolchain(input: Option<Input>) -> Result<(), RecordError> {
+        let mut records = full_set(|_| 1_000);
+        for record in &mut records {
+            match &input {
+                Some(input) => record.inputs.insert("toolchain".to_owned(), input.clone()),
+                None => record.inputs.remove("toolchain"),
+            };
+        }
+        gate(&records).map(|_| ())
+    }
+
+    #[test]
+    fn a_record_without_the_toolchain_is_rejected_and_the_message_says_so() {
+        let error = with_toolchain(None).unwrap_err();
+
+        assert_eq!(
+            error,
+            RecordError::Inputs("missing input toolchain".to_owned())
+        );
+        assert_eq!(
+            error.to_string(),
+            "bound inputs missing, malformed or differing: missing input toolchain"
+        );
+        assert_eq!(
+            with_toolchain(Some(Input::Empty)),
+            Err(RecordError::Inputs("input toolchain is empty".to_owned()))
+        );
+    }
+
+    #[test]
+    fn a_channel_or_partial_toolchain_is_not_an_identity() {
+        let reject = |text: &str| {
+            assert_eq!(
+                with_toolchain(Some(Input::Value(text.to_owned()))),
+                Err(RecordError::Inputs(
+                    "input toolchain is not the full `rustc -vV` output".to_owned()
+                )),
+                "{text:?}"
+            );
+        };
+        reject("stable");
+        reject("1.95.0");
+        reject("rustc 1.95.0");
+        for field in [
+            "commit-hash",
+            "commit-date",
+            "host",
+            "release",
+            "LLVM version",
+        ] {
+            let without: Vec<&str> = TOOLCHAIN
+                .lines()
+                .filter(|line| !line.starts_with(field))
+                .collect();
+            reject(&without.join("\n"));
+        }
+        reject(&TOOLCHAIN.replace("commit-hash: aaaa", "commit-hash: zzzz"));
+        reject(&TOOLCHAIN.replace("commit-date: 2026-04-14", "commit-date: April"));
+        reject(&TOOLCHAIN.replace("release: 1.95.0", "release: stable"));
+        reject(&TOOLCHAIN.replace("LLVM version: 21.1.1", "LLVM version: new"));
+        reject(&TOOLCHAIN.replace("rustc 1.95.0", "cargo 1.95.0"));
+    }
+
+    #[test]
+    fn the_full_rustc_output_is_the_recorded_toolchain() {
+        assert_eq!(
+            with_toolchain(Some(Input::Value(TOOLCHAIN.to_owned()))),
+            Ok(())
+        );
+    }
+
+    #[test]
+    fn the_producer_records_the_full_output_and_refuses_anything_else() {
+        let crlf = format!("{}\r\n", TOOLCHAIN.replace('\n', "\r\n"));
+
+        assert_eq!(
+            toolchain_input(&format!("{TOOLCHAIN}\n")),
+            Ok(Input::Value(TOOLCHAIN.to_owned()))
+        );
+        assert_eq!(
+            toolchain_input(&crlf),
+            Ok(Input::Value(TOOLCHAIN.to_owned()))
+        );
+        assert_eq!(
+            toolchain_input("stable"),
+            Err(RecordError::Inputs(TOOLCHAIN_REJECTED.to_owned()))
+        );
+    }
+
+    #[test]
+    fn builds_on_different_toolchains_are_not_recorded() {
+        let mut records = full_set(|_| 1_000);
+        for record in records.iter_mut().filter(|r| r.build == Build::Candidate) {
+            record.inputs.insert(
+                "toolchain".to_owned(),
+                Input::Value(TOOLCHAIN.replace("1.95.0", "1.96.0")),
+            );
+        }
+
+        assert!(matches!(gate(&records), Err(RecordError::Inputs(_))));
     }
 
     #[test]
