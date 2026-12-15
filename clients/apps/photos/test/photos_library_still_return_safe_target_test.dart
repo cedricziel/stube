@@ -1418,23 +1418,50 @@ void main() {
             ..addAll([
               for (final t in [_a, _b, _c]) idOf(rig.tile(t)),
             ]);
+          Set<int> liveIds() {
+            final ids = <int>{};
+            void walk(SemanticsNode node) {
+              ids.add(node.id);
+              node.visitChildren((child) {
+                walk(child);
+                return true;
+              });
+            }
+
+            walk(
+              tester
+                  .binding
+                  .renderViews
+                  .first
+                  .owner!
+                  .semanticsOwner!
+                  .rootSemanticsNode!,
+            );
+            return ids;
+          }
+
+          // Every focus event the Navigator sends, and whether its node was
+          // live in the semantics tree at the moment it was sent.
           final sent = <int?>[];
+          final liveAtSend = <bool>[];
           tester.binding.defaultBinaryMessenger
               .setMockDecodedMessageHandler<dynamic>(
                 SystemChannels.accessibility,
                 (message) async {
                   if (message case {'type': 'focus'}) {
                     sent.add(message['nodeId'] as int?);
+                    liveAtSend.add(liveIds().contains(message['nodeId']));
                   }
                   return null;
                 },
               );
+          final seeded = idOf(rig.tile(_a));
           // The platform reports that the screen reader is on tile A.
           await tester.binding.defaultBinaryMessenger.handlePlatformMessage(
             SystemChannels.accessibility.name,
             SystemChannels.accessibility.codec.encodeMessage(<String, Object?>{
               'type': 'didGainFocus',
-              'nodeId': idOf(rig.tile(_a)),
+              'nodeId': seeded,
             }),
             (_) {},
           );
@@ -1451,33 +1478,17 @@ void main() {
           await tester.pump(const Duration(milliseconds: 500));
           await tester.pumpAndSettle();
           expect(rig.gridRequests, requested, reason: '$label: no refetch');
-          final live = <int>{};
-          void walk(SemanticsNode node) {
-            live.add(node.id);
-            node.visitChildren((child) {
-              walk(child);
-              return true;
-            });
-          }
-
-          walk(
-            tester
-                .binding
-                .renderViews
-                .first
-                .owner!
-                .semanticsOwner!
-                .rootSemanticsNode!,
-          );
+          final live = liveIds();
+          expect(sent, [seeded], reason: '$label: one event, for the seed');
           if (flow == 'back') {
-            final a = idOf(rig.tile(_a));
-            expect(sent, contains(a), reason: '$label: control');
-            expect(live, contains(a), reason: '$label: Back keeps A live');
+            expect(liveAtSend, [true], reason: '$label: control live at send');
+            expect(live, contains(seeded), reason: '$label: Back keeps A live');
           } else {
+            expect(liveAtSend, [false], reason: '$label: stale at send');
             expect(
-              sent.where(live.contains),
-              isEmpty,
-              reason: '$label: sent $sent names no live node',
+              live,
+              isNot(contains(seeded)),
+              reason: '$label: stale after',
             );
           }
           // The denial quarantined B; every other tile stays accessible.
