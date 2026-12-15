@@ -802,6 +802,20 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
       _clearForSessionLoss();
       return;
     }
+    if (preserveDeferredRetryIntent && _retryIsBlocked) {
+      // A pull inside a cooldown invalidates nothing: the visible month stays
+      // authorized, and the deadline rechecks the index and then retries the
+      // Older month that was queued.
+      final queuedMonth = _hasDeferredRetryIntent ? null : _retryMonth;
+      final queuedSource = queuedMonth == null ? null : _retryMonthSourceKey;
+      _scheduleRetryAtDeadline(
+        refreshIndex: true,
+        olderSourceKey: queuedSource,
+        retryMonth: queuedMonth,
+        retrySourceKey: queuedSource,
+      );
+      return;
+    }
     final generationBeforeRefresh = _loader.refreshGeneration();
     widget.onRefreshStarted?.call();
     final requestRefreshGeneration = _loader.refreshGeneration();
@@ -859,19 +873,7 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
       _clearDeferredRetryIntent();
     }
     if (_retryIsBlocked) {
-      // A pull during an Older-month cooldown keeps that month queued, so
-      // the deadline rechecks the index and then retries the same month.
-      final queuedMonth =
-          preserveDeferredRetryIntent && !_hasDeferredRetryIntent
-          ? _retryMonth
-          : null;
-      final queuedSource = queuedMonth == null ? null : _retryMonthSourceKey;
-      _scheduleRetryAtDeadline(
-        refreshIndex: true,
-        olderSourceKey: queuedSource,
-        retryMonth: queuedMonth,
-        retrySourceKey: queuedSource,
-      );
+      _scheduleRetryAtDeadline(refreshIndex: true);
       return;
     }
     final deferred = _takeDeferredRetryIntent();

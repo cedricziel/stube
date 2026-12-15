@@ -5617,6 +5617,7 @@ void main() {
     await tester.pump();
     expect((indexReads, juneReads), (1, 1), reason: 'queued, not early');
 
+    final generationBeforePull = refreshGeneration;
     final scroll = find.byType(Scrollable).first;
     await tester.dragFrom(
       tester.getTopLeft(scroll) + const Offset(12, 12),
@@ -5627,9 +5628,23 @@ void main() {
     await pumpUpdates(tester);
     expect((indexReads, juneReads), (1, 1), reason: 'no early retry');
     expect(find.text('Retry in 30 s'), findsOneWidget);
+    expect(
+      refreshGeneration,
+      generationBeforePull,
+      reason: 'a pull inside the cooldown invalidates nothing',
+    );
+    expect(find.text('Rendered 2026-07'), findsOneWidget);
+    expect(find.text(julyId), findsOneWidget);
 
-    now = now.add(const Duration(seconds: 31));
-    await tester.pump(const Duration(seconds: 31));
+    now = now.add(const Duration(seconds: 10));
+    await tester.pump(const Duration(seconds: 10));
+    await pumpUpdates(tester);
+    expect((indexReads, juneReads), (1, 1), reason: 'still cooling down');
+    expect(find.text('Rendered 2026-07'), findsOneWidget);
+    expect(find.text(julyId), findsOneWidget);
+
+    now = now.add(const Duration(seconds: 21));
+    await tester.pump(const Duration(seconds: 21));
     await pumpUpdates(tester);
     expect((indexReads, juneReads), (2, 2));
     expect(order.indexOf('index:2'), lessThan(order.indexOf('june:2')));
