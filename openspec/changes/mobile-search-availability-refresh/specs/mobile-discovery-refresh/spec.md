@@ -8,7 +8,7 @@ Defines how a signed-in Stube app learns the current discovery capabilities of i
 
 ### Requirement: A refresh is a separate read-only fetch
 
-The app SHALL refresh the active server's discovery with its own credential-free request to `/.well-known/stube` and return its capability members: every top-level member except the reserved `name`, `version`, `public_url`, `modules` and `links` (`discovery.rs:16`), which SHALL never be capabilities. A refresh SHALL NOT call `add`, `confirmSwitch` or `_accept`, write the stored server or start sign-in, and keeps the 15 s and 256 KiB bounds.
+The app SHALL refresh the active server's discovery with its own credential-free request to `/.well-known/stube` and return its capabilities: top-level members named `[a-z][a-z0-9-]*` whose value is a JSON object, never the reserved `name`, `version`, `public_url`, `modules` and `links` (`discovery.rs:16`); other members are ignored. A refresh SHALL NOT call `add`, `confirmSwitch` or `_accept`, write the stored server or start sign-in, and keeps the 15 s and 256 KiB bounds.
 
 #### Scenario: Capability appears after a server upgrade
 
@@ -20,10 +20,15 @@ The app SHALL refresh the active server's discovery with its own credential-free
 - **WHEN** a trigger sends a refresh request (row 7)
 - **THEN** that one request goes to `<origin>/.well-known/stube` with no `Authorization` header and no cookie, and none goes to any `openid-configuration` link; the document is public and identical for every caller, so there is no authorization to deny
 
-#### Scenario: Reserved members are never capabilities
+#### Scenario: Only object members are capabilities
 
-- **WHEN** a succeeded document carries `name`, `version`, `public_url`, `modules`, `links` and `search`
-- **THEN** the fetch returns only `search`, and `capability` of any reserved name is never `supported`
+- **WHEN** a succeeded document carries the reserved members, `search` as an object, `beta: true`, `list: []` and `Bad_Name: {}`
+- **THEN** the fetch returns only `search`; the others are ignored, and `capability` of a reserved or ignored name is never `supported`
+
+#### Scenario: A malformed reserved member
+
+- **WHEN** `name` or `version` is not a string, `modules` is not an array, `links` is not an object of strings, or `public_url` is present and not a string
+- **THEN** the round is `failed(notAStubeDocument)` before any identity comparison, nothing is written or offered and no capability is read from it; a string `public_url` of another origin is still `serverIdentityChanged`
 
 ### Requirement: Redirects are not followed
 
@@ -40,7 +45,7 @@ For each capability name the app SHALL expose `supported`, `unsupported`, `unkno
 
 #### Scenario: Member present or absent
 
-- **WHEN** a round succeeds and the document has the member, or lacks it (an older server of the same version, or no capability members at all)
+- **WHEN** a round succeeds and the document has the member, or lacks it (an older server of the same version, or no capability objects at all)
 - **THEN** the state is `supported`, or `unsupported` and no feature depending on it is offered
 
 #### Scenario: Pending round
@@ -57,10 +62,10 @@ For each capability name the app SHALL expose `supported`, `unsupported`, `unkno
 
 The app SHALL run a round on launch, foreground, account change, confirmed server switch, session replacement or reauthentication (one trigger: both replace the session) and manual retry. A trigger that sends fetches the active server once and ends `succeeded` or `failed`; one that sends nothing ends as its table row says (joined, reused, held, `storedServerChanged`, no-op). A pending status SHALL have a request in flight. Launch and identity triggers start a new generation.
 
-#### Scenario: Each sending trigger reaches a terminal status
+#### Scenario: Every caller reaches one terminal outcome
 
-- **WHEN** each of the six triggers sends against a fake server (row 7)
-- **THEN** each performs one request and ends `succeeded` or `failed`, and none leaves the round pending
+- **WHEN** each of the six triggers sends against a fake server (row 7), and a joiner, a reuser and a trigger with nothing bound arrive around it
+- **THEN** each sender performs one request and ends `succeeded` or `failed`; a joiner gets that round's own terminal result flagged `shared`, or `discarded` as `superseded`, `identityChanged` or `unbound` if the round ends first, and never another round's outcome; a reuser gets the reused result; row 1 is a no-op; none stays pending
 
 #### Scenario: Identity triggers start a clean generation
 
@@ -103,7 +108,7 @@ Per origin the app SHALL have at most one applicable request in flight. A manual
 
 #### Scenario: A hold that ends inside the success's window
 
-- **WHEN** round R sends and succeeds at t=0, a dropped reply sets a hold until t=1.0, and a foreground arrives at 0.5, and in separate runs at 1.0 and at 1.5 (rows 3, 4)
+- **WHEN** round R sends and succeeds at t=0, a dropped reply sets a hold until t=1.0, and a foreground arrives at 0.5, at 1.0 or at 1.5, each in its own run from t=0 (rows 3, 4)
 - **THEN** the 0.5 foreground returns a held result with the snapshot unchanged and zero requests; the 1.0 and 1.5 foregrounds find no hold ahead and, as R is a success within 2 seconds, take row 4 before row 7: they reuse R (`shared` reused, not held) and send nothing
 
 #### Scenario: A hold over an in-flight round joins it
@@ -113,7 +118,7 @@ Per origin the app SHALL have at most one applicable request in flight. A manual
 
 #### Scenario: Hold expiry takes precedence over reuse
 
-- **WHEN** a round gets 429 `Retry-After: 1` at t=0 and a foreground arrives at 0.5, 0.999, 1.0 and 1.5 seconds (rows 3, 7)
+- **WHEN** a round gets 429 `Retry-After: 1` at t=0 and a foreground arrives at 0.5, 0.999, 1.0 or 1.5 seconds, each in its own run from t=0 (rows 3, 7)
 - **THEN** the first two send nothing and return held results (`heldUntil` = 1; the snapshot is already `failed(rateLimited)`), the others, at the deadline or after it, each send a fresh request that is not held (the finished `rateLimited` round is never reused, even within 2 seconds), and the held ones started no window
 
 #### Scenario: Joined and reused results are shared
@@ -130,20 +135,20 @@ Per origin the app SHALL have at most one applicable request in flight. A manual
 
 The coordinator alone SHALL issue and compare the generation, incrementing it on every identity trigger. A reply SHALL be applied only if identity, generation and request id still match after the headers, after the body read and before apply; otherwise it is dropped with no state, confirmation or last-known write. Only the current round's reply SHALL read the stored server or unbind. Last-known values are keyed by normalized origin and account key.
 
-#### Scenario: Reply after an account change
+#### Scenario: Reply after an account change, session replacement, switch or sign-out
 
-- **WHEN** account A's request is in flight, the active account becomes B, and A's reply arrives
-- **THEN** it is discarded, B's round is pending with its own request, A's result never confirms B, and B cannot read A's last known value
+- **WHEN** account A's request is in flight and the active account becomes B, the session is replaced, a switch is confirmed or A signs out, and A's reply arrives
+- **THEN** it is discarded and writes no last-known value, a new generation fetches again with its own request, A's result never confirms B, B cannot read A's last known value, and a signed-out account is `idle` with its last known values forgotten
 
-#### Scenario: Reply after session replacement, switch or sign-out
+#### Scenario: A reply that resolves after another identity is bound
 
-- **WHEN** the session is replaced, a switch is confirmed or the account signs out while a request is in flight
-- **THEN** the old reply is discarded and writes no last-known value, a new generation fetches again, and a signed-out account is `idle` with its last known values forgotten
+- **WHEN** X's round is in flight with its headers arrived and a streamed body held, or X was removed from the registry, Y is bound with its own round, and X's reply then completes
+- **THEN** the generation check drops it before any registry lookup: `storedNow` is never called, nothing unbinds, X's Retry-After is recorded under X's key, and Y's round completes normally
 
-#### Scenario: A body read that completes after another identity is bound
+#### Scenario: The coordinator re-checks after the fetch resolves
 
-- **WHEN** X's headers arrived, its streamed body read is held, Y is bound with its own round and X's body read then completes
-- **THEN** the generation check after the read drops it: `storedNow` is never called, nothing unbinds, X's Retry-After is recorded under X's key, and Y completes normally
+- **WHEN** X's stored server is removed, X's fetch resolves `storedServerChanged`, and `bind(Y)` runs synchronously before the coordinator continues, with no await between them
+- **THEN** the coordinator's own generation and request id check after the await fails, so X's result is not applied and does not unbind Y: Y stays bound with its round pending, and X's Retry-After is still recorded
 
 #### Scenario: The stored server is gone or changed
 
@@ -155,11 +160,6 @@ The coordinator alone SHALL issue and compare the generation, incrementing it on
 - **WHEN** the stored `public_url` or `openid-configuration` link changes after the request was sent and before its reply arrives, for example because `registry.add` rewrote it on a person's retry of a refused launch
 - **THEN** the reply is compared with the stored server read once at reply time (a link equal to the new stored one is accepted, one equal only to the old one is `serverIdentityChanged`, a removed or other-origin stored server is `storedServerChanged`), and the rewrite itself confirms nothing
 
-#### Scenario: An old round for a removed server
-
-- **WHEN** a round for server X is in flight, X is removed, Y is bound with its own round in flight, and X's reply arrives
-- **THEN** it is dropped by generation before any registry lookup: no lookup call, no unbind, Y's round untouched, and Y completes normally
-
 #### Scenario: Retry-After in a dropped reply
 
 - **WHEN** a superseded, identity-changed, unbound or `storedServerChanged` reply carries 429 or 503 with `Retry-After`
@@ -167,8 +167,8 @@ The coordinator alone SHALL issue and compare the generation, incrementing it on
 
 #### Scenario: No usable stored server before the request
 
-- **WHEN** a bind, foreground or manual retry would send and no stored server has the round's key, or the one found does not normalize to it (row 6)
-- **THEN** zero requests are sent, it ends `storedServerChanged` by the same path as at reply time, the coordinator is idle and unbound and never pending, and nothing is offered
+- **WHEN** a bind, foreground or manual retry that does not join a round finds no stored server for the round's key, or one that does not normalize to it (row 6), even while a hold is ahead or a success is reusable
+- **THEN** row 6 is tried before rows 3, 4 and 5: zero requests are sent, it ends `storedServerChanged` by the same path as at reply time, the coordinator is idle and unbound and never pending, nothing is offered, the result carries no held marker and no earlier snapshot is kept
 
 #### Scenario: Recovery after the stored server changed
 
@@ -186,18 +186,13 @@ Sign-out and a confirmed server switch SHALL unbind availability: the state beco
 
 #### Scenario: Nothing from the previous identity is shown
 
-- **WHEN** account A on server X signs out, or a switch to server Y is confirmed, and no account of Y is signed in yet, and a foreground or manual retry then arrives (rows 1, 2)
-- **THEN** no capability of A or X is offered, readable or sent while unbound, and the request count stays unchanged
+- **WHEN** account A on server X signs out, or a switch to server Y is confirmed, no account of Y is signed in yet, or a coordinator was never bound, and a foreground or manual retry then arrives (rows 1, 2)
+- **THEN** it is idle, every capability is `unknown`, no capability of A or X is offered, readable or sent, and the request count stays unchanged
 
 #### Scenario: Bind after sign-in
 
 - **WHEN** an account then signs in on server Y
 - **THEN** the request count is still unchanged until the bind, then that identity is bound, a new generation starts, one request goes to Y (row 7, or none if Y's origin is held, row 3), and only its own success confirms
-
-#### Scenario: Nothing bound yet
-
-- **WHEN** a coordinator has never been bound and a foreground or manual retry arrives (row 1)
-- **THEN** it is idle, every capability is `unknown`, nothing is offered and zero requests are sent
 
 ### Requirement: A held trigger is observable and confirms nothing
 
@@ -229,13 +224,8 @@ A failed round SHALL keep the last known capability, origin, links, metadata and
 
 #### Scenario: A hold blocks every same-origin trigger that would send
 
-- **WHEN** a round gets 429 or 503 with `Retry-After: 120`, then a foreground (also more than 2 seconds later), manual retry, account change, session replacement and confirmed switch to the same origin each arrive within the 120 seconds, and another origin is fetched too (row 3)
-- **THEN** each same-origin trigger returns a held result with the original deadline at once (a bind also ends `failed(rateLimited, retryAt)` with its confirmation cleared) and the request count stays one, while the other origin is not held and sends
-
-#### Scenario: Passing the deadline alone sends nothing
-
-- **WHEN** the injected clock is advanced past the `Retry-After` deadline and no trigger arrives
-- **THEN** the request count stays one, and the next qualifying trigger makes it two
+- **WHEN** a round gets 429 or 503 with `Retry-After: 120`, then a foreground (also more than 2 seconds later), manual retry, account change, session replacement and confirmed switch to the same origin each arrive within the 120 seconds, another origin is fetched too (row 3), and in a separate run the clock only passes the deadline with no trigger
+- **THEN** each same-origin trigger returns a held result with the original deadline at once (a bind also ends `failed(rateLimited, retryAt)` with its confirmation cleared) and the request count stays one, the other origin is not held and sends, and passing the deadline alone sends nothing: the next qualifying trigger makes the count two
 
 #### Scenario: Manual retry and identity triggers after a failure without a hold
 
@@ -248,13 +238,8 @@ A refresh whose response names another `public_url` origin, omits one the stored
 
 #### Scenario: Another `public_url` or link
 
-- **WHEN** the response names `https://other.example` as `public_url`, or a different `openid-configuration` link, while stored metadata is fresh or stale
-- **THEN** the round is failed, the stored server, links, metadata and pin are untouched, no OpenID metadata is fetched, no prompt opens, and the capability is not newly offered
-
-#### Scenario: Only the OIDC link changed
-
-- **WHEN** `public_url` matches but the `openid-configuration` link differs
-- **THEN** it is `serverIdentityChanged` and nothing is written, where `add()` would have overwritten the stored link
+- **WHEN** the response names `https://other.example` as `public_url`, or a different `openid-configuration` link (also when only the link differs and `public_url` matches), while stored metadata is fresh or stale
+- **THEN** the round is `serverIdentityChanged`, the stored server, links, metadata and pin are untouched (where `add()` would have overwritten the link), no OpenID metadata is fetched, no prompt opens, and the capability is not newly offered
 
 #### Scenario: Equivalent and different spellings
 
