@@ -97,6 +97,125 @@ void main() {
     handle.dispose();
   });
 
+  for (final (name, theme) in <(String, ThemeData)>[
+    ('day', StubeTheme.light()),
+    ('evening', StubeTheme.dark()),
+  ]) {
+    testWidgets('photos_library_title_shares_the_bar_with_account_in_$name', (
+      tester,
+    ) async {
+      _sizeView(tester, const Size(390, 844));
+      final semantics = tester.ensureSemantics();
+      var opened = 0;
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: theme,
+          home: PhotosLibraryNavigation(
+            library: const Text('Library slot'),
+            albums: const Text('Albums slot'),
+            accountName: 'Alex',
+            onAccount: () => opened++,
+          ),
+        ),
+      );
+
+      final bar = find.byType(AppBar);
+      final title = find.descendant(of: bar, matching: find.text('Library'));
+      expect(title, findsOneWidget);
+      final account = find.descendant(
+        of: bar,
+        matching: find.byTooltip('Account'),
+      );
+      expect(account, findsOneWidget);
+      expect(
+        tester.getSemantics(title).getSemanticsData().flagsCollection.isHeader,
+        isTrue,
+      );
+      expect(
+        tester.getRect(title).right,
+        lessThanOrEqualTo(tester.getRect(account).left),
+        reason: 'the title leads; Account stays at the trailing edge',
+      );
+      expect(tester.getSize(account).width, greaterThanOrEqualTo(48));
+      expect(tester.getSize(account).height, greaterThanOrEqualTo(48));
+      expect(tester.getSize(bar).height, kToolbarHeight);
+      expect(
+        find.descendant(
+          of: find.byType(NavigationBar),
+          matching: find.text('Library'),
+        ),
+        findsOneWidget,
+      );
+      await tester.tap(account);
+      expect(opened, 1);
+      semantics.dispose();
+    });
+  }
+
+  testWidgets('photos_albums_has_no_title_in_the_bar', (tester) async {
+    _sizeView(tester, const Size(390, 844));
+    await tester.pumpWidget(_app());
+
+    await tester.tap(
+      find.descendant(
+        of: find.byType(NavigationBar),
+        matching: find.text('Albums'),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final bar = find.byType(AppBar);
+    expect(tester.widget<AppBar>(bar).title, isNull);
+    expect(
+      find.descendant(of: bar, matching: find.text('Library')),
+      findsNothing,
+    );
+    expect(
+      find.descendant(of: bar, matching: find.byTooltip('Account')),
+      findsOneWidget,
+    );
+    expect(tester.getSize(bar).height, kToolbarHeight);
+
+    await tester.tap(
+      find.descendant(
+        of: find.byType(NavigationBar),
+        matching: find.text('Library'),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(
+      find.descendant(of: bar, matching: find.text('Library')),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('photos_library_title_and_navigation_fit_at_320dp_and_2x_text', (
+    tester,
+  ) async {
+    _sizeView(tester, const Size(320, 640), textScale: 2);
+    await tester.pumpWidget(_app());
+
+    final title = find.descendant(
+      of: find.byType(AppBar),
+      matching: find.text('Library'),
+    );
+    final account = find.byTooltip('Account');
+    expect(title, findsOneWidget);
+    expect(tester.getSize(account).width, greaterThanOrEqualTo(48));
+    expect(tester.getSize(account).height, greaterThanOrEqualTo(48));
+    expect(
+      tester.getRect(title).right,
+      lessThanOrEqualTo(tester.getRect(account).left),
+    );
+    final bar = find.byType(NavigationBar);
+    for (final label in ['Library', 'Albums']) {
+      final tab = find.descendant(of: bar, matching: find.text(label));
+      expect(tab, findsOneWidget);
+      expect(tester.getRect(tab).bottom, lessThanOrEqualTo(640));
+    }
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('photos_library_account_avatar_opens_existing_picker', (
     tester,
   ) async {
@@ -281,9 +400,20 @@ void main() {
     var opened = 0;
     await tester.pumpWidget(_app(onAccount: () => opened++));
 
-    expect(find.byType(NavigationRail), findsOneWidget);
-    expect(find.text('Library'), findsOneWidget);
-    expect(find.text('Albums'), findsOneWidget);
+    final rail = find.byType(NavigationRail);
+    expect(rail, findsOneWidget);
+    expect(
+      find.descendant(of: rail, matching: find.text('Library')),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(of: rail, matching: find.text('Albums')),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(of: find.byType(AppBar), matching: find.text('Library')),
+      findsOneWidget,
+    );
     await tester.tap(find.byType(IconButton));
     expect(opened, 1);
     expect(tester.takeException(), isNull);

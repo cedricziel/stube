@@ -85,6 +85,10 @@ class PhotosLibraryMonthGrid extends StatelessWidget {
     final localizations = MaterialLocalizations.of(context);
     final dayGroups = _groupByLocalDay(items);
     final monthLabel = localizations.formatMonthYear(_monthFromKey(bucketKey));
+    final count = _countLabel(
+      localizations,
+      dayGroups.fold(0, (total, group) => total + group.items.length),
+    );
     final positions = <String, (int, int)>{
       for (var g = 0; g < dayGroups.length; g++)
         for (var i = 0; i < dayGroups[g].items.length; i++)
@@ -112,17 +116,11 @@ class PhotosLibraryMonthGrid extends StatelessWidget {
                   tokens.space5,
                   tokens.space2,
                 ),
-                child: Focus(
-                  focusNode: headingFocus,
-                  skipTraversal: true,
-                  child: Text(
-                    monthLabel,
-                    key: const ValueKey('photos-library-month-heading'),
-                    style: compactHeading
-                        ? Theme.of(context).textTheme.titleMedium
-                        : Theme.of(context).textTheme.headlineSmall,
-                    softWrap: true,
-                  ),
+                child: _PhotosLibraryMonthBlock(
+                  monthLabel: monthLabel,
+                  count: count,
+                  compact: compactHeading,
+                  headingFocus: headingFocus,
                 ),
               ),
             ),
@@ -137,8 +135,10 @@ class PhotosLibraryMonthGrid extends StatelessWidget {
                   ),
                   child: Semantics(
                     header: true,
+                    label: localizations.formatFullDate(group.day),
+                    excludeSemantics: true,
                     child: Text(
-                      localizations.formatFullDate(group.day),
+                      localizations.formatMediumDate(group.day),
                       style: Theme.of(context).textTheme.titleSmall,
                       softWrap: true,
                     ),
@@ -176,6 +176,60 @@ class PhotosLibraryMonthGrid extends StatelessWidget {
     );
   }
 }
+
+/// The month heading with the number of tiles shown under it.
+///
+/// A short viewport puts the count on the heading's line, so the block takes
+/// no extra height; it wraps below only when the line is full.
+class _PhotosLibraryMonthBlock extends StatelessWidget {
+  const _PhotosLibraryMonthBlock({
+    required this.monthLabel,
+    required this.count,
+    required this.compact,
+    required this.headingFocus,
+  });
+
+  final String monthLabel;
+  final String count;
+  final bool compact;
+  final FocusNode? headingFocus;
+
+  @override
+  Widget build(BuildContext context) {
+    final text = Theme.of(context).textTheme;
+    final tokens = Theme.of(context).extension<StubeTokens>()!;
+    final heading = Focus(
+      focusNode: headingFocus,
+      skipTraversal: true,
+      child: Text(
+        monthLabel,
+        key: const ValueKey('photos-library-month-heading'),
+        style: compact ? text.titleMedium : text.headlineSmall,
+        softWrap: true,
+      ),
+    );
+    final meta = Text(
+      count,
+      key: const ValueKey('photos-library-month-count'),
+      style: text.bodySmall,
+      softWrap: true,
+    );
+    if (!compact) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[heading, meta],
+      );
+    }
+    return Wrap(
+      crossAxisAlignment: WrapCrossAlignment.end,
+      spacing: tokens.space2,
+      children: <Widget>[heading, meta],
+    );
+  }
+}
+
+String _countLabel(MaterialLocalizations localizations, int tiles) =>
+    '${localizations.formatDecimal(tiles)} ${tiles == 1 ? 'item' : 'items'}';
 
 class _PhotosLibraryDayGroup {
   _PhotosLibraryDayGroup(this.day);
@@ -570,16 +624,20 @@ class _PhotosLibraryTileState extends State<_PhotosLibraryTile> {
   @override
   Widget build(BuildContext context) {
     final item = widget.item;
-    final caption = item.kind == 'video'
-        ? '${widget.dayLabel}, video'
-        : widget.dayLabel;
+    final video = item.kind == 'video';
+    final durationMs = item.durationMs;
     final mediaItem = StubeMediaItem(
       id: item.id,
-      caption: caption,
+      caption: widget.dayLabel,
       thumb: widget.thumb,
       thumbhash: item.thumbhash,
-      video: item.kind == 'video',
+      video: video,
+      favourite: item.favourite,
+      duration: video && durationMs != null
+          ? Duration(milliseconds: durationMs)
+          : null,
     );
+    final caption = mediaItem.label;
     final open = item.kind == 'photo' && widget.onOpen != null
         ? () => widget.onOpen!(item)
         : null;

@@ -477,6 +477,9 @@ async fn derive(
             .map_err(|_| DeriveFailure::Retry("database"))?;
         return Ok(());
     };
+    crate::search::sync(ctx, &mut tx, payload.asset)
+        .await
+        .map_err(|_| DeriveFailure::Retry(crate::search::INDEX_FAILED))?;
     publish_ready(ctx, &mut tx, owner, payload.asset, revision).await?;
     job.complete_in(&mut tx)
         .await
