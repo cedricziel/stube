@@ -261,6 +261,116 @@ void main() {
     );
   }
 
+  testWidgets('photos_library_screen_shows_badges_from_the_server_fields', (
+    tester,
+  ) async {
+    final lib = _Library();
+    lib.serve = (request) async {
+      if (request.url.path.contains('/thumbnail/')) return _png();
+      if (request.url.path == _index) return _months(['2026-07']);
+      return _json({
+        'items': [
+          {..._wire(1, '2026-07'), 'favourite': true},
+          _wire(2, '2026-07'),
+          {..._wire(3, '2026-07'), 'kind': 'video', 'duration_ms': 83400},
+          {..._wire(4, '2026-07'), 'kind': 'video'},
+        ],
+      });
+    };
+    await tester.pumpWidget(_library(lib, await librarySession(tester, locks)));
+    await _settle(tester);
+
+    expect(find.byKey(StubeMediaTile.favouriteBadgeKey), findsOneWidget);
+    expect(find.byKey(StubeMediaTile.durationBadgeKey), findsOneWidget);
+    expect(find.text('1:23'), findsOneWidget);
+    expect(_tiles(tester), {_id(1), _id(2), _id(3), _id(4)});
+  });
+
+  for (final (name, theme) in <(String, ThemeData)>[
+    ('day', StubeTheme.light()),
+    ('evening', StubeTheme.dark()),
+  ]) {
+    for (final (size, scale) in <(Size, double)>[
+      (const Size(390, 844), 1),
+      (const Size(320, 480), 1),
+      (const Size(320, 640), 2),
+    ]) {
+      testWidgets(
+        'photos_library_badges_keep_tile_geometry_at_${size.width.toInt()}x${size.height.toInt()}_${scale}x_in_$name',
+        (tester) async {
+          tester.view.physicalSize = size;
+          tester.view.devicePixelRatio = 1;
+          addTearDown(tester.view.reset);
+          Future<List<Rect>> rects(bool badges) async {
+            await tester.pumpWidget(
+              MaterialApp(
+                theme: theme,
+                locale: const Locale('en', 'GB'),
+                localizationsDelegates: GlobalMaterialLocalizations.delegates,
+                supportedLocales: const [Locale('en', 'GB')],
+                builder: (context, child) => MediaQuery(
+                  data: MediaQuery.of(context)
+                      .copyWith(textScaler: TextScaler.linear(scale)),
+                  child: child!,
+                ),
+                home: PhotosLibraryNavigation(
+                  library: PhotosLibraryMonthGrid(
+                    bucketKey: '2026-04',
+                    items: [
+                      for (var i = 0; i < 6; i++)
+                        PhotosTimelineBucketItem(
+                          archived: false,
+                          durationMs: badges && i.isOdd ? 3723000 : null,
+                          favourite: badges && i.isEven,
+                          hasMotion: false,
+                          id: _id(i),
+                          kind: i.isOdd ? 'video' : 'photo',
+                          takenLocal: '2026-04-10T12:0$i:00',
+                          thumbV: 'v1',
+                        ),
+                    ],
+                  ),
+                  albums: const Center(child: Text('Albums slot')),
+                  accountName: 'Alex',
+                  onAccount: () {},
+                ),
+              ),
+            );
+            await tester.pumpAndSettle();
+            expect(tester.takeException(), isNull);
+            return [
+              for (final tile in tester.widgetList(find.byType(StubeMediaTile)))
+                tester.getRect(find.byWidget(tile)),
+            ];
+          }
+
+          final plain = await rects(false);
+          final badged = await rects(true);
+          expect(plain, isNotEmpty);
+          expect(badged, plain, reason: 'badges never move or resize a tile');
+          for (final tile in badged) {
+            expect(tile.width, closeTo(tile.height, 0.01));
+          }
+          for (final chip in tester.widgetList(
+            find.byKey(StubeMediaTile.durationBadgeKey),
+          )) {
+            final rect = tester.getRect(find.byWidget(chip));
+            expect(
+              badged.any(
+                (tile) =>
+                    tile.contains(rect.topLeft) &&
+                    tile.contains(rect.bottomRight - const Offset(1, 1)),
+              ),
+              isTrue,
+              reason: 'the length sits fully inside its tile',
+            );
+          }
+          expect(find.text('1:02:03'), findsWidgets);
+        },
+      );
+    }
+  }
+
   testWidgets(
     'photos_library_revalidates_on_foreground_return_library_return_and_pull_refresh',
     (tester) async {
