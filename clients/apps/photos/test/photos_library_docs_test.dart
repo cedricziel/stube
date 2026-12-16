@@ -82,6 +82,33 @@ void main() {
     expect(section, contains('once for each day'));
   });
 
+  test('photos_library_guide_describes_heart_and_video_length', () {
+    final text = File('../../../docs/photos-online-library.md')
+        .readAsStringSync();
+    final start = text.indexOf('## Browse by month and day');
+    final section = text.substring(start, text.indexOf('\n## ', start + 1));
+
+    expect(section, contains('A **heart** at the top left'));
+    expect(section, contains('marked as a favourite'));
+    expect(section, contains('the length sits beside the glyph'));
+    expect(section, contains('**1:23**'));
+    expect(section, contains('rounded to the nearest second'));
+    expect(section, contains('0:01 as the shortest'));
+    expect(section, contains('hours, minutes and seconds from one hour'));
+    expect(section, contains('only the play glyph shows'));
+    expect(section, contains('never guesses a length'));
+    expect(section, contains('The marks are not buttons'));
+    expect(section, contains('a video still does not open'));
+    expect(section, contains('1.5 times'));
+    expect(section, contains('reads each tile once'));
+    expect(section, contains('1 minute 5 seconds'));
+    expect(
+      section,
+      contains("including the ones you have not scrolled to yet"),
+      reason: 'the corrected count wording stays',
+    );
+  });
+
   String openOnePhoto() {
     final text = File('../../../docs/photos-online-library.md')
         .readAsStringSync();

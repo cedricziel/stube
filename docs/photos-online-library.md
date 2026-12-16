@@ -15,9 +15,17 @@ All sample content in this guide is synthetic. The pictures are generated colour
 
 Library is the first tab when you open Photos. The bar at the top says **Library** and keeps your Account avatar at the trailing edge. The newest month is at the top, with its name and, under it, how many photos and videos the month shows, for example **7 items** (**1 item** for a single one). The number counts the photos and videos in that month's grid, including the ones you have not scrolled to yet. If the server refuses a photo's thumbnail, that tile is dropped when it loads and the number goes down, so it can drop as you scroll. It also drops when a photo is removed from the grid. On a short screen the count sits on the same line as the month name instead of under it. Photos sit under short day headings written for your device's language, such as **Sun, Jul 5**. A screen reader reads the full date, such as Sunday, July 5, 2026, once for each day.
 
+A tile can carry small marks on a dark chip, so they read on any picture:
+
+- A **heart** at the top left means the server has that photo or video marked as a favourite.
+- A video shows a play glyph at the bottom left. When the server knows its length, the length sits beside the glyph, for example **1:23**. It is minutes and seconds, or hours, minutes and seconds from one hour, rounded to the nearest second, with 0:01 as the shortest. If the server has no length for the video, or a length of zero, only the play glyph shows. The app never guesses a length, and a photo never shows one.
+- The marks are not buttons and do not take keyboard focus. Tapping a tile does what it always did: a photo opens its still preview, and a video still does not open.
+- A larger text setting makes the length larger up to 1.5 times, then the chip shrinks to fit the tile. The tile keeps its size.
+- A screen reader reads each tile once, as its date, then "video" and the length in words (such as 1 minute 5 seconds) for a video that has one, then "favourite" for a favourite. The heart and the length are not read separately.
+
 On a 390 dp wide screen the grid has three square columns with a 20 dp margin and a 4 dp gap:
 
-![The Library on a 390 dp wide screen, with three columns of synthetic photos under two day headings, the Older action, the Library and Albums tabs and the Account avatar](images/photos-online-library/library.png)
+![The Library on a 390 dp wide screen, with three columns of synthetic photos under two day headings, a heart on two of the photos, a video showing its length 1:23, the Older action, the Library and Albums tabs and the Account avatar](images/photos-online-library/library.png)
 
 On a 320 dp wide, short screen the grid has two columns. The last row stays above the navigation bar, and Library, Albums and the Account avatar stay within reach:
 
@@ -96,4 +104,4 @@ done
 
 The loop writes one PNG per screen into `/tmp/photos-library-captures`. All six images use the system Arial. The four Library images (`library.png`, `library-320-short.png`, `library-empty.png` and `library-error.png`) were first rendered with DejaVu Sans on Linux and are now rendered again with Arial after the title, count and day headings changed; the two still preview images were already Arial and were not rendered again. On another system, point `PHOTOS_SCREEN_EXPORT_FONT` at any TrueType file. Text widths differ slightly between fonts, so a render on your machine will not match the pixels of these images exactly.
 
-`apps/photos/test/photos_library_capture_test.dart` renders the same screens in every normal test run. It checks the Library title beside the Account avatar, the month count and compact day headings, the three-column and two-column layouts, the reachable navigation, the empty and error states, the still preview's controls at 390 dp and at 320 dp short, that no control is inactive, that every id and string is synthetic, and that no permission or plugin call is made.
+`apps/photos/test/photos_library_capture_test.dart` renders the same screens in every normal test run. It checks the Library title beside the Account avatar, the month count and compact day headings, the hearts and the video length, the three-column and two-column layouts, the reachable navigation, the empty and error states, the still preview's controls at 390 dp and at 320 dp short, that no control is inactive, that every id and string is synthetic, and that no permission or plugin call is made.
