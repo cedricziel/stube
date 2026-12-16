@@ -255,7 +255,8 @@ mod tests {
         /// Leaves a faithful record and a passing test line, yet exits non-zero.
         Fail,
         TimeOut,
-        /// Exits 0 having run no test, as a wrong `--exact` name does.
+        /// Exits 0 having run no test, as a wrong `--exact` name does, yet leaves a faithful
+        /// record: only libtest's own count can refuse it.
         NoTest,
         /// Exits 0 with one passed test but leaves no record.
         NoRecord,
@@ -303,9 +304,14 @@ mod tests {
                         stdout: ONE_PASSED.to_owned(),
                     })
                 }
-                Behavior::NoTest => Ok(passed(
-                    "running 0 tests\n\ntest result: ok. 0 passed; 0 failed; 0 ignored\n",
-                )),
+                Behavior::NoTest => {
+                    let get = |name: &str| environment.get(name).cloned();
+                    let run = configure_proof(&get).unwrap();
+                    write_record_as(&run.record_path, &run.nonce, &record_for(&run)).unwrap();
+                    Ok(passed(
+                        "running 0 tests\n\ntest result: ok. 0 passed; 0 failed; 0 ignored\n",
+                    ))
+                }
                 Behavior::NoRecord => Ok(passed(ONE_PASSED)),
                 Behavior::Record(change) => {
                     let get = |name: &str| environment.get(name).cloned();
