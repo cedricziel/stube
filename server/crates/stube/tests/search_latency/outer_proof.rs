@@ -15,10 +15,10 @@ use std::time::Duration;
 
 use crate::child::{DATABASE_URL, write_record_as};
 use crate::container::Container;
-use crate::docker::{Kind, run_args};
+use crate::docker::Kind;
 use crate::outer::{
     Block, ChildOutcome, Postgres, ProcessRunner, SystemClock, child_timeout, deadline_after,
-    pass_environment, planned_facts, ran_one_passing_test,
+    pass_environment, ran_one_passing_test,
 };
 use crate::plan::{bind, extract_plans};
 use crate::preflight::ServerFacts;
@@ -97,7 +97,8 @@ pub(crate) async fn run_proof_block(
             .into_owned(),
     );
 
-    // Before any container: the run as it is planned, on the server it would get.
+    // Before any container: the run as it is planned, which a proof child would refuse
+    // before it touches a database.
     let mut planned = environment.clone();
     planned.insert(
         DATABASE_URL.to_owned(),
@@ -105,8 +106,6 @@ pub(crate) async fn run_proof_block(
     );
     let run = configure_proof(&|name| planned.get(name).cloned())?;
     deadline_after(&SystemClock, block.child_timeout)?;
-    let args = run_args(block.kind, block.nonce, block.image);
-    verify_proof_server(&run, &planned_facts(&args))?;
 
     let container = Container::start(
         Arc::clone(&block.docker),
@@ -343,12 +342,22 @@ mod tests {
             runner: &dyn ChildRunner,
             overrides: &[(&str, &str)],
         ) -> Result<ProofRecord, String> {
+            self.run_as("n1", kind, runner, overrides).await
+        }
+
+        async fn run_as(
+            &self,
+            nonce: &str,
+            kind: Kind,
+            runner: &dyn ChildRunner,
+            overrides: &[(&str, &str)],
+        ) -> Result<ProofRecord, String> {
             let block = Block {
                 docker: self.docker.clone(),
                 database: &self.database,
                 runner,
                 kind,
-                nonce: "n1",
+                nonce,
                 image: IMAGE,
                 debug_assertions: false,
                 ready_attempts: 3,
@@ -390,6 +399,21 @@ mod tests {
             rig.docker.removed(),
             [crate::outer::tests::id_of("stube-latency-proof-n1")]
         );
+    }
+
+    #[tokio::test]
+    async fn a_baseline_run_is_bound_to_its_own_bound_and_named_as_a_baseline() {
+        let run = configured(&[("STUBE_LATENCY_BUILD", Some("baseline"))]).unwrap();
+        let expected = expectations(&record_for(&run), &run).unwrap();
+        assert!(expected.iter().all(|want| want.bound == 200));
+        let rig = Rig::logging(&log_for(&expected));
+        let runner = FakeRunner::new(Behavior::Record(|_| {}));
+
+        let overrides = [("STUBE_LATENCY_BUILD", "baseline")];
+        let record = rig.run(Kind::Proof, &runner, &overrides).await.unwrap();
+
+        assert_eq!(record.build, Build::Baseline);
+        assert_eq!(rig.records(), ["baseline-hybrid-exact.json"]);
     }
 
     #[tokio::test]
@@ -511,6 +535,12 @@ mod tests {
             0,
             "a timing container is never a proof"
         );
+        let error = rig
+            .run_as("n 1", Kind::Proof, &runner, &[])
+            .await
+            .unwrap_err();
+        assert!(error.contains("alphanumeric"), "{error}");
+        assert_eq!(rig.docker.started(), 0);
 
         let rig = Rig::new();
         let runner = FakeRunner::new(Behavior::Record(|_| {}));
