@@ -87,12 +87,23 @@ check_commit() { # name value
   git cat-file -e "$2^{commit}" 2>/dev/null || fail "$1 is not a commit of this repository"
 }
 
+# A setting is a positive whole number of at most twelve digits and has no default: an unset or
+# empty one means the committed workflow constant has not been given a reviewed measured value.
+require_setting() { # name unit
+  local value="${!1:-}"
+  [[ "${value}" =~ ^[1-9][0-9]{0,11}$ ]] \
+    || fail "$1 is not set to a positive number of $2 (the workflow constant stays empty until a measured value is reviewed)"
+}
+
 preflight() {
-  local min="${SEARCH_LATENCY_MIN_FREE_KIB:-}" line free
-  [[ "${SEARCH_LATENCY_CHILD_TIMEOUT_SECS:-}" =~ ^[1-9][0-9]*$ ]] \
-    || fail "SEARCH_LATENCY_CHILD_TIMEOUT_SECS is not set to a positive number of seconds"
-  [[ "${min}" =~ ^[0-9]+$ ]] && [ "${min}" -gt 0 ] \
-    || fail "SEARCH_LATENCY_MIN_FREE_KIB is not set to a positive number of KiB"
+  local min line free
+  require_setting SEARCH_LATENCY_CHILD_TIMEOUT_SECS seconds
+  require_setting SEARCH_LATENCY_MIN_FREE_KIB KiB
+  require_setting SEARCH_LATENCY_BUILD_BUDGET_SECS seconds
+  require_setting SEARCH_LATENCY_JOB_TIMEOUT_MINUTES minutes
+  min="${SEARCH_LATENCY_MIN_FREE_KIB}"
+  [ $((EXPECTED_RECORDS * SEARCH_LATENCY_CHILD_TIMEOUT_SECS + SEARCH_LATENCY_BUILD_BUDGET_SECS)) -le $((SEARCH_LATENCY_JOB_TIMEOUT_MINUTES * 60)) ] \
+    || fail "the job budget is exceeded: ${EXPECTED_RECORDS} x ${SEARCH_LATENCY_CHILD_TIMEOUT_SECS} s of child limit plus ${SEARCH_LATENCY_BUILD_BUDGET_SECS} s of build is more than ${SEARCH_LATENCY_JOB_TIMEOUT_MINUTES} minutes"
   line=$(df -Pk "${PWD}") || fail "cannot read free disk"
   free=$(printf '%s\n' "${line}" | awk 'NR==2 {print $4}') || fail "cannot read free disk"
   [[ "${free}" =~ ^[0-9]+$ ]] || fail "cannot read free disk"

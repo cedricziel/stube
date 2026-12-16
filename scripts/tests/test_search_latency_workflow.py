@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import os
 import re
+import subprocess
 import unittest
 from pathlib import Path
 
@@ -9,8 +11,24 @@ WORKFLOW = ROOT / ".github" / "workflows" / "search-latency.yml"
 RUNNER = ROOT / "scripts" / "search-latency-run.sh"
 
 
+SETTINGS = (
+    "SEARCH_LATENCY_MIN_FREE_KIB", "SEARCH_LATENCY_CHILD_TIMEOUT_SECS",
+    "SEARCH_LATENCY_BUILD_BUDGET_SECS", "SEARCH_LATENCY_JOB_TIMEOUT_MINUTES",
+)
+
+
 def workflow() -> str:
     return WORKFLOW.read_text()
+
+
+def constants() -> dict[str, str]:
+    """The four settings exactly as the workflow commits them (a quoted string or a number)."""
+    found = {}
+    for name in SETTINGS:
+        match = re.search(rf"^      {name}: (?:\"([^\"]*)\"|(\d+))$", workflow(), re.MULTILINE)
+        assert match, f"{name} is not a committed constant"
+        found[name] = match.group(1) if match.group(1) is not None else match.group(2)
+    return found
 
 
 class WorkflowPolicyTest(unittest.TestCase):
@@ -43,8 +61,8 @@ class WorkflowPolicyTest(unittest.TestCase):
             with self.subTest(action=action):
                 self.assertIn(action, others)
 
-    def test_the_host_is_named_by_a_repository_variable_so_an_unset_host_cannot_run(self) -> None:
-        self.assertIn("runs-on: ${{ vars.SEARCH_LATENCY_RUNNER }}", workflow())
+    def test_the_host_is_the_pinned_standard_runner_and_nothing_larger_or_self_hosted(self) -> None:
+        self.assertEqual(re.findall(r"^\s+runs-on: (.*)$", workflow(), re.MULTILINE), ["ubuntu-24.04"])
 
     def test_credentials_are_not_persisted_and_no_pr_head_is_checked_out(self) -> None:
         text = workflow()
@@ -81,10 +99,27 @@ class WorkflowPolicyTest(unittest.TestCase):
         self.assertNotIn("if: ${{ always() }}\n", upload.split("with:")[0], "an unconditional always() upload would publish stale evidence")
         self.assertNotIn("github.workspace }}/out", text)
 
-    def test_the_disk_floor_is_a_repository_variable_not_an_invented_default(self) -> None:
-        self.assertIn("SEARCH_LATENCY_MIN_FREE_KIB: ${{ vars.SEARCH_LATENCY_MIN_FREE_KIB }}", workflow())
-        self.assertIn("SEARCH_LATENCY_CHILD_TIMEOUT_SECS: ${{ vars.SEARCH_LATENCY_CHILD_TIMEOUT_SECS }}", workflow())
-        self.assertNotIn("17000000", workflow() + RUNNER.read_text())
+    def test_the_limits_are_reviewed_constants_not_repository_variables(self) -> None:
+        text = workflow()
+        self.assertNotIn("vars.", re.sub(r"^\s*#.*$", "", text, flags=re.MULTILINE))
+        self.assertNotIn("17000000", text + RUNNER.read_text())
+        for name in SETTINGS:
+            with self.subTest(name=name):
+                self.assertEqual(len(re.findall(rf"^      {name}: .*$", text, re.MULTILINE)), 1)
+
+    def test_the_job_timeout_is_stated_and_the_runner_is_told_the_same_number(self) -> None:
+        text = workflow()
+        timeout = re.findall(r"^    timeout-minutes: (\d+)$", text, re.MULTILINE)
+        self.assertEqual(len(timeout), 1)
+        self.assertEqual(constants()["SEARCH_LATENCY_JOB_TIMEOUT_MINUTES"], timeout[0])
+
+    def test_the_committed_constants_keep_the_real_run_blocked_until_a_measured_value_is_reviewed(self) -> None:
+        values = constants()
+        for name in ("SEARCH_LATENCY_MIN_FREE_KIB", "SEARCH_LATENCY_CHILD_TIMEOUT_SECS", "SEARCH_LATENCY_BUILD_BUDGET_SECS"):
+            self.assertEqual(values[name], "", f"{name} must stay empty until a measured value is reviewed and committed")
+        result = subprocess.run(["bash", str(RUNNER), "preflight"], cwd=ROOT, env={**os.environ, **values}, capture_output=True, text=True, timeout=120)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("is not set to a positive number", result.stderr)
 
 
 class RunnerPolicyTest(unittest.TestCase):

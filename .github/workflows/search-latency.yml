@@ -2,9 +2,18 @@ name: search-latency
 
 # The latency gate of task 2.7 (`openspec/changes/search-ranked-refill`). Manual dispatch only:
 # nothing here runs on push, pull request or schedule. The job needs the approved benchmark
-# host, named by the repository variable SEARCH_LATENCY_RUNNER; with the variable unset the job
-# cannot start. The two inputs are the candidate manifest: the `main` commit to measure
-# against and the tip of the stack that carries the depth switch.
+# host: the standard GitHub-hosted `ubuntu-24.04` runner, pinned by label (never `ubuntu-latest`,
+# never a larger, paid or self-hosted runner). The two inputs are the candidate manifest: the
+# `main` commit to measure against and the tip of the stack that carries the depth switch.
+#
+# The four limits below are reviewed constants, not repository variables: a change to one is a
+# change to this file and is reviewed with it. The free-disk floor, the per-child limit and the
+# build budget are EMPTY until a value measured on this runner is reviewed and committed, and
+# `scripts/search-latency-run.sh preflight` refuses an empty, zero or non-numeric one before
+# anything is checked out or measured, so a run cannot start without them. The job timeout is
+# GitHub's own cap; whether a run fits is decided by the budget check
+# `12 * child limit + build budget <= job timeout`, not by this number. The timeout appears
+# twice (the job key cannot read `env`); a test keeps both the same.
 on:
   workflow_dispatch:
     inputs:
@@ -26,13 +35,15 @@ concurrency:
 
 jobs:
   gate:
-    runs-on: ${{ vars.SEARCH_LATENCY_RUNNER }}
+    runs-on: ubuntu-24.04
     timeout-minutes: 360
     env:
       MAIN_SHA: ${{ inputs.main_sha }}
       STACK_TIP_SHA: ${{ inputs.stack_tip_sha }}
-      SEARCH_LATENCY_MIN_FREE_KIB: ${{ vars.SEARCH_LATENCY_MIN_FREE_KIB }}
-      SEARCH_LATENCY_CHILD_TIMEOUT_SECS: ${{ vars.SEARCH_LATENCY_CHILD_TIMEOUT_SECS }}
+      SEARCH_LATENCY_MIN_FREE_KIB: ""
+      SEARCH_LATENCY_CHILD_TIMEOUT_SECS: ""
+      SEARCH_LATENCY_BUILD_BUDGET_SECS: ""
+      SEARCH_LATENCY_JOB_TIMEOUT_MINUTES: 360
     steps:
       # The inputs reach the shell only as environment variables, and are checked before
       # anything is checked out or run.
