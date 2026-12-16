@@ -189,6 +189,31 @@ pub(crate) async fn settle(
     Ok(())
 }
 
+/// Settles the asset of a Files trash or restore event. A trash settles the rows the event
+/// changed. A restore settles its asset even when unchanged: a folder restore clears
+/// `trashed_at` first and queues nothing, so the row is already live and its document may
+/// have been removed. At most one asset has the file.
+pub(crate) async fn settle_toggled(
+    ctx: &ModuleCtx,
+    tx: &mut HouseholdTx,
+    file: Uuid,
+    trashed: bool,
+    changed: &[Uuid],
+) -> Result<(), SyncFailed> {
+    if trashed {
+        return settle(ctx, tx, changed).await;
+    }
+    let asset: Vec<Uuid> = sqlx::query_scalar(
+        "SELECT id FROM m_photos.assets \
+          WHERE household_id = core.current_household() AND file_id = $1",
+    )
+    .bind(file)
+    .fetch_all(tx.conn())
+    .await
+    .map_err(|error| failed(&error))?;
+    settle(ctx, tx, &asset).await
+}
+
 /// Raises the revision of the videos among `assets`, which just lost their still, without
 /// touching `updated_at`, then settles them: the bump beats the removal made when they paired.
 pub(crate) async fn free_clips(

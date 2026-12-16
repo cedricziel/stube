@@ -586,7 +586,7 @@ async fn handle_lifecycle(
             .await
             .map_err(|error| storage_error(&error))?;
             let seeds: Vec<Uuid> = changed.iter().map(|(asset, _, _)| *asset).collect();
-            crate::search::settle(ctx, tx, &seeds).await?;
+            crate::search::settle_toggled(ctx, tx, event.subject.uuid(), trashed, &seeds).await?;
             enqueue_restored(ctx, tx, changed, trashed).await?;
             if !seeds.is_empty() {
                 crate::pairing_job::enqueue_pair(ctx, tx, &seeds).await?;
