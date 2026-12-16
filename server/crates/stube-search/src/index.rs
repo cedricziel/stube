@@ -19,7 +19,7 @@ use stube_sdk::household_modules::HouseholdModules;
 use stube_sdk::jobs::{EnqueueRequest, ErrorCode, JobCtx, JobHandler, JobKind, JobOutcome, Jobs};
 use stube_sdk::search::{
     DocumentSource, EmbeddingSpace, IndexDocument, QueryEmbedder, Search, SearchError, SearchHit,
-    SearchMode, SearchPage, SearchQuery, SearchSource,
+    SearchMode, SearchPage, SearchQuery, SearchSource, SearchSummaries,
 };
 use stube_sdk::{
     BoxFuture, CORE_ID, CoreProblem, Cursors, GlobalId, HouseholdId, ModuleCtx, ObjectResolver,
@@ -80,6 +80,46 @@ impl ApiHandle {
             .get()
             .ok_or_else(|| Problem::core(CoreProblem::NotReady))?;
         service.execute_query(principal, query).await
+    }
+
+    /// Whether search renders hits of `id`'s type through its source's summaries.
+    #[must_use]
+    pub fn renders_through_summaries(&self, id: &GlobalId) -> bool {
+        self.get()
+            .and_then(|service| service.query_runtime.get().cloned())
+            .is_some_and(|runtime| {
+                search_summaries_of(&runtime, &format!("{}/{}", id.module(), id.type_name()))
+                    .is_some()
+            })
+    }
+
+    /// The search-only summaries of `ids` for `principal`, only for hits whose source
+    /// carries a summary provider ([`ApiHandle::renders_through_summaries`]). Search
+    /// renders hits with it and nothing else does.
+    ///
+    /// # Errors
+    ///
+    /// `not-ready` before the service starts or a provider's module context exists, a
+    /// missing household, or the provider's own problem.
+    pub async fn search_summaries(
+        &self,
+        principal: &Principal,
+        ids: &[GlobalId],
+    ) -> Result<Vec<ObjectSummary>, Problem> {
+        let service = self
+            .get()
+            .ok_or_else(|| Problem::core(CoreProblem::NotReady))?;
+        let runtime = service
+            .query_runtime
+            .get()
+            .ok_or_else(|| Problem::core(CoreProblem::NotReady))?;
+        let scope = TxScope::from_principal(principal)?;
+        let ids: Vec<_> = ids
+            .iter()
+            .filter(|id| self.renders_through_summaries(id))
+            .cloned()
+            .collect();
+        service.render_search_summaries(runtime, &scope, &ids).await
     }
 
     /// Reads the caller's authorization-filtered activity feed.
@@ -160,6 +200,58 @@ impl ApiHandle {
     }
 }
 
+/// Which surface asks for summaries; only search may use a source's summaries.
+#[derive(Clone, Copy)]
+enum SummaryUse {
+    Search,
+    Objects,
+}
+
+/// Who turns ids into summaries for one type.
+#[derive(Clone, Copy)]
+enum Provider<'a> {
+    Resolver(&'a dyn ObjectResolver),
+    Search(&'a dyn SearchSummaries),
+}
+
+impl<'p> Provider<'p> {
+    /// Whether `summary` may be shown for `type_name`: a search-only provider's summary
+    /// must name the type it serves, since nothing else vouches for it.
+    fn serves(self, summary: &ObjectSummary, type_name: &str) -> bool {
+        match self {
+            Self::Resolver(_) => true,
+            Self::Search(_) => summary.r#type == type_name,
+        }
+    }
+
+    fn summarize<'a>(
+        self,
+        ctx: &'a ModuleCtx,
+        scope: &'a TxScope,
+        ids: &'a [GlobalId],
+    ) -> BoxFuture<'a, Result<Vec<ObjectSummary>, Problem>>
+    where
+        'p: 'a,
+    {
+        match self {
+            Self::Resolver(resolver) => resolver.resolve(ctx, scope, ids),
+            Self::Search(summaries) => summaries.summaries(ctx, scope, ids),
+        }
+    }
+}
+
+/// The summary provider of the source for `type_name`, with its module.
+fn search_summaries_of<'a>(
+    runtime: &'a QueryRuntime,
+    type_name: &str,
+) -> Option<(&'static str, &'a dyn SearchSummaries)> {
+    runtime
+        .contributions
+        .get::<SearchSource>()
+        .find(|(_, source)| source.type_name == type_name)
+        .and_then(|(module, source)| Some((module, source.summaries.as_deref()?)))
+}
+
 struct QueryRuntime {
     contributions: Arc<AllContributions>,
     cursors: Arc<dyn Cursors>,
@@ -175,6 +267,12 @@ struct BrowseContinuation {
     prefiltered: Option<Vec<Uuid>>,
     /// Whether candidates beyond `after` may still exist.
     more: bool,
+    /// Pre-filter rows the lookahead past a full page fetched so far; `None` while the
+    /// page fills, which the check budget does not bound in this mode.
+    lookahead_rows: Option<usize>,
+    /// When the post-filter scan began, for the response floor applied once at the end of
+    /// `browse_page`; `None` in pre-filter mode, which has no floor.
+    started: Option<std::time::Instant>,
 }
 
 /// The keyset a browse scan resumes after, or `None` for the first page.
@@ -345,11 +443,15 @@ impl SearchService {
         let Some(runtime) = self.query_runtime.get() else {
             return;
         };
-        if runtime
+        let resolves = runtime
             .contributions
             .get::<Box<dyn ObjectResolver>>()
-            .any(|(module, _)| module == ctx.module_id())
-        {
+            .any(|(module, _)| module == ctx.module_id());
+        let summarizes = runtime
+            .contributions
+            .get::<SearchSource>()
+            .any(|(module, source)| module == ctx.module_id() && source.summaries.is_some());
+        if resolves || summarizes {
             runtime
                 .contexts
                 .write()
@@ -708,6 +810,8 @@ impl SearchService {
                     checked: 0,
                     prefiltered: visible_ids,
                     more,
+                    lookahead_rows: None,
+                    started: None,
                 },
             ));
         }
@@ -758,11 +862,6 @@ impl SearchService {
                 break;
             }
         }
-        if let Some(remaining) = Duration::from_millis(u64::from(self.config.post_filter_floor_ms))
-            .checked_sub(started.elapsed())
-        {
-            tokio::time::sleep(remaining).await;
-        }
         Ok((
             vec![candidates],
             BrowseContinuation {
@@ -770,6 +869,8 @@ impl SearchService {
                 checked,
                 prefiltered: None,
                 more,
+                lookahead_rows: None,
+                started: Some(started),
             },
         ))
     }
@@ -784,14 +885,26 @@ impl SearchService {
         if !continuation.more {
             return Ok(None);
         }
+        let budget = usize::try_from(self.config.check_budget).unwrap_or(usize::MAX);
         if let Some(visible) = &continuation.prefiltered {
             let window = usize::try_from(self.config.scan_window).unwrap_or(usize::MAX);
+            let fetch_limit = match continuation.lookahead_rows {
+                None => window,
+                Some(rows) => {
+                    let remaining = budget.saturating_sub(rows);
+                    if remaining == 0 {
+                        continuation.more = true;
+                        return Ok(None);
+                    }
+                    window.min(remaining)
+                }
+            };
             let batch = crate::query::browse_candidates(
                 tx,
                 context.filters,
                 Some(visible),
                 continuation.after,
-                window,
+                fetch_limit,
             )
             .await
             .map_err(|error| Problem::internal(&error))?;
@@ -799,13 +912,15 @@ impl SearchService {
                 continuation.more = false;
                 return Ok(None);
             }
-            continuation.more = batch.len() >= window;
+            continuation.more = batch.len() >= fetch_limit;
             continuation.after = batch
                 .last()
                 .map(|candidate| (candidate.updated_at, candidate.object_id));
+            if let Some(rows) = &mut continuation.lookahead_rows {
+                *rows = rows.saturating_add(batch.len());
+            }
             return Ok(Some(batch));
         }
-        let budget = usize::try_from(self.config.check_budget).unwrap_or(usize::MAX);
         let remaining = budget.saturating_sub(continuation.checked);
         if remaining == 0 {
             continuation.more = true;
@@ -844,7 +959,7 @@ impl SearchService {
         Ok(Some(visible))
     }
 
-    /// Renders one browse batch through the object resolvers.
+    /// Renders one browse batch through the source summaries or object resolvers.
     async fn render_browse_batch(
         &self,
         tx: &mut stube_sdk::HouseholdTx,
@@ -878,7 +993,7 @@ impl SearchService {
             .filter_map(|candidate| global_id(&candidate.candidate))
             .collect();
         let summaries = self
-            .resolve_summaries(context.runtime, context.scope, &ids)
+            .render_search_summaries(context.runtime, context.scope, &ids)
             .await?;
         Ok(crate::render::render_page(
             &render_candidates,
@@ -961,7 +1076,7 @@ impl SearchService {
             .filter_map(|candidate| global_id(&candidate.candidate))
             .collect();
         let summaries = self
-            .resolve_summaries(context.runtime, context.scope, &ids)
+            .render_search_summaries(context.runtime, context.scope, &ids)
             .await?;
         Ok(crate::render::render_page(
             &candidates,
@@ -970,8 +1085,61 @@ impl SearchService {
         ))
     }
 
+    /// Waits until `post_filter_floor_ms` have passed since `started`, adding nothing when
+    /// they already have. Called once at the end of a post-filter browse request, after
+    /// its last batch; the time before it is not constant.
+    async fn pad_post_filter(&self, started: std::time::Instant) {
+        #[cfg(test)]
+        crate::testing::record_timing(crate::testing::TimingEvent::Pad);
+        if let Some(remaining) = Duration::from_millis(u64::from(self.config.post_filter_floor_ms))
+            .checked_sub(started.elapsed())
+        {
+            tokio::time::sleep(remaining).await;
+        }
+    }
+
+    /// Whether a renderable document follows a full browse page, scanning ahead through
+    /// `continue_browse` until one is found, the scan ends or its bound is spent
+    /// (search-browse-tail D1). A witness is discarded. `true` for a witness and for a spent
+    /// bound, whose cursor reaches what the next request's own bound reaches; `false`
+    /// only when the scan provably ended.
+    async fn browse_has_tail(
+        &self,
+        tx: &mut stube_sdk::HouseholdTx,
+        context: &QueryContext<'_>,
+        continuation: &mut BrowseContinuation,
+    ) -> Result<bool, Problem> {
+        if !continuation.more {
+            return Ok(false);
+        }
+        continuation.lookahead_rows = Some(0);
+        while let Some(batch) = self.continue_browse(tx, context, continuation).await? {
+            let candidates: Vec<_> = batch
+                .into_iter()
+                .map(|candidate| crate::render::RenderCandidate {
+                    candidate,
+                    score: 0.0,
+                    snippet: String::new(),
+                })
+                .collect();
+            let ids: Vec<_> = candidates
+                .iter()
+                .filter_map(|candidate| global_id(&candidate.candidate))
+                .collect();
+            let summaries = self
+                .render_search_summaries(context.runtime, context.scope, &ids)
+                .await?;
+            if !crate::render::render_page(&candidates, &summaries, 1).is_empty() {
+                return Ok(true);
+            }
+        }
+        Ok(continuation.more)
+    }
+
     /// Renders browse batches until the page fills, the scan ends, or the check
-    /// budget is spent, continuing past objects their resolver omits.
+    /// budget is spent, continuing past objects their resolver omits. A full page then
+    /// looks ahead for a renderable document (`browse_has_tail`). A post-filter request
+    /// is padded to the response floor once, after its last batch and render.
     async fn browse_page(
         &self,
         tx: &mut stube_sdk::HouseholdTx,
@@ -986,14 +1154,21 @@ impl SearchService {
             let remaining = limit.saturating_sub(page_hits.len());
             let more_in_batch = rendered.len() > remaining;
             page_hits.extend(rendered.into_iter().take(remaining));
-            if page_hits.len() >= limit || !continuation.more {
-                break more_in_batch || continuation.more;
+            if page_hits.len() >= limit {
+                break more_in_batch
+                    || self.browse_has_tail(tx, context, &mut continuation).await?;
+            }
+            if !continuation.more {
+                break false;
             }
             let Some(next) = self.continue_browse(tx, context, &mut continuation).await? else {
                 break continuation.more;
             };
             batch = next.into_iter().map(|candidate| (candidate, 0.0)).collect();
         };
+        if let Some(started) = continuation.started {
+            self.pad_post_filter(started).await;
+        }
         Ok((page_hits, more))
     }
 
@@ -1101,11 +1276,36 @@ impl SearchService {
         Ok(SearchPage::new(items, next_cursor, facets, facets_exact))
     }
 
+    /// Summaries for activity rendering: object resolvers only, so a type that only
+    /// carries search summaries renders nothing there.
     async fn resolve_summaries(
         &self,
         runtime: &QueryRuntime,
         scope: &TxScope,
         ids: &[GlobalId],
+    ) -> Result<Vec<ObjectSummary>, Problem> {
+        self.summarize(runtime, scope, ids, SummaryUse::Objects)
+            .await
+    }
+
+    /// Summaries for search hits: a source's summaries when it carries them, else the
+    /// type's object resolver. Search is the only caller.
+    async fn render_search_summaries(
+        &self,
+        runtime: &QueryRuntime,
+        scope: &TxScope,
+        ids: &[GlobalId],
+    ) -> Result<Vec<ObjectSummary>, Problem> {
+        self.summarize(runtime, scope, ids, SummaryUse::Search)
+            .await
+    }
+
+    async fn summarize(
+        &self,
+        runtime: &QueryRuntime,
+        scope: &TxScope,
+        ids: &[GlobalId],
+        usage: SummaryUse,
     ) -> Result<Vec<ObjectSummary>, Problem> {
         let mut by_type = BTreeMap::<String, Vec<GlobalId>>::new();
         for id in ids {
@@ -1116,10 +1316,19 @@ impl SearchService {
         }
         let mut summaries = BTreeMap::<GlobalId, ObjectSummary>::new();
         for (type_name, group) in by_type {
-            let Some((module, resolver)) = runtime
-                .contributions
-                .get::<Box<dyn ObjectResolver>>()
-                .find(|(_, resolver)| resolver.object_type() == type_name)
+            let summarizer = match usage {
+                SummaryUse::Search => search_summaries_of(runtime, &type_name),
+                SummaryUse::Objects => None,
+            };
+            let Some((module, provider)) = summarizer
+                .map(|(module, summaries)| (module, Provider::Search(summaries)))
+                .or_else(|| {
+                    runtime
+                        .contributions
+                        .get::<Box<dyn ObjectResolver>>()
+                        .find(|(_, resolver)| resolver.object_type() == type_name)
+                        .map(|(module, resolver)| (module, Provider::Resolver(resolver.as_ref())))
+                })
             else {
                 continue;
             };
@@ -1130,23 +1339,25 @@ impl SearchService {
                 .get(module)
                 .cloned()
                 .ok_or_else(|| Problem::core(CoreProblem::NotReady))?;
-            match resolver.resolve(&context, scope, &group).await {
+            match provider.summarize(&context, scope, &group).await {
                 Ok(found) => {
                     for summary in found {
-                        if group.iter().any(|id| id == &summary.id) {
+                        if group.iter().any(|id| id == &summary.id)
+                            && provider.serves(&summary, &type_name)
+                        {
                             summaries.insert(summary.id.clone(), summary);
                         }
                     }
                 }
                 Err(error) if error.type_uri() == CoreProblem::NotFound.type_uri() => {
                     for id in &group {
-                        match resolver
-                            .resolve(&context, scope, std::slice::from_ref(id))
+                        match provider
+                            .summarize(&context, scope, std::slice::from_ref(id))
                             .await
                         {
                             Ok(found) => {
                                 for summary in found {
-                                    if summary.id == *id {
+                                    if summary.id == *id && provider.serves(&summary, &type_name) {
                                         summaries.insert(summary.id.clone(), summary);
                                     }
                                 }
@@ -1920,7 +2131,7 @@ fn truncate_utf8(body: &str) -> &str {
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeSet;
-    use std::sync::Arc;
+    use std::sync::{Arc, Mutex};
 
     use stube_db::households::Households;
     use stube_db::migrate::migrate;
@@ -1938,6 +2149,7 @@ mod tests {
     use time::OffsetDateTime;
 
     use super::*;
+    use crate::testing::TimingEvent;
 
     const MODULE: &str = "notes";
 
@@ -1954,9 +2166,14 @@ mod tests {
         }
     }
 
-    /// A resolver for `notes/note` that omits the objects in `missing`.
+    /// The ids each `resolve` call received, one entry per call.
+    type ResolvedLog = Arc<Mutex<Vec<Vec<Uuid>>>>;
+
+    /// A resolver for `notes/note` that omits the objects in `missing` and records the
+    /// ids it is asked for.
     struct NoteResolver {
         missing: Arc<BTreeSet<Uuid>>,
+        resolved: ResolvedLog,
     }
 
     impl ObjectResolver for NoteResolver {
@@ -1971,6 +2188,10 @@ mod tests {
             ids: &'a [GlobalId],
         ) -> BoxFuture<'a, Result<Vec<ObjectSummary>, Problem>> {
             let missing = self.missing.clone();
+            self.resolved
+                .lock()
+                .unwrap()
+                .push(ids.iter().map(GlobalId::uuid).collect());
             let summaries = ids
                 .iter()
                 .filter(|id| !missing.contains(&id.uuid()))
@@ -1992,12 +2213,18 @@ mod tests {
     /// A module that declares the `notes/note` search source and resolver.
     struct Notes {
         missing: Arc<BTreeSet<Uuid>>,
+        resolved: ResolvedLog,
     }
 
     impl Notes {
         fn new(missing: BTreeSet<Uuid>) -> Self {
+            Self::recording(missing, ResolvedLog::default())
+        }
+
+        fn recording(missing: BTreeSet<Uuid>, resolved: ResolvedLog) -> Self {
             Self {
                 missing: Arc::new(missing),
+                resolved,
             }
         }
     }
@@ -2024,6 +2251,7 @@ mod tests {
             );
             c.add::<Box<dyn ObjectResolver>>(Box::new(NoteResolver {
                 missing: self.missing.clone(),
+                resolved: self.resolved.clone(),
             }));
             Ok(())
         }
@@ -2058,8 +2286,15 @@ mod tests {
 
     /// The contributions of the fake `notes` module, omitting `missing` from resolution.
     fn contributions(missing: BTreeSet<Uuid>) -> AllContributions {
+        recording_contributions(missing, ResolvedLog::default())
+    }
+
+    /// Like `contributions`, logging the ids each resolver call receives in `resolved`.
+    fn recording_contributions(missing: BTreeSet<Uuid>, resolved: ResolvedLog) -> AllContributions {
         let mut registry = Registry::default();
-        registry.register(Box::new(Notes::new(missing))).unwrap();
+        registry
+            .register(Box::new(Notes::recording(missing, resolved)))
+            .unwrap();
         registry.provide(Capability::Search);
         registry.provide(Capability::Authz);
         let order = registry.resolve(&ModulesConfig::default()).unwrap();
@@ -2114,31 +2349,6 @@ mod tests {
         }
     }
 
-    /// A cursor service the query tests never reach.
-    struct NoCursors;
-
-    impl Cursors for NoCursors {
-        fn seal(
-            &self,
-            _principal: &Principal,
-            _op: &str,
-            _query_fp: [u8; 32],
-            _keyset: &serde_json::Value,
-        ) -> Result<String, Problem> {
-            unreachable!("the query tests do not seal cursors")
-        }
-
-        fn open(
-            &self,
-            _principal: &Principal,
-            _op: &str,
-            _query_fp: [u8; 32],
-            _cursor: &str,
-        ) -> Result<serde_json::Value, Problem> {
-            unreachable!("the query tests do not open cursors")
-        }
-    }
-
     /// Registers the fake module context the resolver receives.
     fn register_query_context(service: &SearchService) {
         let manifest = Notes::new(BTreeSet::new()).manifest();
@@ -2153,7 +2363,7 @@ mod tests {
         .household_modules(Arc::new(crate::testing::EnabledModules::with_ids(&[
             MODULE,
         ])))
-        .cursors(Arc::new(NoCursors))
+        .cursors(Arc::new(crate::testing::TokenCursors::default()))
         .build()
         .unwrap();
         service.register_context(&ctx);
@@ -2173,6 +2383,14 @@ mod tests {
         }
 
         async fn with_contributions(contributions: AllContributions) -> Self {
+            let config = SearchConfig {
+                post_filter_floor_ms: 0,
+                ..SearchConfig::default()
+            };
+            Self::with_config(config, contributions).await
+        }
+
+        async fn with_config(config: SearchConfig, contributions: AllContributions) -> Self {
             let authz = Arc::new(crate::testing::Grants::default());
             let test_db = TestDb::with_max_connections(5).await.unwrap();
             migrate(
@@ -2203,14 +2421,14 @@ mod tests {
                     registry,
                     &contributions,
                     &SharedMetrics::default(),
-                    &SearchConfig {
-                        post_filter_floor_ms: 0,
-                        ..SearchConfig::default()
-                    },
+                    &config,
                     authz.clone(),
                     Arc::new(crate::testing::EnabledModules::for_sources(&contributions)),
                 )
-                .with_query_services(contributions, Arc::new(NoCursors)),
+                .with_query_services(
+                    contributions,
+                    Arc::new(crate::testing::TokenCursors::default()),
+                ),
             );
             let principal = Principal::mint(
                 PrincipalKind::User,
@@ -2700,11 +2918,967 @@ mod tests {
         assert_eq!(page.next_cursor, None);
     }
 
+    impl Fixture {
+        /// Inserts one indexed row per `(object, updated_at)` in one transaction.
+        async fn index_rows(&self, rows: &[(Uuid, OffsetDateTime)]) {
+            let mut tx = self.begin().await;
+            for (object, updated_at) in rows {
+                sqlx::query(
+                    "INSERT INTO core.search_documents \
+                     (household_id, object_id, kind, revision, title, body, lang, facets, \
+                      created_at, updated_at, generation, tsv) \
+                     VALUES ($1, $2, 'notes/note', 1, 'note', 'body', 'simple', '{}', $3, $3, 1, \
+                             to_tsvector('simple', 'note body'))",
+                )
+                .bind(self.household)
+                .bind(object)
+                .bind(updated_at)
+                .execute(tx.conn())
+                .await
+                .unwrap();
+            }
+            tx.commit().await.unwrap();
+        }
+    }
+
+    /// `parts` as a row string, e.g. `[('R', 2), ('O', 3)]` is `RROOO`.
+    fn rows(parts: &[(char, usize)]) -> String {
+        parts
+            .iter()
+            .map(|(class, count)| class.to_string().repeat(*count))
+            .collect()
+    }
+
+    /// The 1-based row of an object `object(row)` made.
+    fn row_of(id: Uuid) -> usize {
+        usize::try_from(id.as_u128() & 0xffff_ffff_ffff).unwrap()
+    }
+
+    /// What one browse request returned and which fetches it made.
+    struct Step {
+        /// The rows of the returned items.
+        rows: Vec<usize>,
+        cursor: Option<String>,
+        /// The `check_batch` sizes of the request (post-filter fetches that returned rows).
+        fetches: Vec<usize>,
+        /// The rows each resolver call received, one entry per rendered batch.
+        asked: Vec<Vec<usize>>,
+        /// The permission-check batches and the response floor decision, in order.
+        timing: Vec<TimingEvent>,
+    }
+
+    /// A browse table, rows newest first. `R` renders, `O` is authorized but omitted by the
+    /// resolver, `D` is denied. Row `n` is `object(n)`.
+    struct Table {
+        fixture: Fixture,
+        resolved: ResolvedLog,
+        listing: ListedObjects,
+        limit: u32,
+        fetches_seen: std::cell::Cell<usize>,
+        asked_seen: std::cell::Cell<usize>,
+    }
+
+    impl Table {
+        /// A post-filter table (`prefilter` false: the caller's visible set is unbounded) or
+        /// a pre-filter one over the `R` and `O` rows, with `scan_window`, `check_budget`
+        /// and the page `limit` stated by the test.
+        async fn new(
+            prefilter: bool,
+            scan_window: u32,
+            check_budget: u32,
+            limit: u32,
+            spec: &str,
+        ) -> Self {
+            let classes: Vec<char> = spec.chars().collect();
+            let omitted = (1..=classes.len())
+                .filter(|row| classes[row - 1] == 'O')
+                .map(|row| object(row as u128))
+                .collect();
+            let resolved = ResolvedLog::default();
+            let config = SearchConfig {
+                scan_window,
+                check_budget,
+                post_filter_floor_ms: 0,
+                ..SearchConfig::default()
+            };
+            let fixture =
+                Fixture::with_config(config, recording_contributions(omitted, resolved.clone()))
+                    .await;
+            let mut indexed = Vec::new();
+            let mut visible = Vec::new();
+            for (index, class) in classes.iter().enumerate() {
+                let id = object(index as u128 + 1);
+                indexed.push((id, at_seconds(-i64::try_from(index).unwrap())));
+                if *class != 'D' {
+                    fixture.authz.grant(id, true);
+                    visible.push(id);
+                }
+            }
+            fixture.index_rows(&indexed).await;
+            let listing = if prefilter {
+                ListedObjects::page(visible, None)
+            } else {
+                ListedObjects::all()
+            };
+            Self {
+                fixture,
+                resolved,
+                listing,
+                limit,
+                fetches_seen: std::cell::Cell::new(0),
+                asked_seen: std::cell::Cell::new(0),
+            }
+        }
+
+        /// One request after `cursor`, with the fetches it made.
+        async fn page(&self, cursor: Option<&str>) -> Step {
+            self.fixture.authz.listing(self.listing.clone());
+            crate::testing::take_timing();
+            let mut query = SearchQuery::default();
+            query.limit = Some(self.limit);
+            query.cursor = cursor.map(str::to_owned);
+            let page = self.fixture.search(query).await;
+            let timing = crate::testing::take_timing();
+            let sizes = self.fixture.authz.batch_sizes();
+            let asked = self.resolved.lock().unwrap().clone();
+            Step {
+                rows: page.items.iter().map(|hit| row_of(hit.id.uuid())).collect(),
+                cursor: page.next_cursor,
+                fetches: sizes[self.fetches_seen.replace(sizes.len())..].to_vec(),
+                asked: asked[self.asked_seen.replace(asked.len())..]
+                    .iter()
+                    .map(|ids| ids.iter().copied().map(row_of).collect())
+                    .collect(),
+                timing,
+            }
+        }
+
+        /// Every request until `next_cursor` is `null`.
+        async fn walk(&self) -> Vec<Step> {
+            let mut steps: Vec<Step> = Vec::new();
+            loop {
+                let cursor = steps.last().and_then(|step| step.cursor.clone());
+                if !steps.is_empty() && cursor.is_none() {
+                    return steps;
+                }
+                assert!(steps.len() < 20, "the walk does not end");
+                steps.push(self.page(cursor.as_deref()).await);
+            }
+        }
+    }
+
+    /// The items and whether a cursor followed, per page of `steps`.
+    fn shape(steps: &[Step]) -> Vec<(Vec<usize>, bool)> {
+        steps
+            .iter()
+            .map(|step| (step.rows.clone(), step.cursor.is_some()))
+            .collect()
+    }
+
+    fn lengths(asked: &[Vec<usize>]) -> Vec<usize> {
+        asked.iter().map(Vec::len).collect()
+    }
+
+    // [G] guards: the same answer before and after the lookahead.
+
+    #[tokio::test]
+    async fn browse_postfilter_two_allowed_then_denied_tail_reports_no_more() {
+        let table = Table::new(false, 500, 2000, 2, &rows(&[('R', 2), ('D', 12)])).await;
+
+        let steps = table.walk().await;
+
+        assert_eq!(shape(&steps), [(vec![1, 2], false)]);
+        assert_eq!(steps[0].fetches, [8, 6]);
+    }
+
+    #[tokio::test]
+    async fn browse_budget_exhausted_cursor_reaches_a_result_beyond_the_budget() {
+        let spec = rows(&[('R', 1), ('D', 74), ('R', 1), ('D', 29), ('R', 1)]);
+        let table = Table::new(false, 500, 100, 3, &spec).await;
+
+        let steps = table.walk().await;
+
+        assert_eq!(shape(&steps), [(vec![1, 76], true), (vec![106], false)]);
+    }
+
+    #[tokio::test]
+    async fn browse_prefilter_full_page_with_a_renderable_next_has_a_cursor() {
+        let table = Table::new(true, 5, 2000, 2, "RRRRR").await;
+
+        let steps = table.walk().await;
+
+        assert_eq!(
+            shape(&steps),
+            [(vec![1, 2], true), (vec![3, 4], true), (vec![5], false)]
+        );
+    }
+
+    // Lookahead past a full page: witness, end or spent bound (search-browse-tail D1).
+
+    #[tokio::test]
+    async fn browse_surplus_in_the_last_batch_needs_no_lookahead() {
+        let table = Table::new(false, 500, 2000, 2, &rows(&[('R', 8)])).await;
+
+        let step = table.page(None).await;
+
+        assert_eq!((step.rows, step.cursor.is_some()), (vec![1, 2], true));
+        assert_eq!((step.fetches, lengths(&step.asked)), (vec![8], vec![8]));
+    }
+
+    #[tokio::test]
+    async fn browse_prefilter_full_page_with_only_omitted_tail_reports_no_more() {
+        let table = Table::new(true, 5, 2000, 2, "RROOO").await;
+
+        let steps = table.walk().await;
+
+        assert_eq!(shape(&steps), [(vec![1, 2], false)]);
+        assert_eq!(lengths(&steps[0].asked), [5]);
+    }
+
+    #[tokio::test]
+    async fn browse_prefilter_exact_scan_window_without_tail_reports_no_more() {
+        let table = Table::new(true, 5, 2000, 5, "RRRRR").await;
+
+        let steps = table.walk().await;
+
+        assert_eq!(shape(&steps), [(vec![1, 2, 3, 4, 5], false)]);
+    }
+
+    #[tokio::test]
+    async fn browse_postfilter_authorized_batch_with_omitted_tail_reports_no_more() {
+        let table = Table::new(false, 500, 2000, 2, &rows(&[('R', 2), ('O', 10)])).await;
+
+        let steps = table.walk().await;
+
+        assert_eq!(shape(&steps), [(vec![1, 2], false)]);
+        assert_eq!(steps[0].fetches, [8, 4]);
+    }
+
+    #[tokio::test]
+    async fn browse_postfilter_authorized_batch_with_denied_tail_reports_no_more() {
+        let spec = rows(&[('R', 2), ('O', 6), ('D', 10)]);
+        let table = Table::new(false, 500, 2000, 2, &spec).await;
+
+        let steps = table.walk().await;
+
+        assert_eq!(shape(&steps), [(vec![1, 2], false)]);
+        assert_eq!(steps[0].fetches, [8, 8, 2]);
+    }
+
+    #[tokio::test]
+    async fn browse_omitted_run_longer_than_a_batch_then_a_real_item_reports_a_cursor() {
+        let spec = rows(&[('R', 1), ('O', 15), ('R', 1), ('O', 5)]);
+        let table = Table::new(false, 500, 2000, 1, &spec).await;
+
+        let steps = table.walk().await;
+
+        assert_eq!(shape(&steps), [(vec![1], true), (vec![17], false)]);
+        assert_eq!(steps[0].fetches, [4, 4, 4, 4, 4]);
+        assert!(steps[0].asked.iter().flatten().any(|row| *row == 17));
+    }
+
+    #[tokio::test]
+    async fn browse_omitted_run_of_several_batches_then_the_end_reports_no_more() {
+        let table = Table::new(false, 500, 2000, 1, &rows(&[('R', 1), ('O', 15)])).await;
+
+        let steps = table.walk().await;
+
+        assert_eq!(shape(&steps), [(vec![1], false)]);
+        assert_eq!(steps[0].fetches, [4, 4, 4, 4]);
+    }
+
+    #[tokio::test]
+    async fn browse_prefilter_end_of_visible_set_within_bound_reports_no_more() {
+        let spec = rows(&[('R', 2), ('O', 88)]);
+        let table = Table::new(true, 30, 100, 2, &spec).await;
+
+        let steps = table.walk().await;
+
+        assert_eq!(shape(&steps), [(vec![1, 2], false)]);
+        assert_eq!(lengths(&steps[0].asked), [30, 30, 30]);
+    }
+
+    /// Pre-filter, `scan_window` 30, `K` 100, `limit` 2: the filling batch is `RR` and 28
+    /// `O`, then `tail`. The lookahead fetches 30, 30, 30 and a last one that asks 10.
+    async fn prefilter_lookahead(tail: &str) -> Vec<Step> {
+        let spec = format!("{}{tail}", rows(&[('R', 2), ('O', 28)]));
+        Table::new(true, 30, 100, 2, &spec).await.walk().await
+    }
+
+    #[tokio::test]
+    async fn browse_prefilter_witness_one_row_either_side_of_the_lookahead_bound_is_reached() {
+        let after = rows(&[('O', 60)]);
+        for (before, witness) in [(99, 130), (100, 131)] {
+            let tail = format!("{}R{after}", rows(&[('O', before)]));
+
+            let steps = prefilter_lookahead(&tail).await;
+
+            assert_eq!(
+                shape(&steps),
+                [(vec![1, 2], true), (vec![witness], false)],
+                "witness at row {witness}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn browse_prefilter_full_short_fetch_is_not_the_end() {
+        // The last lookahead fetch asks 10 and gets 10, which is not an end.
+        let witness = format!("{}R{}", rows(&[('O', 100)]), rows(&[('O', 60)]));
+        let silent = rows(&[('O', 100)]);
+
+        let found = prefilter_lookahead(&witness).await;
+        let ended = prefilter_lookahead(&silent).await;
+
+        assert_eq!(shape(&found), [(vec![1, 2], true), (vec![131], false)]);
+        assert_eq!(shape(&ended), [(vec![1, 2], true), (vec![], false)]);
+    }
+
+    #[tokio::test]
+    async fn browse_prefilter_short_fetch_one_row_short_is_the_end() {
+        let steps = prefilter_lookahead(&rows(&[('O', 99)])).await;
+
+        assert_eq!(shape(&steps), [(vec![1, 2], false)]);
+        assert_eq!(lengths(&steps[0].asked), [30, 30, 30, 30, 9]);
+    }
+
+    #[tokio::test]
+    async fn browse_prefilter_bound_not_a_multiple_of_the_window() {
+        // A witness at lookahead row 99 or 100 sits in the last fetch (10 rows) and is
+        // found; one at row 101 is beyond the bound. All three are reached by the walk.
+        for (before, witness) in [(98, 129), (99, 130), (100, 131)] {
+            let tail = format!("{}R{}", rows(&[('O', before)]), rows(&[('O', 60)]));
+
+            let steps = prefilter_lookahead(&tail).await;
+
+            assert_eq!(
+                shape(&steps),
+                [(vec![1, 2], true), (vec![witness], false)],
+                "witness at row {witness}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn browse_prefilter_lookahead_does_not_count_the_filling_batch_remainder() {
+        // (a) 72 rows then the end: the lookahead sees the short last fetch, 12 of 30.
+        let ended = prefilter_lookahead(&rows(&[('O', 72)])).await;
+        assert_eq!(shape(&ended), [(vec![1, 2], false)]);
+        assert_eq!(lengths(&ended[0].asked), [30, 30, 30, 12]);
+
+        // (b) a witness at lookahead row 73, 90 or 100 is reached in whole batches.
+        for (row, examined) in [(73, 90), (90, 90), (100, 100)] {
+            let tail = format!("{}R{}", rows(&[('O', row - 1)]), rows(&[('O', 60)]));
+
+            let steps = prefilter_lookahead(&tail).await;
+
+            assert!(steps[0].cursor.is_some(), "witness at lookahead row {row}");
+            assert!(steps[0].asked.iter().flatten().any(|id| *id == 30 + row));
+            assert_eq!(
+                lengths(&steps[0].asked[1..]).iter().sum::<usize>(),
+                examined
+            );
+        }
+    }
+
+    /// Post-filter, `limit` 2 (batches of 8), `K` 10: `spec`'s first page and the walk.
+    async fn small_budget(spec: &str) -> Vec<Step> {
+        Table::new(false, 500, 10, 2, spec).await.walk().await
+    }
+
+    #[tokio::test]
+    async fn browse_postfilter_full_short_fetch_is_not_the_end_in_the_first_scan() {
+        // The first scan fetches 8 then 2 of 2: all ten rows, a full fetch is not the end.
+        let steps = small_budget(&rows(&[('R', 2), ('D', 8)])).await;
+
+        assert_eq!(shape(&steps), [(vec![1, 2], true), (vec![], false)]);
+    }
+
+    #[tokio::test]
+    async fn browse_postfilter_full_short_fetch_is_not_the_end_in_the_lookahead() {
+        // The first fetch holds 8 candidates and ends the first scan; the lookahead asks 2
+        // and gets 2.
+        let silent = small_budget(&rows(&[('R', 2), ('O', 8)])).await;
+        let witness = small_budget(&rows(&[('R', 2), ('O', 8), ('R', 1)])).await;
+
+        assert_eq!(shape(&silent), [(vec![1, 2], true), (vec![], false)]);
+        assert_eq!(shape(&witness), [(vec![1, 2], true), (vec![11], false)]);
+    }
+
+    #[tokio::test]
+    async fn browse_postfilter_short_fetch_one_row_short_is_the_end() {
+        let steps = small_budget(&rows(&[('R', 2), ('O', 7)])).await;
+
+        assert_eq!(shape(&steps), [(vec![1, 2], false)]);
+    }
+
+    #[tokio::test]
+    async fn browse_postfilter_first_scan_short_fetch_one_row_short_is_the_end() {
+        let steps = small_budget(&rows(&[('R', 2), ('D', 7)])).await;
+
+        assert_eq!(shape(&steps), [(vec![1, 2], false)]);
+    }
+
+    #[tokio::test]
+    async fn browse_postfilter_bound_not_a_multiple_of_the_batch() {
+        // A witness at row 10, 11 or 12 with `K` 10; row 12 is at distance 10 from row 2.
+        for (omitted, expected) in [
+            (7, vec![(vec![1, 2], true), (vec![10], false)]),
+            (8, vec![(vec![1, 2], true), (vec![11], false)]),
+            (
+                9,
+                vec![(vec![1, 2], true), (vec![12], true), (vec![], false)],
+            ),
+        ] {
+            let steps = small_budget(&rows(&[('R', 2), ('O', omitted), ('R', 1)])).await;
+
+            assert_eq!(shape(&steps), expected, "{omitted} omitted rows");
+        }
+    }
+
+    // The response floor is applied once, at the end of a post-filter request (O4). The
+    // hook records the decision in order, so the test needs no clock and the fixtures'
+    // floor of 0 ms still shows it.
+
+    #[tokio::test]
+    async fn browse_pads_once_after_the_last_batch() {
+        use TimingEvent::{Batch, Pad};
+        let cases = [
+            // The lookahead reads a further batch of a hidden tail: no pad before it.
+            (rows(&[('R', 2), ('O', 10)]), vec![Batch(8), Batch(4), Pad]),
+            (
+                rows(&[('R', 2), ('O', 6), ('D', 10)]),
+                vec![Batch(8), Batch(8), Batch(2), Pad],
+            ),
+            // No lookahead: the first scan ends the list.
+            (rows(&[('R', 2), ('D', 12)]), vec![Batch(8), Batch(6), Pad]),
+            // A denied principal: an empty page is padded too.
+            (rows(&[('D', 12)]), vec![Batch(8), Batch(4), Pad]),
+        ];
+        for (spec, expected) in cases {
+            let table = Table::new(false, 500, 2000, 2, &spec).await;
+
+            let step = table.page(None).await;
+
+            assert_eq!(step.timing, expected, "{spec}");
+        }
+    }
+
+    #[tokio::test]
+    async fn browse_pads_each_request_of_a_walk_once_at_its_end() {
+        // Page two continues from a cursor: its own fetches, then one pad.
+        let spec = rows(&[('R', 2), ('O', 10), ('R', 2)]);
+        let table = Table::new(false, 500, 2000, 2, &spec).await;
+
+        let steps = table.walk().await;
+
+        assert_eq!(steps.len(), 2);
+        for step in &steps {
+            let pads = step
+                .timing
+                .iter()
+                .filter(|event| **event == TimingEvent::Pad);
+            assert_eq!(pads.count(), 1, "{:?}", step.timing);
+            assert_eq!(step.timing.last(), Some(&TimingEvent::Pad));
+        }
+    }
+
+    #[tokio::test]
+    async fn browse_prefilter_has_no_response_floor() {
+        let table = Table::new(true, 5, 2000, 2, "RROOO").await;
+
+        let steps = table.walk().await;
+
+        assert!(steps[0].timing.is_empty(), "{:?}", steps[0].timing);
+    }
+
+    /// Search-only summaries for `notes/note`: `updated_at` is 42 s after [`at`], which
+    /// tells them from [`NoteResolver`]'s, and the objects in `omitted` get none.
+    struct NoteSummaries {
+        omitted: Arc<BTreeSet<Uuid>>,
+    }
+
+    impl SearchSummaries for NoteSummaries {
+        fn object_type(&self) -> &'static str {
+            "notes/note"
+        }
+
+        fn summaries<'a>(
+            &'a self,
+            _ctx: &'a ModuleCtx,
+            _scope: &'a TxScope,
+            ids: &'a [GlobalId],
+        ) -> BoxFuture<'a, Result<Vec<ObjectSummary>, Problem>> {
+            let omitted = self.omitted.clone();
+            let summaries = ids
+                .iter()
+                .filter(|id| !omitted.contains(&id.uuid()))
+                .map(|id| {
+                    ObjectSummary::new(
+                        id.clone(),
+                        "notes/note",
+                        format!("Summarized {}", id.uuid()),
+                        "note",
+                        at_seconds(42),
+                        format!("/notes/{}", id.uuid()),
+                    )
+                })
+                .collect();
+            Box::pin(async move { Ok(summaries) })
+        }
+    }
+
+    /// A `notes` module whose source carries [`NoteSummaries`], with a resolver only when
+    /// `resolver` is set.
+    struct SummarizedNotes {
+        omitted: BTreeSet<Uuid>,
+        resolver: bool,
+    }
+
+    impl Module for SummarizedNotes {
+        fn manifest(&self) -> Manifest {
+            Notes::new(BTreeSet::new()).manifest()
+        }
+
+        fn contribute(&self, c: &mut Contributions) -> Result<(), ModuleError> {
+            c.add(
+                SearchSource::new("notes/note", Arc::new(NoDocuments)).summaries(Arc::new(
+                    NoteSummaries {
+                        omitted: Arc::new(self.omitted.clone()),
+                    },
+                )),
+            );
+            c.add(
+                AuthzTypeDef::new("note")
+                    .permission("view", Vec::<&str>::new())
+                    .visibility("view"),
+            );
+            if self.resolver {
+                c.add::<Box<dyn ObjectResolver>>(Box::new(NoteResolver {
+                    missing: Arc::new(BTreeSet::new()),
+                    resolved: ResolvedLog::default(),
+                }));
+            }
+            Ok(())
+        }
+    }
+
+    /// A fixture whose `notes/note` source carries summaries omitting `omitted`, with
+    /// `objects` indexed oldest first and visible to the caller.
+    async fn summarized_fixture(
+        omitted: BTreeSet<Uuid>,
+        resolver: bool,
+        objects: &[Uuid],
+    ) -> Fixture {
+        let mut registry = Registry::default();
+        registry
+            .register(Box::new(SummarizedNotes { omitted, resolver }))
+            .unwrap();
+        registry.provide(Capability::Search);
+        registry.provide(Capability::Authz);
+        let order = registry.resolve(&ModulesConfig::default()).unwrap();
+        let mut validators = Validators::new();
+        stube_authz::AuthzTypeValidator::register(&mut validators).unwrap();
+        let contributions = contributions::collect(&order, &validators)
+            .unwrap()
+            .contributions;
+        let fixture = Fixture::with_contributions(contributions).await;
+        for (index, object) in objects.iter().enumerate() {
+            fixture
+                .index_document(
+                    *object,
+                    "note",
+                    at_seconds(i64::try_from(index).unwrap()),
+                    serde_json::json!({}),
+                )
+                .await;
+            fixture.authz.grant(*object, true);
+        }
+        // Each query lists once; leave enough for the tests that run several.
+        fixture.authz.listings((0..8).map(|_| ListedObjects::all()));
+        fixture
+    }
+
+    fn hit_updates(page: &SearchPage) -> Vec<(Uuid, OffsetDateTime)> {
+        page.items
+            .iter()
+            .map(|hit| (hit.id.uuid(), hit.updated_at))
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn hit_renders_through_source_summaries_without_a_resolver() {
+        let note = object(1);
+        let fixture = summarized_fixture(BTreeSet::new(), false, &[note]).await;
+
+        // Query-less browse and a ranked query both render through the summaries.
+        let browse = fixture.search(SearchQuery::default()).await;
+        let ranked = fixture.search(SearchQuery::new("note")).await;
+
+        assert_eq!(hit_updates(&browse), [(note, at_seconds(42))]);
+        assert_eq!(hit_updates(&ranked), [(note, at_seconds(42))]);
+    }
+
+    #[tokio::test]
+    async fn summaries_win_over_a_resolver_when_both_exist() {
+        let note = object(1);
+        let fixture = summarized_fixture(BTreeSet::new(), true, &[note]).await;
+
+        let browse = fixture.search(SearchQuery::default()).await;
+        let ranked = fixture.search(SearchQuery::new("note")).await;
+
+        // The resolver would stamp `at()`; the summaries stamp 42 s later.
+        assert_eq!(hit_updates(&browse), [(note, at_seconds(42))]);
+        assert_eq!(hit_updates(&ranked), [(note, at_seconds(42))]);
+    }
+
+    #[tokio::test]
+    async fn summary_omission_drops_hit_and_refills_page() {
+        let objects = (1_u128..=5).map(object).collect::<Vec<_>>();
+        let newest_four = objects[1..].iter().copied().collect::<BTreeSet<_>>();
+        let fixture = summarized_fixture(newest_four, false, &objects).await;
+
+        // The first post-filter batch is the four newest rows, all omitted by the
+        // summaries; the page continues to the fifth row instead of ending empty.
+        let mut query = SearchQuery::default();
+        query.limit = Some(1);
+        let page = fixture.search(query).await;
+
+        assert_eq!(hit_updates(&page), [(objects[0], at_seconds(42))]);
+        assert_eq!(page.next_cursor, None);
+    }
+
+    #[tokio::test]
+    async fn browse_lookahead_witness_renders_through_the_search_summaries_like_the_page() {
+        // Five notes indexed oldest first, so browse lists `objects[4]` first. The first batch
+        // is the four newest, so `objects[0]` is the tail the lookahead must judge. The source
+        // has summaries and no resolver.
+        let objects = (1_u128..=5).map(object).collect::<Vec<_>>();
+        let page_of_one = || {
+            let mut query = SearchQuery::default();
+            query.limit = Some(1);
+            query
+        };
+
+        // The three notes after the newest are omitted and the oldest renders: it is a
+        // witness, so the full page has a cursor.
+        let omitted = objects[1..4].iter().copied().collect::<BTreeSet<_>>();
+        let fixture = summarized_fixture(omitted, false, &objects).await;
+        let page = fixture.search(page_of_one()).await;
+        assert_eq!(hit_updates(&page), [(objects[4], at_seconds(42))]);
+        assert!(page.next_cursor.is_some(), "a rendered tail is a witness");
+
+        // The oldest is omitted too: nothing renderable follows, so no cursor.
+        let omitted = objects[..4].iter().copied().collect::<BTreeSet<_>>();
+        let fixture = summarized_fixture(omitted, false, &objects).await;
+        let page = fixture.search(page_of_one()).await;
+        assert_eq!(hit_updates(&page), [(objects[4], at_seconds(42))]);
+        assert_eq!(page.next_cursor, None, "an omitted tail is not a witness");
+    }
+
+    #[tokio::test]
+    async fn activity_summaries_never_use_search_only_summaries() {
+        let note = object(1);
+        let id = GlobalId::from_parts(MODULE, "note", note).unwrap();
+
+        // Summaries without a resolver: search renders the hit, activity cannot.
+        let fixture = summarized_fixture(BTreeSet::new(), false, &[note]).await;
+        let scope = TxScope::from_principal(&fixture.principal).unwrap();
+        assert_eq!(fixture.search(SearchQuery::default()).await.items.len(), 1);
+        let activity = fixture
+            .service
+            .resolve_activity_summaries(&scope, std::slice::from_ref(&id))
+            .await
+            .unwrap();
+        assert!(activity.is_empty(), "{activity:?}");
+
+        // With both, activity still renders through the resolver alone.
+        let fixture = summarized_fixture(BTreeSet::new(), true, &[note]).await;
+        let scope = TxScope::from_principal(&fixture.principal).unwrap();
+        let activity = fixture
+            .service
+            .resolve_activity_summaries(&scope, std::slice::from_ref(&id))
+            .await
+            .unwrap();
+        assert_eq!(
+            activity
+                .iter()
+                .map(|summary| summary.updated_at)
+                .collect::<Vec<_>>(),
+            [at()]
+        );
+    }
+
+    /// A provider that also answers for an id nobody asked about and for a `notes/other`
+    /// object sharing a requested uuid, and, when `retry` is set, answers `not-found` to a
+    /// call with several ids so that the core retries them one at a time. It records every
+    /// id it receives.
+    struct StrayingSummaries {
+        stray: GlobalId,
+        retry: bool,
+        /// Stamps the requested ids with a `notes/other` summary type instead.
+        wrong_type: bool,
+        seen: Arc<Mutex<Vec<Uuid>>>,
+    }
+
+    impl SearchSummaries for StrayingSummaries {
+        fn object_type(&self) -> &'static str {
+            "notes/note"
+        }
+
+        fn summaries<'a>(
+            &'a self,
+            _ctx: &'a ModuleCtx,
+            _scope: &'a TxScope,
+            ids: &'a [GlobalId],
+        ) -> BoxFuture<'a, Result<Vec<ObjectSummary>, Problem>> {
+            self.seen
+                .lock()
+                .unwrap()
+                .extend(ids.iter().map(GlobalId::uuid));
+            if self.retry && ids.len() > 1 {
+                return Box::pin(async { Err(Problem::core(CoreProblem::NotFound)) });
+            }
+            let foreign = GlobalId::from_parts(MODULE, "other", ids[0].uuid()).unwrap();
+            let kind = if self.wrong_type {
+                "notes/other"
+            } else {
+                "notes/note"
+            };
+            let summaries = ids
+                .iter()
+                .cloned()
+                .chain([self.stray.clone(), foreign])
+                .map(|id| ObjectSummary::new(id, kind, "Stray", "note", at(), "/notes/stray"))
+                .collect();
+            Box::pin(async move { Ok(summaries) })
+        }
+    }
+
+    struct Straying(StrayingSummaries);
+
+    impl Module for Straying {
+        fn manifest(&self) -> Manifest {
+            Notes::new(BTreeSet::new()).manifest()
+        }
+
+        fn contribute(&self, c: &mut Contributions) -> Result<(), ModuleError> {
+            c.add(
+                SearchSource::new("notes/note", Arc::new(NoDocuments)).summaries(Arc::new(
+                    StrayingSummaries {
+                        stray: self.0.stray.clone(),
+                        retry: self.0.retry,
+                        wrong_type: self.0.wrong_type,
+                        seen: self.0.seen.clone(),
+                    },
+                )),
+            );
+            c.add(
+                AuthzTypeDef::new("note")
+                    .permission("view", Vec::<&str>::new())
+                    .visibility("view"),
+            );
+            Ok(())
+        }
+    }
+
+    /// Renders `requested` through a provider that strays, and returns what rendering kept.
+    async fn render_through_straying(
+        retry: bool,
+        wrong_type: bool,
+        requested: &[Uuid],
+    ) -> Vec<GlobalId> {
+        let stray = GlobalId::from_parts(MODULE, "note", object(99)).unwrap();
+        let mut registry = Registry::default();
+        registry
+            .register(Box::new(Straying(StrayingSummaries {
+                stray,
+                retry,
+                wrong_type,
+                seen: Arc::default(),
+            })))
+            .unwrap();
+        registry.provide(Capability::Search);
+        registry.provide(Capability::Authz);
+        let order = registry.resolve(&ModulesConfig::default()).unwrap();
+        let mut validators = Validators::new();
+        stube_authz::AuthzTypeValidator::register(&mut validators).unwrap();
+        let collected = contributions::collect(&order, &validators)
+            .unwrap()
+            .contributions;
+        let fixture = Fixture::with_contributions(collected).await;
+        let ids: Vec<_> = requested
+            .iter()
+            .map(|object| GlobalId::from_parts(MODULE, "note", *object).unwrap())
+            .collect();
+        let scope = TxScope::from_principal(&fixture.principal).unwrap();
+        let runtime = fixture.service.query_runtime.get().unwrap();
+        fixture
+            .service
+            .render_search_summaries(runtime, &scope, &ids)
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|summary| summary.id)
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn summaries_for_unrequested_or_foreign_ids_are_dropped() {
+        // One id: the batch call answers directly with strays alongside it.
+        let kept = render_through_straying(false, false, &[object(1)]).await;
+
+        assert_eq!(
+            kept,
+            [GlobalId::from_parts(MODULE, "note", object(1)).unwrap()]
+        );
+    }
+
+    #[tokio::test]
+    async fn summaries_for_unrequested_or_foreign_ids_are_dropped_after_a_not_found_retry() {
+        // Two ids: the batch answers `not-found`, and each id is retried alone.
+        let kept = render_through_straying(true, false, &[object(1), object(2)]).await;
+
+        assert_eq!(
+            kept,
+            [
+                GlobalId::from_parts(MODULE, "note", object(1)).unwrap(),
+                GlobalId::from_parts(MODULE, "note", object(2)).unwrap(),
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn summary_naming_a_wrong_type_for_a_requested_id_is_dropped() {
+        // The exact requested id, stamped `notes/other`: dropped on the batch path.
+        let batch = render_through_straying(false, true, &[object(1)]).await;
+        // And on the individual-retry path after a `not-found` batch.
+        let retried = render_through_straying(true, true, &[object(1), object(2)]).await;
+
+        assert!(batch.is_empty(), "{batch:?}");
+        assert!(retried.is_empty(), "{retried:?}");
+    }
+
+    /// Summaries that record every id they are asked about.
+    struct RecordingSummaries {
+        seen: Arc<Mutex<Vec<Uuid>>>,
+    }
+
+    impl SearchSummaries for RecordingSummaries {
+        fn object_type(&self) -> &'static str {
+            "notes/note"
+        }
+
+        fn summaries<'a>(
+            &'a self,
+            _ctx: &'a ModuleCtx,
+            _scope: &'a TxScope,
+            ids: &'a [GlobalId],
+        ) -> BoxFuture<'a, Result<Vec<ObjectSummary>, Problem>> {
+            self.seen
+                .lock()
+                .unwrap()
+                .extend(ids.iter().map(GlobalId::uuid));
+            let summaries = ids
+                .iter()
+                .map(|id| {
+                    ObjectSummary::new(
+                        id.clone(),
+                        "notes/note",
+                        "Recorded",
+                        "note",
+                        at_seconds(42),
+                        "/notes",
+                    )
+                })
+                .collect();
+            Box::pin(async move { Ok(summaries) })
+        }
+    }
+
+    struct Recording(Arc<Mutex<Vec<Uuid>>>);
+
+    impl Module for Recording {
+        fn manifest(&self) -> Manifest {
+            Notes::new(BTreeSet::new()).manifest()
+        }
+
+        fn contribute(&self, c: &mut Contributions) -> Result<(), ModuleError> {
+            c.add(
+                SearchSource::new("notes/note", Arc::new(NoDocuments)).summaries(Arc::new(
+                    RecordingSummaries {
+                        seen: self.0.clone(),
+                    },
+                )),
+            );
+            c.add(
+                AuthzTypeDef::new("note")
+                    .permission("view", Vec::<&str>::new())
+                    .visibility("view"),
+            );
+            Ok(())
+        }
+    }
+
+    #[tokio::test]
+    async fn denied_objects_never_reach_search_summaries() {
+        let (allowed, denied) = (object(1), object(2));
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let mut registry = Registry::default();
+        registry
+            .register(Box::new(Recording(seen.clone())))
+            .unwrap();
+        registry.provide(Capability::Search);
+        registry.provide(Capability::Authz);
+        let order = registry.resolve(&ModulesConfig::default()).unwrap();
+        let mut validators = Validators::new();
+        stube_authz::AuthzTypeValidator::register(&mut validators).unwrap();
+        let collected = contributions::collect(&order, &validators)
+            .unwrap()
+            .contributions;
+        let fixture = Fixture::with_contributions(collected).await;
+        for (index, (object, visible)) in [(allowed, true), (denied, false)].into_iter().enumerate()
+        {
+            fixture
+                .index_document(
+                    object,
+                    "note",
+                    at_seconds(i64::try_from(index).unwrap()),
+                    serde_json::json!({}),
+                )
+                .await;
+            fixture.authz.grant(object, visible);
+        }
+
+        // Post-filter (every object listed, each one checked), then pre-filter (only the
+        // visible object listed).
+        for prefilter in [false, true] {
+            let listed = || {
+                if prefilter {
+                    ListedObjects::page(vec![allowed], None)
+                } else {
+                    ListedObjects::all()
+                }
+            };
+            fixture.authz.listings([listed(), listed()]);
+            let browse = fixture.search(SearchQuery::default()).await;
+            let ranked = fixture.search(SearchQuery::new("note")).await;
+
+            // Both result shapes hold the allowed note only.
+            assert_eq!(hit_updates(&browse), [(allowed, at_seconds(42))]);
+            assert_eq!(hit_updates(&ranked), [(allowed, at_seconds(42))]);
+        }
+        // The provider was never asked about the denied note, in any path.
+        let seen = seen.lock().unwrap().clone();
+        assert!(seen.contains(&allowed), "{seen:?}");
+        assert!(!seen.contains(&denied), "{seen:?}");
+    }
+
     // search-ranked-refill group 1: baselines for the ranked path. Notes are
     // `object(1)`, `object(2)`, ...; with identical text the lexical rank of
     // `object(n)` is `n`, because `updated_at` falls as `n` rises.
 
-    type RefillSeen = Arc<std::sync::Mutex<Vec<Uuid>>>;
+    type RefillSeen = Arc<Mutex<Vec<Uuid>>>;
 
     /// One page of a walk: the item ids and the next cursor.
     type RefillPage = (Vec<Uuid>, Option<String>);

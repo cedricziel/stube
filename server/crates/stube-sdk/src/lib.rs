@@ -122,7 +122,7 @@ pub use scratch::{Scratch, ScratchError, ScratchFile, ScratchUsage};
 pub use search::{
     DocumentPage, DocumentSource, Embedding, EmbeddingSpace, Facet, FacetCount, FacetFilter,
     FacetValues, IndexDocument, QueryEmbedder, Search, SearchError, SearchHit, SearchMode,
-    SearchPage, SearchQuery, SearchSource,
+    SearchPage, SearchQuery, SearchSource, SearchSummaries,
 };
 pub use settings::{
     CompiledInstanceSettings, CompiledSettings, EffectiveSettings, InstanceSettings,
