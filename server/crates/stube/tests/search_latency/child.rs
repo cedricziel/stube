@@ -143,11 +143,20 @@ pub(crate) fn configure_with(
 /// written and synced to a private file in the same directory, then hard-linked into place,
 /// which fails if `path` is taken.
 pub(crate) fn write_record(path: &Path, record: &TimingRecord) -> Result<(), String> {
+    write_record_as(path, &record.nonce, record)
+}
+
+/// [`write_record`] for any serializable record of the run `nonce`.
+pub(crate) fn write_record_as(
+    path: &Path,
+    nonce: &str,
+    record: &impl serde::Serialize,
+) -> Result<(), String> {
     let name = path
         .file_name()
         .and_then(|name| name.to_str())
         .ok_or("the record path has no file name")?;
-    let private = path.with_file_name(format!(".{name}.{}.tmp", record.nonce));
+    let private = path.with_file_name(format!(".{name}.{nonce}.tmp"));
     let bytes = serde_json::to_vec_pretty(record).map_err(|error| error.to_string())?;
     let mut file = OpenOptions::new()
         .write(true)

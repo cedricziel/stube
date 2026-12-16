@@ -30,12 +30,23 @@ mod plan;
 mod preflight;
 #[path = "search_latency/proof.rs"]
 mod proof;
+#[path = "search_latency/proof_child.rs"]
+mod proof_child;
 #[path = "search_latency/record.rs"]
 mod record;
 #[path = "search_latency/seed.rs"]
 mod seed;
 #[path = "search_latency/stats.rs"]
 mod stats;
+
+/// The marked requests of one proof run, as a child of the outer proof test; it fails without
+/// its guard.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "driven by the outer proof test"]
+async fn search_latency_proof_child() {
+    let run = proof::configure_proof(&|name| std::env::var(name).ok()).unwrap();
+    proof_child::run(&run).await.unwrap();
+}
 
 /// One timing block, run as a child of the outer timing test; it fails without its guard.
 #[tokio::test(flavor = "multi_thread")]
