@@ -56,7 +56,9 @@ pub(crate) struct Run {
 /// deliberately empty setting; the toolchain goes through [`toolchain_input`] so only a full
 /// `rustc -vV` output is recorded. Missing and malformed inputs are errors here, before any
 /// measuring, as well as in the gate.
-fn bound_inputs(get: &dyn Fn(&str) -> Option<String>) -> Result<BTreeMap<String, Input>, String> {
+pub(crate) fn bound_inputs(
+    get: &dyn Fn(&str) -> Option<String>,
+) -> Result<BTreeMap<String, Input>, String> {
     let mut inputs = BTreeMap::new();
     for (key, _) in REQUIRED_INPUTS {
         let name = format!("{BIND_PREFIX}{}", key.to_uppercase());
