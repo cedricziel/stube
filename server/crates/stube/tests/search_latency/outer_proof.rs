@@ -246,9 +246,12 @@ mod tests {
         (record, expected)
     }
 
+    /// A change a fake child makes to its record before it writes it.
+    type Change = fn(&mut ProofRecord);
+
     enum Behavior {
         /// Writes the record of the run, changed by the given function.
-        Record(fn(&mut ProofRecord)),
+        Record(Change),
         Fail,
         TimeOut,
         /// Exits 0 having run no test, as a wrong `--exact` name does.
@@ -462,7 +465,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_record_that_is_incomplete_or_claims_another_server_is_not_recorded() {
-        let cases: [(&str, fn(&mut ProofRecord)); 4] = [
+        let cases: [(&str, Change); 4] = [
             ("a missing request", |record| {
                 record.requests.pop();
             }),
