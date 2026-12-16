@@ -74,15 +74,22 @@ void main() {
       expect(rects[2].top - rects[0].bottom, closeTo(4, 0.01));
 
       final month = tester.getRect(find.text('April 2026'));
-      final friday = find.text('Friday, 10 April 2026');
-      final thursday = find.text('Thursday, 9 April 2026');
+      final friday = find.text('Fri 10 Apr');
+      final thursday = find.text('Thu 9 Apr');
+      expect(find.text('Friday, 10 April 2026'), findsNothing);
+      expect(find.text('Thursday, 9 April 2026'), findsNothing);
+      expect(find.text('7 items'), findsOneWidget);
       expect(month.bottom, lessThanOrEqualTo(tester.getRect(friday).top));
       expect(tester.getRect(friday).bottom, lessThanOrEqualTo(rects[0].top));
       expect(rects[3].bottom, lessThanOrEqualTo(tester.getRect(thursday).top));
       expect(tester.getRect(thursday).bottom, lessThanOrEqualTo(rects[4].top));
-      for (final day in [friday, thursday]) {
+      for (final (day, full) in [
+        (friday, 'Friday, 10 April 2026'),
+        (thursday, 'Thursday, 9 April 2026'),
+      ]) {
         final data = tester.getSemantics(day).getSemanticsData();
         expect(data.flagsCollection.isHeader, isTrue);
+        expect(data.label, full, reason: 'readers hear the full date once');
       }
 
       await _pump(tester, const Size(320, 400), items);
@@ -131,6 +138,128 @@ void main() {
       expect(rect.bottom, lessThanOrEqualTo(barTop));
     }
   });
+
+  testWidgets(
+    'photos_library_month_count_is_the_rendered_tiles_not_the_index',
+    (tester) async {
+      final lib = _Library();
+      var ids = [1, 2, 3];
+      lib.serve = (request) async => request.url.path.contains('/thumbnail/')
+          ? _png()
+          : request.url.path == _index
+          ? _months(['2026-07'])
+          : _month(ids);
+      await tester.pumpWidget(
+        _library(lib, await librarySession(tester, locks)),
+      );
+      await _settle(tester);
+
+      final count = find.byKey(const ValueKey('photos-library-month-count'));
+      expect(
+        tester.widget<Text>(count).data,
+        '3 items',
+        reason: 'the index says 1; three tiles are shown',
+      );
+      expect(find.text('July 2026'), findsOneWidget);
+
+      ids = [1];
+      await _pull(tester);
+      expect(tester.widget<Text>(count).data, '1 item');
+    },
+  );
+
+  testWidgets('photos_library_month_count_drops_a_tile_that_is_removed', (
+    tester,
+  ) async {
+    final lib = _Library();
+    lib.serve = (request) async {
+      final path = request.url.path;
+      if (path.contains(_uuid(2)) && path.contains('/thumbnail/')) {
+        return _problem('not-found', 404);
+      }
+      return path.contains('/thumbnail/')
+          ? _png()
+          : path == _index
+          ? _months(['2026-07'])
+          : _month([1, 2, 3]);
+    };
+    await tester.pumpWidget(_library(lib, await librarySession(tester, locks)));
+    await _settle(tester);
+
+    expect(_tiles(tester), {_id(1), _id(3)});
+    expect(
+      tester
+          .widget<Text>(
+            find.byKey(const ValueKey('photos-library-month-count')),
+          )
+          .data,
+      '2 items',
+      reason: 'a tile the viewer cannot see is not counted',
+    );
+  });
+
+  for (final (name, theme) in <(String, ThemeData)>[
+    ('day', StubeTheme.light()),
+    ('evening', StubeTheme.dark()),
+  ]) {
+    testWidgets(
+      'photos_library_320dp_at_2x_text_has_title_count_and_reachable_chrome_in_$name',
+      (tester) async {
+        final semantics = tester.ensureSemantics();
+        final items = [
+          for (var i = 0; i < 4; i++) _asset(i, '2026-04-10T12:0$i:00'),
+          for (var i = 4; i < 7; i++) _asset(i, '2026-04-09T12:0$i:00'),
+        ];
+        tester.view.physicalSize = const Size(320, 640);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: theme,
+            locale: const Locale('en', 'GB'),
+            localizationsDelegates: GlobalMaterialLocalizations.delegates,
+            supportedLocales: const [Locale('en', 'GB')],
+            builder: (context, child) => MediaQuery(
+              data: MediaQuery.of(context)
+                  .copyWith(textScaler: const TextScaler.linear(2)),
+              child: child!,
+            ),
+            home: PhotosLibraryNavigation(
+              library: PhotosLibraryMonthGrid(
+                bucketKey: '2026-04',
+                items: items,
+              ),
+              albums: const Center(child: Text('Albums slot')),
+              accountName: 'Alex',
+              onAccount: () {},
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(tester.takeException(), isNull);
+        expect(
+          find.descendant(
+            of: find.byType(AppBar),
+            matching: find.text('Library'),
+          ),
+          findsOneWidget,
+        );
+        expect(find.text('7 items'), findsOneWidget);
+        expect(find.text('Fri 10 Apr'), findsOneWidget);
+        final account = find.byTooltip('Account');
+        expect(tester.getSize(account).width, greaterThanOrEqualTo(48));
+        expect(tester.getSize(account).height, greaterThanOrEqualTo(48));
+        final bar = find.byType(NavigationBar);
+        for (final label in ['Library', 'Albums']) {
+          final tab = find.descendant(of: bar, matching: find.text(label));
+          expect(tab, findsOneWidget);
+          expect(tester.getRect(tab).bottom, lessThanOrEqualTo(640));
+        }
+        semantics.dispose();
+      },
+    );
+  }
 
   testWidgets(
     'photos_library_revalidates_on_foreground_return_library_return_and_pull_refresh',

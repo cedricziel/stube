@@ -9,6 +9,7 @@ import 'package:stube_core/stube_core.dart';
 import 'package:stube_ui/stube_ui.dart';
 
 import 'support/library_grid_viewport.dart';
+import 'support/semantics_labels.dart';
 
 void main() {
   testWidgets(
@@ -489,6 +490,7 @@ void main() {
   testWidgets(
     'photos_library_grid_formats_local_days_in_active_locale_without_timezone_conversion',
     (tester) async {
+      final semantics = tester.ensureSemantics();
       final items = <PhotosTimelineBucketItem>[
         _asset(1, '2026-04-10T23:45:00-11:00'),
         _asset(2, '2026-04-10T08:30:00'),
@@ -501,15 +503,33 @@ void main() {
         ),
       );
 
+      final localizations = MaterialLocalizations.of(
+        tester.element(find.byType(PhotosLibraryMonthGrid)),
+      );
       expect(find.text('avril 2026'), findsOneWidget);
-      expect(find.text('vendredi 10 avril 2026'), findsOneWidget);
-      expect(find.text('jeudi 9 avril 2026'), findsOneWidget);
+      for (final (day, full) in [
+        (DateTime(2026, 4, 10), 'vendredi 10 avril 2026'),
+        (DateTime(2026, 4, 9), 'jeudi 9 avril 2026'),
+      ]) {
+        final compact = localizations.formatMediumDate(day);
+        expect(compact, isNot(full));
+        expect(find.text(compact), findsOneWidget);
+        expect(find.text(full), findsNothing);
+        expect(localizations.formatFullDate(day), full);
+        expect(headerLabels(tester), contains(full));
+        expect(
+          headerLabels(tester).where((label) => label == full),
+          hasLength(1),
+        );
+        expect(semanticLabels(tester), isNot(contains(compact)));
+      }
       expect(
         tester
             .widgetList<StubeMediaTile>(find.byType(StubeMediaTile))
             .map((tile) => tile.item.id),
         [_assetId(1), _assetId(2), _assetId(3)],
       );
+      semantics.dispose();
     },
   );
 
@@ -617,6 +637,166 @@ void main() {
       expect(tester.takeException(), isNull);
     },
   );
+  testWidgets(
+    'photos_library_grid_day_heading_is_compact_with_full_date_for_readers',
+    (tester) async {
+      final semantics = tester.ensureSemantics();
+      await tester.pumpWidget(
+        app(
+          PhotosLibraryMonthGrid(
+            bucketKey: '2026-07',
+            items: [
+              _asset(0, '2026-07-05T09:00:00'),
+              _asset(1, '2026-07-04T09:00:00'),
+            ],
+          ),
+          locale: const Locale('en', 'US'),
+        ),
+      );
+
+      expect(find.text('Sun, Jul 5'), findsOneWidget);
+      expect(find.text('Sat, Jul 4'), findsOneWidget);
+      expect(find.text('Sunday, July 5, 2026'), findsNothing);
+      final headers = headerLabels(tester);
+      expect(headers.where((l) => l == 'Sunday, July 5, 2026'), hasLength(1));
+      expect(headers.where((l) => l == 'Saturday, July 4, 2026'), hasLength(1));
+      expect(
+        semanticLabels(tester).where((l) => l.contains('Sun, Jul 5')),
+        isEmpty,
+        reason: 'the compact form is visual only, so it is not read twice',
+      );
+      expect(
+        tester.widget<Text>(find.text('Sun, Jul 5')).style,
+        Theme.of(tester.element(find.text('Sun, Jul 5'))).textTheme.titleSmall,
+      );
+      semantics.dispose();
+    },
+  );
+
+  testWidgets('photos_library_grid_month_count_is_the_rendered_tile_count', (
+    tester,
+  ) async {
+    Widget grid(List<PhotosTimelineBucketItem> items) => app(
+      PhotosLibraryMonthGrid(bucketKey: '2026-04', items: items),
+      locale: const Locale('en', 'US'),
+    );
+    final count = find.byKey(const ValueKey('photos-library-month-count'));
+    final heading = find.byKey(const ValueKey('photos-library-month-heading'));
+
+    await tester.pumpWidget(grid(_assets(4)));
+    expect(tester.widget<Text>(count).data, '4 items');
+    expect(tester.widget<Text>(heading).data, 'April 2026');
+    expect(
+      tester.widget<Text>(count).style,
+      Theme.of(tester.element(count)).textTheme.bodySmall,
+    );
+    expect(
+      tester.getTopLeft(count).dy,
+      greaterThan(tester.getTopLeft(heading).dy),
+    );
+
+    await tester.pumpWidget(grid(_assets(3)));
+    expect(
+      tester.widget<Text>(count).data,
+      '3 items',
+      reason: 'a dropped tile lowers the count',
+    );
+
+    await tester.pumpWidget(grid(_assets(1)));
+    expect(tester.widget<Text>(count).data, '1 item');
+
+    await tester.pumpWidget(
+      grid([...(_assets(2)), _video(2, '2026-03-01T10:00:00')]),
+    );
+    expect(
+      tester.widget<Text>(count).data,
+      '3 items',
+      reason: 'videos are items, whatever the day',
+    );
+
+    await tester.pumpWidget(grid(_assets(1200)));
+    expect(tester.widget<Text>(count).data, '1,200 items');
+  });
+
+  testWidgets('photos_library_grid_heading_keeps_its_focus_node_and_text', (
+    tester,
+  ) async {
+    final focus = FocusNode();
+    addTearDown(focus.dispose);
+    await tester.pumpWidget(
+      app(
+        PhotosLibraryMonthGrid(
+          bucketKey: '2026-04',
+          items: _assets(3),
+          headingFocus: focus,
+        ),
+      ),
+    );
+
+    focus.requestFocus();
+    await tester.pump();
+    expect(focus.hasFocus, isTrue);
+    expect(focus.skipTraversal, isTrue, reason: 'never a tab stop');
+    final heading = find.byKey(const ValueKey('photos-library-month-heading'));
+    expect(tester.widget<Text>(heading).data, 'April 2026');
+    expect(
+      find.ancestor(
+        of: heading,
+        matching: find.byWidgetPredicate(
+          (widget) =>
+              widget is Focus &&
+              widget.focusNode == focus &&
+              widget.skipTraversal,
+        ),
+      ),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('photos_library_grid_month_count_uses_the_locale_number_format', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      app(
+        PhotosLibraryMonthGrid(bucketKey: '2026-04', items: _assets(1200)),
+        locale: const Locale('fr', 'FR'),
+      ),
+    );
+
+    final text = tester
+        .widget<Text>(find.byKey(const ValueKey('photos-library-month-count')))
+        .data!;
+    final localizations = MaterialLocalizations.of(
+      tester.element(find.byType(PhotosLibraryMonthGrid)),
+    );
+    expect(text, '${localizations.formatDecimal(1200)} items');
+    expect(text, isNot('1,200 items'));
+  });
+
+  testWidgets(
+    'photos_library_grid_compact_height_shares_the_heading_row_with_the_count',
+    (tester) async {
+      tester.view.physicalSize = const Size(640, 880);
+      tester.view.devicePixelRatio = 2;
+      addTearDown(tester.view.reset);
+      await tester.pumpWidget(
+        app(
+          PhotosLibraryMonthGrid(bucketKey: '2026-04', items: _assets(6)),
+          locale: const Locale('en', 'GB'),
+        ),
+      );
+      final heading = tester.getRect(
+        find.byKey(const ValueKey('photos-library-month-heading')),
+      );
+      final count = tester.getRect(
+        find.byKey(const ValueKey('photos-library-month-count')),
+      );
+      expect(count.left, greaterThanOrEqualTo(heading.right));
+      expect(count.top, lessThan(heading.bottom));
+      expect(count.bottom, greaterThan(heading.top));
+    },
+  );
+
   testWidgets('month_grid_tile_retry_overlay_disabled_and_enabled', (
     tester,
   ) async {
@@ -720,3 +900,15 @@ PhotosTimelineBucketItem _asset(int index, String takenLocal) =>
 
 String _assetId(int index) =>
     'stube:photos:asset:00000000-0000-7000-8000-${(index + 1).toRadixString(16).padLeft(12, '0')}';
+
+PhotosTimelineBucketItem _video(int index, String takenLocal) =>
+    PhotosTimelineBucketItem(
+      archived: false,
+      favourite: false,
+      hasMotion: false,
+      id: _assetId(index),
+      kind: 'video',
+      takenLocal: takenLocal,
+      thumbV: 'v1',
+      thumbhash: null,
+    );
