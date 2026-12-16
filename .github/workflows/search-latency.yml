@@ -32,6 +32,7 @@ jobs:
       MAIN_SHA: ${{ inputs.main_sha }}
       STACK_TIP_SHA: ${{ inputs.stack_tip_sha }}
       SEARCH_LATENCY_MIN_FREE_KIB: ${{ vars.SEARCH_LATENCY_MIN_FREE_KIB }}
+      SEARCH_LATENCY_CHILD_TIMEOUT_SECS: ${{ vars.SEARCH_LATENCY_CHILD_TIMEOUT_SECS }}
     steps:
       # The inputs reach the shell only as environment variables, and are checked before
       # anything is checked out or run.

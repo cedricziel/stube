@@ -87,6 +87,8 @@ check_commit() { # name value
 
 preflight() {
   local min="${SEARCH_LATENCY_MIN_FREE_KIB:-}" line free
+  [[ "${SEARCH_LATENCY_CHILD_TIMEOUT_SECS:-}" =~ ^[1-9][0-9]*$ ]] \
+    || fail "SEARCH_LATENCY_CHILD_TIMEOUT_SECS is not set to a positive number of seconds"
   [[ "${min}" =~ ^[0-9]+$ ]] && [ "${min}" -gt 0 ] \
     || fail "SEARCH_LATENCY_MIN_FREE_KIB is not set to a positive number of KiB"
   line=$(df -Pk "${PWD}") || fail "cannot read free disk"
@@ -229,6 +231,7 @@ run_block() { # build dir scenario sequence out
       "STUBE_LATENCY_REVISION=${revision}" \
       "STUBE_LATENCY_TREE=${tree}" \
       "STUBE_LATENCY_RECORD_DIR=${out}/records" \
+      "STUBE_LATENCY_CHILD_TIMEOUT_SECS=${SEARCH_LATENCY_CHILD_TIMEOUT_SECS}" \
       cargo "${TIMING_ARGS[@]}"
   ) >"${log}" 2>&1 || fail "block ${scenario} ${sequence} (${build}) failed; see ${log}"
   check_tree "${dir}" "the ${build} checkout after block ${scenario} ${sequence}" "${expected_lock}" >/dev/null
@@ -311,6 +314,7 @@ run() {
     echo "stack_tip_sha=${tip}"
     echo "image_version=${ImageVersion:-unknown}"
     echo "cargo_incremental=${CARGO_INCREMENTAL:-unset}"
+    echo "child_timeout_secs=${SEARCH_LATENCY_CHILD_TIMEOUT_SECS}"
     echo "${BASE_SETTINGS}"
   } >"${out}/run.txt"
 

@@ -186,6 +186,7 @@ class Case(unittest.TestCase):
         env = {
             "PATH": f"{self.bin}:{SYSTEM_PATH}", "HOME": str(self.home), "TMPDIR": str(self.tmpdir), "FAKE_LOG": str(self.log),
             "GITHUB_RUN_ID": "1", "GITHUB_RUN_ATTEMPT": "1", "SEARCH_LATENCY_MIN_FREE_KIB": "1",
+            "SEARCH_LATENCY_CHILD_TIMEOUT_SECS": "900",
             "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.invalid", "GIT_COMMITTER_NAME": "t",
             "GIT_COMMITTER_EMAIL": "t@example.invalid", "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_SYSTEM": "/dev/null",
         }
@@ -229,6 +230,7 @@ class PositiveTest(Case):
         order = [(run["env"]["STUBE_LATENCY_SCENARIO"], run["env"]["STUBE_LATENCY_SEQUENCE"], run["env"]["STUBE_LATENCY_BUILD"]) for run in runs[:12]]
         self.assertEqual(order[:4], [("lexical", "0", "baseline"), ("lexical", "1", "candidate"), ("lexical", "2", "candidate"), ("lexical", "3", "baseline")])
         self.assertEqual(runs[12]["args"][-3:], ["--exact", "search_latency_gate", "--test-threads=1"])
+        self.assertEqual({run["env"].get("STUBE_LATENCY_CHILD_TIMEOUT_SECS") for run in runs[:12]}, {"900"})
         toolchain = runs[0]["env"]["STUBE_LATENCY_BIND_TOOLCHAIN"]
         self.assertIn("\n", toolchain)
         self.assertIn("rustc 1.95.0 (aaaaaaaaa 2026-04-14) [stable-a]", toolchain)
@@ -469,6 +471,13 @@ class PreflightTest(Case):
                 result = self.run_script("preflight", extra={"SEARCH_LATENCY_MIN_FREE_KIB": value})
                 self.assertNotEqual(result.returncode, 0)
                 self.assertIn("SEARCH_LATENCY_MIN_FREE_KIB is not set to a positive number", result.stderr)
+
+    def test_the_child_limit_must_be_set_explicitly(self) -> None:
+        for value in ("", "abc", "0", "-5", "1.5", "010x"):
+            with self.subTest(value=value):
+                result = self.run_script("preflight", extra={"SEARCH_LATENCY_CHILD_TIMEOUT_SECS": value})
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("SEARCH_LATENCY_CHILD_TIMEOUT_SECS is not set to a positive number", result.stderr)
 
 
 if __name__ == "__main__":

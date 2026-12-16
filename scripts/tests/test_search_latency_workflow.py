@@ -83,6 +83,7 @@ class WorkflowPolicyTest(unittest.TestCase):
 
     def test_the_disk_floor_is_a_repository_variable_not_an_invented_default(self) -> None:
         self.assertIn("SEARCH_LATENCY_MIN_FREE_KIB: ${{ vars.SEARCH_LATENCY_MIN_FREE_KIB }}", workflow())
+        self.assertIn("SEARCH_LATENCY_CHILD_TIMEOUT_SECS: ${{ vars.SEARCH_LATENCY_CHILD_TIMEOUT_SECS }}", workflow())
         self.assertNotIn("17000000", workflow() + RUNNER.read_text())
 
 
