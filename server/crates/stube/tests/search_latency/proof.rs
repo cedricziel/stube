@@ -943,7 +943,11 @@ pub(crate) mod tests {
 
         let lexical = configured(&[("STUBE_LATENCY_SCENARIO", Some("lexical"))]).unwrap();
         let only = expectations(&record_for(&lexical), &lexical).unwrap();
-        assert_eq!(only.len(), QUERIES);
+        assert_eq!(
+            only.len(),
+            QUERIES * 2,
+            "each request and its unmarked probe"
+        );
         assert!(only.iter().all(|e| e.statement == Statement::Lexical));
 
         let mut short = record_for(&exact);
@@ -1013,7 +1017,7 @@ pub(crate) mod tests {
 
         assert_eq!(plain.len(), QUERIES);
         assert_eq!(plain.len() * 2, expected.len());
-        assert_eq!(plain[3].marker, crate::plan::plain_marker("term03"));
+        assert_eq!(plain[3].marker, plain_marker("term03"));
         assert_eq!(plain[3].statement, Statement::Lexical);
         let bound = bound_of(run.build);
         assert_eq!(
