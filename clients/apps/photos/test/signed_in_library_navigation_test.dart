@@ -2035,7 +2035,7 @@ void main() {
         requests.skip(beforeBea).every((r) => r.url.host == beaHost),
         isTrue,
       );
-      _expectDiscoveryOrigins({home});
+      _expectDiscoveryOrigins({home, _secondServer});
       client.close();
     },
   );
@@ -2307,7 +2307,7 @@ void main() {
       expect(requests.last.url.queryParameters['filter'], 'owned');
       semantics.dispose();
       expect(tester.takeException(), isNull);
-      _expectDiscoveryOrigins({home});
+      _expectDiscoveryOrigins({home, _secondServer});
       client.close();
     },
   );

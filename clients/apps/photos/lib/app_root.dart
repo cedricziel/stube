@@ -257,6 +257,7 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
   _Page get _page => _shown;
   set _page(_Page page) {
     if (page is _SignedIn) {
+      _bindDiscoveryTo(page.session);
       _draft = '';
       if (!identical(_libraryRefreshSession, page.session)) {
         _libraryRefreshSession = page.session;
@@ -313,6 +314,12 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
   /// The identity the coordinator was last bound to, null while it is unbound.
   DiscoveryIdentity? _discoveryBound;
 
+  /// The session the coordinator is bound to; showing it again, with a notice, binds nothing.
+  AccountSession? _discoverySession;
+
+  /// Set only while the page of the first restore is shown, so only it can be the launch.
+  var _launchBind = false;
+
   /// Whether the first restore is still to run: only it labels a bind as the launch, whatever
   /// it finds, so a sign-in or a retry after it never does.
   var _firstRestore = true;
@@ -348,14 +355,15 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
 
   /// Binds the coordinator to the account that was just opened; the coordinator starts its own
   /// round and abandons any earlier one.
-  void _bindDiscovery(AccountSession session, {required bool launch}) {
+  void _bindDiscoveryTo(AccountSession session) {
     final services = _services;
-    if (services == null) return;
+    if (services == null || identical(_discoverySession, session)) return;
+    _discoverySession = session;
     final identity = DiscoveryIdentity(
       origin: session.server.origin,
       accountKey: session.record.accountKey,
     );
-    final trigger = launch
+    final trigger = _launchBind
         ? DiscoveryTrigger.launch
         : identity == _discoveryBound
         ? DiscoveryTrigger.sessionReplacement
@@ -363,6 +371,16 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
     _discoveryTrigger = trigger;
     _discoveryBound = identity;
     unawaited(services.discovery.bind(identity, trigger: trigger));
+  }
+
+  /// A signed-out account leaves nothing bound and nothing remembered: no later foreground reaches
+  /// its server, and its last known capabilities are dropped.
+  void _unbindDiscovery(AccountSession session) {
+    final discovery = _services?.discovery;
+    _discoverySession = null;
+    _discoveryBound = null;
+    discovery?.unbind(reason: DiscoveryUnbind.signOut);
+    discovery?.forgetAccount(session.record.accountKey);
   }
 
   /// Holds or releases every competing action. Through the state when the page is open, so what
@@ -586,10 +604,9 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
       selection,
       signOutNotice: signOutNotice,
     );
+    _launchBind = launch;
     _show(turn, page);
-    if (page is _SignedIn && _isCurrent(turn)) {
-      _bindDiscovery(page.session, launch: launch);
-    }
+    _launchBind = false;
   }
 
   /// The stored selection, without what cannot be used in this run. A pending server that the
@@ -1864,6 +1881,7 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
     } finally {
       _setSaving(false);
     }
+    if (recoveryStatus != null) _unbindDiscovery(session);
     if (recoveryNotice != null && mounted && _isCurrent(turn)) {
       await _start(signOutNotice: recoveryNotice);
     }
