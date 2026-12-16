@@ -70,7 +70,10 @@ async fn summaries_in(
     let rows = sqlx::query_as::<_, SummaryRow>(sqlx::AssertSqlSafe(format!(
         "SELECT id, file_name, description, media_type, updated_at \
            FROM m_photos.assets \
-          WHERE household_id = core.current_household() AND id = ANY($1) AND $2::uuid IS NOT NULL"
+          WHERE household_id = core.current_household() AND id = ANY($1) AND {ELIGIBLE} \
+            AND NOT EXISTS (SELECT 1 FROM m_photos.asset_account_state s \
+                             WHERE s.household_id = assets.household_id \
+                               AND s.asset_id = assets.id AND s.account_id = $2 AND s.hidden)"
     )))
     .bind(ids)
     .bind(account)
@@ -83,9 +86,10 @@ async fn summaries_in(
 fn summary(row: SummaryRow) -> Result<ObjectSummary, Problem> {
     let id = GlobalId::from_parts("photos", "asset", row.id)
         .map_err(|error| Problem::internal(&error))?;
-    let title = row.file_name.clone();
-    let mut summary = ObjectSummary::new(id, ASSET_TYPE, title, "photos", row.updated_at, "/");
-    let _ = row.media_type;
+    let title = title_of(row.description.as_deref(), &row.file_name);
+    let mut summary =
+        ObjectSummary::new(id, ASSET_TYPE, title, "photos", row.updated_at, "/photos");
+    summary.mime = Some(row.media_type);
     Ok(summary)
 }
 
