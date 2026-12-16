@@ -62,9 +62,15 @@ write_status() { # state [exit status]
   } >"${OUT_DIR}/STATUS.tmp" && mv "${OUT_DIR}/STATUS.tmp" "${OUT_DIR}/STATUS"
 }
 
+# A capacity dry run (`search-latency-capacity.sh`) leaves files named DRY-RUN-NOT-EVIDENCE*;
+# a directory holding one is never evidence and this script refuses to use or report it.
+holds_dry_run() { # dir
+  [ -d "$1" ] && [ -n "$(find "$1" -maxdepth 1 -name 'DRY-RUN-NOT-EVIDENCE*' -print -quit)" ]
+}
+
 evidence_found() {
   local out="${1:-}"
-  if [ -n "${out}" ] && [ -f "${out}/STATUS" ] && grep -qx "run=$(run_key)" "${out}/STATUS" \
+  if [ -n "${out}" ] && ! holds_dry_run "${out}" && [ -f "${out}/STATUS" ] && grep -qx "run=$(run_key)" "${out}/STATUS" \
     && grep -Eq '^state=(complete|failed)$' "${out}/STATUS"; then
     echo found=true
   else
@@ -305,6 +311,7 @@ run() {
   [ "$(git -C "${base}" rev-parse HEAD)" = "${main}" ] || fail "the checkout is not at main_sha"
   [ -z "$(git -C "${base}" status --porcelain --untracked-files=no)" ] || fail "the baseline checkout has changes to tracked files"
   preflight
+  ! holds_dry_run "${out}" || fail "OUT_DIR ${out} holds a capacity dry run's DRY-RUN-NOT-EVIDENCE files, which are not evidence"
   if [ -e "${out}" ]; then
     [ -d "${out}" ] && [ -z "$(ls -A "${out}")" ] || fail "OUT_DIR ${out} is not empty: a previous run's artifacts"
   fi

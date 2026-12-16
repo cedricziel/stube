@@ -1,0 +1,83 @@
+name: search-latency-capacity
+
+# A capacity dry run for the latency gate of task 2.7 (`openspec/changes/search-ranked-refill`):
+# how much disk and time the real job (`search-latency.yml`) needs on the standard
+# `ubuntu-24.04` runner, and nothing else. Manual dispatch only, and only with `dry_run` set to
+# exactly `true`: nothing here runs on push, pull request or schedule.
+#
+# It builds the baseline and the candidate (compile only, never the harness), pulls the
+# pgvector image and starts and removes one container, then records free disk and durations.
+# It seeds no fixture, sends no request and measures no query, so nothing it uploads is a
+# latency number or benchmark evidence: every file and the artifact are named
+# DRY-RUN-NOT-EVIDENCE and the real job's script refuses a directory that holds them. It never
+# reads or sets the real job's limits, which stay as committed in `search-latency.yml`.
+on:
+  workflow_dispatch:
+    inputs:
+      main_sha:
+        description: The commit of main that is the baseline (40 hex digits)
+        required: true
+        type: string
+      stack_tip_sha:
+        description: The tip commit of the stack merged onto it to make the candidate
+        required: true
+        type: string
+      dry_run:
+        description: Must be exactly true; anything else is refused before any step
+        required: false
+        default: "false"
+        type: string
+
+permissions:
+  contents: read
+
+# The same group as the real job, so a dry run and a real run never share the runner pool.
+concurrency:
+  group: search-latency
+  cancel-in-progress: false
+
+jobs:
+  capacity:
+    runs-on: ubuntu-24.04
+    # A safety cap, not a measurement: a run that hits it is itself a finding.
+    timeout-minutes: 180
+    env:
+      DRY_RUN: ${{ inputs.dry_run }}
+      MAIN_SHA: ${{ inputs.main_sha }}
+      STACK_TIP_SHA: ${{ inputs.stack_tip_sha }}
+    steps:
+      # The inputs reach the shell only as environment variables, and are checked before
+      # anything is checked out or run.
+      - name: Validate the inputs
+        run: |
+          set -euo pipefail
+          [ "${DRY_RUN}" = "true" ] || { echo "dry_run must be exactly true" >&2; exit 1; }
+          for name in MAIN_SHA STACK_TIP_SHA; do
+            [[ "${!name}" =~ ^[0-9a-f]{40}$ ]] || { echo "${name} is not a full lowercase commit id" >&2; exit 1; }
+          done
+          [ "${MAIN_SHA}" != "${STACK_TIP_SHA}" ] || { echo "main_sha and stack_tip_sha are the same commit" >&2; exit 1; }
+      - name: Choose this run's output directory
+        run: echo "OUT=${RUNNER_TEMP}/search-latency-capacity-out-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" >> "${GITHUB_ENV}"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.main_sha }}
+          fetch-depth: 0
+          persist-credentials: false
+          path: baseline
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          toolchain: stable
+      - name: Record the capacity
+        working-directory: baseline
+        run: bash scripts/search-latency-capacity.sh run "${MAIN_SHA}" "${STACK_TIP_SHA}" "${OUT}"
+      # Upload only files this very run wrote, complete or labelled failed.
+      - name: Select this run's files
+        id: files
+        if: ${{ always() }}
+        run: bash baseline/scripts/search-latency-capacity.sh found "${OUT}" >> "${GITHUB_OUTPUT}"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ always() && steps.files.outputs.found == 'true' }}
+        with:
+          name: DRY-RUN-NOT-EVIDENCE-capacity-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ env.OUT }}
+          if-no-files-found: error
