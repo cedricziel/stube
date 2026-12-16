@@ -45,7 +45,12 @@ mod tests {
         for (name, expected) in [
             (
                 "search",
-                &["search-types", "search", "search-documents"][..],
+                &[
+                    "search-types",
+                    "search",
+                    "search-documents",
+                    "search-summaries",
+                ][..],
             ),
             ("activity", &["activity-types", "activity"][..]),
         ] {

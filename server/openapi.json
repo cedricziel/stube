@@ -1175,6 +1175,19 @@
               "null"
             ]
           },
+          "search": {
+            "additionalProperties": true,
+            "properties": {
+              "source_types": {
+                "description": "The `<module>/<type>` kinds registered by instance-enabled modules as search sources; the same for every caller, so per-household enablement stays on the household modules route. Absent means unsupported.",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              }
+            },
+            "type": "object"
+          },
           "version": {
             "type": "string"
           }

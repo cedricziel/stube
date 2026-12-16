@@ -46,6 +46,16 @@ class FakeBrowser implements BrowserAuthenticator {
     },
   );
 
+  /// Like [approve], from a server whose issuer is [issuer] instead of the default one.
+  static Uri Function(Uri) approveFor(String issuer) =>
+      (request) => Uri.parse(_callback).replace(
+        queryParameters: {
+          'code': 'code-1',
+          'state': request.queryParameters['state']!,
+          'iss': issuer,
+        },
+      );
+
   /// A callback that carries another attempt's `state`.
   static Uri wrongState(Uri request) => Uri.parse(
     _callback,
@@ -93,8 +103,12 @@ class FakeBrowser implements BrowserAuthenticator {
 
 /// A Stube server that discovers, publishes its keys and mints tokens for [subject].
 class FakeServer {
-  FakeServer(this.key, {String? signedInSubject})
-    : identitySubject = signedInSubject ?? subject;
+  FakeServer(this.key, {String? signedInSubject, String? issuer})
+    : identitySubject = signedInSubject ?? subject,
+      issuer = issuer ?? home;
+
+  /// The origin that signs the ID tokens: [home] unless a test serves another server.
+  final String issuer;
 
   /// The key the ID tokens are signed with and the JWKS publishes.
   final JsonWebKey key;
@@ -170,7 +184,7 @@ class FakeServer {
         : browser.opened.last.queryParameters['nonce'];
     final input =
         '${_segment({'alg': 'RS256', 'typ': 'JWT', 'kid': key.keyId})}.'
-        '${_segment({'iss': home, 'aud': appClientId, 'sub': identitySubject, 'sid': 'session-1', 'name': 'Alex', 'exp': DateTime.now().add(const Duration(minutes: 10)).millisecondsSinceEpoch ~/ 1000, 'nonce': nonce})}';
+        '${_segment({'iss': issuer, 'aud': appClientId, 'sub': identitySubject, 'sid': 'session-1', 'name': 'Alex', 'exp': DateTime.now().add(const Duration(minutes: 10)).millisecondsSinceEpoch ~/ 1000, 'nonce': nonce})}';
     final signature = _base64Url(
       key.sign(utf8.encode(input), algorithm: 'RS256'),
     );
