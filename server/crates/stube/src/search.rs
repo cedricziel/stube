@@ -273,22 +273,40 @@ pub(crate) async fn execute(
     query: SearchQuery,
 ) -> Result<SearchResponse, Problem> {
     let page = search.query(principal, query).await?;
-    render_response(objects, principal, page).await
+    render_response(search, objects, principal, page).await
 }
 
+/// Renders a page: hits whose source carries search-only summaries through them, every
+/// other hit through its resolver. A summarized hit never falls back to a resolver.
 async fn render_response(
+    search: &ApiHandle,
     objects: &objects::ApiHandle,
     principal: &stube_sdk::Principal,
     page: SearchPage,
 ) -> Result<SearchResponse, Problem> {
-    let ids: Vec<String> = page.items.iter().map(|hit| hit.id.to_string()).collect();
-    let summaries = if ids.is_empty() {
-        Vec::new()
-    } else {
-        objects::resolve(objects, principal, &ResolveRequest { ids })
-            .await?
-            .items
-    };
+    let (summarized, resolved): (Vec<_>, Vec<_>) = page
+        .items
+        .iter()
+        .map(|hit| hit.id.clone())
+        .partition(|id| search.renders_through_summaries(id));
+    let mut summaries = Vec::new();
+    if !summarized.is_empty() {
+        summaries.extend(
+            search
+                .search_summaries(principal, &summarized)
+                .await?
+                .into_iter()
+                .map(SummaryDto::from),
+        );
+    }
+    if !resolved.is_empty() {
+        let ids = resolved.iter().map(ToString::to_string).collect();
+        summaries.extend(
+            objects::resolve(objects, principal, &ResolveRequest { ids })
+                .await?
+                .items,
+        );
+    }
     let mut summaries: BTreeMap<_, _> = summaries
         .into_iter()
         .map(|summary| (summary.id.clone(), summary))

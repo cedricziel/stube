@@ -19,7 +19,7 @@ use stube_sdk::household_modules::HouseholdModules;
 use stube_sdk::jobs::{EnqueueRequest, ErrorCode, JobCtx, JobHandler, JobKind, JobOutcome, Jobs};
 use stube_sdk::search::{
     DocumentSource, EmbeddingSpace, IndexDocument, QueryEmbedder, Search, SearchError, SearchHit,
-    SearchMode, SearchPage, SearchQuery, SearchSource,
+    SearchMode, SearchPage, SearchQuery, SearchSource, SearchSummaries,
 };
 use stube_sdk::{
     BoxFuture, CORE_ID, CoreProblem, Cursors, GlobalId, HouseholdId, ModuleCtx, ObjectResolver,
@@ -76,6 +76,46 @@ impl ApiHandle {
             .get()
             .ok_or_else(|| Problem::core(CoreProblem::NotReady))?;
         service.execute_query(principal, query).await
+    }
+
+    /// Whether search renders hits of `id`'s type through its source's summaries.
+    #[must_use]
+    pub fn renders_through_summaries(&self, id: &GlobalId) -> bool {
+        self.get()
+            .and_then(|service| service.query_runtime.get().cloned())
+            .is_some_and(|runtime| {
+                search_summaries_of(&runtime, &format!("{}/{}", id.module(), id.type_name()))
+                    .is_some()
+            })
+    }
+
+    /// The search-only summaries of `ids` for `principal`, only for hits whose source
+    /// carries a summary provider ([`ApiHandle::renders_through_summaries`]). Search
+    /// renders hits with it and nothing else does.
+    ///
+    /// # Errors
+    ///
+    /// `not-ready` before the service starts or a provider's module context exists, a
+    /// missing household, or the provider's own problem.
+    pub async fn search_summaries(
+        &self,
+        principal: &Principal,
+        ids: &[GlobalId],
+    ) -> Result<Vec<ObjectSummary>, Problem> {
+        let service = self
+            .get()
+            .ok_or_else(|| Problem::core(CoreProblem::NotReady))?;
+        let runtime = service
+            .query_runtime
+            .get()
+            .ok_or_else(|| Problem::core(CoreProblem::NotReady))?;
+        let scope = TxScope::from_principal(principal)?;
+        let ids: Vec<_> = ids
+            .iter()
+            .filter(|id| self.renders_through_summaries(id))
+            .cloned()
+            .collect();
+        service.render_search_summaries(runtime, &scope, &ids).await
     }
 
     /// Reads the caller's authorization-filtered activity feed.
@@ -154,6 +194,58 @@ impl ApiHandle {
             .ok_or_else(|| Problem::core(CoreProblem::NotReady))?;
         service.reindex_run(principal, id).await
     }
+}
+
+/// Which surface asks for summaries; only search may use a source's summaries.
+#[derive(Clone, Copy)]
+enum SummaryUse {
+    Search,
+    Objects,
+}
+
+/// Who turns ids into summaries for one type.
+#[derive(Clone, Copy)]
+enum Provider<'a> {
+    Resolver(&'a dyn ObjectResolver),
+    Search(&'a dyn SearchSummaries),
+}
+
+impl<'p> Provider<'p> {
+    /// Whether `summary` may be shown for `type_name`: a search-only provider's summary
+    /// must name the type it serves, since nothing else vouches for it.
+    fn serves(self, summary: &ObjectSummary, type_name: &str) -> bool {
+        match self {
+            Self::Resolver(_) => true,
+            Self::Search(_) => summary.r#type == type_name,
+        }
+    }
+
+    fn summarize<'a>(
+        self,
+        ctx: &'a ModuleCtx,
+        scope: &'a TxScope,
+        ids: &'a [GlobalId],
+    ) -> BoxFuture<'a, Result<Vec<ObjectSummary>, Problem>>
+    where
+        'p: 'a,
+    {
+        match self {
+            Self::Resolver(resolver) => resolver.resolve(ctx, scope, ids),
+            Self::Search(summaries) => summaries.summaries(ctx, scope, ids),
+        }
+    }
+}
+
+/// The summary provider of the source for `type_name`, with its module.
+fn search_summaries_of<'a>(
+    runtime: &'a QueryRuntime,
+    type_name: &str,
+) -> Option<(&'static str, &'a dyn SearchSummaries)> {
+    runtime
+        .contributions
+        .get::<SearchSource>()
+        .find(|(_, source)| source.type_name == type_name)
+        .and_then(|(module, source)| Some((module, source.summaries.as_deref()?)))
 }
 
 struct QueryRuntime {
@@ -341,11 +433,15 @@ impl SearchService {
         let Some(runtime) = self.query_runtime.get() else {
             return;
         };
-        if runtime
+        let resolves = runtime
             .contributions
             .get::<Box<dyn ObjectResolver>>()
-            .any(|(module, _)| module == ctx.module_id())
-        {
+            .any(|(module, _)| module == ctx.module_id());
+        let summarizes = runtime
+            .contributions
+            .get::<SearchSource>()
+            .any(|(module, source)| module == ctx.module_id() && source.summaries.is_some());
+        if resolves || summarizes {
             runtime
                 .contexts
                 .write()
@@ -824,7 +920,7 @@ impl SearchService {
         Ok(Some(visible))
     }
 
-    /// Renders one browse batch through the object resolvers.
+    /// Renders one browse batch through the source summaries or object resolvers.
     async fn render_browse_batch(
         &self,
         tx: &mut stube_sdk::HouseholdTx,
@@ -858,7 +954,7 @@ impl SearchService {
             .filter_map(|candidate| global_id(&candidate.candidate))
             .collect();
         let summaries = self
-            .resolve_summaries(context.runtime, context.scope, &ids)
+            .render_search_summaries(context.runtime, context.scope, &ids)
             .await?;
         Ok(crate::render::render_page(
             &render_candidates,
@@ -916,7 +1012,7 @@ impl SearchService {
             .filter_map(|candidate| global_id(&candidate.candidate))
             .collect();
         let summaries = self
-            .resolve_summaries(context.runtime, context.scope, &ids)
+            .render_search_summaries(context.runtime, context.scope, &ids)
             .await?;
         let rendered = crate::render::render_page(&render_candidates, &summaries, ids.len());
         let more = rendered.len() > context.limit;
@@ -1049,11 +1145,36 @@ impl SearchService {
         Ok(SearchPage::new(items, next_cursor, facets, facets_exact))
     }
 
+    /// Summaries for activity rendering: object resolvers only, so a type that only
+    /// carries search summaries renders nothing there.
     async fn resolve_summaries(
         &self,
         runtime: &QueryRuntime,
         scope: &TxScope,
         ids: &[GlobalId],
+    ) -> Result<Vec<ObjectSummary>, Problem> {
+        self.summarize(runtime, scope, ids, SummaryUse::Objects)
+            .await
+    }
+
+    /// Summaries for search hits: a source's summaries when it carries them, else the
+    /// type's object resolver. Search is the only caller.
+    async fn render_search_summaries(
+        &self,
+        runtime: &QueryRuntime,
+        scope: &TxScope,
+        ids: &[GlobalId],
+    ) -> Result<Vec<ObjectSummary>, Problem> {
+        self.summarize(runtime, scope, ids, SummaryUse::Search)
+            .await
+    }
+
+    async fn summarize(
+        &self,
+        runtime: &QueryRuntime,
+        scope: &TxScope,
+        ids: &[GlobalId],
+        usage: SummaryUse,
     ) -> Result<Vec<ObjectSummary>, Problem> {
         let mut by_type = BTreeMap::<String, Vec<GlobalId>>::new();
         for id in ids {
@@ -1064,10 +1185,19 @@ impl SearchService {
         }
         let mut summaries = BTreeMap::<GlobalId, ObjectSummary>::new();
         for (type_name, group) in by_type {
-            let Some((module, resolver)) = runtime
-                .contributions
-                .get::<Box<dyn ObjectResolver>>()
-                .find(|(_, resolver)| resolver.object_type() == type_name)
+            let summarizer = match usage {
+                SummaryUse::Search => search_summaries_of(runtime, &type_name),
+                SummaryUse::Objects => None,
+            };
+            let Some((module, provider)) = summarizer
+                .map(|(module, summaries)| (module, Provider::Search(summaries)))
+                .or_else(|| {
+                    runtime
+                        .contributions
+                        .get::<Box<dyn ObjectResolver>>()
+                        .find(|(_, resolver)| resolver.object_type() == type_name)
+                        .map(|(module, resolver)| (module, Provider::Resolver(resolver.as_ref())))
+                })
             else {
                 continue;
             };
@@ -1078,23 +1208,25 @@ impl SearchService {
                 .get(module)
                 .cloned()
                 .ok_or_else(|| Problem::core(CoreProblem::NotReady))?;
-            match resolver.resolve(&context, scope, &group).await {
+            match provider.summarize(&context, scope, &group).await {
                 Ok(found) => {
                     for summary in found {
-                        if group.iter().any(|id| id == &summary.id) {
+                        if group.iter().any(|id| id == &summary.id)
+                            && provider.serves(&summary, &type_name)
+                        {
                             summaries.insert(summary.id.clone(), summary);
                         }
                     }
                 }
                 Err(error) if error.type_uri() == CoreProblem::NotFound.type_uri() => {
                     for id in &group {
-                        match resolver
-                            .resolve(&context, scope, std::slice::from_ref(id))
+                        match provider
+                            .summarize(&context, scope, std::slice::from_ref(id))
                             .await
                         {
                             Ok(found) => {
                                 for summary in found {
-                                    if summary.id == *id {
+                                    if summary.id == *id && provider.serves(&summary, &type_name) {
                                         summaries.insert(summary.id.clone(), summary);
                                     }
                                 }
@@ -2891,6 +3023,460 @@ mod tests {
             shape(&steps),
             [(vec![1, 2], true), (vec![3, 4], true), (vec![5], false)]
         );
+    }
+
+    /// Search-only summaries for `notes/note`: `updated_at` is 42 s after [`at`], which
+    /// tells them from [`NoteResolver`]'s, and the objects in `omitted` get none.
+    struct NoteSummaries {
+        omitted: Arc<BTreeSet<Uuid>>,
+    }
+
+    impl SearchSummaries for NoteSummaries {
+        fn object_type(&self) -> &'static str {
+            "notes/note"
+        }
+
+        fn summaries<'a>(
+            &'a self,
+            _ctx: &'a ModuleCtx,
+            _scope: &'a TxScope,
+            ids: &'a [GlobalId],
+        ) -> BoxFuture<'a, Result<Vec<ObjectSummary>, Problem>> {
+            let omitted = self.omitted.clone();
+            let summaries = ids
+                .iter()
+                .filter(|id| !omitted.contains(&id.uuid()))
+                .map(|id| {
+                    ObjectSummary::new(
+                        id.clone(),
+                        "notes/note",
+                        format!("Summarized {}", id.uuid()),
+                        "note",
+                        at_seconds(42),
+                        format!("/notes/{}", id.uuid()),
+                    )
+                })
+                .collect();
+            Box::pin(async move { Ok(summaries) })
+        }
+    }
+
+    /// A `notes` module whose source carries [`NoteSummaries`], with a resolver only when
+    /// `resolver` is set.
+    struct SummarizedNotes {
+        omitted: BTreeSet<Uuid>,
+        resolver: bool,
+    }
+
+    impl Module for SummarizedNotes {
+        fn manifest(&self) -> Manifest {
+            Notes::new(BTreeSet::new()).manifest()
+        }
+
+        fn contribute(&self, c: &mut Contributions) -> Result<(), ModuleError> {
+            c.add(
+                SearchSource::new("notes/note", Arc::new(NoDocuments)).summaries(Arc::new(
+                    NoteSummaries {
+                        omitted: Arc::new(self.omitted.clone()),
+                    },
+                )),
+            );
+            c.add(
+                AuthzTypeDef::new("note")
+                    .permission("view", Vec::<&str>::new())
+                    .visibility("view"),
+            );
+            if self.resolver {
+                c.add::<Box<dyn ObjectResolver>>(Box::new(NoteResolver {
+                    missing: Arc::new(BTreeSet::new()),
+                    resolved: ResolvedLog::default(),
+                }));
+            }
+            Ok(())
+        }
+    }
+
+    /// A fixture whose `notes/note` source carries summaries omitting `omitted`, with
+    /// `objects` indexed oldest first and visible to the caller.
+    async fn summarized_fixture(
+        omitted: BTreeSet<Uuid>,
+        resolver: bool,
+        objects: &[Uuid],
+    ) -> Fixture {
+        let mut registry = Registry::default();
+        registry
+            .register(Box::new(SummarizedNotes { omitted, resolver }))
+            .unwrap();
+        registry.provide(Capability::Search);
+        registry.provide(Capability::Authz);
+        let order = registry.resolve(&ModulesConfig::default()).unwrap();
+        let mut validators = Validators::new();
+        stube_authz::AuthzTypeValidator::register(&mut validators).unwrap();
+        let contributions = contributions::collect(&order, &validators)
+            .unwrap()
+            .contributions;
+        let fixture = Fixture::with_contributions(contributions).await;
+        for (index, object) in objects.iter().enumerate() {
+            fixture
+                .index_document(
+                    *object,
+                    "note",
+                    at_seconds(i64::try_from(index).unwrap()),
+                    serde_json::json!({}),
+                )
+                .await;
+            fixture.authz.grant(*object, true);
+        }
+        // Each query lists once; leave enough for the tests that run several.
+        fixture.authz.listings((0..8).map(|_| ListedObjects::all()));
+        fixture
+    }
+
+    fn hit_updates(page: &SearchPage) -> Vec<(Uuid, OffsetDateTime)> {
+        page.items
+            .iter()
+            .map(|hit| (hit.id.uuid(), hit.updated_at))
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn hit_renders_through_source_summaries_without_a_resolver() {
+        let note = object(1);
+        let fixture = summarized_fixture(BTreeSet::new(), false, &[note]).await;
+
+        // Query-less browse and a ranked query both render through the summaries.
+        let browse = fixture.search(SearchQuery::default()).await;
+        let ranked = fixture.search(SearchQuery::new("note")).await;
+
+        assert_eq!(hit_updates(&browse), [(note, at_seconds(42))]);
+        assert_eq!(hit_updates(&ranked), [(note, at_seconds(42))]);
+    }
+
+    #[tokio::test]
+    async fn summaries_win_over_a_resolver_when_both_exist() {
+        let note = object(1);
+        let fixture = summarized_fixture(BTreeSet::new(), true, &[note]).await;
+
+        let browse = fixture.search(SearchQuery::default()).await;
+        let ranked = fixture.search(SearchQuery::new("note")).await;
+
+        // The resolver would stamp `at()`; the summaries stamp 42 s later.
+        assert_eq!(hit_updates(&browse), [(note, at_seconds(42))]);
+        assert_eq!(hit_updates(&ranked), [(note, at_seconds(42))]);
+    }
+
+    #[tokio::test]
+    async fn summary_omission_drops_hit_and_refills_page() {
+        let objects = (1_u128..=5).map(object).collect::<Vec<_>>();
+        let newest_four = objects[1..].iter().copied().collect::<BTreeSet<_>>();
+        let fixture = summarized_fixture(newest_four, false, &objects).await;
+
+        // The first post-filter batch is the four newest rows, all omitted by the
+        // summaries; the page continues to the fifth row instead of ending empty.
+        let mut query = SearchQuery::default();
+        query.limit = Some(1);
+        let page = fixture.search(query).await;
+
+        assert_eq!(hit_updates(&page), [(objects[0], at_seconds(42))]);
+        assert_eq!(page.next_cursor, None);
+    }
+
+    #[tokio::test]
+    async fn activity_summaries_never_use_search_only_summaries() {
+        let note = object(1);
+        let id = GlobalId::from_parts(MODULE, "note", note).unwrap();
+
+        // Summaries without a resolver: search renders the hit, activity cannot.
+        let fixture = summarized_fixture(BTreeSet::new(), false, &[note]).await;
+        let scope = TxScope::from_principal(&fixture.principal).unwrap();
+        assert_eq!(fixture.search(SearchQuery::default()).await.items.len(), 1);
+        let activity = fixture
+            .service
+            .resolve_activity_summaries(&scope, std::slice::from_ref(&id))
+            .await
+            .unwrap();
+        assert!(activity.is_empty(), "{activity:?}");
+
+        // With both, activity still renders through the resolver alone.
+        let fixture = summarized_fixture(BTreeSet::new(), true, &[note]).await;
+        let scope = TxScope::from_principal(&fixture.principal).unwrap();
+        let activity = fixture
+            .service
+            .resolve_activity_summaries(&scope, std::slice::from_ref(&id))
+            .await
+            .unwrap();
+        assert_eq!(
+            activity
+                .iter()
+                .map(|summary| summary.updated_at)
+                .collect::<Vec<_>>(),
+            [at()]
+        );
+    }
+
+    /// A provider that also answers for an id nobody asked about and for a `notes/other`
+    /// object sharing a requested uuid, and, when `retry` is set, answers `not-found` to a
+    /// call with several ids so that the core retries them one at a time. It records every
+    /// id it receives.
+    struct StrayingSummaries {
+        stray: GlobalId,
+        retry: bool,
+        /// Stamps the requested ids with a `notes/other` summary type instead.
+        wrong_type: bool,
+        seen: Arc<Mutex<Vec<Uuid>>>,
+    }
+
+    impl SearchSummaries for StrayingSummaries {
+        fn object_type(&self) -> &'static str {
+            "notes/note"
+        }
+
+        fn summaries<'a>(
+            &'a self,
+            _ctx: &'a ModuleCtx,
+            _scope: &'a TxScope,
+            ids: &'a [GlobalId],
+        ) -> BoxFuture<'a, Result<Vec<ObjectSummary>, Problem>> {
+            self.seen
+                .lock()
+                .unwrap()
+                .extend(ids.iter().map(GlobalId::uuid));
+            if self.retry && ids.len() > 1 {
+                return Box::pin(async { Err(Problem::core(CoreProblem::NotFound)) });
+            }
+            let foreign = GlobalId::from_parts(MODULE, "other", ids[0].uuid()).unwrap();
+            let kind = if self.wrong_type {
+                "notes/other"
+            } else {
+                "notes/note"
+            };
+            let summaries = ids
+                .iter()
+                .cloned()
+                .chain([self.stray.clone(), foreign])
+                .map(|id| ObjectSummary::new(id, kind, "Stray", "note", at(), "/notes/stray"))
+                .collect();
+            Box::pin(async move { Ok(summaries) })
+        }
+    }
+
+    struct Straying(StrayingSummaries);
+
+    impl Module for Straying {
+        fn manifest(&self) -> Manifest {
+            Notes::new(BTreeSet::new()).manifest()
+        }
+
+        fn contribute(&self, c: &mut Contributions) -> Result<(), ModuleError> {
+            c.add(
+                SearchSource::new("notes/note", Arc::new(NoDocuments)).summaries(Arc::new(
+                    StrayingSummaries {
+                        stray: self.0.stray.clone(),
+                        retry: self.0.retry,
+                        wrong_type: self.0.wrong_type,
+                        seen: self.0.seen.clone(),
+                    },
+                )),
+            );
+            c.add(
+                AuthzTypeDef::new("note")
+                    .permission("view", Vec::<&str>::new())
+                    .visibility("view"),
+            );
+            Ok(())
+        }
+    }
+
+    /// Renders `requested` through a provider that strays, and returns what rendering kept.
+    async fn render_through_straying(
+        retry: bool,
+        wrong_type: bool,
+        requested: &[Uuid],
+    ) -> Vec<GlobalId> {
+        let stray = GlobalId::from_parts(MODULE, "note", object(99)).unwrap();
+        let mut registry = Registry::default();
+        registry
+            .register(Box::new(Straying(StrayingSummaries {
+                stray,
+                retry,
+                wrong_type,
+                seen: Arc::default(),
+            })))
+            .unwrap();
+        registry.provide(Capability::Search);
+        registry.provide(Capability::Authz);
+        let order = registry.resolve(&ModulesConfig::default()).unwrap();
+        let mut validators = Validators::new();
+        stube_authz::AuthzTypeValidator::register(&mut validators).unwrap();
+        let collected = contributions::collect(&order, &validators)
+            .unwrap()
+            .contributions;
+        let fixture = Fixture::with_contributions(collected).await;
+        let ids: Vec<_> = requested
+            .iter()
+            .map(|object| GlobalId::from_parts(MODULE, "note", *object).unwrap())
+            .collect();
+        let scope = TxScope::from_principal(&fixture.principal).unwrap();
+        let runtime = fixture.service.query_runtime.get().unwrap();
+        fixture
+            .service
+            .render_search_summaries(runtime, &scope, &ids)
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|summary| summary.id)
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn summaries_for_unrequested_or_foreign_ids_are_dropped() {
+        // One id: the batch call answers directly with strays alongside it.
+        let kept = render_through_straying(false, false, &[object(1)]).await;
+
+        assert_eq!(
+            kept,
+            [GlobalId::from_parts(MODULE, "note", object(1)).unwrap()]
+        );
+    }
+
+    #[tokio::test]
+    async fn summaries_for_unrequested_or_foreign_ids_are_dropped_after_a_not_found_retry() {
+        // Two ids: the batch answers `not-found`, and each id is retried alone.
+        let kept = render_through_straying(true, false, &[object(1), object(2)]).await;
+
+        assert_eq!(
+            kept,
+            [
+                GlobalId::from_parts(MODULE, "note", object(1)).unwrap(),
+                GlobalId::from_parts(MODULE, "note", object(2)).unwrap(),
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn summary_naming_a_wrong_type_for_a_requested_id_is_dropped() {
+        // The exact requested id, stamped `notes/other`: dropped on the batch path.
+        let batch = render_through_straying(false, true, &[object(1)]).await;
+        // And on the individual-retry path after a `not-found` batch.
+        let retried = render_through_straying(true, true, &[object(1), object(2)]).await;
+
+        assert!(batch.is_empty(), "{batch:?}");
+        assert!(retried.is_empty(), "{retried:?}");
+    }
+
+    /// Summaries that record every id they are asked about.
+    struct RecordingSummaries {
+        seen: Arc<Mutex<Vec<Uuid>>>,
+    }
+
+    impl SearchSummaries for RecordingSummaries {
+        fn object_type(&self) -> &'static str {
+            "notes/note"
+        }
+
+        fn summaries<'a>(
+            &'a self,
+            _ctx: &'a ModuleCtx,
+            _scope: &'a TxScope,
+            ids: &'a [GlobalId],
+        ) -> BoxFuture<'a, Result<Vec<ObjectSummary>, Problem>> {
+            self.seen
+                .lock()
+                .unwrap()
+                .extend(ids.iter().map(GlobalId::uuid));
+            let summaries = ids
+                .iter()
+                .map(|id| {
+                    ObjectSummary::new(
+                        id.clone(),
+                        "notes/note",
+                        "Recorded",
+                        "note",
+                        at_seconds(42),
+                        "/notes",
+                    )
+                })
+                .collect();
+            Box::pin(async move { Ok(summaries) })
+        }
+    }
+
+    struct Recording(Arc<Mutex<Vec<Uuid>>>);
+
+    impl Module for Recording {
+        fn manifest(&self) -> Manifest {
+            Notes::new(BTreeSet::new()).manifest()
+        }
+
+        fn contribute(&self, c: &mut Contributions) -> Result<(), ModuleError> {
+            c.add(
+                SearchSource::new("notes/note", Arc::new(NoDocuments)).summaries(Arc::new(
+                    RecordingSummaries {
+                        seen: self.0.clone(),
+                    },
+                )),
+            );
+            c.add(
+                AuthzTypeDef::new("note")
+                    .permission("view", Vec::<&str>::new())
+                    .visibility("view"),
+            );
+            Ok(())
+        }
+    }
+
+    #[tokio::test]
+    async fn denied_objects_never_reach_search_summaries() {
+        let (allowed, denied) = (object(1), object(2));
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let mut registry = Registry::default();
+        registry
+            .register(Box::new(Recording(seen.clone())))
+            .unwrap();
+        registry.provide(Capability::Search);
+        registry.provide(Capability::Authz);
+        let order = registry.resolve(&ModulesConfig::default()).unwrap();
+        let mut validators = Validators::new();
+        stube_authz::AuthzTypeValidator::register(&mut validators).unwrap();
+        let collected = contributions::collect(&order, &validators)
+            .unwrap()
+            .contributions;
+        let fixture = Fixture::with_contributions(collected).await;
+        for (index, (object, visible)) in [(allowed, true), (denied, false)].into_iter().enumerate()
+        {
+            fixture
+                .index_document(
+                    object,
+                    "note",
+                    at_seconds(i64::try_from(index).unwrap()),
+                    serde_json::json!({}),
+                )
+                .await;
+            fixture.authz.grant(object, visible);
+        }
+
+        // Post-filter (every object listed, each one checked), then pre-filter (only the
+        // visible object listed).
+        for prefilter in [false, true] {
+            let listed = || {
+                if prefilter {
+                    ListedObjects::page(vec![allowed], None)
+                } else {
+                    ListedObjects::all()
+                }
+            };
+            fixture.authz.listings([listed(), listed()]);
+            let browse = fixture.search(SearchQuery::default()).await;
+            let ranked = fixture.search(SearchQuery::new("note")).await;
+
+            // Both result shapes hold the allowed note only.
+            assert_eq!(hit_updates(&browse), [(allowed, at_seconds(42))]);
+            assert_eq!(hit_updates(&ranked), [(allowed, at_seconds(42))]);
+        }
+        // The provider was never asked about the denied note, in any path.
+        let seen = seen.lock().unwrap().clone();
+        assert!(seen.contains(&allowed), "{seen:?}");
+        assert!(!seen.contains(&denied), "{seen:?}");
     }
 
     #[tokio::test]

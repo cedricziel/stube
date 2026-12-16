@@ -9,7 +9,9 @@ use time::OffsetDateTime;
 use crate::contributions::{
     AllContributions, Contribution, ContributionError, ContributionValidator, into_result,
 };
+use crate::ctx::ModuleCtx;
 use crate::ids::{GlobalId, is_valid_segment};
+use crate::objects::ObjectSummary;
 use crate::principal::Principal;
 use crate::problem::Problem;
 use crate::scope::{HouseholdTx, TxScope};
@@ -634,6 +636,27 @@ impl DocumentPage {
     }
 }
 
+/// Turns the hits of one source's type into summaries, for search rendering only.
+///
+/// Unlike an [`crate::ObjectResolver`], it enables nothing else: `objects/resolve`, shares,
+/// share links and activity never call it. The core has already checked the source's
+/// permission for every id and the provider sees the caller through `scope`, so it may
+/// omit an object the caller must not see even though it is indexed.
+pub trait SearchSummaries: Send + Sync {
+    /// The object type, `<module>/<type>`, the provider serves: its source's own type.
+    fn object_type(&self) -> &'static str;
+
+    /// Summaries of `ids`, in any order and only for the ids given; an omitted id drops
+    /// that hit. When the whole call answers `not-found`, the core retries the ids one
+    /// at a time, as for a resolver.
+    fn summaries<'a>(
+        &'a self,
+        ctx: &'a ModuleCtx,
+        scope: &'a TxScope,
+        ids: &'a [GlobalId],
+    ) -> BoxFuture<'a, Result<Vec<ObjectSummary>, Problem>>;
+}
+
 /// A type a module indexes: the authz object type, the permission a caller needs, the
 /// embedding spaces its documents use, and the source a reindex pages it through.
 #[derive(Clone)]
@@ -647,6 +670,8 @@ pub struct SearchSource {
     pub spaces: Vec<EmbeddingSpace>,
     /// Pages every current document for a reindex.
     pub documents: Arc<dyn DocumentSource>,
+    /// Renders this type's hits when present, in search only (see [`SearchSummaries`]).
+    pub summaries: Option<Arc<dyn SearchSummaries>>,
 }
 
 impl SearchSource {
@@ -659,6 +684,7 @@ impl SearchSource {
             permission: "view".to_owned(),
             spaces: Vec::new(),
             documents,
+            summaries: None,
         }
     }
 
@@ -675,6 +701,13 @@ impl SearchSource {
         self.spaces.push(space);
         self
     }
+
+    /// Renders the type's search hits through `summaries`, which serve no other surface.
+    #[must_use]
+    pub fn summaries(mut self, summaries: Arc<dyn SearchSummaries>) -> Self {
+        self.summaries = Some(summaries);
+        self
+    }
 }
 
 impl std::fmt::Debug for SearchSource {
@@ -683,6 +716,7 @@ impl std::fmt::Debug for SearchSource {
             .field("type_name", &self.type_name)
             .field("permission", &self.permission)
             .field("spaces", &self.spaces)
+            .field("summaries", &self.summaries.is_some())
             .finish_non_exhaustive()
     }
 }
@@ -705,18 +739,31 @@ pub(crate) struct SearchSourceValidator;
 
 impl ContributionValidator for SearchSourceValidator {
     fn validate(&self, all: &AllContributions) -> Result<(), Vec<ContributionError>> {
-        let errors = all
-            .get::<SearchSource>()
-            .filter(|(module, source)| !is_own_type(module, &source.type_name))
-            .map(|(module, source)| ContributionError {
-                modules: vec![module],
-                kind: SearchSource::KIND,
-                item: source.type_name.clone(),
-                reason: format!(
-                    "the type must be `{module}/<type>` with a segment matching `[a-z][a-z0-9-]*`"
-                ),
-            })
-            .collect();
+        let mut errors = Vec::new();
+        for (module, source) in all.get::<SearchSource>() {
+            if !is_own_type(module, &source.type_name) {
+                errors.push(ContributionError {
+                    modules: vec![module],
+                    kind: SearchSource::KIND,
+                    item: source.type_name.clone(),
+                    reason: format!(
+                        "the type must be `{module}/<type>` with a segment matching `[a-z][a-z0-9-]*`"
+                    ),
+                });
+            } else if let Some(summaries) = &source.summaries
+                && summaries.object_type() != source.type_name
+            {
+                errors.push(ContributionError {
+                    modules: vec![module],
+                    kind: SearchSource::KIND,
+                    item: source.type_name.clone(),
+                    reason: format!(
+                        "its summaries serve `{}`, but they may serve only the source's own type",
+                        summaries.object_type()
+                    ),
+                });
+            }
+        }
         into_result(errors)
     }
 }
@@ -867,5 +914,83 @@ mod tests {
         assert!(!is_own_type("files", "photos/photo"));
         assert!(!is_own_type("files", "files/"));
         assert!(!is_own_type("files", "files"));
+    }
+
+    struct NoDocuments;
+
+    impl DocumentSource for NoDocuments {
+        fn page<'a>(
+            &'a self,
+            _: &'a TxScope,
+            _: Option<String>,
+        ) -> BoxFuture<'a, Result<DocumentPage, Problem>> {
+            Box::pin(async { Ok(DocumentPage::new(Vec::new(), None)) })
+        }
+    }
+
+    /// A summary provider that claims to serve `0`.
+    struct Summaries(&'static str);
+
+    impl SearchSummaries for Summaries {
+        fn object_type(&self) -> &'static str {
+            self.0
+        }
+
+        fn summaries<'a>(
+            &'a self,
+            _: &'a ModuleCtx,
+            _: &'a TxScope,
+            _: &'a [GlobalId],
+        ) -> BoxFuture<'a, Result<Vec<ObjectSummary>, Problem>> {
+            Box::pin(async { Ok(Vec::new()) })
+        }
+    }
+
+    /// A module `photos` whose `photos/asset` source carries summaries serving the type it is given.
+    struct Summarizing(&'static str);
+
+    impl crate::Module for Summarizing {
+        fn manifest(&self) -> crate::Manifest {
+            crate::Manifest::new("photos", "0.1.0").contract("^1")
+        }
+
+        fn contribute(&self, c: &mut crate::Contributions) -> Result<(), crate::ModuleError> {
+            c.add(
+                SearchSource::new("photos/asset", Arc::new(NoDocuments))
+                    .summaries(Arc::new(Summaries(self.0))),
+            );
+            Ok(())
+        }
+    }
+
+    fn collect(module: Summarizing) -> Result<(), Vec<ContributionError>> {
+        let mut registry = crate::Registry::default();
+        registry.register(Box::new(module)).unwrap();
+        let order = registry.resolve(&crate::ModulesConfig::default()).unwrap();
+        crate::contributions::collect(&order, &crate::contributions::Validators::new()).map(|_| ())
+    }
+
+    #[test]
+    fn source_carries_optional_summaries() {
+        let plain = SearchSource::new("photos/asset", Arc::new(NoDocuments));
+        assert!(plain.summaries.is_none());
+        assert!(!format!("{plain:?}").contains("summaries: true"));
+
+        let with = plain.summaries(Arc::new(Summaries("photos/asset")));
+        let summaries = with.summaries.as_ref().expect("summaries are carried");
+        assert_eq!(summaries.object_type(), "photos/asset");
+        assert!(format!("{with:?}").contains("summaries: true"));
+        assert!(with.clone().summaries.is_some());
+        assert!(collect(Summarizing("photos/asset")).is_ok());
+    }
+
+    #[test]
+    fn summaries_validator_refuses_foreign_type() {
+        let errors = collect(Summarizing("files/file")).unwrap_err();
+
+        assert_eq!(errors.len(), 1, "{errors:?}");
+        assert_eq!(errors[0].kind, "search-source");
+        assert_eq!(errors[0].item, "photos/asset");
+        assert!(errors[0].reason.contains("`files/file`"), "{errors:?}");
     }
 }
