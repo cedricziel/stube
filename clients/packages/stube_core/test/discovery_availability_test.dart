@@ -25,6 +25,7 @@ void main() {
           } else {
             rig.bind(hostX);
             rig.flush();
+            rig.advance(const Duration(seconds: 5));
             out = rig.refresh(trigger);
           }
           rig.flush();

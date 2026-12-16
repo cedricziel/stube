@@ -10,6 +10,13 @@ typedef _T = DiscoveryTrigger;
 const _search = {'search': <String, Object?>{}};
 const _sec = Duration(seconds: 1);
 
+/// A bound round that succeeded at t=0 (the clock does not move).
+void _succeededAtZero(Rig rig) {
+  rig.bind(hostX);
+  rig.answerOk(0, hostX, _search);
+  rig.flush();
+}
+
 void main() {
   group('rows 2 and 7: join and supersede', () {
     test('manual_retry_joins_an_in_flight_round', () {
@@ -345,6 +352,208 @@ void main() {
       rig.answer(0, 500);
       rig.flush();
       expect(rig.availability.snapshot.status, isNot(DiscoveryStatus.pending));
+    });
+  });
+
+  group('rows 4 and 5: reuse inside the window', () {
+    test('foreground_at_exactly_two_seconds_takes_the_finished_success_and_at_two_seconds_and_a_millisecond_sends_a_new_request', () {
+      for (final (millis, sent) in [(2000, 1), (2001, 2)]) {
+        withRig((rig) {
+          _succeededAtZero(rig);
+          rig.advance(Duration(milliseconds: millis));
+          final fg = rig.refresh(_T.foreground);
+          rig.flush();
+          expect(rig.requests, sent, reason: '$millis ms');
+          if (sent == 1) {
+            expect(fg.result!.shared, DiscoveryShared.reused);
+            expect(fg.result!.confirms, isTrue);
+            expect(rig.availability.snapshot.confirmation, isNotNull);
+          } else {
+            expect(rig.availability.snapshot.status, DiscoveryStatus.pending);
+          }
+        });
+      }
+    });
+
+    test(
+      'foreground_unconfirms_and_supported_returns_only_from_its_own_round',
+      () {
+        withRig((rig) {
+          _succeededAtZero(rig);
+          rig.advance(const Duration(seconds: 5));
+          final fg = rig.refresh(_T.foreground);
+          final pending = rig.availability.snapshot;
+          expect(pending.confirmation, isNull);
+          final search = pending.capability('search');
+          expect(
+            (search.kind, search.lastKnown, search.offered, search.confirmed),
+            (CapabilityKind.unknown, CapabilityKind.supported, true, false),
+          );
+          rig.answerOk(1, hostX, _search);
+          rig.flush();
+          expect(
+            rig.availability.snapshot.capability('search').confirmed,
+            isTrue,
+          );
+          expect(fg.result!.confirms, isTrue);
+        });
+      },
+    );
+
+    test('a_reused_failure_offers_nothing_new_and_a_failure_older_than_two_seconds_is_refetched', () {
+      for (final (millis, sent) in [(1500, 1), (2001, 2)]) {
+        withRig((rig) {
+          rig.bind(hostX);
+          rig.answer(0, 500);
+          rig.flush();
+          rig.advance(Duration(milliseconds: millis));
+          final fg = rig.refresh(_T.foreground);
+          rig.flush();
+          expect(rig.requests, sent);
+          if (sent == 1) {
+            expect(fg.result!.shared, DiscoveryShared.reused);
+            expect(fg.result!.confirms, isFalse);
+            expect(rig.availability.snapshot.status, DiscoveryStatus.failed);
+            expect(
+              rig.availability.snapshot.capability('search').offered,
+              isFalse,
+            );
+          }
+        });
+      }
+    });
+
+    /// Search and faces last known; the next success offers search only.
+    void searchAndFacesThenSearchAtZero(Rig rig) {
+      rig.bind(hostX);
+      rig.answerOk(0, hostX, {..._search, 'faces': <String, Object?>{}});
+      rig.flush();
+      rig.advance(const Duration(seconds: 5));
+      rig.refresh(_T.foreground);
+      rig.answerOk(1, hostX, _search);
+      rig.flush();
+    }
+
+    void expectOnlySearchOfferedAndConfirmed(Rig rig) {
+      final snapshot = rig.availability.snapshot;
+      final search = snapshot.capability('search');
+      expect([search.offered, search.confirmed], [true, true]);
+      for (final name in ['faces', 'photos']) {
+        final c = snapshot.capability(name);
+        expect(
+          [c.offered, c.confirmed],
+          [false, false],
+          reason: '$name was never confirmed by this round',
+        );
+      }
+    }
+
+    test('a_reused_success_offers_only_what_it_confirmed_and_at_exactly_2000_ms_a_returning_user_sees_search_offered_and_confirmed_and_nothing_unconfirmed_newly_offered', () {
+      withRig((rig) {
+        searchAndFacesThenSearchAtZero(rig);
+        expectOnlySearchOfferedAndConfirmed(rig);
+        final before = rig.availability.snapshot;
+        rig.advance(const Duration(milliseconds: 2000));
+        final fg = rig.refresh(_T.foreground);
+        rig.flush();
+        expect(rig.requests, 2, reason: 'reused, nothing sent');
+        expect(fg.result!.shared, DiscoveryShared.reused);
+        expect(fg.result!.confirms, isTrue);
+        expectOnlySearchOfferedAndConfirmed(rig);
+        expect(identical(rig.availability.snapshot, before), isTrue);
+      });
+    });
+
+    test('a_joined_round_leaves_the_snapshot_pending_offers_only_what_was_last_known_and_confirms_nothing_until_it_ends', () {
+      withRig((rig) {
+        rig.bind(hostX);
+        rig.answerOk(0, hostX, {..._search, 'faces': <String, Object?>{}});
+        rig.flush();
+        rig.advance(const Duration(seconds: 5));
+        rig.refresh(_T.foreground);
+        rig.advance(const Duration(milliseconds: 500));
+        final pending = rig.availability.snapshot;
+        final joined = rig.refresh(_T.foreground);
+        rig.flush();
+        expect(rig.requests, 2);
+        expect(joined.count, 0);
+        expect(identical(rig.availability.snapshot, pending), isTrue);
+        expect(pending.status, DiscoveryStatus.pending);
+        for (final name in ['search', 'faces']) {
+          final c = pending.capability(name);
+          expect([c.offered, c.confirmed], [true, false], reason: name);
+        }
+        expect(pending.capability('photos').offered, isFalse);
+        rig.answerOk(1, hostX, _search);
+        rig.flush();
+        expect(joined.result!.shared, DiscoveryShared.joined);
+        expect(joined.result!.confirms, isTrue);
+        expectOnlySearchOfferedAndConfirmed(rig);
+      });
+    });
+
+    test('a_finished_429_is_never_reused_so_a_foreground_inside_the_window_sends_a_new_request', () {
+      withRig((rig) {
+        rig.bind(hostX);
+        rig.answer(0, 429);
+        rig.flush();
+        expect(rig.availability.snapshot.status, DiscoveryStatus.failed);
+        rig.advance(const Duration(milliseconds: 500));
+        final fg = rig.refresh(_T.foreground);
+        expect(rig.requests, 2);
+        expect(fg.count, 0);
+        expect(rig.availability.snapshot.status, DiscoveryStatus.pending);
+      });
+    });
+
+    test('a_missing_or_mismatched_stored_server_wins_over_a_reusable_success_and_a_reusable_failure_with_no_held_marker_and_nothing_offered', () {
+      final prep = <void Function(Rig)>[
+        _succeededAtZero,
+        (r) {
+          r.bind(hostX);
+          r.answer(0, 500);
+          r.flush();
+        },
+      ];
+      for (final before in prep) {
+        for (final trigger in [_T.foreground, _T.manualRetry]) {
+          withRig((rig) {
+            before(rig);
+            rig.advance(const Duration(milliseconds: 500));
+            rig.removed.add(hostX);
+            final out = rig.refresh(trigger);
+            rig.flush();
+            expect(rig.requests, 1, reason: 'row 6 sends nothing');
+            expect(rig.availability.snapshot.status, DiscoveryStatus.idle);
+            expect(rig.availability.snapshot.identity, isNull);
+            expect(
+              rig.availability.snapshot.capability('search').offered,
+              isFalse,
+            );
+            expect(
+              out.result!.discardReason,
+              DiscoveryDiscard.storedServerChanged,
+            );
+            expect(out.result!.shared, isNull, reason: 'never reused');
+            expect(out.result!.held, isFalse);
+            expect(out.result!.confirms, isFalse);
+          });
+        }
+      }
+    });
+
+    test('identity_triggers_and_manual_retry_are_never_coalesced', () {
+      for (final run in <void Function(Rig)>[
+        (r) => r.refresh(_T.manualRetry),
+        (r) => r.bind(hostX, trigger: _T.sessionReplacement),
+        (r) => r.bind(hostX, account: 'b', trigger: _T.accountChange),
+      ]) {
+        withRig((rig) {
+          _succeededAtZero(rig);
+          run(rig);
+          expect(rig.requests, 2, reason: 'no clock advance, own request');
+        });
+      }
     });
   });
 }
