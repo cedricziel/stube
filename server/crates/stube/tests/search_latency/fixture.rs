@@ -2,8 +2,8 @@
 //! "Harness"). The server is the real in-process one from the parity fixture; only the
 //! embedder, which no production module contributes, is the harness's own.
 
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{Arc, OnceLock};
 use std::time::Instant;
 
 use stube_db::ModuleTxSource;
@@ -31,6 +31,9 @@ pub(crate) struct EmbedderState {
     queries: Vec<Vec<f32>>,
     calls: AtomicU32,
     marking: bool,
+    /// The harness module's context, set when the server starts it: the proof child lists
+    /// objects through the module's own `authz` capability.
+    ctx: OnceLock<stube_sdk::ModuleCtx>,
 }
 
 impl EmbedderState {
@@ -43,7 +46,13 @@ impl EmbedderState {
                 .collect(),
             calls: AtomicU32::new(0),
             marking,
+            ctx: OnceLock::new(),
         })
+    }
+
+    /// The harness module's context, once the server has started the module.
+    pub(crate) fn ctx(&self) -> Option<&stube_sdk::ModuleCtx> {
+        self.ctx.get()
     }
 
     /// Embedder calls so far; also the ordinal the next call will carry.
@@ -100,6 +109,14 @@ impl stube_sdk::Module for LatencyNotes {
         let embedder: Box<dyn QueryEmbedder> = Box::new(LatencyEmbedder(Arc::clone(&self.0)));
         contributions.add(embedder);
         Ok(())
+    }
+
+    fn start(
+        &self,
+        ctx: stube_sdk::ModuleCtx,
+    ) -> stube_sdk::BoxFuture<'_, Result<(), stube_sdk::ModuleError>> {
+        let _ = self.0.ctx.set(ctx);
+        Box::pin(async { Ok(()) })
     }
 }
 
