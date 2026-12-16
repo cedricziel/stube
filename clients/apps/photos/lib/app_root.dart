@@ -317,6 +317,9 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
   /// The session the coordinator is bound to; showing it again, with a notice, binds nothing.
   AccountSession? _discoverySession;
 
+  /// The origin of the server the person moved to; the next account bound there is the switch.
+  Uri? _discoverySwitchedTo;
+
   /// Set only while the page of the first restore is shown, so only it can be the launch.
   var _launchBind = false;
 
@@ -363,8 +366,12 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
       origin: session.server.origin,
       accountKey: session.record.accountKey,
     );
+    final switched = identity.origin == _discoverySwitchedTo;
+    if (switched) _discoverySwitchedTo = null;
     final trigger = _launchBind
         ? DiscoveryTrigger.launch
+        : switched
+        ? DiscoveryTrigger.confirmedSwitch
         : identity == _discoveryBound
         ? DiscoveryTrigger.sessionReplacement
         : DiscoveryTrigger.accountChange;
@@ -785,6 +792,11 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
     if (!_isCurrent(turn)) {
       return _unchecked(server);
     }
+    // Nothing stays bound to the old server while the new one is saved and signed in to.
+    _discoverySession = null;
+    _discoveryBound = null;
+    _discoverySwitchedTo = null;
+    _services!.discovery.unbind(reason: DiscoveryUnbind.confirmedSwitch);
     final AddServerResult switched;
     try {
       switched = await registry.confirmSwitch(proposal);
@@ -796,6 +808,7 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
     }
     switch (switched) {
       case ServerAdded(server: final followed):
+        _discoverySwitchedTo = ServerRegistry.normalizedOrigin(followed.origin);
         final origin = canonicalOrigin(followed.origin);
         final store = _services!.selection;
         try {
