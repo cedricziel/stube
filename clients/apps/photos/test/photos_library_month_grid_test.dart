@@ -718,6 +718,104 @@ void main() {
     expect(tester.widget<Text>(count).data, '1,200 items');
   });
 
+  testWidgets('photos_library_grid_badges_come_from_the_timeline_fields', (
+    tester,
+  ) async {
+    final semantics = tester.ensureSemantics();
+    tester.view.physicalSize = const Size(390, 1600);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final opened = <String>[];
+    final items = <PhotosTimelineBucketItem>[
+      _badged(0, 'photo'),
+      _badged(1, 'photo', favourite: true),
+      _badged(2, 'video', durationMs: 24000),
+      _badged(3, 'video', durationMs: 65000, favourite: true),
+      _badged(4, 'video'),
+      _badged(5, 'video', durationMs: 0),
+      _badged(6, 'photo', durationMs: 5000),
+      _badged(7, 'video', durationMs: -1000),
+    ];
+    await tester.pumpWidget(
+      app(
+        PhotosLibraryMonthGrid(
+          bucketKey: '2026-07',
+          items: items,
+          onOpen: (item) => opened.add(item.id),
+        ),
+        locale: const Locale('en', 'US'),
+      ),
+    );
+
+    Finder tile(int index) => find.byWidgetPredicate(
+      (widget) => widget is StubeMediaTile && widget.item.id == _assetId(index),
+    );
+    Finder within(int index, Key key) =>
+        find.descendant(of: tile(index), matching: find.byKey(key));
+    String label(int index) => tester
+        .getSemantics(
+          find.byKey(ValueKey('photos-library-item-${_assetId(index)}')),
+        )
+        .label;
+
+    expect(
+      find.byKey(StubeMediaTile.favouriteBadgeKey),
+      findsNWidgets(2),
+      reason: 'only the favourites have a heart',
+    );
+    expect(within(1, StubeMediaTile.favouriteBadgeKey), findsOneWidget);
+    expect(within(3, StubeMediaTile.favouriteBadgeKey), findsOneWidget);
+    expect(within(0, StubeMediaTile.favouriteBadgeKey), findsNothing);
+
+    expect(
+      find.byKey(StubeMediaTile.durationBadgeKey),
+      findsNWidgets(2),
+      reason: 'only videos with a positive length show one',
+    );
+    expect(
+      find.descendant(of: tile(2), matching: find.text('0:24')),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(of: tile(3), matching: find.text('1:05')),
+      findsOneWidget,
+    );
+    expect(find.text('0:05'), findsNothing, reason: 'a photo has no length');
+    for (final index in [4, 5, 7]) {
+      expect(within(index, StubeMediaTile.durationBadgeKey), findsNothing);
+      expect(
+        find.descendant(
+          of: tile(index),
+          matching: find.byWidgetPredicate(
+            (widget) => widget is StubeIcon && widget.name == 'play',
+          ),
+        ),
+        findsOneWidget,
+        reason: 'the play glyph stays without a length',
+      );
+    }
+
+    const day = 'Sunday, July 5, 2026';
+    expect(label(0), 'Open photo, $day');
+    expect(label(1), 'Open photo, $day, favourite');
+    expect(label(2), '$day, video, 24 seconds');
+    expect(label(3), '$day, video, 1 minute 5 seconds, favourite');
+    expect(label(4), '$day, video');
+    expect(label(5), '$day, video');
+    expect(label(6), 'Open photo, $day');
+    expect(label(7), '$day, video');
+
+    await tester.tap(find.byKey(StubeMediaTile.favouriteBadgeKey).first);
+    await tester.tap(tile(3), warnIfMissed: false);
+    await tester.tap(find.byKey(StubeMediaTile.durationBadgeKey).first);
+    await tester.tap(tile(0));
+    expect(opened, [
+      _assetId(1),
+      _assetId(0),
+    ], reason: 'photos open as before, videos never do, badges add nothing');
+    semantics.dispose();
+  });
+
   testWidgets('photos_library_grid_heading_keeps_its_focus_node_and_text', (
     tester,
   ) async {
@@ -897,6 +995,23 @@ PhotosTimelineBucketItem _asset(int index, String takenLocal) =>
       thumbV: 'v1',
       thumbhash: null,
     );
+
+PhotosTimelineBucketItem _badged(
+  int index,
+  String kind, {
+  bool favourite = false,
+  int? durationMs,
+}) => PhotosTimelineBucketItem(
+  archived: false,
+  durationMs: durationMs,
+  favourite: favourite,
+  hasMotion: false,
+  id: _assetId(index),
+  kind: kind,
+  takenLocal: '2026-07-05T09:${index.toString().padLeft(2, '0')}:00',
+  thumbV: 'v1',
+  thumbhash: null,
+);
 
 String _assetId(int index) =>
     'stube:photos:asset:00000000-0000-7000-8000-${(index + 1).toRadixString(16).padLeft(12, '0')}';

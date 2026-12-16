@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../stube_icon.dart';
 import '../theme/tokens.dart';
+import 'media_duration.dart';
 import 'thumbhash.dart';
 
 /// One picture in a timeline: its identity, what it shows, its thumbnail and the ThumbHash that
@@ -15,6 +16,8 @@ class StubeMediaItem {
     this.thumb,
     this.thumbhash,
     this.video = false,
+    this.favourite = false,
+    this.duration,
   });
 
   /// The object's global id.
@@ -31,6 +34,22 @@ class StubeMediaItem {
 
   /// Whether the item is a video.
   final bool video;
+
+  /// Whether the person marked the item as a favourite; the tile then shows a heart.
+  final bool favourite;
+
+  /// A video's length. The tile shows it, and a screen reader says it, only for a video and only
+  /// when it is positive; see [formatMediaDuration].
+  final Duration? duration;
+
+  /// What a screen reader announces for the item, once: the caption, "video", the spoken length
+  /// of a video that has one, and "favourite".
+  String get label => <String>[
+    ?caption,
+    if (video) 'video',
+    if (video) ?speakMediaDuration(duration),
+    if (favourite) 'favourite',
+  ].join(', ');
 }
 
 /// A titled run of items, such as one month of a timeline.
@@ -188,16 +207,28 @@ class StubeMediaTile extends StatelessWidget {
   /// Receives a tap that opens the picture.
   final VoidCallback? onOpen;
 
-  /// What a screen reader announces.
-  String get label => <String>[
-    if (item.caption != null) item.caption!,
-    if (item.video) 'video',
-  ].join(', ');
+  /// The key of the heart badge of a favourite.
+  static const favouriteBadgeKey = ValueKey<String>(
+    'stube-media-favourite-badge',
+  );
+
+  /// The key of the play and duration badge of a video that has a length.
+  static const durationBadgeKey = ValueKey<String>(
+    'stube-media-duration-badge',
+  );
+
+  /// The largest text scale the duration follows. The tile is square and fixed, so the length
+  /// grows with the person's setting up to here and no further; the badge also shrinks to fit.
+  static const badgeTextScaleMax = 1.5;
+
+  /// What a screen reader announces; see [StubeMediaItem.label].
+  String get label => item.label;
 
   @override
   Widget build(BuildContext context) {
     final tokens = Theme.of(context).extension<StubeTokens>();
     final scheme = Theme.of(context).colorScheme;
+    final duration = item.video ? formatMediaDuration(item.duration) : null;
     final average = item.thumbhash == null
         ? null
         : averageOfThumbhash(item.thumbhash!);
@@ -235,7 +266,63 @@ class StubeMediaTile extends StatelessWidget {
             fit: StackFit.expand,
             children: <Widget>[
               image,
-              if (item.video)
+              if (item.favourite)
+                Align(
+                  alignment: Alignment.topLeft,
+                  child: Padding(
+                    padding: EdgeInsets.all(tokens?.space1 ?? 0),
+                    child: ExcludeSemantics(
+                      key: favouriteBadgeKey,
+                      child: _BadgeBacking(
+                        child: StubeIcon(
+                          'favourite',
+                          size: tokens?.iconSm,
+                          color: scheme.onInverseSurface,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              if (item.video && duration != null)
+                Align(
+                  alignment: Alignment.bottomLeft,
+                  child: Padding(
+                    padding: EdgeInsets.all(tokens?.space1 ?? 0),
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      alignment: Alignment.bottomLeft,
+                      child: ExcludeSemantics(
+                        key: durationBadgeKey,
+                        child: _BadgeBacking(
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: <Widget>[
+                              StubeIcon(
+                                'play',
+                                size: tokens?.iconSm,
+                                color: scheme.onInverseSurface,
+                              ),
+                              SizedBox(width: tokens?.space1 ?? 0),
+                              MediaQuery.withClampedTextScaling(
+                                maxScaleFactor: badgeTextScaleMax,
+                                child: Text(
+                                  duration,
+                                  maxLines: 1,
+                                  softWrap: false,
+                                  style: Theme.of(context).textTheme.bodySmall
+                                      ?.copyWith(
+                                        color: scheme.onInverseSurface,
+                                      ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                )
+              else if (item.video)
                 Align(
                   alignment: Alignment.bottomLeft,
                   child: Padding(
@@ -282,6 +369,31 @@ class StubeMediaTile extends StatelessWidget {
             ],
           ),
         ),
+      ),
+    );
+  }
+}
+
+/// The solid chip behind a tile badge, so the badge reads on any picture.
+///
+/// It is the opaque inverse surface with its own on-colour for the glyph or text, which the theme
+/// keeps apart in both Day and Evening whatever the thumbnail shows.
+class _BadgeBacking extends StatelessWidget {
+  const _BadgeBacking({required this.child});
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = Theme.of(context).extension<StubeTokens>();
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: Theme.of(context).colorScheme.inverseSurface,
+        borderRadius: BorderRadius.circular(tokens?.radiusXs ?? 0),
+      ),
+      child: Padding(
+        padding: EdgeInsets.all(tokens?.space1 ?? 0),
+        child: child,
       ),
     );
   }

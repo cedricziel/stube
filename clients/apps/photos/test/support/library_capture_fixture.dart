@@ -41,7 +41,13 @@ enum LibraryCapture {
 String _id(int index) =>
     '00000000-0000-7000-8000-${index.toRadixString(16).padLeft(12, '0')}';
 
-final _july = [for (var i = 1; i <= 7; i++) _id(i)];
+final _july = [for (var i = 1; i <= 8; i++) _id(i)];
+
+/// The one July video, the last tile; the other seven items are photos.
+final _julyVideo = _id(8);
+
+/// Two July photos marked as favourites.
+final _julyFavourites = {_id(2), _id(5)};
 final _june = [for (var i = 11; i <= 13; i++) _id(i)];
 
 /// Every asset uuid this fixture can serve.
@@ -146,10 +152,11 @@ class LibraryCaptureFixture {
           for (var i = 0; i < ids.length; i++)
             {
               'archived': false,
-              'favourite': false,
+              if (ids[i] == _julyVideo) 'duration_ms': 83000,
+              'favourite': _julyFavourites.contains(ids[i]),
               'has_motion': false,
               'id': 'stube:photos:asset:${ids[i]}',
-              'kind': 'photo',
+              'kind': ids[i] == _julyVideo ? 'video' : 'photo',
               'taken_local': '$key-${i < 4 ? '05' : '04'}T12:00:00',
               'thumb_v': 'synthetic-v1',
             },

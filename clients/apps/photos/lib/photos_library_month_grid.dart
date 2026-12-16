@@ -624,16 +624,20 @@ class _PhotosLibraryTileState extends State<_PhotosLibraryTile> {
   @override
   Widget build(BuildContext context) {
     final item = widget.item;
-    final caption = item.kind == 'video'
-        ? '${widget.dayLabel}, video'
-        : widget.dayLabel;
+    final video = item.kind == 'video';
+    final durationMs = item.durationMs;
     final mediaItem = StubeMediaItem(
       id: item.id,
-      caption: caption,
+      caption: widget.dayLabel,
       thumb: widget.thumb,
       thumbhash: item.thumbhash,
-      video: item.kind == 'video',
+      video: video,
+      favourite: item.favourite,
+      duration: video && durationMs != null
+          ? Duration(milliseconds: durationMs)
+          : null,
     );
+    final caption = mediaItem.label;
     final open = item.kind == 'photo' && widget.onOpen != null
         ? () => widget.onOpen!(item)
         : null;
