@@ -341,13 +341,13 @@ pub(crate) fn expectations(record: &ProofRecord, run: &ProofRun) -> Result<Vec<E
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     const HASH: &str = "cccccccccccccccccccccccccccccccccccccccc";
     const TOOLCHAIN: &str = "rustc 1.95.0 (aaaaaaaaa 2026-04-14)\nbinary: rustc\ncommit-hash: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\ncommit-date: 2026-04-14\nhost: x86_64-unknown-linux-gnu\nrelease: 1.95.0\nLLVM version: 21.1.1";
 
-    fn environment(overrides: &[(&str, Option<&str>)]) -> BTreeMap<String, String> {
+    pub(crate) fn environment(overrides: &[(&str, Option<&str>)]) -> BTreeMap<String, String> {
         let digest = format!("sha256:{}", "d".repeat(64));
         let mut vars: BTreeMap<String, String> = [
             (PROOF_CHILD, "n1"),
@@ -387,7 +387,7 @@ mod tests {
         vars
     }
 
-    fn configured(overrides: &[(&str, Option<&str>)]) -> Result<ProofRun, String> {
+    pub(crate) fn configured(overrides: &[(&str, Option<&str>)]) -> Result<ProofRun, String> {
         let vars = environment(overrides);
         configure_proof(&|name| vars.get(name).cloned())
     }
@@ -423,7 +423,7 @@ mod tests {
         }
     }
 
-    fn server(nonce: &str) -> ServerFacts {
+    pub(crate) fn server(nonce: &str) -> ServerFacts {
         ServerFacts {
             nonce_database_listed: false,
             shared_preload_libraries: String::new(),
@@ -489,7 +489,7 @@ mod tests {
         }
     }
 
-    fn record_for(run: &ProofRun) -> ProofRecord {
+    pub(crate) fn record_for(run: &ProofRun) -> ProofRecord {
         let hybrid = run.scenario != Scenario::Lexical;
         ProofRecord {
             nonce: run.nonce.clone(),

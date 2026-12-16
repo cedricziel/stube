@@ -320,11 +320,11 @@ fn check(plan: &Plan, want: &Expect) -> Result<(), String> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::seed::{Corpus, EXACT_TOTAL, mark};
 
-    fn vector(ordinal: u16) -> String {
+    pub(crate) fn vector(ordinal: u16) -> String {
         let v = mark(Corpus::new(EXACT_TOTAL).query_vector(0), ordinal);
         format!(
             "[{}]",
@@ -336,7 +336,7 @@ mod tests {
     }
 
     /// One `auto_explain` log entry, shaped like PostgreSQL's JSON output.
-    fn entry(query: &str, parameters: &str, plan: &Value) -> String {
+    pub(crate) fn entry(query: &str, parameters: &str, plan: &Value) -> String {
         let document = serde_json::json!({ "Query Text": query, "Query Parameters": parameters, "Plan": plan });
         format!(
             "2026-01-01 00:00:00 UTC [42] LOG:  duration: 0.1 ms  plan:\n\t{}\n",
@@ -346,7 +346,7 @@ mod tests {
         )
     }
 
-    fn lexical_plan(rows: u64) -> Value {
+    pub(crate) fn lexical_plan(rows: u64) -> Value {
         serde_json::json!({"Node Type": "Limit", "Actual Rows": rows, "Plans": [{"Node Type": "Sort", "Actual Rows": rows}]})
     }
 
@@ -354,7 +354,7 @@ mod tests {
     /// ANALYZE, FORMAT JSON, PostgreSQL 19, 4,000 embeddings, 2,000 visible, LIMIT 200): the
     /// single-use candidate set is inlined, so the distance filter sits on a `Subquery Scan`
     /// above the `Limit`. Row counts are parameters; sort keys and index conditions are cut.
-    fn semantic_plan(inner: u64, filtered: u64, hnsw: bool) -> Value {
+    pub(crate) fn semantic_plan(inner: u64, filtered: u64, hnsw: bool) -> Value {
         let scan = if hnsw {
             serde_json::json!({"Node Type": "Index Scan", "Index Name": "search_embeddings_hnsw_clip", "Actual Rows": inner})
         } else {
@@ -372,8 +372,8 @@ mod tests {
         })
     }
 
-    const LEXICAL: &str = "SELECT d.object_id FROM core.search_documents d, (SELECT websearch_to_tsquery($2::regconfig, $3)) q ORDER BY ts_rank_cd(d.tsv, q.tsq, 32) DESC LIMIT $8";
-    const SEMANTIC: &str =
+    pub(crate) const LEXICAL: &str = "SELECT d.object_id FROM core.search_documents d, (SELECT websearch_to_tsquery($2::regconfig, $3)) q ORDER BY ts_rank_cd(d.tsv, q.tsq, 32) DESC LIMIT $8";
+    pub(crate) const SEMANTIC: &str =
         "SELECT e.embedding <=> $3::vector(64) FROM core.search_embeddings e LIMIT $10";
 
     /// The binding of what a log holds to what the record expects.

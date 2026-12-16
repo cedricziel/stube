@@ -30,7 +30,7 @@ use crate::stats::GateVerdict;
 /// The hard limit, in seconds, on one timing child.
 const CHILD_TIMEOUT: &str = "STUBE_LATENCY_CHILD_TIMEOUT_SECS";
 /// The hard limit on one timing child: required, whole seconds, positive; no default.
-fn child_timeout(get: &dyn Fn(&str) -> Option<String>) -> Result<Duration, String> {
+pub(crate) fn child_timeout(get: &dyn Fn(&str) -> Option<String>) -> Result<Duration, String> {
     let limit = get(CHILD_TIMEOUT)
         .and_then(|seconds| seconds.parse::<u64>().ok())
         .filter(|seconds| *seconds > 0)
@@ -43,10 +43,10 @@ fn child_timeout(get: &dyn Fn(&str) -> Option<String>) -> Result<Duration, Strin
 /// Where the gate writes its report.
 const OUT_DIR: &str = "STUBE_LATENCY_OUT_DIR";
 /// The directory accepted records are copied into.
-const RECORD_DIR: &str = "STUBE_LATENCY_RECORD_DIR";
+pub(crate) const RECORD_DIR: &str = "STUBE_LATENCY_RECORD_DIR";
 
 /// The block's identity, passed through unchanged from the outer test's environment.
-const PASS_THROUGH: [&str; 5] = [
+pub(crate) const PASS_THROUGH: [&str; 5] = [
     "STUBE_LATENCY_BUILD",
     "STUBE_LATENCY_SCENARIO",
     "STUBE_LATENCY_SEQUENCE",
@@ -169,16 +169,16 @@ pub(crate) struct ProcessRunner {
 impl ProcessRunner {
     /// This test binary, run as the timing child.
     pub(crate) fn current_test_binary() -> Result<Self, String> {
+        Self::for_test("search_latency_timing_child")
+    }
+
+    /// This test binary, run as the one ignored test `name` and nothing else.
+    pub(crate) fn for_test(name: &str) -> Result<Self, String> {
         Ok(Self {
             program: std::env::current_exe().map_err(|error| format!("no current exe: {error}"))?,
-            args: [
-                "--ignored",
-                "--exact",
-                "search_latency_timing_child",
-                "--test-threads=1",
-            ]
-            .map(str::to_owned)
-            .to_vec(),
+            args: ["--ignored", "--exact", name, "--test-threads=1"]
+                .map(str::to_owned)
+                .to_vec(),
         })
     }
 }
@@ -275,7 +275,7 @@ impl Database for Postgres {
 /// The facts a container started with `args` will report, read off its arguments, so a
 /// block can be verified before the container exists. The run's database is created right
 /// after start, so it is planned as listed; the live check reads the real catalog.
-fn planned_facts(args: &[String]) -> ServerFacts {
+pub(crate) fn planned_facts(args: &[String]) -> ServerFacts {
     let settings: Vec<&str> = args
         .windows(2)
         .filter(|pair| pair[0] == "-c")
@@ -307,10 +307,18 @@ fn planned_facts(args: &[String]) -> ServerFacts {
 fn child_environment(
     outer: &dyn Fn(&str) -> Option<String>,
 ) -> Result<BTreeMap<String, String>, String> {
+    pass_environment(outer, &PASS_THROUGH)
+}
+
+/// [`child_environment`] for a child that is told only the identity `names`.
+pub(crate) fn pass_environment(
+    outer: &dyn Fn(&str) -> Option<String>,
+    names: &[&str],
+) -> Result<BTreeMap<String, String>, String> {
     let mut environment = BTreeMap::new();
-    for name in PASS_THROUGH {
+    for name in names {
         let value = outer(name).ok_or_else(|| format!("{name} is not set"))?;
-        environment.insert(name.to_owned(), value);
+        environment.insert((*name).to_owned(), value);
     }
     for (key, _) in REQUIRED_INPUTS {
         let name = format!("{BIND_PREFIX}{}", key.to_uppercase());
@@ -538,7 +546,7 @@ pub(crate) fn aggregate(records_dir: &Path, out_dir: &Path) -> Result<GateVerdic
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::fmt::Write as _;
     use std::sync::Mutex;
 
@@ -551,7 +559,7 @@ mod tests {
 
     const HASH: &str = "cccccccccccccccccccccccccccccccccccccccc";
     const TOOLCHAIN: &str = "rustc 1.95.0 (aaaaaaaaa 2026-04-14)\nbinary: rustc\ncommit-hash: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\ncommit-date: 2026-04-14\nhost: x86_64-unknown-linux-gnu\nrelease: 1.95.0\nLLVM version: 21.1.1";
-    const IMAGE: &str = "pgvector/pgvector:test";
+    pub(crate) const IMAGE: &str = "pgvector/pgvector:test";
     const LIMIT: Duration = Duration::from_secs(7);
 
     /// The outer environment of a candidate hybrid-exact block, with `dir` as record dir.
@@ -593,13 +601,15 @@ mod tests {
 
     /// A fake Docker: every call recorded, container ids derived from the container name.
     #[derive(Default)]
-    struct FakeDocker {
-        calls: Mutex<Vec<Vec<String>>>,
+    pub(crate) struct FakeDocker {
+        pub(crate) calls: Mutex<Vec<Vec<String>>>,
         /// What `docker inspect` prints; the bound image id when unset.
-        inspected: Mutex<Option<String>>,
+        pub(crate) inspected: Mutex<Option<String>>,
+        /// What `docker logs` prints on stderr, the stream PostgreSQL logs to.
+        pub(crate) logged: Mutex<String>,
     }
 
-    fn id_of(name: &str) -> String {
+    pub(crate) fn id_of(name: &str) -> String {
         let hex = name.bytes().fold(String::new(), |mut hex, b| {
             let _ = write!(hex, "{b:02x}");
             hex
@@ -616,6 +626,12 @@ mod tests {
                     format!("{}\n", id_of(&args[at + 1]))
                 }
                 "port" => "127.0.0.1:49153\n".to_owned(),
+                "logs" => {
+                    return Ok(Output {
+                        stdout: String::new(),
+                        stderr: self.logged.lock().unwrap().clone(),
+                    });
+                }
                 "inspect" => format!(
                     "{}\n",
                     self.inspected
@@ -634,7 +650,7 @@ mod tests {
     }
 
     impl FakeDocker {
-        fn started(&self) -> usize {
+        pub(crate) fn started(&self) -> usize {
             self.calls
                 .lock()
                 .unwrap()
@@ -642,7 +658,7 @@ mod tests {
                 .filter(|c| c[0] == "run")
                 .count()
         }
-        fn removed(&self) -> Vec<String> {
+        pub(crate) fn removed(&self) -> Vec<String> {
             self.calls
                 .lock()
                 .unwrap()
@@ -653,9 +669,9 @@ mod tests {
         }
     }
 
-    struct FakeDatabase {
-        facts: ServerFacts,
-        created: Mutex<Vec<String>>,
+    pub(crate) struct FakeDatabase {
+        pub(crate) facts: ServerFacts,
+        pub(crate) created: Mutex<Vec<String>>,
     }
 
     fn clean_facts() -> ServerFacts {
@@ -731,7 +747,7 @@ mod tests {
         }
     }
 
-    const ONE_PASSED: &str =
+    pub(crate) const ONE_PASSED: &str =
         "running 1 test\ntest x ... ok\n\ntest result: ok. 1 passed; 0 failed; 0 ignored\n";
 
     impl ChildRunner for FakeRunner {
