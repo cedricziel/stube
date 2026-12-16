@@ -1444,6 +1444,15 @@ pub(crate) mod tests {
         context_with_config(serde_json::Value::Null, enabled, events, jobs, blobs)
     }
 
+    pub(crate) fn handler_with_search(
+        enabled: bool,
+        queue: Arc<crate::search::tests::Queue>,
+    ) -> Arc<dyn super::EventHandler> {
+        let (events, jobs) = (Arc::new(EventRecorder::default()), Arc::default());
+        let ctx = context_with_search(serde_json::Value::Null, enabled, events, jobs, None, queue);
+        handler_from_context(ctx)
+    }
+
     fn context_with_config(
         config: serde_json::Value,
         enabled: bool,
@@ -1451,15 +1460,33 @@ pub(crate) mod tests {
         jobs: Arc<JobsRecorder>,
         blobs: Option<Arc<dyn Blobs>>,
     ) -> ModuleCtx {
+        let search = Arc::new(crate::search::tests::Queue::default());
+        context_with_search(config, enabled, events, jobs, blobs, search)
+    }
+
+    fn context_with_search(
+        config: serde_json::Value,
+        enabled: bool,
+        events: Arc<dyn Events>,
+        jobs: Arc<JobsRecorder>,
+        blobs: Option<Arc<dyn Blobs>>,
+        search: Arc<crate::search::tests::Queue>,
+    ) -> ModuleCtx {
         let capabilities: &'static [Capability] = if blobs.is_some() {
             &[
                 Capability::Events,
                 Capability::Authz,
                 Capability::Blobs,
                 Capability::Jobs,
+                Capability::Search,
             ]
         } else {
-            &[Capability::Events, Capability::Authz, Capability::Jobs]
+            &[
+                Capability::Events,
+                Capability::Authz,
+                Capability::Jobs,
+                Capability::Search,
+            ]
         };
         let manifest = Manifest::new("photos", "0.1.0").capabilities(capabilities);
         let metrics = ModuleMetrics::new("photos", Arc::new(SharedMetrics::default()));
@@ -1471,7 +1498,8 @@ pub(crate) mod tests {
         let mut builder = ModuleCtxBuilder::new(&manifest, config, metrics)
             .service(Capability::Authz, authz)
             .service(Capability::Events, events)
-            .service(Capability::Jobs, jobs_service);
+            .service(Capability::Jobs, jobs_service)
+            .search(search);
         if let Some(blobs) = blobs {
             builder = builder
                 .service(Capability::Blobs, blobs)

@@ -512,9 +512,9 @@ pub(crate) mod tests {
 
     /// The documents the index was asked to queue, or a refusal when `fail` is set.
     #[derive(Default)]
-    struct Queue {
-        documents: Mutex<Vec<IndexDocument>>,
-        fail: AtomicBool,
+    pub(crate) struct Queue {
+        pub(crate) documents: Mutex<Vec<IndexDocument>>,
+        pub(crate) fail: AtomicBool,
     }
 
     impl Search for Queue {
