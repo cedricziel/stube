@@ -11,7 +11,7 @@ use crate::child::{DATABASE_URL, bound_inputs};
 use crate::fixture::SPACE;
 use crate::plan::{Expect, Statement};
 use crate::preflight::{CONNECTION_ENVIRONMENT, Connection, ServerFacts, parse_connection};
-use crate::record::{Build, Input};
+use crate::record::{Build, Input, TimingRecord};
 use crate::seed::{DEPTH, EXACT_TOTAL, HNSW_TOTAL, VISIBLE};
 use crate::stats::{QUERIES, Scenario};
 
@@ -311,6 +311,14 @@ pub(crate) fn check_record(record: &ProofRecord, run: &ProofRun) -> Result<(), S
     Ok(())
 }
 
+/// The gate's own check that every timed block was proved: exactly one proof per build and
+/// scenario that was timed, each under the revision, tree and bound inputs the timing records
+/// of that build carry, and no proof from a run that was also timed.
+pub(crate) fn check_proofs(records: &[TimingRecord], proofs: &[ProofRecord]) -> Result<(), String> {
+    let _ = (records, proofs);
+    Ok(())
+}
+
 /// What each logged plan of this record must show, for [`crate::plan::bind`].
 pub(crate) fn expectations(record: &ProofRecord, run: &ProofRun) -> Result<Vec<Expect>, String> {
     check_record(record, run)?;
@@ -512,6 +520,121 @@ pub(crate) mod tests {
                     returned: 20,
                 })
                 .collect(),
+        }
+    }
+
+    /// A proof that matches `timing`: the same build, scenario and bound identity.
+    pub(crate) fn proof_of(timing: &TimingRecord) -> ProofRecord {
+        let run = ProofRun {
+            nonce: format!("proof-{}", timing.nonce),
+            build: timing.build,
+            scenario: Scenario::ALL
+                .into_iter()
+                .find(|scenario| scenario.name() == timing.scenario)
+                .unwrap(),
+            revision: timing.revision.clone(),
+            tree: timing.tree.clone(),
+            record_path: PathBuf::from("/nonexistent/proof.json"),
+            inputs: timing.inputs.clone(),
+            connection: parse_connection("postgres://u:p@127.0.0.1:5432/db").unwrap(),
+        };
+        record_for(&run)
+    }
+
+    fn timed(build: Build, scenario: &str) -> TimingRecord {
+        let run = configured(&[]).unwrap();
+        let proof = record_for(&run);
+        TimingRecord {
+            nonce: format!("t-{build:?}-{scenario}"),
+            build,
+            revision: "a".repeat(40),
+            tree: "b".repeat(40),
+            scenario: scenario.to_owned(),
+            sequence: 0,
+            warmups: 10,
+            queries: Vec::new(),
+            samples_us: Vec::new(),
+            inputs: proof.inputs,
+            server: proof.server,
+        }
+    }
+
+    fn timed_blocks() -> Vec<TimingRecord> {
+        [Build::Baseline, Build::Candidate]
+            .into_iter()
+            .flat_map(|build| {
+                ["lexical", "hybrid-exact", "hybrid-hnsw"]
+                    .into_iter()
+                    .map(move |scenario| timed(build, scenario))
+            })
+            .collect()
+    }
+
+    #[test]
+    fn the_gate_accepts_one_bound_proof_for_each_timed_block() {
+        let records = timed_blocks();
+        let proofs: Vec<ProofRecord> = records.iter().map(proof_of).collect();
+
+        assert_eq!(check_proofs(&records, &proofs), Ok(()));
+    }
+
+    #[test]
+    fn the_gate_refuses_a_block_without_its_proof_or_with_one_that_is_not_its_own() {
+        let records = timed_blocks();
+        let proofs: Vec<ProofRecord> = records.iter().map(proof_of).collect();
+        let cases: [(&str, Box<dyn Fn(&mut Vec<ProofRecord>)>, &str); 8] = [
+            (
+                "a missing proof",
+                Box::new(|p| {
+                    p.pop();
+                }),
+                "has no proof",
+            ),
+            ("no proofs", Box::new(Vec::clear), "has no proof"),
+            (
+                "a second proof of one block",
+                Box::new(|p| {
+                    let again = p[0].clone();
+                    p.push(again);
+                }),
+                "more than one proof",
+            ),
+            (
+                "a proof of a block never timed",
+                Box::new(|p| p[0].scenario = "semantic".to_owned()),
+                "was not timed",
+            ),
+            (
+                "another revision",
+                Box::new(|p| p[0].revision = "c".repeat(40)),
+                "timed revision",
+            ),
+            (
+                "another tree",
+                Box::new(|p| p[0].tree = "c".repeat(40)),
+                "timed tree",
+            ),
+            (
+                "other bound inputs",
+                Box::new(|p| {
+                    p[0].inputs
+                        .insert("seed".to_owned(), Input::Value("9".to_owned()));
+                }),
+                "timed inputs",
+            ),
+            (
+                "a timing run's nonce",
+                Box::new(|p| p[0].nonce = "t-Baseline-lexical".to_owned()),
+                "reuses a timing run's nonce",
+            ),
+        ];
+        for (label, change, message) in cases {
+            let mut changed = proofs.clone();
+            change(&mut changed);
+
+            let error = check_proofs(&records, &changed).unwrap_err();
+
+            assert!(error.contains(message), "{label}: {error}");
         }
     }
 
