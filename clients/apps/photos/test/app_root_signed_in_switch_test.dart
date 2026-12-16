@@ -2453,8 +2453,9 @@ void main() {
       tokens: tokens,
     );
     var apiRequests = 0;
-    final appClient = MockClient((_) async {
-      apiRequests++;
+    final appClient = MockClient((request) async {
+      // The discovery refresh is public and carries no token; only API calls count here.
+      if (request.url.path != '/.well-known/stube') apiRequests++;
       return http.Response('{}', 500);
     });
     await start(tester, [alex, bea], httpClient: appClient);
