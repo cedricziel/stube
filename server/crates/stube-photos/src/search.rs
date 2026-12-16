@@ -146,31 +146,78 @@ pub(crate) async fn sync(
 /// queued and any other is removed at its current revision, so a later restore, which
 /// raises the revision, beats the removal. Callers pass a bounded set.
 pub(crate) async fn settle(
-    _ctx: &ModuleCtx,
-    _tx: &mut HouseholdTx,
-    _assets: &[Uuid],
+    ctx: &ModuleCtx,
+    tx: &mut HouseholdTx,
+    assets: &[Uuid],
 ) -> Result<(), SyncFailed> {
+    let rows = sqlx::query_as::<_, AssetRow>(sqlx::AssertSqlSafe(format!(
+        "SELECT {COLUMNS} FROM m_photos.assets \
+          WHERE household_id = core.current_household() AND id = ANY($1) AND {ELIGIBLE} \
+          ORDER BY id"
+    )))
+    .bind(assets)
+    .fetch_all(tx.conn())
+    .await
+    .map_err(|error| failed(&error))?;
+    let gone: Vec<(Uuid, i64)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "SELECT id, revision FROM m_photos.assets \
+          WHERE household_id = core.current_household() AND id = ANY($1) AND NOT ({ELIGIBLE}) \
+          ORDER BY id"
+    )))
+    .bind(assets)
+    .fetch_all(tx.conn())
+    .await
+    .map_err(|error| failed(&error))?;
+    if rows.is_empty() && gone.is_empty() {
+        return Ok(());
+    }
+    let search = ctx.search().map_err(|error| failed(&error))?;
+    for row in &rows {
+        let document = document(row).map_err(|error| failed(&error))?;
+        search
+            .index(tx, document)
+            .await
+            .map_err(|error| failed(&error))?;
+    }
+    for (id, revision) in gone {
+        let id = GlobalId::from_parts("photos", "asset", id).map_err(|error| failed(&error))?;
+        search
+            .remove(tx, &id, revision)
+            .await
+            .map_err(|error| failed(&error))?;
+    }
     Ok(())
 }
 
 /// Raises the revision of the videos among `assets`, which just lost their still, without
 /// touching `updated_at`, then settles them: the bump beats the removal made when they paired.
 pub(crate) async fn free_clips(
-    _ctx: &ModuleCtx,
-    _tx: &mut HouseholdTx,
-    _assets: &[Uuid],
+    ctx: &ModuleCtx,
+    tx: &mut HouseholdTx,
+    assets: &[Uuid],
 ) -> Result<(), SyncFailed> {
-    Ok(())
+    let freed: Vec<Uuid> = sqlx::query_scalar(
+        "UPDATE m_photos.assets SET revision = revision + 1 \
+          WHERE household_id = core.current_household() AND id = ANY($1) AND kind = 'video' \
+          RETURNING id",
+    )
+    .bind(assets)
+    .fetch_all(tx.conn())
+    .await
+    .map_err(|error| failed(&error))?;
+    settle(ctx, tx, &freed).await
 }
 
 /// The search consequences of one pair job: a clip that gained a still leaves the index, a
 /// clip freed from its still comes back under a higher revision.
 pub(crate) async fn after_pairing(
-    _ctx: &ModuleCtx,
-    _tx: &mut HouseholdTx,
-    _outcome: &crate::pairing_apply::Outcome,
+    ctx: &ModuleCtx,
+    tx: &mut HouseholdTx,
+    outcome: &crate::pairing_apply::Outcome,
 ) -> Result<(), SyncFailed> {
-    Ok(())
+    free_clips(ctx, tx, &outcome.cleared).await?;
+    let paired: Vec<Uuid> = outcome.set.iter().map(|&(_, video)| video).collect();
+    settle(ctx, tx, &paired).await
 }
 
 impl From<SyncFailed> for stube_sdk::jobs::ErrorCode {
@@ -956,11 +1003,17 @@ pub(crate) mod tests {
         insert(&mut tx, clip, &paired).await;
         let at = revision_of(&mut tx, clip).await;
         let stamp = age(&mut tx, clip).await;
+        let bystander = Uuid::now_v7();
+        insert(&mut tx, bystander, &READY).await;
+        let kept = revision_of(&mut tx, bystander).await;
         delete(&mut tx, still).await;
 
-        free_clips(&ctx(&queue), &mut tx, &[clip]).await.unwrap();
+        free_clips(&ctx(&queue), &mut tx, &[clip, bystander])
+            .await
+            .unwrap();
 
         assert_eq!(revisions(&queue), [at + 1]);
+        assert_eq!(revision_of(&mut tx, bystander).await, kept);
         assert_eq!(updated_at_of(&mut tx, clip).await, stamp);
     }
 
