@@ -8,9 +8,10 @@
 //! record. The container is removed by its own id on every path.
 
 use std::collections::BTreeMap;
-use std::fs;
+use std::fs::{self, File};
+use std::io::{Read as _, Seek as _, SeekFrom};
 use std::path::PathBuf;
-use std::process::Command;
+use std::process::{Command, Stdio};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -23,7 +24,18 @@ use crate::child::{
 use crate::container::{Container, Docker};
 use crate::docker::{Kind, run_args};
 use crate::preflight::{DATABASE_PREFIX, ServerFacts, read_server_facts, verify_timing_run};
-use crate::record::{REQUIRED_INPUTS, TimingRecord};
+use crate::record::{Input, REQUIRED_INPUTS, TimingRecord};
+
+/// The hard limit, in seconds, on one timing child.
+const CHILD_TIMEOUT: &str = "STUBE_LATENCY_CHILD_TIMEOUT_SECS";
+/// The hard limit on one timing child: required, whole seconds, positive; no default.
+fn child_timeout(get: &dyn Fn(&str) -> Option<String>) -> Result<Duration, String> {
+    get(CHILD_TIMEOUT)
+        .and_then(|seconds| seconds.parse::<u64>().ok())
+        .filter(|seconds| *seconds > 0)
+        .map(Duration::from_secs)
+        .ok_or_else(|| format!("{CHILD_TIMEOUT} is not set to a positive number of seconds"))
+}
 
 /// The directory accepted records are copied into.
 const RECORD_DIR: &str = "STUBE_LATENCY_RECORD_DIR";
@@ -44,40 +56,102 @@ pub(crate) struct ChildOutcome {
     pub(crate) stdout: String,
 }
 
-/// Runs the timing child with exactly the environment given.
+/// Runs the timing child with exactly the environment given, for at most `timeout`.
 pub(crate) trait ChildRunner: Send + Sync {
-    fn run(&self, environment: &BTreeMap<String, String>) -> Result<ChildOutcome, String>;
+    fn run(
+        &self,
+        environment: &BTreeMap<String, String>,
+        timeout: Duration,
+    ) -> Result<ChildOutcome, String>;
 }
 
-/// Re-runs this test binary as the child, with a cleared environment.
-#[derive(Debug)]
-pub(crate) struct ProcessRunner;
+/// How much of the end of a child's output is read back: libtest's summary is at the end.
+const OUTPUT_TAIL: u64 = 64 * 1024;
+/// How often a waiting runner looks at its child.
+const POLL: Duration = Duration::from_millis(10);
 
-impl ChildRunner for ProcessRunner {
-    fn run(&self, environment: &BTreeMap<String, String>) -> Result<ChildOutcome, String> {
-        let exe = std::env::current_exe().map_err(|error| format!("no current exe: {error}"))?;
-        let mut command = Command::new(exe);
-        command
-            .args([
+/// Runs a program as the child, with a cleared environment. Its output goes to files in a
+/// private directory, never a pipe, so a child that writes more than a pipe holds cannot block
+/// the wait or the kill.
+#[derive(Debug)]
+pub(crate) struct ProcessRunner {
+    program: PathBuf,
+    args: Vec<String>,
+}
+
+impl ProcessRunner {
+    /// This test binary, run as the timing child.
+    pub(crate) fn current_test_binary() -> Result<Self, String> {
+        Ok(Self {
+            program: std::env::current_exe().map_err(|error| format!("no current exe: {error}"))?,
+            args: [
                 "--ignored",
                 "--exact",
                 "search_latency_timing_child",
                 "--test-threads=1",
-            ])
-            .env_clear();
+            ]
+            .map(str::to_owned)
+            .to_vec(),
+        })
+    }
+}
+
+fn tail(path: &std::path::Path) -> String {
+    let Ok(mut file) = File::open(path) else {
+        return String::new();
+    };
+    let length = file.metadata().map_or(0, |metadata| metadata.len());
+    let _ = file.seek(SeekFrom::Start(length.saturating_sub(OUTPUT_TAIL)));
+    let mut bytes = Vec::new();
+    let _ = file.take(OUTPUT_TAIL).read_to_end(&mut bytes);
+    String::from_utf8_lossy(&bytes).into_owned()
+}
+
+impl ChildRunner for ProcessRunner {
+    fn run(
+        &self,
+        environment: &BTreeMap<String, String>,
+        timeout: Duration,
+    ) -> Result<ChildOutcome, String> {
+        let private = tempfile::tempdir().map_err(|_| "cannot create the child's directory")?;
+        let (stdout, stderr) = (private.path().join("stdout"), private.path().join("stderr"));
+        let mut command = Command::new(&self.program);
+        command.args(&self.args).env_clear();
         for name in ["PATH", "HOME", "TMPDIR", "LANG", "TZ"] {
             if let Ok(value) = std::env::var(name) {
                 command.env(name, value);
             }
         }
-        let output = command
+        let mut child = command
             .envs(environment)
-            .output()
+            .stdin(Stdio::null())
+            .stdout(File::create(&stdout).map_err(|_| "cannot create the child's output")?)
+            .stderr(File::create(&stderr).map_err(|_| "cannot create the child's output")?)
+            .spawn()
             .map_err(|error| format!("cannot run the timing child: {error}"))?;
-        Ok(ChildOutcome {
-            success: output.status.success(),
-            stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
-        })
+        let deadline = std::time::Instant::now() + timeout;
+        loop {
+            match child.try_wait() {
+                Ok(Some(status)) => {
+                    return Ok(ChildOutcome {
+                        success: status.success(),
+                        stdout: tail(&stdout),
+                    });
+                }
+                Ok(None) if std::time::Instant::now() < deadline => std::thread::sleep(POLL),
+                Ok(None) => {
+                    // Only this child: killed through its own handle, then reaped.
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return Err("the timing child timed out and was killed".to_owned());
+                }
+                Err(error) => {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return Err(format!("cannot wait for the timing child: {error}"));
+                }
+            }
+        }
     }
 }
 
@@ -221,6 +295,8 @@ pub(crate) struct Block<'a> {
     pub(crate) debug_assertions: bool,
     pub(crate) ready_attempts: u32,
     pub(crate) ready_interval: Duration,
+    /// The hard limit on the child; the spec gives none, so the workflow supplies it.
+    pub(crate) child_timeout: Duration,
 }
 
 /// Verifies, starts the plain container, verifies the live server, runs the child and accepts
@@ -266,6 +342,12 @@ pub(crate) async fn run_timing_block(
         block.image,
     )?;
     container.wait_ready(block.ready_attempts, block.ready_interval)?;
+    // The image the container really runs is the bound one, before anything is measured.
+    let observed = container.image_digest()?;
+    match run.inputs.get("image_digest") {
+        Some(Input::Value(bound)) if *bound == observed => {}
+        _ => return Err("the container does not run the bound image".to_owned()),
+    }
     let admin_url = container.url("postgres")?;
     block
         .database
@@ -275,7 +357,7 @@ pub(crate) async fn run_timing_block(
     verify_timing_run(&run, &facts, block.debug_assertions)?;
 
     environment.insert(DATABASE_URL.to_owned(), admin_url);
-    let outcome = block.runner.run(&environment)?;
+    let outcome = block.runner.run(&environment, block.child_timeout)?;
     let record = accept_child(&outcome, &run)?;
     let name = format!("{}-{}.json", run.scenario.name(), run.sequence);
     write_record(&record_dir.join(name), &record)?;
@@ -293,17 +375,20 @@ pub(crate) async fn timing_from_environment() -> Result<Option<TimingRecord>, St
     if get("STUBE_LATENCY_BIND_IMAGE_TAG").as_deref() != Some(image.as_str()) {
         return Err("the recorded image tag is not the image that will run".to_owned());
     }
+    let child_timeout = child_timeout(get)?;
+    let runner = ProcessRunner::current_test_binary()?;
     let nonce = crate::docker::new_nonce();
     let block = Block {
         docker: Arc::new(crate::container::Cli),
         database: &Postgres,
-        runner: &ProcessRunner,
+        runner: &runner,
         kind: Kind::Timing,
         nonce: &nonce,
         image: &image,
         debug_assertions: cfg!(debug_assertions),
         ready_attempts: 60,
         ready_interval: Duration::from_secs(1),
+        child_timeout,
     };
     run_timing_block(&block, &get).await.map(Some)
 }
@@ -324,6 +409,7 @@ mod tests {
     const HASH: &str = "cccccccccccccccccccccccccccccccccccccccc";
     const TOOLCHAIN: &str = "rustc 1.95.0 (aaaaaaaaa 2026-04-14)\nbinary: rustc\ncommit-hash: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\ncommit-date: 2026-04-14\nhost: x86_64-unknown-linux-gnu\nrelease: 1.95.0\nLLVM version: 21.1.1";
     const IMAGE: &str = "pgvector/pgvector:test";
+    const LIMIT: Duration = Duration::from_secs(7);
 
     /// The outer environment of a candidate hybrid-exact block, with `dir` as record dir.
     fn outer_env(dir: &Path, overrides: &[(&str, &str)]) -> BTreeMap<String, String> {
@@ -366,6 +452,8 @@ mod tests {
     #[derive(Default)]
     struct FakeDocker {
         calls: Mutex<Vec<Vec<String>>>,
+        /// What `docker inspect` prints; the bound image id when unset.
+        inspected: Mutex<Option<String>>,
     }
 
     fn id_of(name: &str) -> String {
@@ -385,6 +473,14 @@ mod tests {
                     format!("{}\n", id_of(&args[at + 1]))
                 }
                 "port" => "127.0.0.1:49153\n".to_owned(),
+                "inspect" => format!(
+                    "{}\n",
+                    self.inspected
+                        .lock()
+                        .unwrap()
+                        .clone()
+                        .unwrap_or_else(|| format!("sha256:{}", "d".repeat(64)))
+                ),
                 _ => String::new(),
             };
             Ok(Output {
@@ -452,12 +548,14 @@ mod tests {
     enum Behavior {
         WriteRecord,
         Fail,
+        TimeOut,
     }
 
     struct FakeRunner {
         behavior: Behavior,
         spawned: Mutex<usize>,
         seen: Mutex<Vec<BTreeMap<String, String>>>,
+        limits: Mutex<Vec<Duration>>,
     }
 
     impl FakeRunner {
@@ -466,6 +564,7 @@ mod tests {
                 behavior,
                 spawned: Mutex::new(0),
                 seen: Mutex::new(Vec::new()),
+                limits: Mutex::new(Vec::new()),
             }
         }
         fn spawned(&self) -> usize {
@@ -492,10 +591,16 @@ mod tests {
         "running 1 test\ntest x ... ok\n\ntest result: ok. 1 passed; 0 failed; 0 ignored\n";
 
     impl ChildRunner for FakeRunner {
-        fn run(&self, environment: &BTreeMap<String, String>) -> Result<ChildOutcome, String> {
+        fn run(
+            &self,
+            environment: &BTreeMap<String, String>,
+            timeout: Duration,
+        ) -> Result<ChildOutcome, String> {
             *self.spawned.lock().unwrap() += 1;
             self.seen.lock().unwrap().push(environment.clone());
+            self.limits.lock().unwrap().push(timeout);
             match self.behavior {
+                Behavior::TimeOut => Err("the timing child timed out and was killed".to_owned()),
                 Behavior::Fail => Ok(ChildOutcome {
                     success: false,
                     stdout: String::new(),
@@ -548,6 +653,7 @@ mod tests {
                 debug_assertions: false,
                 ready_attempts: 3,
                 ready_interval: Duration::ZERO,
+                child_timeout: LIMIT,
             };
             let vars = outer_env(self.dir.path(), overrides);
             run_timing_block(&block, &|name| vars.get(name).cloned()).await
@@ -607,6 +713,7 @@ mod tests {
             debug_assertions: false,
             ready_attempts: 3,
             ready_interval: Duration::ZERO,
+            child_timeout: LIMIT,
         };
         let vars = outer_env(
             fixture.dir.path(),
@@ -768,5 +875,194 @@ mod tests {
         assert!(proof.auto_explain_setting.is_some());
         assert_eq!(proof.proof_setting.as_deref(), Some("n1"));
         assert_eq!(plain, clean_facts());
+    }
+
+    #[tokio::test]
+    async fn the_child_runs_under_the_blocks_hard_limit() {
+        let fixture = Fixture::new();
+        let runner = FakeRunner::new(Behavior::WriteRecord);
+
+        fixture.run("n1", Kind::Timing, &runner, &[]).await.unwrap();
+
+        assert_eq!(runner.limits.lock().unwrap().as_slice(), [LIMIT]);
+    }
+
+    #[tokio::test]
+    async fn a_child_that_times_out_records_nothing_and_releases_the_container() {
+        let fixture = Fixture::new();
+        let runner = FakeRunner::new(Behavior::TimeOut);
+
+        let error = fixture
+            .run("n1", Kind::Timing, &runner, &[])
+            .await
+            .unwrap_err();
+
+        assert!(error.contains("timed out"), "{error}");
+        assert_eq!(fixture.records_written(), 0);
+        assert_eq!(fixture.docker.removed(), [id_of("stube-latency-timing-n1")]);
+    }
+
+    #[test]
+    fn the_child_limit_is_required_whole_positive_seconds() {
+        let with = |value: Option<&'static str>| {
+            child_timeout(&move |name| {
+                (name == CHILD_TIMEOUT)
+                    .then(|| value.map(str::to_owned))
+                    .flatten()
+            })
+        };
+
+        assert_eq!(with(Some("900")), Ok(Duration::from_secs(900)));
+        for bad in [
+            None,
+            Some(""),
+            Some("0"),
+            Some("-5"),
+            Some("1.5"),
+            Some("soon"),
+        ] {
+            assert!(with(bad).is_err(), "{bad:?}");
+        }
+    }
+
+    async fn refused_for_image(observed: &str) {
+        let fixture = Fixture::new();
+        *fixture.docker.inspected.lock().unwrap() = Some(observed.to_owned());
+        let runner = FakeRunner::new(Behavior::WriteRecord);
+
+        let error = fixture
+            .run("n1", Kind::Timing, &runner, &[])
+            .await
+            .unwrap_err();
+
+        assert!(!error.is_empty(), "{observed}");
+        assert_eq!(runner.spawned(), 0, "{observed} spawned the child");
+        assert!(fixture.database.created.lock().unwrap().is_empty());
+        assert_eq!(fixture.records_written(), 0);
+        assert_eq!(fixture.docker.removed(), [id_of("stube-latency-timing-n1")]);
+    }
+
+    #[tokio::test]
+    async fn a_container_running_another_image_measures_nothing_and_is_released() {
+        refused_for_image(&format!("sha256:{}", "e".repeat(64))).await;
+    }
+
+    #[tokio::test]
+    async fn an_image_identity_of_another_kind_is_never_silently_equal() {
+        refused_for_image(&format!("pgvector/pgvector@sha256:{}", "d".repeat(64))).await;
+        refused_for_image(&"d".repeat(64)).await;
+    }
+
+    /// A real child under a real limit: only a program of this test's own making.
+    mod process {
+        use super::*;
+        use std::sync::mpsc;
+
+        fn runner(script: &str, extra: &str) -> ProcessRunner {
+            ProcessRunner {
+                program: PathBuf::from("/bin/sh"),
+                args: vec![
+                    "-c".to_owned(),
+                    script.to_owned(),
+                    "child".to_owned(),
+                    extra.to_owned(),
+                ],
+            }
+        }
+
+        fn alive(pid: &str) -> bool {
+            Command::new("kill")
+                .args(["-0", pid])
+                .stderr(Stdio::null())
+                .status()
+                .unwrap()
+                .success()
+        }
+
+        /// Runs `runner` on its own thread so a runner that never returns fails the test.
+        fn run_within(
+            runner: ProcessRunner,
+            limit: Duration,
+        ) -> (Result<ChildOutcome, String>, Duration) {
+            let (sender, receiver) = mpsc::channel();
+            std::thread::spawn(move || {
+                let started = std::time::Instant::now();
+                let outcome = runner.run(&BTreeMap::new(), limit);
+                let _ = sender.send((outcome, started.elapsed()));
+            });
+            receiver
+                .recv_timeout(Duration::from_secs(30))
+                .expect("the runner returned within its limit")
+        }
+
+        fn hanging_pid(
+            dir: &Path,
+            script: &str,
+        ) -> (String, Result<ChildOutcome, String>, Duration) {
+            let pidfile = dir.join("pid");
+            let (outcome, took) = run_within(
+                runner(script, pidfile.to_str().unwrap()),
+                Duration::from_millis(500),
+            );
+            let pid = fs::read_to_string(&pidfile).unwrap().trim().to_owned();
+            (pid, outcome, took)
+        }
+
+        #[test]
+        fn a_hung_child_is_killed_reaped_and_reported_promptly() {
+            let dir = tempfile::tempdir().unwrap();
+            let mut sibling = Command::new("sleep").arg("3600").spawn().unwrap();
+
+            let (pid, outcome, took) = hanging_pid(dir.path(), "echo $$ > \"$1\"; exec sleep 3600");
+
+            let error = outcome.unwrap_err();
+            let survived = sibling.try_wait().unwrap().is_none();
+            let _ = sibling.kill();
+            let _ = sibling.wait();
+            assert!(error.contains("timed out"), "{error}");
+            assert!(took < Duration::from_secs(20), "{took:?}");
+            assert!(!alive(&pid), "the child {pid} is still there");
+            assert!(survived, "an unrelated process was killed");
+        }
+
+        #[test]
+        fn a_child_flooding_its_output_cannot_block_the_limit() {
+            let dir = tempfile::tempdir().unwrap();
+
+            let (pid, outcome, _) = hanging_pid(
+                dir.path(),
+                "echo $$ > \"$1\"; head -c 5000000 /dev/zero; exec sleep 3600",
+            );
+
+            assert!(outcome.unwrap_err().contains("timed out"));
+            assert!(!alive(&pid), "the child {pid} is still there");
+        }
+
+        #[test]
+        fn a_child_that_finishes_in_time_reports_its_status_and_the_end_of_its_output() {
+            let ok = run_within(
+                runner("echo running 1 test; echo test result: ok. 1 passed", ""),
+                Duration::from_secs(20),
+            )
+            .0
+            .unwrap();
+            let failed = run_within(runner("echo nope; exit 3", ""), Duration::from_secs(20))
+                .0
+                .unwrap();
+
+            assert!(ok.success && ok.stdout.contains("1 passed"), "{ok:?}");
+            assert!(!failed.success);
+        }
+
+        #[test]
+        fn only_the_clean_environment_reaches_the_child() {
+            let mut environment = BTreeMap::new();
+            environment.insert("STUBE_LATENCY_ONLY".to_owned(), "yes".to_owned());
+            let outcome = runner("echo \"[$STUBE_LATENCY_ONLY][$SECRET_TOKEN]\"", "")
+                .run(&environment, Duration::from_secs(20))
+                .unwrap();
+
+            assert!(outcome.stdout.contains("[yes][]"), "{outcome:?}");
+        }
     }
 }
