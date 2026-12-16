@@ -612,11 +612,14 @@ pub(crate) mod tests {
         assert_eq!(check_proofs(&records, &proofs), Ok(()));
     }
 
+    /// A change a test makes to the proofs of a gate before it checks them.
+    type ProofChange = Box<dyn Fn(&mut Vec<ProofRecord>)>;
+
     #[test]
     fn the_gate_refuses_a_block_without_its_proof_or_with_one_that_is_not_its_own() {
         let records = timed_blocks();
         let proofs: Vec<ProofRecord> = records.iter().map(proof_of).collect();
-        let cases: [(&str, Box<dyn Fn(&mut Vec<ProofRecord>)>, &str); 8] = [
+        let cases: [(&str, ProofChange, &str); 8] = [
             (
                 "a missing proof",
                 Box::new(|p| {
