@@ -6,6 +6,7 @@
 
 use std::sync::{Arc, OnceLock};
 
+use crate::summaries::AssetSummaries;
 use stube_sdk::db::sqlx;
 use stube_sdk::scope::HouseholdTx;
 use stube_sdk::search::{
@@ -32,7 +33,9 @@ const PAGE: i64 = 200;
 /// Adds the asset source, paged by `context` once the module has started.
 pub(crate) fn contribute(contributions: &mut Contributions, context: Arc<OnceLock<ModuleCtx>>) {
     contributions.add(
-        SearchSource::new(ASSET_TYPE, Arc::new(AssetDocuments(context))).permission(PERMISSION),
+        SearchSource::new(ASSET_TYPE, Arc::new(AssetDocuments(context)))
+            .permission(PERMISSION)
+            .summaries(Arc::new(AssetSummaries)),
     );
 }
 
@@ -117,7 +120,7 @@ pub(crate) fn document(row: &AssetRow) -> Result<IndexDocument, Problem> {
 }
 
 /// The first non-empty line of the description, else the file name.
-fn title_of(description: Option<&str>, file_name: &str) -> String {
+pub(crate) fn title_of(description: Option<&str>, file_name: &str) -> String {
     let line = description
         .and_then(|text| text.lines().map(str::trim).find(|line| !line.is_empty()))
         .unwrap_or(file_name);
@@ -157,7 +160,7 @@ fn cut(text: &str, max: usize) -> String {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use time::macros::datetime;
 
     use super::*;
@@ -203,7 +206,6 @@ mod tests {
         assert_eq!(source.type_name, "photos/asset");
         assert_eq!(source.permission, "library");
         assert_eq!(source.spaces.len(), 0);
-        assert!(source.summaries.is_none());
     }
 
     #[test]
@@ -280,14 +282,14 @@ mod tests {
     use crate::test_support::{begin, household, migrated};
 
     /// What varies between the seeded assets.
-    struct New {
-        kind: &'static str,
-        state: &'static str,
-        trashed: bool,
-        motion_of: Option<Uuid>,
+    pub(crate) struct New {
+        pub(crate) kind: &'static str,
+        pub(crate) state: &'static str,
+        pub(crate) trashed: bool,
+        pub(crate) motion_of: Option<Uuid>,
     }
 
-    const READY: New = New {
+    pub(crate) const READY: New = New {
         kind: "photo",
         state: "ready",
         trashed: false,
@@ -296,7 +298,7 @@ mod tests {
 
     /// Seeds one asset whose private columns all hold canaries; returns its file id, which
     /// also fills `space_id`.
-    async fn insert(tx: &mut HouseholdTx, id: Uuid, new: &New) -> Uuid {
+    pub(crate) async fn insert(tx: &mut HouseholdTx, id: Uuid, new: &New) -> Uuid {
         let file = Uuid::now_v7();
         sqlx::query(
             "INSERT INTO m_photos.assets (household_id, id, file_id, content_version, origin, \
