@@ -123,8 +123,28 @@ pub(crate) async fn sync(
     tx: &mut HouseholdTx,
     asset: Uuid,
 ) -> Result<(), SyncFailed> {
-    let _ = (ctx, tx, asset);
-    Ok(())
+    let row = sqlx::query_as::<_, AssetRow>(sqlx::AssertSqlSafe(format!(
+        "SELECT {COLUMNS} FROM m_photos.assets \
+          WHERE household_id = core.current_household() AND id = $1 AND {ELIGIBLE}"
+    )))
+    .bind(asset)
+    .fetch_optional(tx.conn())
+    .await
+    .map_err(|error| failed(&error))?;
+    let Some(row) = row else {
+        return Ok(());
+    };
+    let document = document(&row).map_err(|error| failed(&error))?;
+    let search = ctx.search().map_err(|error| failed(&error))?;
+    search
+        .index(tx, document)
+        .await
+        .map_err(|error| failed(&error))
+}
+
+fn failed(error: &dyn std::fmt::Debug) -> SyncFailed {
+    tracing::warn!(?error, "Photos could not queue a search document");
+    SyncFailed
 }
 
 /// The one builder of an asset's document: no language, no facets, no embeddings.
