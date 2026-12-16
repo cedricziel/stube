@@ -567,7 +567,7 @@ mod tests {
 
     struct Folder {
         home: stube_sdk::HouseholdId,
-        folder: GlobalId,
+        node: GlobalId,
         space: Uuid,
         /// Assets and files: `[0]` revived by the restore, `[1]` stays trashed, `[2]` has no removal.
         files: [(Uuid, GlobalId); 3],
@@ -579,7 +579,7 @@ mod tests {
             f.home,
             "files",
             kind,
-            f.folder.clone(),
+            f.node.clone(),
             json!({"path": SUB, "space": f.space}),
             OffsetDateTime::now_utc(),
         )
@@ -619,11 +619,11 @@ mod tests {
             .await
             .unwrap();
         tx.commit().await.unwrap();
-        let folder = GlobalId::from_parts("files", "folder", Uuid::now_v7()).unwrap();
+        let node = GlobalId::from_parts("files", "folder", Uuid::now_v7()).unwrap();
         let files = files.try_into().unwrap();
         let state = Folder {
             home,
-            folder,
+            node,
             space,
             files,
         };
@@ -693,5 +693,20 @@ mod tests {
         deliver(db, handler.as_ref(), &folder_event(&f, FOLDER_RESTORED)).await;
 
         restored(db, &f, &queue).await;
+    }
+
+    #[tokio::test]
+    async fn per_file_trash_after_a_folder_trash_removes_no_document() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let queue = Arc::new(crate::search::tests::Queue::default());
+        let handler = crate::ingest::tests::handler_with_search(true, queue.clone());
+        let f = trashed_folder(db, handler.as_ref()).await;
+
+        let event = file_event(f.home, &f.files[2].1, "image/jpeg", "managed", FILE_TRASHED);
+        deliver(db, handler.as_ref(), &event).await;
+
+        let removed = queue.removals.lock().unwrap().clone();
+        assert!(!removed.iter().any(|r| r.0 == f.files[2].0), "{removed:?}");
     }
 }
