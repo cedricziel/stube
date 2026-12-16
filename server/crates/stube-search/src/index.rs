@@ -1067,7 +1067,7 @@ impl SearchService {
                 .filter_map(|candidate| global_id(&candidate.candidate))
                 .collect();
             let summaries = self
-                .resolve_summaries(context.runtime, context.scope, &ids)
+                .render_search_summaries(context.runtime, context.scope, &ids)
                 .await?;
             if !crate::render::render_page(&candidates, &summaries, 1).is_empty() {
                 return Ok(true);
@@ -3415,6 +3415,34 @@ mod tests {
 
         assert_eq!(hit_updates(&page), [(objects[0], at_seconds(42))]);
         assert_eq!(page.next_cursor, None);
+    }
+
+    #[tokio::test]
+    async fn browse_lookahead_witness_renders_through_the_search_summaries_like_the_page() {
+        // Five notes indexed oldest first, so browse lists `objects[4]` first. The first batch
+        // is the four newest, so `objects[0]` is the tail the lookahead must judge. The source
+        // has summaries and no resolver.
+        let objects = (1_u128..=5).map(object).collect::<Vec<_>>();
+        let page_of_one = || {
+            let mut query = SearchQuery::default();
+            query.limit = Some(1);
+            query
+        };
+
+        // The three notes after the newest are omitted and the oldest renders: it is a
+        // witness, so the full page has a cursor.
+        let omitted = objects[1..4].iter().copied().collect::<BTreeSet<_>>();
+        let fixture = summarized_fixture(omitted, false, &objects).await;
+        let page = fixture.search(page_of_one()).await;
+        assert_eq!(hit_updates(&page), [(objects[4], at_seconds(42))]);
+        assert!(page.next_cursor.is_some(), "a rendered tail is a witness");
+
+        // The oldest is omitted too: nothing renderable follows, so no cursor.
+        let omitted = objects[..4].iter().copied().collect::<BTreeSet<_>>();
+        let fixture = summarized_fixture(omitted, false, &objects).await;
+        let page = fixture.search(page_of_one()).await;
+        assert_eq!(hit_updates(&page), [(objects[4], at_seconds(42))]);
+        assert_eq!(page.next_cursor, None, "an omitted tail is not a witness");
     }
 
     #[tokio::test]
