@@ -24,6 +24,7 @@ pub fn manifest() -> Manifest {
             Capability::Authz,
             Capability::Scratch,
             Capability::Activity,
+            Capability::Search,
         ])
         .default_enabled(true)
         .secret_keys(&[])
@@ -65,6 +66,7 @@ mod tests {
                 Capability::Authz,
                 Capability::Scratch,
                 Capability::Activity,
+                Capability::Search,
             ]
         );
     }

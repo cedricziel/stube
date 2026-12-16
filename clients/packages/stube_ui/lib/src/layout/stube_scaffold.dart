@@ -11,10 +11,16 @@ class StubeDestination {
     required this.label,
     required this.icon,
     required this.page,
+    this.title,
   });
 
   /// What the destination is called, in the bar, the rail and the "More" list.
   final String label;
+
+  /// A page title for the top bar while this destination is on screen; none by default.
+  ///
+  /// The bar's own height does not change. Leave it unset where the label already names the page.
+  final String? title;
 
   /// The icon name from the shared set.
   final String icon;
@@ -64,13 +70,20 @@ class StubeScaffold extends StatelessWidget {
     final shown = more
         ? destinations.take(barSlots - 1).toList()
         : destinations;
-    final page = destinations.isEmpty
-        ? const SizedBox.shrink()
-        : destinations[current.clamp(0, destinations.length - 1)].page;
+    final selected = destinations.isEmpty
+        ? null
+        : destinations[current.clamp(0, destinations.length - 1)];
+    final page = selected?.page ?? const SizedBox.shrink();
+    final title = selected?.title;
+    final bar = AppBar(
+      title: title == null ? null : Text(title),
+      titleSpacing: title == null ? null : tokens?.space5,
+      actions: actions,
+    );
 
     if (wide) {
       return Scaffold(
-        appBar: AppBar(actions: actions),
+        appBar: bar,
         body: Row(
           children: <Widget>[
             NavigationRail(
@@ -92,7 +105,7 @@ class StubeScaffold extends StatelessWidget {
       );
     }
     return Scaffold(
-      appBar: AppBar(actions: actions),
+      appBar: bar,
       body: page,
       bottomNavigationBar: NavigationBar(
         selectedIndex: more

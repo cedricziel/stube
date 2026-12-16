@@ -27,8 +27,10 @@ mod pairing;
 mod pairing_apply;
 mod pairing_job;
 mod pairing_plan;
+mod search;
 mod sidecar;
 mod state;
+mod summaries;
 pub mod surface;
 #[cfg(test)]
 mod test_support;
@@ -72,6 +74,7 @@ impl Module for Photos {
         contributions.add(lookup::tool().map_err(|error| ModuleError(error.to_string()))?);
         contributions.add(state::tool().map_err(|error| ModuleError(error.to_string()))?);
         pairing_job::contribute(contributions, self.0.clone());
+        search::contribute(contributions, self.0.clone());
         contributions.add(surface::surface());
         contributions.add(stube_web_embed::bundle!("web/dist"));
         Ok(())
@@ -118,5 +121,33 @@ impl Module for Photos {
             let _ = self.0.set(ctx);
             Ok(())
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use stube_sdk::contributions::collect;
+    use stube_sdk::search::SearchSource;
+    use stube_sdk::{ModulesConfig, ObjectResolver, Registry};
+
+    use super::*;
+
+    #[test]
+    fn photos_contributes_source_summaries_and_no_object_resolver() {
+        let mut registry = Registry::default();
+        for capability in manifest::manifest().capabilities {
+            registry.provide(*capability);
+        }
+        registry.register(Box::new(Photos::default())).unwrap();
+        let order = registry.resolve(&ModulesConfig::default()).unwrap();
+
+        let collected = collect(&order, &test_support::unchecked_validators()).unwrap();
+
+        let sources: Vec<_> = collected.contributions.get::<SearchSource>().collect();
+        assert_eq!(sources.len(), 1);
+        let summaries = sources[0].1.summaries.as_ref().unwrap();
+        assert_eq!(summaries.object_type(), "photos/asset");
+        let resolvers = collected.contributions.get::<Box<dyn ObjectResolver>>();
+        assert_eq!(resolvers.count(), 0);
     }
 }

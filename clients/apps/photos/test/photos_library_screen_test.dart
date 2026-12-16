@@ -19,6 +19,7 @@ import 'package:stube_ui/stube_ui.dart';
 
 import 'support/app_fixture.dart';
 import 'support/library_grid_viewport.dart';
+import 'support/semantics_labels.dart';
 
 Uint8List _pngWide(int width) {
   final crcTable = List<int>.generate(256, (n) {
@@ -5767,6 +5768,7 @@ void main() {
   }
 
   testWidgets('photos_library_groups_by_localized_day', (tester) async {
+    final semantics = tester.ensureSemantics();
     tester.view.physicalSize = const Size(390, 1600);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
@@ -5778,38 +5780,55 @@ void main() {
       rawItem(4, '2026-04-09T00:05:00'),
       rawItem(5, '2026-04-08T12:00:00'),
     ];
-    final cases = <(Locale, String, List<String>)>[
+    final cases = <(Locale, String, List<(String, String)>)>[
       (
         const Locale('en', 'GB'),
         'April 2026',
         [
-          'Friday, 10 April 2026',
-          'Thursday, 9 April 2026',
-          'Wednesday, 8 April 2026',
+          ('Fri 10 Apr', 'Friday, 10 April 2026'),
+          ('Thu 9 Apr', 'Thursday, 9 April 2026'),
+          ('Wed 8 Apr', 'Wednesday, 8 April 2026'),
         ],
       ),
       (
         const Locale('fr', 'FR'),
         'avril 2026',
         [
-          'vendredi 10 avril 2026',
-          'jeudi 9 avril 2026',
-          'mercredi 8 avril 2026',
+          ('ven. 10 avr.', 'vendredi 10 avril 2026'),
+          ('jeu. 9 avr.', 'jeudi 9 avril 2026'),
+          ('mer. 8 avr.', 'mercredi 8 avril 2026'),
         ],
       ),
     ];
-    for (final (locale, month, labels) in cases) {
+    for (final (locale, month, days) in cases) {
       await tester.pumpWidget(
         localizedApp(realLibrary(activeSession, items), locale),
       );
       await drain(tester);
 
       expect(find.text(month), findsOneWidget);
+      expect(
+        tester
+            .widget<Text>(
+              find.byKey(const ValueKey('photos-library-month-count')),
+            )
+            .data,
+        '5 items',
+      );
       final tops = [
-        for (final label in labels) tester.getTopLeft(find.text(label)).dy,
+        for (final (compact, _) in days)
+          tester.getTopLeft(find.text(compact)).dy,
       ];
       expect(tops[0], lessThan(tops[1]));
       expect(tops[1], lessThan(tops[2]));
+      for (final (_, full) in days) {
+        expect(find.text(full), findsNothing);
+        expect(
+          headerLabels(tester).where((label) => label == full),
+          hasLength(1),
+          reason: 'the full date is read once, as a header',
+        );
+      }
       final tiles = tester.widgetList<StubeMediaTile>(
         find.byType(StubeMediaTile),
       );
@@ -5819,6 +5838,7 @@ void main() {
       await tester.pumpWidget(const SizedBox.shrink());
     }
     expect(tester.takeException(), isNull);
+    semantics.dispose();
   });
 
   List<Map<String, Object?>> denseItems() => [

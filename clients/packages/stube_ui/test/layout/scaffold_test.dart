@@ -84,4 +84,133 @@ void main() {
     expect(find.byType(NavigationBar), findsOneWidget);
     expect(find.byType(NavigationRail), findsNothing);
   });
+  for (final (name, theme) in <(String, ThemeData)>[
+    ('day', StubeTheme.light()),
+    ('evening', StubeTheme.dark()),
+  ]) {
+    testWidgets('scaffold_shows_the_current_destination_title_in_$name', (
+      tester,
+    ) async {
+      tester.view.physicalSize = const Size(400, 800);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final semantics = tester.ensureSemantics();
+      var current = 0;
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: theme,
+          home: StatefulBuilder(
+            builder: (context, setState) => StubeScaffold(
+              current: current,
+              onSelected: (index) => setState(() => current = index),
+              destinations: const <StubeDestination>[
+                StubeDestination(
+                  label: 'Library',
+                  title: 'Library',
+                  icon: 'photos',
+                  page: Text('Page 0'),
+                ),
+                StubeDestination(
+                  label: 'Albums',
+                  icon: 'folder',
+                  page: Text('Page 1'),
+                ),
+              ],
+              actions: const <Widget>[Icon(Icons.circle)],
+            ),
+          ),
+        ),
+      );
+
+      final bar = find.byType(AppBar);
+      final title = find.descendant(of: bar, matching: find.text('Library'));
+      expect(title, findsOneWidget);
+      expect(
+        DefaultTextStyle.of(tester.element(title)).style.fontSize,
+        theme.textTheme.titleLarge!.fontSize,
+        reason: 'the page-title role, no size of its own',
+      );
+      expect(
+        tester.getSemantics(title).getSemanticsData().flagsCollection.isHeader,
+        isTrue,
+      );
+      expect(
+        find.descendant(of: bar, matching: find.byIcon(Icons.circle)),
+        findsOneWidget,
+      );
+      expect(tester.getSize(bar).height, kToolbarHeight);
+      expect(
+        tester.getTopLeft(title).dx,
+        theme.extension<StubeTokens>()!.space5,
+        reason: 'the title lines up with the page insets',
+      );
+
+      await tester.tap(
+        find.descendant(
+          of: find.byType(NavigationBar),
+          matching: find.text('Albums'),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        find.descendant(of: bar, matching: find.byType(Text)),
+        findsNothing,
+      );
+      expect(tester.getSize(bar).height, kToolbarHeight);
+      semantics.dispose();
+    });
+  }
+
+  testWidgets('scaffold_without_destination_titles_keeps_an_empty_bar', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(800, 1000);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(
+      app(StubeScaffold(destinations: destinations(3), onSelected: (_) {})),
+    );
+
+    expect(find.byType(NavigationRail), findsOneWidget);
+    expect(
+      find.descendant(of: find.byType(AppBar), matching: find.byType(Text)),
+      findsNothing,
+    );
+    expect(tester.widget<AppBar>(find.byType(AppBar)).title, isNull);
+  });
+
+  testWidgets('scaffold_shows_the_destination_title_beside_the_rail', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(800, 1000);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(
+      app(
+        StubeScaffold(
+          onSelected: (_) {},
+          destinations: const <StubeDestination>[
+            StubeDestination(
+              label: 'Library',
+              title: 'Library',
+              icon: 'photos',
+              page: Text('Page 0'),
+            ),
+          ],
+        ),
+      ),
+    );
+
+    expect(
+      find.descendant(of: find.byType(AppBar), matching: find.text('Library')),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(
+        of: find.byType(NavigationRail),
+        matching: find.text('Library'),
+      ),
+      findsOneWidget,
+    );
+  });
 }

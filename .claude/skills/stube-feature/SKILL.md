@@ -32,14 +32,14 @@ Answer in order; stop at the first match.
 
 - Branch `fix/<slug>`. Confirm the regression test fails without the fix, then commit the test and the fix together; name the test in the PR body.
 - If the fix changes agreed behaviour, take path 1 first (amend the change) instead of shipping a quiet spec change.
-- `make check`; run the `verify` skill when the server changed. Add an endpoint or a forward-only migration only when it restores behaviour an accepted spec already promises; otherwise take the OpenSpec path.
+- Run the focused local checks for what changed and the `verify` skill before opening the PR. Add an endpoint or a forward-only migration only when it restores behaviour an accepted spec already promises. Otherwise take the OpenSpec path.
 
 ### Module feature
 
 - An OpenSpec change under `openspec/changes/<change>/` with `proposal.md`, `design.md`, delta specs and `tasks.md`, following the rules in `openspec/config.yaml`. One task group per PR.
 - Code in `server/crates/stube-<module>` (service functions, `RouteSpec`s, `ToolSpec`s, jobs, subscribers, migrations in `migrations/`); web UI in the crate's `web/`.
 - Tests: a denied-authorization variant for every read and write, REST/MCP parity for every shared capability, the problem `type` and status for every error, and an `Idempotency-Key` retry for every mutation. Write each first.
-- `make check`; `make api-client` when the OpenAPI document changed; `verify` before the PR.
+- Run the focused local checks for what changed, and `make api-client` when the OpenAPI document changed. Run the `verify` skill before opening the PR.
 
 ### New module
 
@@ -53,7 +53,7 @@ Answer in order; stop at the first match.
 - An OpenSpec change whose proposal names the two or more modules that need the addition, or the cross-cutting concern it serves. Without that, it belongs in a module or a `kind = "helper"` crate.
 - Design states additive or breaking, and the bump of each contract the change affects: `MODULE_CONTRACT_VERSION`, `WEB_CONTRACT_VERSION` (bumped independently of `MODULE_CONTRACT_VERSION`) and `@stube/sdk`'s `CONTRACT_VERSION`, plus the WIT mapping (`core-foundation` D18).
 - Implement the established pattern: trait in `stube-sdk`, typed `ModuleCtx` accessor gated by a declared `Capability`, implementation in a `kind = "core"` crate registered with `ModuleCtxBuilder::service`. A contribution kind needs a `ContributionValidator`; an unvalidated kind aborts startup on purpose.
-- `make check` (includes `make semver` and the architecture check); update `stube-module` or `stube-ui` when authors gain or lose surface.
+- Run the focused local checks for what changed, including `make semver` and the architecture check. Update `stube-module` or `stube-ui` when authors gain or lose surface.
 
 ### UI component or screen
 
@@ -91,7 +91,7 @@ Answer in order; stop at the first match.
 - [ ] Migration is schema-only, RLS is enabled, the rollback path is stated.
 - [ ] `make api-client` committed if OpenAPI changed; `make api-check` clean.
 - [ ] UI: inventory and export updated, tokens only, component tests and axe.
-- [ ] `make check` and `make spec-check` green; `Requires:` lines cite real group numbers and titles.
+- [ ] The focused local checks ran (`make spec-check` for OpenSpec files) and every applicable required CI check passes. `Requires:` lines cite real group numbers and titles.
 - [ ] The `verify` skill ran for server changes.
 - [ ] `df -h` shows at least 8 GB free before building; use a private `CARGO_TARGET_DIR` and `CARGO_INCREMENTAL=0`.
 - [ ] One task group, under about 500 changed lines; title `type(scope): …`; body Problem / Approach / Tests / Security Impact / Risk, plus Spec amendments.
