@@ -315,7 +315,41 @@ pub(crate) fn check_record(record: &ProofRecord, run: &ProofRun) -> Result<(), S
 /// scenario that was timed, each under the revision, tree and bound inputs the timing records
 /// of that build carry, and no proof from a run that was also timed.
 pub(crate) fn check_proofs(records: &[TimingRecord], proofs: &[ProofRecord]) -> Result<(), String> {
-    let _ = (records, proofs);
+    for (at, proof) in proofs.iter().enumerate() {
+        let same_block =
+            |build: Build, scenario: &str| build == proof.build && scenario == proof.scenario;
+        let name = format!("{:?} {}", proof.build, proof.scenario);
+        if proofs[..at]
+            .iter()
+            .any(|earlier| earlier.build == proof.build && earlier.scenario == proof.scenario)
+        {
+            return Err(format!("{name} has more than one proof"));
+        }
+        if !records.iter().any(|r| same_block(r.build, &r.scenario)) {
+            return Err(format!(
+                "the proof of {name} is of a block that was not timed"
+            ));
+        }
+        if records.iter().any(|r| r.nonce == proof.nonce) {
+            return Err(format!("the proof of {name} reuses a timing run's nonce"));
+        }
+    }
+    for record in records {
+        let name = format!("{:?} {}", record.build, record.scenario);
+        let proof = proofs
+            .iter()
+            .find(|p| p.build == record.build && p.scenario == record.scenario)
+            .ok_or_else(|| format!("{name} was timed but has no proof"))?;
+        for (field, same) in [
+            ("revision", proof.revision == record.revision),
+            ("tree", proof.tree == record.tree),
+            ("inputs", proof.inputs == record.inputs),
+        ] {
+            if !same {
+                return Err(format!("the proof of {name} is not of the timed {field}"));
+            }
+        }
+    }
     Ok(())
 }
 
