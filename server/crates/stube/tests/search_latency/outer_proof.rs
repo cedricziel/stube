@@ -252,6 +252,7 @@ mod tests {
     enum Behavior {
         /// Writes the record of the run, changed by the given function.
         Record(Change),
+        /// Leaves a faithful record and a passing test line, yet exits non-zero.
         Fail,
         TimeOut,
         /// Exits 0 having run no test, as a wrong `--exact` name does.
@@ -293,10 +294,15 @@ mod tests {
             };
             match &self.behavior {
                 Behavior::TimeOut => Err("the timing child timed out and was killed".to_owned()),
-                Behavior::Fail => Ok(ChildOutcome {
-                    success: false,
-                    stdout: String::new(),
-                }),
+                Behavior::Fail => {
+                    let get = |name: &str| environment.get(name).cloned();
+                    let run = configure_proof(&get).unwrap();
+                    write_record_as(&run.record_path, &run.nonce, &record_for(&run)).unwrap();
+                    Ok(ChildOutcome {
+                        success: false,
+                        stdout: ONE_PASSED.to_owned(),
+                    })
+                }
                 Behavior::NoTest => Ok(passed(
                     "running 0 tests\n\ntest result: ok. 0 passed; 0 failed; 0 ignored\n",
                 )),
