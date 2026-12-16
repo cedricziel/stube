@@ -356,10 +356,13 @@ final class DiscoveryAvailability {
     _generation++;
     _identity = identity;
     _clearOutcome();
+    if (!_stored(identity.origin)) {
+      return _unbound(old, DiscoveryDiscard.identityChanged);
+    }
     return _send(old, DiscoveryDiscard.identityChanged);
   }
 
-  /// Runs a round for a foreground or a manual retry of the bound identity.
+  /// Runs a round for a foreground or a manual retry of the bound identity (rows 1, 6, 7).
   Future<DiscoveryResult> refresh(DiscoveryTrigger trigger) {
     if (trigger != DiscoveryTrigger.foreground &&
         trigger != DiscoveryTrigger.manualRetry) {
@@ -369,7 +372,16 @@ final class DiscoveryAvailability {
       return Future.value(_result(DiscoveryDiscard.unbound));
     }
     final old = _detach();
+    if (!_stored(_identity!.origin)) {
+      return _unbound(old, DiscoveryDiscard.storedServerChanged);
+    }
     return _send(old, DiscoveryDiscard.superseded);
+  }
+
+  bool _stored(Uri key) {
+    final server = _lookup(key);
+    return server != null &&
+        ServerRegistry.normalizedOrigin(server.origin) == key;
   }
 
   void _clearOutcome() {
@@ -401,6 +413,14 @@ final class DiscoveryAvailability {
         DiscoveryResult(_snapshot, round.generation, discardReason: reason),
       );
     }
+  }
+
+  /// Row 6: nothing stored to fetch, so end idle and unbound without a request.
+  Future<DiscoveryResult> _unbound(_Round? old, DiscoveryDiscard oldReason) {
+    _toIdle();
+    _publish();
+    _discard(old, oldReason);
+    return Future.value(_result(DiscoveryDiscard.storedServerChanged));
   }
 
   void _toIdle() {
