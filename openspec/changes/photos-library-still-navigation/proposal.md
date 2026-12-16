@@ -17,7 +17,7 @@ This change is a small, independently approvable layer between the two: an onlin
 
 ## Size
 
-This proposal exceeds 500 lines (about 630) because it carries the rules of five groups, the 3.1 compatibility table and the check matrix, and its access, focus and return requirements must be approved together to stay consistent; separate approvals would contradict each other. Binding results to the current asset and failing closed on every invalidation ship in group 1, before any control exists. Group 1 lands as a 3-layer native `gh stack`, a documented exception to one group, one PR. The coordinator approved that structure only (1a → 1b → 1c), not the spec, coding or merge, and size is rechecked before implementation. It is needed because safety needs all three layers before the controls and each is safe alone. The rules are stated once in the spec; design and tasks refer to them.
+This proposal exceeds 500 lines (about 630) because it carries the rules of five groups, the 3.1 compatibility table and the check matrix, and its access, focus and return requirements must be approved together to stay consistent; separate approvals would contradict each other. Binding results to the current asset and failing closed on every invalidation ship in group 1, before any control exists. Group 1 lands as a native `gh stack` of six layers (1a.1 to 1a.4, 1b, 1c), a documented exception to one group, one PR. The coordinator approved that structure only (1a.1 → 1a.2 → 1a.3 → 1a.4 → 1b → 1c), not the spec, coding or merge, and size is rechecked before implementation. It is needed because safety needs every layer before the controls and each is safe alone. The rules are stated once in the spec; design and tasks refer to them.
 
 ## Relationship to existing changes
 
