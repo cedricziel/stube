@@ -23,8 +23,8 @@ use crate::fixture::{EmbedderState, LatencyNotes, Mode, SPACE, search, seed};
 use crate::parity::Fixture;
 use crate::preflight::read_server_facts;
 use crate::proof::{
-    Listing, ListingKind, ProofRecord, ProofRequest, ProofRun, SeededCounts, check_record,
-    verify_proof_server,
+    LexicalProbe, Listing, ListingKind, ProofRecord, ProofRequest, ProofRun, SeededCounts,
+    check_record, verify_proof_server,
 };
 use crate::seed::{Corpus, Doc, EXACT_TOTAL, HNSW_TOTAL, mark, rank_visible};
 use crate::stats::{QUERIES, Scenario};
@@ -203,6 +203,7 @@ pub(crate) fn prove(
                 ));
             }
             let ordinal = u16::try_from(ordinal).map_err(|_| "the ordinal left u16")?;
+            let unmarked_lexical = None;
             Ok(ProofRequest {
                 query,
                 token: marker,
@@ -215,6 +216,7 @@ pub(crate) fn prove(
                 }),
                 within_distance_unmarked: hybrid
                     .then(|| rank_visible(&visible_docs, corpus.query_vector(query)).len() as u64),
+                unmarked_lexical,
                 returned: answer.ids.len() as u64,
             })
         })
@@ -455,6 +457,19 @@ mod tests {
                         (request.within_distance, request.within_distance_unmarked),
                         (Some(plain), Some(plain)),
                         "query {}: the marker changed the candidates within max_distance",
+                        request.query
+                    );
+                }
+            } else {
+                for request in &requests {
+                    let probe = request
+                        .unmarked_lexical
+                        .as_ref()
+                        .expect("a lexical request is probed without the marker");
+                    assert_eq!(
+                        (probe.text.as_str(), probe.same_order, probe.same_scores),
+                        (Corpus::term(request.query).as_str(), true, true),
+                        "query {}: the marker changed the lexical order or scores",
                         request.query
                     );
                 }
