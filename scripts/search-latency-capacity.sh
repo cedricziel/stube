@@ -89,7 +89,7 @@ start_container() { # tag
   local tries=0 limit="${CAPACITY_READY_TRIES:-120}"
   CONTAINER=$(docker run --detach --label "search-latency-capacity=$(run_key)" \
     --publish 127.0.0.1::5432 --env POSTGRES_PASSWORD=capacity "$1") || fail "cannot start the container"
-  until docker exec "${CONTAINER}" pg_isready --username postgres >/dev/null 2>&1; do
+  until docker exec "${CONTAINER}" pg_isready -h 127.0.0.1 --username postgres >/dev/null 2>&1; do
     tries=$((tries + 1))
     [ "${tries}" -lt "${limit}" ] || fail "the container was not ready after ${limit} s"
     sleep 1

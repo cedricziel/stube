@@ -111,13 +111,22 @@ impl Container {
     }
 
     /// Waits until `pg_isready` succeeds twice in a row (the image's first start restarts
-    /// the server once), polling `attempts` times at most, `interval` apart.
+    /// the server once), asking the TCP loopback because the init-time server listens only on
+    /// the unix socket, polling `attempts` times at most, `interval` apart.
     pub(crate) fn wait_ready(&self, attempts: u32, interval: Duration) -> Result<(), String> {
         let mut streak = 0;
         for _ in 0..attempts {
             let ready = self
                 .docker
-                .run(&args(&["exec", &self.id, "pg_isready", "-U", "postgres"]))
+                .run(&args(&[
+                    "exec",
+                    &self.id,
+                    "pg_isready",
+                    "-h",
+                    "127.0.0.1",
+                    "-U",
+                    "postgres",
+                ]))
                 .is_ok();
             streak = if ready { streak + 1 } else { 0 };
             if streak == 2 {
