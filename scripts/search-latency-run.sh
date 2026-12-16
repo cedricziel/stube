@@ -418,7 +418,8 @@ run() {
   mkdir -p "${out}/report"
   (
     cd "${base}"
-    env "STUBE_LATENCY_RECORD_DIR=${out}/records" "STUBE_LATENCY_OUT_DIR=${out}/report" cargo "${GATE_ARGS[@]}"
+    env "STUBE_LATENCY_RECORD_DIR=${out}/records" "STUBE_LATENCY_PROOF_DIR=${out}/proofs" "STUBE_LATENCY_OUT_DIR=${out}/report" \
+      cargo "${GATE_ARGS[@]}"
   ) >"${out}/logs/gate.log" 2>&1 || {
     cat "${out}/report/p95.md" 2>/dev/null || true
     fail "the gate failed; see ${out}/logs/gate.log"
