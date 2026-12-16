@@ -73,7 +73,11 @@ class Rig {
   DateTime now() => t0.add(async.elapsed);
   int get requests => wire.sent.length;
 
+  /// Every stored-server read the coordinator made, in order.
+  final lookups = <Uri>[];
+
   Server? _lookup(Uri key) {
+    lookups.add(key);
     if (onLookup != null) {
       return onLookup!(key);
     }
