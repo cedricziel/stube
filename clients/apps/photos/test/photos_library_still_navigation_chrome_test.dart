@@ -1,0 +1,347 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:photos/photos_library_month_loader.dart';
+import 'package:photos/photos_library_screen.dart';
+import 'package:photos/photos_library_still_preview.dart';
+import 'package:photos/photos_library_thumbnail_loader.dart';
+import 'package:stube_core/stube_core.dart';
+import 'package:stube_ui/stube_ui.dart';
+
+import 'support/app_fixture.dart';
+import 'support/library_session.dart';
+
+const _april = '2026-04';
+
+String _id(int n) =>
+    'stube:photos:asset:018f0f3e-8b2a-7c11-9a4d-'
+    '${n.toString().padLeft(12, '0')}';
+
+Map<String, Object?> _item(int n) => {
+  'archived': false,
+  'favourite': false,
+  'has_motion': false,
+  'id': _id(n),
+  'kind': 'photo',
+  'taken_local': '2026-04-05T12:00:00',
+  'thumb_v': 'revision-$n',
+};
+
+final _png = base64.decode(
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA'
+  '60e6kgAAAABJRU5ErkJggg==',
+);
+
+/// Answers every preview request with a never-ending one, and records it.
+class _Client extends Fake implements OwnerAlbumContentsClient {
+  final requests = <String>[];
+
+  @override
+  bool get endSessionOnAuthenticationFailure => false;
+
+  @override
+  Future<Stream<List<int>>> getAssetThumbnail({
+    required String assetId,
+    required String variant,
+    String? version,
+    bool Function()? canSendRequest,
+    bool Function()? isFresh,
+    ThumbnailTransfer? transfer,
+  }) {
+    requests.add(assetId);
+    return Completer<Stream<List<int>>>().future;
+  }
+}
+
+/// A Library of [count] stills with the viewer open on the one numbered [at].
+class _Rig {
+  _Rig(this.tester);
+
+  final WidgetTester tester;
+  final client = _Client();
+  final driver = PhotosLibraryStillPreviewDriver();
+
+  Finder get back => find.byTooltip('Back to Library');
+  Finder get previous =>
+      find.byKey(const ValueKey('photos-library-still-previous'));
+  Finder get next => find.byKey(const ValueKey('photos-library-still-next'));
+  Finder get image => find.byKey(const ValueKey('photos-library-still-image'));
+  Finder get label =>
+      find.byKey(const ValueKey('photos-library-still-position-focus'));
+
+  static Future<_Rig> open(
+    WidgetTester tester, {
+    int count = 3,
+    int at = 1,
+    Size size = const Size(390, 844),
+    FakeViewPadding padding = FakeViewPadding.zero,
+  }) async {
+    platform(TargetPlatform.android);
+    tester.view
+      ..devicePixelRatio = 1
+      ..physicalSize = size
+      ..padding = padding
+      ..viewPadding = padding;
+    addTearDown(tester.view.reset);
+    final rig = _Rig(tester);
+    final locks = (await tester.runAsync(
+      () => Directory.systemTemp.createTemp('photos-chrome-test'),
+    ))!;
+    addTearDown(() => tester.runAsync(() => locks.delete(recursive: true)));
+    final session = await librarySession(tester, locks, account: 'chrome');
+    await tester.pumpWidget(rig._app(session, count));
+    final tile = find.byKey(ValueKey('photos-library-item-${_id(at)}'));
+    await settle(tester, done: () => tile.evaluate().isNotEmpty);
+    await tester.ensureVisible(tile);
+    await tester.tap(tile);
+    await settle(tester, done: () => rig.client.requests.length == 1);
+    return rig;
+  }
+
+  Widget _app(AccountSession session, int count) => MaterialApp(
+    theme: StubeTheme.light(),
+    home: Scaffold(
+      body: PhotosLibraryScreen(
+        session: session,
+        stillPreviewDriver: driver,
+        isSessionActive: (_) => true,
+        createLoader: (_) => PhotosLibraryMonthLoader(
+          readBuckets: () async => PhotosTimelineBucketList.fromJson({
+            'buckets': [
+              {'count': count, 'etag': 'e', 'key': _april},
+            ],
+          }),
+          readMonth: (_) async => PhotosTimelineBucketContents.fromJson({
+            'items': [for (var n = 0; n < count; n++) _item(n)],
+          }),
+          isSessionCurrent: () => true,
+          refreshGeneration: () => 1,
+        ),
+        createThumbnailLoader: (session, _) => PhotosLibraryThumbnailLoader(
+          accountKey: session.record.accountId,
+          fetch: ({
+            required assetId,
+            required thumbV,
+            required transfer,
+            required canSendRequest,
+          }) async => Stream<List<int>>.value(_png),
+        ),
+        createPreviewClient: ({required session, required isCurrent}) => client,
+      ),
+    ),
+  );
+
+  StubeTokens get tokens =>
+      Theme.of(tester.element(find.byType(PhotosLibraryStillPreview)))
+          .extension<StubeTokens>()!;
+
+  /// Whether the primary focus sits on [finder]'s widget or inside it.
+  bool focused(Finder finder) {
+    final context = FocusManager.instance.primaryFocus?.context;
+    if (context == null) return false;
+    final target = finder.evaluate().single;
+    var found = identical(context, target);
+    context.visitAncestorElements((element) {
+      found = found || identical(element, target);
+      return !found;
+    });
+    return found;
+  }
+
+  void focus(Finder finder) {
+    final widget = tester.widget(finder);
+    final inner = find
+        .descendant(
+          of: finder,
+          matching: find.byWidgetPredicate(
+            (w) => w is Icon || w is StubeIcon || w is Text,
+          ),
+        )
+        .first;
+    (widget is Focus ? widget.focusNode! : Focus.of(tester.element(inner)))
+        .requestFocus();
+  }
+
+  /// Presses [key] and waits for the move it caused, if it caused one.
+  Future<void> press(LogicalKeyboardKey key, {bool moves = true}) async {
+    final before = client.requests.length;
+    await tester.sendKeyEvent(key);
+    await tester.pump();
+    if (moves) {
+      await settle(tester, done: () => client.requests.length == before + 1);
+    }
+  }
+
+  /// Walks the tab order from the start and names each stop it reaches.
+  Future<List<String>> tabbing(LogicalKeyboardKey key, int stops) async {
+    final names = {
+      'back': back,
+      'image': image,
+      'previous': previous,
+      'next': next,
+      'label': label,
+    };
+    final reached = <String>[];
+    for (var i = 0; i < stops; i++) {
+      await tester.sendKeyEvent(key);
+      await tester.pump();
+      reached.add(
+        names.entries
+            .firstWhere(
+              (e) => e.value.evaluate().isNotEmpty && focused(e.value),
+              orElse: () => MapEntry('none', _none),
+            )
+            .key,
+      );
+    }
+    return reached;
+  }
+}
+
+final _none = find.byKey(const ValueKey('none'));
+
+const _shift = LogicalKeyboardKey.shiftLeft;
+
+void main() {
+  testWidgets('photos_library_still_keeps_back_control_and_title', (
+    tester,
+  ) async {
+    final rig = await _Rig.open(tester);
+    expect(find.text('Still preview'), findsOneWidget);
+    expect(rig.back, findsOneWidget);
+    expect(find.byIcon(Icons.arrow_back), findsOneWidget);
+    expect(
+      tester.getTopLeft(rig.back).dx,
+      lessThan(tester.getTopLeft(find.text('Still preview')).dx),
+      reason: 'Back leads the title',
+    );
+  });
+
+  for (final (name, size, padding) in [
+    (
+      'photos_library_still_controls_fit_safe_area_at_390dp',
+      const Size(390, 844),
+      const FakeViewPadding(left: 20, top: 47, right: 20, bottom: 34),
+    ),
+    (
+      'photos_library_still_controls_fit_safe_area_at_320dp_short_height',
+      const Size(320, 240),
+      const FakeViewPadding(left: 20, top: 24, right: 20, bottom: 16),
+    ),
+  ]) {
+    testWidgets(name, (tester) async {
+      final rig = await _Rig.open(tester, size: size, padding: padding);
+      final safe = Rect.fromLTRB(
+        padding.left,
+        padding.top,
+        size.width - padding.right,
+        size.height - padding.bottom,
+      );
+      final tokens = rig.tokens;
+      expect(tokens.touchTarget, greaterThan(tokens.targetMin));
+      final rects = <Rect>[];
+      for (final control in [rig.back, rig.previous, rig.next]) {
+        final rect = tester.getRect(control);
+        expect(safe.contains(rect.topLeft), isTrue, reason: '$rect in $safe');
+        expect(safe.contains(rect.bottomRight), isTrue, reason: '$rect');
+        expect(rect.width, greaterThanOrEqualTo(tokens.touchTarget));
+        expect(rect.height, greaterThanOrEqualTo(tokens.touchTarget));
+        final glyph = tester.getSize(
+          find.descendant(
+            of: control,
+            matching: find.byWidgetPredicate(
+              (w) => w is Icon || w is StubeIcon,
+            ),
+          ),
+        );
+        expect(glyph.shortestSide, greaterThanOrEqualTo(tokens.targetMin));
+        rects.add(rect);
+      }
+      rects.add(
+        tester.getRect(
+          find.byKey(const ValueKey('photos-library-still-position')),
+        ),
+      );
+      for (var i = 0; i < rects.length; i++) {
+        for (var j = i + 1; j < rects.length; j++) {
+          expect(rects[i].overlaps(rects[j]), isFalse, reason: '$i and $j');
+        }
+      }
+    });
+  }
+
+  testWidgets('photos_library_still_buttons_have_accessible_names', (
+    tester,
+  ) async {
+    final semantics = tester.ensureSemantics();
+    final rig = await _Rig.open(tester);
+    for (final (control, name) in [
+      (rig.back, 'Back to Library'),
+      (rig.previous, 'Previous photo'),
+      (rig.next, 'Next photo'),
+    ]) {
+      final node = tester.getSemantics(control);
+      expect(
+        node,
+        matchesSemantics(
+          isButton: true,
+          hasTapAction: true,
+          hasFocusAction: true,
+          isFocusable: true,
+          hasEnabledState: true,
+          isEnabled: true,
+          tooltip: name,
+        ),
+        reason: name,
+      );
+    }
+    semantics.dispose();
+  });
+
+  testWidgets('photos_library_still_tab_order_is_back_image_previous_next', (
+    tester,
+  ) async {
+    final rig = await _Rig.open(tester);
+    expect(await rig.tabbing(LogicalKeyboardKey.tab, 5), [
+      'back',
+      'image',
+      'previous',
+      'next',
+      'back',
+    ], reason: 'the label is never a stop, and the order wraps');
+    await tester.sendKeyDownEvent(_shift);
+    expect(await rig.tabbing(LogicalKeyboardKey.tab, 3), [
+      'next',
+      'previous',
+      'image',
+    ]);
+    await tester.sendKeyUpEvent(_shift);
+    rig.focus(rig.label);
+    await tester.pump();
+    expect(rig.focused(rig.label), isTrue, reason: 'focusable by code');
+  });
+
+  testWidgets('photos_library_still_enter_and_space_activate_focused_control', (
+    tester,
+  ) async {
+    final rig = await _Rig.open(tester);
+    expect(rig.client.requests, [_id(1)]);
+    rig.focus(rig.next);
+    await tester.pump();
+    await rig.press(LogicalKeyboardKey.enter);
+    expect(rig.client.requests.last, _id(2), reason: 'Enter on Next');
+    rig.focus(rig.previous);
+    await tester.pump();
+    await rig.press(LogicalKeyboardKey.space);
+    expect(rig.client.requests.last, _id(1), reason: 'Space on Previous');
+    rig.focus(rig.back);
+    await tester.pump();
+    await rig.press(LogicalKeyboardKey.enter, moves: false);
+    await tester.pump(const Duration(seconds: 1));
+    expect(find.byType(PhotosLibraryStillPreview), findsNothing);
+  });
+}

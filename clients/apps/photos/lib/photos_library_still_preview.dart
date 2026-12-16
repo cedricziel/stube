@@ -294,6 +294,14 @@ void _noHold(DateTime _) {}
 
 class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
   final _paintRevocation = ValueNotifier<int>(0);
+  final _imageFocus = FocusNode(debugLabel: 'still image');
+  final _backFocus = FocusNode(debugLabel: 'back to library');
+  final _previousFocus = FocusNode(debugLabel: 'previous still');
+  final _nextFocus = FocusNode(debugLabel: 'next still');
+  final _positionFocus = FocusNode(
+    debugLabel: 'still position',
+    skipTraversal: true,
+  );
   ThumbnailTransfer? _transfer;
   StreamIterator<List<int>>? _iterator;
   MemoryImage? _image;
@@ -649,6 +657,15 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
     _retirePreview(rebuild: false);
     _evictRetiredImage();
     _paintRevocation.dispose();
+    for (final node in [
+      _imageFocus,
+      _backFocus,
+      _previousFocus,
+      _nextFocus,
+      _positionFocus,
+    ]) {
+      node.dispose();
+    }
     super.dispose();
   }
 
@@ -679,11 +696,14 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
     final order = canRender && _positionOf(widget.order) != null
         ? widget.order
         : null;
+    final tokens = Theme.of(context).extension<StubeTokens>()!;
     return PopScope<void>(
       onPopInvokedWithResult: (didPop, _) => _onPopInvoked(didPop),
       child: Scaffold(
         appBar: AppBar(
-          leading: IconButton(
+          leading: _control(
+            tokens,
+            focusNode: _backFocus,
             tooltip: 'Back to Library',
             onPressed: () => Navigator.of(context).maybePop(),
             icon: const Icon(Icons.arrow_back),
@@ -704,28 +724,86 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
               revocation: _paintRevocation,
               child: !canRender
                   ? const SizedBox.shrink()
-                  : _loading
-                  ? const StubeLoading(label: 'Loading still preview')
-                  : _image != null
-                  ? Semantics(
-                      image: true,
-                      label: 'Photo preview',
-                      child: Image(
-                        image: _image!,
-                        fit: BoxFit.contain,
-                        errorBuilder: (context, error, stackTrace) {
-                          _showDecodeFailure(_image!);
-                          return const SizedBox.shrink();
-                        },
-                      ),
-                    )
-                  : _previewError(_problem!),
+                  : _imageStop(
+                      tokens,
+                      _loading
+                          ? const StubeLoading(label: 'Loading still preview')
+                          : _image != null
+                          ? Semantics(
+                              image: true,
+                              label: 'Photo preview',
+                              child: Image(
+                                image: _image!,
+                                fit: BoxFit.contain,
+                                errorBuilder: (context, error, stackTrace) {
+                                  _showDecodeFailure(_image!);
+                                  return const SizedBox.shrink();
+                                },
+                              ),
+                            )
+                          : _previewError(_problem!),
+                    ),
             ),
           ),
         ),
       ),
     );
   }
+
+  /// The viewer's one stop between Back and the controls.
+  Widget _imageStop(StubeTokens tokens, Widget child) => Focus(
+    key: const ValueKey('photos-library-still-image'),
+    focusNode: _imageFocus,
+    child: _focusRing(tokens, _imageFocus, tokens.radiusSm, child),
+  );
+
+  /// Draws the token focus ring over [child] while [node] has focus.
+  Widget _focusRing(
+    StubeTokens tokens,
+    FocusNode node,
+    double radius,
+    Widget child,
+  ) => ListenableBuilder(
+    listenable: node,
+    builder: (context, child) => DecoratedBox(
+      position: DecorationPosition.foreground,
+      decoration: BoxDecoration(
+        border: node.hasFocus
+            ? Border.all(
+                color: Color(tokens.colors.focus),
+                width: tokens.space1 / 2,
+              )
+            : null,
+        borderRadius: BorderRadius.circular(radius),
+      ),
+      child: child,
+    ),
+    child: child,
+  );
+
+  /// An icon button whose glyph is at least [StubeTokens.targetMin] and whose
+  /// touch area is at least [StubeTokens.touchTarget].
+  Widget _control(
+    StubeTokens tokens, {
+    required FocusNode focusNode,
+    required String tooltip,
+    required VoidCallback onPressed,
+    required Widget icon,
+    Key? key,
+  }) => _focusRing(
+    tokens,
+    focusNode,
+    tokens.radiusFull,
+    IconButton(
+      key: key,
+      focusNode: focusNode,
+      tooltip: tooltip,
+      iconSize: tokens.targetMin,
+      style: IconButton.styleFrom(minimumSize: Size.square(tokens.touchTarget)),
+      onPressed: onPressed,
+      icon: icon,
+    ),
+  );
 
   Widget _navigationBar(BuildContext context, PhotosLibraryStillOrder order) {
     final tokens = Theme.of(context).extension<StubeTokens>()!;
@@ -734,14 +812,16 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
         SizedBox.square(dimension: tokens.touchTarget, child: control);
     Widget button(PhotosLibraryStillDirection direction) {
       final next = direction == PhotosLibraryStillDirection.next;
-      return IconButton(
+      return _control(
+        tokens,
         key: ValueKey('photos-library-still-${next ? 'next' : 'previous'}'),
+        focusNode: next ? _nextFocus : _previousFocus,
         tooltip: next ? 'Next photo' : 'Previous photo',
-        style: IconButton.styleFrom(
-          minimumSize: Size.square(tokens.touchTarget),
-        ),
         onPressed: () => _move(direction),
-        icon: StubeIcon(next ? 'chevron-right' : 'chevron-left'),
+        icon: StubeIcon(
+          next ? 'chevron-right' : 'chevron-left',
+          size: tokens.targetMin,
+        ),
       );
     }
 
@@ -759,15 +839,19 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
                   : null,
             ),
             Expanded(
-              child: Semantics(
-                container: true,
-                excludeSemantics: true,
-                label: '$position, ${widget.monthLabel}',
-                child: Text(
-                  position,
-                  key: const ValueKey('photos-library-still-position'),
-                  textAlign: TextAlign.center,
-                  style: Theme.of(context).textTheme.bodyMedium,
+              child: Focus(
+                key: const ValueKey('photos-library-still-position-focus'),
+                focusNode: _positionFocus,
+                child: Semantics(
+                  container: true,
+                  excludeSemantics: true,
+                  label: '$position, ${widget.monthLabel}',
+                  child: Text(
+                    position,
+                    key: const ValueKey('photos-library-still-position'),
+                    textAlign: TextAlign.center,
+                    style: Theme.of(context).textTheme.bodyMedium,
+                  ),
                 ),
               ),
             ),
