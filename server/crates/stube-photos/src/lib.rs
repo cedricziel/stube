@@ -27,6 +27,7 @@ mod pairing;
 mod pairing_apply;
 mod pairing_job;
 mod pairing_plan;
+mod search;
 mod sidecar;
 mod state;
 pub mod surface;
@@ -72,6 +73,7 @@ impl Module for Photos {
         contributions.add(lookup::tool().map_err(|error| ModuleError(error.to_string()))?);
         contributions.add(state::tool().map_err(|error| ModuleError(error.to_string()))?);
         pairing_job::contribute(contributions, self.0.clone());
+        search::contribute(contributions, self.0.clone());
         contributions.add(surface::surface());
         contributions.add(stube_web_embed::bundle!("web/dist"));
         Ok(())
