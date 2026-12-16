@@ -2850,6 +2850,7 @@ mod tests {
             if self.resolver {
                 c.add::<Box<dyn ObjectResolver>>(Box::new(NoteResolver {
                     missing: Arc::new(BTreeSet::new()),
+                    resolved: ResolvedLog::default(),
                 }));
             }
             Ok(())
