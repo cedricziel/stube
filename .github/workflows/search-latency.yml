@@ -1,0 +1,71 @@
+name: search-latency
+
+# The latency gate of task 2.7 (`openspec/changes/search-ranked-refill`). Manual dispatch only:
+# nothing here runs on push, pull request or schedule. The job needs the approved benchmark
+# host, named by the repository variable SEARCH_LATENCY_RUNNER; with the variable unset the job
+# cannot start. The two inputs are the candidate manifest: the `main` commit to measure
+# against and the tip of the stack that carries the depth switch.
+on:
+  workflow_dispatch:
+    inputs:
+      main_sha:
+        description: The commit of main that is the baseline (40 hex digits)
+        required: true
+        type: string
+      stack_tip_sha:
+        description: The tip commit of the stack merged onto it to make the candidate
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: search-latency
+  cancel-in-progress: false
+
+jobs:
+  gate:
+    runs-on: ${{ vars.SEARCH_LATENCY_RUNNER }}
+    timeout-minutes: 360
+    env:
+      MAIN_SHA: ${{ inputs.main_sha }}
+      STACK_TIP_SHA: ${{ inputs.stack_tip_sha }}
+      OUT: ${{ github.workspace }}/out
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.main_sha }}
+          fetch-depth: 0
+          persist-credentials: false
+          path: baseline
+      - name: Disk preflight
+        working-directory: baseline
+        run: bash scripts/search-latency-run.sh preflight
+      - name: Candidate manifest and build
+        working-directory: baseline
+        run: |
+          set -euo pipefail
+          mkdir -p "$OUT"
+          printf '{"main_sha": "%s", "stack_tip_sha": "%s"}\n' "$MAIN_SHA" "$STACK_TIP_SHA" > "$OUT/candidate-manifest.json"
+          current_main=$(git ls-remote origin refs/heads/main | cut -f1)
+          git fetch --quiet origin "$STACK_TIP_SHA"
+          git worktree add --detach ../candidate "$MAIN_SHA"
+          python3 scripts/search-latency-provenance.py manifest "$OUT/candidate-manifest.json"
+          python3 scripts/search-latency-provenance.py candidate --root ../candidate \
+            --manifest "$OUT/candidate-manifest.json" --current-main "$current_main" | tee "$OUT/candidate.txt"
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          toolchain: stable
+      - name: Timing blocks
+        working-directory: baseline
+        run: bash scripts/search-latency-run.sh blocks "$GITHUB_WORKSPACE/baseline" "$GITHUB_WORKSPACE/candidate" "$OUT"
+      - name: Gate
+        working-directory: baseline
+        run: bash scripts/search-latency-run.sh gate "$GITHUB_WORKSPACE/baseline" "$OUT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ always() }}
+        with:
+          name: search-latency-${{ inputs.main_sha }}
+          path: ${{ github.workspace }}/out
+          if-no-files-found: error
