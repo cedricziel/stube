@@ -1,0 +1,75 @@
+name: search-latency
+
+# The latency gate of task 2.7 (`openspec/changes/search-ranked-refill`). Manual dispatch only:
+# nothing here runs on push, pull request or schedule. The job needs the approved benchmark
+# host, named by the repository variable SEARCH_LATENCY_RUNNER; with the variable unset the job
+# cannot start. The two inputs are the candidate manifest: the `main` commit to measure
+# against and the tip of the stack that carries the depth switch.
+on:
+  workflow_dispatch:
+    inputs:
+      main_sha:
+        description: The commit of main that is the baseline (40 hex digits)
+        required: true
+        type: string
+      stack_tip_sha:
+        description: The tip commit of the stack merged onto it to make the candidate
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: search-latency
+  cancel-in-progress: false
+
+jobs:
+  gate:
+    runs-on: ${{ vars.SEARCH_LATENCY_RUNNER }}
+    timeout-minutes: 360
+    env:
+      MAIN_SHA: ${{ inputs.main_sha }}
+      STACK_TIP_SHA: ${{ inputs.stack_tip_sha }}
+      SEARCH_LATENCY_MIN_FREE_KIB: ${{ vars.SEARCH_LATENCY_MIN_FREE_KIB }}
+      SEARCH_LATENCY_CHILD_TIMEOUT_SECS: ${{ vars.SEARCH_LATENCY_CHILD_TIMEOUT_SECS }}
+    steps:
+      # The inputs reach the shell only as environment variables, and are checked before
+      # anything is checked out or run.
+      - name: Validate the candidate manifest inputs
+        run: |
+          set -euo pipefail
+          for name in MAIN_SHA STACK_TIP_SHA; do
+            [[ "${!name}" =~ ^[0-9a-f]{40}$ ]] || { echo "${name} is not a full lowercase commit id" >&2; exit 1; }
+          done
+          [ "${MAIN_SHA}" != "${STACK_TIP_SHA}" ] || { echo "main_sha and stack_tip_sha are the same commit" >&2; exit 1; }
+      # A path unique to this workflow run and attempt; only what this run writes there is uploaded.
+      - name: Choose this run's output directory
+        run: echo "OUT=${RUNNER_TEMP}/search-latency-out-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" >> "${GITHUB_ENV}"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.main_sha }}
+          fetch-depth: 0
+          persist-credentials: false
+          path: baseline
+      - name: Disk preflight
+        working-directory: baseline
+        run: bash scripts/search-latency-run.sh preflight
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          toolchain: stable
+      - name: Run the gate
+        working-directory: baseline
+        run: bash scripts/search-latency-run.sh run "${MAIN_SHA}" "${STACK_TIP_SHA}" "${OUT}"
+      # Upload only evidence this very run finished (complete, or labelled failed); an earlier
+      # run's directory, a half-written one, or none at all is never uploaded.
+      - name: Select this run's evidence
+        id: evidence
+        if: ${{ always() }}
+        run: bash baseline/scripts/search-latency-run.sh evidence-found "${OUT}" >> "${GITHUB_OUTPUT}"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ always() && steps.evidence.outputs.found == 'true' }}
+        with:
+          name: search-latency-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ env.OUT }}
+          if-no-files-found: error
