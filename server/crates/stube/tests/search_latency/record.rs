@@ -543,22 +543,27 @@ mod tests {
 
     #[test]
     fn a_record_that_observed_anything_but_a_plain_timing_server_is_not_recorded() {
-        let changes: [(&str, fn(&mut ServerFacts)); 5] = [
-            ("nonce database", |f| f.nonce_database_listed = false),
+        type Change = (&'static str, fn(&mut ServerFacts));
+        let changes: [Change; 5] = [
+            ("nonce database", |f| {
+                f.nonce_database_listed = false;
+            }),
             ("shared preload", |f| {
-                f.shared_preload_libraries = "pg_stat_statements,auto_explain".to_owned()
+                f.shared_preload_libraries = "pg_stat_statements,auto_explain".to_owned();
             }),
             ("session preload", |f| {
-                f.session_preload_libraries = "auto_explain".to_owned()
+                f.session_preload_libraries = "auto_explain".to_owned();
             }),
             ("loaded auto_explain", |f| {
-                f.auto_explain_setting = Some("0".to_owned())
+                f.auto_explain_setting = Some("0".to_owned());
             }),
-            ("proof setting", |f| f.proof_setting = Some(String::new())),
+            ("proof setting", |f| {
+                f.proof_setting = Some(String::new());
+            }),
         ];
         assert!(validate(&full_set(|_| 100_000)).is_ok());
         for (name, change) in changes {
-            for index in [0, 11, 23] {
+            for index in [0, 5, 11] {
                 let mut records = full_set(|_| 100_000);
                 change(&mut records[index].server);
 
