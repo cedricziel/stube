@@ -104,7 +104,7 @@ void main() {
     expect(section, contains('1 minute 5 seconds'));
     expect(
       section,
-      contains("including the ones you have not scrolled to yet"),
+      contains('including the ones you have not scrolled to yet'),
       reason: 'the corrected count wording stays',
     );
   });
