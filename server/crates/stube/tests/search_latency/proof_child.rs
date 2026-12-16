@@ -203,7 +203,17 @@ pub(crate) fn prove(
                 ));
             }
             let ordinal = u16::try_from(ordinal).map_err(|_| "the ordinal left u16")?;
-            let unmarked_lexical = None;
+            let unmarked_lexical = if hybrid {
+                None
+            } else {
+                let text = Corpus::term(query);
+                let plain = search(f, token, &text, Mode::Lexical)?;
+                Some(LexicalProbe {
+                    same_order: plain.ids == answer.ids,
+                    same_scores: plain.scores == answer.scores,
+                    text,
+                })
+            };
             Ok(ProofRequest {
                 query,
                 token: marker,

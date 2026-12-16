@@ -308,6 +308,7 @@ pub(crate) fn check_record(record: &ProofRecord, run: &ProofRun) -> Result<(), S
                 "{at}: the marker changes the candidates within max_distance"
             ));
         }
+        check_probe(request, hybrid).map_err(|why| format!("{at}: {why}"))?;
         if let Some(ordinal) = request.ordinal
             && !ordinals.insert(ordinal)
         {
@@ -376,6 +377,31 @@ pub(crate) fn check_proofs(records: &[TimingRecord], proofs: &[ProofRecord]) -> 
     Ok(())
 }
 
+/// The unmarked lexical probe is present exactly in the lexical scenario, is of this query's
+/// term, and found the order and the scores of the marked request unchanged.
+fn check_probe(request: &ProofRequest, hybrid: bool) -> Result<(), String> {
+    let Some(probe) = &request.unmarked_lexical else {
+        return if hybrid {
+            Ok(())
+        } else {
+            Err("the lexical scenario has no unmarked lexical probe".to_owned())
+        };
+    };
+    if hybrid {
+        return Err("an unmarked lexical probe belongs to the lexical scenario".to_owned());
+    }
+    if probe.text != Corpus::term(request.query) {
+        return Err("the unmarked lexical probe is not this query's term".to_owned());
+    }
+    if !probe.same_order {
+        return Err("the marker changes the lexical order".to_owned());
+    }
+    if !probe.same_scores {
+        return Err("the marker changes the lexical scores".to_owned());
+    }
+    Ok(())
+}
+
 /// What each logged plan of this record must show, for [`crate::plan::bind`].
 pub(crate) fn expectations(record: &ProofRecord, run: &ProofRun) -> Result<Vec<Expect>, String> {
     check_record(record, run)?;
@@ -391,6 +417,16 @@ pub(crate) fn expectations(record: &ProofRecord, run: &ProofRun) -> Result<Vec<E
             filtered_rows: None,
             hnsw: false,
         });
+        if let Some(probe) = &request.unmarked_lexical {
+            expected.push(Expect {
+                statement: Statement::Lexical,
+                marker: plain_marker(&probe.text),
+                bound,
+                limit_rows: bound.min(request.lexical_matches),
+                filtered_rows: None,
+                hnsw: false,
+            });
+        }
         if let (Some(ordinal), Some(within)) = (request.ordinal, request.within_distance) {
             expected.push(Expect {
                 statement: Statement::Semantic,

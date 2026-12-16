@@ -249,7 +249,8 @@ fn plan_marker(plan: &Plan) -> Option<String> {
         Statement::Lexical => value
             .split_whitespace()
             .find(|word| word.starts_with("zq"))
-            .map(str::to_owned),
+            .map(str::to_owned)
+            .or_else(|| (!value.contains(char::is_whitespace)).then(|| plain_marker(value))),
         Statement::Semantic => crate::seed::decode_marker(value).map(|n| n.to_string()),
     }
 }
