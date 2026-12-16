@@ -558,109 +558,141 @@ void main() {
     expect(lockFiles(), filesBefore);
   });
 
-  testWidgets('photos_library_preview_offers_only_back', (tester) async {
-    final semantics = tester.ensureSemantics();
-    final active = await session(tester);
-    final item = _item(1);
-    var requests = 0;
-    final client = MockClient((_) async {
-      requests++;
-      return http.Response.bytes(_pixel, 200);
-    });
-    await tester.pumpWidget(
-      app(
-        screen(
-          session: active,
-          items: [item],
-          bucketReads: () => 0,
-          createPreviewClient: ({required session, required isCurrent}) =>
-              OwnerAlbumContentsClient(
-                session: session,
-                httpClient: client,
-                isCurrent: isCurrent,
-                onAuthenticationFailure: (_) async {},
-                endSessionOnAuthenticationFailure: false,
-              ),
+  testWidgets(
+    'photos_library_preview_offers_back_and_navigation_only_when_siblings_exist',
+    (tester) async {
+      final semantics = tester.ensureSemantics();
+      final active = await session(tester);
+      final item = _item(1);
+      var requests = 0;
+      final client = MockClient((_) async {
+        requests++;
+        return http.Response.bytes(_pixel, 200);
+      });
+      await tester.pumpWidget(
+        app(
+          screen(
+            session: active,
+            items: [item],
+            bucketReads: () => 0,
+            createPreviewClient: ({required session, required isCurrent}) =>
+                OwnerAlbumContentsClient(
+                  session: session,
+                  httpClient: client,
+                  isCurrent: isCurrent,
+                  onAuthenticationFailure: (_) async {},
+                  endSessionOnAuthenticationFailure: false,
+                ),
+          ),
         ),
-      ),
-    );
-    await tester.pumpAndSettle();
-    await openPreview(tester, item);
-    final preview = find.byType(PhotosLibraryStillPreview);
-    final shown = find.descendant(of: preview, matching: find.byType(Image));
-    expect(shown, findsOneWidget);
-    expect(find.bySemanticsLabel('Photo preview'), findsOneWidget);
+      );
+      await tester.pumpAndSettle();
+      await openPreview(tester, item);
+      final preview = find.byType(PhotosLibraryStillPreview);
+      final shown = find.descendant(of: preview, matching: find.byType(Image));
+      expect(shown, findsOneWidget);
+      expect(find.bySemanticsLabel('Photo preview'), findsOneWidget);
 
-    expect(_interactiveLabels(tester), ['Back to Library']);
-    bool interactive(Widget widget) =>
-        widget is ButtonStyleButton ||
-        widget is IconButton ||
-        widget is InkResponse ||
-        widget is PageView ||
-        widget is Dismissible ||
-        widget is InteractiveViewer ||
-        (widget is Scrollable && widget.axis == Axis.horizontal) ||
-        (widget is GestureDetector &&
-            (widget.onTap != null ||
-                widget.onLongPress != null ||
-                widget.onHorizontalDragUpdate != null ||
-                widget.onPanUpdate != null));
-    final inPreview = find
-        .descendant(of: preview, matching: find.byWidgetPredicate(interactive))
-        .evaluate()
-        .toSet();
-    final insideBack = find
-        .descendant(
-          of: find.byType(IconButton),
-          matching: find.byWidgetPredicate(interactive),
-        )
-        .evaluate()
-        .toSet();
-    expect(inPreview.difference(insideBack).map((e) => e.widget), [
-      isA<IconButton>(),
-    ]);
-    final tooltips = find.descendant(
-      of: preview,
-      matching: find.byType(Tooltip),
-    );
-    expect(tester.widgetList<Tooltip>(tooltips).map((t) => t.message), [
-      'Back to Library',
-    ]);
-    expect(find.byType(ProgressIndicator), findsNothing);
-    expect(
-      find.byWidgetPredicate(
-        (widget) => RegExp(
-          'video|player',
-          caseSensitive: false,
-        ).hasMatch(widget.runtimeType.toString()),
-      ),
-      findsNothing,
-    );
-    final texts = find.descendant(of: preview, matching: find.byType(Text));
-    expect(tester.widgetList<Text>(texts).map((text) => text.data), [
-      'Still preview',
-    ]);
+      expect(_interactiveLabels(tester), ['Back to Library']);
+      bool interactive(Widget widget) =>
+          widget is ButtonStyleButton ||
+          widget is IconButton ||
+          widget is InkResponse ||
+          widget is PageView ||
+          widget is Dismissible ||
+          widget is InteractiveViewer ||
+          (widget is Scrollable && widget.axis == Axis.horizontal) ||
+          (widget is GestureDetector &&
+              (widget.onTap != null ||
+                  widget.onLongPress != null ||
+                  widget.onHorizontalDragUpdate != null ||
+                  widget.onPanUpdate != null));
+      final inPreview = find
+          .descendant(
+            of: preview,
+            matching: find.byWidgetPredicate(interactive),
+          )
+          .evaluate()
+          .toSet();
+      final insideBack = find
+          .descendant(
+            of: find.byType(IconButton),
+            matching: find.byWidgetPredicate(interactive),
+          )
+          .evaluate()
+          .toSet();
+      expect(inPreview.difference(insideBack).map((e) => e.widget), [
+        isA<IconButton>(),
+      ]);
+      final tooltips = find.descendant(
+        of: preview,
+        matching: find.byType(Tooltip),
+      );
+      expect(tester.widgetList<Tooltip>(tooltips).map((t) => t.message), [
+        'Back to Library',
+      ]);
+      expect(find.byType(ProgressIndicator), findsNothing);
+      expect(
+        find.byWidgetPredicate(
+          (widget) => RegExp(
+            'video|player',
+            caseSensitive: false,
+          ).hasMatch(widget.runtimeType.toString()),
+        ),
+        findsNothing,
+      );
+      final texts = find.descendant(of: preview, matching: find.byType(Text));
+      expect(tester.widgetList<Text>(texts).map((text) => text.data), [
+        'Still preview',
+      ]);
 
-    final before = tester.widget<Image>(shown).image;
-    await tester.pumpAndSettle();
-    final at = tester.getCenter(shown);
-    final previewBox = tester.renderObject(preview);
-    final reachesPreview = tester.hitTestOnBinding(at).path.any((entry) {
-      final target = entry.target;
-      if (target is! RenderObject) return false;
-      for (RenderObject? node = target; node != null; node = node.parent) {
-        if (identical(node, previewBox)) return true;
-      }
-      return false;
-    });
-    expect(reachesPreview, isTrue);
-    await tester.dragFrom(at, const Offset(-300, 0));
-    await tester.pumpAndSettle();
-    expect(find.text('Still preview'), findsOneWidget);
-    expect(tester.widget<Image>(shown).image, same(before));
-    expect(requests, 1);
-    semantics.dispose();
-  });
+      final before = tester.widget<Image>(shown).image;
+      await tester.pumpAndSettle();
+      final at = tester.getCenter(shown);
+      final previewBox = tester.renderObject(preview);
+      final reachesPreview = tester.hitTestOnBinding(at).path.any((entry) {
+        final target = entry.target;
+        if (target is! RenderObject) return false;
+        for (RenderObject? node = target; node != null; node = node.parent) {
+          if (identical(node, previewBox)) return true;
+        }
+        return false;
+      });
+      expect(reachesPreview, isTrue);
+      await tester.dragFrom(at, const Offset(-300, 0));
+      await tester.pumpAndSettle();
+      expect(find.text('Still preview'), findsOneWidget);
+      expect(tester.widget<Image>(shown).image, same(before));
+      expect(requests, 1);
+
+      await tester.pumpWidget(const SizedBox());
+      final sibling = _item(2);
+      await tester.pumpWidget(
+        app(
+          screen(
+            session: active,
+            items: [item, sibling],
+            bucketReads: () => 0,
+            createPreviewClient: ({required session, required isCurrent}) =>
+                OwnerAlbumContentsClient(
+                  session: session,
+                  httpClient: client,
+                  isCurrent: isCurrent,
+                  onAuthenticationFailure: (_) async {},
+                  endSessionOnAuthenticationFailure: false,
+                ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await openPreview(tester, item);
+      expect(_interactiveLabels(tester), [
+        'Back to Library',
+        'Next photo',
+      ], reason: 'the swipe adds no inert scroll actions to the image');
+      semantics.dispose();
+    },
+  );
 
   for (final status in [401, 403]) {
     testWidgets('photos_library_preview_late_${status}_after_back_is_inert', (

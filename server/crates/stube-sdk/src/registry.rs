@@ -466,7 +466,7 @@ mod tests {
 
     #[test]
     fn transactional_idempotency_policy_is_additive_for_module_contracts() {
-        assert_eq!(MODULE_CONTRACT_VERSION, semver::Version::new(1, 7, 0));
+        assert_eq!(MODULE_CONTRACT_VERSION, semver::Version::new(1, 8, 0));
 
         assert_eq!(
             check_contract(&WithContract("^1").manifest(), &MODULE_CONTRACT_VERSION),
@@ -478,8 +478,9 @@ mod tests {
         );
         assert!(check_contract(&WithContract("^1.6").manifest(), &MODULE_CONTRACT_VERSION).is_ok());
         assert!(check_contract(&WithContract("^1.7").manifest(), &MODULE_CONTRACT_VERSION).is_ok());
+        assert!(check_contract(&WithContract("^1.8").manifest(), &MODULE_CONTRACT_VERSION).is_ok());
         assert!(
-            check_contract(&WithContract("^1.8").manifest(), &MODULE_CONTRACT_VERSION).is_err()
+            check_contract(&WithContract("^1.9").manifest(), &MODULE_CONTRACT_VERSION).is_err()
         );
     }
 
