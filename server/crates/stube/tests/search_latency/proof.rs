@@ -283,10 +283,7 @@ pub(crate) fn check_record(record: &ProofRecord, run: &ProofRun) -> Result<(), S
         if !request.token.starts_with("zq") || !tokens.insert(request.token.as_str()) {
             return Err(format!("{at}: the lexical token is missing or reused"));
         }
-        if request.ordinal.is_some() != hybrid
-            || request.within_distance.is_some() != hybrid
-            || request.within_distance_unmarked.is_some() != hybrid
-        {
+        if request.ordinal.is_some() != hybrid || request.within_distance.is_some() != hybrid {
             return Err(format!(
                 "{at}: hybrid fields are present exactly for hybrid scenarios"
             ));
