@@ -241,8 +241,12 @@ pub(crate) fn prove(
 
 /// The ids page `page` of the brute-force ranking holds: its items `page * 100` on, at most 100.
 pub(crate) fn expected_page(corpus: &Corpus, ranked: &[Hit], page: usize) -> Vec<Uuid> {
-    let _ = (corpus, ranked, page);
-    Vec::new()
+    ranked
+        .iter()
+        .skip(page * ORDER_PAGE)
+        .take(ORDER_PAGE)
+        .map(|hit| corpus.doc(hit.index).object_id)
+        .collect()
 }
 
 /// The semantic-only ordering proof: per query, `GET /api/v1/search?mode=semantic` for the first
