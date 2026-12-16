@@ -465,9 +465,10 @@ mod tests {
         f.stop().await;
     }
 
-    /// A viewer tuple for an object that is not a seeded document makes the tuple count
-    /// 2,001 and the listing 2,001 objects, 2,000 of them seeded: `visible` is the listing's
-    /// matching count, never the tuple count, and the record is refused.
+    /// One viewer tuple for an object that is not a seeded document and ten viewer tuples
+    /// fewer make the tuple count 1,991 and the listing 1,991 objects, 1,990 of them seeded:
+    /// `visible` is the listing's matching count, neither the tuple count nor the scenario's
+    /// 2,000, and the record is refused.
     #[tokio::test(flavor = "multi_thread")]
     async fn a_tuple_the_seed_does_not_hold_changes_the_listing_not_the_visible_count() {
         let corpus = Corpus::new(EXACT_TOTAL);
@@ -491,12 +492,23 @@ mod tests {
         .execute(tx.conn())
         .await
         .unwrap();
+        sqlx::query(
+            "DELETE FROM core.authz_tuples WHERE id IN ( \
+               SELECT id FROM core.authz_tuples \
+               WHERE household_id = $1 AND subject_id = $2 AND relation = 'viewer' \
+               ORDER BY id LIMIT 10)",
+        )
+        .bind(f.home)
+        .bind(f.account)
+        .execute(tx.conn())
+        .await
+        .unwrap();
         tx.commit().await.unwrap();
 
         let counts = read_counts(&f, f.home).await.unwrap();
         let listing = measure_listing(&f, &state, &corpus).await.unwrap();
-        assert_eq!(counts.viewer_tuples, 2_001);
-        assert_eq!((listing.items, listing.matching), (2_001, 2_000));
+        assert_eq!(counts.viewer_tuples, 1_991);
+        assert_eq!((listing.items, listing.matching), (1_991, 1_990));
         let run = proof_run(Scenario::Lexical);
         let requests = prove(
             &f,
@@ -508,7 +520,7 @@ mod tests {
             &listing,
         )
         .unwrap();
-        assert!(requests.iter().all(|r| r.visible == 2_000));
+        assert!(requests.iter().all(|r| r.visible == 1_990));
         let record = ProofRecord {
             nonce: run.nonce.clone(),
             build: run.build,
