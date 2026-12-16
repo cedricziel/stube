@@ -396,17 +396,17 @@ mod tests {
             }),
             ("a misplaced query", |r| r.requests[3].query = 4),
             ("a reused token", |r| {
-                r.requests[1].token = r.requests[0].token.clone()
+                r.requests[1].token = r.requests[0].token.clone();
             }),
             ("a token not from the harness", |r| {
-                r.requests[0].token = "plain".to_owned()
+                r.requests[0].token = "plain".to_owned();
             }),
             ("a reused ordinal", |r| {
-                r.requests[1].ordinal = r.requests[0].ordinal
+                r.requests[1].ordinal = r.requests[0].ordinal;
             }),
             ("too few matches", |r| r.requests[2].lexical_matches = 799),
             ("too few candidates", |r| {
-                r.requests[2].within_distance = Some(799)
+                r.requests[2].within_distance = Some(799);
             }),
             ("nothing returned", |r| r.requests[2].returned = 0),
         ];
