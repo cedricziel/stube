@@ -11,9 +11,9 @@ use std::collections::BTreeMap;
 use std::fs::{self, File};
 use std::io::{Read as _, Seek as _, SeekFrom};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::{Command, ExitStatus, Stdio};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use stube_sdk::BoxFuture;
 use stube_sdk::db::sqlx;
@@ -31,11 +31,13 @@ use crate::stats::GateVerdict;
 const CHILD_TIMEOUT: &str = "STUBE_LATENCY_CHILD_TIMEOUT_SECS";
 /// The hard limit on one timing child: required, whole seconds, positive; no default.
 fn child_timeout(get: &dyn Fn(&str) -> Option<String>) -> Result<Duration, String> {
-    get(CHILD_TIMEOUT)
+    let limit = get(CHILD_TIMEOUT)
         .and_then(|seconds| seconds.parse::<u64>().ok())
         .filter(|seconds| *seconds > 0)
         .map(Duration::from_secs)
-        .ok_or_else(|| format!("{CHILD_TIMEOUT} is not set to a positive number of seconds"))
+        .ok_or_else(|| format!("{CHILD_TIMEOUT} is not set to a positive number of seconds"))?;
+    deadline_after(&SystemClock, limit)?;
+    Ok(limit)
 }
 
 /// Where the gate writes its report.
@@ -72,6 +74,88 @@ pub(crate) trait ChildRunner: Send + Sync {
 const OUTPUT_TAIL: u64 = 64 * 1024;
 /// How often a waiting runner looks at its child.
 const POLL: Duration = Duration::from_millis(10);
+
+/// The time a runner waits against, replaceable in tests.
+pub(crate) trait Clock {
+    fn now(&self) -> Instant;
+    fn sleep(&self, duration: Duration);
+}
+
+/// The real monotonic clock.
+pub(crate) struct SystemClock;
+
+impl Clock for SystemClock {
+    fn now(&self) -> Instant {
+        Instant::now()
+    }
+    fn sleep(&self, duration: Duration) {
+        std::thread::sleep(duration);
+    }
+}
+
+/// The instant `limit` from now, refused when it is zero or cannot be represented, so the
+/// check happens before a child exists and never as a panic after one does.
+pub(crate) fn deadline_after(clock: &dyn Clock, limit: Duration) -> Result<Instant, String> {
+    if limit.is_zero() {
+        return Err("the child limit leaves no time".to_owned());
+    }
+    clock
+        .now()
+        .checked_add(limit)
+        .ok_or_else(|| "the child limit is too large to be a deadline".to_owned())
+}
+
+/// What the supervisor needs of a child process.
+pub(crate) trait Process {
+    fn try_wait(&mut self) -> std::io::Result<Option<ExitStatus>>;
+    /// Kills the child through its own handle; errors are ignored, it may have exited.
+    fn kill(&mut self);
+    /// Reaps the child after a kill.
+    fn reap(&mut self);
+}
+
+impl Process for std::process::Child {
+    fn try_wait(&mut self) -> std::io::Result<Option<ExitStatus>> {
+        Self::try_wait(self)
+    }
+    fn kill(&mut self) {
+        let _ = Self::kill(self);
+    }
+    fn reap(&mut self) {
+        let _ = self.wait();
+    }
+}
+
+/// Waits for `child` until `deadline`. An exit is accepted only when it is observed strictly
+/// before the deadline; at or after it the child counts as timed out, so a late exit with a
+/// valid record is never evidence. Each sleep is clipped to the time left. On expiry or a wait
+/// error only this child is killed and reaped.
+pub(crate) fn supervise(
+    child: &mut dyn Process,
+    deadline: Instant,
+    clock: &dyn Clock,
+) -> Result<ExitStatus, String> {
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) if clock.now() < deadline => return Ok(status),
+            Ok(Some(_)) => return Err("the timing child finished after its limit".to_owned()),
+            Ok(None) => {
+                let now = clock.now();
+                if now >= deadline {
+                    child.kill();
+                    child.reap();
+                    return Err("the timing child timed out and was killed".to_owned());
+                }
+                clock.sleep(POLL.min(deadline - now));
+            }
+            Err(error) => {
+                child.kill();
+                child.reap();
+                return Err(format!("cannot wait for the timing child: {error}"));
+            }
+        }
+    }
+}
 
 /// Runs a program as the child, with a cleared environment. Its output goes to files in a
 /// private directory, never a pipe, so a child that writes more than a pipe holds cannot block
@@ -116,6 +200,8 @@ impl ChildRunner for ProcessRunner {
         environment: &BTreeMap<String, String>,
         timeout: Duration,
     ) -> Result<ChildOutcome, String> {
+        let clock = SystemClock;
+        let deadline = deadline_after(&clock, timeout)?;
         let private = tempfile::tempdir().map_err(|_| "cannot create the child's directory")?;
         let (stdout, stderr) = (private.path().join("stdout"), private.path().join("stderr"));
         let mut command = Command::new(&self.program);
@@ -132,29 +218,11 @@ impl ChildRunner for ProcessRunner {
             .stderr(File::create(&stderr).map_err(|_| "cannot create the child's output")?)
             .spawn()
             .map_err(|error| format!("cannot run the timing child: {error}"))?;
-        let deadline = std::time::Instant::now() + timeout;
-        loop {
-            match child.try_wait() {
-                Ok(Some(status)) => {
-                    return Ok(ChildOutcome {
-                        success: status.success(),
-                        stdout: tail(&stdout),
-                    });
-                }
-                Ok(None) if std::time::Instant::now() < deadline => std::thread::sleep(POLL),
-                Ok(None) => {
-                    // Only this child: killed through its own handle, then reaped.
-                    let _ = child.kill();
-                    let _ = child.wait();
-                    return Err("the timing child timed out and was killed".to_owned());
-                }
-                Err(error) => {
-                    let _ = child.kill();
-                    let _ = child.wait();
-                    return Err(format!("cannot wait for the timing child: {error}"));
-                }
-            }
-        }
+        let status = supervise(&mut child, deadline, &clock)?;
+        Ok(ChildOutcome {
+            success: status.success(),
+            stdout: tail(&stdout),
+        })
     }
 }
 
@@ -353,6 +421,7 @@ pub(crate) async fn run_timing_block(
     );
     let run = configure_with(&|name| planned.get(name).cloned(), block.debug_assertions)?;
     let args = run_args(block.kind, block.nonce, block.image);
+    deadline_after(&SystemClock, block.child_timeout)?;
     verify_timing_run(&run, &planned_facts(&args), block.debug_assertions)?;
 
     let container = Container::start(
@@ -718,6 +787,18 @@ mod tests {
             runner: &dyn ChildRunner,
             overrides: &[(&str, &str)],
         ) -> Result<TimingRecord, String> {
+            self.run_limited(nonce, kind, runner, overrides, LIMIT)
+                .await
+        }
+
+        async fn run_limited(
+            &self,
+            nonce: &str,
+            kind: Kind,
+            runner: &dyn ChildRunner,
+            overrides: &[(&str, &str)],
+            limit: Duration,
+        ) -> Result<TimingRecord, String> {
             let block = Block {
                 docker: self.docker.clone(),
                 database: &self.database,
@@ -728,7 +809,7 @@ mod tests {
                 debug_assertions: false,
                 ready_attempts: 3,
                 ready_interval: Duration::ZERO,
-                child_timeout: LIMIT,
+                child_timeout: limit,
             };
             let vars = outer_env(self.dir.path(), overrides);
             run_timing_block(&block, &|name| vars.get(name).cloned()).await
@@ -1177,6 +1258,7 @@ mod tests {
             Some("-5"),
             Some("1.5"),
             Some("soon"),
+            Some("18446744073709551615"),
         ] {
             assert!(with(bad).is_err(), "{bad:?}");
         }
@@ -1213,6 +1295,8 @@ mod tests {
     /// A real child under a real limit: only a program of this test's own making.
     mod process {
         use super::*;
+        use std::cell::{Cell, RefCell};
+        use std::os::unix::process::ExitStatusExt as _;
         use std::sync::mpsc;
 
         fn runner(script: &str, extra: &str) -> ProcessRunner {
@@ -1243,7 +1327,7 @@ mod tests {
         ) -> (Result<ChildOutcome, String>, Duration) {
             let (sender, receiver) = mpsc::channel();
             std::thread::spawn(move || {
-                let started = std::time::Instant::now();
+                let started = Instant::now();
                 let outcome = runner.run(&BTreeMap::new(), limit);
                 let _ = sender.send((outcome, started.elapsed()));
             });
@@ -1311,42 +1395,246 @@ mod tests {
             assert!(!failed.success);
         }
 
+        /// The helper below, run as a child of this test with a known marker in its own
+        /// environment: this process is the "known parent" of the code under test.
         #[test]
         fn only_the_clean_environment_reaches_the_child() {
-            // A variable cargo really sets for this test, which no allowlist names.
+            let private = tempfile::tempdir().unwrap();
+            let (stdout, stderr) = (private.path().join("out"), private.path().join("err"));
+            let status = Command::new(std::env::current_exe().unwrap())
+                .args([
+                    "--ignored",
+                    "--exact",
+                    "outer::tests::process::the_marked_parent_launches_the_runner",
+                    "--test-threads=1",
+                ])
+                .env("STUBE_TEST_MARKER", "present-in-the-parent")
+                .env("TZ", "Pacific/Auckland")
+                .stdin(Stdio::null())
+                .stdout(File::create(&stdout).unwrap())
+                .stderr(File::create(&stderr).unwrap())
+                .status()
+                .unwrap();
+
+            let report = tail(&stdout);
+            assert!(status.success(), "the helper failed: {}", tail(&stderr));
             assert!(
-                std::env::var_os("CARGO_MANIFEST_DIR").is_some(),
-                "cargo sets CARGO_MANIFEST_DIR for tests"
+                report.contains("test result: ok. 1 passed"),
+                "the helper did not run exactly its one test"
+            );
+        }
+
+        /// Inert unless the test above launches it with the marker; run alone it fails.
+        #[test]
+        #[ignore = "launched by only_the_clean_environment_reaches_the_child"]
+        fn the_marked_parent_launches_the_runner() {
+            assert!(
+                std::env::var_os("STUBE_TEST_MARKER").is_some(),
+                "this helper is launched with a marker by its parent test"
             );
             let mut environment = BTreeMap::new();
             environment.insert("STUBE_LATENCY_ONLY".to_owned(), "exactly-this".to_owned());
             let outcome = runner(
-                "env | cut -d= -f1; echo \"value=$STUBE_LATENCY_ONLY\"; echo \"path=$PATH\"",
+                "env | cut -d= -f1; echo \"value=$STUBE_LATENCY_ONLY\"; echo \"tz=$TZ\"",
                 "",
             )
             .run(&environment, Duration::from_secs(20))
             .unwrap();
 
-            let names: Vec<&str> = outcome.stdout.lines().collect();
+            let lines: Vec<&str> = outcome.stdout.lines().collect();
             assert!(outcome.success);
             assert!(
-                !names.contains(&"CARGO_MANIFEST_DIR"),
-                "the parent's environment reached the child"
+                !lines.contains(&"STUBE_TEST_MARKER"),
+                "the parent's marker reached the child"
             );
-            assert!(names.contains(&"STUBE_LATENCY_ONLY"));
+            assert!(lines.contains(&"STUBE_LATENCY_ONLY"));
             assert!(
-                names.contains(&"PATH"),
+                lines.contains(&"PATH"),
                 "an allowlisted variable is passed on"
             );
-            assert!(names.contains(&"value=exactly-this"));
-            let parent_path = std::env::var("PATH").unwrap();
+            assert!(lines.contains(&"value=exactly-this"));
             assert!(
-                outcome
-                    .stdout
-                    .lines()
-                    .any(|line| line == format!("path={parent_path}")),
-                "the allowlisted PATH keeps its value"
+                lines.contains(&"tz=Pacific/Auckland"),
+                "the allowlisted TZ keeps exactly the parent's value"
             );
+        }
+
+        fn sentinel_runner(sentinel: &Path) -> ProcessRunner {
+            runner("echo spawned > \"$1\"", sentinel.to_str().unwrap())
+        }
+
+        #[test]
+        fn a_limit_that_cannot_be_a_deadline_spawns_no_child() {
+            let dir = tempfile::tempdir().unwrap();
+            let sentinel = dir.path().join("spawned");
+            for limit in [Duration::ZERO, Duration::MAX, Duration::from_secs(u64::MAX)] {
+                let error = sentinel_runner(&sentinel)
+                    .run(&BTreeMap::new(), limit)
+                    .unwrap_err();
+
+                assert!(!error.is_empty(), "{limit:?}");
+                assert!(!sentinel.exists(), "{limit:?} spawned the child");
+            }
+            let outcome = sentinel_runner(&sentinel)
+                .run(&BTreeMap::new(), Duration::from_secs(900))
+                .unwrap();
+            assert!(outcome.success, "a normal limit still starts the child");
+            assert!(sentinel.exists());
+        }
+
+        #[tokio::test]
+        async fn a_block_with_an_unrepresentable_limit_starts_nothing_and_records_nothing() {
+            let fixture = Fixture::new();
+            let dir = tempfile::tempdir().unwrap();
+            let sentinel = dir.path().join("spawned");
+
+            let error = fixture
+                .run_limited(
+                    "n1",
+                    Kind::Timing,
+                    &sentinel_runner(&sentinel),
+                    &[],
+                    Duration::from_secs(u64::MAX),
+                )
+                .await
+                .unwrap_err();
+
+            assert!(error.contains("deadline"), "{error}");
+            assert!(!sentinel.exists());
+            assert_eq!(fixture.docker.started(), 0);
+            assert_eq!(fixture.records_written(), 0);
+        }
+
+        /// A clock that only moves when the supervisor sleeps, so no timing is left to chance.
+        struct FakeClock {
+            start: Instant,
+            elapsed: Cell<Duration>,
+            slept: RefCell<Vec<Duration>>,
+        }
+
+        impl FakeClock {
+            fn new() -> Self {
+                Self {
+                    start: Instant::now(),
+                    elapsed: Cell::new(Duration::ZERO),
+                    slept: RefCell::new(Vec::new()),
+                }
+            }
+        }
+
+        impl Clock for FakeClock {
+            fn now(&self) -> Instant {
+                self.start + self.elapsed.get()
+            }
+            fn sleep(&self, duration: Duration) {
+                self.slept.borrow_mut().push(duration);
+                self.elapsed.set(self.elapsed.get() + duration);
+            }
+        }
+
+        /// Exits once the fake clock has reached `exits_at`.
+        struct FakeChild<'a> {
+            clock: &'a FakeClock,
+            exits_at: Duration,
+            fails: bool,
+            killed: bool,
+            reaped: bool,
+        }
+
+        impl Process for FakeChild<'_> {
+            fn try_wait(&mut self) -> std::io::Result<Option<ExitStatus>> {
+                if self.fails {
+                    return Err(std::io::Error::other("wait failed"));
+                }
+                Ok((self.clock.elapsed.get() >= self.exits_at).then(|| ExitStatus::from_raw(0)))
+            }
+            fn kill(&mut self) {
+                self.killed = true;
+            }
+            fn reap(&mut self) {
+                self.reaped = true;
+            }
+        }
+
+        fn supervised(
+            limit_ms: u64,
+            exits_at_ms: u64,
+            fails: bool,
+        ) -> (
+            Result<ExitStatus, String>,
+            FakeChild<'static>,
+            &'static FakeClock,
+        ) {
+            let clock: &'static FakeClock = Box::leak(Box::new(FakeClock::new()));
+            let mut child = FakeChild {
+                clock,
+                exits_at: Duration::from_millis(exits_at_ms),
+                fails,
+                killed: false,
+                reaped: false,
+            };
+            let deadline = deadline_after(clock, Duration::from_millis(limit_ms)).unwrap();
+            let outcome = supervise(&mut child, deadline, clock);
+            (outcome, child, clock)
+        }
+
+        #[test]
+        fn a_deadline_exists_only_for_a_limit_that_is_positive_and_representable() {
+            let clock = FakeClock::new();
+
+            assert!(deadline_after(&clock, Duration::ZERO).is_err());
+            assert!(deadline_after(&clock, Duration::MAX).is_err());
+            assert_eq!(
+                deadline_after(&clock, Duration::from_millis(5)).unwrap(),
+                clock.now() + Duration::from_millis(5)
+            );
+        }
+
+        #[test]
+        fn an_exit_is_evidence_only_when_observed_before_the_deadline() {
+            // A 95 ms limit polled every 10 ms is looked at on 0, 10, ..., 90 and then, the
+            // last sleep being clipped, exactly at 95: the deadline.
+            let (before, child, _) = supervised(95, 90, false);
+            assert!(before.is_ok(), "an exit seen at 90 ms of 95 ms is accepted");
+            assert!(!child.killed && !child.reaped);
+
+            let (at, child, clock) = supervised(95, 91, false);
+            assert!(
+                at.unwrap_err().contains("after its limit"),
+                "an exit first seen exactly at the deadline is not evidence"
+            );
+            assert_eq!(clock.elapsed.get(), Duration::from_millis(95));
+            assert!(!child.killed, "an exited child needs no kill");
+
+            let (late, _, _) = supervised(95, 10_000, false);
+            assert!(late.unwrap_err().contains("timed out"));
+        }
+
+        #[test]
+        fn a_poll_never_sleeps_past_the_deadline() {
+            let (outcome, child, clock) = supervised(95, 10_000, false);
+
+            assert!(outcome.is_err());
+            assert_eq!(clock.elapsed.get(), Duration::from_millis(95));
+            let slept = clock.slept.borrow();
+            assert_eq!(
+                slept.last(),
+                Some(&Duration::from_millis(5)),
+                "the last sleep is clipped"
+            );
+            assert!(slept.iter().all(|nap| *nap <= POLL));
+            assert!(
+                child.killed && child.reaped,
+                "an expired child is killed and reaped"
+            );
+        }
+
+        #[test]
+        fn a_failed_wait_kills_and_reaps_only_that_child() {
+            let (outcome, child, _) = supervised(95, 0, true);
+
+            assert!(outcome.unwrap_err().contains("cannot wait"));
+            assert!(child.killed && child.reaped);
         }
     }
 
