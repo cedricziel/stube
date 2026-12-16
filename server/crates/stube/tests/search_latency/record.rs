@@ -9,6 +9,7 @@ use std::fmt::{self, Write as _};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
+use crate::preflight::{ServerFacts, check_server};
 use crate::seed::Corpus;
 use crate::stats::{
     self, BuildSamples, GateError, GateVerdict, MEASURED_PER_BLOCK, QUERIES, Scenario,
@@ -184,6 +185,9 @@ pub(crate) struct TimingRecord {
     /// The common content manifest, identical on both builds. Revision and tree are each
     /// build's own and live in the fields above, never here.
     pub(crate) inputs: BTreeMap<String, Input>,
+    /// What the child observed of its server before measuring: the nonce database listed, no
+    /// `auto_explain` preloaded or loaded, and `stube.latency_proof` SQL NULL.
+    pub(crate) server: ServerFacts,
 }
 
 /// Why a set of records is not a recorded gate. Any of these means "not recorded".
@@ -203,6 +207,8 @@ pub(crate) enum RecordError {
     Identity(String),
     /// A scenario named by a record is not one of the three.
     UnknownScenario(String),
+    /// A record observed a server that is not a plain timing server.
+    Server(String),
     /// The statistics cannot be computed.
     Gate(GateError),
 }
@@ -217,6 +223,7 @@ impl fmt::Display for RecordError {
             Self::Nonce(why) => write!(f, "nonce: {why}"),
             Self::Identity(why) => write!(f, "build identity: {why}"),
             Self::UnknownScenario(name) => write!(f, "unknown scenario {name}"),
+            Self::Server(why) => write!(f, "observed server: {why}"),
             Self::Gate(error) => write!(f, "{error}"),
         }
     }
@@ -264,6 +271,7 @@ fn check_record(
             first.scenario, first.sequence
         )));
     }
+    check_server(&record.server).map_err(|why| RecordError::Server(format!("{at}: {why}")))?;
     if record.queries != terms {
         return Err(RecordError::Queries(format!(
             "{at} does not measure exactly term00 to term19 in order"
@@ -487,6 +495,16 @@ mod tests {
     }
 
     /// Four blocks per scenario; `micros(build)` fills every sample.
+    fn plain_server() -> ServerFacts {
+        ServerFacts {
+            nonce_database_listed: true,
+            shared_preload_libraries: String::new(),
+            session_preload_libraries: String::new(),
+            auto_explain_setting: None,
+            proof_setting: None,
+        }
+    }
+
     fn full_set(micros: impl Fn(Build) -> u64) -> Vec<TimingRecord> {
         Scenario::ALL
             .into_iter()
@@ -518,8 +536,46 @@ mod tests {
                 queries: (0..QUERIES).map(Corpus::term).collect(),
                 samples_us: vec![vec![micros(build); MEASURED_PER_BLOCK]; QUERIES],
                 inputs: inputs(),
+                server: plain_server(),
             })
             .collect()
+    }
+
+    #[test]
+    fn a_record_that_observed_anything_but_a_plain_timing_server_is_not_recorded() {
+        type Change = (&'static str, fn(&mut ServerFacts));
+        let changes: [Change; 5] = [
+            ("nonce database", |f| {
+                f.nonce_database_listed = false;
+            }),
+            ("shared preload", |f| {
+                f.shared_preload_libraries = "pg_stat_statements,auto_explain".to_owned();
+            }),
+            ("session preload", |f| {
+                f.session_preload_libraries = "auto_explain".to_owned();
+            }),
+            ("loaded auto_explain", |f| {
+                f.auto_explain_setting = Some("0".to_owned());
+            }),
+            ("proof setting", |f| {
+                f.proof_setting = Some(String::new());
+            }),
+        ];
+        assert!(validate(&full_set(|_| 100_000)).is_ok());
+        for (name, change) in changes {
+            for index in [0, 5, 11] {
+                let mut records = full_set(|_| 100_000);
+                change(&mut records[index].server);
+
+                let error = validate(&records).unwrap_err();
+
+                assert!(
+                    matches!(error, RecordError::Server(_)),
+                    "{name} in record {index}: {error}"
+                );
+                assert!(gate(&records).is_err(), "{name} in record {index}");
+            }
+        }
     }
 
     #[test]

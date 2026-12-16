@@ -181,13 +181,13 @@ pub(crate) async fn run(run: &Run) -> Result<(), String> {
     let url = std::env::var(DATABASE_URL).map_err(|_| format!("{DATABASE_URL} is not set"))?;
     let facts = read_server_facts(&url, &run.nonce).await?;
     guarded(run, &facts, cfg!(debug_assertions), |verified| {
-        measure(run, verified)
+        measure(run, &facts, verified)
     })
     .await
 }
 
 /// Seeds the scenario's corpus on a fresh server, measures one block and writes the record.
-async fn measure(run: &Run, _verified: Verified) -> Result<(), String> {
+async fn measure(run: &Run, facts: &ServerFacts, _verified: Verified) -> Result<(), String> {
     let total = if run.scenario == Scenario::HybridHnsw {
         HNSW_TOTAL
     } else {
@@ -216,6 +216,7 @@ async fn measure(run: &Run, _verified: Verified) -> Result<(), String> {
         queries: (0..QUERIES).map(Corpus::term).collect(),
         samples_us,
         inputs: run.inputs.clone(),
+        server: facts.clone(),
     };
     write_record(&run.record_path, &record)
 }
@@ -525,6 +526,7 @@ mod tests {
                 queries: Vec::new(),
                 samples_us: Vec::new(),
                 inputs: run.inputs.clone(),
+                server: facts.clone(),
             };
             write_record(&run.record_path, &record)
         })
@@ -706,6 +708,7 @@ mod tests {
             queries: Vec::new(),
             samples_us: Vec::new(),
             inputs: BTreeMap::new(),
+            server: facts(),
         }
     }
 
