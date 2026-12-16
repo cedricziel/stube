@@ -3,6 +3,8 @@ import 'package:material_ui/material_ui.dart';
 import 'package:stube_core/stube_core.dart';
 import 'package:stube_ui/stube_ui.dart';
 
+import 'photos_library_tile_return.dart';
+
 /// A thumbnail that failed for a reason that may pass.
 ///
 /// [onRetry] is null while a Retry-After delay still applies.
@@ -32,6 +34,7 @@ class PhotosLibraryMonthGrid extends StatelessWidget {
     this.scrollIdentity = 0,
     this.headingFocus,
     this.semanticsEpoch = 0,
+    this.tileReturn,
     super.key,
   });
 
@@ -73,12 +76,20 @@ class PhotosLibraryMonthGrid extends StatelessWidget {
   /// node no longer names it.
   final int semanticsEpoch;
 
+  /// Lets the screen focus and reveal one tile after a viewer closes by Back.
+  final PhotosLibraryTileReturn? tileReturn;
+
   @override
   Widget build(BuildContext context) {
     final tokens = Theme.of(context).extension<StubeTokens>()!;
     final localizations = MaterialLocalizations.of(context);
     final dayGroups = _groupByLocalDay(items);
     final monthLabel = localizations.formatMonthYear(_monthFromKey(bucketKey));
+    final positions = <String, (int, int)>{
+      for (var g = 0; g < dayGroups.length; g++)
+        for (var i = 0; i < dayGroups[g].items.length; i++)
+          PhotosLibraryTileReturn.keyOf(dayGroups[g].items[i]): (g, i),
+    };
 
     return LayoutBuilder(
       builder: (context, constraints) {
@@ -90,6 +101,8 @@ class PhotosLibraryMonthGrid extends StatelessWidget {
           onLoadOlder: onLoadOlder,
           scrollIdentity: scrollIdentity,
           bucketKey: bucketKey,
+          tileReturn: tileReturn,
+          positions: positions,
           slivers: <Widget>[
             SliverToBoxAdapter(
               child: Padding(
@@ -149,6 +162,7 @@ class PhotosLibraryMonthGrid extends StatelessWidget {
                       retry: retryForAsset?.call(group.items[index]),
                       onOpen: onOpen,
                       semanticsEpoch: semanticsEpoch,
+                      tileReturn: tileReturn,
                       dayLabel: localizations.formatFullDate(group.day),
                     ),
                     childCount: group.items.length,
@@ -175,10 +189,16 @@ class _PhotosLibraryVisibilityViewport extends StatefulWidget {
     required this.slivers,
     required this.bucketKey,
     required this.scrollIdentity,
+    required this.positions,
+    this.tileReturn,
     this.onLoadOlder,
     super.key,
   });
 
+  final PhotosLibraryTileReturn? tileReturn;
+
+  /// Each tile's day group and index in it, by its [PhotosLibraryTileReturn] key.
+  final Map<String, (int, int)> positions;
   final List<Widget> slivers;
   final String bucketKey;
   final int scrollIdentity;
@@ -200,8 +220,70 @@ class _PhotosLibraryVisibilityViewportState
 
   static const double _olderLoadThreshold = 1;
 
+  /// One closure for the state's life: a tear-off is new each time, so the
+  /// slot could not otherwise be compared with [identical].
+  late final bool Function(String, {required bool jump}) _scrollToCallback =
+      _scrollTo;
+
+  @override
+  void initState() {
+    super.initState();
+    widget.tileReturn?.scrollTo = _scrollToCallback;
+  }
+
+  @override
+  void didUpdateWidget(_PhotosLibraryVisibilityViewport oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.tileReturn != widget.tileReturn) {
+      if (identical(oldWidget.tileReturn?.scrollTo, _scrollToCallback)) {
+        oldWidget.tileReturn?.scrollTo = null;
+      }
+      widget.tileReturn?.scrollTo = _scrollToCallback;
+    }
+  }
+
+  /// Whether the tile named by [key] is fully in view; when it is not and
+  /// [jump] is set, jumps by the least that brings its nearest edge into view.
+  /// The tile's own offset comes from its day group's laid-out grid, so a tile
+  /// that was never built is placed too.
+  bool _scrollTo(String key, {required bool jump}) {
+    final at = widget.positions[key];
+    final render = context.findRenderObject();
+    if (at == null || render == null || !_controller.hasClients) return false;
+    final grids = <RenderSliverGrid>[];
+    void walk(RenderObject node) {
+      if (node is RenderSliverGrid) {
+        grids.add(node);
+      } else {
+        node.visitChildren(walk);
+      }
+    }
+
+    walk(render);
+    if (at.$1 >= grids.length) return false;
+    final grid = grids[at.$1];
+    final box = grid.gridDelegate
+        .getLayout(grid.constraints)
+        .getGeometryForChildIndex(at.$2);
+    final top = grid.constraints.precedingScrollExtent + box.scrollOffset;
+    final position = _controller.position;
+    var target = position.pixels;
+    if (top < target) {
+      target = top;
+    } else if (top + box.mainAxisExtent > target + position.viewportDimension) {
+      target = top + box.mainAxisExtent - position.viewportDimension;
+    }
+    target = target.clamp(position.minScrollExtent, position.maxScrollExtent);
+    if ((target - position.pixels).abs() < 0.01) return true;
+    if (jump) _controller.jumpTo(target);
+    return false;
+  }
+
   @override
   void dispose() {
+    if (identical(widget.tileReturn?.scrollTo, _scrollToCallback)) {
+      widget.tileReturn?.scrollTo = null;
+    }
     _controller.dispose();
     _visibilityChanges.dispose();
     super.dispose();
@@ -393,8 +475,10 @@ class _PhotosLibraryTile extends StatefulWidget {
     this.retry,
     this.onOpen,
     this.semanticsEpoch = 0,
+    this.tileReturn,
   });
 
+  final PhotosLibraryTileReturn? tileReturn;
   final int semanticsEpoch;
   final PhotosLibraryTileRetry? retry;
   final PhotosTimelineBucketItem item;
@@ -410,10 +494,12 @@ class _PhotosLibraryTile extends StatefulWidget {
 class _PhotosLibraryTileState extends State<_PhotosLibraryTile> {
   ValueNotifier<int>? _visibilityChanges;
   bool _demanded = false;
+  final _focus = FocusNode(debugLabel: 'photos library tile');
 
   @override
   void initState() {
     super.initState();
+    _register();
     _requestVisibleThumbnail();
   }
 
@@ -431,6 +517,8 @@ class _PhotosLibraryTileState extends State<_PhotosLibraryTile> {
   @override
   void didUpdateWidget(_PhotosLibraryTile oldWidget) {
     super.didUpdateWidget(oldWidget);
+    _unregister(oldWidget);
+    _register();
     if (oldWidget.item.id != widget.item.id ||
         oldWidget.item.thumbV != widget.item.thumbV ||
         oldWidget.onThumbnailDemand != widget.onThumbnailDemand) {
@@ -442,7 +530,20 @@ class _PhotosLibraryTileState extends State<_PhotosLibraryTile> {
   @override
   void dispose() {
     _visibilityChanges?.removeListener(_requestVisibleThumbnail);
+    _unregister(widget);
+    _focus.dispose();
     super.dispose();
+  }
+
+  void _register() {
+    widget.tileReturn?.nodes[PhotosLibraryTileReturn.keyOf(widget.item)] =
+        _focus;
+  }
+
+  void _unregister(_PhotosLibraryTile from) {
+    final nodes = from.tileReturn?.nodes;
+    final key = PhotosLibraryTileReturn.keyOf(from.item);
+    if (identical(nodes?[key], _focus)) nodes!.remove(key);
   }
 
   void _requestVisibleThumbnail() {
@@ -494,6 +595,7 @@ class _PhotosLibraryTileState extends State<_PhotosLibraryTile> {
           button: open != null,
           onTap: open,
           child: InkWell(
+            focusNode: _focus,
             onTap: open,
             canRequestFocus: open != null,
             excludeFromSemantics: true,
