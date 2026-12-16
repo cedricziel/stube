@@ -270,18 +270,30 @@ pub(crate) fn accept_child(outcome: &ChildOutcome, run: &Run) -> Result<TimingRe
         fs::read(&run.record_path).map_err(|_| "the timing child left no record".to_owned())?;
     let record: TimingRecord =
         serde_json::from_slice(&bytes).map_err(|_| "the record is not readable".to_owned())?;
-    let same = record.nonce == run.nonce
-        && record.build == run.build
-        && record.scenario == run.scenario.name()
-        && record.sequence == run.sequence
-        && record.revision == run.revision
-        && record.tree == run.tree
-        && record.inputs == run.inputs;
-    if same {
-        Ok(record)
-    } else {
-        Err("the record is not this block's".to_owned())
+    match differing_field(&record, run) {
+        None => Ok(record),
+        Some(field) => Err(format!("the record's {field} is not this block's")),
     }
+}
+
+/// The first field of `record` that differs from what `run` asked for, if any.
+fn differing_field(record: &TimingRecord, run: &Run) -> Option<String> {
+    let identity = [
+        ("nonce", record.nonce == run.nonce),
+        ("build", record.build == run.build),
+        ("scenario", record.scenario == run.scenario.name()),
+        ("sequence", record.sequence == run.sequence),
+        ("revision", record.revision == run.revision),
+        ("tree", record.tree == run.tree),
+    ];
+    if let Some((name, _)) = identity.iter().find(|(_, same)| !same) {
+        return Some((*name).to_owned());
+    }
+    let keys: std::collections::BTreeSet<&String> =
+        record.inputs.keys().chain(run.inputs.keys()).collect();
+    keys.into_iter()
+        .find(|key| record.inputs.get(*key) != run.inputs.get(*key))
+        .map(|key| format!("inputs.{key}"))
 }
 
 /// Everything one block needs besides its environment.
@@ -866,6 +878,94 @@ mod tests {
         }
     }
 
+    /// A run in a fresh directory, and the outcome of one passing test.
+    fn accepted_run() -> (tempfile::TempDir, Run, ChildOutcome) {
+        let dir = tempfile::tempdir().unwrap();
+        let vars = outer_env(dir.path(), &[]);
+        let mut env = child_environment(&|name| vars.get(name).cloned()).unwrap();
+        env.insert(TIMING_CHILD.to_owned(), "n1".to_owned());
+        env.insert(
+            DATABASE_URL.to_owned(),
+            "postgres://u:p@127.0.0.1:1/postgres".to_owned(),
+        );
+        env.insert(
+            TIMING_RECORD.to_owned(),
+            dir.path().join("record.json").to_str().unwrap().to_owned(),
+        );
+        let run = configure_with(&|name| env.get(name).cloned(), false).unwrap();
+        let good = ChildOutcome {
+            success: true,
+            stdout: ONE_PASSED.to_owned(),
+        };
+        (dir, run, good)
+    }
+
+    type RecordChange = (&'static str, fn(&mut TimingRecord));
+
+    #[test]
+    fn a_record_that_differs_in_any_one_field_is_not_this_blocks() {
+        let mut cases: Vec<RecordChange> = vec![
+            ("nonce", |r| r.nonce = "other".to_owned()),
+            ("build", |r| r.build = Build::Baseline),
+            ("scenario", |r| r.scenario = "lexical".to_owned()),
+            ("sequence", |r| r.sequence += 1),
+            ("revision", |r| r.revision = "1".repeat(40)),
+            ("tree", |r| r.tree = "2".repeat(40)),
+        ];
+        let (_, run, _) = accepted_run();
+        let keys: Vec<String> = run.inputs.keys().cloned().collect();
+        assert_eq!(keys.len(), REQUIRED_INPUTS.len());
+
+        {
+            let (dir, run, good) = accepted_run();
+            write_record(&run.record_path, &record_for(&run)).unwrap();
+            assert!(accept_child(&good, &run).is_ok(), "the control is accepted");
+            drop(dir);
+        }
+        for (field, change) in cases.drain(..) {
+            let (_dir, run, good) = accepted_run();
+            let mut record = record_for(&run);
+            change(&mut record);
+            write_record(&run.record_path, &record).unwrap();
+
+            let error = accept_child(&good, &run).unwrap_err();
+
+            assert_eq!(error, format!("the record's {field} is not this block's"));
+        }
+        for key in keys {
+            for how in ["changed", "missing"] {
+                let (_dir, run, good) = accepted_run();
+                let mut record = record_for(&run);
+                if how == "changed" {
+                    record
+                        .inputs
+                        .insert(key.clone(), Input::Value("changed".to_owned()));
+                } else {
+                    record.inputs.remove(&key);
+                }
+                write_record(&run.record_path, &record).unwrap();
+
+                let error = accept_child(&good, &run).unwrap_err();
+
+                assert_eq!(
+                    error,
+                    format!("the record's inputs.{key} is not this block's"),
+                    "{how}"
+                );
+            }
+        }
+        let (_dir, run, good) = accepted_run();
+        let mut record = record_for(&run);
+        record
+            .inputs
+            .insert("extra".to_owned(), Input::Value("x".to_owned()));
+        write_record(&run.record_path, &record).unwrap();
+        assert_eq!(
+            accept_child(&good, &run).unwrap_err(),
+            "the record's inputs.extra is not this block's"
+        );
+    }
+
     #[test]
     fn the_planned_facts_see_every_auto_explain_flag_of_a_proof_container() {
         let proof = planned_facts(&run_args(Kind::Proof, "n1", IMAGE));
@@ -1056,13 +1156,40 @@ mod tests {
 
         #[test]
         fn only_the_clean_environment_reaches_the_child() {
+            // A variable cargo really sets for this test, which no allowlist names.
+            assert!(
+                std::env::var_os("CARGO_MANIFEST_DIR").is_some(),
+                "cargo sets CARGO_MANIFEST_DIR for tests"
+            );
             let mut environment = BTreeMap::new();
-            environment.insert("STUBE_LATENCY_ONLY".to_owned(), "yes".to_owned());
-            let outcome = runner("echo \"[$STUBE_LATENCY_ONLY][$SECRET_TOKEN]\"", "")
-                .run(&environment, Duration::from_secs(20))
-                .unwrap();
+            environment.insert("STUBE_LATENCY_ONLY".to_owned(), "exactly-this".to_owned());
+            let outcome = runner(
+                "env | cut -d= -f1; echo \"value=$STUBE_LATENCY_ONLY\"; echo \"path=$PATH\"",
+                "",
+            )
+            .run(&environment, Duration::from_secs(20))
+            .unwrap();
 
-            assert!(outcome.stdout.contains("[yes][]"), "{outcome:?}");
+            let names: Vec<&str> = outcome.stdout.lines().collect();
+            assert!(outcome.success);
+            assert!(
+                !names.contains(&"CARGO_MANIFEST_DIR"),
+                "the parent's environment reached the child"
+            );
+            assert!(names.contains(&"STUBE_LATENCY_ONLY"));
+            assert!(
+                names.contains(&"PATH"),
+                "an allowlisted variable is passed on"
+            );
+            assert!(names.contains(&"value=exactly-this"));
+            let parent_path = std::env::var("PATH").unwrap();
+            assert!(
+                outcome
+                    .stdout
+                    .lines()
+                    .any(|line| line == format!("path={parent_path}")),
+                "the allowlisted PATH keeps its value"
+            );
         }
     }
 }
