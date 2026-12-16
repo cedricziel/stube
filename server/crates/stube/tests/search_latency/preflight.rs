@@ -8,6 +8,7 @@
 use crate::child::Run;
 use crate::record::Input;
 use crate::seed::SEED;
+use serde::{Deserialize, Serialize};
 use stube_sdk::db::sqlx;
 
 /// The prefix of the per-run database the timing container is created with.
@@ -144,8 +145,9 @@ fn check_run(run: &Run, debug_assertions: bool) -> Result<(), String> {
     Ok(())
 }
 
-/// What the timing server reports about itself.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// What the timing server reports about itself, as the child observed it and as its record
+/// carries it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct ServerFacts {
     /// Whether `pg_database` lists this run's database `stube_latency_timing_<nonce>`.
     pub(crate) nonce_database_listed: bool,
@@ -158,7 +160,7 @@ pub(crate) struct ServerFacts {
     pub(crate) proof_setting: Option<String>,
 }
 
-fn check_server(facts: &ServerFacts) -> Result<(), String> {
+pub(crate) fn check_server(facts: &ServerFacts) -> Result<(), String> {
     if !facts.nonce_database_listed {
         return Err("pg_database does not list this run's nonce database".to_owned());
     }

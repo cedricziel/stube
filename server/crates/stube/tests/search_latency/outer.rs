@@ -255,7 +255,11 @@ fn child_environment(
 
 /// Accepts the child's work only if it exited 0, ran exactly one test that passed, and left
 /// the record of exactly this block.
-pub(crate) fn accept_child(outcome: &ChildOutcome, run: &Run) -> Result<TimingRecord, String> {
+pub(crate) fn accept_child(
+    outcome: &ChildOutcome,
+    run: &Run,
+    observed: &ServerFacts,
+) -> Result<TimingRecord, String> {
     if !outcome.success {
         return Err("the timing child failed".to_owned());
     }
@@ -273,14 +277,14 @@ pub(crate) fn accept_child(outcome: &ChildOutcome, run: &Run) -> Result<TimingRe
         fs::read(&run.record_path).map_err(|_| "the timing child left no record".to_owned())?;
     let record: TimingRecord =
         serde_json::from_slice(&bytes).map_err(|_| "the record is not readable".to_owned())?;
-    match differing_field(&record, run) {
+    match differing_field(&record, run, observed) {
         None => Ok(record),
         Some(field) => Err(format!("the record's {field} is not this block's")),
     }
 }
 
 /// The first field of `record` that differs from what `run` asked for, if any.
-fn differing_field(record: &TimingRecord, run: &Run) -> Option<String> {
+fn differing_field(record: &TimingRecord, run: &Run, observed: &ServerFacts) -> Option<String> {
     let identity = [
         ("nonce", record.nonce == run.nonce),
         ("build", record.build == run.build),
@@ -288,6 +292,7 @@ fn differing_field(record: &TimingRecord, run: &Run) -> Option<String> {
         ("sequence", record.sequence == run.sequence),
         ("revision", record.revision == run.revision),
         ("tree", record.tree == run.tree),
+        ("server", record.server == *observed),
     ];
     if let Some((name, _)) = identity.iter().find(|(_, same)| !same) {
         return Some((*name).to_owned());
@@ -373,7 +378,7 @@ pub(crate) async fn run_timing_block(
 
     environment.insert(DATABASE_URL.to_owned(), admin_url);
     let outcome = block.runner.run(&environment, block.child_timeout)?;
-    let record = accept_child(&outcome, &run)?;
+    let record = accept_child(&outcome, &run, &facts)?;
     let name = format!("{}-{}.json", run.scenario.name(), run.sequence);
     write_record(&record_dir.join(name), &record)?;
     Ok(record)
@@ -653,6 +658,7 @@ mod tests {
             queries: (0..QUERIES).map(Corpus::term).collect(),
             samples_us: vec![vec![1_000; MEASURED_PER_BLOCK]; QUERIES],
             inputs: run.inputs.clone(),
+            server: clean_facts(),
         }
     }
 
@@ -912,9 +918,13 @@ mod tests {
             stdout: ONE_PASSED.to_owned(),
         };
 
-        assert!(accept_child(&good, &run).unwrap_err().contains("no record"));
+        assert!(
+            accept_child(&good, &run, &clean_facts())
+                .unwrap_err()
+                .contains("no record")
+        );
         write_record(&run.record_path, &record_for(&run)).unwrap();
-        assert!(accept_child(&good, &run).is_ok());
+        assert!(accept_child(&good, &run, &clean_facts()).is_ok());
         let none = ChildOutcome {
             success: true,
             stdout: "running 0 tests\n\ntest result: ok. 0 passed; 0 failed\n".to_owned(),
@@ -931,7 +941,7 @@ mod tests {
                 ..good.clone()
             },
         ] {
-            assert!(accept_child(&bad, &run).is_err());
+            assert!(accept_child(&bad, &run, &clean_facts()).is_err());
         }
     }
 
@@ -968,6 +978,7 @@ mod tests {
             ("sequence", |r| r.sequence += 1),
             ("revision", |r| r.revision = "1".repeat(40)),
             ("tree", |r| r.tree = "2".repeat(40)),
+            ("server", |r| r.server.proof_setting = Some(String::new())),
         ];
         let (_, run, _) = accepted_run();
         let keys: Vec<String> = run.inputs.keys().cloned().collect();
@@ -976,7 +987,10 @@ mod tests {
         {
             let (dir, run, good) = accepted_run();
             write_record(&run.record_path, &record_for(&run)).unwrap();
-            assert!(accept_child(&good, &run).is_ok(), "the control is accepted");
+            assert!(
+                accept_child(&good, &run, &clean_facts()).is_ok(),
+                "the control is accepted"
+            );
             drop(dir);
         }
         for (field, change) in cases.drain(..) {
@@ -985,7 +999,7 @@ mod tests {
             change(&mut record);
             write_record(&run.record_path, &record).unwrap();
 
-            let error = accept_child(&good, &run).unwrap_err();
+            let error = accept_child(&good, &run, &clean_facts()).unwrap_err();
 
             assert_eq!(error, format!("the record's {field} is not this block's"));
         }
@@ -1002,7 +1016,7 @@ mod tests {
                 }
                 write_record(&run.record_path, &record).unwrap();
 
-                let error = accept_child(&good, &run).unwrap_err();
+                let error = accept_child(&good, &run, &clean_facts()).unwrap_err();
 
                 assert_eq!(
                     error,
@@ -1018,7 +1032,7 @@ mod tests {
             .insert("extra".to_owned(), Input::Value("x".to_owned()));
         write_record(&run.record_path, &record).unwrap();
         assert_eq!(
-            accept_child(&good, &run).unwrap_err(),
+            accept_child(&good, &run, &clean_facts()).unwrap_err(),
             "the record's inputs.extra is not this block's"
         );
     }
