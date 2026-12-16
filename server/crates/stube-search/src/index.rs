@@ -2984,7 +2984,7 @@ mod tests {
         retry: bool,
         /// Stamps the requested ids with a `notes/other` summary type instead.
         wrong_type: bool,
-        seen: Arc<std::sync::Mutex<Vec<Uuid>>>,
+        seen: Arc<Mutex<Vec<Uuid>>>,
     }
 
     impl SearchSummaries for StrayingSummaries {
@@ -3127,7 +3127,7 @@ mod tests {
 
     /// Summaries that record every id they are asked about.
     struct RecordingSummaries {
-        seen: Arc<std::sync::Mutex<Vec<Uuid>>>,
+        seen: Arc<Mutex<Vec<Uuid>>>,
     }
 
     impl SearchSummaries for RecordingSummaries {
@@ -3162,7 +3162,7 @@ mod tests {
         }
     }
 
-    struct Recording(Arc<std::sync::Mutex<Vec<Uuid>>>);
+    struct Recording(Arc<Mutex<Vec<Uuid>>>);
 
     impl Module for Recording {
         fn manifest(&self) -> Manifest {
@@ -3189,7 +3189,7 @@ mod tests {
     #[tokio::test]
     async fn denied_objects_never_reach_search_summaries() {
         let (allowed, denied) = (object(1), object(2));
-        let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let seen = Arc::new(Mutex::new(Vec::new()));
         let mut registry = Registry::default();
         registry
             .register(Box::new(Recording(seen.clone())))
