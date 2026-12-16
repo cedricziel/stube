@@ -1422,6 +1422,18 @@ mod tests {
         }
 
         #[test]
+        fn a_deadline_exists_only_for_a_limit_that_is_positive_and_representable() {
+            let clock = FakeClock::new();
+
+            assert!(deadline_after(&clock, Duration::ZERO).is_err());
+            assert!(deadline_after(&clock, Duration::MAX).is_err());
+            assert_eq!(
+                deadline_after(&clock, Duration::from_millis(5)).unwrap(),
+                clock.now() + Duration::from_millis(5)
+            );
+        }
+
+        #[test]
         fn an_exit_is_evidence_only_when_observed_before_the_deadline() {
             // A 95 ms limit polled every 10 ms is looked at on 0, 10, ..., 90 and then, the
             // last sleep being clipped, exactly at 95: the deadline.
