@@ -249,6 +249,24 @@ pub(crate) fn expected_page(corpus: &Corpus, ranked: &[Hit], page: usize) -> Vec
         .collect()
 }
 
+/// What one ordering page found: its counts and whether `ids` are the ranking's page.
+pub(crate) fn ordering_page(
+    corpus: &Corpus,
+    ranked: &[Hit],
+    (query, page): (usize, usize),
+    ordinal: u16,
+    ids: &[Uuid],
+) -> OrderingPage {
+    OrderingPage {
+        query,
+        page,
+        ordinal,
+        within_distance: ranked.len() as u64,
+        returned: ids.len() as u64,
+        same_ids: ids == expected_page(corpus, ranked, page),
+    }
+}
+
 /// The semantic-only ordering proof: per query, `GET /api/v1/search?mode=semantic` for the first
 /// page of 100 and then the page the sealed cursor leads to, each page's ids against the
 /// brute-force ranking of that page's own marked vector. A rejected cursor is an error, never
@@ -278,14 +296,13 @@ pub(crate) fn prove_ordering(
             }
             let ordinal = u16::try_from(before).map_err(|_| "the ordinal left u16")?;
             let ranked = rank_visible(&visible, &mark(corpus.query_vector(query), ordinal));
-            pages.push(OrderingPage {
-                query,
-                page,
+            pages.push(ordering_page(
+                corpus,
+                &ranked,
+                (query, page),
                 ordinal,
-                within_distance: ranked.len() as u64,
-                returned: answer.ids.len() as u64,
-                same_ids: answer.ids == expected_page(corpus, &ranked, page),
-            });
+                &answer.ids,
+            ));
             cursor = answer.next_cursor;
             if page + 1 < ORDER_PAGES && cursor.is_none() {
                 return Err(format!("{at}: the first page has no cursor to a second"));
@@ -722,5 +739,39 @@ mod tests {
         );
         let past = ranked.len() / ORDER_PAGE + 1;
         assert!(expected_page(&corpus, &ranked, past).is_empty());
+    }
+
+    #[test]
+    fn a_page_is_the_rankings_only_when_its_ids_are_that_page_in_order() {
+        let corpus = Corpus::new(EXACT_TOTAL);
+        let ranked = rank_visible(&corpus.visible_docs(), corpus.query_vector(1));
+        let second = expected_page(&corpus, &ranked, 1);
+        let judged = |page: usize, ids: &[Uuid]| ordering_page(&corpus, &ranked, (1, page), 7, ids);
+
+        let right = judged(1, &second);
+        assert_eq!(
+            (
+                right.query,
+                right.page,
+                right.ordinal,
+                right.returned,
+                right.same_ids
+            ),
+            (1, 1, 7, ORDER_PAGE as u64, true)
+        );
+        assert_eq!(right.within_distance, ranked.len() as u64);
+        let mut swapped = second.clone();
+        swapped.swap(0, 1);
+        assert!(
+            !judged(1, &swapped).same_ids,
+            "the same ids in another order"
+        );
+        assert!(
+            !judged(0, &second).same_ids,
+            "the second page's ids on the first"
+        );
+        assert!(!judged(1, &second[1..]).same_ids, "a short page");
+        let short = judged(1, &second[1..]);
+        assert_eq!(short.returned, ORDER_PAGE as u64 - 1);
     }
 }
