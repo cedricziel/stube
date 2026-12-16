@@ -125,7 +125,39 @@ class _CountingNavigatorObserver extends NavigatorObserver {
   }
 }
 
+/// The app's own public discovery requests, kept apart from the Library requests the tests count.
+final _discovery = <http.Request>[];
+
+/// Records a Library request in [requests] and a discovery request in [_discovery].
+void _record(List<http.Request> requests, http.Request request) =>
+    (request.url.path == '/.well-known/stube' ? _discovery : requests).add(
+      request,
+    );
+
+/// Discovery is public: a plain GET of the one path, with no credentials, query or body.
+void _expectPublicDiscovery() {
+  for (final request in _discovery) {
+    expect(request.method, 'GET');
+    expect(request.url.path, '/.well-known/stube');
+    expect(request.url.query, isEmpty);
+    expect(request.bodyBytes, isEmpty);
+    expect(
+      request.headers.keys.map((name) => name.toLowerCase()),
+      everyElement(isNot(anyOf('authorization', 'cookie'))),
+    );
+  }
+}
+
+/// Discovery went only to [origins], as many as the app's own bindings and returns asked for.
+void _expectDiscoveryOrigins(Set<String> origins) {
+  expect(_discovery, isNotEmpty);
+  expect({for (final request in _discovery) request.url.origin}, origins);
+}
+
 void main() {
+  setUp(_discovery.clear);
+  tearDown(_expectPublicDiscovery);
+
   testWidgets(
     'signed_in_default_loads_unalbumed_library_and_refreshes_on_return',
     (tester) async {
@@ -143,7 +175,7 @@ void main() {
       var indexReads = 0;
       var juneReads = 0;
       final client = MockClient((request) async {
-        requests.add(request);
+        _record(requests, request);
         if (request.url.path == '/api/photos/v1/timeline/buckets') {
           indexReads++;
           if (indexReads == 2) return heldReturn.future;
@@ -310,6 +342,7 @@ void main() {
         3,
         reason: 'a visible Library still refreshes on resume',
       );
+      _expectDiscoveryOrigins({home});
       client.close();
     },
   );
@@ -1911,7 +1944,7 @@ void main() {
         headers: {'content-type': 'image/png'},
       );
       final client = MockClient((request) async {
-        requests.add(request);
+        _record(requests, request);
         final path = request.url.path;
         final alex = request.url.host == alexHost;
         if (path == '/api/photos/v1/timeline/buckets') {
@@ -2002,6 +2035,7 @@ void main() {
         requests.skip(beforeBea).every((r) => r.url.host == beaHost),
         isTrue,
       );
+      _expectDiscoveryOrigins({home, _secondServer});
       client.close();
     },
   );
@@ -2015,7 +2049,7 @@ void main() {
       final fixture = await _phone(tester);
       final requests = <http.Request>[];
       final client = MockClient((request) async {
-        requests.add(request);
+        _record(requests, request);
         if (request.url.path == '/api/photos/v1/albums') {
           final cursor = request.url.queryParameters['cursor'];
           return http.Response(
@@ -2273,6 +2307,7 @@ void main() {
       expect(requests.last.url.queryParameters['filter'], 'owned');
       semantics.dispose();
       expect(tester.takeException(), isNull);
+      _expectDiscoveryOrigins({home, _secondServer});
       client.close();
     },
   );
@@ -2826,6 +2861,7 @@ void main() {
       isEmpty,
       reason: 'the grant alone puts the asset in Library',
     );
+    _expectDiscoveryOrigins({home});
     client.close();
   });
 
@@ -2874,6 +2910,7 @@ void main() {
     expect(_libraryTileIds(tester), {_unalbumed});
     expect(_thumbnailRequests(requests, _albumOnly), hasLength(albumPhase));
     expect(_thumbnailRequests(requests, _unalbumed), isNotEmpty);
+    _expectDiscoveryOrigins({home});
     client.close();
   });
 }
@@ -2944,7 +2981,7 @@ http.Client _grantsClient(
   List<http.Request> requests, {
   required bool withAlbum,
 }) => MockClient((request) async {
-  requests.add(request);
+  _record(requests, request);
   final path = request.url.path;
   if (path == '/api/photos/v1/timeline/buckets') {
     return _okJson({

@@ -1,7 +1,7 @@
 // Search host interface (search-and-activity design D1). The calling module and the
 // household transaction are implicit in the host call context, so a WASM module cannot
 // index or remove on behalf of anyone else.
-package stube:core@1.7.0;
+package stube:core@1.8.0;
 
 interface search-types {
   record embedding-space { name: string, dimension: u32, max-distance: f32 }
@@ -30,10 +30,25 @@ interface search-types {
   }
   // The contribution record: one source per object type `<module>/<type>` of the
   // contributing module, whose hits a caller may see with `permission`.
+  // `has-summaries` is true when the module exports `search-summaries` for the type.
   record search-source {
     type-name: string,
     permission: string,
     spaces: list<embedding-space>,
+    has-summaries: bool,
+  }
+  // One hit as search renders it; `updated-at` is RFC 3339 and `icon` a name of the
+  // shared icon set.
+  record object-summary {
+    id: string,
+    type-name: string,
+    title: string,
+    subtitle: option<string>,
+    icon: string,
+    mime: option<string>,
+    updated-at: string,
+    deep-link: string,
+    web-url: option<string>,
   }
 }
 
@@ -46,4 +61,12 @@ interface search {                  // host import; needs the `search` capabilit
 interface search-documents {        // guest export: a reindex pages the module's objects
   use search-types.{document-page, problem};
   search-documents: func(type-name: string, cursor: option<string>) -> result<document-page, problem>;
+}
+
+interface search-summaries {        // guest export: search-only hit rendering (module-contract 1.8)
+  use search-types.{object-summary, problem};
+  // Called for hits of `type-name` only, with the caller as the host call context; the
+  // result serves search alone, never `objects/resolve`, shares, links or activity. An id
+  // left out drops that hit; `not-found` makes the host retry the ids one at a time.
+  search-summaries: func(type-name: string, ids: list<string>) -> result<list<object-summary>, problem>;
 }

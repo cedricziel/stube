@@ -1044,6 +1044,7 @@ class Discovery {
     required this.modules,
     required this.name,
     this.publicUrl,
+    this.search,
     required this.version,
   });
 
@@ -1063,6 +1064,11 @@ class Discovery {
         .toList(),
     name: json['name'] as String,
     publicUrl: json['public_url'] == null ? null : json['public_url'] as String,
+    search: json['search'] == null
+        ? null
+        : (json['search'] as Map<String, dynamic>).map(
+            (key, item) => MapEntry(key, item as Object?),
+          ),
     version: json['version'] as String,
   );
 
@@ -1071,6 +1077,7 @@ class Discovery {
   final List<DiscoveryModule> modules;
   final String name;
   final String? publicUrl;
+  final Map<String, Object?>? search;
   final String version;
   Map<String, dynamic> toJson() => {
     if (links != null) 'links': links!.map((key, item) => MapEntry(key, item)),
@@ -1078,6 +1085,8 @@ class Discovery {
     'modules': modules.map((item) => item.toJson()).toList(),
     'name': name,
     if (publicUrl != null) 'public_url': publicUrl!,
+    if (search != null)
+      'search': search!.map((key, item) => MapEntry(key, item)),
     'version': version,
   };
 }
