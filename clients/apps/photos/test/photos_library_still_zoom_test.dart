@@ -1,8 +1,8 @@
 import 'dart:async';
-import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:flutter/semantics.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:photos/photos_library_still_preview.dart';
@@ -137,6 +137,11 @@ class _Host {
       find.byKey(const ValueKey('photos-library-still-zoom-surface'));
   Finder get reset => find.byKey(const ValueKey('photos-library-still-reset'));
   Finder get image => find.byType(Image);
+  Finder get next => find.byKey(const ValueKey('photos-library-still-next'));
+  Finder get previous =>
+      find.byKey(const ValueKey('photos-library-still-previous'));
+  Finder get stop => find.byKey(const ValueKey('photos-library-still-image'));
+  Finder get back => find.widgetWithIcon(IconButton, Icons.arrow_back);
 
   Matrix4 get _matrix => tester
       .widget<Transform>(
@@ -149,6 +154,13 @@ class _Host {
   Offset get offset => Offset(_matrix.storage[12], _matrix.storage[13]);
 
   Offset get center => tester.getCenter(image);
+
+  FocusNode node(Finder finder) =>
+      (tester.widget(finder) as dynamic).focusNode as FocusNode;
+
+  void focus(Finder finder) => node(finder).requestFocus();
+
+  bool hasFocus(Finder finder) => node(finder).hasPrimaryFocus;
 
   List<String> said() => [
     for (final announcement in tester.takeAnnouncements()) announcement.message,
@@ -302,6 +314,120 @@ void main() {
     expect(cache.liveImageCount, 0);
     await tester.pump(const Duration(seconds: 1));
     semantics.dispose();
+  });
+
+  testWidgets(
+    'photos_library_still_lone_still_denied_while_zoomed_gates_the_bar',
+    (tester) async {
+      final semantics = tester.ensureSemantics();
+      final host = await _Host.open(tester, lone: true);
+      await host.show();
+      await host.zoomIn();
+      expect(host.reset, findsOneWidget);
+      expect(find.byTooltip('Reset zoom'), findsOneWidget);
+      final gate = find.ancestor(
+        of: host.reset,
+        matching: find.byType(PhotosLibraryPreviewPaintGate),
+      );
+      expect(gate, findsOneWidget, reason: 'the bar sits behind its own gate');
+      expect(
+        tester
+            .renderObject<PhotosLibraryPreviewPaintGateRenderObject>(gate)
+            .paintSuppressed,
+        isFalse,
+        reason: 'shown while the session is active',
+      );
+      host.sessionActive = false;
+      host.ownership.value++;
+      await tester.pump();
+      expect(gate, findsNothing, reason: 'the bar left with the image');
+      expect(host.reset, findsNothing, reason: 'the first revoked frame');
+      expect(
+        find.byIcon(Icons.zoom_out_map, skipOffstage: false),
+        findsNothing,
+      );
+      expect(
+        find.bySemanticsLabel(RegExp('Photo preview|Reset zoom')),
+        findsNothing,
+      );
+      expect(find.byType(RawImage, skipOffstage: false), findsNothing);
+      await tester.pump(const Duration(seconds: 1));
+      semantics.dispose();
+    },
+  );
+
+  testWidgets('photos_library_still_double_tap_zoom_and_reset', (tester) async {
+    final host = await _Host.open(tester);
+    await host.show();
+    await host.doubleTap();
+    expect(host.scale, 2);
+    expect(host.reset, findsOneWidget);
+    await host.doubleTap();
+    expect(host.scale, 1);
+    expect(host.offset, Offset.zero);
+    expect(host.reset, findsNothing);
+  });
+
+  testWidgets(
+    'photos_library_still_reset_leaving_zoom_moves_focus_only_when_reset_was_focused',
+    (tester) async {
+      final host = await _Host.open(tester);
+      await host.show();
+      Future<void> leave(Future<void> Function() how) async {
+        await host.zoomIn();
+        host.focus(host.reset);
+        await tester.pump();
+        expect(host.hasFocus(host.reset), isTrue);
+        await how();
+        expect(host.reset, findsNothing);
+        expect(host.hasFocus(host.stop), isTrue, reason: 'focus follows Reset');
+      }
+
+      await leave(() async {
+        await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+        await tester.pump();
+      });
+      await leave(host.doubleTap);
+      await leave(() => host.pinch(from: 100, to: 5));
+      for (final held in [host.back, host.previous, host.next]) {
+        await host.zoomIn();
+        host.focus(held);
+        await tester.pump();
+        await host.doubleTap();
+        expect(host.reset, findsNothing);
+        expect(host.hasFocus(held), isTrue, reason: 'focus stays put');
+      }
+    },
+  );
+
+  testWidgets('photos_library_still_zoom_never_requests_original', (
+    tester,
+  ) async {
+    final host = await _Host.open(tester);
+    await host.show();
+    final first = host.client.requests.single;
+    expect(first, endsWith(' preview revision-2'));
+    await host.pinch(from: 20, to: 300);
+    await tester.drag(host.image, const Offset(-60, -30));
+    await host.doubleTap();
+    await host.doubleTap();
+    await tester.tap(host.reset, warnIfMissed: false);
+    await tester.pump();
+    expect(host.client.requests, [first], reason: 'zoom requests nothing');
+  });
+
+  testWidgets('photos_library_still_navigation_resets_zoom', (tester) async {
+    final host = await _Host.open(tester);
+    await host.show();
+    await host.zoomIn();
+    for (final control in [host.next, host.previous]) {
+      await tester.tap(control);
+      await host.show();
+      expect(host.scale, 1, reason: 'the new still opens at 1x');
+      expect(host.reset, findsNothing);
+      await host.zoomIn();
+    }
+    expect(host.client.requests, hasLength(3));
   });
 
   testWidgets(
