@@ -25,10 +25,6 @@ pub(crate) trait Docker: Send + Sync {
 
 /// The real `docker` binary.
 #[derive(Debug)]
-#[expect(
-    dead_code,
-    reason = "the outer timing test in the next layer constructs it; its tests here use a fake"
-)]
 pub(crate) struct Cli;
 
 impl Docker for Cli {
