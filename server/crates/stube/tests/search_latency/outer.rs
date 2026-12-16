@@ -375,7 +375,7 @@ pub(crate) async fn timing_from_environment() -> Result<Option<TimingRecord>, St
     if get("STUBE_LATENCY_BIND_IMAGE_TAG").as_deref() != Some(image.as_str()) {
         return Err("the recorded image tag is not the image that will run".to_owned());
     }
-    let child_timeout = child_timeout(get)?;
+    let child_timeout = child_timeout(&get)?;
     let runner = ProcessRunner::current_test_binary()?;
     let nonce = crate::docker::new_nonce();
     let block = Block {
