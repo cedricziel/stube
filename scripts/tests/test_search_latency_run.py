@@ -197,7 +197,8 @@ class Case(unittest.TestCase):
         env = {
             "PATH": f"{self.bin}:{SYSTEM_PATH}", "HOME": str(self.home), "TMPDIR": str(self.tmpdir), "FAKE_LOG": str(self.log),
             "GITHUB_RUN_ID": "1", "GITHUB_RUN_ATTEMPT": "1", "SEARCH_LATENCY_MIN_FREE_KIB": "1",
-            "SEARCH_LATENCY_CHILD_TIMEOUT_SECS": "900",
+            "SEARCH_LATENCY_CHILD_TIMEOUT_SECS": "900", "SEARCH_LATENCY_BUILD_BUDGET_SECS": "60",
+            "SEARCH_LATENCY_JOB_TIMEOUT_MINUTES": "360",
             "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.invalid", "GIT_COMMITTER_NAME": "t",
             "GIT_COMMITTER_EMAIL": "t@example.invalid", "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_SYSTEM": "/dev/null",
         }
@@ -444,7 +445,7 @@ class EvidenceTest(Case):
         write(out / "STATUS", "run=0-0\nstate=complete\n")
         write(out / "records" / "lexical-0.json", "stale")
 
-        result = self.gate(out=out, extra={"SEARCH_LATENCY_MIN_FREE_KIB": str(10**15)})
+        result = self.gate(out=out, extra={"SEARCH_LATENCY_MIN_FREE_KIB": str(10**11)})
 
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("KiB free, need", result.stderr)
@@ -489,6 +490,45 @@ class PreflightTest(Case):
                 result = self.run_script("preflight", extra={"SEARCH_LATENCY_CHILD_TIMEOUT_SECS": value})
                 self.assertNotEqual(result.returncode, 0)
                 self.assertIn("SEARCH_LATENCY_CHILD_TIMEOUT_SECS is not set to a positive number", result.stderr)
+
+    def test_the_build_budget_and_the_job_timeout_must_be_set_explicitly(self) -> None:
+        for name in ("SEARCH_LATENCY_BUILD_BUDGET_SECS", "SEARCH_LATENCY_JOB_TIMEOUT_MINUTES"):
+            for value in ("", "abc", "0", "-5", "1.5", "9" * 13):
+                with self.subTest(name=name, value=value):
+                    result = self.run_script("preflight", extra={name: value})
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn(f"{name} is not set to a positive number", result.stderr)
+
+    def test_a_missing_setting_is_refused_not_defaulted(self) -> None:
+        names = (
+            "SEARCH_LATENCY_MIN_FREE_KIB", "SEARCH_LATENCY_CHILD_TIMEOUT_SECS",
+            "SEARCH_LATENCY_BUILD_BUDGET_SECS", "SEARCH_LATENCY_JOB_TIMEOUT_MINUTES",
+        )
+        for name in names:
+            with self.subTest(name=name):
+                env = self.environment()
+                del env[name]
+                result = subprocess.run(["bash", str(SCRIPT), "preflight"], cwd=self.base, env=env, capture_output=True, text=True, timeout=120)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(f"{name} is not set to a positive number", result.stderr)
+                self.assertIn("until a measured value is reviewed", result.stderr)
+
+    def test_a_run_that_cannot_fit_the_job_is_refused_before_any_measurement(self) -> None:
+        # 12 blocks of the child limit plus the build budget, against the job's own timeout.
+        fits = {"SEARCH_LATENCY_CHILD_TIMEOUT_SECS": "1790", "SEARCH_LATENCY_BUILD_BUDGET_SECS": "120", "SEARCH_LATENCY_JOB_TIMEOUT_MINUTES": "360"}
+        self.assertEqual(self.run_script("preflight", extra=fits).returncode, 0)
+        for name, value in (
+            ("SEARCH_LATENCY_CHILD_TIMEOUT_SECS", "1791"),
+            ("SEARCH_LATENCY_BUILD_BUDGET_SECS", "121"),
+            ("SEARCH_LATENCY_JOB_TIMEOUT_MINUTES", "359"),
+        ):
+            with self.subTest(name=name):
+                result = self.gate(out=self.root / f"out-{name}", extra={**fits, name: value})
+                self.refused(result, "the job budget is exceeded")
+
+    def test_less_free_disk_than_the_floor_is_refused_before_any_measurement(self) -> None:
+        result = self.gate(out=self.root / "out-floor", extra={"SEARCH_LATENCY_MIN_FREE_KIB": str(10**11)})
+        self.refused(result, "KiB free, need")
 
 
 class ProfileTest(Case):
