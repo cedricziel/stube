@@ -367,6 +367,46 @@ void main() {
           heldUntil120(rig);
         });
       });
+
+      test('a_late_dropped_120_s_reply_extends_the_hold_without_a_new_snapshot_and_sends_nothing_early', () {
+        withRig((rig) {
+          rig.bind(hostX);
+          rig.bind(hostX, trigger: _T.sessionReplacement);
+          rig.held[1].complete(_limited(1));
+          rig.flush();
+          final published = rig.availability.snapshot;
+          expect(published.failure, DiscoveryFailureReason.rateLimited);
+          final oneSecond = t0.add(const Duration(seconds: 1));
+          expect(published.retryAt, oneSecond);
+          final events = <DiscoverySnapshot>[];
+          rig.availability.snapshots.listen(events.add);
+
+          rig.held[0].complete(_limited(120));
+          rig.flush();
+          expect(events, isEmpty, reason: 'a dropped reply publishes nothing');
+          expect(rig.availability.snapshot, same(published));
+          expect(rig.availability.snapshot.retryAt, oneSecond);
+
+          for (final (seconds, trigger) in [
+            (2, _T.foreground),
+            (60, _T.manualRetry),
+            (119, _T.foreground),
+          ]) {
+            rig.advance(Duration(seconds: seconds) - rig.now().difference(t0));
+            final out = rig.refresh(trigger);
+            rig.flush();
+            expect(out.result!.heldUntil, deadline, reason: 'at $seconds s');
+            expect(rig.requests, 2, reason: 'nothing is sent at $seconds s');
+            expect(rig.availability.snapshot, same(published));
+          }
+          expect(events, isEmpty);
+          rig.advance(const Duration(seconds: 1));
+          final sent = rig.refresh(_T.foreground);
+          rig.flush();
+          expect(rig.requests, 3, reason: 'at 120 s the deadline is reached');
+          expect(sent.result?.held ?? false, isFalse);
+        });
+      });
     });
 
     test('a_missing_stored_server_wins_over_a_hold_so_the_result_is_stored_server_changed_idle_unbound_with_no_held_marker', () {

@@ -245,7 +245,12 @@ A failed round SHALL keep the last known capability, origin, links, metadata and
 #### Scenario: A dropped 60 s hold is not shortened by the current round's 1 s reply
 
 - **WHEN** a session replacement sends round R2 while R1 is in flight, R1's dropped reply (429 `Retry-After: 60`) arrives first and records a hold until t=60, then R2's current reply (429 `Retry-After: 1`) arrives at t=0, and a foreground arrives at 5 seconds, or at 30 seconds, each in its own run (row 3)
-- **THEN** the origin keeps the later deadline: the snapshot stays `failed(rateLimited)` with `retryAt` = 60, the later retained deadline and not the current reply's own 1, the foreground sends nothing and returns a held result with `heldUntil` = 60 (the request count stays two at 5 seconds), and a shorter deadline never shortens an active hold
+- **THEN** the origin keeps the later deadline: the snapshot published with R2's reply is `failed(rateLimited)` with `retryAt` = 60, the later retained deadline in force at publication and not the current reply's own 1, the foreground sends nothing and returns a held result with `heldUntil` = 60 (the request count stays two at 5 seconds), and a shorter deadline never shortens an active hold
+
+#### Scenario: A late dropped reply extends the hold without a new snapshot
+
+- **WHEN** a session replacement sends round R2 while R1 is in flight, R2's current 429 `Retry-After: 1` arrives at t=0 and is published (`failed(rateLimited)`, `retryAt` = 1), then R1's dropped 429 `Retry-After: 120` arrives at t=0, and a foreground arrives at 2 seconds, a manual retry at 60 seconds, a foreground at 119 seconds and a foreground at 120 seconds (row 3, then row 7)
+- **THEN** the dropped reply emits no snapshot and the published snapshot's `retryAt` stays 1 (it reports the deadline in force at publication), the origin's hold is extended to 120, the triggers at 2, 60 and 119 seconds each send nothing and return a held result with `heldUntil` = 120 (the live deadline), and the trigger at 120 seconds is not held and sends one request
 
 #### Scenario: Overlapping holds keep the later deadline in both response orders
 
