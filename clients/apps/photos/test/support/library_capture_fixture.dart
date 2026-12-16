@@ -7,6 +7,7 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:photos/app_root.dart';
+import 'package:photos/photos_library_still_preview.dart';
 import 'package:stube_core/stube_core.dart';
 import 'package:stube_ui/stube_ui.dart';
 
@@ -17,12 +18,17 @@ enum LibraryCapture {
   library('library', Size(390, 844)),
   compact('library-320-short', Size(320, 480)),
   empty('library-empty', Size(390, 844)),
-  error('library-error', Size(390, 844));
+  error('library-error', Size(390, 844)),
+  stillViewer('still-viewer', Size(390, 844)),
+  stillViewerCompact('still-viewer-320-short', Size(320, 480));
 
   const LibraryCapture(this.screen, this.size);
 
   final String screen;
   final Size size;
+
+  /// Whether the capture opens the third still of the month in the viewer.
+  bool get opensViewer => this == stillViewer || this == stillViewerCompact;
 
   static LibraryCapture? named(String screen) {
     for (final capture in values) {
@@ -160,14 +166,15 @@ class LibraryCaptureFixture {
   Future<void> prepare(WidgetTester tester) => tester.runAsync(() async {
     if (capture == LibraryCapture.empty) return;
     for (var colour = 0; colour < _palette.length; colour++) {
-      _pictures[colour] ??= await _render(_palette[colour]);
+      _pictures[colour] ??= await _render(_palette[colour], 64);
+      _previews[colour] ??= await _render(_palette[colour], 512);
     }
   });
 
   /// The production app, restored signed in to the synthetic account in [phone].
   Widget app(Phone phone) => MaterialApp(
     debugShowCheckedModeBanner: false,
-    theme: StubeTheme.light(),
+    theme: StubeTheme.light().copyWith(splashFactory: NoSplash.splashFactory),
     home: AppRoot(
       httpClient: client,
       openStorage: phone.open,
@@ -183,8 +190,9 @@ class LibraryCaptureFixture {
   /// photo screens, decoded pictures. Each phase makes its own call to [settle] with its own
   /// 80-pass budget, so startup cannot use up the content and decode budgets, and a
   /// phase that runs out fails here by name instead of passing silently. The trade-off is a
-  /// larger worst case: up to 3 x 80 passes for library and compact, and 2 x 80 for empty and
-  /// error.
+  /// larger worst case: up to 3 x 80 passes for library and compact, 4 x 80 for the viewer
+  /// captures (which add a "viewer" phase that waits for the opened photo's preview), and
+  /// 2 x 80 for empty and error.
   Future<void> settleScreen(WidgetTester tester) async {
     final watch = Stopwatch()..start();
     Future<void> phase(String name, bool Function() ready) async {
@@ -207,8 +215,13 @@ class LibraryCaptureFixture {
       );
     }
 
-    final decodes =
-        capture == LibraryCapture.library || capture == LibraryCapture.compact;
+    final decodes = switch (capture) {
+      LibraryCapture.library ||
+      LibraryCapture.compact ||
+      LibraryCapture.stillViewer ||
+      LibraryCapture.stillViewerCompact => true,
+      LibraryCapture.empty || LibraryCapture.error => false,
+    };
     await phase(
       'shell',
       () => find.byType(NavigationBar).evaluate().isNotEmpty,
@@ -218,7 +231,10 @@ class LibraryCaptureFixture {
       () =>
           find.byType(StubeLoading).evaluate().isEmpty &&
           switch (capture) {
-            LibraryCapture.library || LibraryCapture.compact =>
+            LibraryCapture.library ||
+            LibraryCapture.compact ||
+            LibraryCapture.stillViewer ||
+            LibraryCapture.stillViewerCompact =>
               find.byType(StubeMediaTile).evaluate().isNotEmpty,
             LibraryCapture.empty =>
               find.text('No photos yet').evaluate().isNotEmpty,
@@ -227,7 +243,10 @@ class LibraryCaptureFixture {
     );
     if (decodes) await phase('decoded', () => _decodedPictures() >= 3);
     switch (capture) {
-      case LibraryCapture.library || LibraryCapture.compact:
+      case LibraryCapture.library ||
+          LibraryCapture.compact ||
+          LibraryCapture.stillViewer ||
+          LibraryCapture.stillViewerCompact:
         expect(_decodedPictures(), greaterThanOrEqualTo(3));
         expect(find.text('Retry'), findsNothing);
       case LibraryCapture.empty:
@@ -235,8 +254,26 @@ class LibraryCaptureFixture {
       case LibraryCapture.error:
         expect(find.text('Retry'), findsOneWidget);
     }
+    if (capture.opensViewer) {
+      await tester.tap(find.byType(StubeMediaTile).at(2));
+      await phase('viewer', _viewerPictureShown);
+      expect(find.text('Still preview'), findsOneWidget);
+      expect(find.text('Photo 3 of 7'), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('photos-library-still-reset')),
+        findsNothing,
+      );
+    }
   }
 }
+
+bool _viewerPictureShown() => find
+    .descendant(
+      of: find.byType(PhotosLibraryStillPreview),
+      matching: find.byType(RawImage),
+    )
+    .evaluate()
+    .any((element) => (element.widget as RawImage).image != null);
 
 class _NoBrowser implements BrowserAuthenticator {
   @override
@@ -250,23 +287,26 @@ int _decodedPictures() => find
     .length;
 
 final _pictures = <int, Uint8List>{};
+final _previews = <int, Uint8List>{};
 
 Uint8List _thumbnail(String path) {
   final id = RegExp(r'assets/([^/]+)/thumbnail').firstMatch(path)!.group(1)!;
   final index = int.parse(id.substring(id.length - 12), radix: 16);
-  return _pictures[index % _palette.length]!;
+  final pictures = path.endsWith('/thumbnail/preview') ? _previews : _pictures;
+  return pictures[index % _palette.length]!;
 }
 
-Future<Uint8List> _render(int colour) async {
+Future<Uint8List> _render(int colour, int side) async {
   final recorder = ui.PictureRecorder();
   final canvas = ui.Canvas(recorder)
+    ..scale(side / 64)
     ..drawColor(ui.Color(colour), ui.BlendMode.src);
   final paint = ui.Paint()..color = const ui.Color(0xfff5e6ca);
   canvas
     ..drawCircle(const ui.Offset(22, 24), 12, paint)
     ..drawRect(const ui.Rect.fromLTWH(34, 30, 22, 25), paint);
   final picture = recorder.endRecording();
-  final image = await picture.toImage(64, 64);
+  final image = await picture.toImage(side, side);
   final bytes = await image.toByteData(format: ui.ImageByteFormat.png);
   image.dispose();
   picture.dispose();

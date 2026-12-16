@@ -27,9 +27,28 @@ To see older photos, scroll past the end of the loaded month or tap **Older**. T
 
 ## Open one photo
 
-Tap a photo to open a still preview. Videos do not open. The preview has a back button and nothing else: no sharing, selection, original download, video playback or next and previous photo.
+Tap a photo to open a still preview. Videos do not open. The viewer loads screen-sized previews, not the original, and it never moves to another month: it steps only through the photos of the month you opened it from.
 
-Back returns you to the same place in the Library. The months you already loaded stay on screen, and the Library does not request them again. The preview is not stored; it is dropped when you go back.
+![The still preview on a 390 dp wide screen: a synthetic colour block, the Back to Library button, Previous photo and Next photo with the label Photo 3 of 7 between them. A real-widget render with synthetic data.](images/photos-online-library/still-viewer.png)
+
+- **Previous photo** and **Next photo** at the bottom step through that month in the order of the grid. At the first or last photo of the month, the button that has nowhere to go is not shown.
+- The label between them says where you are, for example **Photo 3 of 7**. It is shown only when the month has more than one photo.
+- Swipe left for the next photo and right for the previous one. A swipe moves only while the photo is not zoomed.
+- Pinch or double-tap to zoom, up to 2x. Drag to pan while zoomed. Double-tap again to go back to 1x.
+- **Reset zoom** appears beside Next only while the photo is zoomed, and goes away at 1x. At 1x there is no Reset.
+
+On a 320 dp wide, short screen the controls keep the same size and stay inside the screen:
+
+![The still preview on a 320 dp wide, short screen with Previous photo, Photo 3 of 7 and Next photo. A real-widget render with synthetic data.](images/photos-online-library/still-viewer-320-short.png)
+
+To leave the preview, use **Back to Library**, your system Back, or Escape on a keyboard. All three return you to the Library tile you were on:
+
+- If you did not move to another photo, you come back to the same scroll position, and keyboard focus returns to the tile you opened.
+- If you moved, you come back to the last photo you viewed. The Library keeps the grid where it is when that photo is already fully on screen. Otherwise it scrolls just far enough to bring it into view. Keyboard focus lands on that tile.
+
+If the photo you are looking at is no longer available to you, or your session or account changes, the preview closes by itself. The Library then puts keyboard focus on a safe place, the month heading or the Library itself, and does not go back to that photo's tile.
+
+There is no sharing, selection, original download, video playback or next and previous photo across months. The preview is not stored; it is dropped when you go back, and the months you already loaded stay on screen without being requested again.
 
 ## Albums and your account
 
@@ -66,7 +85,7 @@ If one photo cannot be shown, the rest of the Library is not affected. A photo t
 
 ## Reproduce the captures
 
-The images above come from the real Photos screens, rendered with fake storage and generated pictures. From the `clients/` directory:
+The images above come from the real Photos screens, rendered with fake storage and generated pictures. They were rendered in two groups with two fonts. From the `clients/` directory, the first four, which use DejaVu Sans (`library.png`, `library-320-short.png`, `library-empty.png` and `library-error.png`):
 
 ```sh
 for screen in library library-320-short library-empty library-error; do
@@ -76,6 +95,15 @@ for screen in library library-320-short library-empty library-error; do
 done
 ```
 
-The loop writes `library.png`, `library-320-short.png`, `library-empty.png` and `library-error.png` into `/tmp/photos-library-captures`. Leave out `PHOTOS_SCREEN_EXPORT_FONT` on a Mac to use the system Arial, or point it at any TrueType file on another system. The images in this guide were rendered with DejaVu Sans, so text widths differ slightly from a Mac render.
+The two still preview images (`still-viewer.png` and `still-viewer-320-short.png`) were rendered on a Mac with the system Arial, because `PHOTOS_SCREEN_EXPORT_FONT` was not set:
 
-`apps/photos/test/photos_library_capture_test.dart` renders the same screens in every normal test run. It checks the three-column and two-column layouts, the reachable navigation, the empty and error states, that no control is inactive, that every id and string is synthetic, and that no permission or plugin call is made.
+```sh
+for screen in still-viewer still-viewer-320-short; do
+  PHOTOS_SCREEN_EXPORT_DIR=/tmp/photos-library-captures \
+  "${FLUTTER_BIN:-flutter}" test apps/photos/test/screen_export_test.dart --dart-define=PHOTOS_SCREEN=$screen
+done
+```
+
+Each loop writes one PNG per screen into `/tmp/photos-library-captures`. Leave out `PHOTOS_SCREEN_EXPORT_FONT` on a Mac to use the system Arial, or point it at any TrueType file on another system. Text widths differ slightly between DejaVu Sans and Arial, so a render on your machine will not match the pixels of these images exactly.
+
+`apps/photos/test/photos_library_capture_test.dart` renders the same screens in every normal test run. It checks the three-column and two-column layouts, the reachable navigation, the empty and error states, the still preview's controls at 390 dp and at 320 dp short, that no control is inactive, that every id and string is synthetic, and that no permission or plugin call is made.

@@ -1,6 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:photos/photos_library_month_grid.dart';
+import 'package:photos/photos_library_still_preview.dart';
 import 'package:stube_ui/stube_ui.dart';
 
 import 'support/app_fixture.dart';
@@ -20,12 +21,14 @@ const _syntheticText = {
   'Photos is unavailable',
   'Try again in a moment.',
   'Retry',
+  'Still preview',
+  'Photo 3 of 7',
 };
 
 final _syntheticPath = RegExp(
   r'^/(oauth/token'
   r'|api/photos/v1/timeline/buckets(/2026-0[67])?'
-  r'|api/photos/v1/assets/([0-9a-f-]{36})/thumbnail/thumb)$',
+  r'|api/photos/v1/assets/([0-9a-f-]{36})/thumbnail/(thumb|preview))$',
 );
 
 void main() {
@@ -231,4 +234,77 @@ void main() {
     expectNoInactiveControls(tester);
     expectSyntheticAndQuiet(tester, failing);
   });
+
+  /// Every viewer control sits inside the screen at the token touch size.
+  void expectViewerControlsInside(WidgetTester tester, List<String> tooltips) {
+    final tokens = Theme.of(
+      tester.element(find.byType(PhotosLibraryStillPreview)),
+    ).extension<StubeTokens>()!;
+    final screen = Offset.zero & tester.view.physicalSize;
+    final padding = tester.view.padding;
+    final safe = Rect.fromLTRB(
+      padding.left,
+      padding.top,
+      screen.width - padding.right,
+      screen.height - padding.bottom,
+    );
+    for (final tooltip in tooltips) {
+      final control = find.byTooltip(tooltip);
+      expect(control, findsOneWidget, reason: tooltip);
+      final rect = tester.getRect(control);
+      expect(safe.contains(rect.topLeft), isTrue, reason: tooltip);
+      expect(safe.contains(rect.bottomRight - const Offset(1, 1)), isTrue);
+      expect(rect.width, greaterThanOrEqualTo(tokens.touchTarget));
+      expect(rect.height, greaterThanOrEqualTo(tokens.touchTarget));
+    }
+    final label = tester.getRect(find.text('Photo 3 of 7'));
+    expect(safe.contains(label.topLeft), isTrue);
+    expect(safe.contains(label.bottomRight - const Offset(1, 1)), isTrue);
+  }
+
+  void expectViewerPicture(WidgetTester tester) {
+    final image = tester.getRect(
+      find.byKey(const ValueKey('photos-library-still-zoom-surface')),
+    );
+    final bar = tester.getRect(find.byTooltip('Next photo'));
+    expect(image.height, greaterThan(150));
+    expect(image.bottom, lessThanOrEqualTo(bar.top));
+    expect(image.left, greaterThanOrEqualTo(0));
+    expect(image.right, lessThanOrEqualTo(tester.view.physicalSize.width));
+  }
+
+  testWidgets('photos_library_still_navigation_capture_390dp_synthetic', (
+    tester,
+  ) async {
+    final fixture = await open(tester, LibraryCapture.stillViewer);
+
+    expect(find.text('Photo 3 of 7'), findsOneWidget);
+    expectViewerControlsInside(tester, [
+      'Back to Library',
+      'Previous photo',
+      'Next photo',
+    ]);
+    expect(find.byTooltip('Reset zoom'), findsNothing, reason: 'only zoomed');
+    expectViewerPicture(tester);
+    expectNoInactiveControls(tester);
+    expectSyntheticAndQuiet(tester, fixture);
+    expect(fixture.paths.any((path) => path.endsWith('/preview')), isTrue);
+  });
+
+  testWidgets(
+    'photos_library_still_navigation_capture_320dp_short_height_synthetic',
+    (tester) async {
+      final fixture = await open(tester, LibraryCapture.stillViewerCompact);
+
+      expect(tester.view.physicalSize, const Size(320, 480));
+      expectViewerControlsInside(tester, [
+        'Back to Library',
+        'Previous photo',
+        'Next photo',
+      ]);
+      expectViewerPicture(tester);
+      expectNoInactiveControls(tester);
+      expectSyntheticAndQuiet(tester, fixture);
+    },
+  );
 }
