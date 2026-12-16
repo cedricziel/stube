@@ -146,6 +146,7 @@ class PhotosLibraryStillPreview extends StatefulWidget {
     required this.onReauthenticationRequired,
     required this.retryDeadline,
     required this.onRetryAfter,
+    this.onAutomaticRetire = _noRetireHook,
     this.now = DateTime.now,
     super.key,
   });
@@ -182,6 +183,10 @@ class PhotosLibraryStillPreview extends StatefulWidget {
   /// does not skip it.
   final ValueChanged<DateTime> onRetryAfter;
 
+  /// Called once, before any pop or route removal, when this preview retires on
+  /// its own: ownership lost, a typed denial or a 401. Never on manual Back.
+  final VoidCallback onAutomaticRetire;
+
   /// Where the preview reads the time; a test passes a fake.
   final DateTime Function() now;
 
@@ -189,6 +194,8 @@ class PhotosLibraryStillPreview extends StatefulWidget {
   State<PhotosLibraryStillPreview> createState() =>
       _PhotosLibraryStillPreviewState();
 }
+
+void _noRetireHook() {}
 
 class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
   final _paintRevocation = ValueNotifier<int>(0);
@@ -212,6 +219,12 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
     super.initState();
     _ownershipRevision = widget.ownershipChanges.value;
     widget.ownershipChanges.addListener(_onOwnershipChanged);
+    _start();
+  }
+
+  /// Requests [PhotosLibraryStillPreview.item] once, unless a server-requested wait
+  /// for it is still running.
+  void _start() {
     final deadline = widget.retryDeadline();
     final wait = deadline?.difference(widget.now());
     if (wait != null && wait > Duration.zero) {
@@ -243,6 +256,25 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
       widget.ownershipChanges.addListener(_onOwnershipChanged);
     }
     _checkOwnership();
+    if (_closed || _retired || _handlingTerminalResult) return;
+    if (oldWidget.item.id != widget.item.id ||
+        oldWidget.item.thumbV != widget.item.thumbV) {
+      _moveToCurrentItem();
+    }
+  }
+
+  /// Drops the previous item's request and pixels, then loads the new item once.
+  /// Every result is guarded by [_generation], so a late answer for the item left
+  /// behind can never reach the new one.
+  void _moveToCurrentItem() {
+    ++_generation;
+    _cancelRequest();
+    final image = _image;
+    if (image != null) PaintingBinding.instance.imageCache.evict(image);
+    _image = null;
+    _problem = null;
+    _loading = true;
+    _start();
   }
 
   bool _isCurrent(int generation) =>
@@ -306,6 +338,7 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
         _loading = false;
         _problem = null;
         _retirePreview();
+        widget.onAutomaticRetire();
         widget.onReauthenticationRequired();
         _handlingTerminalResult = false;
         _dismissOwnedRoute();
@@ -318,6 +351,7 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
         _loading = false;
         _problem = null;
         _retirePreview();
+        widget.onAutomaticRetire();
         widget.onAssetDenied();
         _handlingTerminalResult = false;
         _dismissOwnedRoute();
@@ -371,7 +405,9 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
   }
 
   void _retireAndDismiss() {
+    final firstRetirement = !_retired;
     _retirePreview();
+    if (firstRetirement) widget.onAutomaticRetire();
     _closed = true;
     _loading = false;
     _problem = null;
@@ -422,17 +458,21 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
     if (_retired) return;
     _retired = true;
     ++_generation;
-    _transfer?.cancel();
-    _transfer = null;
-    final iterator = _iterator;
-    _iterator = null;
-    if (iterator != null) unawaited(_cancelIterator(iterator));
+    _cancelRequest();
     final image = _image;
     _image = null;
     _retiredImage = image;
     _evictRetiredImage();
     _paintRevocation.value++;
     if (rebuild) _showRetired();
+  }
+
+  void _cancelRequest() {
+    _transfer?.cancel();
+    _transfer = null;
+    final iterator = _iterator;
+    _iterator = null;
+    if (iterator != null) unawaited(_cancelIterator(iterator));
   }
 
   /// Evicts now, and again once the displaced [Image] has left the tree: until then it can
