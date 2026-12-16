@@ -99,7 +99,7 @@ impl ProcessRunner {
     }
 }
 
-fn tail(path: &std::path::Path) -> String {
+fn tail(path: &Path) -> String {
     let Ok(mut file) = File::open(path) else {
         return String::new();
     };
@@ -1223,7 +1223,7 @@ mod tests {
         };
 
         let first_only = gate_with(&only(RECORD_DIR, records_path.clone()));
-        let second_only = gate_with(&only(OUT_DIR, out_path.clone()));
+        let second_only = gate_with(&only(OUT_DIR, records_path.clone()));
         let neither = gate_with(&|_| None);
         let empty = gate_with(&|_| Some(String::new()));
 
