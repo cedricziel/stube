@@ -682,15 +682,15 @@ pub(crate) mod tests {
             .is_err(),
             "a probe with no plan"
         );
+        let other = bind(
+            &plans(&format!(
+                "{marked}{}",
+                plain_entry("term05 or another", 800, 800)
+            )),
+            &[wanted.as_slice(), probe.as_slice()].concat(),
+        );
         assert!(
-            bind(
-                &plans(&format!(
-                    "{marked}{}",
-                    plain_entry("term05 or another", 800, 800)
-                )),
-                &[wanted.as_slice(), probe.as_slice()].concat()
-            )
-            .is_err(),
+            other.unwrap_err().contains("without a recorded marker"),
             "a multi-word text without a token is not a plain probe"
         );
         assert!(
