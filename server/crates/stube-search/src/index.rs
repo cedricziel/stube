@@ -78,6 +78,46 @@ impl ApiHandle {
         service.execute_query(principal, query).await
     }
 
+    /// Whether search renders hits of `id`'s type through its source's summaries.
+    #[must_use]
+    pub fn renders_through_summaries(&self, id: &GlobalId) -> bool {
+        self.get()
+            .and_then(|service| service.query_runtime.get().cloned())
+            .is_some_and(|runtime| {
+                search_summaries_of(&runtime, &format!("{}/{}", id.module(), id.type_name()))
+                    .is_some()
+            })
+    }
+
+    /// The search-only summaries of `ids` for `principal`, only for hits whose source
+    /// carries a summary provider ([`ApiHandle::renders_through_summaries`]). Search
+    /// renders hits with it and nothing else does.
+    ///
+    /// # Errors
+    ///
+    /// `not-ready` before the service starts or a provider's module context exists, a
+    /// missing household, or the provider's own problem.
+    pub async fn search_summaries(
+        &self,
+        principal: &Principal,
+        ids: &[GlobalId],
+    ) -> Result<Vec<ObjectSummary>, Problem> {
+        let service = self
+            .get()
+            .ok_or_else(|| Problem::core(CoreProblem::NotReady))?;
+        let runtime = service
+            .query_runtime
+            .get()
+            .ok_or_else(|| Problem::core(CoreProblem::NotReady))?;
+        let scope = TxScope::from_principal(principal)?;
+        let ids: Vec<_> = ids
+            .iter()
+            .filter(|id| self.renders_through_summaries(id))
+            .cloned()
+            .collect();
+        service.render_search_summaries(runtime, &scope, &ids).await
+    }
+
     /// Reads the caller's authorization-filtered activity feed.
     ///
     /// # Errors
