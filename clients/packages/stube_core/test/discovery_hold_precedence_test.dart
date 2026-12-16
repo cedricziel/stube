@@ -310,6 +310,65 @@ void main() {
       });
     });
 
+    group('overlapping holds of one origin, 120 s against 1 s', () {
+      final deadline = t0.add(const Duration(seconds: 120));
+
+      /// R1 (generation 1) is dropped by a session replacement; R2 (generation 2) is current.
+      /// [droppedFirst] says whether R1 (dropped) or R2 (current) replies first.
+      void overlap(Rig rig, {required bool droppedFirst}) {
+        rig.bind(hostX);
+        rig.bind(hostX, trigger: _T.sessionReplacement);
+        final dropped = rig.held[0];
+        final current = rig.held[1];
+        final replies = [(dropped, _limited(1)), (current, _limited(120))];
+        for (final (request, response)
+            in droppedFirst ? replies : replies.reversed) {
+          request.complete(response);
+          rig.flush();
+        }
+        expect(rig.requests, 2);
+        final snapshot = rig.availability.snapshot;
+        expect(snapshot.status, DiscoveryStatus.failed);
+        expect(snapshot.failure, DiscoveryFailureReason.rateLimited);
+        expect(snapshot.retryAt, deadline, reason: 'the effective hold');
+      }
+
+      void heldUntil120(Rig rig) {
+        for (final (seconds, trigger) in [
+          (1, _T.foreground),
+          (60, _T.manualRetry),
+          (119, _T.foreground),
+        ]) {
+          rig.advance(Duration(seconds: seconds) - rig.now().difference(t0));
+          final out = rig.refresh(trigger);
+          rig.flush();
+          expect(out.result!.heldUntil, deadline, reason: 'at $seconds s');
+          expect(out.result!.confirms || out.result!.discarded, isFalse);
+          expect(rig.requests, 2, reason: 'nothing is sent at $seconds s');
+        }
+        rig.advance(const Duration(seconds: 1));
+        final sent = rig.refresh(_T.foreground);
+        rig.flush();
+        expect(rig.requests, 3, reason: 'at 120 s the deadline is reached');
+        expect(sent.result?.held ?? false, isFalse);
+        expect(rig.availability.snapshot.status, DiscoveryStatus.pending);
+      }
+
+      test('a_dropped_reply_with_a_shorter_retry_after_never_shortens_a_current_120_s_hold', () {
+        withRig((rig) {
+          overlap(rig, droppedFirst: false);
+          heldUntil120(rig);
+        });
+      });
+
+      test('a_current_429_after_a_dropped_1_s_hold_extends_it_to_120_s', () {
+        withRig((rig) {
+          overlap(rig, droppedFirst: true);
+          heldUntil120(rig);
+        });
+      });
+    });
+
     test('a_missing_stored_server_wins_over_a_hold_so_the_result_is_stored_server_changed_idle_unbound_with_no_held_marker', () {
       for (final trigger in [_T.foreground, _T.manualRetry, _T.accountChange]) {
         withRig((rig) {
