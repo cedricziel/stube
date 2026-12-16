@@ -483,16 +483,9 @@ mod tests {
 
             assert!(result.is_err(), "{label}");
             assert!(rig.records().is_empty(), "{label}");
-            let logs_read = rig
-                .docker
-                .calls
-                .lock()
-                .unwrap()
-                .iter()
-                .filter(|c| c[0] == "logs");
-            assert_eq!(
-                logs_read.count(),
-                0,
+            let calls = rig.docker.calls.lock().unwrap();
+            assert!(
+                calls.iter().all(|call| call[0] != "logs"),
                 "{label}: the log is read only for a record that holds"
             );
         }
