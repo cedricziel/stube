@@ -220,12 +220,12 @@ A trigger that a Retry-After hold stops SHALL send nothing, start no window and 
 
 ### Requirement: A failed refresh keeps the last known value and is retryable
 
-A failed round SHALL keep the last known capability, origin, links, metadata and pin, end `failed` with one reason, and never newly enable a capability. 429 or 503 carry the `Retry-After` time (delay-seconds or HTTP-date, capped at 10 minutes), read only from headers that arrive before the 15 s deadline. Nothing SHALL retry on its own inside a generation; manual retry and the next automatic round SHALL.
+A failed round SHALL keep the last known capability, origin, links, metadata and pin, end `failed` with one reason, and never newly enable a capability. 429 or 503 carry the `Retry-After` time (delay-seconds or HTTP-date, capped at 10 minutes), read only from headers that arrive before the 15 s deadline. Nothing SHALL retry on its own inside a generation; manual retry and the next automatic round SHALL, but not under a `Retry-After` hold (row 3).
 
 #### Scenario: Failure keeps the last known value and statuses are classified
 
 - **WHEN** a round that succeeded with the member (or whose last known value was unsupported or unknown) fails: a transport error, 408 or 5xx other than 503; 404 or 410; 429 or 503; or 401, 403, 400, 405, 406, 413, 415, 422 or another 4xx
-- **THEN** the state is `failed` with reason `unreachable`; `notAStubeDocument`; `rateLimited`; or `unexpectedStatus` (no credentials are ever resent), the last known value is kept, nothing that needs the capability is sent, no capability is newly offered, and a manual retry fetches again
+- **THEN** the state is `failed` with reason `unreachable`; `notAStubeDocument`; `rateLimited`; or `unexpectedStatus` (no credentials are ever resent), the last known value is kept, nothing that needs the capability is sent, no capability is newly offered, and a manual retry fetches again when the failure set no hold (rows 5, 7); during an active `Retry-After` hold (`rateLimited` with a deadline ahead) a manual retry sends nothing and returns a held result with `heldUntil` (row 3, see "A hold blocks every same-origin trigger that would send")
 
 #### Scenario: A failed round sends one request and schedules no timer
 
@@ -241,6 +241,21 @@ A failed round SHALL keep the last known capability, origin, links, metadata and
 
 - **WHEN** a round gets 429 or 503 with `Retry-After: 120`, then a foreground (also more than 2 seconds later), manual retry, account change, session replacement and confirmed switch to the same origin each arrive within the 120 seconds, another origin is fetched too (row 3), and in a separate run the clock only passes the deadline with no trigger
 - **THEN** each same-origin trigger returns a held result with the original deadline at once (a bind also ends `failed(rateLimited, retryAt)` with its confirmation cleared) and the request count stays one, the other origin is not held and sends, and passing the deadline alone sends nothing: the next qualifying trigger makes the count two
+
+#### Scenario: A dropped 60 s hold is not shortened by the current round's 1 s reply
+
+- **WHEN** a session replacement sends round R2 while R1 is in flight, R1's dropped reply (429 `Retry-After: 60`) arrives first and records a hold until t=60, then R2's current reply (429 `Retry-After: 1`) arrives at t=0, and a foreground arrives at 5 seconds, or at 30 seconds, each in its own run (row 3)
+- **THEN** the origin keeps the later deadline: the snapshot published with R2's reply is `failed(rateLimited)` with `retryAt` = 60, the later retained deadline in force at publication and not the current reply's own 1, the foreground sends nothing and returns a held result with `heldUntil` = 60 (the request count stays two at 5 seconds), and a shorter deadline never shortens an active hold
+
+#### Scenario: A late dropped reply extends the hold without a new snapshot
+
+- **WHEN** a session replacement sends round R2 while R1 is in flight, R2's current 429 `Retry-After: 1` arrives at t=0 and is published (`failed(rateLimited)`, `retryAt` = 1), then R1's dropped 429 `Retry-After: 120` arrives at t=0, and a foreground arrives at 2 seconds, a manual retry at 60 seconds, a foreground at 119 seconds and a foreground at 120 seconds (row 3, then row 7)
+- **THEN** the dropped reply emits no snapshot and the published snapshot's `retryAt` stays 1 (it reports the deadline in force at publication), the origin's hold is extended to 120, the triggers at 2, 60 and 119 seconds each send nothing and return a held result with `heldUntil` = 120 (the live deadline), and the trigger at 120 seconds is not held and sends one request
+
+#### Scenario: Overlapping holds keep the later deadline in both response orders
+
+- **WHEN** a session replacement sends round R2 while R1 is in flight, and the two replies of one origin arrive at t=0 in each of two runs: (a) R2's current 429 `Retry-After: 120`, then R1's dropped 429 `Retry-After: 1`; (b) R1's dropped 429 `Retry-After: 1`, then R2's current 429 `Retry-After: 120`; then a foreground arrives at 1 second, a manual retry at 60 seconds and a foreground at 119 seconds, and a foreground at 120 seconds (row 3, then row 7)
+- **THEN** in both runs the origin keeps the later deadline: the snapshot is `failed(rateLimited)` with `retryAt` = 120, the triggers at 1, 60 and 119 seconds each send nothing and return a held result with `heldUntil` = 120 (the request count stays two), the trigger at 120 seconds is not held and sends one request (three in all), and a shorter deadline never shortens an active hold
 
 #### Scenario: Manual retry and identity triggers after a failure without a hold
 
