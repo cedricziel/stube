@@ -8,15 +8,17 @@
 //! and every logged plan is bound to the record and back. A failed check at any point writes
 //! no record. The container is removed by its own id on every path.
 
+use std::fs;
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::Duration;
 
-use crate::child::{BIND_PREFIX, DATABASE_URL, write_record_as};
+use crate::child::{DATABASE_URL, write_record_as};
 use crate::container::Container;
 use crate::docker::{Kind, run_args};
 use crate::outer::{
-    Block, ChildOutcome, ChildRunner, Postgres, ProcessRunner, SystemClock, child_timeout,
-    deadline_after, pass_environment, planned_facts,
+    Block, ChildOutcome, Postgres, ProcessRunner, SystemClock, child_timeout, deadline_after,
+    pass_environment, planned_facts, ran_one_passing_test,
 };
 use crate::plan::{bind, extract_plans};
 use crate::preflight::ServerFacts;
@@ -45,14 +47,26 @@ pub(crate) fn accept_proof_child(
     run: &ProofRun,
     observed: &ServerFacts,
 ) -> Result<ProofRecord, String> {
-    let _ = (outcome, run, observed);
-    Err("not implemented".to_owned())
+    if !outcome.success {
+        return Err("the proof child failed".to_owned());
+    }
+    if !ran_one_passing_test(&outcome.stdout) {
+        return Err("the proof child did not run exactly one passing test".to_owned());
+    }
+    let bytes =
+        fs::read(&run.record_path).map_err(|_| "the proof child left no record".to_owned())?;
+    let record: ProofRecord = serde_json::from_slice(&bytes)
+        .map_err(|_| "the proof record is not readable".to_owned())?;
+    check_record(&record, run)?;
+    if record.server != *observed {
+        return Err("the proof record's server is not the server the outer test read".to_owned());
+    }
+    Ok(record)
 }
 
 /// Binds every plan in `log` to `record` and back; any gap is "not recorded".
 pub(crate) fn bind_log(record: &ProofRecord, run: &ProofRun, log: &str) -> Result<(), String> {
-    let _ = (record, run, log);
-    Err("not implemented".to_owned())
+    bind(&extract_plans(log)?, &expectations(record, run)?)
 }
 
 /// Verifies, starts the proof container, verifies the live server, runs the child, accepts its
@@ -61,8 +75,70 @@ pub(crate) async fn run_proof_block(
     block: &Block<'_>,
     outer: &dyn Fn(&str) -> Option<String>,
 ) -> Result<ProofRecord, String> {
-    let _ = (block, outer);
-    Err("not implemented".to_owned())
+    if block.kind != Kind::Proof {
+        return Err("a proof run needs a proof container".to_owned());
+    }
+    if block.nonce.is_empty() || !block.nonce.bytes().all(|b| b.is_ascii_alphanumeric()) {
+        return Err("the nonce is not alphanumeric".to_owned());
+    }
+    let proof_dir =
+        PathBuf::from(outer(PROOF_DIR).ok_or_else(|| format!("{PROOF_DIR} is not set"))?);
+    // The child's record is a fresh file in a private directory the run owns; only an
+    // accepted, bound record is written on into the proof directory.
+    let private = tempfile::tempdir().map_err(|_| "cannot create the private directory")?;
+    let mut environment = pass_environment(outer, &PROOF_IDENTITY)?;
+    environment.insert(PROOF_CHILD.to_owned(), block.nonce.to_owned());
+    environment.insert(
+        PROOF_RECORD.to_owned(),
+        private
+            .path()
+            .join("record.json")
+            .to_string_lossy()
+            .into_owned(),
+    );
+
+    // Before any container: the run as it is planned, on the server it would get.
+    let mut planned = environment.clone();
+    planned.insert(
+        DATABASE_URL.to_owned(),
+        "postgres://postgres:postgres@127.0.0.1:5432/postgres".to_owned(),
+    );
+    let run = configure_proof(&|name| planned.get(name).cloned())?;
+    deadline_after(&SystemClock, block.child_timeout)?;
+    let args = run_args(block.kind, block.nonce, block.image);
+    verify_proof_server(&run, &planned_facts(&args))?;
+
+    let container = Container::start(
+        Arc::clone(&block.docker),
+        block.kind,
+        block.nonce,
+        block.image,
+    )?;
+    container.wait_ready(block.ready_attempts, block.ready_interval)?;
+    // The image the container really runs is the bound one, before anything is proved.
+    let observed_image = container.image_digest()?;
+    match run.inputs.get("image_digest") {
+        Some(Input::Value(bound)) if *bound == observed_image => {}
+        _ => return Err("the container does not run the bound image".to_owned()),
+    }
+    let admin_url = container.url("postgres")?;
+    let facts = block.database.facts(&admin_url, block.nonce).await?;
+    verify_proof_server(&run, &facts)?;
+
+    environment.insert(DATABASE_URL.to_owned(), admin_url);
+    let outcome = block.runner.run(&environment, block.child_timeout)?;
+    let record = accept_proof_child(&outcome, &run, &facts)?;
+    bind_log(&record, &run, &container.logs()?)?;
+    let build = match run.build {
+        Build::Baseline => "baseline",
+        Build::Candidate => "candidate",
+    };
+    write_record_as(
+        &proof_dir.join(format!("{build}-{}.json", run.scenario.name())),
+        block.nonce,
+        &record,
+    )?;
+    Ok(record)
 }
 
 /// Runs the proof block named by the process environment; `None` when no block is named, so
@@ -75,8 +151,29 @@ pub(crate) async fn proof_from_environment() -> Result<Option<ProofRecord>, Stri
 pub(crate) async fn proof_with(
     get: &dyn Fn(&str) -> Option<String>,
 ) -> Result<Option<ProofRecord>, String> {
-    let _ = get;
-    Err("not implemented".to_owned())
+    if get("STUBE_LATENCY_BUILD").is_none() {
+        return Ok(None);
+    }
+    let image = crate::docker::current_image().ok_or("stube-db names no pgvector image")?;
+    if get("STUBE_LATENCY_BIND_IMAGE_TAG").as_deref() != Some(image.as_str()) {
+        return Err("the recorded image tag is not the image that will run".to_owned());
+    }
+    let child_timeout = child_timeout(get)?;
+    let runner = ProcessRunner::for_test("search_latency_proof_child")?;
+    let nonce = crate::docker::new_nonce();
+    let block = Block {
+        docker: Arc::new(crate::container::Cli),
+        database: &Postgres,
+        runner: &runner,
+        kind: Kind::Proof,
+        nonce: &nonce,
+        image: &image,
+        debug_assertions: cfg!(debug_assertions),
+        ready_attempts: 60,
+        ready_interval: Duration::from_secs(1),
+        child_timeout,
+    };
+    run_proof_block(&block, get).await.map(Some)
 }
 
 #[cfg(test)]
@@ -88,6 +185,8 @@ mod tests {
     use std::time::Duration;
 
     use super::*;
+    use crate::child::BIND_PREFIX;
+    use crate::outer::ChildRunner;
     use crate::outer::tests::{FakeDatabase, FakeDocker, IMAGE, ONE_PASSED};
     use crate::plan::tests::{LEXICAL, SEMANTIC, entry, lexical_plan, semantic_plan, vector};
     use crate::plan::{Expect, Statement};
@@ -415,8 +514,12 @@ mod tests {
 
         let rig = Rig::new();
         let runner = FakeRunner::new(Behavior::Record(|_| {}));
-        let no_dir =
-            |name: &str| (name != PROOF_DIR).then(|| outer_env(rig.dir.path(), &[])[name].clone());
+        let vars = outer_env(rig.dir.path(), &[]);
+        let no_dir = |name: &str| {
+            (name != PROOF_DIR)
+                .then(|| vars.get(name).cloned())
+                .flatten()
+        };
         let block = Block {
             docker: rig.docker.clone(),
             database: &rig.database,

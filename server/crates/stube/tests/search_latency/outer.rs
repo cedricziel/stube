@@ -329,6 +329,13 @@ pub(crate) fn pass_environment(
     Ok(environment)
 }
 
+/// Whether libtest's output says exactly one test ran and passed: a wrong, filtered-out or
+/// renamed test name runs none and still exits 0, so the exit status alone is never evidence.
+pub(crate) fn ran_one_passing_test(stdout: &str) -> bool {
+    stdout.lines().any(|line| line.trim() == "running 1 test")
+        && stdout.contains("test result: ok. 1 passed; 0 failed")
+}
+
 /// Accepts the child's work only if it exited 0, ran exactly one test that passed, and left
 /// the record of exactly this block.
 pub(crate) fn accept_child(
@@ -339,14 +346,7 @@ pub(crate) fn accept_child(
     if !outcome.success {
         return Err("the timing child failed".to_owned());
     }
-    let ran_one = outcome
-        .stdout
-        .lines()
-        .any(|line| line.trim() == "running 1 test");
-    let passed = outcome
-        .stdout
-        .contains("test result: ok. 1 passed; 0 failed");
-    if !ran_one || !passed {
+    if !ran_one_passing_test(&outcome.stdout) {
         return Err("the timing child did not run exactly one passing test".to_owned());
     }
     let bytes =
