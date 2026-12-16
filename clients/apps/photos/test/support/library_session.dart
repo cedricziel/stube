@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
 import 'package:stube_core/stube_core.dart';
 
 import 'app_fixture.dart';
@@ -10,13 +11,14 @@ Future<AccountSession> librarySession(
   WidgetTester tester,
   Directory locks, {
   String account = subject,
+  http.Client? tokenClient,
 }) async {
   final server = serverAt(home);
   final tokens = TokenManager.forAccount(
     server: server.origin,
     accountId: account,
     secrets: FakeSecrets(),
-    httpClient: silentNetwork(),
+    httpClient: tokenClient ?? silentNetwork(),
     tokenEndpoint: server.metadata!.tokenEndpoint,
     clientId: 'stube-app-photos',
     lockDirectory: locks,

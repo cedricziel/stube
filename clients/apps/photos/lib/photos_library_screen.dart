@@ -1,15 +1,19 @@
 import 'dart:async';
 
+import 'package:flutter/scheduler.dart' show SchedulerPhase;
+import 'package:flutter/semantics.dart' show SemanticsService;
 import 'package:material_ui/material_ui.dart';
 import 'package:stube_core/stube_core.dart';
 import 'package:stube_ui/stube_ui.dart';
 
 import 'photos_library_failure.dart';
+import 'photos_library_month_grid.dart' show photosLibraryRenderedStills;
 import 'photos_library_month_loader.dart';
 import 'photos_library_month_thumbnails.dart';
 import 'photos_library_status.dart';
 import 'photos_library_still_preview.dart';
 import 'photos_library_thumbnail_loader.dart';
+import 'photos_library_tile_return.dart';
 import 'photos_library_visibility.dart';
 
 /// Builds the currently accepted month from server-ordered items.
@@ -43,6 +47,23 @@ class _PhotosLibraryPreviewOwnership extends ValueNotifier<int> {
   void invalidate() => value++;
 
   void recheck() => notifyListeners();
+}
+
+/// The route of one open still preview.
+class _StillPreviewRoute extends MaterialPageRoute<void> {
+  _StillPreviewRoute({required super.builder, required this.onDispose})
+    // A route transition paints a cached snapshot of the page, so a photo revoked
+    // while the route animates would stay on screen until the animation ends.
+    : super(allowSnapshotting: false);
+
+  /// Called once, when the route is disposed.
+  final VoidCallback onDispose;
+
+  @override
+  void dispose() {
+    onDispose();
+    super.dispose();
+  }
 }
 
 class _PhotosLibraryEmptyTraversal {
@@ -92,6 +113,7 @@ class PhotosLibraryScreen extends StatefulWidget {
     this.renderMonth,
     this.createThumbnailLoader,
     this.createPreviewClient,
+    this.stillPreviewDriver,
     this.now,
     this.refreshRequest = 0,
     this.currentRefreshRequest,
@@ -121,6 +143,10 @@ class PhotosLibraryScreen extends StatefulWidget {
   /// Builds the same account-bound client used by album still previews.
   /// The client must use Library policy and must not end the active session.
   final PhotosLibraryPreviewClientFactory? createPreviewClient;
+
+  /// Lets a test move the open still preview as a person will in group 2.
+  @visibleForTesting
+  final PhotosLibraryStillPreviewDriver? stillPreviewDriver;
 
   /// Clock used for retry deadlines.
   final DateTime Function()? now;
@@ -152,6 +178,33 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
   late PhotosLibraryMonthLoader _loader;
   PhotosLibraryThumbnailLoader? _thumbnailLoader;
   final _previewOwnership = _PhotosLibraryPreviewOwnership();
+
+  /// The grid's own focus scope, replaced after an automatic dismissal so the
+  /// route's remembered focus can never lead back to a stale tile.
+  var _gridScope = _newGridScope();
+  final _retiredGridScopes = <FocusScopeNode>[];
+  var _gridEpoch = 0;
+  var _gridBumpScheduled = false;
+
+  /// Where a viewer closed by Back returns focus and scroll to.
+  final _tileReturn = PhotosLibraryTileReturn();
+  var _gridScopesDisposed = false;
+
+  /// The safe targets of an automatic dismissal: the month heading, and the
+  /// Library region around the status. Neither is a tab stop.
+  final _headingFocus = FocusNode(
+    debugLabel: 'photos-library-month-heading',
+    skipTraversal: true,
+  );
+  final _regionFocus = FocusNode(
+    debugLabel: 'photos-library-region',
+    skipTraversal: true,
+  );
+  var _monthBodyShown = false;
+
+  /// Tells the open still preview's route that the accepted month changed. It
+  /// carries no data: the route re-reads the order. The route disposes it.
+  ValueNotifier<int>? _stillOrderChanges;
   final _previewRetryDeadlines = <String, DateTime>{};
   var _disposedForPreview = false;
   var _indexAccepted = false;
@@ -285,6 +338,15 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
     _loader.dispose();
     _thumbnailLoader?.dispose();
     _previewOwnership.dispose();
+    _gridScopesDisposed = true;
+    _headingFocus.dispose();
+    _regionFocus.dispose();
+    _gridScope.dispose();
+    for (final scope in _retiredGridScopes) {
+      scope.dispose();
+    }
+    _retiredGridScopes.clear();
+    _stillOrderChanges = null;
     for (final waiter in _refreshWaiters) {
       if (!waiter.isCompleted) waiter.complete();
     }
@@ -373,7 +435,121 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
     });
   }
 
+  /// Waits for the eligible moment of an automatic dismissal, then focuses the
+  /// safe target once: when the viewer's route is gone, or, when another route
+  /// covered it, when that route pops. A route still on top then ends it.
+  void _awaitSafeTarget(_StillPreviewRoute route, Future<void> routeGone) {
+    Route<dynamic>? top;
+    route.navigator?.popUntil((r) {
+      top = r;
+      return true;
+    });
+    final covering = top;
+    final moment = covering == null || identical(covering, route)
+        ? routeGone
+        : covering.popped;
+    unawaited(
+      moment.then<void>(
+        (_) => WidgetsBinding.instance
+          ..addPostFrameCallback((_) => _focusSafeTarget())
+          ..ensureVisualUpdate(),
+      ),
+    );
+  }
+
+  void _focusSafeTarget({int frame = 0, bool announce = true}) {
+    if (!mounted ||
+        _disposedForPreview ||
+        !_isCurrentSession() ||
+        ModalRoute.of(context)?.isCurrent == false) {
+      return;
+    }
+    final heading = _headingFocus;
+    final headingContext = heading.context;
+    // A detached node keeps its last context, and asking it for focus would
+    // queue the request until it is next attached, so it is judged attached.
+    if (_monthBodyShown &&
+        !_reauthenticationRequired &&
+        headingContext != null &&
+        headingContext.mounted &&
+        heading.parent != null) {
+      if (!identical(heading.enclosingScope, _gridScope) && frame < 4) {
+        // Still under the retired scope: wait for the replacement.
+        WidgetsBinding.instance
+          ..addPostFrameCallback(
+            (_) => _focusSafeTarget(frame: frame + 1, announce: announce),
+          )
+          ..ensureVisualUpdate();
+        return;
+      }
+      if (identical(heading.enclosingScope, _gridScope) &&
+          heading.canRequestFocus) {
+        heading.requestFocus();
+        if (announce) _announceClosed();
+        unawaited(
+          Scrollable.ensureVisible(
+            headingContext,
+            alignmentPolicy: ScrollPositionAlignmentPolicy.keepVisibleAtStart,
+          ),
+        );
+        return;
+      }
+    }
+    final region = _regionFocus;
+    if (region.context?.mounted == true && region.parent != null) {
+      region.requestFocus();
+      if (announce) _announceClosed();
+    }
+  }
+
+  /// The one neutral announcement, naming no asset. After a 401 the
+  /// reauthentication live region is the only announcement.
+  void _announceClosed() {
+    if (_reauthenticationRequired) return;
+    unawaited(
+      SemanticsService.sendAnnouncement(
+        View.of(context),
+        'Preview closed',
+        Directionality.of(context),
+      ),
+    );
+  }
+
   bool _isCurrentSession() => mounted && widget.isSessionActive(widget.session);
+
+  /// A grid scope hands Tab and the arrow keys to the surrounding controls at
+  /// its edges, so the keyboard can leave the tiles for Account and navigation.
+  static FocusScopeNode _newGridScope() => FocusScopeNode(
+    debugLabel: 'photos-library-grid',
+    traversalEdgeBehavior: TraversalEdgeBehavior.parentScope,
+    directionalTraversalEdgeBehavior: TraversalEdgeBehavior.parentScope,
+  );
+
+  /// Called by a viewer that retires on its own, with the epoch it opened in.
+  /// The scope that holds the remembered tile stops taking focus at once, so
+  /// the pop cannot restore it; a fresh scope replaces it after the frame.
+  /// Returns false when [epoch] is stale, so the caller must do nothing more.
+  bool _retireGridScope(int epoch) {
+    if (_gridScopesDisposed || epoch != _gridEpoch) return false;
+    _gridScope.canRequestFocus = false;
+    if (_gridBumpScheduled) return true;
+    _gridBumpScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _gridBumpScheduled = false;
+      if (!mounted || epoch != _gridEpoch) return;
+      final retired = _gridScope;
+      setState(() {
+        _retiredGridScopes.add(retired);
+        _gridScope = _newGridScope();
+        _gridEpoch++;
+      });
+      // The rebuild detaches it; a node that is still listed is disposed once.
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (_retiredGridScopes.remove(retired)) retired.dispose();
+      });
+    });
+    return true;
+  }
 
   void _onThumbnailChanged(
     PhotosLibraryThumbnailLoader thumbnails,
@@ -1400,9 +1576,25 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
     }
   }
 
+  /// Lets the open still preview re-read its order, after the frame when a
+  /// build is running, because the loader can change while the tree is built.
+  void _notifyStillOrderChanged() {
+    final changes = _stillOrderChanges;
+    if (changes == null) return;
+    if (WidgetsBinding.instance.schedulerPhase ==
+        SchedulerPhase.persistentCallbacks) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && identical(_stillOrderChanges, changes)) changes.value++;
+      });
+    } else {
+      changes.value++;
+    }
+  }
+
   void _onLoaderChanged(PhotosLibraryMonthLoader owner) {
     if (_clearing || !mounted || !identical(owner, _loader)) return;
     _previewOwnership.recheck();
+    _notifyStillOrderChanged();
     if (!_isCurrentSession()) {
       _clearForSessionLoss();
       return;
@@ -1958,6 +2150,25 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
     final loadOlder = active == null
         ? null
         : () => unawaited(_loadOlderMonth(loader, session, generation, active));
+    // The scope wraps the month body only; the status, Retry and the
+    // reauthentication notice stay outside it, so they can always take focus.
+    _monthBodyShown = false;
+    Widget body() {
+      _monthBodyShown = true;
+      return FocusScope.withExternalFocusNode(
+        focusScopeNode: _gridScope,
+        child: _renderMonthBody(
+          context,
+          active!,
+          items!,
+          loadOlder!,
+          loader,
+          generation,
+          accepted,
+        ),
+      );
+    }
+
     final Widget content;
     if (!_isCurrentSession()) {
       content = _reauthenticationMessage();
@@ -1977,15 +2188,7 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
                     serverWasEmpty: loader.isServerEmptyMonth(active),
                     loadOlder: loadOlder,
                   )
-                : _renderMonthBody(
-                    context,
-                    active,
-                    items,
-                    loadOlder!,
-                    loader,
-                    generation,
-                    accepted,
-                  ),
+                : body(),
           ),
           SizedBox(
             height: 180,
@@ -2021,15 +2224,7 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
                 serverWasEmpty: loader.isServerEmptyMonth(active),
                 loadOlder: loadOlder,
               )
-            : _renderMonthBody(
-                context,
-                active,
-                items,
-                loadOlder!,
-                loader,
-                generation,
-                accepted,
-              );
+            : body();
       } else {
         content = _scrollableStatus(
           const PhotosLibraryStatusView(status: PhotosLibraryLoading()),
@@ -2041,7 +2236,11 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
         resetMissingMonthRetries: true,
         preserveDeferredRetryIntent: true,
       ),
-      child: content,
+      child: Focus(
+        focusNode: _regionFocus,
+        includeSemantics: false,
+        child: content,
+      ),
     );
   }
 
@@ -2069,6 +2268,9 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
       acceptedMonth: accepted,
       ownerGeneration: generation,
       scrollIdentity: _monthScrollIdentity,
+      headingFocus: _headingFocus,
+      semanticsEpoch: _gridEpoch,
+      tileReturn: _tileReturn,
       onLoadOlder: owner.monthKeys.indexOf(key) + 1 < owner.monthKeys.length
           ? loadOlder
           : null,
@@ -2125,56 +2327,203 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
         !owner.containsAcceptedItem(accepted, item)) {
       return;
     }
-    unawaited(
-      Navigator.of(context).push<void>(
-        MaterialPageRoute<void>(
-          // A route transition paints a cached snapshot of the page, so a photo revoked
-          // while the route animates would stay on screen until the animation ends.
-          allowSnapshotting: false,
-          builder: (_) => PhotosLibraryStillPreview(
+    final epoch = _gridEpoch;
+    final current = ValueNotifier<PhotosTimelineBucketItem>(item);
+    final hold = ValueNotifier<DateTime?>(null);
+    final routeGone = Completer<void>();
+    var retired = false;
+    late final _StillPreviewRoute route;
+    PhotosLibraryStillOrder? readOrder() => route.isActive
+        ? _stillOrder(
+            current: current.value,
+            owner: owner,
+            accepted: accepted,
             session: session,
-            item: item,
-            isSessionActive: widget.isSessionActive,
-            ownershipChanges: _previewOwnership,
-            isCurrent: () =>
-                mounted &&
-                !_disposedForPreview &&
-                identical(owner, _loader) &&
-                identical(session, widget.session) &&
-                generation == _loadGeneration &&
-                owner.containsAcceptedItem(accepted, item),
-            createClient: createClient,
-            now: widget.now ?? DateTime.now,
-            retryDeadline: () => _previewRetryDeadline(session, item),
-            onRetryAfter: (deadline) {
-              final key = _previewRetryKey(session, item);
-              final previous = _previewRetryDeadlines[key];
-              if (previous == null || deadline.isAfter(previous)) {
-                _previewRetryDeadlines[key] = deadline;
-              }
-            },
-            onAssetDenied: () {
-              if (!mounted ||
-                  !identical(owner, _loader) ||
-                  !identical(session, widget.session) ||
-                  generation != _loadGeneration ||
-                  !owner.containsAcceptedItem(accepted, item)) {
-                return;
-              }
-              if (owner.removeAcceptedItem(accepted, item)) {
-                _thumbnailLoader?.evict(item.id);
-              }
-            },
-            onReauthenticationRequired: () {
-              unawaited(
-                _handleThumbnailReauthentication(owner, session, generation),
-              );
-            },
-          ),
+            generation: generation,
+          )
+        : null;
+    var moves = 0;
+    bool move(PhotosLibraryStillDirection direction) {
+      final moved = _moveStill(current, readOrder, direction);
+      if (moved) moves++;
+      return moved;
+    }
+
+    final changes = ValueNotifier<int>(0);
+    _stillOrderChanges = changes;
+    final rebuild = Listenable.merge([current, changes]);
+    route = _StillPreviewRoute(
+      onDispose: () {
+        if (identical(_stillOrderChanges, changes)) _stillOrderChanges = null;
+        changes.dispose();
+        routeGone.complete();
+      },
+      builder: (context) => ListenableBuilder(
+        listenable: rebuild,
+        builder: (context, _) => _stillPreview(
+          owner: owner,
+          accepted: accepted,
+          session: session,
+          generation: generation,
+          item: current.value,
+          createClient: createClient,
+          hold: hold,
+          order: readOrder(),
+          monthLabel: _monthLabel(context, accepted),
+          onMove: move,
+          onRetire: () {
+            if (retired || !_retireGridScope(epoch)) return;
+            retired = true;
+            _awaitSafeTarget(route, routeGone.future);
+          },
         ),
       ),
     );
+    widget.stillPreviewDriver?.attach(move, readOrder);
+    unawaited(Navigator.of(context).push<void>(route));
+    // A manual Back returns to the tile last shown. An automatic dismissal has
+    // set [retired] first and keeps group 3's safe target.
+    unawaited(
+      route.popped.then<void>((_) {
+        if (retired) return;
+        final target = current.value;
+        // Each pass asks again: a dialog or cover pushed since, or a screen
+        // moved away, owns focus and the scroll now.
+        bool valid() =>
+            !_disposedForPreview &&
+            mounted &&
+            ModalRoute.of(context)?.isCurrent == true &&
+            !retired &&
+            _isCurrentSession() &&
+            epoch == _gridEpoch &&
+            identical(owner, _loader) &&
+            identical(session, widget.session) &&
+            generation == _loadGeneration &&
+            owner.containsAcceptedItem(accepted, target);
+        unawaited(
+          _tileReturn.show(target, scroll: moves > 0, valid: valid).then((
+            shown,
+          ) {
+            if (!shown && !retired) _focusSafeTarget(announce: false);
+          }),
+        );
+      }),
+    );
   }
+
+  /// The stills of the accepted month in grid order around [current].
+  /// Null when the month, session or screen has moved on.
+  PhotosLibraryStillOrder? _stillOrder({
+    required PhotosTimelineBucketItem current,
+    required PhotosLibraryMonthLoader owner,
+    required PhotosLibraryAcceptedMonth accepted,
+    required AccountSession session,
+    required int generation,
+  }) {
+    final items = owner.acceptedMonths[accepted];
+    if (items == null ||
+        !mounted ||
+        !_isCurrentSession() ||
+        !identical(owner, _loader) ||
+        !identical(session, widget.session) ||
+        generation != _loadGeneration) {
+      return null;
+    }
+    return PhotosLibraryStillOrder(photosLibraryRenderedStills(items), current);
+  }
+
+  /// Moves a route's current item to the adjacent still in grid order.
+  /// Returns false at an edge or when the month, session or screen has moved on.
+  bool _moveStill(
+    ValueNotifier<PhotosTimelineBucketItem> current,
+    PhotosLibraryStillOrder? Function() readOrder,
+    PhotosLibraryStillDirection direction,
+  ) {
+    final order = readOrder();
+    final to = direction == PhotosLibraryStillDirection.next
+        ? order?.next
+        : order?.previous;
+    if (to == null) return false;
+    current.value = to;
+    return true;
+  }
+
+  /// The month heading the grid shows for [accepted].
+  String _monthLabel(
+    BuildContext context,
+    PhotosLibraryAcceptedMonth accepted,
+  ) => MaterialLocalizations.of(context).formatMonthYear(
+    DateTime(
+      int.parse(accepted.key.substring(0, 4)),
+      int.parse(accepted.key.substring(5, 7)),
+    ),
+  );
+
+  /// A viewer for [item], with every callback bound to that item alone.
+  Widget _stillPreview({
+    required PhotosLibraryMonthLoader owner,
+    required PhotosLibraryAcceptedMonth accepted,
+    required AccountSession session,
+    required int generation,
+    required PhotosTimelineBucketItem item,
+    required PhotosLibraryPreviewClientFactory createClient,
+    required ValueNotifier<DateTime?> hold,
+    required PhotosLibraryStillOrder? order,
+    required String monthLabel,
+    required bool Function(PhotosLibraryStillDirection direction) onMove,
+    required VoidCallback onRetire,
+  }) => PhotosLibraryStillPreview(
+    session: session,
+    item: item,
+    onAutomaticRetire: onRetire,
+    order: order,
+    monthLabel: monthLabel,
+    onMove: onMove,
+    isSessionActive: widget.isSessionActive,
+    ownershipChanges: _previewOwnership,
+    isCurrent: () =>
+        mounted &&
+        !_disposedForPreview &&
+        identical(owner, _loader) &&
+        identical(session, widget.session) &&
+        generation == _loadGeneration &&
+        owner.containsAcceptedItem(accepted, item),
+    createClient: createClient,
+    now: widget.now ?? DateTime.now,
+    retryDeadline: () {
+      final own = _previewRetryDeadline(session, item);
+      final viewer = hold.value;
+      final now = (widget.now ?? DateTime.now)();
+      if (viewer == null || !viewer.isAfter(now)) return own;
+      return own != null && own.isAfter(viewer) ? own : viewer;
+    },
+    onViewerHold: (deadline) {
+      final held = hold.value;
+      if (held == null || deadline.isAfter(held)) hold.value = deadline;
+    },
+    onRetryAfter: (deadline) {
+      final key = _previewRetryKey(session, item);
+      final previous = _previewRetryDeadlines[key];
+      if (previous == null || deadline.isAfter(previous)) {
+        _previewRetryDeadlines[key] = deadline;
+      }
+    },
+    onAssetDenied: () {
+      if (!mounted ||
+          !identical(owner, _loader) ||
+          !identical(session, widget.session) ||
+          generation != _loadGeneration ||
+          !owner.containsAcceptedItem(accepted, item)) {
+        return;
+      }
+      if (owner.removeAcceptedItem(accepted, item)) {
+        _thumbnailLoader?.evict(item.id);
+      }
+    },
+    onReauthenticationRequired: () {
+      unawaited(_handleThumbnailReauthentication(owner, session, generation));
+    },
+  );
 
   Future<void> _handleThumbnailReauthentication(
     PhotosLibraryMonthLoader owner,

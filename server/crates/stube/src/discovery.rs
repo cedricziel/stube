@@ -9,6 +9,7 @@ use axum::http::header::{CACHE_CONTROL, CONTENT_TYPE};
 use axum::response::{IntoResponse, Response};
 use serde::Serialize;
 use serde_json::Value;
+use stube_sdk::search::EmbeddingSpace;
 use stube_sdk::{CORE_ID, StartupOrder};
 use url::Url;
 
@@ -140,6 +141,30 @@ impl DiscoveryBuilder {
     }
 }
 
+/// The `search` capability object. `source_types` lists the `<module>/<type>` kinds
+/// registered as search sources by instance-enabled modules; the member is left out when
+/// there are none, so a server without sources serves the document it always served and
+/// clients read an absent member as unsupported. Per-household enablement is not in it,
+/// since the document is the same for every caller.
+#[must_use]
+pub fn search_capability(
+    languages: &[&str],
+    semantic_spaces: &[EmbeddingSpace],
+    source_types: &[String],
+) -> Value {
+    let mut search = serde_json::json!({
+        "full_text": true,
+        "languages": languages,
+        "semantic_spaces": semantic_spaces.iter().map(|space| {
+            serde_json::json!({"name": space.name, "dimension": space.dimension})
+        }).collect::<Vec<_>>(),
+    });
+    if !source_types.is_empty() {
+        search["source_types"] = serde_json::json!(source_types);
+    }
+    search
+}
+
 /// Whether `name` matches `[a-z][a-z0-9-]*`.
 fn is_member_name(name: &str) -> bool {
     name.as_bytes().first().is_some_and(u8::is_ascii_lowercase)
@@ -252,5 +277,55 @@ mod tests {
                 "{name}"
             );
         }
+    }
+
+    fn kinds(kinds: &[&str]) -> Vec<String> {
+        kinds.iter().map(|kind| (*kind).to_owned()).collect()
+    }
+
+    #[test]
+    fn search_capability_lists_registered_source_types() {
+        let search = search_capability(&["english"], &[], &kinds(&["files/file", "photos/asset"]));
+
+        assert_eq!(
+            search["source_types"],
+            serde_json::json!(["files/file", "photos/asset"])
+        );
+        assert_eq!(search["full_text"], true);
+        assert_eq!(search["languages"], serde_json::json!(["english"]));
+    }
+
+    #[test]
+    fn search_capability_omits_a_kind_whose_module_registers_no_source() {
+        // The same module versions, but Photos registers no source: its kind is not
+        // listed, and with no source at all the member is absent.
+        let without_photos = search_capability(&[], &[], &kinds(&["files/file"]));
+        let listed = without_photos["source_types"].as_array().unwrap();
+        assert!(
+            !listed.contains(&serde_json::json!("photos/asset")),
+            "{listed:?}"
+        );
+
+        assert!(
+            search_capability(&[], &[], &[])
+                .get("source_types")
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn absent_source_types_member_is_backwards_compatible() {
+        let space = EmbeddingSpace::new("clip-vit-b32", 768, 0.3);
+
+        let search = search_capability(&["english"], &[space], &[]);
+
+        assert_eq!(
+            search,
+            serde_json::json!({
+                "full_text": true,
+                "languages": ["english"],
+                "semantic_spaces": [{"name": "clip-vit-b32", "dimension": 768}],
+            })
+        );
     }
 }

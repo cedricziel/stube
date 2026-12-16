@@ -30,6 +30,7 @@ The contract lives in the core-foundation change (`openspec/changes/core-foundat
    | Background work               | `JobKind`, `RecurringJob`                                                      | jobs-and-events              |
    | Emit or react to changes      | `EventType`, `EventSubscriber` (with `backfill: true` to see existing objects) | jobs-and-events              |
    | Search results                | `SearchSource`                                                                 | search-and-activity          |
+   | Search-only hit summaries     | `SearchSource::summaries` (`SearchSummaries`; search only, no resolve)         | photos-online-search         |
    | Links to your objects         | `ObjectResolver`, `ClientSurface`                                              | core-foundation              |
    | Settings forms                | `SettingsSchema`                                                               | core-foundation              |
    | Instance-wide administration  | `RouteSpec` with `with_instance_admin()`, `InstanceSettingsSchema`             | files (D25)                  |
