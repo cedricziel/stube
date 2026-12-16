@@ -621,7 +621,12 @@ void main() {
           final accepted = rig.months.last.captureAcceptedMonth(_monthKey)!;
 
           expect(rig.viewerImage, findsNothing, reason: reason);
-          expect(tester.takeAnnouncements(), isEmpty, reason: reason);
+          expect(
+            [for (final a in tester.takeAnnouncements()) a.message],
+            // A keyed replacement disposes the dismissed Library: state 4.
+            keyed ? <String>[] : ['Preview closed'],
+            reason: '$reason: the one neutral announcement',
+          );
           final loader = rig.months.last;
           for (final item in [_a, _b]) {
             expect(loader.containsAcceptedItem(accepted, item), isTrue);
@@ -733,7 +738,11 @@ void main() {
 
         expect(frame.seen, isTrue, reason: '$lever: the gate was revoked');
         expect(frame.leaks, isEmpty, reason: '$lever: first revoked frame');
-        expect(tester.takeAnnouncements(), isEmpty, reason: lever);
+        expect(
+          [for (final a in tester.takeAnnouncements()) a.message],
+          lever == 'keyed session' ? <String>[] : ['Preview closed'],
+          reason: '$lever: the one neutral announcement',
+        );
         semantics.dispose();
         await tester.pumpWidget(const SizedBox());
       }

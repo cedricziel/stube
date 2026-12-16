@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/scheduler.dart' show SchedulerPhase;
+import 'package:flutter/semantics.dart' show SemanticsService;
 import 'package:material_ui/material_ui.dart';
 import 'package:stube_core/stube_core.dart';
 import 'package:stube_ui/stube_ui.dart';
@@ -478,6 +479,7 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
       if (identical(heading.enclosingScope, _gridScope) &&
           heading.canRequestFocus) {
         heading.requestFocus();
+        _announceClosed();
         unawaited(
           Scrollable.ensureVisible(
             headingContext,
@@ -490,7 +492,21 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
     final region = _regionFocus;
     if (region.context?.mounted == true && region.parent != null) {
       region.requestFocus();
+      _announceClosed();
     }
+  }
+
+  /// The one neutral announcement, naming no asset. After a 401 the
+  /// reauthentication live region is the only announcement.
+  void _announceClosed() {
+    if (_reauthenticationRequired) return;
+    unawaited(
+      SemanticsService.sendAnnouncement(
+        View.of(context),
+        'Preview closed',
+        Directionality.of(context),
+      ),
+    );
   }
 
   bool _isCurrentSession() => mounted && widget.isSessionActive(widget.session);
