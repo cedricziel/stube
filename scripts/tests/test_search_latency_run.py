@@ -67,7 +67,18 @@ if args[:1] == ["test"]:
     if mode == "two-tests":
         print("running 2 tests\\n\\ntest result: ok. 2 passed; 0 failed; 0 ignored")
         sys.exit(0)
-    if exact == "search_latency_timing":
+    if exact == "search_latency_proof":
+        scenario = os.environ["STUBE_LATENCY_SCENARIO"]
+        build = os.environ["STUBE_LATENCY_BUILD"]
+        directory = os.environ["STUBE_LATENCY_PROOF_DIR"]
+        if mode == "proof-fails":
+            sys.stderr.write("fake proof: a plan did not bind\\n")
+            sys.exit(1)
+        if not (mode == "skip-proof" and scenario == "hybrid-hnsw" and build == "candidate"):
+            open(os.path.join(directory, build + "-" + scenario + ".json"), "w").write("{}")
+        if mode == "extra-proof" and scenario == "lexical" and build == "baseline":
+            open(os.path.join(directory, "extra.json"), "w").write("{}")
+    elif exact == "search_latency_timing":
         scenario = os.environ["STUBE_LATENCY_SCENARIO"]
         sequence = os.environ["STUBE_LATENCY_SEQUENCE"]
         directory = os.environ["STUBE_LATENCY_RECORD_DIR"]
@@ -231,12 +242,29 @@ class Case(unittest.TestCase):
 
 
 class PositiveTest(Case):
-    def test_valid_input_measures_exactly_the_twelve_blocks_and_the_gate_with_arguments_preserved(self) -> None:
+    def test_valid_input_proves_six_runs_then_measures_exactly_the_twelve_blocks_and_the_gate(self) -> None:
         result = self.gate()
 
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        runs = self.measuring()
-        self.assertEqual(len(runs), 13)
+        every = self.measuring()
+        self.assertEqual(len(every), 19)
+        proofs, runs = every[:6], every[6:]
+        proof_args = ["test", "--locked", "--release", "-p", "stube", "--test", "search_latency", "--", "--ignored", "--exact", "search_latency_proof", "--test-threads=1"]
+        self.assertEqual([proof["args"] for proof in proofs], [proof_args] * 6)
+        self.assertEqual(
+            [(proof["env"]["STUBE_LATENCY_SCENARIO"], proof["env"]["STUBE_LATENCY_BUILD"]) for proof in proofs],
+            [(scenario, build) for scenario in ("lexical", "hybrid-exact", "hybrid-hnsw") for build in ("baseline", "candidate")],
+        )
+        for proof in proofs:
+            env = proof["env"]
+            self.assertEqual(env["STUBE_LATENCY_PROOF_DIR"], str(self.root / "out" / "proofs"))
+            self.assertEqual(env["STUBE_LATENCY_CHILD_TIMEOUT_SECS"], "900")
+            for timing_only in ("STUBE_LATENCY_SEQUENCE", "STUBE_LATENCY_RECORD_DIR"):
+                self.assertNotIn(timing_only, env)
+            same_build = [run["env"] for run in runs[:12] if run["env"]["STUBE_LATENCY_BUILD"] == env["STUBE_LATENCY_BUILD"]]
+            for name in [key for key in env if key.startswith("STUBE_LATENCY_BIND_")] + ["STUBE_LATENCY_REVISION", "STUBE_LATENCY_TREE"]:
+                self.assertEqual({timing[name] for timing in same_build}, {env[name]}, name)
+        self.assertEqual(len([key for key in proofs[0]["env"] if key.startswith("STUBE_LATENCY_BIND_")]), 11)
         expected = ["test", "--locked", "--release", "-p", "stube", "--test", "search_latency", "--", "--ignored", "--exact", "search_latency_timing", "--test-threads=1"]
         self.assertEqual([run["args"] for run in runs[:12]], [expected] * 12)
         order = [(run["env"]["STUBE_LATENCY_SCENARIO"], run["env"]["STUBE_LATENCY_SEQUENCE"], run["env"]["STUBE_LATENCY_BUILD"]) for run in runs[:12]]
@@ -251,6 +279,7 @@ class PositiveTest(Case):
         self.assertEqual(runs[0]["env"]["STUBE_LATENCY_BIND_CARGO_COMMAND"], "cargo " + " ".join(expected))
         out = self.root / "out"
         self.assertEqual(len(list((out / "records").glob("*.json"))), 12)
+        self.assertEqual(sorted(path.name for path in (out / "proofs").glob("*.json")), sorted(f"{build}-{scenario}.json" for scenario in ("lexical", "hybrid-exact", "hybrid-hnsw") for build in ("baseline", "candidate")))
         self.assertEqual((out / "STATUS").read_text().splitlines(), ["run=1-1", "state=complete"])
         self.assertIn("manifest_digest=" + DIGEST_MANIFEST, (out / "image-baseline.txt").read_text())
         self.assertEqual(list(self.tmpdir.glob("search-latency.*")), [], "the run's own directory is removed")
@@ -354,6 +383,9 @@ class FalseSuccessTest(Case):
             ({"FAKE_MODE": "two-tests"}, "did not run exactly one test"),
             ({"FAKE_MODE": "skip-last-record"}, "left no record"),
             ({"FAKE_MODE": "extra-record"}, "13 records, expected 12"),
+            ({"FAKE_MODE": "proof-fails"}, "proof lexical (baseline) failed"),
+            ({"FAKE_MODE": "skip-proof"}, "proof hybrid-hnsw (candidate) left no record"),
+            ({"FAKE_MODE": "extra-proof"}, "7 proof records, expected 6"),
         ]
         for extra, message in cases:
             with self.subTest(extra=extra):
@@ -363,6 +395,9 @@ class FalseSuccessTest(Case):
                 self.assertIn(message, result.stderr)
                 gates = [call for call in self.measuring() if "search_latency_gate" in call["args"]]
                 self.assertEqual(gates, [], "the gate must not run on an incomplete set")
+                if "proof" in extra["FAKE_MODE"]:
+                    timed = [call for call in self.measuring() if "search_latency_timing" in call["args"]]
+                    self.assertEqual(timed, [], "nothing is timed after a proof that failed or is absent")
                 self.assertEqual((self.root / f"out-{extra['FAKE_MODE']}" / "STATUS").read_text().splitlines()[:2], ["run=1-1", "state=failed"])
 
     def test_the_gate_must_run_exactly_one_test_and_leave_a_fresh_report(self) -> None:
@@ -514,12 +549,12 @@ class PreflightTest(Case):
                 self.assertIn("until a measured value is reviewed", result.stderr)
 
     def test_a_run_that_cannot_fit_the_job_is_refused_before_any_measurement(self) -> None:
-        # 12 blocks of the child limit plus the build budget, against the job's own timeout.
-        fits = {"SEARCH_LATENCY_CHILD_TIMEOUT_SECS": "1790", "SEARCH_LATENCY_BUILD_BUDGET_SECS": "120", "SEARCH_LATENCY_JOB_TIMEOUT_MINUTES": "360"}
+        # 12 blocks and 6 proofs of the child limit plus the build budget, against the job's own timeout.
+        fits = {"SEARCH_LATENCY_CHILD_TIMEOUT_SECS": "1193", "SEARCH_LATENCY_BUILD_BUDGET_SECS": "120", "SEARCH_LATENCY_JOB_TIMEOUT_MINUTES": "360"}
         self.assertEqual(self.run_script("preflight", extra=fits).returncode, 0)
         for name, value in (
-            ("SEARCH_LATENCY_CHILD_TIMEOUT_SECS", "1791"),
-            ("SEARCH_LATENCY_BUILD_BUDGET_SECS", "121"),
+            ("SEARCH_LATENCY_CHILD_TIMEOUT_SECS", "1194"),
+            ("SEARCH_LATENCY_BUILD_BUDGET_SECS", "127"),
             ("SEARCH_LATENCY_JOB_TIMEOUT_MINUTES", "359"),
         ):
             with self.subTest(name=name):
@@ -589,7 +624,7 @@ opt-level = 3
         self.assertNotIn(str(self.base), baseline)
         run = (out / "run.txt").read_text()
         self.assertRegex(run, r"profile_tables_hash=[0-9a-f]{40}")
-        self.assertEqual(len(self.measuring()), 13)
+        self.assertEqual(len(self.measuring()), 19)
 
     def test_a_manifest_that_cannot_be_read_stops_the_run(self) -> None:
         tip = self.with_manifest("broken", "[profile.release\nlto = 1\n")

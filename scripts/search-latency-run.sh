@@ -4,15 +4,18 @@
 # release mode, so it is not meant to run on a developer machine.
 #
 #   preflight                      refuse to start without enough free disk and a Docker daemon
-#   run MAIN_SHA TIP_SHA OUT_DIR   the whole gate: candidate, bound inputs, 12 blocks, report
+#   run MAIN_SHA TIP_SHA OUT_DIR   the whole gate: candidate, bound inputs, 6 proof runs, 12 blocks,
+#                                  report
 #   evidence-found OUT_DIR         print found=true only if OUT_DIR holds THIS workflow run's
 #                                  finished (complete or failed) evidence, never an older run's
 #
 # Every refusal stops the run before any measurement: each command whose failure matters is
 # checked on its own line, nothing relies on the status of a command substitution that is not
 # assigned and checked, and the bound inputs travel in a quoted array, never a split string.
-# A run that executed no test, or that left other than the 12 expected records, is a failure,
-# never a pass.
+# A run that executed no test, or that left other than the 12 expected records or the 6 expected
+# proof records, is a failure, never a pass. The proof runs (untimed, one per scenario and build,
+# on a container that logs plans) come first, under the same bound inputs as the timing blocks:
+# a proof that fails or is absent stops the run before any timing.
 #
 # Build settings: the environment and Cargo configuration that decide how the build behaves
 # are refused when set (`CARGO_PROFILE_*`, `CARGO_BUILD_*`, `CARGO_TARGET_*`, the rustflags and
@@ -30,7 +33,9 @@ SCRIPTS="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 SCENARIOS=(lexical hybrid-exact hybrid-hnsw)
 BLOCK_ORDER=(baseline candidate candidate baseline)
 EXPECTED_RECORDS=12
+EXPECTED_PROOFS=6
 TIMING_ARGS=(test --locked --release -p stube --test search_latency -- --ignored --exact search_latency_timing --test-threads=1)
+PROOF_ARGS=(test --locked --release -p stube --test search_latency -- --ignored --exact search_latency_proof --test-threads=1)
 GATE_ARGS=(test --locked --release -p stube --test search_latency -- --ignored --exact search_latency_gate --test-threads=1)
 MARKER=.owned-by-search-latency-run
 
@@ -108,8 +113,8 @@ preflight() {
   require_setting SEARCH_LATENCY_BUILD_BUDGET_SECS seconds
   require_setting SEARCH_LATENCY_JOB_TIMEOUT_MINUTES minutes
   min="${SEARCH_LATENCY_MIN_FREE_KIB}"
-  [ $((EXPECTED_RECORDS * SEARCH_LATENCY_CHILD_TIMEOUT_SECS + SEARCH_LATENCY_BUILD_BUDGET_SECS)) -le $((SEARCH_LATENCY_JOB_TIMEOUT_MINUTES * 60)) ] \
-    || fail "the job budget is exceeded: ${EXPECTED_RECORDS} x ${SEARCH_LATENCY_CHILD_TIMEOUT_SECS} s of child limit plus ${SEARCH_LATENCY_BUILD_BUDGET_SECS} s of build is more than ${SEARCH_LATENCY_JOB_TIMEOUT_MINUTES} minutes"
+  [ $(((EXPECTED_RECORDS + EXPECTED_PROOFS) * SEARCH_LATENCY_CHILD_TIMEOUT_SECS + SEARCH_LATENCY_BUILD_BUDGET_SECS)) -le $((SEARCH_LATENCY_JOB_TIMEOUT_MINUTES * 60)) ] \
+    || fail "the job budget is exceeded: $((EXPECTED_RECORDS + EXPECTED_PROOFS)) x ${SEARCH_LATENCY_CHILD_TIMEOUT_SECS} s of child limit plus ${SEARCH_LATENCY_BUILD_BUDGET_SECS} s of build is more than ${SEARCH_LATENCY_JOB_TIMEOUT_MINUTES} minutes"
   line=$(df -Pk "${PWD}") || fail "cannot read free disk"
   free=$(printf '%s\n' "${line}" | awk 'NR==2 {print $4}') || fail "cannot read free disk"
   [[ "${free}" =~ ^[0-9]+$ ]] || fail "cannot read free disk"
@@ -280,6 +285,35 @@ run_block() { # build dir scenario sequence out
     || fail "block ${scenario} ${sequence} (${build}) left no record"
 }
 
+# One untimed proof run of one scenario on one build, under the block's bound inputs and
+# identity but no sequence, writing only to the proof directory.
+run_proof() { # build dir scenario out
+  local build="$1" dir="$2" scenario="$3" out="$4" revision tree
+  local log="${out}/logs/proof-${scenario}-${build}.log"
+  local -a bound
+  if [ "${build}" = baseline ]; then bound=("${BASE_BOUND[@]}"); else bound=("${CAND_BOUND[@]}"); fi
+  local expected_lock
+  if [ "${build}" = baseline ]; then expected_lock="${BASE_LOCK}"; else expected_lock="${CAND_LOCK}"; fi
+  check_tree "${dir}" "the ${build} checkout" "${expected_lock}" >/dev/null
+  revision=$(git -C "${dir}" rev-parse HEAD) || fail "cannot read ${build}'s revision"
+  tree=$(git -C "${dir}" rev-parse 'HEAD^{tree}') || fail "cannot read ${build}'s tree"
+  (
+    cd "${dir}"
+    env "${bound[@]}" \
+      "STUBE_LATENCY_BUILD=${build}" \
+      "STUBE_LATENCY_SCENARIO=${scenario}" \
+      "STUBE_LATENCY_REVISION=${revision}" \
+      "STUBE_LATENCY_TREE=${tree}" \
+      "STUBE_LATENCY_PROOF_DIR=${out}/proofs" \
+      "STUBE_LATENCY_CHILD_TIMEOUT_SECS=${SEARCH_LATENCY_CHILD_TIMEOUT_SECS}" \
+      cargo "${PROOF_ARGS[@]}"
+  ) >"${log}" 2>&1 || fail "proof ${scenario} (${build}) failed; see ${log}"
+  check_tree "${dir}" "the ${build} checkout after proof ${scenario}" "${expected_lock}" >/dev/null
+  check_one_test "${log}" "proof ${scenario} (${build})"
+  [ -f "${out}/proofs/${build}-${scenario}.json" ] \
+    || fail "proof ${scenario} (${build}) left no record"
+}
+
 cleanup() {
   local status=$?
   trap - EXIT
@@ -315,7 +349,7 @@ run() {
   if [ -e "${out}" ]; then
     [ -d "${out}" ] && [ -z "$(ls -A "${out}")" ] || fail "OUT_DIR ${out} is not empty: a previous run's artifacts"
   fi
-  mkdir -p "${out}/records" "${out}/logs"
+  mkdir -p "${out}/records" "${out}/proofs" "${out}/logs"
   OUT_DIR="${out}"
   RUN_START=$(date +%s) || fail "cannot read the clock"
   write_status incomplete
@@ -361,6 +395,14 @@ run() {
     echo "child_timeout_secs=${SEARCH_LATENCY_CHILD_TIMEOUT_SECS}"
     echo "${BASE_SETTINGS}"
   } >"${out}/run.txt"
+
+  # The proofs come first: a plan that does not bind stops the run before anything is timed.
+  for scenario in "${SCENARIOS[@]}"; do
+    run_proof baseline "${base}" "${scenario}" "${out}"
+    run_proof candidate "${RUN_DIR}/candidate" "${scenario}" "${out}"
+  done
+  count=$(find "${out}/proofs" -maxdepth 1 -type f -name '*.json' | wc -l | tr -d ' ') || fail "cannot count the proof records"
+  [ "${count}" -eq "${EXPECTED_PROOFS}" ] || fail "${count} proof records, expected ${EXPECTED_PROOFS}"
 
   for scenario in "${SCENARIOS[@]}"; do
     sequence=0
