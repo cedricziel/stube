@@ -12,7 +12,7 @@ use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use stube_db::ModuleTxSource;
-use stube_sdk::authz::{Authz as _, ListedObjects};
+use stube_sdk::authz::ListedObjects;
 use stube_sdk::db::sqlx;
 use stube_sdk::scope::{TxScope, TxSource as _};
 use stube_sdk::{HouseholdId, Jti, Principal, PrincipalKind, Role};
@@ -112,7 +112,7 @@ pub(crate) async fn measure_listing(
             )
             .await
             .map_err(failed)?;
-        cursor = page.next_cursor.clone();
+        cursor.clone_from(&page.next_cursor);
         pages.push(page);
         if cursor.is_none() {
             break;
@@ -407,13 +407,17 @@ mod tests {
             read_counts(&f, f.other).await.unwrap(),
         ];
         let listing = measure_listing(&f, &state, &corpus).await.unwrap();
-        eprintln!("PROOF-EVIDENCE seeded={seeded:?} listing={listing:?}");
         assert_eq!(listing.kind, ListingKind::Explicit);
         assert_eq!((listing.items, listing.matching), (2_000, 2_000));
         assert_eq!(
-            seeded.iter().map(|c| c.documents).collect::<Vec<_>>(),
-            [4_000, 0]
+            seeded
+                .iter()
+                .map(|c| (c.documents, c.embeddings, c.viewer_tuples))
+                .collect::<Vec<_>>(),
+            [(4_000, 4_000, 2_000), (0, 0, 0)]
         );
+        assert_eq!(seeded[0].household, f.home.to_string());
+        assert_eq!(listing.household, f.home.to_string());
 
         for scenario in [Scenario::Lexical, Scenario::HybridExact] {
             let run = proof_run(scenario);
@@ -491,7 +495,6 @@ mod tests {
 
         let counts = read_counts(&f, f.home).await.unwrap();
         let listing = measure_listing(&f, &state, &corpus).await.unwrap();
-        eprintln!("PROOF-EVIDENCE extra-tuple counts={counts:?} listing={listing:?}");
         assert_eq!(counts.viewer_tuples, 2_001);
         assert_eq!((listing.items, listing.matching), (2_001, 2_000));
         let run = proof_run(Scenario::Lexical);

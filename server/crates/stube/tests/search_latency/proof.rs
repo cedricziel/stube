@@ -577,13 +577,13 @@ mod tests {
                 r.seeded.push(counts(HOME, 0, 0));
             }),
             ("one household twice", |r| {
-                r.seeded[1].household = HOME.to_owned()
+                r.seeded[1].household = HOME.to_owned();
             }),
             ("a foreign space", |r| {
-                r.seeded[0].space = "elsewhere".to_owned()
+                r.seeded[0].space = "elsewhere".to_owned();
             }),
             ("rows in the second household", |r| {
-                r.seeded[1].documents = 1
+                r.seeded[1].documents = 1;
             }),
             ("a listing of another household", |r| {
                 r.listing.household = "00000000-0000-7000-8000-000000000003".to_owned();
@@ -602,7 +602,7 @@ mod tests {
             ("a shorter listing", |r| r.listing.items = 1_999),
             ("a longer listing", |r| r.listing.items = 2_001),
             ("a listing of unseeded objects", |r| {
-                r.listing.matching = 1_999
+                r.listing.matching = 1_999;
             }),
             ("a visible length that is not the listing's", |r| {
                 r.requests[4].visible = 2_001;
