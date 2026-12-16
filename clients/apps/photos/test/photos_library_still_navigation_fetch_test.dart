@@ -400,6 +400,11 @@ void main() {
       await screen.openPreview(a);
       screen.move(PhotosLibraryStillDirection.next);
       await settle(tester, done: () => screen.client.requested(b));
+      expect(
+        [for (final a in tester.takeAnnouncements()) a.message],
+        ['Photo 1 of 3', 'Photo 2 of 3'],
+        reason: 'opening and moving announce the position, drained here',
+      );
       expect(tester.takeAnnouncements(), isEmpty, reason: 'B only loads');
       screen.client.answer(a, 429);
       await settle(tester);

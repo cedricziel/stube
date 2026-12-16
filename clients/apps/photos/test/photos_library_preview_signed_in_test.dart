@@ -1543,6 +1543,11 @@ void main() {
         );
         expectFrame();
       }
+      expect(
+        [for (final a in tester.takeAnnouncements()) a.message],
+        ['Photo 1 of 40', if (dismissal.moved) 'Photo 2 of 40'],
+        reason: 'opening and moving announce the position, drained here',
+      );
       final provider = dismissal.grid
           ? await _visibleDecodedPreview(tester)
           : null;
@@ -1753,6 +1758,11 @@ void main() {
       driver.debugMoveStillPreview(PhotosLibraryStillDirection.next);
       await tester.pump();
       await settle(tester, done: () => _previewRequests(client).length == 2);
+      expect(
+        [for (final a in tester.takeAnnouncements()) a.message],
+        ['Photo 1 of 40', 'Photo 2 of 40'],
+        reason: 'opening and moving announce the position, drained here',
+      );
       held[b.id]!.complete(_typedProblem(403));
       await settle(tester, done: () => observer.pops == 1);
       await tester.pumpAndSettle();

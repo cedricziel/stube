@@ -437,6 +437,13 @@ void main() {
           final first = await rig.session('household');
           final second = await rig.session('household');
           await rig.openAndMove(first, keyed: keyed, showB: false);
+          expect(
+            [for (final a in tester.takeAnnouncements()) a.message],
+            ['Photo 1 of 3', 'Photo 2 of 3'],
+            reason:
+                'keyed=$keyed late $late: opening and moving announce the '
+                'position, drained here',
+          );
           // The old loader is disposed by the session change; nothing may
           // touch it or notify through it afterwards.
           final old = rig.months.last;
@@ -488,6 +495,11 @@ void main() {
           await tester.pump();
           await settle(tester, done: () => rig.client.requests.length == 4);
           expect(rig.client.requests.skip(2), [_a.id, _b.id], reason: reason);
+          expect(
+            [for (final a in tester.takeAnnouncements()) a.message],
+            ['Photo 1 of 3', 'Photo 2 of 3'],
+            reason: '$reason: reopening and moving announce the position again',
+          );
           await tester.pumpWidget(const SizedBox());
         }
       }

@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/scheduler.dart' show SchedulerPhase;
 import 'package:material_ui/material_ui.dart';
 import 'package:stube_core/stube_core.dart';
 import 'package:stube_ui/stube_ui.dart';
@@ -44,6 +45,23 @@ class _PhotosLibraryPreviewOwnership extends ValueNotifier<int> {
   void invalidate() => value++;
 
   void recheck() => notifyListeners();
+}
+
+/// The route of one open still preview.
+class _StillPreviewRoute extends MaterialPageRoute<void> {
+  _StillPreviewRoute({required super.builder, required this.onDispose})
+    // A route transition paints a cached snapshot of the page, so a photo revoked
+    // while the route animates would stay on screen until the animation ends.
+    : super(allowSnapshotting: false);
+
+  /// Called once, when the route is disposed.
+  final VoidCallback onDispose;
+
+  @override
+  void dispose() {
+    onDispose();
+    super.dispose();
+  }
 }
 
 class _PhotosLibraryEmptyTraversal {
@@ -158,6 +176,10 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
   late PhotosLibraryMonthLoader _loader;
   PhotosLibraryThumbnailLoader? _thumbnailLoader;
   final _previewOwnership = _PhotosLibraryPreviewOwnership();
+
+  /// Tells the open still preview's route that the accepted month changed. It
+  /// carries no data: the route re-reads the order. The route disposes it.
+  ValueNotifier<int>? _stillOrderChanges;
   final _previewRetryDeadlines = <String, DateTime>{};
   var _disposedForPreview = false;
   var _indexAccepted = false;
@@ -291,6 +313,7 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
     _loader.dispose();
     _thumbnailLoader?.dispose();
     _previewOwnership.dispose();
+    _stillOrderChanges = null;
     for (final waiter in _refreshWaiters) {
       if (!waiter.isCompleted) waiter.complete();
     }
@@ -1406,9 +1429,25 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
     }
   }
 
+  /// Lets the open still preview re-read its order, after the frame when a
+  /// build is running, because the loader can change while the tree is built.
+  void _notifyStillOrderChanged() {
+    final changes = _stillOrderChanges;
+    if (changes == null) return;
+    if (WidgetsBinding.instance.schedulerPhase ==
+        SchedulerPhase.persistentCallbacks) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && identical(_stillOrderChanges, changes)) changes.value++;
+      });
+    } else {
+      changes.value++;
+    }
+  }
+
   void _onLoaderChanged(PhotosLibraryMonthLoader owner) {
     if (_clearing || !mounted || !identical(owner, _loader)) return;
     _previewOwnership.recheck();
+    _notifyStillOrderChanged();
     if (!_isCurrentSession()) {
       _clearForSessionLoss();
       return;
@@ -2133,23 +2172,7 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
     }
     final current = ValueNotifier<PhotosTimelineBucketItem>(item);
     final hold = ValueNotifier<DateTime?>(null);
-    final route = MaterialPageRoute<void>(
-      // A route transition paints a cached snapshot of the page, so a photo revoked
-      // while the route animates would stay on screen until the animation ends.
-      allowSnapshotting: false,
-      builder: (_) => ValueListenableBuilder<PhotosTimelineBucketItem>(
-        valueListenable: current,
-        builder: (_, shown, _) => _stillPreview(
-          owner: owner,
-          accepted: accepted,
-          session: session,
-          generation: generation,
-          item: shown,
-          createClient: createClient,
-          hold: hold,
-        ),
-      ),
-    );
+    late final _StillPreviewRoute route;
     PhotosLibraryStillOrder? readOrder() => route.isActive
         ? _stillOrder(
             current: current.value,
@@ -2159,10 +2182,33 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
             generation: generation,
           )
         : null;
-    widget.stillPreviewDriver?.attach(
-      (direction) => _moveStill(current, readOrder, direction),
-      readOrder,
+    bool move(PhotosLibraryStillDirection direction) =>
+        _moveStill(current, readOrder, direction);
+    final changes = ValueNotifier<int>(0);
+    _stillOrderChanges = changes;
+    final rebuild = Listenable.merge([current, changes]);
+    route = _StillPreviewRoute(
+      onDispose: () {
+        if (identical(_stillOrderChanges, changes)) _stillOrderChanges = null;
+        changes.dispose();
+      },
+      builder: (context) => ListenableBuilder(
+        listenable: rebuild,
+        builder: (context, _) => _stillPreview(
+          owner: owner,
+          accepted: accepted,
+          session: session,
+          generation: generation,
+          item: current.value,
+          createClient: createClient,
+          hold: hold,
+          order: readOrder(),
+          monthLabel: _monthLabel(context, accepted),
+          onMove: move,
+        ),
+      ),
     );
+    widget.stillPreviewDriver?.attach(move, readOrder);
     unawaited(Navigator.of(context).push<void>(route));
   }
 
@@ -2203,6 +2249,17 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
     return true;
   }
 
+  /// The month heading the grid shows for [accepted].
+  String _monthLabel(
+    BuildContext context,
+    PhotosLibraryAcceptedMonth accepted,
+  ) => MaterialLocalizations.of(context).formatMonthYear(
+    DateTime(
+      int.parse(accepted.key.substring(0, 4)),
+      int.parse(accepted.key.substring(5, 7)),
+    ),
+  );
+
   /// A viewer for [item], with every callback bound to that item alone.
   Widget _stillPreview({
     required PhotosLibraryMonthLoader owner,
@@ -2212,9 +2269,15 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
     required PhotosTimelineBucketItem item,
     required PhotosLibraryPreviewClientFactory createClient,
     required ValueNotifier<DateTime?> hold,
+    required PhotosLibraryStillOrder? order,
+    required String monthLabel,
+    required bool Function(PhotosLibraryStillDirection direction) onMove,
   }) => PhotosLibraryStillPreview(
     session: session,
     item: item,
+    order: order,
+    monthLabel: monthLabel,
+    onMove: onMove,
     isSessionActive: widget.isSessionActive,
     ownershipChanges: _previewOwnership,
     isCurrent: () =>
