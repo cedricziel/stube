@@ -31,10 +31,9 @@ const PAGE: i64 = 200;
 
 /// Adds the asset source, paged by `context` once the module has started.
 pub(crate) fn contribute(contributions: &mut Contributions, context: Arc<OnceLock<ModuleCtx>>) {
-    contributions.add(SearchSource::new(
-        ASSET_TYPE,
-        Arc::new(AssetDocuments(context)),
-    ));
+    contributions.add(
+        SearchSource::new(ASSET_TYPE, Arc::new(AssetDocuments(context))).permission(PERMISSION),
+    );
 }
 
 struct AssetDocuments(Arc<OnceLock<ModuleCtx>>);
@@ -87,7 +86,7 @@ async fn page_in(tx: &mut HouseholdTx, cursor: Option<&str>) -> Result<DocumentP
         "SELECT id, revision, kind, file_name, description, camera_make, camera_model, lens, \
                 taken_local, taken_at, updated_at \
            FROM m_photos.assets \
-          WHERE household_id = core.current_household() AND TRUE \
+          WHERE household_id = core.current_household() AND {ELIGIBLE} \
             AND ($1::uuid IS NULL OR id > $1) \
           ORDER BY id LIMIT $2"
     )))
@@ -119,12 +118,16 @@ pub(crate) fn document(row: &AssetRow) -> Result<IndexDocument, Problem> {
 
 /// The first non-empty line of the description, else the file name.
 fn title_of(description: Option<&str>, file_name: &str) -> String {
-    let _ = (description, MAX_TITLE_BYTES);
-    file_name.to_owned()
+    let line = description
+        .and_then(|text| text.lines().map(str::trim).find(|line| !line.is_empty()))
+        .unwrap_or(file_name);
+    cut(line, MAX_TITLE_BYTES)
 }
 
 fn body_of(row: &AssetRow) -> String {
-    let month: Option<String> = None;
+    let month = row
+        .taken_local
+        .map(|taken| format!("{} {}", taken.month(), taken.year()));
     let video = (row.kind == "video").then(|| "video".to_owned());
     let parts = [
         row.description.clone(),
