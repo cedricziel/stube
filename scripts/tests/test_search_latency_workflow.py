@@ -52,16 +52,46 @@ class WorkflowPolicyTest(unittest.TestCase):
         self.assertNotIn("pull_request", text)
         self.assertNotIn("github.event.pull_request", text)
 
-    def test_the_run_starts_with_the_disk_preflight_and_the_manifest_check(self) -> None:
+    def test_inputs_are_validated_first_and_never_interpolated_into_a_shell(self) -> None:
         text = workflow()
-        self.assertLess(text.index("search-latency-run.sh preflight"), text.index("search-latency-provenance.py"))
-        self.assertIn("SEARCH_LATENCY_MIN_FREE_KIB", RUNNER.read_text())
+        steps = text.split("    steps:\n")[1]
+        self.assertLess(steps.index("Validate the candidate manifest inputs"), steps.index("actions/checkout@"))
+        self.assertIn("^[0-9a-f]{40}$", text)
+        allowed = (
+            r"\s+(MAIN_SHA|STACK_TIP_SHA): \$\{\{ inputs\.(main_sha|stack_tip_sha) \}\}",
+            r"\s+ref: \$\{\{ inputs\.main_sha \}\}",
+        )
+        for line in text.splitlines():
+            if "${{" in line and ("inputs." in line or "github.event" in line):
+                self.assertTrue(any(re.fullmatch(pattern, line) for pattern in allowed), f"an input outside env or ref: {line.strip()}")
+
+    def test_the_run_follows_validation_checkout_preflight_then_the_gate(self) -> None:
+        text = workflow()
+        order = ["Validate the candidate manifest inputs", "actions/checkout@", "Disk preflight", "Run the gate"]
+        positions = [text.index(name) for name in order]
+        self.assertEqual(positions, sorted(positions))
+        self.assertIn("search-latency-run.sh preflight", text)
+
+    def test_only_this_runs_own_finished_evidence_is_uploaded_from_a_run_specific_path(self) -> None:
+        text = workflow()
+        self.assertIn("search-latency-out-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}", text)
+        self.assertIn("search-latency-run.sh evidence-found", text)
+        self.assertIn("steps.evidence.outputs.found == 'true'", text)
+        upload = text[text.index("actions/upload-artifact@"):]
+        self.assertNotIn("if: ${{ always() }}\n", upload.split("with:")[0], "an unconditional always() upload would publish stale evidence")
+        self.assertNotIn("github.workspace }}/out", text)
+
+    def test_the_disk_floor_is_a_repository_variable_not_an_invented_default(self) -> None:
+        self.assertIn("SEARCH_LATENCY_MIN_FREE_KIB: ${{ vars.SEARCH_LATENCY_MIN_FREE_KIB }}", workflow())
+        self.assertNotIn("17000000", workflow() + RUNNER.read_text())
 
 
 class RunnerPolicyTest(unittest.TestCase):
     def test_the_runner_fails_on_any_error_and_never_prints_the_database_url(self) -> None:
         text = RUNNER.read_text()
         self.assertIn("set -euo pipefail", text)
+        self.assertNotIn("env $(", text, "the bound inputs travel in a quoted array")
+        self.assertNotIn("rm -rf \"${", text.replace('rm -rf -- "${RUN_DIR}"', ""), "only the run's own marked directory is removed")
         self.assertNotIn("STUBE_TEST_DATABASE_URL", text)
         self.assertNotIn("set -x", text)
 
