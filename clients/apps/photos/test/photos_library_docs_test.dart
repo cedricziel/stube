@@ -65,7 +65,18 @@ void main() {
     expect(section, contains('Account avatar'));
     expect(section, contains('**7 items**'));
     expect(section, contains('**1 item**'));
-    expect(section, contains('counts the tiles on screen'));
+    expect(
+      section,
+      contains("counts the photos and videos in that month's grid"),
+    );
+    expect(
+      section,
+      contains('including the ones you have not scrolled to yet'),
+    );
+    expect(section, contains('the number goes down'));
+    expect(section, contains('as you scroll'));
+    expect(section, isNot(contains('tiles on screen')));
+    expect(section, isNot(contains('never includes')));
     expect(section, contains('**Sun, Jul 5**'));
     expect(section, contains('full date'));
     expect(section, contains('once for each day'));
