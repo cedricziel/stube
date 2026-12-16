@@ -50,6 +50,11 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "albums",
         sql: include_str!("../migrations/0009_albums.sql"),
     },
+    Migration {
+        version: 10,
+        name: "trashed-by-folder",
+        sql: include_str!("../migrations/0010_trashed_by_folder.sql"),
+    },
 ];
 
 #[cfg(test)]
