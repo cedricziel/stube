@@ -1,9 +1,9 @@
 //! The timing child of the gate (task 2.7, step 6): one block of one scenario on one build,
 //! run by the outer test against a plain container and written as one completion record.
 //!
-//! The child is inert unless the outer test sets [`TIMING_CHILD`] and a loopback
-//! `STUBE_TEST_DATABASE_URL`, so a stray `--ignored` run never measures anything or writes a
-//! record. The statistics are not computed here.
+//! The child requires [`TIMING_CHILD`], a loopback `STUBE_TEST_DATABASE_URL` and
+//! [`TIMING_RECORD`]; run alone it fails with a clear message before it creates a fixture, a
+//! database or a record, never passing silently. The statistics are not computed here.
 
 use std::collections::BTreeMap;
 use std::fs::{self, OpenOptions};
@@ -24,12 +24,17 @@ use crate::record::{
 use crate::seed::{Corpus, EXACT_TOTAL, HNSW_TOTAL};
 use crate::stats::{MEASURED_PER_BLOCK, QUERIES, Scenario};
 
-/// Set by the outer test to the run's nonce; without it the child does nothing.
+/// Set by the outer test to the run's nonce; without it the child fails before it does
+/// anything, never passing silently.
 pub(crate) const TIMING_CHILD: &str = "STUBE_LATENCY_TIMING_CHILD";
 /// The database the test support connects to (an admin URL on the plain container).
-const DATABASE_URL: &str = "STUBE_TEST_DATABASE_URL";
+pub(crate) const DATABASE_URL: &str = "STUBE_TEST_DATABASE_URL";
+/// The fresh file the outer test chose for this child's record.
+pub(crate) const TIMING_RECORD: &str = "STUBE_LATENCY_TIMING_RECORD";
+/// Proof-run variables, which a timing child must never see.
+const PROOF_VARIABLES: [&str; 2] = ["STUBE_LATENCY_PROOF_CHILD", "STUBE_LATENCY_PROOF_RECORD"];
 /// A bound input `<key>` arrives as `STUBE_LATENCY_BIND_<KEY>`.
-const BIND_PREFIX: &str = "STUBE_LATENCY_BIND_";
+pub(crate) const BIND_PREFIX: &str = "STUBE_LATENCY_BIND_";
 
 /// What one timing child has been told to measure.
 #[derive(Debug, PartialEq, Eq)]
@@ -40,7 +45,8 @@ pub(crate) struct Run {
     pub(crate) sequence: usize,
     pub(crate) revision: String,
     pub(crate) tree: String,
-    pub(crate) record_dir: PathBuf,
+    /// The file the record is written to, once.
+    pub(crate) record_path: PathBuf,
     pub(crate) inputs: BTreeMap<String, Input>,
     /// The non-secret parts of the database URL; the URL itself is never stored.
     pub(crate) connection: Connection,
@@ -68,10 +74,10 @@ fn bound_inputs(get: &dyn Fn(&str) -> Option<String>) -> Result<BTreeMap<String,
     Ok(inputs)
 }
 
-/// Reads the child's instructions and runs every check that needs no server. `Ok(None)` is
-/// the inert case; once the guard variable is set, anything missing, inconsistent or failing
-/// a check is an error, before any fixture or record exists.
-pub(crate) fn configure(get: &dyn Fn(&str) -> Option<String>) -> Result<Option<Run>, String> {
+/// Reads the child's instructions and runs every check that needs no server. A missing
+/// guard, or anything missing, inconsistent or failing a check, is an error, before any
+/// fixture or record exists: run alone, the child fails with a clear message.
+pub(crate) fn configure(get: &dyn Fn(&str) -> Option<String>) -> Result<Run, String> {
     configure_with(get, cfg!(debug_assertions))
 }
 
@@ -79,12 +85,17 @@ pub(crate) fn configure(get: &dyn Fn(&str) -> Option<String>) -> Result<Option<R
 pub(crate) fn configure_with(
     get: &dyn Fn(&str) -> Option<String>,
     debug_assertions: bool,
-) -> Result<Option<Run>, String> {
-    let Some(nonce) = get(TIMING_CHILD) else {
-        return Ok(None);
-    };
+) -> Result<Run, String> {
+    let nonce = get(TIMING_CHILD).ok_or_else(|| {
+        format!("{TIMING_CHILD} is not set: this is the timing child of the outer test")
+    })?;
     if nonce.trim().is_empty() {
         return Err(format!("{TIMING_CHILD} is blank"));
+    }
+    if let Some(name) = PROOF_VARIABLES.into_iter().find(|name| get(name).is_some()) {
+        return Err(format!(
+            "{name} is set: a timing child never sees proof variables"
+        ));
     }
     if let Some(name) = CONNECTION_ENVIRONMENT
         .into_iter()
@@ -118,21 +129,23 @@ pub(crate) fn configure_with(
         sequence,
         revision: need("STUBE_LATENCY_REVISION")?,
         tree: need("STUBE_LATENCY_TREE")?,
-        record_dir: PathBuf::from(need("STUBE_LATENCY_RECORD_DIR")?),
+        record_path: PathBuf::from(need(TIMING_RECORD)?),
         inputs: bound_inputs(get)?,
         connection,
     };
     verify_run_only(&run, debug_assertions)?;
-    Ok(Some(run))
+    Ok(run)
 }
 
-/// Writes `record` as `<scenario>-<sequence>.json` in `dir`, atomically and never over an
-/// existing record: the content is written and synced to a private file, then hard-linked
-/// into place, which fails if the name is taken.
-pub(crate) fn write_record(dir: &Path, record: &TimingRecord) -> Result<PathBuf, String> {
-    let name = format!("{}-{}.json", record.scenario, record.sequence);
-    let target = dir.join(&name);
-    let private = dir.join(format!(".{name}.{}.tmp", record.nonce));
+/// Writes `record` to `path`, atomically and never over an existing file: the content is
+/// written and synced to a private file in the same directory, then hard-linked into place,
+/// which fails if `path` is taken.
+pub(crate) fn write_record(path: &Path, record: &TimingRecord) -> Result<(), String> {
+    let name = path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .ok_or("the record path has no file name")?;
+    let private = path.with_file_name(format!(".{name}.{}.tmp", record.nonce));
     let bytes = serde_json::to_vec_pretty(record).map_err(|error| error.to_string())?;
     let mut file = OpenOptions::new()
         .write(true)
@@ -142,10 +155,9 @@ pub(crate) fn write_record(dir: &Path, record: &TimingRecord) -> Result<PathBuf,
     file.write_all(&bytes)
         .and_then(|()| file.sync_all())
         .map_err(|error| format!("cannot write the record: {error}"))?;
-    let linked = fs::hard_link(&private, &target);
+    let linked = fs::hard_link(&private, path);
     let _ = fs::remove_file(&private);
-    linked.map_err(|error| format!("{} was not written: {error}", target.display()))?;
-    Ok(target)
+    linked.map_err(|error| format!("{} was not written: {error}", path.display()))
 }
 
 /// Runs [`verify_timing_run`] and, only if it passes, `measure`. A failed check returns its
@@ -165,9 +177,9 @@ where
 }
 
 /// Reads the server's settings, verifies the run, then measures one block.
-pub(crate) async fn run(run: &Run) -> Result<PathBuf, String> {
+pub(crate) async fn run(run: &Run) -> Result<(), String> {
     let url = std::env::var(DATABASE_URL).map_err(|_| format!("{DATABASE_URL} is not set"))?;
-    let facts = read_server_facts(&url).await?;
+    let facts = read_server_facts(&url, &run.nonce).await?;
     guarded(run, &facts, cfg!(debug_assertions), |verified| {
         measure(run, verified)
     })
@@ -175,7 +187,7 @@ pub(crate) async fn run(run: &Run) -> Result<PathBuf, String> {
 }
 
 /// Seeds the scenario's corpus on a fresh server, measures one block and writes the record.
-async fn measure(run: &Run, _verified: Verified) -> Result<PathBuf, String> {
+async fn measure(run: &Run, _verified: Verified) -> Result<(), String> {
     let total = if run.scenario == Scenario::HybridHnsw {
         HNSW_TOTAL
     } else {
@@ -205,7 +217,7 @@ async fn measure(run: &Run, _verified: Verified) -> Result<PathBuf, String> {
         samples_us,
         inputs: run.inputs.clone(),
     };
-    write_record(&run.record_dir, &record)
+    write_record(&run.record_path, &record)
 }
 
 #[cfg(test)]
@@ -215,20 +227,23 @@ mod tests {
     const TOOLCHAIN: &str = "rustc 1.95.0 (aaaaaaaaa 2026-04-14)\nbinary: rustc\ncommit-hash: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\ncommit-date: 2026-04-14\nhost: x86_64-unknown-linux-gnu\nrelease: 1.95.0\nLLVM version: 21.1.1";
     const HASH: &str = "cccccccccccccccccccccccccccccccccccccccc";
 
+    /// A change that breaks the run's gate, and the text its error must contain.
+    type Corruption = (fn(&mut Run), &'static str);
+
     fn environment(overrides: &[(&str, Option<&str>)]) -> BTreeMap<String, String> {
         let digest = format!("sha256:{}", "d".repeat(64));
         let mut vars: BTreeMap<String, String> = [
             (TIMING_CHILD, "n1"),
             (
                 DATABASE_URL,
-                "postgres://user:secret@127.0.0.1:5555/stube_latency_timing_n1",
+                "postgres://user:secret@127.0.0.1:5555/postgres",
             ),
+            (TIMING_RECORD, "/tmp/records/block.json"),
             ("STUBE_LATENCY_BUILD", "candidate"),
             ("STUBE_LATENCY_SCENARIO", "hybrid-exact"),
             ("STUBE_LATENCY_SEQUENCE", "1"),
             ("STUBE_LATENCY_REVISION", HASH),
             ("STUBE_LATENCY_TREE", HASH),
-            ("STUBE_LATENCY_RECORD_DIR", "/tmp/records"),
             ("STUBE_LATENCY_BIND_IMAGE_TAG", "pgvector/pgvector:test"),
             ("STUBE_LATENCY_BIND_IMAGE_DIGEST", digest.as_str()),
             ("STUBE_LATENCY_BIND_SUPPORT_HASH", HASH),
@@ -260,38 +275,83 @@ mod tests {
     fn configured_as(
         overrides: &[(&str, Option<&str>)],
         debug_assertions: bool,
-    ) -> Result<Option<Run>, String> {
+    ) -> Result<Run, String> {
         let vars = environment(overrides);
         configure_with(&|name| vars.get(name).cloned(), debug_assertions)
     }
 
-    fn configured(overrides: &[(&str, Option<&str>)]) -> Result<Option<Run>, String> {
+    fn configured(overrides: &[(&str, Option<&str>)]) -> Result<Run, String> {
         configured_as(overrides, false)
     }
 
+    fn refuses(overrides: &[(&str, &str)], expected: &str, debug_assertions: bool) {
+        let all: Vec<(&str, Option<&str>)> = overrides
+            .iter()
+            .map(|(key, value)| (*key, Some(*value)))
+            .collect();
+
+        let error = configured_as(&all, debug_assertions).unwrap_err();
+
+        assert!(error.contains(expected), "{expected}: {error}");
+        assert!(!error.contains("secret"), "the URL leaked: {error}");
+    }
+
     #[test]
-    fn the_child_is_inert_without_its_guard() {
-        assert_eq!(configured(&[(TIMING_CHILD, None)]), Ok(None));
+    fn run_alone_the_child_fails_instead_of_passing_silently() {
+        let error = configured(&[(TIMING_CHILD, None)]).unwrap_err();
+
+        assert!(
+            error.contains("STUBE_LATENCY_TIMING_CHILD is not set"),
+            "{error}"
+        );
+        assert!(
+            configured(&[(TIMING_RECORD, None)])
+                .unwrap_err()
+                .contains("is not set")
+        );
+        assert!(
+            configured(&[(DATABASE_URL, None)])
+                .unwrap_err()
+                .contains("is not set")
+        );
+        assert!(
+            configured(&[(TIMING_CHILD, Some(" "))])
+                .unwrap_err()
+                .contains("blank")
+        );
+    }
+
+    #[test]
+    fn a_timing_child_never_sees_proof_variables() {
+        refuses(
+            &[("STUBE_LATENCY_PROOF_CHILD", "n1")],
+            "never sees proof variables",
+            false,
+        );
+        refuses(
+            &[("STUBE_LATENCY_PROOF_RECORD", "/x")],
+            "never sees proof variables",
+            false,
+        );
     }
 
     #[test]
     fn a_guarded_child_reads_its_block_and_every_bound_input() {
-        let run = configured(&[]).unwrap().unwrap();
+        let run = configured(&[]).unwrap();
 
         assert_eq!(run.scenario, Scenario::HybridExact);
         assert_eq!((run.build, run.sequence), (Build::Candidate, 1));
+        assert_eq!(run.record_path, PathBuf::from("/tmp/records/block.json"));
         assert_eq!(run.inputs["rustflags"], Input::Empty);
         assert_eq!(run.inputs["toolchain"], Input::Value(TOOLCHAIN.to_owned()));
         assert_eq!(run.inputs.len(), REQUIRED_INPUTS.len());
-        assert_eq!(run.connection.database, "stube_latency_timing_n1");
+        assert_eq!(run.connection.database, "postgres", "the admin database");
     }
 
     #[test]
     fn a_guarded_child_refuses_anything_off() {
         let bad = |overrides: &[(&str, Option<&str>)]| configured(overrides).unwrap_err();
 
-        assert!(bad(&[(TIMING_CHILD, Some(" "))]).contains("blank"));
-        assert!(bad(&[(DATABASE_URL, None)]).contains("is not set"));
         assert!(bad(&[("STUBE_LATENCY_SCENARIO", Some("nope"))]).contains("unknown scenario"));
         assert!(bad(&[("STUBE_LATENCY_BUILD", Some("baseline"))]).contains("not a Baseline block"));
         assert!(bad(&[("STUBE_LATENCY_SEQUENCE", Some("9"))]).contains("block 9"));
@@ -302,62 +362,35 @@ mod tests {
         assert!(channel.contains("rustc -vV"), "{channel}");
     }
 
-    /// Configures with `overrides` and expects the failure `expected` (and no URL secret in
-    /// it), with nothing created in the record directory.
-    fn refuses(overrides: &[(&str, &str)], expected: &str, debug_assertions: bool) {
-        let dir = tempfile::tempdir().unwrap();
-        let mut all: Vec<(&str, Option<&str>)> = overrides
-            .iter()
-            .map(|(key, value)| (*key, Some(*value)))
-            .collect();
-        all.push(("STUBE_LATENCY_RECORD_DIR", dir.path().to_str()));
-
-        let error = configured_as(&all, debug_assertions).unwrap_err();
-
-        assert!(error.contains(expected), "{expected}: {error}");
-        assert!(!error.contains("secret"), "the URL leaked: {error}");
-        assert_eq!(
-            fs::read_dir(dir.path()).unwrap().count(),
-            0,
-            "nothing written"
-        );
-    }
-
     #[test]
     fn a_connection_that_is_not_plainly_loopback_is_refused() {
-        let ok = "stube_latency_timing_n1";
         let at = |tail: &str| format!("postgres://u:secret@{tail}");
         for (tail, expected) in [
             (
-                format!("127.0.0.1:5555/{ok}?host=evil.example"),
+                "127.0.0.1:5555/postgres?host=evil.example",
                 "query parameters",
             ),
             (
-                format!("127.0.0.1:5555/{ok}?hostaddr=10.0.0.1"),
+                "127.0.0.1:5555/postgres?hostaddr=10.0.0.1",
                 "query parameters",
             ),
             (
-                format!("127.0.0.1:5555/{ok}?options=-c%20x=1"),
+                "127.0.0.1:5555/postgres?options=-c%20x=1",
                 "query parameters",
             ),
             (
-                format!("127.0.0.1:5555/{ok}?sslmode=disable"),
+                "127.0.0.1:5555/postgres?sslmode=disable",
                 "query parameters",
             ),
-            (format!("db.example.com:5432/{ok}"), "not a loopback"),
-            (format!("localhost/{ok}"), "not a loopback"),
-            (format!("127.0.0.1,10.0.0.1/{ok}"), "several or encoded"),
-            (
-                "127.0.0.1:5555/postgres".to_owned(),
-                "not this run's nonce database",
-            ),
+            ("db.example.com:5432/postgres", "not a loopback"),
+            ("127.0.0.1,10.0.0.1/postgres", "several or encoded"),
         ] {
-            refuses(&[(DATABASE_URL, &at(&tail))], expected, false);
+            refuses(&[(DATABASE_URL, &at(tail))], expected, false);
         }
         refuses(
             &[(
                 DATABASE_URL,
-                "postgres://127.0.0.1@evil.example.com/stube_latency_timing_n1",
+                "postgres://127.0.0.1@evil.example.com/postgres",
             )],
             "not a loopback",
             false,
@@ -395,16 +428,9 @@ mod tests {
         let upper = HASH.to_uppercase();
         let zeros = "0".repeat(40);
         let not_hex = "g".repeat(40);
-        refuses(
-            &[("STUBE_LATENCY_REVISION", &upper)],
-            "revision is not a 40-digit lowercase",
-            false,
-        );
-        refuses(
-            &[("STUBE_LATENCY_REVISION", "abc123")],
-            "revision is not a 40-digit lowercase",
-            false,
-        );
+        let revision = "revision is not a 40-digit lowercase";
+        refuses(&[("STUBE_LATENCY_REVISION", &upper)], revision, false);
+        refuses(&[("STUBE_LATENCY_REVISION", "abc123")], revision, false);
         refuses(
             &[("STUBE_LATENCY_REVISION", &zeros)],
             "revision is all zeros",
@@ -422,9 +448,59 @@ mod tests {
         );
     }
 
+    #[test]
+    fn weak_digests_and_hashes_are_refused_each_with_its_own_error() {
+        let upper_digest = format!("sha256:{}", "D".repeat(64));
+        let short_digest = format!("sha256:{}", "d".repeat(63));
+        let zeros = "0".repeat(40);
+        let upper = HASH.to_uppercase();
+        let digest = "image_digest is not sha256: followed by 64 lowercase hex digits";
+        refuses(
+            &[("STUBE_LATENCY_BIND_IMAGE_DIGEST", "sha256:x")],
+            digest,
+            false,
+        );
+        refuses(
+            &[("STUBE_LATENCY_BIND_IMAGE_DIGEST", &short_digest)],
+            digest,
+            false,
+        );
+        refuses(
+            &[("STUBE_LATENCY_BIND_IMAGE_DIGEST", &upper_digest)],
+            digest,
+            false,
+        );
+        refuses(
+            &[("STUBE_LATENCY_BIND_IMAGE_DIGEST", "md5:abc")],
+            "image_digest is not a sha256 digest",
+            false,
+        );
+        let hash = "is not a 40-digit lowercase hex hash";
+        refuses(
+            &[("STUBE_LATENCY_BIND_SUPPORT_HASH", &upper)],
+            &format!("support_hash {hash}"),
+            false,
+        );
+        refuses(
+            &[("STUBE_LATENCY_BIND_SUPPORT_HASH", &zeros)],
+            "support_hash is all zeros",
+            false,
+        );
+        refuses(
+            &[("STUBE_LATENCY_BIND_HARNESS_BLOB", &upper)],
+            &format!("harness_blob {hash}"),
+            false,
+        );
+        refuses(
+            &[("STUBE_LATENCY_BIND_HARNESS_BLOB", &zeros)],
+            "harness_blob is all zeros",
+            false,
+        );
+    }
+
     fn facts() -> ServerFacts {
         ServerFacts {
-            database: "stube_latency_timing_n1".to_owned(),
+            nonce_database_listed: true,
             shared_preload_libraries: String::new(),
             session_preload_libraries: String::new(),
             auto_explain_setting: None,
@@ -432,33 +508,62 @@ mod tests {
         }
     }
 
-    /// Runs `guarded` against `facts`, reporting whether measuring was started.
-    async fn started(facts: &ServerFacts) -> Result<bool, String> {
-        let run = configured(&[]).unwrap().unwrap();
+    /// Whether `guarded` started measuring: the measuring closure writes the record, so the
+    /// file on disk is the evidence. Removing the gate makes the negative cases write it.
+    async fn measured(run: &Run, facts: &ServerFacts) -> Result<bool, String> {
         let invoked = std::sync::atomic::AtomicBool::new(false);
-        let result = guarded(&run, facts, false, |_verified| async {
+        let result = guarded(run, facts, false, |_verified| async {
             invoked.store(true, std::sync::atomic::Ordering::SeqCst);
-            Ok(())
+            let record = TimingRecord {
+                nonce: run.nonce.clone(),
+                build: run.build,
+                revision: run.revision.clone(),
+                tree: run.tree.clone(),
+                scenario: run.scenario.name().to_owned(),
+                sequence: run.sequence,
+                warmups: WARMUPS,
+                queries: Vec::new(),
+                samples_us: Vec::new(),
+                inputs: run.inputs.clone(),
+            };
+            write_record(&run.record_path, &record)
         })
         .await;
-        let invoked = invoked.load(std::sync::atomic::Ordering::SeqCst);
-        result.map(|()| invoked)
+        let written = run.record_path.exists();
+        assert_eq!(written, invoked.load(std::sync::atomic::Ordering::SeqCst));
+        result.map(|()| written)
+    }
+
+    fn run_in(dir: &Path) -> Run {
+        let path = dir.join("block.json");
+        let mut run = configured(&[]).unwrap();
+        run.record_path = path;
+        run
     }
 
     #[tokio::test]
-    async fn a_clean_timing_server_starts_measuring_exactly_once() {
-        assert_eq!(started(&facts()).await, Ok(true));
+    async fn a_clean_timing_server_measures_and_leaves_the_record() {
+        let dir = tempfile::tempdir().unwrap();
+        let run = run_in(dir.path());
+
+        assert_eq!(measured(&run, &facts()).await, Ok(true));
+        let back: TimingRecord =
+            serde_json::from_slice(&fs::read(&run.record_path).unwrap()).unwrap();
+        assert_eq!(back.nonce, "n1");
     }
 
     #[tokio::test]
-    async fn a_wrong_server_never_reaches_the_measuring_code() {
+    async fn a_failed_server_check_stops_before_anything_is_measured_or_written() {
         let wrong = |change: fn(&mut ServerFacts), expected: &str| {
             let mut facts = facts();
             change(&mut facts);
             (facts, expected.to_owned())
         };
         let cases = [
-            wrong(|f| f.database = "postgres".to_owned(), "connected database"),
+            wrong(
+                |f| f.nonce_database_listed = false,
+                "pg_database does not list",
+            ),
             wrong(
                 |f| f.shared_preload_libraries = "pg_stat_statements,auto_explain".to_owned(),
                 "shared_preload_libraries loads auto_explain",
@@ -472,11 +577,95 @@ mod tests {
                 "auto_explain is loaded",
             ),
             wrong(|f| f.proof_setting = Some("abc".to_owned()), "proof server"),
+            wrong(|f| f.proof_setting = Some(String::new()), "proof server"),
         ];
         for (facts, expected) in cases {
-            let error = started(&facts).await.unwrap_err();
+            let dir = tempfile::tempdir().unwrap();
+            let run = run_in(dir.path());
+
+            let error = measured(&run, &facts).await.unwrap_err();
+
             assert!(error.contains(&expected), "{expected}: {error}");
+            assert!(
+                !run.record_path.exists(),
+                "{expected}: a record was written"
+            );
         }
+    }
+
+    #[tokio::test]
+    async fn a_run_that_fails_the_gate_is_not_measured_even_with_a_clean_server() {
+        let corrupt: [Corruption; 4] = [
+            (|r| r.revision = "0".repeat(40), "revision is all zeros"),
+            (
+                |r| {
+                    r.inputs
+                        .insert("seed".to_owned(), Input::Value("7".to_owned()));
+                },
+                "not the harness's seed",
+            ),
+            (
+                |r| {
+                    r.inputs.insert(
+                        "image_digest".to_owned(),
+                        Input::Value("sha256:x".to_owned()),
+                    );
+                },
+                "image_digest",
+            ),
+            (
+                |r| {
+                    r.inputs
+                        .insert("profile".to_owned(), Input::Value("debug".to_owned()));
+                },
+                "release profile",
+            ),
+        ];
+        for (change, expected) in corrupt {
+            let dir = tempfile::tempdir().unwrap();
+            let mut run = run_in(dir.path());
+            change(&mut run);
+
+            let error = measured(&run, &facts()).await.unwrap_err();
+
+            assert!(error.contains(expected), "{expected}: {error}");
+            assert!(
+                !run.record_path.exists(),
+                "{expected}: a record was written"
+            );
+        }
+    }
+
+    /// `read_server_facts` against the plain test server (`STUBE_TEST_DATABASE_URL`, or a
+    /// container): the catalog and setting reads decode, the proof marker is SQL NULL, and a
+    /// run's database is seen once it exists.
+    #[tokio::test]
+    async fn the_real_facts_decode_on_a_plain_server_with_a_null_proof_marker() {
+        use stube_sdk::db::sqlx::{self, Connection as _};
+        let db = stube_db::testing::TestDb::new().await.unwrap();
+        let nonce = format!("t{}", crate::docker::new_nonce());
+        let absent = read_server_facts(db.admin_url(), &nonce).await.unwrap();
+        assert!(!absent.nonce_database_listed);
+        assert_eq!(absent.proof_setting, None, "NULL, not an empty string");
+        assert_eq!(absent.auto_explain_setting, None);
+        assert!(!absent.session_preload_libraries.contains("auto_explain"));
+        assert!(!absent.shared_preload_libraries.contains("auto_explain"));
+
+        let name = format!("{}{nonce}", crate::preflight::DATABASE_PREFIX);
+        let mut admin = sqlx::postgres::PgConnection::connect(db.admin_url())
+            .await
+            .unwrap();
+        sqlx::query(sqlx::AssertSqlSafe(format!("CREATE DATABASE \"{name}\"")))
+            .execute(&mut admin)
+            .await
+            .unwrap();
+        let present = read_server_facts(db.admin_url(), &nonce).await;
+        sqlx::query(sqlx::AssertSqlSafe(format!("DROP DATABASE \"{name}\"")))
+            .execute(&mut admin)
+            .await
+            .unwrap();
+
+        assert!(present.unwrap().nonce_database_listed);
     }
 
     #[test]
@@ -495,17 +684,14 @@ mod tests {
         let ok = |url: &str| parse_connection(url).is_ok();
         assert!(ok("postgres://u:p@127.0.0.1:5432/db"));
         assert!(ok("postgresql://127.0.0.1/db"));
+        assert!(ok("postgres://u:p@localhost:5432/db"));
         assert!(ok("postgres://u:p@[::1]:5432/db"));
         assert!(!ok("postgres://u:p@10.0.0.1:5432/db"));
         assert!(!ok("postgres://127.0.0.1@evil.example.com/db"));
         assert!(!ok("postgres://127.0.0.1/db?host=evil.example.com"));
         assert!(!ok("not a url"));
-        assert_eq!(
-            parse_connection("postgres://u:p@127.0.0.1/db")
-                .unwrap()
-                .port,
-            5432
-        );
+        let parsed = parse_connection("postgres://u:p@127.0.0.1/db").unwrap();
+        assert_eq!((parsed.host.as_str(), parsed.port), ("127.0.0.1", 5432));
     }
 
     fn record() -> TimingRecord {
@@ -526,16 +712,17 @@ mod tests {
     #[test]
     fn a_record_is_written_once_and_never_over_another() {
         let dir = tempfile::tempdir().unwrap();
-        let written = write_record(dir.path(), &record()).unwrap();
-        let first = fs::read(&written).unwrap();
+        let path = dir.path().join("block.json");
+        write_record(&path, &record()).unwrap();
+        let first = fs::read(&path).unwrap();
         let mut again = record();
         again.nonce = "n2".to_owned();
 
-        let error = write_record(dir.path(), &again).unwrap_err();
+        let error = write_record(&path, &again).unwrap_err();
 
         assert!(error.contains("was not written"), "{error}");
         assert_eq!(
-            fs::read(&written).unwrap(),
+            fs::read(&path).unwrap(),
             first,
             "the first record is intact"
         );
@@ -545,6 +732,6 @@ mod tests {
             .unwrap()
             .map(|entry| entry.unwrap().file_name().into_string().unwrap())
             .collect();
-        assert_eq!(names, ["lexical-1.json"], "no private file is left behind");
+        assert_eq!(names, ["block.json"], "no private file is left behind");
     }
 }
