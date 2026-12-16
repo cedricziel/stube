@@ -2263,6 +2263,7 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
       ownerGeneration: generation,
       scrollIdentity: _monthScrollIdentity,
       headingFocus: _headingFocus,
+      semanticsEpoch: _gridEpoch,
       onLoadOlder: owner.monthKeys.indexOf(key) + 1 < owner.monthKeys.length
           ? loadOlder
           : null,

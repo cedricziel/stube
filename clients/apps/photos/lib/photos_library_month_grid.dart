@@ -31,6 +31,7 @@ class PhotosLibraryMonthGrid extends StatelessWidget {
     this.onLoadOlder,
     this.scrollIdentity = 0,
     this.headingFocus,
+    this.semanticsEpoch = 0,
     super.key,
   });
 
@@ -66,6 +67,11 @@ class PhotosLibraryMonthGrid extends StatelessWidget {
   /// The focus node of the month heading: programmatically focusable, never a
   /// tab stop. The screen owns it.
   final FocusNode? headingFocus;
+
+  /// Changes when the screen retires the grid after an automatic dismissal;
+  /// each tile then gets a fresh semantics node, so a screen reader's remembered
+  /// node no longer names it.
+  final int semanticsEpoch;
 
   @override
   Widget build(BuildContext context) {
@@ -142,6 +148,7 @@ class PhotosLibraryMonthGrid extends StatelessWidget {
                       onThumbnailDemand: onThumbnailDemand,
                       retry: retryForAsset?.call(group.items[index]),
                       onOpen: onOpen,
+                      semanticsEpoch: semanticsEpoch,
                       dayLabel: localizations.formatFullDate(group.day),
                     ),
                     childCount: group.items.length,
@@ -385,8 +392,10 @@ class _PhotosLibraryTile extends StatefulWidget {
     this.onThumbnailDemand,
     this.retry,
     this.onOpen,
+    this.semanticsEpoch = 0,
   });
 
+  final int semanticsEpoch;
   final PhotosLibraryTileRetry? retry;
   final PhotosTimelineBucketItem item;
   final String dayLabel;
@@ -473,20 +482,23 @@ class _PhotosLibraryTileState extends State<_PhotosLibraryTile> {
     final open = item.kind == 'photo' && widget.onOpen != null
         ? () => widget.onOpen!(item)
         : null;
-    final tile = Material(
-      type: MaterialType.transparency,
-      child: Semantics(
-        container: true,
-        key: ValueKey('photos-library-item-${item.id}'),
-        label: open == null ? caption : 'Open photo, $caption',
-        image: item.kind == 'photo',
-        button: open != null,
-        onTap: open,
-        child: InkWell(
+    final tile = KeyedSubtree(
+      key: ValueKey(widget.semanticsEpoch),
+      child: Material(
+        type: MaterialType.transparency,
+        child: Semantics(
+          container: true,
+          key: ValueKey('photos-library-item-${item.id}'),
+          label: open == null ? caption : 'Open photo, $caption',
+          image: item.kind == 'photo',
+          button: open != null,
           onTap: open,
-          canRequestFocus: open != null,
-          excludeFromSemantics: true,
-          child: ExcludeSemantics(child: StubeMediaTile(item: mediaItem)),
+          child: InkWell(
+            onTap: open,
+            canRequestFocus: open != null,
+            excludeFromSemantics: true,
+            child: ExcludeSemantics(child: StubeMediaTile(item: mediaItem)),
+          ),
         ),
       ),
     );

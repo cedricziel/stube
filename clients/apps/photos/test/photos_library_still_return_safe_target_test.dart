@@ -126,6 +126,7 @@ class _Rig {
   var failOlder = false;
   var indexForbidden = false;
   var noThumbnails = false;
+  var gridRequests = 0;
 
   Future<AccountSession> session(String account) async {
     final locks = (await tester.runAsync(
@@ -139,6 +140,7 @@ class _Rig {
     final grid = OwnerAlbumContentsClient(
       session: session,
       httpClient: http_testing.MockClient((request) async {
+        gridRequests++;
         final id = request.url.pathSegments.reversed.elementAt(2);
         if (!deniedThumbnails.contains(id)) {
           return http.Response.bytes(_png(), 200);
@@ -1395,6 +1397,119 @@ void main() {
       rig.expectNoTarget('now or later');
       rig.expectNoStaleFocus('now or later');
       expect(rig.said(), isEmpty, reason: 'nothing is announced either');
+    },
+  );
+
+  testWidgets(
+    'photos_library_still_screen_reader_restoration_never_targets_a_stale_tile',
+    (tester) async {
+      final tileIds = <int>{};
+      for (final target in [TargetPlatform.iOS, TargetPlatform.android]) {
+        for (final flow in ['back', 'denial', 'cover']) {
+          final label = '$target $flow';
+          platform(target);
+          final semantics = tester.ensureSemantics();
+          final rig = _Rig(tester);
+          await rig.mount(await rig.session('reader'));
+          await tester.pump();
+          int idOf(Finder f) => tester.getSemantics(f).id;
+          tileIds
+            ..clear()
+            ..addAll([
+              for (final t in [_a, _b, _c]) idOf(rig.tile(t)),
+            ]);
+          Set<int> liveIds() {
+            final ids = <int>{};
+            void walk(SemanticsNode node) {
+              ids.add(node.id);
+              node.visitChildren((child) {
+                walk(child);
+                return true;
+              });
+            }
+
+            walk(
+              tester
+                  .binding
+                  .renderViews
+                  .first
+                  .owner!
+                  .semanticsOwner!
+                  .rootSemanticsNode!,
+            );
+            return ids;
+          }
+
+          // Every focus event the Navigator sends, and whether its node was
+          // live in the semantics tree at the moment it was sent.
+          final sent = <int?>[];
+          final liveAtSend = <bool>[];
+          tester.binding.defaultBinaryMessenger
+              .setMockDecodedMessageHandler<dynamic>(
+                SystemChannels.accessibility,
+                (message) async {
+                  if (message case {'type': 'focus'}) {
+                    sent.add(message['nodeId'] as int?);
+                    liveAtSend.add(liveIds().contains(message['nodeId']));
+                  }
+                  return null;
+                },
+              );
+          final seeded = idOf(rig.tile(_a));
+          // The platform reports that the screen reader is on tile A.
+          await tester.binding.defaultBinaryMessenger.handlePlatformMessage(
+            SystemChannels.accessibility.name,
+            SystemChannels.accessibility.codec.encodeMessage(<String, Object?>{
+              'type': 'didGainFocus',
+              'nodeId': seeded,
+            }),
+            (_) {},
+          );
+          await rig.open(_a, moved: true);
+          if (flow == 'cover') await rig.cover('c1');
+          final requested = rig.gridRequests;
+          if (flow == 'back') {
+            rig.navigator.currentState!.pop();
+          } else {
+            rig.client.fail(rig.current, _forbidden, 403);
+          }
+          await rig.untilClosed();
+          if (flow == 'cover') await rig.uncover('c1');
+          await tester.pump(const Duration(milliseconds: 500));
+          await tester.pumpAndSettle();
+          expect(rig.gridRequests, requested, reason: '$label: no refetch');
+          final live = liveIds();
+          expect(sent, [seeded], reason: '$label: one event, for the seed');
+          if (flow == 'back') {
+            expect(liveAtSend, [true], reason: '$label: control live at send');
+            expect(live, contains(seeded), reason: '$label: Back keeps A live');
+          } else {
+            expect(liveAtSend, [false], reason: '$label: stale at send');
+            expect(
+              live,
+              isNot(contains(seeded)),
+              reason: '$label: stale after',
+            );
+          }
+          // The denial quarantined B; every other tile stays accessible.
+          for (final tile in flow == 'back' ? [_a, _b, _c] : [_a, _c]) {
+            final node = tester.getSemantics(rig.tile(tile));
+            expect(node.label, startsWith('Open photo'), reason: label);
+            expect(
+              node.getSemanticsData().hasAction(SemanticsAction.tap),
+              isTrue,
+              reason: '$label: tile is still tappable',
+            );
+          }
+          if (flow != 'back') rig.expectNoStaleFocus(label);
+          tester.binding.defaultBinaryMessenger.setMockDecodedMessageHandler(
+            SystemChannels.accessibility,
+            null,
+          );
+          semantics.dispose();
+          await tester.pumpWidget(const SizedBox());
+        }
+      }
     },
   );
 }

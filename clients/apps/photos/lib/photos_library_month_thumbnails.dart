@@ -22,6 +22,7 @@ class PhotosLibraryMonthThumbnails extends StatefulWidget {
     this.ownerGeneration = 0,
     this.scrollIdentity = 0,
     this.headingFocus,
+    this.semanticsEpoch = 0,
     this.onRemoved,
     this.onReauthenticate,
     this.onLoadOlder,
@@ -59,6 +60,9 @@ class PhotosLibraryMonthThumbnails extends StatefulWidget {
 
   /// The month heading's focus node, owned by the screen.
   final FocusNode? headingFocus;
+
+  /// See [PhotosLibraryMonthGrid.semanticsEpoch].
+  final int semanticsEpoch;
 
   /// Asks the screen to load the next older month. The screen owns cursor and
   /// session state; this binding forwards the stable callback through loader
@@ -222,6 +226,7 @@ class _PhotosLibraryMonthThumbnailsState
           bucketKey: widget.bucketKey,
           scrollIdentity: widget.scrollIdentity,
           headingFocus: widget.headingFocus,
+          semanticsEpoch: widget.semanticsEpoch,
           items: [
             for (final item in widget.items)
               if (_failureFor(item) is! PhotosThumbnailRemoved) item,
