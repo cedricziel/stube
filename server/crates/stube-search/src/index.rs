@@ -4172,7 +4172,10 @@ mod tests {
     #[tokio::test]
     async fn post_filter_cut_stays_200_when_the_first_200_are_omitted() {
         let missing = refill_ids(1..=200).into_iter().collect();
-        let (fixture, _) = refill_fixture(missing, false, |_| {}).await;
+        let (fixture, _) = refill_fixture(missing, false, |config| {
+            config.ranked_render_budget = 600;
+        })
+        .await;
         refill_seed(&fixture, 201, serde_json::json!({})).await;
         refill_grant(&fixture, 1..=201, true);
 
@@ -4231,7 +4234,10 @@ mod tests {
 
     #[tokio::test]
     async fn ranked_denied_candidates_do_not_spend_the_budget_on_the_post_filter_path() {
-        let (fixture, seen) = refill_fixture(BTreeSet::new(), false, |_| {}).await;
+        let (fixture, seen) = refill_fixture(BTreeSet::new(), false, |config| {
+            config.ranked_render_budget = 200;
+        })
+        .await;
         refill_seed(&fixture, 305, serde_json::json!({})).await;
         refill_grant(&fixture, 1..=300, false);
         refill_grant(&fixture, 301..=305, true);

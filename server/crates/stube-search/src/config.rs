@@ -13,6 +13,9 @@ pub struct SearchConfig {
     pub scan_window: u32,
     /// How many authorization checks a browse query may spend.
     pub check_budget: u32,
+    /// How many unshown candidates one ranked query examines while looking for items its
+    /// resolver returns.
+    pub ranked_render_budget: u32,
     /// The shortest time a post-filter response takes, in milliseconds.
     pub post_filter_floor_ms: u32,
     /// Above this many vectors in a space, semantic search uses HNSW instead of a scan.
@@ -56,6 +59,13 @@ impl SearchConfig {
                 "must be 100 to 10000",
             ));
         }
+        if !(200..=1_800).contains(&self.ranked_render_budget) {
+            return Err(invalid(
+                "search.ranked_render_budget",
+                "STUBE_SEARCH__RANKED_RENDER_BUDGET",
+                "must be 200 to 1800",
+            ));
+        }
         if self.post_filter_floor_ms > 2_000 {
             return Err(invalid(
                 "search.post_filter_floor_ms",
@@ -95,6 +105,7 @@ impl Default for SearchConfig {
             prefilter_limit: 20_000,
             scan_window: 500,
             check_budget: 2_000,
+            ranked_render_budget: 600,
             post_filter_floor_ms: 250,
             exact_scan_max: 50_000,
             tombstone_days: 7,
@@ -131,6 +142,7 @@ mod tests {
         assert_eq!(config.prefilter_limit, 20_000);
         assert_eq!(config.scan_window, 500);
         assert_eq!(config.check_budget, 2_000);
+        assert_eq!(config.ranked_render_budget, 600);
         assert_eq!(config.post_filter_floor_ms, 250);
         assert_eq!(config.exact_scan_max, 50_000);
         assert_eq!(config.tombstone_days, 7);
@@ -145,6 +157,22 @@ mod tests {
         let error = config.validate().unwrap_err();
         assert_eq!(error.key, "search.activity_retention_days");
         assert!(error.to_string().contains("search.activity_retention_days"));
+    }
+
+    #[test]
+    fn ranked_render_budget_outside_200_to_1800_is_rejected() {
+        for value in [199, 1_801] {
+            let config = parse(serde_json::json!({ "ranked_render_budget": value }));
+
+            let error = config.validate().unwrap_err();
+            assert_eq!(error.key, "search.ranked_render_budget", "{value}");
+            assert_eq!(error.var, "STUBE_SEARCH__RANKED_RENDER_BUDGET", "{value}");
+        }
+        for value in [200, 1_800] {
+            parse(serde_json::json!({ "ranked_render_budget": value }))
+                .validate()
+                .unwrap();
+        }
     }
 
     #[test]
