@@ -3826,7 +3826,7 @@ mod tests {
     // `object(1)`, `object(2)`, ...; with identical text the lexical rank of
     // `object(n)` is `n`, because `updated_at` falls as `n` rises.
 
-    type RefillSeen = Arc<std::sync::Mutex<Vec<Uuid>>>;
+    type RefillSeen = Arc<Mutex<Vec<Uuid>>>;
 
     /// One page of a walk: the item ids and the next cursor.
     type RefillPage = (Vec<Uuid>, Option<String>);
