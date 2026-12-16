@@ -147,7 +147,7 @@ A ranked query SHALL show at most 200 items across all pages, and a page SHALL h
 
 ### Requirement: Refill exposes no omitted or denied objects
 
-Ranked refill SHALL expose no omitted or denied ID, count or position. A ranked cursor SHALL keep its format and hold only hashes of items shown. On the prefilter path the items, page length, `next_cursor`, `facets`, `facets_exact` and counts SHALL NOT depend on objects the caller may not view. Facets SHALL use the same candidates as before, and no total SHALL be returned.
+Ranked refill SHALL expose no omitted or denied ID, count or position. A ranked cursor SHALL keep its format and hold only hashes of items shown. On the prefilter path the items, page length, `next_cursor`, `facets`, `facets_exact` and counts SHALL NOT depend on objects the caller may not view, except as the requirement on approximate search below states. Facets SHALL use the same candidates as before, and no total SHALL be returned.
 
 #### Scenario: Denied matches do not change a prefilter page
 
@@ -168,3 +168,22 @@ Ranked refill SHALL expose no omitted or denied ID, count or position. A ranked 
 
 - **WHEN** a lexical prefilter query asks for `facets=year` over the same 300 documents
 - **THEN** the unique year is counted and `facets_exact` is `true`, as before this requirement
+
+### Requirement: Approximate search may tip on inaccessible embeddings
+
+The semantic exact-versus-HNSW choice SHALL count every embedding the household holds in the space, including those of objects the caller may not view (`semantic.rs:47`). Inaccessible embeddings may therefore change which authorized results appear, a limited indirect inference the user accepted. This SHALL NOT permit returning a denied or omitted ID, metadata, count or position, SHALL NOT relax any access check, and SHALL NOT apply to lexical or exact-scan results.
+
+#### Scenario: Inaccessible embeddings tip a household to approximate search
+
+- **WHEN** Bob may view 100 embedded documents in a space, his household holds `exact_scan_max` plus 1 embeddings in that space (the others are objects he may not view), and he runs a hybrid query on the prefilter path
+- **THEN** the semantic list may come from the approximate scan under its shared candidate limits (`ef_search`, `max_scan_tuples` and the `LIMIT`), so which of his authorized results appear may differ from a household with at most `exact_scan_max` embeddings, and every returned item, count and facet belongs to an object he may view
+
+#### Scenario: The exception grants no direct disclosure
+
+- **WHEN** the same query runs
+- **THEN** the response holds no denied or omitted ID, metadata, direct count or position, `next_cursor` holds only hashes of items shown, and the authorization check still filters every returned result
+
+#### Scenario: Lexical and exact results are unaffected by inaccessible embeddings
+
+- **WHEN** Bob runs a lexical query, or a semantic or hybrid query while his household's embeddings in the space number at most `exact_scan_max`, and 300 further matches exist that he may not view
+- **THEN** the items, page length, `next_cursor` presence, `facets` and counts equal those when the 300 documents do not exist
