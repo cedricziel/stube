@@ -671,6 +671,10 @@ async fn handle_lifecycle(
     }
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "One event handler keeps the content, rename and pairing consequences of an update together."
+)]
 async fn update_file(
     ctx: &ModuleCtx,
     tx: &mut HouseholdTx,
@@ -706,11 +710,13 @@ async fn update_file(
         .transpose()
         .map_err(|_| error_code("invalid-event"))?
         .map(|hash| hash.as_bytes().to_vec());
-    // CTE captures space_id before update to detect cross-space moves.
-    // $10 = data.space; third RETURNING column is true when the file moved to a new space.
-    let updated: Option<(Uuid, i64, bool)> = sqlx::query_as(
+    // CTE captures space_id and file_name before update to detect cross-space moves and
+    // renames. $10 = data.space; the third RETURNING column is true when the file moved to a
+    // new space and the fourth when its name changed.
+    let updated: Option<(Uuid, i64, bool, bool)> = sqlx::query_as(
         "WITH old_space AS ( \
-           SELECT space_id FROM m_photos.assets WHERE household_id = $1 AND file_id = $2 \
+           SELECT space_id, file_name AS old_name FROM m_photos.assets \
+            WHERE household_id = $1 AND file_id = $2 \
          ) \
          UPDATE m_photos.assets SET \
            content_version = CASE WHEN $3 THEN $4 ELSE content_version END, \
@@ -726,7 +732,8 @@ async fn update_file(
          FROM old_space \
          WHERE m_photos.assets.household_id = $1 AND m_photos.assets.file_id = $2 \
          RETURNING m_photos.assets.id, m_photos.assets.content_version, \
-                   ($6 AND old_space.space_id IS DISTINCT FROM $10::uuid)",
+                   ($6 AND old_space.space_id IS DISTINCT FROM $10::uuid), \
+                   m_photos.assets.file_name IS DISTINCT FROM old_space.old_name",
     )
     .bind(tx.household())
     .bind(event.subject.uuid())
@@ -763,20 +770,22 @@ async fn update_file(
     .await
     .map_err(|error| storage_error(&error))?;
     if content_changed {
-        if let Some((asset, content_version, _)) = updated {
+        if let Some((asset, content_version, ..)) = updated {
             crate::extract::enqueue_extract(ctx, tx, asset, content_version).await?;
         } else if known_sidecar.is_some_and(|version| version != data.content_version) {
             reextract_sidecar_asset(ctx, tx, event).await?;
         }
-    } else if let Some((asset, _, true)) = updated {
+    } else if let Some((asset, _, true, _)) = updated {
         // Cross-space move: re-extract to clear metadata imported from the former space.
         requeue_extraction(ctx, tx, asset).await?;
     }
-    if let Some((asset, _, _)) = updated {
+    if let Some((asset, _, _, renamed)) = updated {
         // A rename, move or new content can end or start a pair; the plan loads the
         // stored partner itself.
         crate::pairing_job::enqueue_pair(ctx, tx, &[asset]).await?;
-        crate::search::sync(ctx, tx, asset).await?;
+        if renamed {
+            crate::search::sync(ctx, tx, asset).await?;
+        }
     }
     Ok(())
 }
