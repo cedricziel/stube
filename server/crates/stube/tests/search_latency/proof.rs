@@ -356,8 +356,7 @@ pub(crate) fn check_record(record: &ProofRecord, run: &ProofRun) -> Result<(), S
             return Err(format!("{at}: the response returned nothing"));
         }
     }
-    let _ = &ordinals;
-    Ok(())
+    check_ordering(record, run.scenario, &ordinals)
 }
 
 /// The gate's own check that every timed block was proved: exactly one proof per build and
@@ -508,6 +507,16 @@ pub(crate) fn expectations(record: &ProofRecord, run: &ProofRun) -> Result<Vec<E
                 hnsw,
             });
         }
+    }
+    for page in &record.ordering {
+        expected.push(Expect {
+            statement: Statement::Semantic,
+            marker: page.ordinal.to_string(),
+            bound,
+            limit_rows: bound.min(record.listing.matching),
+            filtered_rows: Some(bound.min(page.within_distance)),
+            hnsw: false,
+        });
     }
     Ok(expected)
 }
@@ -985,7 +994,7 @@ pub(crate) mod tests {
     fn the_expectations_follow_the_build_the_scenario_and_the_harnesss_own_counts() {
         let exact = configured(&[]).unwrap();
         let expected = expectations(&record_for(&exact), &exact).unwrap();
-        assert_eq!(expected.len(), 2 * QUERIES);
+        assert_eq!(expected.len(), 2 * QUERIES + QUERIES * ORDER_PAGES);
         assert_eq!(
             expected[0],
             Expect {
@@ -1133,17 +1142,17 @@ pub(crate) mod tests {
                 r.ordering.pop();
             }),
             ("ids that are not the ranking's", |r| {
-                r.ordering[7].same_ids = false
+                r.ordering[7].same_ids = false;
             }),
             ("an ordinal a hybrid request used", |r| {
-                r.ordering[0].ordinal = 3
+                r.ordering[0].ordinal = 3;
             }),
             ("an ordinal two pages share", |r| {
                 r.ordering[1].ordinal = r.ordering[0].ordinal;
             }),
             ("a short page", |r| r.ordering[5].returned = 99),
             ("too few candidates", |r| {
-                r.ordering[5].within_distance = 199
+                r.ordering[5].within_distance = 199;
             }),
             ("pages out of order", |r| r.ordering.swap(0, 1)),
             ("another page's query", |r| r.ordering[2].query = 0),

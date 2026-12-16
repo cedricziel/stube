@@ -241,8 +241,12 @@ pub(crate) fn prove(
 
 /// The ids page `page` of the brute-force ranking holds: its items `page * 100` on, at most 100.
 pub(crate) fn expected_page(corpus: &Corpus, ranked: &[Hit], page: usize) -> Vec<Uuid> {
-    let _ = (corpus, ranked, page);
-    Vec::new()
+    ranked
+        .iter()
+        .skip(page * ORDER_PAGE)
+        .take(ORDER_PAGE)
+        .map(|hit| corpus.doc(hit.index).object_id)
+        .collect()
 }
 
 /// What one ordering page found: its counts and whether `ids` are the ranking's page.
@@ -427,6 +431,30 @@ mod tests {
         );
     }
 
+    /// The ordering proof of `scenario` (the exact arm only), every page matching the ranking.
+    fn proved_ordering(
+        f: &Fixture,
+        token: &str,
+        state: &EmbedderState,
+        corpus: &Corpus,
+        scenario: Scenario,
+    ) -> Vec<OrderingPage> {
+        if scenario != Scenario::HybridExact {
+            return Vec::new();
+        }
+        let pages = prove_ordering(f, token, state, corpus)
+            .unwrap_or_else(|error| panic!("{}: {error}", scenario.name()));
+        assert_eq!(pages.len(), QUERIES * ORDER_PAGES);
+        for page in &pages {
+            assert!(
+                page.same_ids,
+                "query {} page {}: the semantic-only ids are not the brute-force ranking's",
+                page.query, page.page
+            );
+        }
+        pages
+    }
+
     fn answer(ids: std::ops::Range<u128>, scores: &[f64]) -> Answer {
         Answer {
             ids: ids.map(Uuid::from_u128).collect(),
@@ -607,21 +635,7 @@ mod tests {
                 }
             }
             assert!(requests.iter().all(|r| r.visible == listing.matching));
-            let ordering = if scenario == Scenario::HybridExact {
-                let pages = prove_ordering(&f, &token, &state, &corpus)
-                    .unwrap_or_else(|error| panic!("{}: {error}", scenario.name()));
-                assert_eq!(pages.len(), QUERIES * ORDER_PAGES);
-                for page in &pages {
-                    assert!(
-                        page.same_ids,
-                        "query {} page {}: the semantic-only ids are not the brute-force ranking's",
-                        page.query, page.page
-                    );
-                }
-                pages
-            } else {
-                Vec::new()
-            };
+            let ordering = proved_ordering(&f, &token, &state, &corpus, scenario);
             let record = ProofRecord {
                 nonce: run.nonce.clone(),
                 build: run.build,
@@ -735,7 +749,7 @@ mod tests {
             (id(ORDER_PAGE), id(2 * ORDER_PAGE - 1))
         );
         let past = ranked.len() / ORDER_PAGE + 1;
-        assert!(expected_page(&corpus, &ranked, past).is_empty());
+        assert_eq!(expected_page(&corpus, &ranked, past), Vec::<Uuid>::new());
     }
 
     #[test]
