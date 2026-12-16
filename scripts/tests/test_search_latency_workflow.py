@@ -55,7 +55,7 @@ class WorkflowPolicyTest(unittest.TestCase):
 
     def test_every_pin_is_one_the_repository_already_uses_elsewhere(self) -> None:
         others = "".join(
-            path.read_text() for path in WORKFLOW.parent.glob("*.yml") if path != WORKFLOW
+            path.read_text() for path in WORKFLOW.parent.glob("*.yml") if not path.name.startswith("search-latency")
         )
         for action, _ in re.findall(r"^\s*-?\s*uses:\s*(\S+)(.*)$", workflow(), re.MULTILINE):
             with self.subTest(action=action):
