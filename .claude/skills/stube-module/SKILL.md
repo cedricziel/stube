@@ -70,4 +70,4 @@ adds the replay marker only when the handler returns the stored response.
 
 ## Before you report done
 
-Run `make check`, then the `verify` skill. If the OpenAPI document changed, regenerate the Dart client.
+Run the focused local checks for what changed and the `verify` skill before opening the PR, then make every applicable required CI check pass. If the OpenAPI document changed, regenerate the Dart client.
