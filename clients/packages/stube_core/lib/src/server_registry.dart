@@ -207,6 +207,14 @@ class ServerRegistry {
   /// The registry's origin normalization: scheme and host lowercased, no path, query or userinfo.
   static Uri normalizedOrigin(Uri url) => _normalized(url);
 
+  /// An unmodifiable deep copy of capability members, copied iteratively (never by recursion).
+  static Map<String, Map<String, Object?>> frozenCapabilities(
+    Map<String, Map<String, Object?>> source,
+  ) => Map.unmodifiable({
+    for (final e in source.entries)
+      e.key: _frozen(e.value)! as Map<String, Object?>,
+  });
+
   /// Fetches the discovery document of the stored server for [key], read-only.
   ///
   /// Never calls [add] or [confirmSwitch], writes nothing and requests no OpenID configuration.
