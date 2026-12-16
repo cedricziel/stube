@@ -92,7 +92,7 @@ Back pops the route, so month data, thumbnails and the scroll controller are ret
 
 ## Chrome and focus
 
-The leading "Back to Library" control and "Still preview" title are kept. Control sizes use `tokens.targetMin` and `tokens.touchTarget`. System Back and Escape reuse the Back path. One focus rule: only when the control that disappears had focus, focus goes to the surviving opposite control, else the position label or status; a swipe never moves focus except through that rule. The position label and the month heading are programmatically focusable but never tab stops.
+The leading "Back to Library" control and "Still preview" title are kept. Control sizes use `tokens.targetMin` and `tokens.touchTarget`. System Back and Escape reuse the Back path. One focus rule: only when the control that disappears had focus, focus goes to the surviving opposite control, else the image region, which is the status the viewer keeps (the position label is never the survivor, because a month that shows it always has a surviving control); a swipe never moves focus except through that rule. The position label and the month heading are programmatically focusable but never tab stops.
 
 ## Deferred decision
 

@@ -14,6 +14,7 @@ import 'package:flutter/rendering.dart'
         RenderProxyBox;
 import 'package:flutter/scheduler.dart' show SchedulerPhase;
 import 'package:flutter/semantics.dart' show SemanticsService;
+import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:material_ui/material_ui.dart';
 import 'package:stube_core/stube_core.dart';
 import 'package:stube_ui/stube_ui.dart';
@@ -292,6 +293,10 @@ String? _positionOf(PhotosLibraryStillOrder? order) =>
 
 void _noHold(DateTime _) {}
 
+/// [order] when it offers navigation, else null.
+PhotosLibraryStillOrder? _shownOrder(PhotosLibraryStillOrder? order) =>
+    _positionOf(order) == null ? null : order;
+
 class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
   final _paintRevocation = ValueNotifier<int>(0);
   final _imageFocus = FocusNode(debugLabel: 'still image');
@@ -361,6 +366,7 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
     }
     _checkOwnership();
     if (_closed || _retired || _handlingTerminalResult) return;
+    _handOffVanishingFocus();
     final moved =
         oldWidget.item.id != widget.item.id ||
         oldWidget.item.thumbV != widget.item.thumbV;
@@ -394,6 +400,28 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
       );
     });
   }
+
+  /// Only a focused Previous or Next that this update removes hands its focus on,
+  /// once the frame is built, to the opposite control. None survives only when
+  /// the month is left with a lone still, which shows no controls and no label,
+  /// so the image region takes the focus.
+  void _handOffVanishingFocus() {
+    final order = _shownOrder(widget.order);
+    final lostPrevious =
+        _previousFocus.hasFocus && !(order?.hasPrevious ?? false);
+    final lostNext = _nextFocus.hasFocus && !(order?.hasNext ?? false);
+    if (!lostPrevious && !lostNext) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || _closed || _retired) return;
+      final now = _shownOrder(widget.order);
+      final survivor = lostPrevious
+          ? (now?.hasNext ?? false ? _nextFocus : null)
+          : (now?.hasPrevious ?? false ? _previousFocus : null);
+      (survivor ?? _imageFocus).requestFocus();
+    });
+  }
+
+  void _back() => unawaited(Navigator.of(context).maybePop());
 
   void _move(PhotosLibraryStillDirection direction) {
     if (_closed || _retired) return;
@@ -686,16 +714,19 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => CallbackShortcuts(
+    bindings: {const SingleActivator(LogicalKeyboardKey.escape): _back},
+    child: Focus(autofocus: true, skipTraversal: true, child: _page(context)),
+  );
+
+  Widget _page(BuildContext context) {
     final canRender = !_closed && !_retired && _isCurrent(_generation);
     if (!canRender && !_closed && !_retired && !_handlingTerminalResult) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) _checkOwnership();
       });
     }
-    final order = canRender && _positionOf(widget.order) != null
-        ? widget.order
-        : null;
+    final order = canRender ? _shownOrder(widget.order) : null;
     final tokens = Theme.of(context).extension<StubeTokens>()!;
     return PopScope<void>(
       onPopInvokedWithResult: (didPop, _) => _onPopInvoked(didPop),
@@ -705,7 +736,7 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
             tokens,
             focusNode: _backFocus,
             tooltip: 'Back to Library',
-            onPressed: () => Navigator.of(context).maybePop(),
+            onPressed: _back,
             icon: const Icon(Icons.arrow_back),
           ),
           title: const Text('Still preview'),

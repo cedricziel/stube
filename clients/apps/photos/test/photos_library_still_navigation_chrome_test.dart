@@ -57,6 +57,13 @@ class _Client extends Fake implements OwnerAlbumContentsClient {
   }
 }
 
+class _Observer extends NavigatorObserver {
+  var pops = 0;
+
+  @override
+  void didPop(Route<dynamic> route, Route<dynamic>? previousRoute) => pops++;
+}
+
 /// A Library of [count] stills with the viewer open on the one numbered [at].
 class _Rig {
   _Rig(this.tester);
@@ -64,6 +71,8 @@ class _Rig {
   final WidgetTester tester;
   final client = _Client();
   final driver = PhotosLibraryStillPreviewDriver();
+  final observer = _Observer();
+  late final PhotosLibraryMonthLoader loader;
 
   Finder get back => find.byTooltip('Back to Library');
   Finder get previous =>
@@ -104,12 +113,13 @@ class _Rig {
 
   Widget _app(AccountSession session, int count) => MaterialApp(
     theme: StubeTheme.light(),
+    navigatorObservers: [observer],
     home: Scaffold(
       body: PhotosLibraryScreen(
         session: session,
         stillPreviewDriver: driver,
         isSessionActive: (_) => true,
-        createLoader: (_) => PhotosLibraryMonthLoader(
+        createLoader: (_) => loader = PhotosLibraryMonthLoader(
           readBuckets: () async => PhotosTimelineBucketList.fromJson({
             'buckets': [
               {'count': count, 'etag': 'e', 'key': _april},
@@ -174,6 +184,28 @@ class _Rig {
     if (moves) {
       await settle(tester, done: () => client.requests.length == before + 1);
     }
+  }
+
+  bool move(PhotosLibraryStillDirection direction) =>
+      driver.debugMoveStillPreview(direction);
+
+  Future<void> swipe(Offset offset) async {
+    final before = client.requests.length;
+    await tester.fling(find.byType(PhotosLibraryStillPreview), offset, 1200);
+    await tester.pump();
+    await settle(tester, done: () => client.requests.length == before + 1);
+  }
+
+  Future<void> remove(int n) async {
+    final accepted = loader.captureAcceptedMonth(_april)!;
+    expect(
+      loader.removeAcceptedItem(
+        accepted,
+        PhotosTimelineBucketItem.fromJson(_item(n)),
+      ),
+      isTrue,
+    );
+    await tester.pump();
   }
 
   /// Walks the tab order from the start and names each stop it reaches.
@@ -381,4 +413,136 @@ void main() {
     await tester.pump(const Duration(seconds: 1));
     expect(find.byType(PhotosLibraryStillPreview), findsNothing);
   });
+
+  testWidgets(
+    'photos_library_still_edge_moves_focus_only_when_vanishing_control_was_focused',
+    (tester) async {
+      var rig = await _Rig.open(tester, at: 0);
+      expect(rig.previous, findsNothing);
+      rig.focus(rig.next);
+      await tester.pump();
+      await rig.press(LogicalKeyboardKey.enter);
+      expect(rig.focused(rig.next), isTrue, reason: 'Next survives at p1');
+      await rig.press(LogicalKeyboardKey.enter);
+      expect(rig.next, findsNothing, reason: 'p2 is the last');
+      expect(rig.focused(rig.previous), isTrue, reason: 'the survivor');
+      await rig.press(LogicalKeyboardKey.enter);
+      expect(rig.focused(rig.previous), isTrue, reason: 'both exist at p1');
+      rig.focus(rig.image);
+      await tester.pump();
+      expect(rig.move(PhotosLibraryStillDirection.next), isTrue);
+      await tester.pump();
+      expect(rig.next, findsNothing);
+      expect(rig.focused(rig.image), isTrue, reason: 'Next was not focused');
+
+      rig = await _Rig.open(tester);
+      rig.focus(rig.next);
+      await tester.pump();
+      await rig.remove(2);
+      expect(rig.next, findsNothing, reason: 'sibling removal, count updated');
+      expect(
+        rig.focused(rig.previous),
+        isTrue,
+        reason: 'Next vanished focused',
+      );
+      await rig.remove(0);
+      expect(
+        rig.previous,
+        findsNothing,
+        reason: 'a lone still has no controls',
+      );
+      expect(
+        rig.focused(rig.image),
+        isTrue,
+        reason: 'no control or label left',
+      );
+    },
+  );
+
+  testWidgets('photos_library_still_swipe_never_moves_focus', (tester) async {
+    final rig = await _Rig.open(tester, count: 5, at: 2);
+    for (final held in [rig.back, rig.image, rig.previous, rig.next]) {
+      rig.focus(held);
+      await tester.pump();
+      await rig.swipe(const Offset(-300, 0));
+      expect(rig.focused(held), isTrue, reason: 'swipe to next');
+      await rig.swipe(const Offset(300, 0));
+      expect(rig.focused(held), isTrue, reason: 'swipe to previous');
+    }
+  });
+
+  testWidgets(
+    'photos_library_still_swipe_to_edge_applies_survivor_rule_when_focused_control_vanishes',
+    (tester) async {
+      final rig = await _Rig.open(tester, at: 1);
+      rig.focus(rig.next);
+      await tester.pump();
+      await rig.swipe(const Offset(-300, 0));
+      expect(rig.next, findsNothing);
+      expect(rig.focused(rig.previous), isTrue);
+      await rig.swipe(const Offset(300, 0));
+      await rig.swipe(const Offset(300, 0));
+      expect(rig.previous, findsNothing);
+      expect(rig.focused(rig.next), isTrue, reason: 'Previous had no focus');
+    },
+  );
+
+  testWidgets(
+    'photos_library_still_system_back_and_escape_equal_back_control',
+    (tester) async {
+      final outcomes = <String, List<Object?>>{};
+      for (final (name, close) in <(String, Future<void> Function(_Rig))>[
+        ('control', (rig) => tester.tap(rig.back)),
+        ('system', (rig) => tester.binding.handlePopRoute()),
+        ('escape', (rig) => tester.sendKeyEvent(LogicalKeyboardKey.escape)),
+      ]) {
+        final rig = await _Rig.open(tester);
+        final scroll = tester.state<ScrollableState>(
+          find.byType(Scrollable).first,
+        );
+        final offset = scroll.position.pixels;
+        await close(rig);
+        await tester.pump();
+        await tester.pump(const Duration(seconds: 1));
+        await tester.pump();
+        outcomes[name] = [
+          find.byType(PhotosLibraryStillPreview).evaluate().isEmpty,
+          rig.observer.pops,
+          rig.client.requests.length,
+          rig.driver.debugStillOrder(),
+          scroll.position.pixels == offset,
+        ];
+      }
+      expect(outcomes['control'], [true, 1, 1, null, true]);
+      expect(outcomes['system'], outcomes['control']);
+      expect(outcomes['escape'], outcomes['control']);
+
+      final rig = await _Rig.open(tester);
+      final cover = FocusNode(debugLabel: 'cover');
+      addTearDown(cover.dispose);
+      unawaited(
+        Navigator.of(tester.element(find.byType(PhotosLibraryStillPreview)))
+            .push(
+              MaterialPageRoute<void>(
+                builder: (_) => Focus(
+                  autofocus: true,
+                  focusNode: cover,
+                  child: const Text('cover'),
+                ),
+              ),
+            ),
+      );
+      for (var frame = 0; frame < 8; frame++) {
+        await tester.pump(const Duration(milliseconds: 100));
+        expect(cover.hasPrimaryFocus, isTrue, reason: 'frame $frame');
+      }
+      await rig.press(LogicalKeyboardKey.escape, moves: false);
+      expect(cover.hasPrimaryFocus, isTrue, reason: 'Escape is the cover\'s');
+      expect(
+        find.byType(PhotosLibraryStillPreview, skipOffstage: false),
+        findsOneWidget,
+        reason: 'Escape did not close the covered viewer',
+      );
+    },
+  );
 }

@@ -120,11 +120,11 @@ The viewer SHALL move between the available still photos of the opened asset's m
 #### Scenario: A sibling is quarantined elsewhere
 
 - **WHEN** a thumbnail denial removes a sibling while another still is shown
-- **THEN** the accepted-month token is unchanged so the viewer stays open, the controls and the count update at once, no control targets the removed sibling, and if the focused Previous or Next vanishes focus moves to the surviving opposite control, else the position label, while the new "Photo N of M" is announced once without revealing the removed item
+- **THEN** the accepted-month token is unchanged so the viewer stays open, the controls and the count update at once, no control targets the removed sibling, and if the focused Previous or Next vanishes focus moves to the surviving opposite control, else the image region, while the new "Photo N of M" is announced once without revealing the removed item
 
 ### Requirement: Navigation is announced and never depends on a gesture
 
-Previous and Next SHALL be buttons with accessible names. The viewer SHALL announce its position, such as "Photo 3 of 42", counting the available stills of the retained month, and each edge it reaches. Horizontal swipe SHALL navigate only at 1x zoom. Only when a control that disappears had focus, focus SHALL move to the surviving opposite control, and when none survives to the position label or status; a swipe SHALL NOT move focus except by that rule.
+Previous and Next SHALL be buttons with accessible names. The viewer SHALL announce its position, such as "Photo 3 of 42", counting the available stills of the retained month, and each edge it reaches. Horizontal swipe SHALL navigate only at 1x zoom. Only when a control that disappears had focus, focus SHALL move to the surviving opposite control, and when none survives to the image region, never the position label; a swipe SHALL NOT move focus except by that rule.
 
 #### Scenario: Announce the position
 
@@ -134,7 +134,7 @@ Previous and Next SHALL be buttons with accessible names. The viewer SHALL annou
 #### Scenario: Reach an end of the month
 
 - **WHEN** the person moves to the last or first available still in the retained month body
-- **THEN** the matching Next or Previous is absent, the viewer announces "Last photo in this month" or "First photo in this month", and focus moves to the opposite control if present, otherwise to the position label, only if the vanishing control had focus
+- **THEN** the matching Next or Previous is absent, the viewer announces "Last photo in this month" or "First photo in this month", and focus moves to the opposite control if present, otherwise to the image region, only if the vanishing control had focus
 
 #### Scenario: Keyboard operation
 
@@ -144,7 +144,7 @@ Previous and Next SHALL be buttons with accessible names. The viewer SHALL annou
 #### Scenario: A swipe leaves focus where it is
 
 - **WHEN** a swipe moves the viewer, and then a swipe reaches an end so that a focused Next or Previous vanishes
-- **THEN** focus stays where it was, except that the vanishing focused control hands focus to the surviving opposite control or the position label
+- **THEN** focus stays where it was, except that the vanishing focused control hands focus to the surviving opposite control or, when none survives, the image region
 
 #### Scenario: Swipe only at 1x
 
