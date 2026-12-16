@@ -971,7 +971,7 @@ pub(crate) mod tests {
         assert!(check_record(&record_for(&run), &run).is_ok());
         let cases: [Change; 5] = [
             ("no unmarked probe", |r| {
-                r.requests[3].unmarked_lexical = None
+                r.requests[3].unmarked_lexical = None;
             }),
             ("a probe of another term", |r| {
                 r.requests[3].unmarked_lexical.as_mut().unwrap().text = "term04".to_owned();
