@@ -27,6 +27,13 @@ const PERMISSION: &str = "library";
 /// Which assets are searchable, shared by the document builder and the reindex paging.
 pub(crate) const ELIGIBLE: &str = "trashed_at IS NULL AND state = 'ready' AND motion_of IS NULL";
 
+/// The columns a document is built from.
+const COLUMNS: &str = "id, revision, kind, file_name, description, camera_make, camera_model, \
+                       lens, taken_local, taken_at, updated_at";
+
+/// The code a job or delivery fails with, retryably, when a document cannot be queued.
+pub(crate) const INDEX_FAILED: &str = "search-index-failed";
+
 /// The most documents one reindex page carries.
 const PAGE: i64 = 200;
 
@@ -86,8 +93,7 @@ async fn page_in(tx: &mut HouseholdTx, cursor: Option<&str>) -> Result<DocumentP
         })
         .transpose()?;
     let rows = sqlx::query_as::<_, AssetRow>(sqlx::AssertSqlSafe(format!(
-        "SELECT id, revision, kind, file_name, description, camera_make, camera_model, lens, \
-                taken_local, taken_at, updated_at \
+        "SELECT {COLUMNS} \
            FROM m_photos.assets \
           WHERE household_id = core.current_household() AND {ELIGIBLE} \
             AND ($1::uuid IS NULL OR id > $1) \
@@ -103,6 +109,22 @@ async fn page_in(tx: &mut HouseholdTx, cursor: Option<&str>) -> Result<DocumentP
         .flatten();
     let documents = rows.iter().map(document).collect::<Result<_, _>>()?;
     Ok(DocumentPage::new(documents, next))
+}
+
+/// The index could not take the document; the caller rolls its transaction back and retries.
+#[derive(Debug)]
+pub(crate) struct SyncFailed;
+
+/// Queues the document of `asset` in `tx` when it is eligible now; a pending, failed, trashed
+/// or motion-part asset submits nothing. It reads the current row, so a later call never
+/// submits a lower revision than an earlier one.
+pub(crate) async fn sync(
+    ctx: &ModuleCtx,
+    tx: &mut HouseholdTx,
+    asset: Uuid,
+) -> Result<(), SyncFailed> {
+    let _ = (ctx, tx, asset);
+    Ok(())
 }
 
 /// The one builder of an asset's document: no language, no facets, no embeddings.
@@ -457,5 +479,260 @@ pub(crate) mod tests {
             .unwrap();
 
         assert_eq!(error.type_uri(), CoreProblem::Internal.type_uri());
+    }
+
+    use std::collections::BTreeSet;
+    use std::sync::Mutex;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    use stube_sdk::ctx::{ModuleCtxBuilder, ModuleMetrics, SharedMetrics};
+    use stube_sdk::household_modules::HouseholdModules;
+    use stube_sdk::search::{Search, SearchError, SearchPage, SearchQuery};
+    use stube_sdk::{Capability, HouseholdId, Manifest, Principal};
+
+    /// The documents the index was asked to queue, or a refusal when `fail` is set.
+    #[derive(Default)]
+    struct Queue {
+        documents: Mutex<Vec<IndexDocument>>,
+        fail: AtomicBool,
+    }
+
+    impl Search for Queue {
+        fn index<'a>(
+            &'a self,
+            _: &'a mut HouseholdTx,
+            doc: IndexDocument,
+        ) -> BoxFuture<'a, Result<(), SearchError>> {
+            let result = if self.fail.load(Ordering::SeqCst) {
+                Err(SearchError::Storage("index down".to_owned()))
+            } else {
+                self.documents.lock().unwrap().push(doc);
+                Ok(())
+            };
+            Box::pin(async move { result })
+        }
+
+        fn remove<'a>(
+            &'a self,
+            _: &'a mut HouseholdTx,
+            _: &'a GlobalId,
+            _: i64,
+        ) -> BoxFuture<'a, Result<(), SearchError>> {
+            Box::pin(async { Ok(()) })
+        }
+
+        fn query<'a>(
+            &'a self,
+            _: &'a Principal,
+            _: SearchQuery,
+        ) -> BoxFuture<'a, Result<SearchPage, Problem>> {
+            Box::pin(async { Err(Problem::core(CoreProblem::NotReady)) })
+        }
+    }
+
+    struct AllEnabled;
+
+    impl HouseholdModules for AllEnabled {
+        fn is_enabled<'a>(
+            &'a self,
+            _: HouseholdId,
+            _: &'a str,
+        ) -> BoxFuture<'a, Result<bool, Problem>> {
+            Box::pin(async { Ok(true) })
+        }
+
+        fn enabled_set(&self, _: HouseholdId) -> BoxFuture<'_, Result<BTreeSet<String>, Problem>> {
+            Box::pin(async { Ok(BTreeSet::new()) })
+        }
+    }
+
+    fn ctx(queue: &Arc<Queue>) -> ModuleCtx {
+        let manifest = Manifest::new("photos", "0.1.0").capabilities(&[Capability::Search]);
+        let metrics = ModuleMetrics::new("photos", Arc::new(SharedMetrics::default()));
+        let search: Arc<dyn Search> = queue.clone();
+        ModuleCtxBuilder::new(&manifest, serde_json::Value::Null, metrics)
+            .search(search)
+            .sealer(Arc::new(stube_testkit::fakes::NoSealer))
+            .household_modules(Arc::new(AllEnabled))
+            .cursors(Arc::new(stube_testkit::fakes::NoCursors))
+            .build()
+            .unwrap()
+    }
+
+    /// Applies `set` to the asset the way a transition does, with the revision bump.
+    async fn change(tx: &mut HouseholdTx, id: Uuid, set: &str) -> i64 {
+        sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+            "UPDATE m_photos.assets SET {set}, revision = revision + 1 WHERE id = $1 \
+             RETURNING revision"
+        )))
+        .bind(id)
+        .fetch_one(tx.conn())
+        .await
+        .unwrap()
+    }
+
+    fn revisions(queue: &Queue) -> Vec<i64> {
+        let documents = queue.documents.lock().unwrap();
+        documents.iter().map(|doc| doc.revision).collect()
+    }
+
+    #[tokio::test]
+    async fn derive_ready_submits_document() {
+        let db = migrated().await;
+        let mut tx = begin(db.db(), household(db.db(), "home").await).await;
+        let (queue, id) = (Arc::new(Queue::default()), Uuid::now_v7());
+        let new = New {
+            state: "pending",
+            ..READY
+        };
+        insert(&mut tx, id, &new).await;
+        sync(&ctx(&queue), &mut tx, id).await.unwrap();
+        assert_eq!(revisions(&queue), Vec::<i64>::new());
+
+        let revision = change(&mut tx, id, "state = 'ready'").await;
+        sync(&ctx(&queue), &mut tx, id).await.unwrap();
+
+        let documents = queue.documents.lock().unwrap();
+        assert_eq!(documents.len(), 1);
+        assert_eq!(documents[0].id.uuid(), id);
+        assert_eq!(documents[0].revision, revision);
+        assert_eq!(documents[0].title, "Beach day");
+    }
+
+    #[tokio::test]
+    async fn content_update_resubmits_at_a_higher_revision() {
+        let db = migrated().await;
+        let mut tx = begin(db.db(), household(db.db(), "home").await).await;
+        let (queue, id) = (Arc::new(Queue::default()), Uuid::now_v7());
+        insert(&mut tx, id, &READY).await;
+        let first = change(&mut tx, id, "state = 'ready'").await;
+        sync(&ctx(&queue), &mut tx, id).await.unwrap();
+
+        change(&mut tx, id, "state = 'pending'").await;
+        sync(&ctx(&queue), &mut tx, id).await.unwrap();
+        let second = change(&mut tx, id, "state = 'ready'").await;
+        sync(&ctx(&queue), &mut tx, id).await.unwrap();
+
+        assert_eq!(revisions(&queue), [first, second]);
+        assert!(second > first);
+    }
+
+    #[tokio::test]
+    async fn rename_resubmits_document_with_new_file_name() {
+        let db = migrated().await;
+        let mut tx = begin(db.db(), household(db.db(), "home").await).await;
+        let (queue, id) = (Arc::new(Queue::default()), Uuid::now_v7());
+        insert(&mut tx, id, &READY).await;
+        sync(&ctx(&queue), &mut tx, id).await.unwrap();
+
+        let revision = change(&mut tx, id, "file_name = 'renamed.jpg'").await;
+        sync(&ctx(&queue), &mut tx, id).await.unwrap();
+
+        let documents = queue.documents.lock().unwrap();
+        assert_eq!(documents.len(), 2);
+        assert!(documents[0].body.contains("beach.jpg"));
+        assert_eq!(documents[1].revision, revision);
+        assert!(documents[1].body.contains("renamed.jpg"));
+        assert!(!documents[1].body.contains("beach.jpg"));
+    }
+
+    #[tokio::test]
+    async fn folder_move_submits_nothing() {
+        let db = migrated().await;
+        let mut tx = begin(db.db(), household(db.db(), "home").await).await;
+        let (queue, id) = (Arc::new(Queue::default()), Uuid::now_v7());
+        insert(&mut tx, id, &READY).await;
+        sync(&ctx(&queue), &mut tx, id).await.unwrap();
+        let before = document(&row_of(&mut tx, id).await).unwrap();
+
+        change(&mut tx, id, "folder_path = 'Elsewhere/Moved'").await;
+
+        let after = document(&row_of(&mut tx, id).await).unwrap();
+        assert_eq!((&before.title, &before.body), (&after.title, &after.body));
+        assert_eq!(revisions(&queue).len(), 1);
+    }
+
+    async fn row_of(tx: &mut HouseholdTx, id: Uuid) -> AssetRow {
+        sqlx::query_as::<_, AssetRow>(sqlx::AssertSqlSafe(format!(
+            "SELECT {COLUMNS} FROM m_photos.assets WHERE id = $1"
+        )))
+        .bind(id)
+        .fetch_one(tx.conn())
+        .await
+        .unwrap()
+    }
+
+    #[tokio::test]
+    async fn failed_submission_rolls_back_the_change_and_retries() {
+        let db = migrated().await;
+        let home = household(db.db(), "home").await;
+        let (queue, id) = (Arc::new(Queue::default()), Uuid::now_v7());
+        let mut tx = begin(db.db(), home).await;
+        insert(&mut tx, id, &READY).await;
+        tx.commit().await.unwrap();
+        queue.fail.store(true, Ordering::SeqCst);
+
+        let mut tx = begin(db.db(), home).await;
+        change(&mut tx, id, "file_name = 'renamed.jpg'").await;
+        let refused = sync(&ctx(&queue), &mut tx, id).await;
+        drop(tx);
+
+        assert!(refused.is_err());
+        assert_eq!(INDEX_FAILED, "search-index-failed");
+        let mut tx = begin(db.db(), home).await;
+        assert_eq!(row_of(&mut tx, id).await.file_name, "beach.jpg");
+        queue.fail.store(false, Ordering::SeqCst);
+        change(&mut tx, id, "file_name = 'renamed.jpg'").await;
+        sync(&ctx(&queue), &mut tx, id).await.unwrap();
+        assert_eq!(revisions(&queue).len(), 1);
+    }
+
+    #[tokio::test]
+    async fn pending_asset_is_not_indexed() {
+        let db = migrated().await;
+        let mut tx = begin(db.db(), household(db.db(), "home").await).await;
+        let (queue, ids) = (Arc::new(Queue::default()), [Uuid::now_v7(), Uuid::now_v7()]);
+        insert(
+            &mut tx,
+            ids[0],
+            &New {
+                state: "pending",
+                ..READY
+            },
+        )
+        .await;
+        insert(
+            &mut tx,
+            ids[1],
+            &New {
+                state: "failed",
+                ..READY
+            },
+        )
+        .await;
+
+        for id in ids {
+            sync(&ctx(&queue), &mut tx, id).await.unwrap();
+        }
+
+        assert_eq!(revisions(&queue), Vec::<i64>::new());
+    }
+
+    #[tokio::test]
+    async fn lower_revision_never_replaces_higher() {
+        let db = migrated().await;
+        let mut tx = begin(db.db(), household(db.db(), "home").await).await;
+        let (queue, id) = (Arc::new(Queue::default()), Uuid::now_v7());
+        insert(&mut tx, id, &READY).await;
+        sync(&ctx(&queue), &mut tx, id).await.unwrap();
+        change(&mut tx, id, "file_name = 'one.jpg'").await;
+        let latest = change(&mut tx, id, "file_name = 'two.jpg'").await;
+
+        sync(&ctx(&queue), &mut tx, id).await.unwrap();
+        sync(&ctx(&queue), &mut tx, id).await.unwrap();
+
+        let seen = revisions(&queue);
+        assert!(seen.windows(2).all(|pair| pair[0] <= pair[1]), "{seen:?}");
+        assert_eq!(seen.last(), Some(&latest));
     }
 }
