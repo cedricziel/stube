@@ -10,15 +10,17 @@ context: |
   User data must stay readable without Stube: plain files plus standard metadata on disk.
   Clients: one Flutter workspace in `clients/`; apps share `stube_core` (auth, sync), `stube_ui` (design system) and a Dart API client generated from the server's OpenAPI document.
   SDK only: first-party modules use only the public SDK (the Rust crate `stube-sdk`, the web module contract and the Dart SDK packages) plus pure helper crates, never core internals, so a third-party module can do anything a first-party one can. When a first-party module needs more, the SDK grows. The crate architecture check, added by the core-foundation change, enforces this for Rust crates; until it lands in `make check` the rule is policy.
-  Strict tooling: `make check` must pass on every commit. It runs formatting, clippy, tests, strict Dart analysis and OpenSpec validation today; clippy pedantic plus restriction lints, rustdoc, cargo-deny and the crate architecture check are required additions, and the change that first needs one wires it into `make check`. A lint is suppressed only with `#[expect(..., reason = "...")]` or the language's equivalent with a reason; a feature change never weakens lint configuration.
+  Strict tooling: `make check` is the full gate and the required CI runs it on every PR. It runs formatting, clippy, tests, strict Dart analysis and OpenSpec validation today; clippy pedantic plus restriction lints, rustdoc, cargo-deny and the crate architecture check are required additions, and the change that first needs one wires it into `make check`. A lint is suppressed only with `#[expect(..., reason = "...")]` or the language's equivalent with a reason; a feature change never weakens lint configuration.
   Tenancy: one instance hosts many households. Accounts are instance-wide and join households through memberships; every tenant-scoped row carries `household_id` under Postgres row-level security, and every request and authorization check acts in exactly one household.
   Storage: PostgreSQL (pgvector for embeddings), one schema per module; blobs content-addressed by BLAKE3 via the `object_store` crate.
+  Pragmatism (YAGNI): Stube exists for the people in a household, so end-user value comes first. Build the smallest thing a person can use end to end, reuse existing components and add an abstraction, option or scale feature only when a present need names it. Safety, authorization, tenancy and approval rules stay as strict as before.
 
 rules:
   proposal:
     - State whether the change belongs in the core or in a module; a core addition must name the two or more modules that need it, or the cross-cutting concern it serves.
     - List the REST endpoints and MCP tools or resources the change adds or changes, or state that it adds none.
     - Name the standard (RFC, W3C or IETF draft) the change follows, or explain why no standard fits.
+    - Name who benefits, the friction they have today, the smallest usable end-to-end outcome and the observable proof, meaning what a person can now do, shown working. Support or infrastructure work names the blocked user task or the concrete privacy, data-loss or reliability risk it removes, and a bounded stop.
     - State non-goals, including any compatibility layer that is deliberately left out.
   specs:
     - Every scenario that reads or changes user data includes a variant where authorization is denied.
@@ -29,20 +31,23 @@ rules:
     - Name the database schema and tables the change owns, and the CloudEvents it emits and consumes.
     - Describe the effect on data portability, including what lands on disk and in which format.
     - When the `Module` trait or `ModuleCtx` changes, show the change still maps to a WIT interface.
+    - Prefer existing components and the simplest design that delivers the outcome. Leave out speculative abstractions, speculative scale and duplicate proof.
     - Include a migration and rollback path for every schema change.
     - When the change alters SDK surface (`stube-sdk`, the web module contract or the Dart SDK packages), state whether it is additive or breaking for the module contract version.
   tasks:
     - Each implementation task names the failing test that proves it before any production code is written.
     - A change that alters the OpenAPI document includes a task to regenerate the Dart client and update affected apps.
     - A change that alters how modules, UI components or SDK packages are built includes a task to update the matching skill in `.claude/skills/`.
-    - The final task runs `make check` and the project `verify` skill.
+    - Each task group ends in something a person can use or see, or says which user task it unblocks. Drop busywork and tasks that only restate an earlier proof.
+    - The final task runs the focused local checks for what changed and the project `verify` skill, and the PR passes the required CI, which runs `make check`.
 
 operations:
   apply:
     guidance:
       - Work red, green, refactor; write only tests that would catch a real regression, never tests that restate the implementation.
       - Make one semantic commit per task or smaller, using scopes `core`, `mcp`, `server`, `files`, `photos`, `music`, `ml`, `sdk`, `ui`, `app-files`, `app-photos`, `openspec`, `ci` or `deps`.
-      - Run `make check` before reporting a task done, and the project `verify` skill before reporting the change done.
+      - Run the focused local checks for what changed before reporting a task done, and the project `verify` skill before reporting the change done. The required CI runs `make check` on the PR.
+      - When reviewing in-flight work, challenge, split or defer anything that lacks a named user benefit, an observable outcome or a bounded stop. Keep every edit and never weaken safety, authorization, tenancy or approval rules.
   archive:
     guidance:
       - Archive as the last commit on the change's branch, so a single merge carries the code and the updated specs.

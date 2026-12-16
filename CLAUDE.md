@@ -8,6 +8,7 @@ Stube is a modular, self-hosted home server: a thin Rust core, feature modules, 
 
 These rules exist so a third-party module can do anything a first-party one can, and a household's data stays readable without Stube. Read `.claude/skills/stube-feature/SKILL.md` before adding a feature, module, core capability, screen, route, MCP tool, migration, job or integration.
 
+- **End-user value first (YAGNI).** Every change names who benefits, today's friction, the smallest usable end-to-end outcome and the observable proof of what a person can now do. Support or infrastructure work names a blocked user task or a concrete privacy, data-loss or reliability risk, plus a bounded stop. Prefer existing components and cut speculative abstractions, speculative scale, duplicate proof and busywork. Review challenges, splits or defers in-flight work that lacks this, keeps everyone's edits and never weakens safety, authorization, tenancy or approval rules.
 - **Spec before code.** Non-trivial work is an OpenSpec change; each task names the failing test that proves it. If reality disagrees with a spec, amend that change in the same PR and list it under "Spec amendments"; never diverge silently.
 - **One task group, one PR.** Land groups in dependency order, under about 500 changed lines, and update the owning skill when a contribution, service or component changes.
 - **Thin core, fat SDK.** The core owns identity, authorization, blobs, jobs, events, search, activity, the gateway and MCP. A core addition must name two modules that need it or the cross-cutting concern it serves; modules use only `stube-sdk` plus pure helpers, enforced by `scripts/check-architecture.py`.
@@ -17,7 +18,7 @@ These rules exist so a third-party module can do anything a first-party one can,
 - **One UI, variants only.** Use `ui-components`: keep a first use local, promote it on the second consumer, take every value from tokens, and let the component own accessibility.
 - **Boundaries.** Seal secrets by purpose and never log them, require step-up for unsafe `instance:admin` mutations, keep egress off the request path, and treat remote sources as read-only.
 - **Generated stays generated.** `make api-client` owns the OpenAPI document, the fixture and the Dart client; lockfiles come from the package manager. Migrations are schema-only and state their rollback path.
-- **Verify, then ship.** Run `make check` and the `verify` skill before a PR; after merge, wait for the image built from that commit (`sha-<commit>`) before redeploying the home instance.
+- **Verify, then ship.** Run the focused local checks for what changed and the `verify` skill before a PR, and let the required CI run the full `make check`; after merge, wait for the image built from that commit (`sha-<commit>`) before redeploying the home instance.
 - **Keep guidance visual when it helps.** Update user instructions when workflows change; selectively refresh screenshots that help recognize a task or state. Verify captures against shipped UI with synthetic data, label real-widget renders, and put the reproducible command beside the guide. Prefer Flutter host tests and headless web; use a device or simulator for OS-owned UI. Internal changes and screens where images add little need no capture.
 
 ## Commands
