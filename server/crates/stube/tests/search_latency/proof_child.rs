@@ -216,10 +216,11 @@ mod tests {
         let visible = corpus.visible_docs();
         let manifest = BlobManifest::of(&corpus);
 
-        for query in 0..QUERIES {
+        assert_eq!(manifest.lexical_matches.len(), QUERIES);
+        for (query, expected) in manifest.lexical_matches.iter().enumerate() {
             assert_eq!(
                 lexical_matches(&visible, query),
-                manifest.lexical_matches[query] as u64,
+                *expected as u64,
                 "query {query}"
             );
         }
@@ -246,13 +247,20 @@ mod tests {
             assert_eq!(requests.len(), QUERIES, "{}", scenario.name());
             assert_eq!(
                 state.calls() - before,
-                if hybrid { QUERIES as u32 } else { 0 },
+                if hybrid {
+                    u32::try_from(QUERIES).unwrap()
+                } else {
+                    0
+                },
                 "{}",
                 scenario.name()
             );
             if hybrid {
                 let ordinals: Vec<u16> = requests.iter().filter_map(|r| r.ordinal).collect();
-                let expected: Vec<u16> = (0..QUERIES as u16).map(|i| before as u16 + i).collect();
+                let expected: Vec<u16> = (before..)
+                    .take(QUERIES)
+                    .map(|n| u16::try_from(n).unwrap())
+                    .collect();
                 assert_eq!(ordinals, expected);
             }
             let record = ProofRecord {
