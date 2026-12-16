@@ -586,6 +586,7 @@ async fn handle_lifecycle(
             .await
             .map_err(|error| storage_error(&error))?;
             let seeds: Vec<Uuid> = changed.iter().map(|(asset, _, _)| *asset).collect();
+            crate::search::settle(ctx, tx, &seeds).await?;
             enqueue_restored(ctx, tx, changed, trashed).await?;
             if !seeds.is_empty() {
                 crate::pairing_job::enqueue_pair(ctx, tx, &seeds).await?;
@@ -1025,6 +1026,7 @@ async fn delete_file(
     if !partners.is_empty() {
         // The foreign key already cleared a deleted still's clip; the survivor may pair
         // again.
+        crate::search::free_clips(ctx, tx, &partners).await?;
         crate::pairing_job::enqueue_pair(ctx, tx, &partners).await?;
     }
     ctx.events()
@@ -1457,6 +1459,16 @@ pub(crate) mod tests {
     ) -> Arc<dyn super::EventHandler> {
         let (events, jobs) = (Arc::new(EventRecorder::default()), Arc::default());
         let ctx = context_with_search(serde_json::Value::Null, enabled, events, jobs, None, queue);
+        handler_from_context(ctx)
+    }
+
+    pub(crate) fn handler_deleting(
+        queue: Arc<crate::search::tests::Queue>,
+    ) -> Arc<dyn super::EventHandler> {
+        let (events, jobs) = (Arc::new(EventRecorder::default()), Arc::default());
+        let blobs: Arc<dyn Blobs> = Arc::new(ReferenceSet::default());
+        let config = serde_json::Value::Null;
+        let ctx = context_with_search(config, true, events, jobs, Some(blobs), queue);
         handler_from_context(ctx)
     }
 

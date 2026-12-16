@@ -137,6 +137,9 @@ async fn pair(
     let outcome = crate::pairing_apply::reconcile(&mut tx, authz, seeds)
         .await
         .map_err(|error| classify_pair(&error))?;
+    crate::search::after_pairing(ctx, &mut tx, &outcome)
+        .await
+        .map_err(|_| retry(crate::search::INDEX_FAILED))?;
     job.complete_in(&mut tx)
         .await
         .map_err(|_| retry("lease-lost"))?;
@@ -204,10 +207,21 @@ pub(crate) mod tests {
         config: serde_json::Value,
         jobs: Arc<dyn Jobs>,
     ) -> Arc<OnceLock<ModuleCtx>> {
+        let queue = Arc::new(crate::search::tests::Queue::default());
+        context_with_search(db, config, jobs, queue)
+    }
+
+    fn context_with_search(
+        db: &stube_db::Db,
+        config: serde_json::Value,
+        jobs: Arc<dyn Jobs>,
+        queue: Arc<crate::search::tests::Queue>,
+    ) -> Arc<OnceLock<ModuleCtx>> {
         let manifest = Manifest::new("photos", "0.1.0").capabilities(&[
             Capability::Db,
             Capability::Jobs,
             Capability::Authz,
+            Capability::Search,
         ]);
         let authz: Arc<dyn Authz> = Arc::new(crate::test_support::engine());
         let metrics = ModuleMetrics::new("photos", Arc::new(SharedMetrics::default()));
@@ -217,6 +231,7 @@ pub(crate) mod tests {
             ))
             .service(Capability::Jobs, jobs)
             .service::<dyn Authz>(Capability::Authz, authz)
+            .search(queue)
             .sealer(Arc::new(stube_testkit::fakes::NoSealer))
             .household_modules(Arc::new(stube_testkit::fakes::AllModulesOn))
             .cursors(Arc::new(stube_testkit::fakes::NoCursors))
@@ -279,6 +294,53 @@ pub(crate) mod tests {
         assert!(matches!(run(&cell, home, &[still]).await, JobOutcome::Done));
 
         assert_eq!(stored(db, home, video).await, Some(still));
+    }
+
+    async fn revision_of(db: &stube_db::Db, home: HouseholdId, id: Uuid) -> i64 {
+        let mut tx = begin(db, home).await;
+        sqlx::query_scalar("SELECT revision FROM m_photos.assets WHERE id = $1")
+            .bind(id)
+            .fetch_one(tx.conn())
+            .await
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn pair_job_removes_the_clip_it_paired_from_search() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "A").await;
+        let (still, video) = seeded(db, home).await;
+        let queue = Arc::new(crate::search::tests::Queue::default());
+        let jobs = Arc::new(JobsRecorder::default());
+        let config = json!({"live_photos_pairing": true});
+        let cell = context_with_search(db, config, jobs, queue.clone());
+
+        assert!(matches!(run(&cell, home, &[still]).await, JobOutcome::Done));
+
+        let at = revision_of(db, home, video).await;
+        assert_eq!(*queue.removals.lock().unwrap(), [(video, at)]);
+    }
+
+    #[tokio::test]
+    async fn pair_job_retries_and_pairs_nothing_when_the_index_refuses() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "A").await;
+        let (still, video) = seeded(db, home).await;
+        let queue = Arc::new(crate::search::tests::Queue::default());
+        queue.fail.store(true, std::sync::atomic::Ordering::SeqCst);
+        let jobs = Arc::new(JobsRecorder::default());
+        let config = json!({"live_photos_pairing": true});
+        let cell = context_with_search(db, config, jobs, queue);
+
+        let outcome = run(&cell, home, &[still]).await;
+
+        let JobOutcome::Retry { code, .. } = outcome else {
+            panic!("expected a retry");
+        };
+        assert_eq!(code, ErrorCode::new("search-index-failed").unwrap());
+        assert_eq!(stored(db, home, video).await, None);
     }
 
     #[tokio::test]
