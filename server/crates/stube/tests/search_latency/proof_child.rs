@@ -8,13 +8,24 @@
 //! also consumes one embedder call, whose ordinal the embedder wrote into the leading
 //! components of the vector it returned, so the logged vector names the request.
 
+use std::collections::BTreeSet;
 use std::sync::Arc;
 
+use stube_db::ModuleTxSource;
+use stube_sdk::authz::{Authz as _, ListedObjects};
+use stube_sdk::db::sqlx;
+use stube_sdk::scope::{TxScope, TxSource as _};
+use stube_sdk::{HouseholdId, Jti, Principal, PrincipalKind, Role};
+use uuid::Uuid;
+
 use crate::child::{DATABASE_URL, write_record_as};
-use crate::fixture::{EmbedderState, LatencyNotes, Mode, Seeded, search, seed};
+use crate::fixture::{EmbedderState, LatencyNotes, Mode, SPACE, search, seed};
 use crate::parity::Fixture;
 use crate::preflight::read_server_facts;
-use crate::proof::{ProofRecord, ProofRequest, ProofRun, check_record, verify_proof_server};
+use crate::proof::{
+    Listing, ListingKind, ProofRecord, ProofRequest, ProofRun, SeededCounts, check_record,
+    verify_proof_server,
+};
 use crate::seed::{Corpus, Doc, EXACT_TOTAL, HNSW_TOTAL, mark, rank_visible};
 use crate::stats::{QUERIES, Scenario};
 
@@ -34,18 +45,129 @@ pub(crate) fn text_for(query: usize, token: &str) -> String {
     format!("{} or {token}", Corpus::term(query))
 }
 
-/// The visible documents the harness's own database read-back reports. A corpus and a
-/// database that disagree are not a proof.
-pub(crate) fn visible_of(corpus: &Corpus, seeded: &Seeded) -> Result<(Vec<Doc>, u64), String> {
-    let visible = corpus.visible_docs();
-    let listed = u64::try_from(seeded.viewer_tuples).map_err(|_| "negative viewer tuples")?;
-    if listed != visible.len() as u64 {
+/// The listing of the measured account from its `list_objects` pages: explicit items only.
+/// An `all_objects` page is an error, so a run on the post-filter path never goes on, and
+/// `matching` counts only the listed objects that exist in `seeded`, the visible documents.
+pub(crate) fn listing_from_pages(
+    household: &str,
+    pages: &[ListedObjects],
+    seeded: &BTreeSet<Uuid>,
+) -> Result<Listing, String> {
+    let mut items = BTreeSet::new();
+    for page in pages {
+        if page.all_objects {
+            return Err(
+                "list_objects returned all_objects: the measured account must hold explicit items"
+                    .to_owned(),
+            );
+        }
+        items.extend(page.items.iter().copied());
+    }
+    Ok(Listing {
+        household: household.to_owned(),
+        kind: ListingKind::Explicit,
+        items: items.len() as u64,
+        matching: items.intersection(seeded).count() as u64,
+    })
+}
+
+fn failed(error: impl std::fmt::Debug) -> String {
+    format!("{error:?}")
+}
+
+/// The measured account's `view` listing of `notes/note`, followed to its last page through
+/// the harness module's own `authz` capability.
+pub(crate) async fn measure_listing(
+    f: &Fixture,
+    state: &EmbedderState,
+    corpus: &Corpus,
+) -> Result<Listing, String> {
+    let ctx = state
+        .ctx()
+        .ok_or("the harness module was not started by the server")?;
+    let authz = ctx.authz().map_err(failed)?;
+    let principal = Principal::mint(
+        PrincipalKind::User,
+        Jti::new("latency-proof"),
+        ["core:read", "notes:read"].into_iter().collect(),
+    )
+    .with_account_id(f.account)
+    .with_household_id(f.home)
+    .with_membership_role(Role::Member);
+    let mut tx = ModuleTxSource::core(f.db().clone())
+        .begin(&TxScope::for_job(f.home, "search.test"))
+        .await
+        .map_err(failed)?;
+    let mut pages = Vec::new();
+    let mut cursor: Option<String> = None;
+    loop {
+        let page = authz
+            .list_objects(
+                &mut tx,
+                &principal,
+                "view",
+                "notes/note",
+                cursor.as_deref(),
+                1_000,
+            )
+            .await
+            .map_err(failed)?;
+        cursor = page.next_cursor.clone();
+        pages.push(page);
+        if cursor.is_none() {
+            break;
+        }
+    }
+    let seeded: BTreeSet<Uuid> = corpus.visible_docs().iter().map(|d| d.object_id).collect();
+    listing_from_pages(&f.home.to_string(), &pages, &seeded)
+}
+
+/// What the database holds for `household`, read back in its own transaction: documents,
+/// embeddings per space (any space but the harness's is an error) and the account's viewer
+/// tuples.
+pub(crate) async fn read_counts(
+    f: &Fixture,
+    household: HouseholdId,
+) -> Result<SeededCounts, String> {
+    let mut tx = ModuleTxSource::core(f.db().clone())
+        .begin(&TxScope::for_job(household, "search.test"))
+        .await
+        .map_err(failed)?;
+    let documents: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM core.search_documents WHERE household_id = $1")
+            .bind(household)
+            .fetch_one(tx.conn())
+            .await
+            .map_err(failed)?;
+    let spaces: Vec<(String, i64)> = sqlx::query_as(
+        "SELECT space, count(*) FROM core.search_embeddings WHERE household_id = $1 GROUP BY space",
+    )
+    .bind(household)
+    .fetch_all(tx.conn())
+    .await
+    .map_err(failed)?;
+    if let Some((space, _)) = spaces.iter().find(|(space, _)| space != SPACE) {
         return Err(format!(
-            "the database lists {listed} visible documents, the corpus has {}",
-            visible.len()
+            "the household holds embeddings in the space {space}"
         ));
     }
-    Ok((visible, listed))
+    let viewer_tuples: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM core.authz_tuples \
+         WHERE household_id = $1 AND subject_id = $2 AND relation = 'viewer'",
+    )
+    .bind(household)
+    .bind(f.account)
+    .fetch_one(tx.conn())
+    .await
+    .map_err(failed)?;
+    let count = |value: i64| u64::try_from(value).map_err(|_| "a negative count".to_owned());
+    Ok(SeededCounts {
+        household: household.to_string(),
+        space: SPACE.to_owned(),
+        documents: count(documents)?,
+        embeddings: count(spaces.first().map_or(0, |(_, n)| *n))?,
+        viewer_tuples: count(viewer_tuples)?,
+    })
 }
 
 /// Visible documents whose body holds the term of `query`.
@@ -64,9 +186,9 @@ pub(crate) fn prove(
     corpus: &Corpus,
     nonce: &str,
     scenario: Scenario,
-    seeded: &Seeded,
+    listing: &Listing,
 ) -> Result<Vec<ProofRequest>, String> {
-    let (visible_docs, visible) = visible_of(corpus, seeded)?;
+    let visible_docs = corpus.visible_docs();
     let hybrid = scenario != Scenario::Lexical;
     let mode = if hybrid { Mode::Hybrid } else { Mode::Lexical };
     (0..QUERIES)
@@ -85,7 +207,7 @@ pub(crate) fn prove(
                 query,
                 token: marker,
                 ordinal: hybrid.then_some(ordinal),
-                visible,
+                visible: listing.matching,
                 lexical_matches: lexical_matches(&visible_docs, query),
                 within_distance: hybrid.then(|| {
                     let sent = mark(corpus.query_vector(query), ordinal);
@@ -111,19 +233,9 @@ pub(crate) async fn run(run: &ProofRun) -> Result<(), String> {
     let state = EmbedderState::new(&corpus, true);
     let f = Fixture::with_modules(vec![Box::new(LatencyNotes(Arc::clone(&state)))]).await;
     let token = f.token("user", "core:read notes:read", "/api", f.home);
-    let requests = match seed(&f, &corpus).await {
-        Ok(seeded) => prove(
-            &f,
-            &token,
-            &state,
-            &corpus,
-            &run.nonce,
-            run.scenario,
-            &seeded,
-        ),
-        Err(error) => Err(error),
-    };
+    let proved = prove_seeded(&f, &token, &state, &corpus, run).await;
     f.stop().await;
+    let (seeded, listing, requests) = proved?;
     let record = ProofRecord {
         nonce: run.nonce.clone(),
         build: run.build,
@@ -132,10 +244,31 @@ pub(crate) async fn run(run: &ProofRun) -> Result<(), String> {
         tree: run.tree.clone(),
         inputs: run.inputs.clone(),
         server: facts,
-        requests: requests?,
+        seeded,
+        listing,
+        requests,
     };
     check_record(&record, run)?;
     write_record_as(&run.record_path, &run.nonce, &record)
+}
+
+/// Seeds, reads the seeded counts of both households back, measures the explicit listing
+/// (an `all_objects` listing stops the run here) and sends the marked requests.
+async fn prove_seeded(
+    f: &Fixture,
+    token: &str,
+    state: &EmbedderState,
+    corpus: &Corpus,
+    run: &ProofRun,
+) -> Result<(Vec<SeededCounts>, Listing, Vec<ProofRequest>), String> {
+    seed(f, corpus).await?;
+    let seeded = vec![
+        read_counts(f, f.home).await?,
+        read_counts(f, f.other).await?,
+    ];
+    let listing = measure_listing(f, state, corpus).await?;
+    let requests = prove(f, token, state, corpus, &run.nonce, run.scenario, &listing)?;
+    Ok((seeded, listing, requests))
 }
 
 #[cfg(test)]
@@ -192,21 +325,44 @@ mod tests {
         }
     }
 
+    fn ids(range: std::ops::Range<u128>) -> Vec<Uuid> {
+        range.map(Uuid::from_u128).collect()
+    }
+
     #[test]
-    fn the_visible_count_must_be_the_databases_own() {
-        let corpus = Corpus::new(EXACT_TOTAL);
-        let agreeing = Seeded {
-            documents: 4_000,
-            embeddings: 4_000,
-            viewer_tuples: 2_000,
-        };
-        assert_eq!(visible_of(&corpus, &agreeing).unwrap().1, 2_000);
-        for tuples in [0, 1_999, 2_001, -1] {
-            let seeded = Seeded {
-                viewer_tuples: tuples,
-                ..agreeing.clone()
-            };
-            assert!(visible_of(&corpus, &seeded).is_err(), "{tuples}");
+    fn a_listing_counts_only_distinct_listed_objects_that_exist_in_the_seeded_set() {
+        let seeded: BTreeSet<Uuid> = ids(0..10).into_iter().collect();
+        let pages = [
+            ListedObjects::page(ids(0..6), Some("next".to_owned())),
+            ListedObjects::page(ids(4..12), None),
+        ];
+
+        let listing = listing_from_pages("h", &pages, &seeded).unwrap();
+
+        assert_eq!(listing.kind, ListingKind::Explicit);
+        assert_eq!(listing.items, 12, "ids 0 to 11, the overlap counted once");
+        assert_eq!(
+            listing.matching, 10,
+            "ids 10 and 11 are not seeded documents"
+        );
+        let empty = listing_from_pages("h", &[ListedObjects::page(Vec::new(), None)], &seeded);
+        assert_eq!(empty.unwrap().matching, 0);
+    }
+
+    #[test]
+    fn an_all_objects_listing_is_an_error_whatever_else_it_carries() {
+        let seeded: BTreeSet<Uuid> = ids(0..10).into_iter().collect();
+        for pages in [
+            vec![ListedObjects::all()],
+            vec![
+                ListedObjects::page(ids(0..10), Some("n".to_owned())),
+                ListedObjects::all(),
+            ],
+            vec![ListedObjects::all(), ListedObjects::page(ids(0..10), None)],
+        ] {
+            let error = listing_from_pages("h", &pages, &seeded).unwrap_err();
+
+            assert!(error.contains("all_objects"), "{error}");
         }
     }
 
@@ -226,21 +382,44 @@ mod tests {
         }
     }
 
-    /// The seeding SQL and both modes over the real server: one marked request per query,
-    /// every hybrid ordinal the embedder's own call count, and a record the guard accepts.
+    fn server_facts(run: &ProofRun) -> crate::preflight::ServerFacts {
+        crate::preflight::ServerFacts {
+            nonce_database_listed: false,
+            shared_preload_libraries: String::new(),
+            session_preload_libraries: "auto_explain".to_owned(),
+            auto_explain_setting: None,
+            proof_setting: Some(run.nonce.clone()),
+        }
+    }
+
+    /// The seeding SQL, the readback, the explicit listing and both modes over the real
+    /// server: one marked request per query, every hybrid ordinal the embedder's own call
+    /// count, and a record the guard accepts.
     #[tokio::test(flavor = "multi_thread")]
     async fn each_scenario_sends_one_marked_request_per_query_and_yields_an_acceptable_record() {
         let corpus = Corpus::new(EXACT_TOTAL);
         let state = EmbedderState::new(&corpus, true);
         let f = Fixture::with_modules(vec![Box::new(LatencyNotes(Arc::clone(&state)))]).await;
         let token = f.token("user", "core:read notes:read", "/api", f.home);
-        let seeded = seed(&f, &corpus).await.unwrap();
+        seed(&f, &corpus).await.unwrap();
+        let seeded = vec![
+            read_counts(&f, f.home).await.unwrap(),
+            read_counts(&f, f.other).await.unwrap(),
+        ];
+        let listing = measure_listing(&f, &state, &corpus).await.unwrap();
+        eprintln!("PROOF-EVIDENCE seeded={seeded:?} listing={listing:?}");
+        assert_eq!(listing.kind, ListingKind::Explicit);
+        assert_eq!((listing.items, listing.matching), (2_000, 2_000));
+        assert_eq!(
+            seeded.iter().map(|c| c.documents).collect::<Vec<_>>(),
+            [4_000, 0]
+        );
 
         for scenario in [Scenario::Lexical, Scenario::HybridExact] {
             let run = proof_run(scenario);
             let before = state.calls();
 
-            let requests = prove(&f, &token, &state, &corpus, &run.nonce, scenario, &seeded)
+            let requests = prove(&f, &token, &state, &corpus, &run.nonce, scenario, &listing)
                 .unwrap_or_else(|error| panic!("{}: {error}", scenario.name()));
 
             let hybrid = scenario != Scenario::Lexical;
@@ -263,6 +442,7 @@ mod tests {
                     .collect();
                 assert_eq!(ordinals, expected);
             }
+            assert!(requests.iter().all(|r| r.visible == listing.matching));
             let record = ProofRecord {
                 nonce: run.nonce.clone(),
                 build: run.build,
@@ -270,18 +450,75 @@ mod tests {
                 revision: run.revision.clone(),
                 tree: run.tree.clone(),
                 inputs: run.inputs.clone(),
-                server: crate::preflight::ServerFacts {
-                    nonce_database_listed: false,
-                    shared_preload_libraries: String::new(),
-                    session_preload_libraries: "auto_explain".to_owned(),
-                    auto_explain_setting: None,
-                    proof_setting: Some(run.nonce.clone()),
-                },
+                server: server_facts(&run),
+                seeded: seeded.clone(),
+                listing: listing.clone(),
                 requests,
             };
             check_record(&record, &run)
                 .unwrap_or_else(|error| panic!("{}: {error}", scenario.name()));
         }
+        f.stop().await;
+    }
+
+    /// A viewer tuple for an object that is not a seeded document makes the tuple count
+    /// 2,001 and the listing 2,001 objects, 2,000 of them seeded: `visible` is the listing's
+    /// matching count, never the tuple count, and the record is refused.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_tuple_the_seed_does_not_hold_changes_the_listing_not_the_visible_count() {
+        let corpus = Corpus::new(EXACT_TOTAL);
+        let state = EmbedderState::new(&corpus, true);
+        let f = Fixture::with_modules(vec![Box::new(LatencyNotes(Arc::clone(&state)))]).await;
+        let token = f.token("user", "core:read notes:read", "/api", f.home);
+        seed(&f, &corpus).await.unwrap();
+        let mut tx = ModuleTxSource::core(f.db().clone())
+            .begin(&TxScope::for_job(f.home, "search.test"))
+            .await
+            .unwrap();
+        sqlx::query(
+            "INSERT INTO core.authz_tuples \
+               (id, household_id, object_type, object_id, relation, subject_type, subject_id, created_at) \
+             VALUES ($1, $2, 'notes/note', $3, 'viewer', 'core/account', $4, now())",
+        )
+        .bind(Uuid::now_v7())
+        .bind(f.home)
+        .bind(Uuid::now_v7())
+        .bind(f.account)
+        .execute(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+
+        let counts = read_counts(&f, f.home).await.unwrap();
+        let listing = measure_listing(&f, &state, &corpus).await.unwrap();
+        eprintln!("PROOF-EVIDENCE extra-tuple counts={counts:?} listing={listing:?}");
+        assert_eq!(counts.viewer_tuples, 2_001);
+        assert_eq!((listing.items, listing.matching), (2_001, 2_000));
+        let run = proof_run(Scenario::Lexical);
+        let requests = prove(
+            &f,
+            &token,
+            &state,
+            &corpus,
+            &run.nonce,
+            run.scenario,
+            &listing,
+        )
+        .unwrap();
+        assert!(requests.iter().all(|r| r.visible == 2_000));
+        let record = ProofRecord {
+            nonce: run.nonce.clone(),
+            build: run.build,
+            scenario: run.scenario.name().to_owned(),
+            revision: run.revision.clone(),
+            tree: run.tree.clone(),
+            inputs: run.inputs.clone(),
+            server: server_facts(&run),
+            seeded: vec![counts, read_counts(&f, f.other).await.unwrap()],
+            listing,
+            requests,
+        };
+        assert!(check_record(&record, &run).is_err());
         f.stop().await;
     }
 }

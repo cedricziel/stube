@@ -8,10 +8,11 @@ use std::path::PathBuf;
 use serde::{Deserialize, Serialize};
 
 use crate::child::{DATABASE_URL, bound_inputs};
+use crate::fixture::SPACE;
 use crate::plan::{Expect, Statement};
 use crate::preflight::{CONNECTION_ENVIRONMENT, Connection, ServerFacts, parse_connection};
 use crate::record::{Build, Input};
-use crate::seed::DEPTH;
+use crate::seed::{DEPTH, EXACT_TOTAL, HNSW_TOTAL, VISIBLE};
 use crate::stats::{QUERIES, Scenario};
 
 /// Set by the outer proof test to the run's nonce; without it the proof child fails.
@@ -51,6 +52,39 @@ pub(crate) struct ProofRequest {
     pub(crate) returned: u64,
 }
 
+/// What the seeded database holds for one household and space, read back from it (never
+/// taken from the fixture's constants).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct SeededCounts {
+    pub(crate) household: String,
+    pub(crate) space: String,
+    pub(crate) documents: u64,
+    pub(crate) embeddings: u64,
+    /// Viewer tuples of the measured account.
+    pub(crate) viewer_tuples: u64,
+}
+
+/// The kind of page a `list_objects` listing returned.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum ListingKind {
+    /// Explicit object ids.
+    Explicit,
+    /// `all_objects`: the post-filter path, never the one measured.
+    AllObjects,
+}
+
+/// The measured account's `list_objects` listing, followed to its last page.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct Listing {
+    pub(crate) household: String,
+    pub(crate) kind: ListingKind,
+    /// Distinct objects the listing returned.
+    pub(crate) items: u64,
+    /// Of those, the objects that exist in the seeded set as visible documents.
+    pub(crate) matching: u64,
+}
+
 /// The completion record of one proof child.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct ProofRecord {
@@ -62,7 +96,77 @@ pub(crate) struct ProofRecord {
     pub(crate) inputs: BTreeMap<String, Input>,
     /// What the child observed of its server before the first request.
     pub(crate) server: ServerFacts,
+    /// The seeded counts per household and space, exactly the entries the scenario expects.
+    pub(crate) seeded: Vec<SeededCounts>,
+    /// The measured account's explicit listing; every request's `visible` derives from it.
+    pub(crate) listing: Listing,
     pub(crate) requests: Vec<ProofRequest>,
+}
+
+/// The documents (and embeddings) the scenario seeds.
+fn total_of(scenario: Scenario) -> u64 {
+    if scenario == Scenario::HybridHnsw {
+        HNSW_TOTAL as u64
+    } else {
+        EXACT_TOTAL as u64
+    }
+}
+
+/// The readback must hold exactly the measured household's seeded totals and an empty
+/// second household, one entry each in the harness space; the listing must be explicit and
+/// list exactly the visible set the tuples grant. A count that is absent does not parse, so
+/// no later layer can fill one in.
+fn check_seeded(record: &ProofRecord, scenario: Scenario) -> Result<(), String> {
+    let total = total_of(scenario);
+    let visible = VISIBLE as u64;
+    let [first, second] = record.seeded.as_slice() else {
+        return Err(format!(
+            "the readback has {} household entries, expected 2",
+            record.seeded.len()
+        ));
+    };
+    if first.household == second.household {
+        return Err("the readback names one household twice".to_owned());
+    }
+    if record.seeded.iter().any(|entry| entry.space != SPACE) {
+        return Err(format!(
+            "the readback has an entry outside the space {SPACE}"
+        ));
+    }
+    let measured = record
+        .seeded
+        .iter()
+        .find(|entry| entry.household == record.listing.household)
+        .ok_or("the readback has no entry for the listed household")?;
+    let other = record
+        .seeded
+        .iter()
+        .find(|entry| entry.household != record.listing.household)
+        .ok_or("the readback has no second household")?;
+    if (
+        measured.documents,
+        measured.embeddings,
+        measured.viewer_tuples,
+    ) != (total, total, visible)
+    {
+        return Err(format!(
+            "the seeded counts are {} documents, {} embeddings, {} viewer tuples; expected {total}, {total}, {visible}",
+            measured.documents, measured.embeddings, measured.viewer_tuples
+        ));
+    }
+    if (other.documents, other.embeddings, other.viewer_tuples) != (0, 0, 0) {
+        return Err("the second household holds seeded rows".to_owned());
+    }
+    if record.listing.kind != ListingKind::Explicit {
+        return Err("the listing is all_objects, not explicit items".to_owned());
+    }
+    if record.listing.items != visible || record.listing.matching != visible {
+        return Err(format!(
+            "the listing returned {} objects, {} of them seeded visible documents; expected {visible}",
+            record.listing.items, record.listing.matching
+        ));
+    }
+    Ok(())
 }
 
 /// What one proof child has been told to prove.
@@ -167,6 +271,7 @@ pub(crate) fn check_record(record: &ProofRecord, run: &ProofRun) -> Result<(), S
             QUERIES - 1
         ));
     }
+    check_seeded(record, run.scenario)?;
     let hybrid = run.scenario != Scenario::Lexical;
     let mut tokens = std::collections::BTreeSet::new();
     let mut ordinals = std::collections::BTreeSet::new();
@@ -184,6 +289,9 @@ pub(crate) fn check_record(record: &ProofRecord, run: &ProofRun) -> Result<(), S
             && !ordinals.insert(ordinal)
         {
             return Err(format!("{at}: the embedder ordinal {ordinal} is reused"));
+        }
+        if request.visible != record.listing.matching {
+            return Err(format!("{at}: visible is not the listing's count"));
         }
         let depth = DEPTH as u64;
         if request.lexical_matches < depth || request.visible < depth {
@@ -352,6 +460,35 @@ mod tests {
         }
     }
 
+    const HOME: &str = "00000000-0000-7000-8000-000000000001";
+    const OTHER: &str = "00000000-0000-7000-8000-000000000002";
+
+    fn counts(household: &str, documents: u64, viewer_tuples: u64) -> SeededCounts {
+        SeededCounts {
+            household: household.to_owned(),
+            space: SPACE.to_owned(),
+            documents,
+            embeddings: documents,
+            viewer_tuples,
+        }
+    }
+
+    fn seeded_for(scenario: Scenario) -> Vec<SeededCounts> {
+        vec![
+            counts(HOME, total_of(scenario), VISIBLE as u64),
+            counts(OTHER, 0, 0),
+        ]
+    }
+
+    fn listing() -> Listing {
+        Listing {
+            household: HOME.to_owned(),
+            kind: ListingKind::Explicit,
+            items: VISIBLE as u64,
+            matching: VISIBLE as u64,
+        }
+    }
+
     fn record_for(run: &ProofRun) -> ProofRecord {
         let hybrid = run.scenario != Scenario::Lexical;
         ProofRecord {
@@ -362,6 +499,8 @@ mod tests {
             tree: run.tree.clone(),
             inputs: run.inputs.clone(),
             server: server(&run.nonce),
+            seeded: seeded_for(run.scenario),
+            listing: listing(),
             requests: (0..QUERIES)
                 .map(|q| ProofRequest {
                     query: q,
@@ -420,6 +559,104 @@ mod tests {
         let lexical = configured(&[("STUBE_LATENCY_SCENARIO", Some("lexical"))]).unwrap();
         lexical_with_vector.scenario = "lexical".to_owned();
         assert!(check_record(&lexical_with_vector, &lexical).is_err());
+    }
+
+    #[test]
+    fn a_readback_or_listing_that_differs_from_the_scenario_is_refused() {
+        let run = configured(&[]).unwrap();
+        let cases: [Change; 12] = [
+            ("fewer documents", |r| r.seeded[0].documents = 3_999),
+            ("more documents", |r| r.seeded[0].documents = 4_001),
+            ("fewer embeddings", |r| r.seeded[0].embeddings = 3_999),
+            ("fewer tuples", |r| r.seeded[0].viewer_tuples = 1_999),
+            ("more tuples", |r| r.seeded[0].viewer_tuples = 2_001),
+            ("a missing household", |r| {
+                r.seeded.pop();
+            }),
+            ("an extra household", |r| {
+                r.seeded.push(counts(HOME, 0, 0));
+            }),
+            ("one household twice", |r| {
+                r.seeded[1].household = HOME.to_owned()
+            }),
+            ("a foreign space", |r| {
+                r.seeded[0].space = "elsewhere".to_owned()
+            }),
+            ("rows in the second household", |r| {
+                r.seeded[1].documents = 1
+            }),
+            ("a listing of another household", |r| {
+                r.listing.household = "00000000-0000-7000-8000-000000000003".to_owned();
+            }),
+            ("an all_objects listing", |r| {
+                r.listing.kind = ListingKind::AllObjects;
+            }),
+        ];
+        for (name, change) in cases {
+            let mut record = record_for(&run);
+            change(&mut record);
+
+            assert!(check_record(&record, &run).is_err(), "{name}");
+        }
+        let listed: [Change; 5] = [
+            ("a shorter listing", |r| r.listing.items = 1_999),
+            ("a longer listing", |r| r.listing.items = 2_001),
+            ("a listing of unseeded objects", |r| {
+                r.listing.matching = 1_999
+            }),
+            ("a visible length that is not the listing's", |r| {
+                r.requests[4].visible = 2_001;
+            }),
+            ("the tuples right but the listing short", |r| {
+                r.listing.items = 1_990;
+                r.listing.matching = 1_990;
+                for request in &mut r.requests {
+                    request.visible = 1_990;
+                }
+            }),
+        ];
+        for (name, change) in listed {
+            let mut record = record_for(&run);
+            change(&mut record);
+
+            assert!(check_record(&record, &run).is_err(), "{name}");
+        }
+        let hnsw = configured(&[("STUBE_LATENCY_SCENARIO", Some("hybrid-hnsw"))]).unwrap();
+        let mut record = record_for(&hnsw);
+        assert!(
+            check_record(&record, &hnsw).is_ok(),
+            "the 50,001-document totals"
+        );
+        record.seeded[0].documents = 4_000;
+        assert!(
+            check_record(&record, &hnsw).is_err(),
+            "exact totals on the hnsw arm"
+        );
+    }
+
+    #[test]
+    fn a_record_without_its_counts_does_not_parse() {
+        let run = configured(&[]).unwrap();
+        let whole = serde_json::to_value(record_for(&run)).unwrap();
+        assert!(serde_json::from_value::<ProofRecord>(whole.clone()).is_ok());
+        for (path, name) in [("seeded", "seeded"), ("listing", "listing")] {
+            let mut value = whole.clone();
+            value.as_object_mut().unwrap().remove(path);
+
+            assert!(
+                serde_json::from_value::<ProofRecord>(value).is_err(),
+                "{name}"
+            );
+        }
+        let mut value = whole.clone();
+        value["requests"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove("visible");
+        assert!(serde_json::from_value::<ProofRecord>(value).is_err());
+        let mut value = whole;
+        value["listing"].as_object_mut().unwrap().remove("matching");
+        assert!(serde_json::from_value::<ProofRecord>(value).is_err());
     }
 
     #[test]
