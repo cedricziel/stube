@@ -227,6 +227,9 @@ mod tests {
     const TOOLCHAIN: &str = "rustc 1.95.0 (aaaaaaaaa 2026-04-14)\nbinary: rustc\ncommit-hash: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\ncommit-date: 2026-04-14\nhost: x86_64-unknown-linux-gnu\nrelease: 1.95.0\nLLVM version: 21.1.1";
     const HASH: &str = "cccccccccccccccccccccccccccccccccccccccc";
 
+    /// A change that breaks the run's gate, and the text its error must contain.
+    type Corruption = (fn(&mut Run), &'static str);
+
     fn environment(overrides: &[(&str, Option<&str>)]) -> BTreeMap<String, String> {
         let digest = format!("sha256:{}", "d".repeat(64));
         let mut vars: BTreeMap<String, String> = [
@@ -592,7 +595,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_run_that_fails_the_gate_is_not_measured_even_with_a_clean_server() {
-        let corrupt: [(fn(&mut Run), &str); 4] = [
+        let corrupt: [Corruption; 4] = [
             (|r| r.revision = "0".repeat(40), "revision is all zeros"),
             (
                 |r| {
