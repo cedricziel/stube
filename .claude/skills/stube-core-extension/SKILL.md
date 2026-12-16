@@ -40,4 +40,4 @@ The contract is defined in `openspec/changes/core-foundation/design.md` (or `ope
 ## Before you report done
 
 - Update the `stube-module` skill when module authors gain or lose a contribution, service or capability.
-- Run `make check` and the `verify` skill. Regenerate the Dart client if the OpenAPI document changed.
+- Run the focused local checks for what changed and the `verify` skill before opening the PR, then make every applicable required CI check pass. Regenerate the Dart client if the OpenAPI document changed.

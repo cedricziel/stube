@@ -171,6 +171,11 @@ void main() {
       case 'library-320-short':
         expect(find.byType(StubeMediaTile), findsWidgets);
         break;
+      case 'still-viewer':
+      case 'still-viewer-320-short':
+        expect(find.text('Photo 3 of 7'), findsOneWidget);
+        expect(find.byTooltip('Reset zoom'), findsNothing);
+        break;
       case 'library-empty':
         expect(find.text('No photos yet'), findsOneWidget);
         break;

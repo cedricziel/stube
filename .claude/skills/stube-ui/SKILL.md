@@ -140,4 +140,4 @@ Check each of these before a component or view is done:
 
 ## Before you report done
 
-Run `make check`; Dart analysis is strict and `--fatal-infos`. For changes that touch the server, also run the `verify` skill.
+Run the focused local checks for what changed. Dart analysis is strict and `--fatal-infos`, and CI does not select `make check-dart-visuals`, so run it after Dart visual changes. Run the `verify` skill before opening the PR, then make every applicable required CI check pass.

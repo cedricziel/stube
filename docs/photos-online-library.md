@@ -13,11 +13,19 @@ All sample content in this guide is synthetic. The pictures are generated colour
 
 ## Browse by month and day
 
-Library is the first tab when you open Photos. The newest month is at the top, and photos sit under day headings written for your device's language.
+Library is the first tab when you open Photos. The bar at the top says **Library** and keeps your Account avatar at the trailing edge. The newest month is at the top, with its name and, under it, how many photos and videos the month shows, for example **7 items** (**1 item** for a single one). The number counts the photos and videos in that month's grid, including the ones you have not scrolled to yet. If the server refuses a photo's thumbnail, that tile is dropped when it loads and the number goes down, so it can drop as you scroll. It also drops when a photo is removed from the grid. On a short screen the count sits on the same line as the month name instead of under it. Photos sit under short day headings written for your device's language, such as **Sun, Jul 5**. A screen reader reads the full date, such as Sunday, July 5, 2026, once for each day.
+
+A tile can carry small marks on a dark chip, so they read on any picture:
+
+- A **heart** at the top left means the server has that photo or video marked as a favourite.
+- A video shows a play glyph at the bottom left. When the server knows its length, the length sits beside the glyph, for example **1:23**. It is minutes and seconds, or hours, minutes and seconds from one hour, rounded to the nearest second, with 0:01 as the shortest. If the server has no length for the video, or a length of zero, only the play glyph shows. The app never guesses a length, and a photo never shows one.
+- The marks are not buttons and do not take keyboard focus. Tapping a tile does what it always did: a photo opens its still preview, and a video still does not open.
+- A larger text setting makes the length larger up to 1.5 times, then the chip shrinks to fit the tile. The tile keeps its size.
+- A screen reader reads each tile once, as its date, then "video" and the length in words (such as 1 minute 5 seconds) for a video that has one, then "favourite" for a favourite. The heart and the length are not read separately.
 
 On a 390 dp wide screen the grid has three square columns with a 20 dp margin and a 4 dp gap:
 
-![The Library on a 390 dp wide screen, with three columns of synthetic photos under two day headings, the Older action, the Library and Albums tabs and the Account avatar](images/photos-online-library/library.png)
+![The Library on a 390 dp wide screen, with three columns of synthetic photos under two day headings, a heart on two of the photos, a video showing its length 1:23, the Older action, the Library and Albums tabs and the Account avatar](images/photos-online-library/library.png)
 
 On a 320 dp wide, short screen the grid has two columns. The last row stays above the navigation bar, and Library, Albums and the Account avatar stay within reach:
 
@@ -27,13 +35,32 @@ To see older photos, scroll past the end of the loaded month or tap **Older**. T
 
 ## Open one photo
 
-Tap a photo to open a still preview. Videos do not open. The preview has a back button and nothing else: no sharing, selection, original download, video playback or next and previous photo.
+Tap a photo to open a still preview. Videos do not open. The viewer loads screen-sized previews, not the original, and it never moves to another month: it steps only through the photos of the month you opened it from.
 
-Back returns you to the same place in the Library. The months you already loaded stay on screen, and the Library does not request them again. The preview is not stored; it is dropped when you go back.
+![The still preview on a 390 dp wide screen: a synthetic colour block, the Back to Library button, Previous photo and Next photo with the label Photo 3 of 7 between them. A real-widget render with synthetic data.](images/photos-online-library/still-viewer.png)
+
+- **Previous photo** and **Next photo** at the bottom step through that month in the order of the grid. At the first or last photo of the month, the button that has nowhere to go is not shown.
+- The label between them says where you are, for example **Photo 3 of 7**. It is shown only when the month has more than one photo.
+- Swipe left for the next photo and right for the previous one. A swipe moves only while the photo is not zoomed.
+- Pinch or double-tap to zoom, up to 2x. Drag to pan while zoomed. Double-tap again to go back to 1x.
+- **Reset zoom** appears beside Next only while the photo is zoomed, and goes away at 1x. At 1x there is no Reset.
+
+On a 320 dp wide, short screen the controls keep the same size and stay inside the screen:
+
+![The still preview on a 320 dp wide, short screen with Previous photo, Photo 3 of 7 and Next photo. A real-widget render with synthetic data.](images/photos-online-library/still-viewer-320-short.png)
+
+To leave the preview, use **Back to Library**, your system Back, or Escape on a keyboard. All three return you to the Library tile you were on:
+
+- If you did not move to another photo, you come back to the same scroll position, and keyboard focus returns to the tile you opened.
+- If you moved, you come back to the last photo you viewed. The Library keeps the grid where it is when that photo is already fully on screen. Otherwise it scrolls just far enough to bring it into view. Keyboard focus lands on that tile.
+
+If the photo you are looking at is no longer available to you, or your session or account changes, the preview closes by itself. The Library then puts keyboard focus on a safe place, the month heading or the Library itself, and does not go back to that photo's tile.
+
+There is no sharing, selection, original download, video playback or next and previous photo across months. The preview is not stored; it is dropped when you go back, and the months you already loaded stay on screen without being requested again.
 
 ## Albums and your account
 
-Albums is the second tab. Your account avatar sits at the top right of every Library screen. Tap it to open the account picker you already use to switch accounts.
+Albums is the second tab. It has no title in the bar. Your account avatar sits at the top right of the Library and Albums screens. Tap it to open the account picker you already use to switch accounts.
 
 When you switch accounts, the Library clears the previous account's photos before it loads the new account's.
 
@@ -66,16 +93,15 @@ If one photo cannot be shown, the rest of the Library is not affected. A photo t
 
 ## Reproduce the captures
 
-The images above come from the real Photos screens, rendered with fake storage and generated pictures. From the `clients/` directory:
+The images above come from the real Photos screens, rendered with fake storage and generated pictures. From the `clients/` directory, on a Mac, with the system Arial:
 
 ```sh
-for screen in library library-320-short library-empty library-error; do
+for screen in library library-320-short still-viewer still-viewer-320-short library-empty library-error; do
   PHOTOS_SCREEN_EXPORT_DIR=/tmp/photos-library-captures \
-  PHOTOS_SCREEN_EXPORT_FONT=/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf \
   "${FLUTTER_BIN:-flutter}" test apps/photos/test/screen_export_test.dart --dart-define=PHOTOS_SCREEN=$screen
 done
 ```
 
-The loop writes `library.png`, `library-320-short.png`, `library-empty.png` and `library-error.png` into `/tmp/photos-library-captures`. Leave out `PHOTOS_SCREEN_EXPORT_FONT` on a Mac to use the system Arial, or point it at any TrueType file on another system. The images in this guide were rendered with DejaVu Sans, so text widths differ slightly from a Mac render.
+The loop writes one PNG per screen into `/tmp/photos-library-captures`. All six images use the system Arial. The four Library images (`library.png`, `library-320-short.png`, `library-empty.png` and `library-error.png`) were first rendered with DejaVu Sans on Linux and are now rendered again with Arial after the title, count and day headings changed; the two still preview images were already Arial and were not rendered again. On another system, point `PHOTOS_SCREEN_EXPORT_FONT` at any TrueType file. Text widths differ slightly between fonts, so a render on your machine will not match the pixels of these images exactly.
 
-`apps/photos/test/photos_library_capture_test.dart` renders the same screens in every normal test run. It checks the three-column and two-column layouts, the reachable navigation, the empty and error states, that no control is inactive, that every id and string is synthetic, and that no permission or plugin call is made.
+`apps/photos/test/photos_library_capture_test.dart` renders the same screens in every normal test run. It checks the Library title beside the Account avatar, the month count and compact day headings, the hearts and the video length, the three-column and two-column layouts, the reachable navigation, the empty and error states, the still preview's controls at 390 dp and at 320 dp short, that no control is inactive, that every id and string is synthetic, and that no permission or plugin call is made.

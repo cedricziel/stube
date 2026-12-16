@@ -6,6 +6,7 @@ export 'src/layout/stube_action_page.dart';
 export 'src/layout/stube_progress_row.dart';
 export 'src/layout/stube_scaffold.dart';
 export 'src/layout/stube_settings_tiles.dart';
+export 'src/media/media_duration.dart';
 export 'src/media/stube_media_grid.dart';
 export 'src/states/stube_empty_state.dart';
 export 'src/states/stube_loading.dart';
