@@ -242,6 +242,11 @@ A failed round SHALL keep the last known capability, origin, links, metadata and
 - **WHEN** a round gets 429 or 503 with `Retry-After: 120`, then a foreground (also more than 2 seconds later), manual retry, account change, session replacement and confirmed switch to the same origin each arrive within the 120 seconds, another origin is fetched too (row 3), and in a separate run the clock only passes the deadline with no trigger
 - **THEN** each same-origin trigger returns a held result with the original deadline at once (a bind also ends `failed(rateLimited, retryAt)` with its confirmation cleared) and the request count stays one, the other origin is not held and sends, and passing the deadline alone sends nothing: the next qualifying trigger makes the count two
 
+#### Scenario: A dropped 60 s hold is not shortened by the current round's 1 s reply
+
+- **WHEN** a session replacement sends round R2 while R1 is in flight, R1's dropped reply (429 `Retry-After: 60`) arrives first and records a hold until t=60, then R2's current reply (429 `Retry-After: 1`) arrives at t=0, and a foreground arrives at 5 seconds, or at 30 seconds, each in its own run (row 3)
+- **THEN** the origin keeps the later deadline: the snapshot stays `failed(rateLimited)` with `retryAt` = 60, the later retained deadline and not the current reply's own 1, the foreground sends nothing and returns a held result with `heldUntil` = 60 (the request count stays two at 5 seconds), and a shorter deadline never shortens an active hold
+
 #### Scenario: Overlapping holds keep the later deadline in both response orders
 
 - **WHEN** a session replacement sends round R2 while R1 is in flight, and the two replies of one origin arrive at t=0 in each of two runs: (a) R2's current 429 `Retry-After: 120`, then R1's dropped 429 `Retry-After: 1`; (b) R1's dropped 429 `Retry-After: 1`, then R2's current 429 `Retry-After: 120`; then a foreground arrives at 1 second, a manual retry at 60 seconds and a foreground at 119 seconds, and a foreground at 120 seconds (row 3, then row 7)
