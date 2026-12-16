@@ -23,6 +23,8 @@ mod tests {
     const FILE_TRASHED: &str = "dev.stube.files.file.trashed";
     const FILE_RESTORED: &str = "dev.stube.files.file.restored";
     const FILE_DELETED: &str = "dev.stube.files.file.deleted";
+    const FOLDER_TRASHED: &str = "dev.stube.files.folder.trashed";
+    const FOLDER_RESTORED: &str = "dev.stube.files.folder.restored";
     const ASSET_DELETED: &str = "dev.stube.photos.asset.deleted";
 
     #[derive(Debug, Clone, Copy)]
@@ -559,5 +561,137 @@ mod tests {
         assert_eq!(documents.len(), 1);
         assert_eq!(documents[0].id.uuid(), clip);
         assert_eq!(documents[0].revision, before + 1);
+    }
+
+    const SUB: &str = "FolderCanary/Sub";
+
+    struct Folder {
+        home: stube_sdk::HouseholdId,
+        folder: GlobalId,
+        space: Uuid,
+        /// Assets and files: `[0]` revived by the restore, `[1]` stays trashed, `[2]` has no removal.
+        files: [(Uuid, GlobalId); 3],
+    }
+
+    fn folder_event(f: &Folder, kind: &str) -> EventEnvelope {
+        EventEnvelope::new(
+            EventId::new(),
+            f.home,
+            "files",
+            kind,
+            f.folder.clone(),
+            json!({"path": SUB, "space": f.space}),
+            OffsetDateTime::now_utc(),
+        )
+    }
+
+    async fn eligible(db: &stube_db::Db, home: stube_sdk::HouseholdId, asset: Uuid) -> bool {
+        let mut tx = begin(db, home).await;
+        sqlx::query_scalar(
+            "SELECT trashed_at IS NULL AND state = 'ready' AND motion_of IS NULL \
+             FROM m_photos.assets WHERE id = $1",
+        )
+        .bind(asset)
+        .fetch_one(tx.conn())
+        .await
+        .unwrap()
+    }
+
+    /// Three ready assets in one folder: `files[0]` and `files[1]` are trashed one by one, so
+    /// their documents are removed; the folder trash then takes `files[2]` without removing it.
+    async fn trashed_folder(
+        db: &stube_db::Db,
+        handler: &dyn stube_sdk::events::EventHandler,
+    ) -> Folder {
+        use crate::search::tests::{READY, insert};
+        let home = household(db, "Photos").await;
+        let (space, ids) = (Uuid::now_v7(), [(); 3].map(|()| Uuid::now_v7()));
+        let mut tx = begin(db, home).await;
+        let mut files = Vec::new();
+        for id in ids {
+            let file = insert(&mut tx, id, &READY).await;
+            files.push((id, GlobalId::from_parts("files", "file", file).unwrap()));
+        }
+        sqlx::query("UPDATE m_photos.assets SET space_id = $1 WHERE id = ANY($2)")
+            .bind(space)
+            .bind(ids.as_slice())
+            .execute(tx.conn())
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+        let folder = GlobalId::from_parts("files", "folder", Uuid::now_v7()).unwrap();
+        let files = files.try_into().unwrap();
+        let state = Folder {
+            home,
+            folder,
+            space,
+            files,
+        };
+        for (_, file) in &state.files[..2] {
+            let trash = file_event(home, file, "image/jpeg", "managed", FILE_TRASHED);
+            deliver(db, handler, &trash).await;
+        }
+        deliver(db, handler, &folder_event(&state, FOLDER_TRASHED)).await;
+        state
+    }
+
+    /// What the folder restore leaves behind, once its three kinds of event have arrived.
+    async fn restored(db: &stube_db::Db, f: &Folder, queue: &crate::search::tests::Queue) {
+        let removed = queue.removals.lock().unwrap().clone();
+        let tombstone = |asset: Uuid| removed.iter().find(|r| r.0 == asset).unwrap().1;
+        let [(revived, _), (kept, _), (plain, _)] = f.files.clone();
+        let (revisions, kept_documents) = {
+            let documents = queue.documents.lock().unwrap();
+            let of = |asset: Uuid| documents.iter().filter(move |d| d.id.uuid() == asset);
+            (
+                of(revived).map(|d| d.revision).collect::<Vec<_>>(),
+                of(kept).count(),
+            )
+        };
+        assert!(
+            revisions.iter().any(|r| *r > tombstone(revived)),
+            "{revisions:?}"
+        );
+        assert!(eligible(db, f.home, revived).await);
+        assert_eq!(kept_documents, 0);
+        assert!(!removed.iter().any(|r| r.0 == plain));
+        assert!(eligible(db, f.home, plain).await);
+    }
+
+    #[tokio::test]
+    async fn folder_restore_then_file_events_requeue_a_removed_document_and_keep_a_trashed_one_hidden()
+     {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let queue = Arc::new(crate::search::tests::Queue::default());
+        let handler = crate::ingest::tests::handler_with_search(true, queue.clone());
+        let f = trashed_folder(db, handler.as_ref()).await;
+
+        deliver(db, handler.as_ref(), &folder_event(&f, FOLDER_RESTORED)).await;
+        for (index, kind) in [(0, FILE_RESTORED), (2, FILE_RESTORED), (1, FILE_TRASHED)] {
+            let event = file_event(f.home, &f.files[index].1, "image/jpeg", "managed", kind);
+            deliver(db, handler.as_ref(), &event).await;
+        }
+
+        restored(db, &f, &queue).await;
+        assert!(!eligible(db, f.home, f.files[1].0).await);
+    }
+
+    #[tokio::test]
+    async fn file_events_then_folder_restore_requeue_a_removed_document_and_queue_nothing_for_a_trashed_one()
+     {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let queue = Arc::new(crate::search::tests::Queue::default());
+        let handler = crate::ingest::tests::handler_with_search(true, queue.clone());
+        let f = trashed_folder(db, handler.as_ref()).await;
+
+        for (index, kind) in [(0, FILE_RESTORED), (2, FILE_RESTORED), (1, FILE_TRASHED)] {
+            let event = file_event(f.home, &f.files[index].1, "image/jpeg", "managed", kind);
+            deliver(db, handler.as_ref(), &event).await;
+        }
+        deliver(db, handler.as_ref(), &folder_event(&f, FOLDER_RESTORED)).await;
+
+        restored(db, &f, &queue).await;
     }
 }
