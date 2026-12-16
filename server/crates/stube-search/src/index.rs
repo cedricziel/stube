@@ -4514,7 +4514,7 @@ mod tests {
         let (fixture, _) = refill_fixture(missing, false, |_| {}).await;
         refill_seed(&fixture, 420, serde_json::json!({})).await;
         fixture.authz.listing(refill_listing(420)());
-        let recorder = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let recorder = Arc::new(Mutex::new(Vec::new()));
 
         let page = crate::query::SNIPPET_INPUT
             .scope(recorder.clone(), fixture.search(refill_query(20, None)))
