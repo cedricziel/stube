@@ -3,7 +3,7 @@ import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart'
     show ValueListenable, ValueNotifier, visibleForTesting;
-import 'package:flutter/gestures.dart' show kMinFlingVelocity;
+import 'package:flutter/gestures.dart';
 import 'package:flutter/rendering.dart'
     show
         BoxHitTestResult,
@@ -284,6 +284,8 @@ class PhotosLibraryStillPreview extends StatefulWidget {
 
 void _noRetireHook() {}
 
+const _maxZoom = 2.0;
+
 /// "Photo 3 of 42", or null when [order] offers no navigation: the shown still
 /// has left the month or is its only still.
 String? _positionOf(PhotosLibraryStillOrder? order) =>
@@ -303,6 +305,7 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
   final _backFocus = FocusNode(debugLabel: 'back to library');
   final _previousFocus = FocusNode(debugLabel: 'previous still');
   final _nextFocus = FocusNode(debugLabel: 'next still');
+  final _resetFocus = FocusNode(debugLabel: 'reset zoom');
   final _positionFocus = FocusNode(
     debugLabel: 'still position',
     skipTraversal: true,
@@ -318,6 +321,13 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
   var _retired = false;
   var _handlingTerminalResult = false;
   var _popScheduled = false;
+  final _zoom = TransformationController();
+  final _surface = GlobalKey();
+  var _zoomed = false;
+  var _swipe = true;
+  var _fromZoom = Matrix4.identity();
+  var _fromFocal = Offset.zero;
+  var _tapAt = Offset.zero;
   late int _ownershipRevision;
   ModalRoute<dynamic>? _route;
   NavigatorState? _navigator;
@@ -428,14 +438,112 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
     widget.onMove?.call(direction);
   }
 
-  void _onSwipe(DragEndDetails details) {
-    final velocity = details.primaryVelocity ?? 0;
-    if (velocity.abs() < kMinFlingVelocity) return;
-    _move(
-      velocity < 0
-          ? PhotosLibraryStillDirection.next
-          : PhotosLibraryStillDirection.previous,
+  RenderBox? get _box =>
+      _surface.currentContext?.findRenderObject() as RenderBox?;
+
+  bool get _canZoom =>
+      _image != null &&
+      !_loading &&
+      !_closed &&
+      !_retired &&
+      _size?.isEmpty == false;
+
+  Size? get _size {
+    final box = _box;
+    return box != null && box.hasSize ? box.size : null;
+  }
+
+  /// One recognizer owns every touch, so a swipe, a pinch and a pan never race.
+  void _onScaleStart(ScaleStartDetails details) {
+    if (_zoomed || details.pointerCount > 1) _swipe = false;
+    _fromZoom = _zoom.value.clone();
+    _fromFocal = _box?.globalToLocal(details.focalPoint) ?? Offset.zero;
+  }
+
+  void _onScaleUpdate(ScaleUpdateDetails details) {
+    if (details.pointerCount > 1) _swipe = false;
+    if (!_canZoom ||
+        (_fromZoom.getMaxScaleOnAxis() <= 1 && details.scale == 1)) {
+      return;
+    }
+    _zoomAt(
+      _box!.globalToLocal(details.focalPoint),
+      _fromFocal,
+      _fromZoom,
+      _fromZoom.getMaxScaleOnAxis() * details.scale,
     );
+  }
+
+  void _onScaleEnd(ScaleEndDetails details) {
+    if (details.pointerCount > 0) {
+      _swipe = false;
+      return;
+    }
+    final velocity = details.velocity.pixelsPerSecond;
+    final swipe = _swipe && !_zoomed && _shownOrder(widget.order) != null;
+    _swipe = true;
+    if (swipe &&
+        velocity.dx.abs() >= kMinFlingVelocity &&
+        velocity.dx.abs() > velocity.dy.abs()) {
+      _move(
+        velocity.dx < 0
+            ? PhotosLibraryStillDirection.next
+            : PhotosLibraryStillDirection.previous,
+      );
+    }
+  }
+
+  void _onDoubleTap() {
+    if (_zoomed) return _resetZoom();
+    if (!_canZoom) return;
+    final at = _box!.globalToLocal(_tapAt);
+    _zoomAt(at, at, Matrix4.identity(), _maxZoom);
+  }
+
+  /// Zooms to [scale] (1x to 2x) keeping the point at [from] under [focal].
+  void _zoomAt(Offset focal, Offset from, Matrix4 start, double scale) {
+    final size = _size!;
+    final s0 = start.getMaxScaleOnAxis();
+    final s = scale < 1.02 ? 1.0 : scale.clamp(1.0, _maxZoom);
+    final held = (from - Offset(start.storage[12], start.storage[13])) / s0;
+    final at = focal - held * s;
+    _applyZoom(
+      Matrix4.diagonal3Values(s, s, 1)..setTranslationRaw(
+        at.dx.clamp(size.width * (1 - s), 0),
+        at.dy.clamp(size.height * (1 - s), 0),
+        0,
+      ),
+    );
+  }
+
+  void _applyZoom(Matrix4 next) {
+    if (next.getMaxScaleOnAxis() <= 1) return _resetZoom();
+    _zoom.value = next;
+    if (_zoomed) return;
+    setState(() => _zoomed = true);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !_zoomed || _closed || _retired) return;
+      unawaited(
+        SemanticsService.sendAnnouncement(
+          View.of(context),
+          'Zoomed in. Reset zoom is available.',
+          Directionality.of(context),
+        ),
+      );
+    });
+  }
+
+  /// Back to 1x. Focus on Reset follows it to the image; any other focus stays.
+  void _resetZoom() {
+    if (!_zoomed) return;
+    if (_resetFocus.hasFocus) _imageFocus.requestFocus();
+    _clearZoom();
+    if (mounted) setState(() {});
+  }
+
+  void _clearZoom() {
+    _zoomed = false;
+    _zoom.value = Matrix4.identity();
   }
 
   /// Drops the previous item's request and pixels, then loads the new item once.
@@ -449,6 +557,7 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
     _image = null;
     _problem = null;
     _loading = true;
+    _resetZoom();
     _start();
   }
 
@@ -685,11 +794,13 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
     _retirePreview(rebuild: false);
     _evictRetiredImage();
     _paintRevocation.dispose();
+    _zoom.dispose();
     for (final node in [
       _imageFocus,
       _backFocus,
       _previousFocus,
       _nextFocus,
+      _resetFocus,
       _positionFocus,
     ]) {
       node.dispose();
@@ -727,6 +838,8 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
       });
     }
     final order = canRender ? _shownOrder(widget.order) : null;
+    final showImage = canRender && !_loading && _image != null;
+    final showReset = showImage && _zoomed;
     final tokens = Theme.of(context).extension<StubeTokens>()!;
     return PopScope<void>(
       onPopInvokedWithResult: (didPop, _) => _onPopInvoked(didPop),
@@ -741,16 +854,27 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
           ),
           title: const Text('Still preview'),
         ),
-        bottomNavigationBar: order == null
+        // The bar holds its space whenever an image is shown, so Reset appearing
+        // or leaving never resizes the image the zoom was clamped against.
+        bottomNavigationBar: order == null && !showImage
             ? null
             : PhotosLibraryPreviewPaintGate(
                 revocation: _paintRevocation,
-                child: _navigationBar(context, order),
+                child: order == null
+                    ? _resetBar(tokens, showReset)
+                    : _navigationBar(context, order, showReset),
               ),
         body: GestureDetector(
           behavior: HitTestBehavior.opaque,
           excludeFromSemantics: true,
-          onHorizontalDragEnd: order == null ? null : _onSwipe,
+          onScaleStart: _onScaleStart,
+          onScaleUpdate: _onScaleUpdate,
+          onScaleEnd: _onScaleEnd,
+          // Only a shown image waits for a second tap, so Retry is not delayed.
+          onDoubleTapDown: showImage
+              ? (details) => _tapAt = details.globalPosition
+              : null,
+          onDoubleTap: showImage ? _onDoubleTap : null,
           child: Center(
             child: PhotosLibraryPreviewPaintGate(
               revocation: _paintRevocation,
@@ -764,13 +888,29 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
                           ? Semantics(
                               image: true,
                               label: 'Photo preview',
-                              child: Image(
-                                image: _image!,
-                                fit: BoxFit.contain,
-                                errorBuilder: (context, error, stackTrace) {
-                                  _showDecodeFailure(_image!);
-                                  return const SizedBox.shrink();
-                                },
+                              child: KeyedSubtree(
+                                key: const ValueKey(
+                                  'photos-library-still-zoom-surface',
+                                ),
+                                child: ClipRect(
+                                  key: _surface,
+                                  child: ListenableBuilder(
+                                    listenable: _zoom,
+                                    builder: (_, image) => Transform(
+                                      transform: _zoom.value,
+                                      child: image,
+                                    ),
+                                    child: Image(
+                                      image: _image!,
+                                      fit: BoxFit.contain,
+                                      errorBuilder:
+                                          (context, error, stackTrace) {
+                                            _showDecodeFailure(_image!);
+                                            return const SizedBox.shrink();
+                                          },
+                                    ),
+                                  ),
+                                ),
                               ),
                             )
                           : _previewError(_problem!),
@@ -837,7 +977,11 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
     ),
   );
 
-  Widget _navigationBar(BuildContext context, PhotosLibraryStillOrder order) {
+  Widget _navigationBar(
+    BuildContext context,
+    PhotosLibraryStillOrder order,
+    bool showReset,
+  ) {
     final tokens = Theme.of(context).extension<StubeTokens>()!;
     final position = _positionOf(order)!;
     Widget slot(Widget? control) =>
@@ -890,16 +1034,48 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
             slot(
               order.hasNext ? button(PhotosLibraryStillDirection.next) : null,
             ),
+            if (showReset) _resetControl(tokens),
           ],
         ),
       ),
     );
   }
 
+  /// Reset sits beside Next, or alone when the month shows no navigation.
+  Widget _resetControl(StubeTokens tokens) => SizedBox.square(
+    dimension: tokens.touchTarget,
+    child: _control(
+      tokens,
+      key: const ValueKey('photos-library-still-reset'),
+      focusNode: _resetFocus,
+      tooltip: 'Reset zoom',
+      onPressed: _resetZoom,
+      icon: const Icon(Icons.zoom_out_map),
+    ),
+  );
+
+  Widget _resetBar(StubeTokens tokens, bool showReset) => SafeArea(
+    child: Padding(
+      padding: EdgeInsets.symmetric(
+        horizontal: tokens.space4,
+        vertical: tokens.space2,
+      ),
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.end,
+        children: <Widget>[
+          showReset
+              ? _resetControl(tokens)
+              : SizedBox.square(dimension: tokens.touchTarget),
+        ],
+      ),
+    ),
+  );
+
   void _showDecodeFailure(MemoryImage image) {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted || !identical(_image, image)) return;
       PaintingBinding.instance.imageCache.evict(image);
+      _clearZoom();
       setState(() {
         _image = null;
         _problem = const StubeProblem(
