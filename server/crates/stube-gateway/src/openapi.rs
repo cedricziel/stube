@@ -210,6 +210,17 @@ fn core_components() -> Value {
                     },
                     "links": { "type": "object", "additionalProperties": true },
                     "mcp": { "type": "object", "additionalProperties": true },
+                    "search": {
+                        "type": "object",
+                        "properties": {
+                            "source_types": {
+                                "type": "array",
+                                "description": "The `<module>/<type>` kinds registered by instance-enabled modules as search sources; the same for every caller, so per-household enablement stays on the household modules route. Absent means unsupported.",
+                                "items": { "type": "string" },
+                            },
+                        },
+                        "additionalProperties": true,
+                    },
                 },
                 "additionalProperties": true,
             },
