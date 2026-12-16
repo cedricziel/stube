@@ -21,11 +21,14 @@ import 'touch_target.dart';
 
 /// What the app has once account storage is granted.
 class _Services {
-  _Services(this.registry, this.sessions, this.selection);
+  _Services(this.registry, this.sessions, this.selection, this.discovery);
 
   final ServerRegistry registry;
   final AccountSessions sessions;
   final AccountSelection selection;
+
+  /// Keeps the active server's discovery capabilities current; bound to the open account.
+  final DiscoveryAvailability discovery;
 }
 
 /// Another signed-in account the person can open from a page that is about something else. It is
@@ -240,7 +243,7 @@ class AppRoot extends StatefulWidget {
 }
 
 /// The state of [AppRoot]; public only so tests can read what it keeps.
-class AppRootState extends State<AppRoot> {
+class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
   AppStorage? _storage;
   _Services? _services;
   List<AccountSession> _restoredSessions = const [];
@@ -254,6 +257,7 @@ class AppRootState extends State<AppRoot> {
   _Page get _page => _shown;
   set _page(_Page page) {
     if (page is _SignedIn) {
+      _bindDiscoveryTo(page.session);
       _draft = '';
       if (!identical(_libraryRefreshSession, page.session)) {
         _libraryRefreshSession = page.session;
@@ -303,16 +307,87 @@ class AppRootState extends State<AppRoot> {
     log: (code) => _services?.selection.noteUnusable(code),
   );
 
+  /// The discovery coordinator, once the folder is granted; tests read what it holds.
+  @visibleForTesting
+  DiscoveryAvailability? get discovery => _services?.discovery;
+
+  /// The identity the coordinator was last bound to, null while it is unbound.
+  DiscoveryIdentity? _discoveryBound;
+
+  /// The session the coordinator is bound to; showing it again, with a notice, binds nothing.
+  AccountSession? _discoverySession;
+
+  /// The origin of the server the person moved to; the next account bound there is the switch.
+  Uri? _discoverySwitchedTo;
+
+  /// Set only while the page of the first restore is shown, so only it can be the launch.
+  var _launchBind = false;
+
+  /// Whether the first restore is still to run: only it labels a bind as the launch, whatever
+  /// it finds, so a sign-in or a retry after it never does.
+  var _firstRestore = true;
+  DiscoveryTrigger? _discoveryTrigger;
+
+  /// The trigger of the latest bind, for tests of how each account opening is labelled.
+  @visibleForTesting
+  DiscoveryTrigger? get lastDiscoveryTrigger => _discoveryTrigger;
+
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     unawaited(_start());
   }
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    // The coordinator has no dispose; unbinding abandons the round in flight, so no late reply is
+    // applied and nothing is left to send.
+    _services?.discovery.unbind(reason: DiscoveryUnbind.signOut);
     _flow.dispose();
     super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      unawaited(_services?.discovery.refresh(DiscoveryTrigger.foreground));
+    }
+  }
+
+  /// Binds the coordinator to the account that was just opened; the coordinator starts its own
+  /// round and abandons any earlier one.
+  void _bindDiscoveryTo(AccountSession session) {
+    final services = _services;
+    if (services == null || identical(_discoverySession, session)) return;
+    _discoverySession = session;
+    final identity = DiscoveryIdentity(
+      origin: session.server.origin,
+      accountKey: session.record.accountKey,
+    );
+    final switched = identity.origin == _discoverySwitchedTo;
+    if (switched) _discoverySwitchedTo = null;
+    final trigger = _launchBind
+        ? DiscoveryTrigger.launch
+        : switched
+        ? DiscoveryTrigger.confirmedSwitch
+        : identity == _discoveryBound
+        ? DiscoveryTrigger.sessionReplacement
+        : DiscoveryTrigger.accountChange;
+    _discoveryTrigger = trigger;
+    _discoveryBound = identity;
+    unawaited(services.discovery.bind(identity, trigger: trigger));
+  }
+
+  /// A signed-out account leaves nothing bound and nothing remembered: no later foreground reaches
+  /// its server, and its last known capabilities are dropped.
+  void _unbindDiscovery(AccountSession session) {
+    final discovery = _services?.discovery;
+    _discoverySession = null;
+    _discoveryBound = null;
+    discovery?.unbind(reason: DiscoveryUnbind.signOut);
+    discovery?.forgetAccount(session.record.accountKey);
   }
 
   /// Holds or releases every competing action. Through the state when the page is open, so what
@@ -410,6 +485,7 @@ class AppRootState extends State<AppRoot> {
         readFile: widget.selectionRead,
         afterWrite: widget.selectionAfterWrite,
       ),
+      DiscoveryAvailability(registry: registry, clock: widget.now),
     );
   }
 
@@ -488,6 +564,8 @@ class AppRootState extends State<AppRoot> {
       );
       return;
     }
+    final launch = _firstRestore;
+    _firstRestore = false;
     final RestoreResult result;
     try {
       result = await services.sessions.restore(services.registry.servers);
@@ -527,15 +605,15 @@ class AppRootState extends State<AppRoot> {
     _signedOutAccounts = usable.storage == RestoreStorage.ok
         ? usable.signedOut
         : const [];
-    _show(
-      turn,
-      _route(
-        usable,
-        services.registry,
-        selection,
-        signOutNotice: signOutNotice,
-      ),
+    final page = _route(
+      usable,
+      services.registry,
+      selection,
+      signOutNotice: signOutNotice,
     );
+    _launchBind = launch;
+    _show(turn, page);
+    _launchBind = false;
   }
 
   /// The stored selection, without what cannot be used in this run. A pending server that the
@@ -714,6 +792,11 @@ class AppRootState extends State<AppRoot> {
     if (!_isCurrent(turn)) {
       return _unchecked(server);
     }
+    // Nothing stays bound to the old server while the new one is saved and signed in to.
+    _discoverySession = null;
+    _discoveryBound = null;
+    _discoverySwitchedTo = null;
+    _services!.discovery.unbind(reason: DiscoveryUnbind.confirmedSwitch);
     final AddServerResult switched;
     try {
       switched = await registry.confirmSwitch(proposal);
@@ -725,6 +808,7 @@ class AppRootState extends State<AppRoot> {
     }
     switch (switched) {
       case ServerAdded(server: final followed):
+        _discoverySwitchedTo = ServerRegistry.normalizedOrigin(followed.origin);
         final origin = canonicalOrigin(followed.origin);
         final store = _services!.selection;
         try {
@@ -1810,6 +1894,7 @@ class AppRootState extends State<AppRoot> {
     } finally {
       _setSaving(false);
     }
+    if (recoveryStatus != null) _unbindDiscovery(session);
     if (recoveryNotice != null && mounted && _isCurrent(turn)) {
       await _start(signOutNotice: recoveryNotice);
     }

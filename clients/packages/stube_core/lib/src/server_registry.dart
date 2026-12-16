@@ -1,8 +1,10 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:http/http.dart' as http;
 
+import 'discovery_fetch.dart';
 import 'openid_metadata.dart';
 import 'server.dart';
 import 'server_info.dart';
@@ -201,6 +203,383 @@ class ServerRegistry {
     }
     return _accept(origin, info);
   });
+
+  /// The registry's origin normalization: scheme and host lowercased, no path, query or userinfo.
+  static Uri normalizedOrigin(Uri url) => _normalized(url);
+
+  /// An unmodifiable deep copy of capability members, copied iteratively (never by recursion).
+  static Map<String, Map<String, Object?>> frozenCapabilities(
+    Map<String, Map<String, Object?>> source,
+  ) => Map.unmodifiable({
+    for (final e in source.entries)
+      e.key: _frozen(e.value)! as Map<String, Object?>,
+  });
+
+  /// Fetches the discovery document of the stored server for [key], read-only.
+  ///
+  /// Never calls [add] or [confirmSwitch], writes nothing and requests no OpenID configuration.
+  /// One 15 s timer, owned here, bounds the headers of every status and the body of a 2xx; a
+  /// non-2xx ends at its headers and its body is never read. [abandoned] is input only: the
+  /// request is aborted through a private trigger that only this fetch completes. The result
+  /// settles exactly once; the caller records the returned `retryAt`, this method records nothing.
+  Future<DiscoveryFetch> fetchDiscovery(
+    Uri key, {
+    required bool Function() isCurrent,
+    required Server? Function() storedNow,
+    required Future<void> abandoned,
+  }) {
+    bool matches(Server? stored) =>
+        stored != null && _normalized(stored.origin) == _normalized(key);
+    final first = storedNow();
+    if (first == null || !matches(first)) {
+      return Future.value(
+        const DiscoveryFetchFailed(DiscoveryFailureReason.storedServerChanged),
+      );
+    }
+    final done = Completer<DiscoveryFetch>();
+    final abort = Completer<void>();
+    StreamSubscription<List<int>>? body;
+    var isAbandoned = false;
+    Timer? deadline;
+
+    void settle(DiscoveryFetch result, {bool abortNow = false}) {
+      if (done.isCompleted) {
+        return;
+      }
+      deadline?.cancel();
+      done.complete(result);
+      if (body != null) {
+        // Cancelling stops event delivery at once; a cleanup failure is not ours to report.
+        unawaited(body!.cancel().then<void>((_) {}, onError: (Object _) {}));
+      }
+      if (abortNow && !abort.isCompleted) {
+        abort.complete();
+      }
+    }
+
+    DiscoveryFetch failure(DiscoveryFailureReason reason, [DateTime? at]) =>
+        isAbandoned
+        ? DiscoveryFetchSuperseded(at)
+        : DiscoveryFetchFailed(reason, retryAt: at);
+
+    // A transport error on a round that is no longer current must not read as unreachable.
+    DiscoveryFetch transportFailure() => isAbandoned || !isCurrent()
+        ? const DiscoveryFetchSuperseded(null)
+        : const DiscoveryFetchFailed(DiscoveryFailureReason.unreachable);
+
+    final request =
+        http.AbortableRequest(
+            'GET',
+            _normalized(first.origin).resolve(_discoveryPath),
+            abortTrigger: abort.future,
+          )
+          ..followRedirects = false
+          ..headers['accept'] = 'application/json';
+
+    void onHeaders(http.StreamedResponse response) {
+      if (done.isCompleted) {
+        return;
+      }
+      final status = response.statusCode;
+      final retryAt = status == 429 || status == 503
+          ? _retryAt(response.headers['retry-after'])
+          : null;
+      if (isAbandoned || !isCurrent()) {
+        settle(DiscoveryFetchSuperseded(retryAt), abortNow: true);
+        return;
+      }
+      if (status < 200 || status >= 300) {
+        settle(
+          _classified(status, response.headers['location'], first, retryAt),
+          abortNow: true,
+        );
+        return;
+      }
+      final bytes = BytesBuilder(copy: false);
+      body = response.stream.listen(
+        (chunk) {
+          if (done.isCompleted || isAbandoned || !isCurrent()) {
+            settle(const DiscoveryFetchSuperseded(null), abortNow: true);
+            return;
+          }
+          bytes.add(chunk);
+          if (bytes.length > _maxDocumentBytes) {
+            settle(
+              const DiscoveryFetchFailed(
+                DiscoveryFailureReason.notAStubeDocument,
+              ),
+              abortNow: true,
+            );
+          }
+        },
+        onError: (Object _) => settle(transportFailure(), abortNow: true),
+        onDone: () {
+          if (done.isCompleted) {
+            return;
+          }
+          if (isAbandoned || !isCurrent()) {
+            settle(const DiscoveryFetchSuperseded(null));
+          } else {
+            settle(
+              _compared(
+                bytes.takeBytes(),
+                first,
+                isCurrent,
+                storedNow,
+                matches,
+              ),
+            );
+          }
+        },
+        cancelOnError: true,
+      );
+    }
+
+    deadline = Timer(_timeout, () {
+      settle(failure(DiscoveryFailureReason.unreachable), abortNow: true);
+    });
+    unawaited(
+      abandoned.then((_) {
+        isAbandoned = true;
+        if (body != null) {
+          settle(const DiscoveryFetchSuperseded(null), abortNow: true);
+        }
+      }, onError: (Object _) {}),
+    );
+    // `Future.sync` turns a send that throws before it returns a future into the same failure.
+    unawaited(
+      Future<http.StreamedResponse>.sync(() => _http.send(request)).then(
+        onHeaders,
+        onError: (Object _) => settle(transportFailure(), abortNow: true),
+      ),
+    );
+    return done.future;
+  }
+
+  /// The failure for a non-2xx [status]; its body is never read.
+  DiscoveryFetch _classified(
+    int status,
+    String? location,
+    Server stored,
+    DateTime? retryAt,
+  ) {
+    if (status >= 300 && status < 400) {
+      final target = location == null ? null : Uri.tryParse(location);
+      final other = target == null
+          ? null
+          : _normalized(stored.origin.resolveUri(target));
+      return DiscoveryFetchFailed(
+        other != null && other != _normalized(stored.origin)
+            ? DiscoveryFailureReason.serverIdentityChanged
+            : DiscoveryFailureReason.redirected,
+      );
+    }
+    return switch (status) {
+      429 || 503 => DiscoveryFetchFailed(
+        DiscoveryFailureReason.rateLimited,
+        retryAt: retryAt,
+      ),
+      404 || 410 => const DiscoveryFetchFailed(
+        DiscoveryFailureReason.notAStubeDocument,
+      ),
+      408 ||
+      >= 500 => const DiscoveryFetchFailed(DiscoveryFailureReason.unreachable),
+      _ => const DiscoveryFetchFailed(DiscoveryFailureReason.unexpectedStatus),
+    };
+  }
+
+  /// Parses a fully read 2xx body and compares it with the stored server read now.
+  DiscoveryFetch _compared(
+    List<int> bytes,
+    Server first,
+    bool Function() isCurrent,
+    Server? Function() storedNow,
+    bool Function(Server?) matches,
+  ) {
+    const notDocument = DiscoveryFetchFailed(
+      DiscoveryFailureReason.notAStubeDocument,
+    );
+    final Map<String, dynamic> json;
+    final ServerInfo info;
+    try {
+      final decoded = jsonDecode(utf8.decode(bytes));
+      if (decoded is! Map) {
+        return notDocument;
+      }
+      json = {for (final e in decoded.entries) e.key.toString(): e.value};
+      info = ServerInfo.fromJson(json);
+    } on FormatException {
+      return notDocument;
+    } on TypeError {
+      return notDocument;
+    }
+    if (!isCurrent()) {
+      return const DiscoveryFetchSuperseded(null);
+    }
+    final stored = storedNow();
+    if (stored == null || !matches(stored)) {
+      return const DiscoveryFetchFailed(
+        DiscoveryFailureReason.storedServerChanged,
+      );
+    }
+    final origin = _normalized(stored.origin);
+    final publicUrl = info.publicUrl;
+    final storedLink = stored.info.links['openid-configuration'];
+    final newLink = info.links['openid-configuration'];
+    final sameOrigin = publicUrl == null
+        ? stored.info.publicUrl == null
+        : _isHttpUrl(publicUrl) && _normalized(publicUrl) == origin;
+    final sameLink =
+        newLink != null &&
+        _isHttpUrl(newLink) &&
+        _normalized(newLink) == origin &&
+        (storedLink == null ||
+            (newLink.path == storedLink.path &&
+                newLink.hasQuery == storedLink.hasQuery &&
+                newLink.query == storedLink.query &&
+                newLink.hasFragment == storedLink.hasFragment &&
+                newLink.fragment == storedLink.fragment));
+    if (!sameOrigin || !sameLink) {
+      return const DiscoveryFetchFailed(
+        DiscoveryFailureReason.serverIdentityChanged,
+      );
+    }
+    return DiscoveryFetched(_capabilities(json));
+  }
+
+  static final _capabilityName = RegExp(r'^[a-z][a-z0-9-]*$');
+  static const _reserved = {
+    'name',
+    'version',
+    'public_url',
+    'modules',
+    'links',
+  };
+
+  static Map<String, Map<String, Object?>> _capabilities(
+    Map<String, dynamic> json,
+  ) => Map.unmodifiable({
+    for (final e in json.entries)
+      if (!_reserved.contains(e.key) &&
+          _capabilityName.hasMatch(e.key) &&
+          e.value is Map)
+        e.key: _frozen(e.value) as Map<String, Object?>,
+  });
+
+  /// A deep, unmodifiable copy of [root]. Iterative, with an explicit work stack: a capability
+  /// is as deep as the 256 KiB cap allows, which is far deeper than the call stack.
+  static Object? _frozen(Object? root) {
+    if (root is! Map && root is! List) {
+      return root;
+    }
+    final stack = [_Copy(root!)];
+    while (true) {
+      final top = stack.last;
+      if (top.advance()) {
+        final value = top.current;
+        if (value is Map || value is List) {
+          stack.add(_Copy(value!));
+        } else {
+          top.put(value);
+        }
+        continue;
+      }
+      stack.removeLast();
+      if (stack.isEmpty) {
+        return top.frozen();
+      }
+      stack.last.put(top.frozen());
+    }
+  }
+
+  /// The time a `Retry-After` header names, capped at ten minutes; null when missing or not
+  /// delay-seconds or an HTTP date.
+  DateTime? _retryAt(String? header) {
+    final value = header?.trim();
+    if (value == null || value.isEmpty) {
+      return null;
+    }
+    const cap = Duration(minutes: 10);
+    final now = _clock();
+    final Duration? delay;
+    if (RegExp(r'^\d+$').hasMatch(value)) {
+      // `delay-seconds` is `1*DIGIT`, so any all-digit value counts, however long: compare it
+      // with the cap as digits, before any Duration (or int) could overflow.
+      final digits = value.replaceFirst(RegExp(r'^0+(?=\d)'), '');
+      delay = digits.length > 9 || int.parse(digits) >= cap.inSeconds
+          ? cap
+          : Duration(seconds: int.parse(digits));
+    } else {
+      delay = _httpDate(value, now)?.difference(now);
+    }
+    if (delay == null) {
+      return null;
+    }
+    final bounded = delay.isNegative
+        ? Duration.zero
+        : (delay > cap ? cap : delay);
+    return now.add(bounded);
+  }
+
+  static const _months = [
+    'jan', 'feb', 'mar', 'apr', 'may', 'jun',
+    'jul', 'aug', 'sep', 'oct', 'nov', 'dec', //
+  ];
+
+  /// An HTTP-date in any of the three forms RFC 9110 requires a recipient to accept: IMF-fixdate
+  /// (`Thu, 01 Jan 2026 00:02:00 GMT`), RFC 850 (`Thursday, 01-Jan-26 00:02:00 GMT`, two-digit
+  /// year) and asctime (`Thu Jan  1 00:02:00 2026`). Null for anything else, and for a date that
+  /// does not exist: it must not roll over into a different, later one.
+  static DateTime? _httpDate(String value, DateTime now) {
+    int? year;
+    String? month;
+    String? day;
+    List<String>? time;
+    final imf = RegExp(
+      r'^[A-Za-z]{3}, (\d{2}) ([A-Za-z]{3}) (\d{4}) (\d{2}):(\d{2}):(\d{2}) GMT$',
+    ).firstMatch(value);
+    final rfc850 = RegExp(
+      r'^[A-Za-z]{6,9}, (\d{2})-([A-Za-z]{3})-(\d{2}) (\d{2}):(\d{2}):(\d{2}) GMT$',
+    ).firstMatch(value);
+    final asctime = RegExp(
+      r'^[A-Za-z]{3} ([A-Za-z]{3}) ([ \d]\d) (\d{2}):(\d{2}):(\d{2}) (\d{4})$',
+    ).firstMatch(value);
+    if (imf != null) {
+      (day, month, year) = (imf[1], imf[2], int.parse(imf[3]!));
+      time = [imf[4]!, imf[5]!, imf[6]!];
+    } else if (rfc850 != null) {
+      (day, month) = (rfc850[1], rfc850[2]);
+      // A year that would be more than 50 years ahead means the most recent past one.
+      final candidate = now.year ~/ 100 * 100 + int.parse(rfc850[3]!);
+      year = candidate > now.year + 50 ? candidate - 100 : candidate;
+      time = [rfc850[4]!, rfc850[5]!, rfc850[6]!];
+    } else if (asctime != null) {
+      (month, day, year) = (
+        asctime[1],
+        asctime[2]!.trim(),
+        int.parse(asctime[6]!),
+      );
+      time = [asctime[3]!, asctime[4]!, asctime[5]!];
+    }
+    final monthIndex = month == null
+        ? -1
+        : _months.indexOf(month.toLowerCase());
+    if (year == null || monthIndex < 0 || day == null || time == null) {
+      return null;
+    }
+    final d = int.parse(day);
+    final (h, m, sec) = (
+      int.parse(time[0]),
+      int.parse(time[1]),
+      int.parse(time[2]),
+    );
+    final daysInMonth = DateTime.utc(year, monthIndex + 2, 0).day;
+    // Second 60 is the leap second HTTP-date allows; every other overflow is an invalid date.
+    if (d < 1 || d > daysInMonth || h > 23 || m > 59 || sec > 60) {
+      return null;
+    }
+    return DateTime.utc(year, monthIndex + 1, d, h, m, sec);
+  }
 
   /// Switches [proposal]'s server to its `public_url`.
   ///
@@ -460,4 +839,44 @@ final class _AddServerFailure implements Exception {
   final AddServerProblem problem;
   final String message;
   final Uri? origin;
+}
+
+/// One collection being copied by [ServerRegistry._frozen]: the source's iterator and the copy
+/// built so far.
+final class _Copy {
+  _Copy(Object source)
+    : _entries = source is Map
+          ? source.entries.map((e) => (e.key.toString(), e.value)).iterator
+          : (source as List).map((v) => (null as String?, v)).iterator,
+      _isMap = source is Map;
+
+  final Iterator<(String?, Object?)> _entries;
+  final bool _isMap;
+  final _map = <String, Object?>{};
+  final _list = <Object?>[];
+  String? _key;
+
+  Object? current;
+
+  bool advance() {
+    if (!_entries.moveNext()) {
+      return false;
+    }
+    final entry = _entries.current;
+    _key = entry.$1;
+    current = entry.$2;
+    return true;
+  }
+
+  void put(Object? value) {
+    if (_isMap) {
+      _map[_key!] = value;
+    } else {
+      _list.add(value);
+    }
+  }
+
+  Object frozen() => _isMap
+      ? Map<String, Object?>.unmodifiable(_map)
+      : List<Object?>.unmodifiable(_list);
 }
