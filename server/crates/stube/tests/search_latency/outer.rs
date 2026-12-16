@@ -23,7 +23,9 @@ use crate::child::{
 };
 use crate::container::{Container, Docker};
 use crate::docker::{Kind, run_args};
+use crate::outer_proof::PROOF_DIR;
 use crate::preflight::{DATABASE_PREFIX, ServerFacts, read_server_facts, verify_timing_run};
+use crate::proof::{ProofRecord, check_proofs};
 use crate::record::{Input, REQUIRED_INPUTS, TimingRecord, gate, markdown, raw_csv, result_json};
 use crate::stats::GateVerdict;
 
@@ -498,14 +500,40 @@ pub(crate) fn gate_from_environment() -> Result<GateVerdict, String> {
 
 fn gate_with(get: &dyn Fn(&str) -> Option<String>) -> Result<GateVerdict, String> {
     let named = |name: &str| get(name).filter(|value| !value.is_empty());
-    match (named(RECORD_DIR), named(OUT_DIR)) {
-        (Some(records), Some(out)) => aggregate(Path::new(&records), Path::new(&out)),
-        _ => Err(format!("the gate needs both {RECORD_DIR} and {OUT_DIR}")),
+    match (named(RECORD_DIR), named(PROOF_DIR), named(OUT_DIR)) {
+        (Some(records), Some(proofs), Some(out)) => {
+            aggregate_proved(Path::new(&records), Path::new(&proofs), Path::new(&out))
+        }
+        _ => Err(format!(
+            "the gate needs {RECORD_DIR}, {PROOF_DIR} and {OUT_DIR}"
+        )),
     }
 }
 
-/// Every record file in `dir` (hidden private files are not records), in name order.
-pub(crate) fn load_records(dir: &Path) -> Result<Vec<TimingRecord>, String> {
+/// [`aggregate`] only for a set of timing records that every build and scenario's proof
+/// record binds to: a block that was not proved is not a gate.
+pub(crate) fn aggregate_proved(
+    records_dir: &Path,
+    proof_dir: &Path,
+    out_dir: &Path,
+) -> Result<GateVerdict, String> {
+    check_proofs(&load_records(records_dir)?, &load_proofs(proof_dir)?)?;
+    aggregate(records_dir, out_dir)
+}
+
+/// Every proof record file in `dir`, in name order.
+pub(crate) fn load_proofs(dir: &Path) -> Result<Vec<ProofRecord>, String> {
+    json_files(dir)?
+        .iter()
+        .map(|name| {
+            let bytes = fs::read(dir.join(name)).map_err(|_| format!("cannot read {name}"))?;
+            serde_json::from_slice(&bytes).map_err(|_| format!("{name} is not a proof record"))
+        })
+        .collect()
+}
+
+/// The names of the record files in `dir` (hidden private files are not records), sorted.
+fn json_files(dir: &Path) -> Result<Vec<String>, String> {
     let mut names: Vec<String> = fs::read_dir(dir)
         .map_err(|_| "cannot read the record directory".to_owned())?
         .filter_map(Result::ok)
@@ -518,7 +546,12 @@ pub(crate) fn load_records(dir: &Path) -> Result<Vec<TimingRecord>, String> {
         })
         .collect();
     names.sort();
-    names
+    Ok(names)
+}
+
+/// Every record file in `dir` (hidden private files are not records), in name order.
+pub(crate) fn load_records(dir: &Path) -> Result<Vec<TimingRecord>, String> {
+    json_files(dir)?
         .iter()
         .map(|name| {
             let bytes = fs::read(dir.join(name)).map_err(|_| format!("cannot read {name}"))?;
@@ -551,7 +584,7 @@ pub(crate) mod tests {
     use std::sync::Mutex;
 
     use super::*;
-    use crate::child::write_record;
+    use crate::child::{write_record, write_record_as};
     use crate::container::Output;
     use crate::record::{BLOCK_ORDER, Build, WARMUPS};
     use crate::seed::Corpus;
@@ -1685,11 +1718,63 @@ pub(crate) mod tests {
             0,
             "a report appeared"
         );
-        let both = gate_with(&|name| match name {
+        let proofs = tempfile::tempdir().unwrap();
+        write_all_proofs(proofs.path(), records.path());
+        let proofs_path = proofs.path().to_str().unwrap().to_owned();
+        let without_proofs = gate_with(&|name| match name {
             RECORD_DIR => Some(records_path.clone()),
             OUT_DIR => Some(out_path.clone()),
             _ => None,
         });
-        assert!(both.unwrap().passed());
+        assert!(without_proofs.unwrap_err().contains(PROOF_DIR));
+        let all = gate_with(&|name| match name {
+            RECORD_DIR => Some(records_path.clone()),
+            PROOF_DIR => Some(proofs_path.clone()),
+            OUT_DIR => Some(out_path.clone()),
+            _ => None,
+        });
+        assert!(all.unwrap().passed());
+    }
+
+    /// One proof record per build and scenario the timing records in `records` cover.
+    fn write_all_proofs(dir: &Path, records: &Path) {
+        for timing in load_records(records).unwrap() {
+            let name = format!(
+                "{}-{}.json",
+                format!("{:?}", timing.build).to_lowercase(),
+                timing.scenario
+            );
+            let proof = crate::proof::tests::proof_of(&timing);
+            if !dir.join(&name).exists() {
+                write_record_as(&dir.join(name), &proof.nonce, &proof).unwrap();
+            }
+        }
+    }
+
+    #[test]
+    fn a_block_whose_proof_is_missing_or_not_its_own_is_not_a_gate() {
+        let records = tempfile::tempdir().unwrap();
+        let proofs = tempfile::tempdir().unwrap();
+        let out = tempfile::tempdir().unwrap();
+        write_all_records(records.path(), |_| 1_000);
+        write_all_proofs(proofs.path(), records.path());
+        let gate = || aggregate_proved(records.path(), proofs.path(), &out.path().join("report"));
+        assert!(gate().unwrap().passed());
+        let out_entries = || fs::read_dir(out.path()).unwrap().count();
+        assert_eq!(out_entries(), 1);
+        fs::remove_dir_all(out.path().join("report")).unwrap();
+
+        fs::remove_file(proofs.path().join("candidate-lexical.json")).unwrap();
+        assert!(gate().unwrap_err().contains("has no proof"));
+        write_all_proofs(proofs.path(), records.path());
+        let tampered = proofs.path().join("baseline-hybrid-exact.json");
+        let mut proof: ProofRecord = serde_json::from_slice(&fs::read(&tampered).unwrap()).unwrap();
+        proof.revision = "f".repeat(40);
+        fs::remove_file(&tampered).unwrap();
+        write_record_as(&tampered, &proof.nonce, &proof).unwrap();
+        assert!(gate().unwrap_err().contains("timed revision"));
+        fs::write(proofs.path().join("stray.json"), "{}").unwrap();
+        assert!(gate().unwrap_err().contains("is not a proof record"));
+        assert_eq!(out_entries(), 0, "no report was written");
     }
 }
