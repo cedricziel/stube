@@ -3,7 +3,8 @@ import 'package:stube_ui/stube_ui.dart';
 
 import 'photos_library_visibility.dart';
 
-/// Photos' two destinations, Library first, with the Account avatar on the bar.
+/// Photos' two destinations, Library first, with the Account avatar on the bar
+/// and the Library title beside it.
 ///
 /// [StubeScaffold] builds only the current page, so each slot sits in its own
 /// [PageStorage] bucket: scrollables inside it restore their offset when the
@@ -116,6 +117,7 @@ class _PhotosLibraryNavigationState extends State<PhotosLibraryNavigation> {
         destinations: <StubeDestination>[
           StubeDestination(
             label: 'Library',
+            title: 'Library',
             icon: 'photos',
             page: retainedPages,
           ),

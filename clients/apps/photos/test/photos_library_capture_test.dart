@@ -10,8 +10,9 @@ import 'support/library_grid_viewport.dart';
 
 const _syntheticText = {
   'July 2026',
-  'Sunday, July 5, 2026',
-  'Saturday, July 4, 2026',
+  '7 items',
+  'Sun, Jul 5',
+  'Sat, Jul 4',
   'Older',
   'Library',
   'Albums',
@@ -152,7 +153,15 @@ void main() {
     expect(fourth.top - first.bottom, closeTo(4, 0.01));
     expect(visibleTileIds(tester), hasLength(7));
     expect(find.text('July 2026'), findsOneWidget);
+    expect(find.text('7 items'), findsOneWidget);
+    expect(find.text('Sun, Jul 5'), findsOneWidget);
+    expect(find.text('Sat, Jul 4'), findsOneWidget);
+    expect(find.text('Sunday, July 5, 2026'), findsNothing);
     expect(find.text('Older'), findsOneWidget);
+    expect(
+      find.descendant(of: find.byType(AppBar), matching: find.text('Library')),
+      findsOneWidget,
+    );
 
     expectNavigationReachable(tester);
     expectNoInactiveControls(tester);

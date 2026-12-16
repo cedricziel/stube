@@ -11,9 +11,6 @@ const _screens = [
   'library-error',
 ];
 
-const _arial = ['still-viewer', 'still-viewer-320-short'];
-final _dejavu = _screens.where((screen) => !_arial.contains(screen)).toSet();
-
 void main() {
   test('photos_library_guide_names_online_only_scope_and_synthetic_data', () {
     final guide = File('../../../docs/photos-online-library.md');
@@ -27,24 +24,18 @@ void main() {
     expect(text, contains('https://home.example.org'));
 
     expect(text, contains('PHOTOS_SCREEN_EXPORT_DIR='));
-    expect(text, contains('PHOTOS_SCREEN_EXPORT_FONT='));
     expect(
       text,
       contains('apps/photos/test/screen_export_test.dart --dart-define'),
     );
     expect(
       text,
-      contains(
-        'for screen in ${_screens.where(_dejavu.contains).join(' ')}; do',
-      ),
+      contains('for screen in ${_screens.join(' ')}; do'),
+      reason: 'one loop renders every screen',
     );
-    expect(
-      text,
-      contains(
-        'for screen in ${_screens.where(_arial.contains).join(' ')}; do',
-      ),
-    );
-    expect(text, contains('rendered on a Mac with the system Arial'));
+    expect(text, isNot(contains('PHOTOS_SCREEN_EXPORT_FONT=')));
+    expect(text, contains('All six images use the system Arial'));
+    expect(text, isNot(contains('DejaVu Sans (')));
 
     final images = RegExp(r'!\[[^\]]*\]\(([^)]+)\)')
         .allMatches(text)
@@ -61,6 +52,34 @@ void main() {
 
     final readme = File('README.md').readAsStringSync();
     expect(readme, contains('../../../docs/photos-online-library.md'));
+  });
+
+  test('photos_library_guide_describes_title_count_and_day_headings', () {
+    final text = File('../../../docs/photos-online-library.md')
+        .readAsStringSync();
+    final start = text.indexOf('## Browse by month and day');
+    expect(start, isNonNegative);
+    final section = text.substring(start, text.indexOf('\n## ', start + 1));
+
+    expect(section, contains('says **Library**'));
+    expect(section, contains('Account avatar'));
+    expect(section, contains('**7 items**'));
+    expect(section, contains('**1 item**'));
+    expect(
+      section,
+      contains("counts the photos and videos in that month's grid"),
+    );
+    expect(
+      section,
+      contains('including the ones you have not scrolled to yet'),
+    );
+    expect(section, contains('the number goes down'));
+    expect(section, contains('as you scroll'));
+    expect(section, isNot(contains('tiles on screen')));
+    expect(section, isNot(contains('never includes')));
+    expect(section, contains('**Sun, Jul 5**'));
+    expect(section, contains('full date'));
+    expect(section, contains('once for each day'));
   });
 
   String openOnePhoto() {

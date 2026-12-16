@@ -13,7 +13,7 @@ All sample content in this guide is synthetic. The pictures are generated colour
 
 ## Browse by month and day
 
-Library is the first tab when you open Photos. The newest month is at the top, and photos sit under day headings written for your device's language.
+Library is the first tab when you open Photos. The bar at the top says **Library** and keeps your Account avatar at the trailing edge. The newest month is at the top, with its name and, under it, how many photos and videos the month shows, for example **7 items** (**1 item** for a single one). The number counts the photos and videos in that month's grid, including the ones you have not scrolled to yet. If the server refuses a photo's thumbnail, that tile is dropped when it loads and the number goes down, so it can drop as you scroll. It also drops when a photo is removed from the grid. On a short screen the count sits on the same line as the month name instead of under it. Photos sit under short day headings written for your device's language, such as **Sun, Jul 5**. A screen reader reads the full date, such as Sunday, July 5, 2026, once for each day.
 
 On a 390 dp wide screen the grid has three square columns with a 20 dp margin and a 4 dp gap:
 
@@ -52,7 +52,7 @@ There is no sharing, selection, original download, video playback or next and pr
 
 ## Albums and your account
 
-Albums is the second tab. Your account avatar sits at the top right of every Library screen. Tap it to open the account picker you already use to switch accounts.
+Albums is the second tab. It has no title in the bar. Your account avatar sits at the top right of the Library and Albums screens. Tap it to open the account picker you already use to switch accounts.
 
 When you switch accounts, the Library clears the previous account's photos before it loads the new account's.
 
@@ -85,25 +85,15 @@ If one photo cannot be shown, the rest of the Library is not affected. A photo t
 
 ## Reproduce the captures
 
-The images above come from the real Photos screens, rendered with fake storage and generated pictures. They were rendered in two groups with two fonts. From the `clients/` directory, the first four, which use DejaVu Sans (`library.png`, `library-320-short.png`, `library-empty.png` and `library-error.png`):
+The images above come from the real Photos screens, rendered with fake storage and generated pictures. From the `clients/` directory, on a Mac, with the system Arial:
 
 ```sh
-for screen in library library-320-short library-empty library-error; do
-  PHOTOS_SCREEN_EXPORT_DIR=/tmp/photos-library-captures \
-  PHOTOS_SCREEN_EXPORT_FONT=/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf \
-  "${FLUTTER_BIN:-flutter}" test apps/photos/test/screen_export_test.dart --dart-define=PHOTOS_SCREEN=$screen
-done
-```
-
-The two still preview images (`still-viewer.png` and `still-viewer-320-short.png`) were rendered on a Mac with the system Arial, because `PHOTOS_SCREEN_EXPORT_FONT` was not set:
-
-```sh
-for screen in still-viewer still-viewer-320-short; do
+for screen in library library-320-short still-viewer still-viewer-320-short library-empty library-error; do
   PHOTOS_SCREEN_EXPORT_DIR=/tmp/photos-library-captures \
   "${FLUTTER_BIN:-flutter}" test apps/photos/test/screen_export_test.dart --dart-define=PHOTOS_SCREEN=$screen
 done
 ```
 
-Each loop writes one PNG per screen into `/tmp/photos-library-captures`. Leave out `PHOTOS_SCREEN_EXPORT_FONT` on a Mac to use the system Arial, or point it at any TrueType file on another system. Text widths differ slightly between DejaVu Sans and Arial, so a render on your machine will not match the pixels of these images exactly.
+The loop writes one PNG per screen into `/tmp/photos-library-captures`. All six images use the system Arial. The four Library images (`library.png`, `library-320-short.png`, `library-empty.png` and `library-error.png`) were first rendered with DejaVu Sans on Linux and are now rendered again with Arial after the title, count and day headings changed; the two still preview images were already Arial and were not rendered again. On another system, point `PHOTOS_SCREEN_EXPORT_FONT` at any TrueType file. Text widths differ slightly between fonts, so a render on your machine will not match the pixels of these images exactly.
 
-`apps/photos/test/photos_library_capture_test.dart` renders the same screens in every normal test run. It checks the three-column and two-column layouts, the reachable navigation, the empty and error states, the still preview's controls at 390 dp and at 320 dp short, that no control is inactive, that every id and string is synthetic, and that no permission or plugin call is made.
+`apps/photos/test/photos_library_capture_test.dart` renders the same screens in every normal test run. It checks the Library title beside the Account avatar, the month count and compact day headings, the three-column and two-column layouts, the reachable navigation, the empty and error states, the still preview's controls at 390 dp and at 320 dp short, that no control is inactive, that every id and string is synthetic, and that no permission or plugin call is made.
