@@ -92,6 +92,7 @@ class PhotosLibraryScreen extends StatefulWidget {
     this.renderMonth,
     this.createThumbnailLoader,
     this.createPreviewClient,
+    this.stillPreviewDriver,
     this.now,
     this.refreshRequest = 0,
     this.currentRefreshRequest,
@@ -121,6 +122,10 @@ class PhotosLibraryScreen extends StatefulWidget {
   /// Builds the same account-bound client used by album still previews.
   /// The client must use Library policy and must not end the active session.
   final PhotosLibraryPreviewClientFactory? createPreviewClient;
+
+  /// Lets a test move the open still preview as a person will in group 2.
+  @visibleForTesting
+  final PhotosLibraryStillPreviewDriver? stillPreviewDriver;
 
   /// Clock used for retry deadlines.
   final DateTime Function()? now;
@@ -2125,56 +2130,114 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
         !owner.containsAcceptedItem(accepted, item)) {
       return;
     }
-    unawaited(
-      Navigator.of(context).push<void>(
-        MaterialPageRoute<void>(
-          // A route transition paints a cached snapshot of the page, so a photo revoked
-          // while the route animates would stay on screen until the animation ends.
-          allowSnapshotting: false,
-          builder: (_) => PhotosLibraryStillPreview(
-            session: session,
-            item: item,
-            isSessionActive: widget.isSessionActive,
-            ownershipChanges: _previewOwnership,
-            isCurrent: () =>
-                mounted &&
-                !_disposedForPreview &&
-                identical(owner, _loader) &&
-                identical(session, widget.session) &&
-                generation == _loadGeneration &&
-                owner.containsAcceptedItem(accepted, item),
-            createClient: createClient,
-            now: widget.now ?? DateTime.now,
-            retryDeadline: () => _previewRetryDeadline(session, item),
-            onRetryAfter: (deadline) {
-              final key = _previewRetryKey(session, item);
-              final previous = _previewRetryDeadlines[key];
-              if (previous == null || deadline.isAfter(previous)) {
-                _previewRetryDeadlines[key] = deadline;
-              }
-            },
-            onAssetDenied: () {
-              if (!mounted ||
-                  !identical(owner, _loader) ||
-                  !identical(session, widget.session) ||
-                  generation != _loadGeneration ||
-                  !owner.containsAcceptedItem(accepted, item)) {
-                return;
-              }
-              if (owner.removeAcceptedItem(accepted, item)) {
-                _thumbnailLoader?.evict(item.id);
-              }
-            },
-            onReauthenticationRequired: () {
-              unawaited(
-                _handleThumbnailReauthentication(owner, session, generation),
-              );
-            },
-          ),
+    final current = ValueNotifier<PhotosTimelineBucketItem>(item);
+    final route = MaterialPageRoute<void>(
+      // A route transition paints a cached snapshot of the page, so a photo revoked
+      // while the route animates would stay on screen until the animation ends.
+      allowSnapshotting: false,
+      builder: (_) => ValueListenableBuilder<PhotosTimelineBucketItem>(
+        valueListenable: current,
+        builder: (_, shown, _) => _stillPreview(
+          owner: owner,
+          accepted: accepted,
+          session: session,
+          generation: generation,
+          item: shown,
+          createClient: createClient,
         ),
       ),
     );
+    widget.stillPreviewDriver?.attach(
+      (direction) =>
+          route.isActive &&
+          _moveStill(
+            current: current,
+            owner: owner,
+            accepted: accepted,
+            session: session,
+            generation: generation,
+            direction: direction,
+          ),
+    );
+    unawaited(Navigator.of(context).push<void>(route));
   }
+
+  /// Moves a route's current item to the adjacent still of the accepted month.
+  /// Returns false at an edge or when the month, session or screen has moved on.
+  bool _moveStill({
+    required ValueNotifier<PhotosTimelineBucketItem> current,
+    required PhotosLibraryMonthLoader owner,
+    required PhotosLibraryAcceptedMonth accepted,
+    required AccountSession session,
+    required int generation,
+    required PhotosLibraryStillDirection direction,
+  }) {
+    final items = owner.acceptedMonths[accepted];
+    if (items == null ||
+        !mounted ||
+        !_isCurrentSession() ||
+        !identical(owner, _loader) ||
+        !identical(session, widget.session) ||
+        generation != _loadGeneration) {
+      return false;
+    }
+    final stills = items.where((item) => item.kind == 'photo').toList();
+    final at = stills.indexWhere(
+      (item) =>
+          item.id == current.value.id && item.thumbV == current.value.thumbV,
+    );
+    final to = at + (direction == PhotosLibraryStillDirection.next ? 1 : -1);
+    if (at < 0 || to < 0 || to >= stills.length) return false;
+    current.value = stills[to];
+    return true;
+  }
+
+  /// A viewer for [item], with every callback bound to that item alone.
+  Widget _stillPreview({
+    required PhotosLibraryMonthLoader owner,
+    required PhotosLibraryAcceptedMonth accepted,
+    required AccountSession session,
+    required int generation,
+    required PhotosTimelineBucketItem item,
+    required PhotosLibraryPreviewClientFactory createClient,
+  }) => PhotosLibraryStillPreview(
+    session: session,
+    item: item,
+    isSessionActive: widget.isSessionActive,
+    ownershipChanges: _previewOwnership,
+    isCurrent: () =>
+        mounted &&
+        !_disposedForPreview &&
+        identical(owner, _loader) &&
+        identical(session, widget.session) &&
+        generation == _loadGeneration &&
+        owner.containsAcceptedItem(accepted, item),
+    createClient: createClient,
+    now: widget.now ?? DateTime.now,
+    retryDeadline: () => _previewRetryDeadline(session, item),
+    onRetryAfter: (deadline) {
+      final key = _previewRetryKey(session, item);
+      final previous = _previewRetryDeadlines[key];
+      if (previous == null || deadline.isAfter(previous)) {
+        _previewRetryDeadlines[key] = deadline;
+      }
+    },
+    onAssetDenied: () {
+      if (!mounted ||
+          !identical(owner, _loader) ||
+          !identical(session, widget.session) ||
+          generation != _loadGeneration ||
+          !owner.containsAcceptedItem(accepted, item)) {
+        return;
+      }
+      if (owner.removeAcceptedItem(accepted, item)) {
+        _thumbnailLoader?.evict(item.id);
+      }
+    },
+    onReauthenticationRequired: () {
+      unawaited(_handleThumbnailReauthentication(owner, session, generation));
+    },
+  );
 
   Future<void> _handleThumbnailReauthentication(
     PhotosLibraryMonthLoader owner,

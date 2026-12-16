@@ -16,6 +16,29 @@ import 'package:material_ui/material_ui.dart';
 import 'package:stube_core/stube_core.dart';
 import 'package:stube_ui/stube_ui.dart';
 
+/// Which neighbor a move of the open still preview goes to.
+enum PhotosLibraryStillDirection {
+  /// The still before the current one.
+  previous,
+
+  /// The still after the current one.
+  next,
+}
+
+/// Moves the open Library still preview through the same path its controls use.
+class PhotosLibraryStillPreviewDriver {
+  bool Function(PhotosLibraryStillDirection direction)? _move;
+
+  /// Binds the Library screen's move path to the preview it just opened.
+  void attach(bool Function(PhotosLibraryStillDirection direction) move) =>
+      _move = move;
+
+  /// Moves the most recently opened preview; false at an edge or when none is open.
+  @visibleForTesting
+  bool debugMoveStillPreview(PhotosLibraryStillDirection direction) =>
+      _move?.call(direction) ?? false;
+}
+
 /// Creates the account-bound client used to read a Library still preview.
 typedef PhotosLibraryPreviewClientFactory = OwnerAlbumContentsClient Function({
   required AccountSession session,
