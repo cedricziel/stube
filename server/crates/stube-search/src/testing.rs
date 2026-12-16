@@ -1,5 +1,6 @@
 //! Test doubles for the search service.
 
+use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::Mutex;
 use std::sync::RwLock;
@@ -52,6 +53,30 @@ impl HouseholdModules for EnabledModules {
         let enabled = self.0.read().unwrap().clone();
         Box::pin(async move { Ok(enabled) })
     }
+}
+
+/// What a post-filter request did, in order, for tests that check the response floor
+/// without a clock.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum TimingEvent {
+    /// A permission-check batch of this many objects.
+    Batch(usize),
+    /// The response floor decision, taken whether or not it sleeps.
+    Pad,
+}
+
+thread_local! {
+    static TIMING: RefCell<Vec<TimingEvent>> = const { RefCell::new(Vec::new()) };
+}
+
+/// Records `event` for the current test thread (`#[tokio::test]` runs on one).
+pub(crate) fn record_timing(event: TimingEvent) {
+    TIMING.with(|log| log.borrow_mut().push(event));
+}
+
+/// The events recorded on this thread since the last call.
+pub(crate) fn take_timing() -> Vec<TimingEvent> {
+    TIMING.with(|log| std::mem::take(&mut *log.borrow_mut()))
 }
 
 #[derive(Debug, Default)]
@@ -147,6 +172,7 @@ impl Authz for Grants {
         Box::pin(async move {
             self.checked.fetch_add(objects.len(), Ordering::SeqCst);
             self.batch_sizes.lock().unwrap().push(objects.len());
+            record_timing(TimingEvent::Batch(objects.len()));
             Ok(objects
                 .iter()
                 .map(|object| self.granted(principal, object.id))
