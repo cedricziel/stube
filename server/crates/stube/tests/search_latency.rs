@@ -50,3 +50,12 @@ async fn search_latency_timing_child() {
 async fn search_latency_timing() {
     outer::timing_from_environment().await.unwrap();
 }
+
+/// The gate over the accepted records; fails when any scenario fails the approved thresholds.
+#[test]
+#[ignore = "driven by the search-latency workflow"]
+fn search_latency_gate() {
+    if let Some(verdict) = outer::gate_from_environment().unwrap() {
+        assert!(verdict.passed(), "{}", record::markdown(&verdict));
+    }
+}

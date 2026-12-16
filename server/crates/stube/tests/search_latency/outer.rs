@@ -9,7 +9,7 @@
 
 use std::collections::BTreeMap;
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Arc;
 use std::time::Duration;
@@ -23,7 +23,8 @@ use crate::child::{
 use crate::container::{Container, Docker};
 use crate::docker::{Kind, run_args};
 use crate::preflight::{DATABASE_PREFIX, ServerFacts, read_server_facts, verify_timing_run};
-use crate::record::{REQUIRED_INPUTS, TimingRecord};
+use crate::record::{REQUIRED_INPUTS, TimingRecord, gate, markdown, raw_csv, result_json};
+use crate::stats::GateVerdict;
 
 /// The directory accepted records are copied into.
 const RECORD_DIR: &str = "STUBE_LATENCY_RECORD_DIR";
@@ -308,18 +309,70 @@ pub(crate) async fn timing_from_environment() -> Result<Option<TimingRecord>, St
     run_timing_block(&block, &get).await.map(Some)
 }
 
+/// The gate over `STUBE_LATENCY_RECORD_DIR`, reported to `STUBE_LATENCY_OUT_DIR`; `None`
+/// when no record directory is named.
+pub(crate) fn gate_from_environment() -> Result<Option<GateVerdict>, String> {
+    let (Ok(records), Ok(out)) = (
+        std::env::var("STUBE_LATENCY_RECORD_DIR"),
+        std::env::var("STUBE_LATENCY_OUT_DIR"),
+    ) else {
+        return Ok(None);
+    };
+    aggregate(Path::new(&records), Path::new(&out)).map(Some)
+}
+
+/// Every record file in `dir` (hidden private files are not records), in name order.
+pub(crate) fn load_records(dir: &Path) -> Result<Vec<TimingRecord>, String> {
+    let mut names: Vec<String> = fs::read_dir(dir)
+        .map_err(|_| "cannot read the record directory".to_owned())?
+        .filter_map(Result::ok)
+        .filter_map(|entry| entry.file_name().into_string().ok())
+        .filter(|name| {
+            !name.starts_with('.')
+                && Path::new(name)
+                    .extension()
+                    .is_some_and(|extension| extension.eq_ignore_ascii_case("json"))
+        })
+        .collect();
+    names.sort();
+    names
+        .iter()
+        .map(|name| {
+            let bytes = fs::read(dir.join(name)).map_err(|_| format!("cannot read {name}"))?;
+            serde_json::from_slice(&bytes).map_err(|_| format!("{name} is not a record"))
+        })
+        .collect()
+}
+
+/// The gate over the records in `records_dir`, with its JSON, markdown table and raw samples
+/// written to `out_dir`. The caller decides what a failing verdict means.
+pub(crate) fn aggregate(records_dir: &Path, out_dir: &Path) -> Result<GateVerdict, String> {
+    let records = load_records(records_dir)?;
+    let verdict = gate(&records).map_err(|error| error.to_string())?;
+    fs::create_dir_all(out_dir).map_err(|_| "cannot create the output directory".to_owned())?;
+    let json = serde_json::to_vec_pretty(&result_json(&verdict, &records[0].inputs))
+        .map_err(|error| error.to_string())?;
+    for (name, bytes) in [
+        ("result.json", json),
+        ("p95.md", markdown(&verdict).into_bytes()),
+        ("samples.csv", raw_csv(&records).into_bytes()),
+    ] {
+        fs::write(out_dir.join(name), bytes).map_err(|_| format!("cannot write {name}"))?;
+    }
+    Ok(verdict)
+}
+
 #[cfg(test)]
 mod tests {
     use std::fmt::Write as _;
-    use std::path::Path;
     use std::sync::Mutex;
 
     use super::*;
     use crate::child::write_record;
     use crate::container::Output;
-    use crate::record::{Build, WARMUPS};
+    use crate::record::{BLOCK_ORDER, Build, WARMUPS};
     use crate::seed::Corpus;
-    use crate::stats::{MEASURED_PER_BLOCK, QUERIES};
+    use crate::stats::{MEASURED_PER_BLOCK, QUERIES, Scenario};
 
     const HASH: &str = "cccccccccccccccccccccccccccccccccccccccc";
     const TOOLCHAIN: &str = "rustc 1.95.0 (aaaaaaaaa 2026-04-14)\nbinary: rustc\ncommit-hash: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\ncommit-date: 2026-04-14\nhost: x86_64-unknown-linux-gnu\nrelease: 1.95.0\nLLVM version: 21.1.1";
@@ -768,5 +821,91 @@ mod tests {
         assert!(proof.auto_explain_setting.is_some());
         assert_eq!(proof.proof_setting.as_deref(), Some("n1"));
         assert_eq!(plain, clean_facts());
+    }
+
+    /// Twelve records, `micros(build)` per sample, in the gate's block order.
+    fn write_all_records(dir: &Path, micros: impl Fn(Build) -> u64) {
+        let vars = outer_env(dir, &[]);
+        for (ordinal, scenario) in Scenario::ALL.into_iter().enumerate() {
+            for (sequence, build) in BLOCK_ORDER.into_iter().enumerate() {
+                let mut env = child_environment(&|name| vars.get(name).cloned()).unwrap();
+                let nonce = format!("n{ordinal}{sequence}");
+                env.insert(TIMING_CHILD.to_owned(), nonce.clone());
+                env.insert(
+                    DATABASE_URL.to_owned(),
+                    "postgres://u:p@127.0.0.1:1/postgres".to_owned(),
+                );
+                let path = dir.join(format!("{}-{sequence}.json", scenario.name()));
+                env.insert(TIMING_RECORD.to_owned(), path.to_str().unwrap().to_owned());
+                env.insert(
+                    "STUBE_LATENCY_SCENARIO".to_owned(),
+                    scenario.name().to_owned(),
+                );
+                env.insert("STUBE_LATENCY_SEQUENCE".to_owned(), sequence.to_string());
+                env.insert(
+                    "STUBE_LATENCY_BUILD".to_owned(),
+                    format!("{build:?}").to_lowercase(),
+                );
+                let revision = if build == Build::Baseline {
+                    "a".repeat(40)
+                } else {
+                    "b".repeat(40)
+                };
+                env.insert("STUBE_LATENCY_REVISION".to_owned(), revision.clone());
+                env.insert("STUBE_LATENCY_TREE".to_owned(), revision);
+                let run = configure_with(&|name| env.get(name).cloned(), false).unwrap();
+                let mut record = record_for(&run);
+                record.samples_us = vec![vec![micros(build); MEASURED_PER_BLOCK]; QUERIES];
+                write_record(&run.record_path, &record).unwrap();
+            }
+        }
+    }
+
+    #[test]
+    fn the_gate_reads_twelve_records_and_writes_its_report() {
+        let records = tempfile::tempdir().unwrap();
+        let out = tempfile::tempdir().unwrap();
+        write_all_records(records.path(), |_| 1_000);
+
+        let verdict = aggregate(records.path(), out.path()).unwrap();
+
+        assert!(verdict.passed());
+        let names: Vec<_> = {
+            let mut names: Vec<String> = fs::read_dir(out.path())
+                .unwrap()
+                .map(|e| e.unwrap().file_name().into_string().unwrap())
+                .collect();
+            names.sort();
+            names
+        };
+        assert_eq!(names, ["p95.md", "result.json", "samples.csv"]);
+        let csv = fs::read_to_string(out.path().join("samples.csv")).unwrap();
+        assert_eq!(
+            csv.lines().count(),
+            1 + 3 * 4 * QUERIES * MEASURED_PER_BLOCK
+        );
+        assert!(
+            fs::read_to_string(out.path().join("p95.md"))
+                .unwrap()
+                .contains("lexical")
+        );
+    }
+
+    #[test]
+    fn a_slow_candidate_fails_the_gate_and_an_incomplete_set_is_not_a_gate() {
+        let records = tempfile::tempdir().unwrap();
+        let out = tempfile::tempdir().unwrap();
+        write_all_records(records.path(), |build| {
+            if build == Build::Candidate {
+                2_000
+            } else {
+                1_000
+            }
+        });
+
+        assert!(!aggregate(records.path(), out.path()).unwrap().passed());
+
+        fs::remove_file(records.path().join("lexical-3.json")).unwrap();
+        assert!(aggregate(records.path(), out.path()).is_err());
     }
 }
