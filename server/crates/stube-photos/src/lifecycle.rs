@@ -418,4 +418,63 @@ mod tests {
         assert_eq!(documents[0].id.uuid(), asset);
         assert!(documents[0].body.contains("Lake.jpg"));
     }
+
+    /// A ready asset seeded through `handler`; returns its file and asset ids.
+    async fn ready_asset(
+        db: &stube_db::Db,
+        home: stube_sdk::HouseholdId,
+        handler: &dyn stube_sdk::events::EventHandler,
+    ) -> (GlobalId, Uuid) {
+        let file = seed_asset(db, home, handler).await;
+        let asset = asset_id(db, home, &file).await;
+        let mut tx = begin(db, home).await;
+        sqlx::query(
+            "UPDATE m_photos.assets SET state = 'ready' WHERE household_id = $1 AND id = $2",
+        )
+        .bind(home)
+        .bind(asset)
+        .execute(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        (file, asset)
+    }
+
+    #[tokio::test]
+    async fn file_move_with_the_same_name_queues_nothing() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "Photos").await;
+        let queue = Arc::new(crate::search::tests::Queue::default());
+        let handler = crate::ingest::tests::handler_with_search(true, queue.clone());
+        let (file, _) = ready_asset(db, home, handler.as_ref()).await;
+        let mut event = file_event(home, &file, "image/jpeg", "managed", FILE_MOVED);
+        event.data["path"] = json!("Trips/IMG_0001.jpg");
+
+        deliver(db, handler.as_ref(), &event).await;
+
+        assert_eq!(queue.documents.lock().unwrap().len(), 0);
+    }
+
+    #[tokio::test]
+    async fn refused_index_fails_a_rename_delivery_with_search_index_failed() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "Photos").await;
+        let queue = Arc::new(crate::search::tests::Queue::default());
+        let handler = crate::ingest::tests::handler_with_search(true, queue.clone());
+        let (file, _) = ready_asset(db, home, handler.as_ref()).await;
+        queue.fail.store(true, std::sync::atomic::Ordering::SeqCst);
+        let mut event = file_event(home, &file, "image/jpeg", "managed", FILE_UPDATED);
+        event.data["name"] = json!("Lake.jpg");
+        event.data["path"] = json!("Camera/Lake.jpg");
+        event.data["changed"] = json!(["name"]);
+
+        let code = crate::ingest::tests::deliver_refused(db, handler.as_ref(), &event).await;
+
+        assert_eq!(
+            code,
+            stube_sdk::jobs::ErrorCode::new("search-index-failed").unwrap()
+        );
+    }
 }

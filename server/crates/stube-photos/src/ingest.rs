@@ -1595,6 +1595,17 @@ pub(crate) mod tests {
         delivery
     }
 
+    /// Runs `handler` on `event` and returns the code it refuses the delivery with.
+    pub(crate) async fn deliver_refused(
+        db: &stube_db::Db,
+        handler: &dyn super::EventHandler,
+        event: &EventEnvelope,
+    ) -> stube_sdk::jobs::ErrorCode {
+        let (tx, scope) = begin_event(db, event.household, &event.id.to_string()).await;
+        let mut delivery = stube_sdk::DeliveryTx::household(tx, scope);
+        handler.handle(&mut delivery, event).await.unwrap_err()
+    }
+
     async fn commit(delivery: stube_sdk::DeliveryTx) {
         delivery.into_household().unwrap().commit().await.unwrap();
     }

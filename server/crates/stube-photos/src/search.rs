@@ -703,8 +703,11 @@ pub(crate) mod tests {
         let refused = sync(&ctx(&queue), &mut tx, id).await;
         drop(tx);
 
-        assert!(refused.is_err());
-        assert_eq!(INDEX_FAILED, "search-index-failed");
+        let code = stube_sdk::jobs::ErrorCode::from(refused.unwrap_err());
+        assert_eq!(
+            code,
+            stube_sdk::jobs::ErrorCode::new("search-index-failed").unwrap()
+        );
         let mut tx = begin(db.db(), home).await;
         assert_eq!(row_of(&mut tx, id).await.file_name, "beach.jpg");
         queue.fail.store(false, Ordering::SeqCst);
