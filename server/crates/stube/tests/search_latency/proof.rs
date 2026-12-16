@@ -43,6 +43,28 @@ pub(crate) struct LexicalProbe {
     pub(crate) same_scores: bool,
 }
 
+/// Items on a page of the semantic-only ordering proof: the most a page holds.
+pub(crate) const ORDER_PAGE: usize = 100;
+/// Pages followed: the ranked list is capped at 200.
+pub(crate) const ORDER_PAGES: usize = 2;
+
+/// One page of the semantic-only ordering proof (scenario (b)): the page's own marked vector
+/// and whether the ids it returned are the brute-force ranking's slice for that page.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct OrderingPage {
+    pub(crate) query: usize,
+    /// 0 for the first page, 1 for the page the sealed cursor led to.
+    pub(crate) page: usize,
+    /// The embedder call ordinal written into this page's vector.
+    pub(crate) ordinal: u16,
+    /// Visible embeddings within `max_distance` of this page's marked vector, by brute force.
+    pub(crate) within_distance: u64,
+    /// Items the page returned.
+    pub(crate) returned: u64,
+    /// The returned ids equal the brute-force ranking's items for this page, in order.
+    pub(crate) same_ids: bool,
+}
+
 /// One marked search request and the harness's own counts for it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct ProofRequest {
@@ -119,6 +141,8 @@ pub(crate) struct ProofRecord {
     /// The measured account's explicit listing; every request's `visible` derives from it.
     pub(crate) listing: Listing,
     pub(crate) requests: Vec<ProofRequest>,
+    /// The semantic-only ordering proof, two pages per query: exactly for the exact arm.
+    pub(crate) ordering: Vec<OrderingPage>,
 }
 
 /// The documents (and embeddings) the scenario seeds.
@@ -332,6 +356,7 @@ pub(crate) fn check_record(record: &ProofRecord, run: &ProofRun) -> Result<(), S
             return Err(format!("{at}: the response returned nothing"));
         }
     }
+    let _ = &ordinals;
     Ok(())
 }
 
@@ -372,6 +397,52 @@ pub(crate) fn check_proofs(records: &[TimingRecord], proofs: &[ProofRecord]) -> 
             if !same {
                 return Err(format!("the proof of {name} is not of the timed {field}"));
             }
+        }
+    }
+    Ok(())
+}
+
+/// The semantic-only ordering proof is present exactly for the exact arm: two pages of 100
+/// per query, each on an embedder ordinal of its own, each with the brute-force ids.
+fn check_ordering(
+    record: &ProofRecord,
+    scenario: Scenario,
+    hybrid_ordinals: &std::collections::BTreeSet<u16>,
+) -> Result<(), String> {
+    if scenario != Scenario::HybridExact {
+        return if record.ordering.is_empty() {
+            Ok(())
+        } else {
+            Err("the ordering proof belongs to the exact arm".to_owned())
+        };
+    }
+    if record.ordering.len() != QUERIES * ORDER_PAGES {
+        return Err(format!(
+            "the ordering proof is not {ORDER_PAGES} pages of each of {QUERIES} queries"
+        ));
+    }
+    let mut ordinals = hybrid_ordinals.clone();
+    for (position, page) in record.ordering.iter().enumerate() {
+        let at = format!("ordering query {} page {}", page.query, page.page);
+        if (page.query, page.page) != (position / ORDER_PAGES, position % ORDER_PAGES) {
+            return Err(format!("{at}: out of order"));
+        }
+        if !ordinals.insert(page.ordinal) {
+            return Err(format!(
+                "{at}: the embedder ordinal {} is reused",
+                page.ordinal
+            ));
+        }
+        if page.returned != ORDER_PAGE as u64 {
+            return Err(format!("{at}: the page did not hold {ORDER_PAGE} items"));
+        }
+        if page.within_distance < (ORDER_PAGE * ORDER_PAGES) as u64 {
+            return Err(format!(
+                "{at}: fewer than 200 candidates within max_distance"
+            ));
+        }
+        if !page.same_ids {
+            return Err(format!("{at}: the ids are not the brute-force ranking's"));
         }
     }
     Ok(())
@@ -590,6 +661,24 @@ pub(crate) mod tests {
         }
     }
 
+    /// A faithful ordering proof: two full pages of every query, on ordinals after the hybrid
+    /// requests'.
+    fn ordering_for(scenario: Scenario) -> Vec<OrderingPage> {
+        if scenario != Scenario::HybridExact {
+            return Vec::new();
+        }
+        (0..QUERIES * ORDER_PAGES)
+            .map(|position| OrderingPage {
+                query: position / ORDER_PAGES,
+                page: position % ORDER_PAGES,
+                ordinal: u16::try_from(QUERIES + position).unwrap(),
+                within_distance: 850,
+                returned: ORDER_PAGE as u64,
+                same_ids: true,
+            })
+            .collect()
+    }
+
     pub(crate) fn record_for(run: &ProofRun) -> ProofRecord {
         let hybrid = run.scenario != Scenario::Lexical;
         ProofRecord {
@@ -602,6 +691,7 @@ pub(crate) mod tests {
             server: server(&run.nonce),
             seeded: seeded_for(run.scenario),
             listing: listing(),
+            ordering: ordering_for(run.scenario),
             requests: (0..QUERIES)
                 .map(|q| ProofRequest {
                     query: q,
@@ -1030,6 +1120,79 @@ pub(crate) mod tests {
             hybrid
                 .iter()
                 .all(|e| !e.marker.starts_with(crate::plan::PLAIN_PREFIX))
+        );
+    }
+
+    #[test]
+    fn the_exact_arm_needs_two_correct_ordering_pages_per_query_and_no_other_arm_has_any() {
+        let run = configured(&[]).unwrap();
+        assert!(check_record(&record_for(&run), &run).is_ok());
+        let cases: [Change; 9] = [
+            ("no ordering proof", |r| r.ordering.clear()),
+            ("a missing page", |r| {
+                r.ordering.pop();
+            }),
+            ("ids that are not the ranking's", |r| {
+                r.ordering[7].same_ids = false
+            }),
+            ("an ordinal a hybrid request used", |r| {
+                r.ordering[0].ordinal = 3
+            }),
+            ("an ordinal two pages share", |r| {
+                r.ordering[1].ordinal = r.ordering[0].ordinal;
+            }),
+            ("a short page", |r| r.ordering[5].returned = 99),
+            ("too few candidates", |r| {
+                r.ordering[5].within_distance = 199
+            }),
+            ("pages out of order", |r| r.ordering.swap(0, 1)),
+            ("another page's query", |r| r.ordering[2].query = 0),
+        ];
+        for (name, change) in cases {
+            let mut record = record_for(&run);
+            change(&mut record);
+
+            assert!(check_record(&record, &run).is_err(), "{name}");
+        }
+        for scenario in ["lexical", "hybrid-hnsw"] {
+            let other = configured(&[("STUBE_LATENCY_SCENARIO", Some(scenario))]).unwrap();
+            let mut record = record_for(&other);
+            record.ordering = ordering_for(Scenario::HybridExact);
+
+            assert!(check_record(&record, &other).is_err(), "{scenario}");
+        }
+    }
+
+    #[test]
+    fn each_ordering_page_expects_its_own_semantic_plan() {
+        let run = configured(&[]).unwrap();
+        let record = record_for(&run);
+        let expected = expectations(&record, &run).unwrap();
+
+        let pages: Vec<&Expect> = expected
+            .iter()
+            .filter(|e| {
+                record
+                    .ordering
+                    .iter()
+                    .any(|page| page.ordinal.to_string() == e.marker)
+            })
+            .collect();
+
+        assert_eq!(expected.len(), QUERIES * 2 + QUERIES * ORDER_PAGES);
+        assert_eq!(pages.len(), QUERIES * ORDER_PAGES);
+        let bound = bound_of(run.build);
+        for want in pages {
+            assert_eq!(want.statement, Statement::Semantic);
+            assert_eq!(
+                (want.bound, want.limit_rows, want.filtered_rows, want.hnsw),
+                (bound, bound, Some(bound.min(850)), false)
+            );
+        }
+        let lexical = lexical_run();
+        assert_eq!(
+            expectations(&record_for(&lexical), &lexical).unwrap().len(),
+            QUERIES * 2
         );
     }
 }

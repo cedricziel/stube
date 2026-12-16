@@ -252,6 +252,8 @@ pub(crate) enum Mode {
     Lexical,
     /// `mode=hybrid`.
     Hybrid,
+    /// `mode=semantic`.
+    Semantic,
 }
 
 impl Mode {
@@ -259,6 +261,7 @@ impl Mode {
         match self {
             Self::Lexical => "lexical",
             Self::Hybrid => "hybrid",
+            Self::Semantic => "semantic",
         }
     }
 }
@@ -283,14 +286,29 @@ pub(crate) struct Answer {
     pub(crate) ids: Vec<Uuid>,
     /// The `score` of each item, in the same order.
     pub(crate) scores: Vec<f64>,
+    /// The sealed cursor of the next page, if there is one.
+    pub(crate) next_cursor: Option<String>,
     /// Wall time from just before sending to the body fully read.
     pub(crate) micros: u64,
 }
 
 /// `GET /api/v1/search` as the measured caller, timed on the client's monotonic clock.
 pub(crate) fn search(f: &Fixture, token: &str, text: &str, mode: Mode) -> Result<Answer, String> {
+    search_page(f, token, text, mode, PAGE, None)
+}
+
+/// One page of `limit` items, after `cursor` when given. A rejected cursor is an error.
+pub(crate) fn search_page(
+    f: &Fixture,
+    token: &str,
+    text: &str,
+    mode: Mode,
+    limit: u32,
+    cursor: Option<&str>,
+) -> Result<Answer, String> {
+    let after = cursor.map_or_else(String::new, |cursor| format!("&cursor={}", encode(cursor)));
     let path = format!(
-        "/api/v1/search?query={}&mode={}&limit={PAGE}",
+        "/api/v1/search?query={}&mode={}&limit={limit}{after}",
         encode(text),
         mode.name()
     );
@@ -315,9 +333,11 @@ pub(crate) fn search(f: &Fixture, token: &str, text: &str, mode: Mode) -> Result
                 .ok_or_else(|| format!("{path}: an item has no score"))
         })
         .collect::<Result<_, _>>()?;
+    let next_cursor = reply.body["next_cursor"].as_str().map(str::to_owned);
     Ok(Answer {
         ids,
         scores,
+        next_cursor,
         micros,
     })
 }
