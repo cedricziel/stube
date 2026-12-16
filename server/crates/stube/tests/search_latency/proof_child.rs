@@ -213,6 +213,8 @@ pub(crate) fn prove(
                     let sent = mark(corpus.query_vector(query), ordinal);
                     rank_visible(&visible_docs, &sent).len() as u64
                 }),
+                within_distance_unmarked: hybrid
+                    .then(|| rank_visible(&visible_docs, &corpus.query_vector(query)).len() as u64),
                 returned: answer.ids.len() as u64,
             })
         })
