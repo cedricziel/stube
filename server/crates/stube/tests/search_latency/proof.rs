@@ -356,8 +356,7 @@ pub(crate) fn check_record(record: &ProofRecord, run: &ProofRun) -> Result<(), S
             return Err(format!("{at}: the response returned nothing"));
         }
     }
-    let _ = &ordinals;
-    Ok(())
+    check_ordering(record, run.scenario, &ordinals)
 }
 
 /// The gate's own check that every timed block was proved: exactly one proof per build and
@@ -508,6 +507,16 @@ pub(crate) fn expectations(record: &ProofRecord, run: &ProofRun) -> Result<Vec<E
                 hnsw,
             });
         }
+    }
+    for page in &record.ordering {
+        expected.push(Expect {
+            statement: Statement::Semantic,
+            marker: page.ordinal.to_string(),
+            bound,
+            limit_rows: bound.min(record.listing.matching),
+            filtered_rows: Some(bound.min(page.within_distance)),
+            hnsw: false,
+        });
     }
     Ok(expected)
 }
