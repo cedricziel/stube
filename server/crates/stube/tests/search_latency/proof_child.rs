@@ -214,7 +214,7 @@ pub(crate) fn prove(
                     rank_visible(&visible_docs, &sent).len() as u64
                 }),
                 within_distance_unmarked: hybrid
-                    .then(|| rank_visible(&visible_docs, &corpus.query_vector(query)).len() as u64),
+                    .then(|| rank_visible(&visible_docs, corpus.query_vector(query)).len() as u64),
                 returned: answer.ids.len() as u64,
             })
         })
@@ -450,7 +450,7 @@ mod tests {
                 let visible = corpus.visible_docs();
                 for request in &requests {
                     let plain =
-                        rank_visible(&visible, &corpus.query_vector(request.query)).len() as u64;
+                        rank_visible(&visible, corpus.query_vector(request.query)).len() as u64;
                     assert_eq!(
                         (request.within_distance, request.within_distance_unmarked),
                         (Some(plain), Some(plain)),
