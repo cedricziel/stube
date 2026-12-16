@@ -48,6 +48,9 @@ pub(crate) struct ProofRequest {
     /// Visible embeddings within `max_distance` of the marked vector sent, by brute force
     /// (hybrid only).
     pub(crate) within_distance: Option<u64>,
+    /// The same count for the vector without the marker (hybrid only). The marker must leave
+    /// the candidates within `max_distance` as they were, so the two counts must be equal.
+    pub(crate) within_distance_unmarked: Option<u64>,
     /// Items the HTTP response returned.
     pub(crate) returned: u64,
 }
@@ -551,6 +554,7 @@ pub(crate) mod tests {
                     visible: 2_000,
                     lexical_matches: 900,
                     within_distance: hybrid.then_some(850),
+                    within_distance_unmarked: hybrid.then_some(850),
                     returned: 20,
                 })
                 .collect(),
@@ -678,7 +682,7 @@ pub(crate) mod tests {
     fn a_record_that_is_not_this_runs_or_not_complete_is_refused() {
         let run = configured(&[]).unwrap();
         assert!(check_record(&record_for(&run), &run).is_ok());
-        let cases: [Change; 14] = [
+        let cases: [Change; 16] = [
             ("nonce", |r| r.nonce = "x".to_owned()),
             ("build", |r| r.build = Build::Baseline),
             ("scenario", |r| r.scenario = "lexical".to_owned()),
@@ -703,6 +707,13 @@ pub(crate) mod tests {
             ("too few matches", |r| r.requests[2].lexical_matches = 799),
             ("too few candidates", |r| {
                 r.requests[2].within_distance = Some(799);
+                r.requests[2].within_distance_unmarked = Some(799);
+            }),
+            ("a marker that changes the candidates", |r| {
+                r.requests[2].within_distance_unmarked = Some(851);
+            }),
+            ("no count without the marker", |r| {
+                r.requests[2].within_distance_unmarked = None;
             }),
             ("nothing returned", |r| r.requests[2].returned = 0),
         ];
@@ -874,6 +885,7 @@ pub(crate) mod tests {
         let mut short = record_for(&exact);
         short.requests[0].lexical_matches = 810;
         short.requests[0].within_distance = Some(805);
+        short.requests[0].within_distance_unmarked = Some(805);
         let tuned = expectations(&short, &exact).unwrap();
         assert_eq!(
             (tuned[0].limit_rows, tuned[1].filtered_rows),
