@@ -142,6 +142,84 @@ pub(crate) async fn sync(
         .map_err(|error| failed(&error))
 }
 
+/// Settles the documents of `assets` to their current state in `tx`: an eligible asset is
+/// queued and any other is removed at its current revision, so a later restore, which
+/// raises the revision, beats the removal. Callers pass a bounded set.
+pub(crate) async fn settle(
+    ctx: &ModuleCtx,
+    tx: &mut HouseholdTx,
+    assets: &[Uuid],
+) -> Result<(), SyncFailed> {
+    let rows = sqlx::query_as::<_, AssetRow>(sqlx::AssertSqlSafe(format!(
+        "SELECT {COLUMNS} FROM m_photos.assets \
+          WHERE household_id = core.current_household() AND id = ANY($1) AND {ELIGIBLE} \
+          ORDER BY id"
+    )))
+    .bind(assets)
+    .fetch_all(tx.conn())
+    .await
+    .map_err(|error| failed(&error))?;
+    let gone: Vec<(Uuid, i64)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "SELECT id, revision FROM m_photos.assets \
+          WHERE household_id = core.current_household() AND id = ANY($1) AND NOT ({ELIGIBLE}) \
+          ORDER BY id"
+    )))
+    .bind(assets)
+    .fetch_all(tx.conn())
+    .await
+    .map_err(|error| failed(&error))?;
+    if rows.is_empty() && gone.is_empty() {
+        return Ok(());
+    }
+    let search = ctx.search().map_err(|error| failed(&error))?;
+    for row in &rows {
+        let document = document(row).map_err(|error| failed(&error))?;
+        search
+            .index(tx, document)
+            .await
+            .map_err(|error| failed(&error))?;
+    }
+    for (id, revision) in gone {
+        let id = GlobalId::from_parts("photos", "asset", id).map_err(|error| failed(&error))?;
+        search
+            .remove(tx, &id, revision)
+            .await
+            .map_err(|error| failed(&error))?;
+    }
+    Ok(())
+}
+
+/// Raises the revision of the videos among `assets`, which just lost their still, without
+/// touching `updated_at`, then settles them: the bump beats the removal made when they paired.
+pub(crate) async fn free_clips(
+    ctx: &ModuleCtx,
+    tx: &mut HouseholdTx,
+    assets: &[Uuid],
+) -> Result<(), SyncFailed> {
+    let freed: Vec<Uuid> = sqlx::query_scalar(
+        "UPDATE m_photos.assets SET revision = revision + 1 \
+          WHERE household_id = core.current_household() AND id = ANY($1) AND kind = 'video' \
+          RETURNING id",
+    )
+    .bind(assets)
+    .fetch_all(tx.conn())
+    .await
+    .map_err(|error| failed(&error))?;
+    settle(ctx, tx, &freed).await
+}
+
+/// The search consequences of one pair job: a clip that gained a still leaves the index, a
+/// clip freed from its still comes back under a higher revision.
+pub(crate) async fn after_pairing(
+    ctx: &ModuleCtx,
+    tx: &mut HouseholdTx,
+    outcome: &crate::pairing_apply::Outcome,
+) -> Result<(), SyncFailed> {
+    free_clips(ctx, tx, &outcome.cleared).await?;
+    let paired: Vec<Uuid> = outcome.set.iter().map(|&(_, video)| video).collect();
+    settle(ctx, tx, &paired).await
+}
+
 impl From<SyncFailed> for stube_sdk::jobs::ErrorCode {
     fn from(_: SyncFailed) -> Self {
         Self::new(INDEX_FAILED).unwrap_or(Self::PANICKED)
@@ -516,10 +594,11 @@ pub(crate) mod tests {
     use stube_sdk::search::{Search, SearchError, SearchPage, SearchQuery};
     use stube_sdk::{Capability, HouseholdId, Manifest, Principal};
 
-    /// The documents the index was asked to queue, or a refusal when `fail` is set.
+    /// The documents and removals the index was asked to queue, or a refusal when `fail` is set.
     #[derive(Default)]
     pub(crate) struct Queue {
         pub(crate) documents: Mutex<Vec<IndexDocument>>,
+        pub(crate) removals: Mutex<Vec<(Uuid, i64)>>,
         pub(crate) fail: AtomicBool,
     }
 
@@ -541,10 +620,16 @@ pub(crate) mod tests {
         fn remove<'a>(
             &'a self,
             _: &'a mut HouseholdTx,
-            _: &'a GlobalId,
-            _: i64,
+            id: &'a GlobalId,
+            revision: i64,
         ) -> BoxFuture<'a, Result<(), SearchError>> {
-            Box::pin(async { Ok(()) })
+            let result = if self.fail.load(Ordering::SeqCst) {
+                Err(SearchError::Storage("index down".to_owned()))
+            } else {
+                self.removals.lock().unwrap().push((id.uuid(), revision));
+                Ok(())
+            };
+            Box::pin(async move { result })
         }
 
         fn query<'a>(
@@ -763,5 +848,194 @@ pub(crate) mod tests {
         let seen = revisions(&queue);
         assert!(seen.windows(2).all(|pair| pair[0] <= pair[1]), "{seen:?}");
         assert_eq!(seen.last(), Some(&latest));
+    }
+
+    async fn revision_of(tx: &mut HouseholdTx, id: Uuid) -> i64 {
+        sqlx::query_scalar("SELECT revision FROM m_photos.assets WHERE id = $1")
+            .bind(id)
+            .fetch_one(tx.conn())
+            .await
+            .unwrap()
+    }
+
+    async fn updated_at_of(tx: &mut HouseholdTx, id: Uuid) -> OffsetDateTime {
+        sqlx::query_scalar("SELECT updated_at FROM m_photos.assets WHERE id = $1")
+            .bind(id)
+            .fetch_one(tx.conn())
+            .await
+            .unwrap()
+    }
+
+    /// Sets `updated_at` to a past instant, so a write that touched it shows.
+    async fn age(tx: &mut HouseholdTx, id: Uuid) -> OffsetDateTime {
+        sqlx::query("UPDATE m_photos.assets SET updated_at = '2020-01-01 00:00+00' WHERE id = $1")
+            .bind(id)
+            .execute(tx.conn())
+            .await
+            .unwrap();
+        updated_at_of(tx, id).await
+    }
+
+    async fn pair(tx: &mut HouseholdTx, clip: Uuid, still: Option<Uuid>) {
+        sqlx::query("UPDATE m_photos.assets SET motion_of = $2 WHERE id = $1")
+            .bind(clip)
+            .bind(still)
+            .execute(tx.conn())
+            .await
+            .unwrap();
+    }
+
+    async fn delete(tx: &mut HouseholdTx, id: Uuid) {
+        sqlx::query("DELETE FROM m_photos.assets WHERE id = $1")
+            .bind(id)
+            .execute(tx.conn())
+            .await
+            .unwrap();
+    }
+
+    fn outcome(set: Vec<(Uuid, Uuid)>, cleared: Vec<Uuid>) -> crate::pairing_apply::Outcome {
+        crate::pairing_apply::Outcome {
+            set,
+            cleared,
+            skipped: Vec::new(),
+            overflow: false,
+        }
+    }
+
+    const CLIP: New = New {
+        kind: "video",
+        ..READY
+    };
+
+    #[tokio::test]
+    async fn settle_queues_eligible_assets_and_removes_the_rest_at_their_revision() {
+        let db = migrated().await;
+        let mut tx = begin(db.db(), household(db.db(), "home").await).await;
+        let queue = Arc::new(Queue::default());
+        let ids = [(); 5].map(|()| Uuid::now_v7());
+        insert(&mut tx, ids[0], &READY).await;
+        for (id, state) in ids[1..3].iter().zip(["pending", "failed"]) {
+            insert(&mut tx, *id, &New { state, ..READY }).await;
+        }
+        let trashed = New {
+            trashed: true,
+            ..READY
+        };
+        insert(&mut tx, ids[3], &trashed).await;
+        insert(&mut tx, ids[4], &CLIP).await;
+        pair(&mut tx, ids[4], Some(ids[0])).await;
+
+        settle(&ctx(&queue), &mut tx, &ids).await.unwrap();
+
+        let queued: Vec<Uuid> = {
+            let documents = queue.documents.lock().unwrap();
+            documents.iter().map(|doc| doc.id.uuid()).collect()
+        };
+        assert_eq!(queued, [ids[0]]);
+        let mut expected = Vec::new();
+        for id in &ids[1..] {
+            expected.push((*id, revision_of(&mut tx, *id).await));
+        }
+        let mut removed = queue.removals.lock().unwrap().clone();
+        removed.sort();
+        expected.sort();
+        assert_eq!(removed, expected);
+    }
+
+    #[tokio::test]
+    async fn pairing_hook_removes_set_clips_and_bumps_and_resubmits_cleared_clips() {
+        let db = migrated().await;
+        let mut tx = begin(db.db(), household(db.db(), "home").await).await;
+        let queue = Arc::new(Queue::default());
+        let [still, paired, freed] = [(); 3].map(|()| Uuid::now_v7());
+        insert(&mut tx, still, &READY).await;
+        insert(&mut tx, paired, &CLIP).await;
+        insert(&mut tx, freed, &CLIP).await;
+        pair(&mut tx, paired, Some(still)).await;
+        let paired_at = revision_of(&mut tx, paired).await;
+        let freed_at = revision_of(&mut tx, freed).await;
+        let stamp = age(&mut tx, freed).await;
+
+        let hook = outcome(vec![(still, paired)], vec![freed]);
+        after_pairing(&ctx(&queue), &mut tx, &hook).await.unwrap();
+
+        assert_eq!(*queue.removals.lock().unwrap(), [(paired, paired_at)]);
+        assert_eq!(revisions(&queue), [freed_at + 1]);
+        assert_eq!(queue.documents.lock().unwrap()[0].id.uuid(), freed);
+        assert_eq!(revision_of(&mut tx, freed).await, freed_at + 1);
+        assert_eq!(revision_of(&mut tx, paired).await, paired_at);
+        assert_eq!(updated_at_of(&mut tx, freed).await, stamp);
+    }
+
+    #[tokio::test]
+    async fn pair_then_trash_still_then_unpair_makes_clip_searchable_again() {
+        let db = migrated().await;
+        let mut tx = begin(db.db(), household(db.db(), "home").await).await;
+        let queue = Arc::new(Queue::default());
+        let (still, clip) = (Uuid::now_v7(), Uuid::now_v7());
+        insert(&mut tx, still, &READY).await;
+        insert(&mut tx, clip, &CLIP).await;
+        let at = revision_of(&mut tx, clip).await;
+        pair(&mut tx, clip, Some(still)).await;
+        let hook = outcome(vec![(still, clip)], vec![]);
+        after_pairing(&ctx(&queue), &mut tx, &hook).await.unwrap();
+        change(&mut tx, still, "trashed_at = now()").await;
+        pair(&mut tx, clip, None).await;
+
+        let hook = outcome(vec![], vec![clip]);
+        after_pairing(&ctx(&queue), &mut tx, &hook).await.unwrap();
+
+        assert_eq!(*queue.removals.lock().unwrap(), [(clip, at)]);
+        assert_eq!(revisions(&queue), [at + 1]);
+    }
+
+    #[tokio::test]
+    async fn still_delete_frees_clip_searchable_again_without_touching_updated_at() {
+        let db = migrated().await;
+        let mut tx = begin(db.db(), household(db.db(), "home").await).await;
+        let queue = Arc::new(Queue::default());
+        let (still, clip) = (Uuid::now_v7(), Uuid::now_v7());
+        insert(&mut tx, still, &READY).await;
+        let paired = New {
+            motion_of: Some(still),
+            ..CLIP
+        };
+        insert(&mut tx, clip, &paired).await;
+        let at = revision_of(&mut tx, clip).await;
+        let stamp = age(&mut tx, clip).await;
+        let bystander = Uuid::now_v7();
+        insert(&mut tx, bystander, &READY).await;
+        let kept = revision_of(&mut tx, bystander).await;
+        delete(&mut tx, still).await;
+
+        free_clips(&ctx(&queue), &mut tx, &[clip, bystander])
+            .await
+            .unwrap();
+
+        assert_eq!(revisions(&queue), [at + 1]);
+        assert_eq!(revision_of(&mut tx, bystander).await, kept);
+        assert_eq!(updated_at_of(&mut tx, clip).await, stamp);
+    }
+
+    #[tokio::test]
+    async fn still_delete_does_not_submit_an_ineligible_freed_clip() {
+        let db = migrated().await;
+        let mut tx = begin(db.db(), household(db.db(), "home").await).await;
+        let queue = Arc::new(Queue::default());
+        let (still, clip) = (Uuid::now_v7(), Uuid::now_v7());
+        insert(&mut tx, still, &READY).await;
+        let trashed = New {
+            motion_of: Some(still),
+            trashed: true,
+            ..CLIP
+        };
+        insert(&mut tx, clip, &trashed).await;
+        delete(&mut tx, still).await;
+
+        free_clips(&ctx(&queue), &mut tx, &[clip]).await.unwrap();
+
+        assert_eq!(revisions(&queue), Vec::<i64>::new());
+        let at = revision_of(&mut tx, clip).await;
+        assert_eq!(*queue.removals.lock().unwrap(), [(clip, at)]);
     }
 }

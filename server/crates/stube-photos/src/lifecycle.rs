@@ -477,4 +477,87 @@ mod tests {
             stube_sdk::jobs::ErrorCode::new("search-index-failed").unwrap()
         );
     }
+
+    async fn revision(db: &stube_db::Db, home: stube_sdk::HouseholdId, asset: Uuid) -> i64 {
+        let mut tx = begin(db, home).await;
+        sqlx::query_scalar("SELECT revision FROM m_photos.assets WHERE id = $1")
+            .bind(asset)
+            .fetch_one(tx.conn())
+            .await
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn file_trash_and_restore_sync_every_returned_asset() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "Photos").await;
+        let queue = Arc::new(crate::search::tests::Queue::default());
+        let handler = crate::ingest::tests::handler_with_search(true, queue.clone());
+        let (file, asset) = ready_asset(db, home, handler.as_ref()).await;
+
+        let trash = file_event(home, &file, "image/jpeg", "managed", FILE_TRASHED);
+        deliver(db, handler.as_ref(), &trash).await;
+        let trashed = revision(db, home, asset).await;
+        assert_eq!(*queue.removals.lock().unwrap(), [(asset, trashed)]);
+        assert_eq!(queue.documents.lock().unwrap().len(), 0);
+
+        let restore = file_event(home, &file, "image/jpeg", "managed", FILE_RESTORED);
+        deliver(db, handler.as_ref(), &restore).await;
+        let restored = revision(db, home, asset).await;
+        assert!(restored > trashed);
+        let documents = queue.documents.lock().unwrap();
+        assert_eq!(documents.len(), 1);
+        assert_eq!(documents[0].id.uuid(), asset);
+        assert_eq!(documents[0].revision, restored);
+    }
+
+    #[tokio::test]
+    async fn refused_index_fails_a_restore_delivery_with_search_index_failed() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "Photos").await;
+        let queue = Arc::new(crate::search::tests::Queue::default());
+        let handler = crate::ingest::tests::handler_with_search(true, queue.clone());
+        let (file, _) = ready_asset(db, home, handler.as_ref()).await;
+        let trash = file_event(home, &file, "image/jpeg", "managed", FILE_TRASHED);
+        deliver(db, handler.as_ref(), &trash).await;
+        queue.fail.store(true, std::sync::atomic::Ordering::SeqCst);
+
+        let restore = file_event(home, &file, "image/jpeg", "managed", FILE_RESTORED);
+        let code = crate::ingest::tests::deliver_refused(db, handler.as_ref(), &restore).await;
+
+        let expected = stube_sdk::jobs::ErrorCode::new("search-index-failed").unwrap();
+        assert_eq!(code, expected);
+    }
+
+    #[tokio::test]
+    async fn still_delete_queues_the_freed_clip_at_a_higher_revision() {
+        use crate::search::tests::{New, READY, insert};
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "Photos").await;
+        let (still, clip) = (Uuid::now_v7(), Uuid::now_v7());
+        let mut tx = begin(db, home).await;
+        let still_file = insert(&mut tx, still, &READY).await;
+        let paired = New {
+            kind: "video",
+            motion_of: Some(still),
+            ..READY
+        };
+        insert(&mut tx, clip, &paired).await;
+        tx.commit().await.unwrap();
+        let before = revision(db, home, clip).await;
+        let queue = Arc::new(crate::search::tests::Queue::default());
+        let handler = crate::ingest::tests::handler_deleting(queue.clone());
+        let file = GlobalId::from_parts("files", "file", still_file).unwrap();
+
+        let event = file_event(home, &file, "image/jpeg", "managed", FILE_DELETED);
+        deliver(db, handler.as_ref(), &event).await;
+
+        let documents = queue.documents.lock().unwrap();
+        assert_eq!(documents.len(), 1);
+        assert_eq!(documents[0].id.uuid(), clip);
+        assert_eq!(documents[0].revision, before + 1);
+    }
 }
