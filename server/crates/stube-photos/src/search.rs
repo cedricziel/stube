@@ -142,6 +142,12 @@ pub(crate) async fn sync(
         .map_err(|error| failed(&error))
 }
 
+impl From<SyncFailed> for stube_sdk::jobs::ErrorCode {
+    fn from(_: SyncFailed) -> Self {
+        Self::new(INDEX_FAILED).unwrap_or(Self::PANICKED)
+    }
+}
+
 fn failed(error: &dyn std::fmt::Debug) -> SyncFailed {
     tracing::warn!(?error, "Photos could not queue a search document");
     SyncFailed
@@ -490,7 +496,7 @@ pub(crate) mod tests {
 
     #[tokio::test]
     async fn source_without_a_started_module_is_internal() {
-        let scope = TxScope::for_job(stube_sdk::HouseholdId::new(), "photos.test");
+        let scope = TxScope::for_job(HouseholdId::new(), "photos.test");
 
         let error = AssetDocuments(Arc::default())
             .page(&scope, None)

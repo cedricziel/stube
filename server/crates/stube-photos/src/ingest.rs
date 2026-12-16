@@ -776,9 +776,7 @@ async fn update_file(
         // A rename, move or new content can end or start a pair; the plan loads the
         // stored partner itself.
         crate::pairing_job::enqueue_pair(ctx, tx, &[asset]).await?;
-        crate::search::sync(ctx, tx, asset)
-            .await
-            .map_err(|_| error_code(crate::search::INDEX_FAILED))?;
+        crate::search::sync(ctx, tx, asset).await?;
     }
     Ok(())
 }
