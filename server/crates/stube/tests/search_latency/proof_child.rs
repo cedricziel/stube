@@ -19,7 +19,7 @@ use stube_sdk::{HouseholdId, Jti, Principal, PrincipalKind, Role};
 use uuid::Uuid;
 
 use crate::child::{DATABASE_URL, write_record_as};
-use crate::fixture::{EmbedderState, LatencyNotes, Mode, SPACE, search, seed};
+use crate::fixture::{Answer, EmbedderState, LatencyNotes, Mode, SPACE, search, seed};
 use crate::parity::Fixture;
 use crate::preflight::read_server_facts;
 use crate::proof::{
@@ -178,6 +178,16 @@ pub(crate) fn lexical_matches(visible: &[Doc], query: usize) -> u64 {
         .count() as u64
 }
 
+/// The unmarked form's answer against the marked one: the same ids in the same order, and the
+/// same score for each.
+pub(crate) fn compare_unmarked(text: String, marked: &Answer, plain: &Answer) -> LexicalProbe {
+    LexicalProbe {
+        same_order: plain.ids == marked.ids,
+        same_scores: plain.scores == marked.scores,
+        text,
+    }
+}
+
 /// One marked request per query, in order, against a seeded fixture whose embedder marks.
 pub(crate) fn prove(
     f: &Fixture,
@@ -208,11 +218,7 @@ pub(crate) fn prove(
             } else {
                 let text = Corpus::term(query);
                 let plain = search(f, token, &text, Mode::Lexical)?;
-                Some(LexicalProbe {
-                    same_order: plain.ids == answer.ids,
-                    same_scores: plain.scores == answer.scores,
-                    text,
-                })
+                Some(compare_unmarked(text, &answer, &plain))
             };
             Ok(ProofRequest {
                 query,
@@ -326,6 +332,28 @@ mod tests {
                 .docs()
                 .all(|doc| !doc.body.contains("zq") && !doc.title.contains("zq"))
         );
+    }
+
+    fn answer(ids: std::ops::Range<u128>, scores: &[f64]) -> Answer {
+        Answer {
+            ids: ids.map(Uuid::from_u128).collect(),
+            scores: scores.to_vec(),
+            micros: 0,
+        }
+    }
+
+    #[test]
+    fn the_unmarked_answer_is_compared_in_order_and_in_scores() {
+        let marked = answer(1..4, &[0.9, 0.8, 0.7]);
+        let probe = |plain: &Answer| {
+            let probe = compare_unmarked("term01".to_owned(), &marked, plain);
+            (probe.same_order, probe.same_scores)
+        };
+
+        assert_eq!(probe(&answer(1..4, &[0.9, 0.8, 0.7])), (true, true));
+        assert_eq!(probe(&answer(2..5, &[0.9, 0.8, 0.7])), (false, true));
+        assert_eq!(probe(&answer(1..4, &[0.9, 0.8, 0.6])), (true, false));
+        assert_eq!(probe(&answer(1..3, &[0.9, 0.8])), (false, false));
     }
 
     #[test]
