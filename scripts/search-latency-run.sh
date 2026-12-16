@@ -41,6 +41,8 @@ BASE_BOUND=()
 CAND_BOUND=()
 BOUND=()
 BASE_SETTINGS=""
+BASE_PROFILE=""
+PROFILE=""
 CAND_SETTINGS=""
 SETTINGS=""
 BASE_LOCK=""
@@ -97,6 +99,18 @@ preflight() {
   [ "${free}" -ge "${min}" ] || fail "only ${free} KiB free, need ${min} (SEARCH_LATENCY_MIN_FREE_KIB)"
   docker info >/dev/null 2>&1 || fail "docker is not available"
   echo "disk ok: ${free} KiB free (floor ${min})"
+}
+
+# The first Python that can read TOML (3.11 or newer), for the profile tables.
+toml_python() {
+  local candidate
+  for candidate in python3 python3.15 python3.14 python3.13 python3.12 python3.11; do
+    if command -v "${candidate}" >/dev/null 2>&1 && "${candidate}" -c 'import tomllib' 2>/dev/null; then
+      printf '%s\n' "${candidate}"
+      return 0
+    fi
+  done
+  return 1
 }
 
 image_tag() { # build dir -> the one pgvector image stube-db names
@@ -187,7 +201,16 @@ collect_inputs() {
   printf '%s\n' "${features}" >"${OUT_DIR}/features-${build}.txt"
   features=$(sha256_of <"${OUT_DIR}/features-${build}.txt" | cut -d' ' -f1) || fail "cannot hash the feature tree"
   check_hex features "${features}" 64
-  SETTINGS="cargo_version=$(printf '%s' "${cargo_v}" | sha256_of | cut -d' ' -f1)"
+  # The effective profile is the root manifest's [profile.*] tables (the cargo configuration
+  # and CARGO_PROFILE_* are refused above), kept readable and compared between the builds.
+  reader=$(toml_python) || fail "no Python 3.11 or newer with tomllib to read the build profile"
+  profile=$("${reader}" "${SCRIPTS}/search-latency-profile.py" "${dir}/Cargo.toml") \
+    || fail "cannot read the build profile of ${build}"
+  printf '%s\n' "${profile}" >"${OUT_DIR}/profile-${build}.txt"
+  PROFILE=$(printf '%s\n' "${profile}" | git hash-object --stdin) || fail "cannot hash the build profile"
+  check_hex profile "${PROFILE}" 40
+  SETTINGS="cargo_version=$(printf '%s' "${cargo_v}" | sha256_of | cut -d' ' -f1)
+profile_tables_hash=${PROFILE}"
   printf 'image_id=%s\nmanifest_digest=%s\n' "${digest}" "${manifest}" >"${OUT_DIR}/image-${build}.txt"
   printf '%s\n' "${toolchain}" >"${OUT_DIR}/toolchain-${build}.txt"
   printf '%s\n' "${cargo_v}" >"${OUT_DIR}/cargo-version-${build}.txt"
@@ -301,9 +324,12 @@ run() {
   collect_inputs "${base}" baseline
   BASE_BOUND=("${BOUND[@]}")
   BASE_SETTINGS="${SETTINGS}"
+  BASE_PROFILE="${PROFILE}"
   collect_inputs "${RUN_DIR}/candidate" candidate
   CAND_BOUND=("${BOUND[@]}")
   CAND_SETTINGS="${SETTINGS}"
+  [ "${BASE_PROFILE}" = "${PROFILE}" ] \
+    || fail "the baseline and candidate effective build profiles differ; see profile-baseline.txt and profile-candidate.txt"
   [ "${BASE_BOUND[*]}" = "${CAND_BOUND[*]}" ] || fail "the baseline and candidate bound inputs differ"
   [ "${BASE_SETTINGS}" = "${CAND_SETTINGS}" ] || fail "the baseline and candidate build settings differ"
   check_tree "${base}" "the baseline checkout after resolving features" "${BASE_LOCK}" >/dev/null

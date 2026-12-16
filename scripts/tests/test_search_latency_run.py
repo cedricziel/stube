@@ -20,6 +20,16 @@ from pathlib import Path
 SCRIPT = Path(os.environ.get("SEARCH_LATENCY_RUN_SCRIPT") or Path(__file__).resolve().parent.parent / "search-latency-run.sh")
 REAL_GIT = shutil.which("git")
 SYSTEM_PATH = "/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin:/usr/local/bin"
+ROOT_MANIFEST = """[workspace]
+members = []
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+
+[profile.release.package.foo]
+opt-level = 1
+"""
 DIGEST_ID = "sha256:" + "d" * 64
 DIGEST_MANIFEST = "sha256:" + "e" * 64
 
@@ -163,6 +173,7 @@ class Case(unittest.TestCase):
         for crate in ("stube-testkit", "stube-db", "stube-identity", "stube-blobs"):
             write(self.base / f"server/crates/{crate}/Cargo.toml", "[package]\n")
         write(self.base / "Cargo.lock", "# lock\n")
+        write(self.base / "Cargo.toml", ROOT_MANIFEST)
         write(self.base / "tracked.txt", "tracked\n")
         write(self.base / "rust-toolchain.toml", "stable-a\n")
         sh("git", "add", "-A", cwd=self.base)
@@ -478,6 +489,72 @@ class PreflightTest(Case):
                 result = self.run_script("preflight", extra={"SEARCH_LATENCY_CHILD_TIMEOUT_SECS": value})
                 self.assertNotEqual(result.returncode, 0)
                 self.assertIn("SEARCH_LATENCY_CHILD_TIMEOUT_SECS is not set to a positive number", result.stderr)
+
+
+class ProfileTest(Case):
+    """Task 2.7 (ii): the effective profile is bound, not just the word `release`."""
+
+    def with_manifest(self, name: str, text: str) -> str:
+        return self.commit_on_branch(name, {"Cargo.toml": text})
+
+    def test_a_profile_only_difference_is_refused_before_any_measurement(self) -> None:
+        cases = {
+            "lto": ROOT_MANIFEST.replace('lto = "fat"', 'lto = "thin"'),
+            "removed-lto": ROOT_MANIFEST.replace('lto = "fat"\n', ""),
+            "added-key": ROOT_MANIFEST.replace("opt-level = 3", "opt-level = 3\ncodegen-units = 1"),
+            "package-override": ROOT_MANIFEST.replace("[profile.release.package.foo]\nopt-level = 1", "[profile.release.package.foo]\nopt-level = 2"),
+            "new-package-override": ROOT_MANIFEST + "\n[profile.release.package.bar]\nopt-level = 0\n",
+            "build-override": ROOT_MANIFEST + "\n[profile.release.build-override]\nopt-level = 2\n",
+            "inherits": ROOT_MANIFEST.replace("[profile.release]\n", '[profile.release]\ninherits = "dev"\n', 1),
+            "panic": ROOT_MANIFEST.replace("opt-level = 3", 'opt-level = 3\npanic = "abort"'),
+            "type-only": ROOT_MANIFEST.replace('lto = "fat"', "lto = true"),
+            # Not necessarily the profile `cargo test --release` uses, or a package outside
+            # the build graph: cargo's rules decide that, so any difference is refused.
+            "other-profile": ROOT_MANIFEST + "\n[profile.dev]\ndebug = 0\n",
+            "package-not-built": ROOT_MANIFEST + "\n[profile.release.package.not-in-the-graph]\nopt-level = 0\n",
+        }
+        for name, text in cases.items():
+            with self.subTest(case=name):
+                self.log.unlink(missing_ok=True)
+                tip = self.with_manifest(f"profile-{name}", text)
+                self.refused(self.gate(tip=tip, out=self.root / f"out-{name}"), "effective build profiles differ")
+                self.assertTrue((self.root / f"out-{name}" / "profile-baseline.txt").exists())
+                self.assertTrue((self.root / f"out-{name}" / "profile-candidate.txt").exists())
+
+    def test_equivalent_profiles_pass_whatever_their_spelling_order_or_checkout_path(self) -> None:
+        respelled = """# the same settings, written differently
+[workspace]
+members=[]
+[profile.release.package.foo]   # a comment
+opt-level   =   1
+
+[profile.release]
+lto = "fat"
+opt-level = 3
+[profile.release.build-override]
+[profile.dev]
+"""
+        tip = self.with_manifest("respelled", respelled)
+
+        result = self.gate(tip=tip)
+
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        out = self.root / "out"
+        baseline = (out / "profile-baseline.txt").read_text()
+        self.assertEqual(baseline, (out / "profile-candidate.txt").read_text())
+        self.assertEqual(
+            baseline.splitlines(),
+            ['profile.release.lto = "fat"', "profile.release.opt-level = 3", "profile.release.package.foo.opt-level = 1"],
+        )
+        self.assertNotIn(str(self.base), baseline)
+        run = (out / "run.txt").read_text()
+        self.assertRegex(run, r"profile_tables_hash=[0-9a-f]{40}")
+        self.assertEqual(len(self.measuring()), 13)
+
+    def test_a_manifest_that_cannot_be_read_stops_the_run(self) -> None:
+        tip = self.with_manifest("broken", "[profile.release\nlto = 1\n")
+
+        self.refused(self.gate(tip=tip), "cannot read the build profile")
 
 
 if __name__ == "__main__":
