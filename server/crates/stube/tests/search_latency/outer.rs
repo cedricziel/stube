@@ -1011,9 +1011,9 @@ mod tests {
         #[test]
         fn a_hung_child_is_killed_reaped_and_reported_promptly() {
             let dir = tempfile::tempdir().unwrap();
-            let mut sibling = Command::new("sleep").arg("3600").spawn().unwrap();
+            let mut sibling = Command::new("sleep").arg("120").spawn().unwrap();
 
-            let (pid, outcome, took) = hanging_pid(dir.path(), "echo $$ > \"$1\"; exec sleep 3600");
+            let (pid, outcome, took) = hanging_pid(dir.path(), "echo $$ > \"$1\"; exec sleep 120");
 
             let error = outcome.unwrap_err();
             let survived = sibling.try_wait().unwrap().is_none();
@@ -1031,7 +1031,7 @@ mod tests {
 
             let (pid, outcome, _) = hanging_pid(
                 dir.path(),
-                "echo $$ > \"$1\"; head -c 5000000 /dev/zero; exec sleep 3600",
+                "echo $$ > \"$1\"; head -c 5000000 /dev/zero; exec sleep 120",
             );
 
             assert!(outcome.unwrap_err().contains("timed out"));
