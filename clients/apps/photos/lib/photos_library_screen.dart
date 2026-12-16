@@ -177,6 +177,14 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
   PhotosLibraryThumbnailLoader? _thumbnailLoader;
   final _previewOwnership = _PhotosLibraryPreviewOwnership();
 
+  /// The grid's own focus scope, replaced after an automatic dismissal so the
+  /// route's remembered focus can never lead back to a stale tile.
+  var _gridScope = _newGridScope();
+  final _retiredGridScopes = <FocusScopeNode>[];
+  var _gridEpoch = 0;
+  var _gridBumpScheduled = false;
+  var _gridScopesDisposed = false;
+
   /// Tells the open still preview's route that the accepted month changed. It
   /// carries no data: the route re-reads the order. The route disposes it.
   ValueNotifier<int>? _stillOrderChanges;
@@ -313,6 +321,12 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
     _loader.dispose();
     _thumbnailLoader?.dispose();
     _previewOwnership.dispose();
+    _gridScopesDisposed = true;
+    _gridScope.dispose();
+    for (final scope in _retiredGridScopes) {
+      scope.dispose();
+    }
+    _retiredGridScopes.clear();
     _stillOrderChanges = null;
     for (final waiter in _refreshWaiters) {
       if (!waiter.isCompleted) waiter.complete();
@@ -403,6 +417,38 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
   }
 
   bool _isCurrentSession() => mounted && widget.isSessionActive(widget.session);
+
+  /// A grid scope hands Tab and the arrow keys to the surrounding controls at
+  /// its edges, so the keyboard can leave the tiles for Account and navigation.
+  static FocusScopeNode _newGridScope() => FocusScopeNode(
+    debugLabel: 'photos-library-grid',
+    traversalEdgeBehavior: TraversalEdgeBehavior.parentScope,
+    directionalTraversalEdgeBehavior: TraversalEdgeBehavior.parentScope,
+  );
+
+  /// Called by a viewer that retires on its own, with the epoch it opened in.
+  /// The scope that holds the remembered tile stops taking focus at once, so
+  /// the pop cannot restore it; a fresh scope replaces it after the frame.
+  void _retireGridScope(int epoch) {
+    if (_gridScopesDisposed || epoch != _gridEpoch) return;
+    _gridScope.canRequestFocus = false;
+    if (_gridBumpScheduled) return;
+    _gridBumpScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _gridBumpScheduled = false;
+      if (!mounted || epoch != _gridEpoch) return;
+      final retired = _gridScope;
+      setState(() {
+        _retiredGridScopes.add(retired);
+        _gridScope = _newGridScope();
+        _gridEpoch++;
+      });
+      // The rebuild detaches it; a node that is still listed is disposed once.
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (_retiredGridScopes.remove(retired)) retired.dispose();
+      });
+    });
+  }
 
   void _onThumbnailChanged(
     PhotosLibraryThumbnailLoader thumbnails,
@@ -2003,6 +2049,20 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
     final loadOlder = active == null
         ? null
         : () => unawaited(_loadOlderMonth(loader, session, generation, active));
+    // The scope wraps the month body only; the status, Retry and the
+    // reauthentication notice stay outside it, so they can always take focus.
+    Widget body() => FocusScope.withExternalFocusNode(
+      focusScopeNode: _gridScope,
+      child: _renderMonthBody(
+        context,
+        active!,
+        items!,
+        loadOlder!,
+        loader,
+        generation,
+        accepted,
+      ),
+    );
     final Widget content;
     if (!_isCurrentSession()) {
       content = _reauthenticationMessage();
@@ -2022,15 +2082,7 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
                     serverWasEmpty: loader.isServerEmptyMonth(active),
                     loadOlder: loadOlder,
                   )
-                : _renderMonthBody(
-                    context,
-                    active,
-                    items,
-                    loadOlder!,
-                    loader,
-                    generation,
-                    accepted,
-                  ),
+                : body(),
           ),
           SizedBox(
             height: 180,
@@ -2066,15 +2118,7 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
                 serverWasEmpty: loader.isServerEmptyMonth(active),
                 loadOlder: loadOlder,
               )
-            : _renderMonthBody(
-                context,
-                active,
-                items,
-                loadOlder!,
-                loader,
-                generation,
-                accepted,
-              );
+            : body();
       } else {
         content = _scrollableStatus(
           const PhotosLibraryStatusView(status: PhotosLibraryLoading()),
@@ -2170,6 +2214,7 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
         !owner.containsAcceptedItem(accepted, item)) {
       return;
     }
+    final epoch = _gridEpoch;
     final current = ValueNotifier<PhotosTimelineBucketItem>(item);
     final hold = ValueNotifier<DateTime?>(null);
     late final _StillPreviewRoute route;
@@ -2205,6 +2250,7 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
           order: readOrder(),
           monthLabel: _monthLabel(context, accepted),
           onMove: move,
+          gridEpoch: epoch,
         ),
       ),
     );
@@ -2272,9 +2318,11 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
     required PhotosLibraryStillOrder? order,
     required String monthLabel,
     required bool Function(PhotosLibraryStillDirection direction) onMove,
+    required int gridEpoch,
   }) => PhotosLibraryStillPreview(
     session: session,
     item: item,
+    onAutomaticRetire: () => _retireGridScope(gridEpoch),
     order: order,
     monthLabel: monthLabel,
     onMove: onMove,
