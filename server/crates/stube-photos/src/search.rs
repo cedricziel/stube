@@ -202,7 +202,7 @@ mod tests {
         assert_eq!(module, "photos");
         assert_eq!(source.type_name, "photos/asset");
         assert_eq!(source.permission, "library");
-        assert!(source.spaces.is_empty());
+        assert_eq!(source.spaces.len(), 0);
         assert!(source.summaries.is_none());
     }
 
@@ -236,7 +236,7 @@ mod tests {
     fn document_has_no_facets() {
         let document = document(&row()).unwrap();
 
-        assert!(document.facets.is_empty());
+        assert_eq!(document.facets.len(), 0);
     }
 
     #[test]
@@ -429,7 +429,7 @@ mod tests {
 
         // Photos has no person data to index yet, and no space, so no vector either; the
         // content hash and the space id are not text.
-        assert!(document.embeddings.is_empty());
+        assert_eq!(document.embeddings.len(), 0);
         assert_absent(&document, &["abab", &file.to_string()]);
     }
 
