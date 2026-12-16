@@ -4416,6 +4416,152 @@ mod tests {
         assert_eq!(refill_items(&pages), refill_ids(151..=200));
     }
 
+    // Guards of group 2 (tasks 2.2, 2.3, 2.4 and 2.6) that are green before the rounds
+    // pager: they bound what a ranked page may examine, show and seal. Only the at-cap
+    // and no-room guards fail when the retrieval depth is raised under the old pager. The
+    // work-bound guard targets a rounds pager that lacks its budget stop. The shown-cap
+    // guard is only a guard here; the others pin behavior the rounds must keep.
+
+    /// `query` with a cursor sealed over the `shown` best notes, as the request that
+    /// follows a page showing exactly those.
+    fn refill_resume(fixture: &Fixture, mut query: SearchQuery, shown: u128) -> SearchQuery {
+        let cursor = crate::cursor::SearchCursor::Ranked {
+            shown: refill_ids(1..=shown).into_iter().map(refill_hash).collect(),
+        };
+        query.cursor =
+            Some(crate::cursor::seal(&RefillCursors, &fixture.principal, &query, &cursor).unwrap());
+        query
+    }
+
+    /// Every id the resolver was asked for, in call order, repeats included.
+    fn refill_seen(seen: &RefillSeen) -> Vec<Uuid> {
+        seen.lock().unwrap().clone()
+    }
+
+    #[tokio::test]
+    async fn ranked_all_candidates_omitted_returns_empty_page_without_cursor() {
+        let missing = refill_ids(1..=205).into_iter().collect();
+        let (fixture, _) = refill_fixture(missing, false, |_| {}).await;
+        refill_seed(&fixture, 205, serde_json::json!({})).await;
+
+        let pages = refill_pages(&fixture, refill_listing(205), refill_query(20, None)).await;
+
+        assert_eq!(pages, [(Vec::new(), None)]);
+    }
+
+    #[tokio::test]
+    async fn ranked_cursor_holds_only_shown_hashes() {
+        let missing = (1..=30).filter(|n| n % 3 == 0).map(object).collect();
+        let (fixture, _) = refill_fixture(missing, false, |_| {}).await;
+        refill_seed(&fixture, 45, serde_json::json!({})).await;
+
+        let pages = refill_pages(&fixture, refill_listing(45), refill_query(10, None)).await;
+
+        assert_eq!(refill_sizes(&pages), [10, 10, 10, 5]);
+        let mut shown = Vec::new();
+        for (ids, cursor) in &pages {
+            shown.extend(ids.iter().copied().map(refill_hash));
+            if let Some(token) = cursor {
+                assert_eq!(refill_shown(token), shown);
+            }
+        }
+        assert_eq!(shown.len(), 35);
+    }
+
+    #[tokio::test]
+    async fn ranked_shown_cap_stays_at_200_with_refill() {
+        let (fixture, _) = refill_fixture(BTreeSet::new(), false, |_| {}).await;
+        refill_seed(&fixture, 300, serde_json::json!({})).await;
+
+        let pages = refill_pages(&fixture, refill_listing(300), refill_query(100, None)).await;
+
+        assert_eq!(refill_sizes(&pages), [100, 100]);
+        assert!(pages[0].1.is_some());
+        assert_eq!(pages[1].1, None);
+        assert_eq!(refill_items(&pages), refill_ids(1..=200));
+    }
+
+    #[tokio::test]
+    async fn ranked_page_at_the_cap_has_no_lookahead() {
+        let (fixture, seen) = refill_fixture(BTreeSet::new(), false, |_| {}).await;
+        refill_seed(&fixture, 300, serde_json::json!({})).await;
+        fixture.authz.listing(refill_listing(300)());
+
+        let query = refill_resume(&fixture, refill_query(20, None), 190);
+        let page = fixture.search(query).await;
+
+        let ids: Vec<_> = page.items.iter().map(|hit| hit.id.uuid()).collect();
+        assert_eq!(ids, refill_ids(191..=200));
+        assert_eq!(page.next_cursor, None);
+        assert_eq!(refill_seen(&seen), refill_ids(191..=200));
+    }
+
+    #[tokio::test]
+    async fn ranked_page_with_no_room_makes_no_summary_call() {
+        let (fixture, seen) = refill_fixture(BTreeSet::new(), false, |_| {}).await;
+        refill_seed(&fixture, 300, serde_json::json!({})).await;
+        fixture.authz.listing(refill_listing(300)());
+
+        let query = refill_resume(&fixture, refill_query(20, None), 200);
+        let page = fixture.search(query).await;
+
+        let ids: Vec<_> = page.items.iter().map(|hit| hit.id.uuid()).collect();
+        assert_eq!(ids, Vec::<Uuid>::new());
+        assert_eq!(page.next_cursor, None);
+        assert_eq!(refill_seen(&seen), Vec::<Uuid>::new());
+    }
+
+    #[tokio::test]
+    async fn ranked_work_bound_stops_examination() {
+        let missing = refill_ids(1..=400).into_iter().collect();
+        let (fixture, seen) = refill_fixture(missing, false, |config| {
+            config.ranked_render_budget = 200;
+        })
+        .await;
+        refill_seed(&fixture, 401, serde_json::json!({})).await;
+
+        let pages = refill_pages(&fixture, refill_listing(401), refill_query(20, None)).await;
+
+        assert_eq!(pages, [(Vec::new(), None)]);
+        assert_eq!(refill_seen(&seen), refill_ids(1..=200));
+    }
+
+    #[tokio::test]
+    async fn ranked_denied_candidates_do_not_spend_the_budget() {
+        let (fixture, seen) = refill_fixture(BTreeSet::new(), false, |config| {
+            config.ranked_render_budget = 200;
+        })
+        .await;
+        refill_seed(&fixture, 305, serde_json::json!({})).await;
+        let listing = || ListedObjects::page(refill_ids(301..=305), None);
+
+        let pages = refill_pages(&fixture, listing, refill_query(20, None)).await;
+
+        assert_eq!(pages, [(refill_ids(301..=305), None)]);
+        assert_eq!(refill_seen(&seen), refill_ids(301..=305));
+    }
+
+    #[tokio::test]
+    async fn ranked_page_and_cursor_ignore_denied_matches() {
+        let (fixture, _) = refill_fixture(BTreeSet::new(), false, |_| {}).await;
+        refill_seed(&fixture, 305, serde_json::json!({})).await;
+        let listing = || ListedObjects::page(refill_ids(301..=305), None);
+
+        let pages = refill_pages(&fixture, listing, refill_query(3, None)).await;
+
+        assert_eq!(refill_sizes(&pages), [3, 2]);
+        assert_eq!(refill_items(&pages), refill_ids(301..=305));
+        let first = pages[0].1.as_deref().unwrap();
+        assert_eq!(
+            refill_shown(first),
+            refill_ids(301..=303)
+                .into_iter()
+                .map(refill_hash)
+                .collect::<Vec<_>>()
+        );
+        assert_eq!(pages[1].1, None);
+    }
+
     #[tokio::test]
     async fn post_filter_page_reports_inexact_facets() {
         let fixture = Fixture::new().await;
