@@ -28,6 +28,8 @@ mod parity;
 mod plan;
 #[path = "search_latency/preflight.rs"]
 mod preflight;
+#[path = "search_latency/proof.rs"]
+mod proof;
 #[path = "search_latency/record.rs"]
 mod record;
 #[path = "search_latency/seed.rs"]
