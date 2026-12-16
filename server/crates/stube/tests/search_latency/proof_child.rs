@@ -447,6 +447,17 @@ mod tests {
                     .map(|n| u16::try_from(n).unwrap())
                     .collect();
                 assert_eq!(ordinals, expected);
+                let visible = corpus.visible_docs();
+                for request in &requests {
+                    let plain =
+                        rank_visible(&visible, &corpus.query_vector(request.query)).len() as u64;
+                    assert_eq!(
+                        (request.within_distance, request.within_distance_unmarked),
+                        (Some(plain), Some(plain)),
+                        "query {}: the marker changed the candidates within max_distance",
+                        request.query
+                    );
+                }
             }
             assert!(requests.iter().all(|r| r.visible == listing.matching));
             let record = ProofRecord {
