@@ -21,11 +21,14 @@ import 'touch_target.dart';
 
 /// What the app has once account storage is granted.
 class _Services {
-  _Services(this.registry, this.sessions, this.selection);
+  _Services(this.registry, this.sessions, this.selection, this.discovery);
 
   final ServerRegistry registry;
   final AccountSessions sessions;
   final AccountSelection selection;
+
+  /// Keeps the active server's discovery capabilities current; bound to the open account.
+  final DiscoveryAvailability discovery;
 }
 
 /// Another signed-in account the person can open from a page that is about something else. It is
@@ -240,7 +243,7 @@ class AppRoot extends StatefulWidget {
 }
 
 /// The state of [AppRoot]; public only so tests can read what it keeps.
-class AppRootState extends State<AppRoot> {
+class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
   AppStorage? _storage;
   _Services? _services;
   List<AccountSession> _restoredSessions = const [];
@@ -303,16 +306,63 @@ class AppRootState extends State<AppRoot> {
     log: (code) => _services?.selection.noteUnusable(code),
   );
 
+  /// The discovery coordinator, once the folder is granted; tests read what it holds.
+  @visibleForTesting
+  DiscoveryAvailability? get discovery => _services?.discovery;
+
+  /// The identity the coordinator was last bound to, null while it is unbound.
+  DiscoveryIdentity? _discoveryBound;
+
+  /// Whether the first restore is still to run: only it labels a bind as the launch, whatever
+  /// it finds, so a sign-in or a retry after it never does.
+  var _firstRestore = true;
+  DiscoveryTrigger? _discoveryTrigger;
+
+  /// The trigger of the latest bind, for tests of how each account opening is labelled.
+  @visibleForTesting
+  DiscoveryTrigger? get lastDiscoveryTrigger => _discoveryTrigger;
+
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     unawaited(_start());
   }
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    // The coordinator has no dispose; unbinding abandons the round in flight, so no late reply is
+    // applied and nothing is left to send.
+    _services?.discovery.unbind(reason: DiscoveryUnbind.signOut);
     _flow.dispose();
     super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      unawaited(_services?.discovery.refresh(DiscoveryTrigger.foreground));
+    }
+  }
+
+  /// Binds the coordinator to the account that was just opened; the coordinator starts its own
+  /// round and abandons any earlier one.
+  void _bindDiscovery(AccountSession session, {required bool launch}) {
+    final services = _services;
+    if (services == null) return;
+    final identity = DiscoveryIdentity(
+      origin: session.server.origin,
+      accountKey: session.record.accountKey,
+    );
+    final trigger = launch
+        ? DiscoveryTrigger.launch
+        : identity == _discoveryBound
+        ? DiscoveryTrigger.sessionReplacement
+        : DiscoveryTrigger.accountChange;
+    _discoveryTrigger = trigger;
+    _discoveryBound = identity;
+    unawaited(services.discovery.bind(identity, trigger: trigger));
   }
 
   /// Holds or releases every competing action. Through the state when the page is open, so what
@@ -410,6 +460,7 @@ class AppRootState extends State<AppRoot> {
         readFile: widget.selectionRead,
         afterWrite: widget.selectionAfterWrite,
       ),
+      DiscoveryAvailability(registry: registry, clock: widget.now),
     );
   }
 
@@ -488,6 +539,8 @@ class AppRootState extends State<AppRoot> {
       );
       return;
     }
+    final launch = _firstRestore;
+    _firstRestore = false;
     final RestoreResult result;
     try {
       result = await services.sessions.restore(services.registry.servers);
@@ -527,15 +580,16 @@ class AppRootState extends State<AppRoot> {
     _signedOutAccounts = usable.storage == RestoreStorage.ok
         ? usable.signedOut
         : const [];
-    _show(
-      turn,
-      _route(
-        usable,
-        services.registry,
-        selection,
-        signOutNotice: signOutNotice,
-      ),
+    final page = _route(
+      usable,
+      services.registry,
+      selection,
+      signOutNotice: signOutNotice,
     );
+    _show(turn, page);
+    if (page is _SignedIn && _isCurrent(turn)) {
+      _bindDiscovery(page.session, launch: launch);
+    }
   }
 
   /// The stored selection, without what cannot be used in this run. A pending server that the
