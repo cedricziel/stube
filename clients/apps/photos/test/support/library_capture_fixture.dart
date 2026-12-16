@@ -62,6 +62,23 @@ http.Response _json(Object body) => http.Response(
   headers: {'content-type': 'application/json'},
 );
 
+/// The metadata of one public discovery request, for the checks that it carries nothing else.
+class LibraryDiscoveryRequest {
+  const LibraryDiscoveryRequest({
+    required this.method,
+    required this.host,
+    required this.query,
+    required this.headers,
+    required this.bodyLength,
+  });
+
+  final String method;
+  final String host;
+  final String query;
+  final Map<String, String> headers;
+  final int bodyLength;
+}
+
 /// A synthetic Photos server for one [LibraryCapture]: two months of
 /// generated colour thumbnails, an empty index, or a first request that fails.
 class LibraryCaptureFixture {
@@ -69,13 +86,29 @@ class LibraryCaptureFixture {
 
   final LibraryCapture capture;
   final paths = <String>[];
+
+  /// What the app's own public discovery request looked like; it is no Library request, so it is
+  /// kept out of [paths].
+  final discovery = <LibraryDiscoveryRequest>[];
   var _indexReads = 0;
 
   late final http.Client client = MockClient(_respond);
 
   Future<http.Response> _respond(http.Request request) async {
     final path = request.url.path;
-    paths.add(path);
+    if (path == '/.well-known/stube') {
+      discovery.add(
+        LibraryDiscoveryRequest(
+          method: request.method,
+          host: request.url.host,
+          query: request.url.query,
+          headers: Map.of(request.headers),
+          bodyLength: request.bodyBytes.length,
+        ),
+      );
+    } else {
+      paths.add(path);
+    }
     if (path == '/oauth/token') {
       return _json({
         'access_token': accessToken,

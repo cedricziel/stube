@@ -82,6 +82,17 @@ void main() {
       expect(syntheticLibraryAssets, contains(uuid));
     }
     expect(Uri.parse(home).host, endsWith('.example.org'));
+    for (final request in fixture.discovery) {
+      expect(request.method, 'GET');
+      expect(request.host, Uri.parse(home).host);
+      expect(request.query, isEmpty);
+      expect(request.bodyLength, 0);
+      expect(
+        request.headers.keys.map((name) => name.toLowerCase()),
+        everyElement(isNot(anyOf('authorization', 'cookie'))),
+        reason: 'the public discovery request carries no credentials',
+      );
+    }
     for (final path in fixture.paths) {
       expect(path, matches(_syntheticPath));
       final uuid = _syntheticPath.firstMatch(path)!.group(3);
