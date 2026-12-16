@@ -4695,7 +4695,7 @@ mod tests {
         let mut snippet_inputs = Vec::new();
         loop {
             fixture.authz.listing(refill_listing(421)());
-            let recorder = Arc::new(std::sync::Mutex::new(Vec::new()));
+            let recorder = Arc::new(Mutex::new(Vec::new()));
             let page = crate::query::SNIPPET_INPUT
                 .scope(recorder.clone(), fixture.search(query.clone()))
                 .await;
