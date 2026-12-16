@@ -30,6 +30,7 @@ class PhotosLibraryMonthGrid extends StatelessWidget {
     this.onOpen,
     this.onLoadOlder,
     this.scrollIdentity = 0,
+    this.headingFocus,
     super.key,
   });
 
@@ -62,6 +63,10 @@ class PhotosLibraryMonthGrid extends StatelessWidget {
   /// Remains stable across same-month updates and changes on month navigation.
   final int scrollIdentity;
 
+  /// The focus node of the month heading: programmatically focusable, never a
+  /// tab stop. The screen owns it.
+  final FocusNode? headingFocus;
+
   @override
   Widget build(BuildContext context) {
     final tokens = Theme.of(context).extension<StubeTokens>()!;
@@ -88,13 +93,17 @@ class PhotosLibraryMonthGrid extends StatelessWidget {
                   tokens.space5,
                   tokens.space2,
                 ),
-                child: Text(
-                  monthLabel,
-                  key: const ValueKey('photos-library-month-heading'),
-                  style: compactHeading
-                      ? Theme.of(context).textTheme.titleMedium
-                      : Theme.of(context).textTheme.headlineSmall,
-                  softWrap: true,
+                child: Focus(
+                  focusNode: headingFocus,
+                  skipTraversal: true,
+                  child: Text(
+                    monthLabel,
+                    key: const ValueKey('photos-library-month-heading'),
+                    style: compactHeading
+                        ? Theme.of(context).textTheme.titleMedium
+                        : Theme.of(context).textTheme.headlineSmall,
+                    softWrap: true,
+                  ),
                 ),
               ),
             ),
