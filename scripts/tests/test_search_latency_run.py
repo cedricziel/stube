@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import stat
 import subprocess
@@ -561,6 +562,15 @@ class PreflightTest(Case):
             with self.subTest(name=name):
                 result = self.gate(out=self.root / f"out-{name}", extra={**fits, name: value})
                 self.refused(result, "the job budget is exceeded")
+
+    def test_the_limits_the_workflow_commits_pass_the_preflight(self) -> None:
+        text = (SCRIPT.parent.parent / ".github" / "workflows" / "search-latency.yml").read_text()
+        names = ("SEARCH_LATENCY_CHILD_TIMEOUT_SECS", "SEARCH_LATENCY_BUILD_BUDGET_SECS", "SEARCH_LATENCY_JOB_TIMEOUT_MINUTES")
+        values = {name: re.search(rf"^      {name}: (\d+)$", text, re.MULTILINE).group(1) for name in names}
+        # The floor is not applied to this machine's disk, which the test does not control.
+        result = self.run_script("preflight", extra={**values, "SEARCH_LATENCY_MIN_FREE_KIB": "1"})
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(re.search(r"^      SEARCH_LATENCY_MIN_FREE_KIB: (\d+)$", text, re.MULTILINE).group(1), "16777216")
 
     def test_less_free_disk_than_the_floor_is_refused_before_any_measurement(self) -> None:
         result = self.gate(out=self.root / "out-floor", extra={"SEARCH_LATENCY_MIN_FREE_KIB": str(10**11)})
