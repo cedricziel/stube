@@ -4242,6 +4242,168 @@ mod tests {
         assert_eq!(*seen.lock().unwrap(), refill_ids(301..=305));
     }
 
+    // Prefilter and rank baselines (task 1.2). Every request lists the matching notes
+    // through `ListedObjects::page`, so the path is prefilter.
+
+    /// The 200 items of a hybrid prefilter query over `refill_seed(300)` and
+    /// `refill_embed(300, true)`: the same fusion as `POST_FILTER_HYBRID_GOLDEN`, but over
+    /// the first 200 of each list. Derived like it.
+    #[rustfmt::skip]
+    const PREFILTER_HYBRID_GOLDEN: [u128; 200] = [
+        1, 2, 3, 4, 43, 5, 6, 44, 7, 8, 86, 45, 9, 10, 46, 11, 87, 129, 12, 47, //
+        13, 14, 88, 172, 48, 15, 130, 16, 49, 89, 17, 173, 18, 50, 131, 19, 90, 51, 20, 21, //
+        132, 174, 52, 22, 91, 23, 53, 300, 24, 92, 133, 25, 54, 175, 26, 55, 27, 93, 134, 28, //
+        56, 215, 176, 258, 94, 57, 135, 58, 95, 177, 59, 136, 96, 60, 216, 61, 178, 259, 97, 137, //
+        62, 98, 63, 179, 138, 64, 99, 65, 217, 139, 100, 180, 66, 260, 67, 101, 140, 68, 181, 102, //
+        69, 141, 70, 103, 182, 71, 218, 142, 104, 261, 29, 105, 183, 30, 143, 31, 106, 32, 144, 184, //
+        33, 107, 34, 219, 108, 145, 35, 262, 185, 36, 109, 146, 37, 110, 38, 186, 39, 147, 111, 40, //
+        187, 41, 220, 112, 148, 42, 263, 113, 149, 188, 114, 150, 189, 151, 221, 190, 264, 152, 191, 153, //
+        154, 192, 155, 222, 193, 265, 156, 194, 157, 195, 196, 223, 266, 197, 198, 199, 224, 267, 72, 73, //
+        74, 75, 76, 225, 77, 268, 78, 79, 80, 81, 82, 83, 226, 84, 269, 85, 227, 270, 228, 271,
+    ];
+
+    /// The hashes a sealed `RefillCursors` token holds.
+    fn refill_shown(token: &str) -> Vec<u64> {
+        let sealed: serde_json::Value = serde_json::from_str(token).unwrap();
+        serde_json::from_value(sealed["keyset"]["shown"].clone()).unwrap()
+    }
+
+    fn refill_hash(object: Uuid) -> u64 {
+        crate::cursor::id_hash(&GlobalId::from_parts(MODULE, "note", object).unwrap())
+    }
+
+    fn refill_listing(last: u128) -> impl Fn() -> ListedObjects {
+        move || ListedObjects::page(refill_ids(1..=last), None)
+    }
+
+    #[tokio::test]
+    async fn ranked_hybrid_prefilter_first_200_order_is_unchanged() {
+        let (fixture, _) = refill_fixture(BTreeSet::new(), true, |_| {}).await;
+        refill_seed(&fixture, 300, serde_json::json!({})).await;
+        refill_embed(&fixture, 300, true).await;
+
+        let query = refill_query(100, Some(SearchMode::Hybrid));
+        let pages = refill_pages(&fixture, refill_listing(300), query).await;
+
+        assert_eq!(refill_sizes(&pages), [100, 100]);
+        assert!(pages[0].1.is_some());
+        assert_eq!(pages[1].1, None);
+        assert_eq!(
+            refill_items(&pages),
+            refill_ids_of(&PREFILTER_HYBRID_GOLDEN)
+        );
+    }
+
+    #[tokio::test]
+    async fn ranked_prefilter_shown_cap_is_200() {
+        let (fixture, _) = refill_fixture(BTreeSet::new(), false, |_| {}).await;
+        refill_seed(&fixture, 300, serde_json::json!({})).await;
+
+        let pages = refill_pages(&fixture, refill_listing(300), refill_query(30, None)).await;
+
+        assert_eq!(refill_sizes(&pages), [30, 30, 30, 30, 30, 30, 20]);
+        assert!(pages[..6].iter().all(|(_, cursor)| cursor.is_some()));
+        assert_eq!(pages[6].1, None);
+        assert_eq!(refill_items(&pages), refill_ids(1..=200));
+    }
+
+    #[tokio::test]
+    async fn ranked_without_omissions_matches_todays_pages_and_cursors() {
+        let (fixture, _) = refill_fixture(BTreeSet::new(), true, |_| {}).await;
+        refill_seed(&fixture, 45, serde_json::json!({})).await;
+        refill_embed(&fixture, 45, false).await;
+
+        for mode in [SearchMode::Lexical, SearchMode::Hybrid] {
+            let query = refill_query(20, Some(mode));
+            let pages = refill_pages(&fixture, refill_listing(45), query).await;
+
+            assert_eq!(refill_sizes(&pages), [20, 20, 5], "{mode:?}");
+            let mut shown = Vec::new();
+            for (ids, cursor) in &pages {
+                shown.extend(ids.iter().copied().map(refill_hash));
+                match cursor {
+                    Some(token) => assert_eq!(refill_shown(token), shown, "{mode:?}"),
+                    None => assert_eq!(shown.len(), 45, "{mode:?}"),
+                }
+            }
+            let items = refill_items(&pages);
+            assert_eq!(
+                items.iter().collect::<BTreeSet<_>>().len(),
+                45,
+                "{mode:?} repeats an item"
+            );
+            if mode == SearchMode::Lexical {
+                assert_eq!(items, refill_ids(1..=45));
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn ranked_facets_are_unchanged_by_retrieval_depth() {
+        let (fixture, _) = refill_fixture(BTreeSet::new(), true, |_| {}).await;
+        refill_seed(&fixture, 300, serde_json::json!({"year": ["2025"]})).await;
+        refill_embed(&fixture, 300, false).await;
+        // The 250th note in every list carries a year no earlier note has.
+        let mut tx = fixture.begin().await;
+        sqlx::query("UPDATE core.search_documents SET facets = $2 WHERE object_id = $1")
+            .bind(object(250))
+            .bind(serde_json::json!({"year": ["2031"]}))
+            .execute(tx.conn())
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+
+        for (mode, exact, expected) in [
+            (SearchMode::Lexical, true, vec![("2025", 299), ("2031", 1)]),
+            (SearchMode::Hybrid, false, vec![("2025", 200)]),
+            (SearchMode::Semantic, false, vec![("2025", 200)]),
+        ] {
+            let mut query = refill_query(20, Some(mode));
+            query.facets = vec!["year".to_owned()];
+            fixture.authz.listing(refill_listing(300)());
+
+            let page = fixture.search(query).await;
+
+            let counts: Vec<_> = page.facets[0]
+                .values
+                .iter()
+                .map(|facet| (facet.value.as_str(), facet.count))
+                .collect();
+            assert_eq!(page.facets_exact, exact, "{mode:?}");
+            assert_eq!(counts, expected, "{mode:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn ranked_prefilter_201st_is_unreachable_until_refill() {
+        let missing = refill_ids(1..=200).into_iter().collect();
+        let (fixture, _) = refill_fixture(missing, false, |_| {}).await;
+        refill_seed(&fixture, 201, serde_json::json!({})).await;
+
+        let pages = refill_pages(&fixture, refill_listing(201), refill_query(20, None)).await;
+
+        assert_eq!(pages, [(Vec::new(), None)]);
+    }
+
+    #[tokio::test]
+    async fn ranked_prefilter_230_with_150_omitted_reaches_only_50_until_refill() {
+        let missing = refill_ids(1..=150).into_iter().collect();
+        let (fixture, _) = refill_fixture(missing, false, |_| {}).await;
+        refill_seed(&fixture, 230, serde_json::json!({})).await;
+
+        let pages = refill_pages(&fixture, refill_listing(230), refill_query(20, None)).await;
+
+        assert_eq!(refill_sizes(&pages), [20, 20, 10]);
+        assert_eq!(
+            pages
+                .iter()
+                .map(|(_, cursor)| cursor.is_some())
+                .collect::<Vec<_>>(),
+            [true, true, false]
+        );
+        assert_eq!(refill_items(&pages), refill_ids(151..=200));
+    }
+
     #[tokio::test]
     async fn post_filter_page_reports_inexact_facets() {
         let fixture = Fixture::new().await;
