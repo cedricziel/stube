@@ -1340,27 +1340,28 @@ fn browse(f: &Fixture, token: &str, cursor: Option<&str>) -> serde_json::Value {
 #[tokio::test(flavor = "multi_thread")]
 async fn browse_full_page_then_empty_last_page_pins_the_open_omitted_tail_signal() {
     // Fixed form (#825 is on `main`): a full page whose only remaining documents are omitted
-    // proves its end with a null cursor, on the prefilter path and on the post-filter path.
-    for (limit, exact) in [("20000", true), ("1", false)] {
-        let f = fixture_env(&[("STUBE_SEARCH__PREFILTER_LIMIT", limit)]).await;
+    // proves its end with a null cursor. 199 hidden rows follow the one visible photo, more
+    // than the first scan batch on either path (prefilter: `scan_window` 100; post-filter:
+    // batches of `4 * limit`), so only the look-ahead past that batch can find the end.
+    for (prefilter_limit, window, exact) in [("20000", "100", true), ("1", "500", false)] {
+        let f = fixture_env(&[
+            ("STUBE_SEARCH__PREFILTER_LIMIT", prefilter_limit),
+            ("STUBE_SEARCH__SCAN_WINDOW", window),
+        ])
+        .await;
         promote_admin(&f).await;
-        let owner = f.new_member().await;
-        let token = user_token(&f, owner);
-        let (newest, _) = seed_photo(&f, owner).await;
-        let (older, _) = seed_photo(&f, owner).await;
-        let (oldest, _) = seed_photo(&f, owner).await;
-        update_asset(&f, newest, "updated_at = now()").await;
-        update_asset(&f, older, "updated_at = now() - interval '1 hour'").await;
-        update_asset(&f, oldest, "updated_at = now() - interval '2 hours'").await;
-        hide(&f, older, owner).await;
-        hide(&f, oldest, owner).await;
+        let (member, other) = (f.new_member().await, f.new_member().await);
+        let tied = seed_tied(&f, member, other).await;
+        update_asset(&f, tied.eligible, "updated_at = now() + interval '1 hour'").await;
         reindex(&f);
-        wait_indexed(&f, 3).await;
+        wait_indexed(&f, 201).await;
+        assert_eq!(listed_assets(&f, member).await, 200, "{prefilter_limit}");
+        let token = user_token(&f, member);
 
         let page = browse(&f, &token, None);
-        assert_eq!(ids(&page), [global(newest)], "{limit}");
-        assert_eq!(page["facets_exact"], exact, "{limit}");
-        assert!(page["next_cursor"].is_null(), "{limit}: {page}");
+        assert_eq!(ids(&page), [global(tied.eligible)], "{prefilter_limit}");
+        assert_eq!(page["facets_exact"], exact, "{prefilter_limit}");
+        assert!(page["next_cursor"].is_null(), "{prefilter_limit}: {page}");
         f.stop().await;
     }
 }
