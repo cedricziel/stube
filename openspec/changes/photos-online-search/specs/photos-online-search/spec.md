@@ -46,7 +46,7 @@ Core search SHALL return a `photos/asset` result only to a caller who holds `lib
 #### Scenario: Denied variant, share-link token
 
 - **WHEN** a real redeemed link token on a Files source file, which holds `files:read` but not `core:read`, calls `GET /api/v1/search?type=photos/asset`
-- **THEN** the response is `403` with problem type `urn:stube:problem:forbidden`, and the same token given `core:read` and `photos:read` by fixture still receives no `photos/asset` item, because the summary provider omits link principals
+- **THEN** the response is `403` with problem type `urn:stube:problem:forbidden`, and a link token whose claims are forged to `core:read photos:read` receives the same `403`, because a link principal's scopes come from the persisted link and not from the token's claims; that the summary provider omits link principals is proven separately at provider level by `summaries::tests::link_principal_gets_no_summary`
 
 #### Scenario: Missing scope or disabled module
 
