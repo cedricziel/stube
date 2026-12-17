@@ -216,8 +216,11 @@ mod tests {
                 Statement::Lexical => entry(
                     LEXICAL,
                     &format!(
-                        "$1 = '{{a,b}}', $2 = 'simple', $3 = 'term05 or {}', $8 = '{}'",
-                        want.marker, want.bound
+                        "$1 = '{{a,b}}', $2 = 'simple', $3 = '{}', $8 = '{}'",
+                        want.marker
+                            .strip_prefix(crate::plan::PLAIN_PREFIX)
+                            .map_or_else(|| format!("term05 or {}", want.marker), str::to_owned),
+                        want.bound
                     ),
                     &lexical_plan(want.limit_rows),
                 ),
@@ -501,6 +504,34 @@ mod tests {
                 "{label}: the log is read only for a record that holds"
             );
         }
+    }
+
+    #[test]
+    fn a_lexical_run_leaves_the_plan_of_each_unmarked_probe_and_none_may_be_missing() {
+        let run = configured(&[("STUBE_LATENCY_SCENARIO", Some("lexical"))]).unwrap();
+        let record = record_for(&run);
+        let expected = expectations(&record, &run).unwrap();
+        let (marked, plain): (Vec<Expect>, Vec<Expect>) = expected
+            .iter()
+            .cloned()
+            .partition(|e| !e.marker.starts_with(crate::plan::PLAIN_PREFIX));
+
+        assert_eq!(bind_log(&record, &run, &log_for(&expected)), Ok(()));
+        assert!(
+            bind_log(&record, &run, &log_for(&marked)).is_err(),
+            "no probe plans at all"
+        );
+        assert!(
+            bind_log(&record, &run, &log_for(&expected[1..])).is_err(),
+            "one probe plan missing"
+        );
+        let mut shallow = plain.clone();
+        shallow[0].limit_rows -= 160;
+        let faulty = [marked, shallow].concat();
+        assert!(
+            bind_log(&record, &run, &log_for(&faulty)).is_err(),
+            "a probe plan with fewer rows than the bound allows"
+        );
     }
 
     #[tokio::test]

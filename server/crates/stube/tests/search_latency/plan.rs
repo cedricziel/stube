@@ -44,6 +44,14 @@ impl Statement {
 /// The parameter carrying the marker in both statements: `$3`.
 const MARKER_PARAMETER: usize = 3;
 
+/// Prefix of the marker of an unmarked lexical probe: its plan carries the plain query text.
+pub(crate) const PLAIN_PREFIX: &str = "plain:";
+
+/// The marker of the unmarked lexical probe of `text`.
+pub(crate) fn plain_marker(text: &str) -> String {
+    format!("{PLAIN_PREFIX}{text}")
+}
+
 /// One logged plan of a measured statement.
 #[derive(Debug, Clone)]
 pub(crate) struct Plan {
@@ -241,7 +249,8 @@ fn plan_marker(plan: &Plan) -> Option<String> {
         Statement::Lexical => value
             .split_whitespace()
             .find(|word| word.starts_with("zq"))
-            .map(str::to_owned),
+            .map(str::to_owned)
+            .or_else(|| (!value.contains(char::is_whitespace)).then(|| plain_marker(value))),
         Statement::Semantic => crate::seed::decode_marker(value).map(|n| n.to_string()),
     }
 }
@@ -625,6 +634,72 @@ pub(crate) mod tests {
         assert_eq!(
             with(limit_above).unwrap_err(),
             "Semantic marker 1: the distance predicate is not applied above the Limit"
+        );
+    }
+
+    fn plain_entry(text: &str, bound: u64, rows: u64) -> String {
+        entry(
+            LEXICAL,
+            &format!("$1 = '{{a,b}}', $2 = 'simple', $3 = '{text}', $8 = '{bound}'"),
+            &lexical_plan(rows),
+        )
+    }
+
+    #[test]
+    fn an_unmarked_lexical_probe_binds_to_its_plain_text() {
+        let log = format!(
+            "{}{}",
+            lexical_entry("zqabc12345x1", 800, 800),
+            plain_entry("term05", 800, 800)
+        );
+        let wanted = [
+            lexical_expect("zqabc12345x1", 800, 800),
+            lexical_expect(&plain_marker("term05"), 800, 800),
+        ];
+
+        assert_eq!(bind(&plans(&log), &wanted), Ok(()));
+    }
+
+    #[test]
+    fn a_plain_plan_nobody_expects_or_expects_but_is_missing_is_not_recorded() {
+        let marked = lexical_entry("zqabc12345x1", 800, 800);
+        let wanted = [lexical_expect("zqabc12345x1", 800, 800)];
+        let probe = [lexical_expect(&plain_marker("term05"), 800, 800)];
+
+        assert!(
+            bind(
+                &plans(&format!("{marked}{}", plain_entry("term05", 800, 800))),
+                &wanted
+            )
+            .is_err(),
+            "an unmarked plan nothing expects"
+        );
+        assert!(
+            bind(
+                &plans(&marked),
+                &[wanted.as_slice(), probe.as_slice()].concat()
+            )
+            .is_err(),
+            "a probe with no plan"
+        );
+        let other = bind(
+            &plans(&format!(
+                "{marked}{}",
+                plain_entry("term05 or another", 800, 800)
+            )),
+            &[wanted.as_slice(), probe.as_slice()].concat(),
+        );
+        assert!(
+            other.unwrap_err().contains("without a recorded marker"),
+            "a multi-word text without a token is not a plain probe"
+        );
+        assert!(
+            bind(
+                &plans(&format!("{marked}{}", plain_entry("term05", 200, 200))),
+                &[wanted.as_slice(), probe.as_slice()].concat()
+            )
+            .is_err(),
+            "the probe's own bound is checked"
         );
     }
 }

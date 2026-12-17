@@ -9,10 +9,10 @@ use serde::{Deserialize, Serialize};
 
 use crate::child::{DATABASE_URL, bound_inputs};
 use crate::fixture::SPACE;
-use crate::plan::{Expect, Statement};
+use crate::plan::{Expect, Statement, plain_marker};
 use crate::preflight::{CONNECTION_ENVIRONMENT, Connection, ServerFacts, parse_connection};
 use crate::record::{Build, Input, TimingRecord};
-use crate::seed::{DEPTH, EXACT_TOTAL, HNSW_TOTAL, VISIBLE};
+use crate::seed::{Corpus, DEPTH, EXACT_TOTAL, HNSW_TOTAL, VISIBLE};
 use crate::stats::{QUERIES, Scenario};
 
 /// Set by the outer proof test to the run's nonce; without it the proof child fails.
@@ -29,6 +29,18 @@ pub(crate) fn bound_of(build: Build) -> u64 {
         Build::Baseline => 200,
         Build::Candidate => DEPTH as u64,
     }
+}
+
+/// The unmarked form of a lexical request, sent once to the same data and compared with the
+/// marked one: the marker must change neither the order nor the scores.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct LexicalProbe {
+    /// The unmarked query text: the term alone.
+    pub(crate) text: String,
+    /// The unmarked request returned the marked request's ids in the same order.
+    pub(crate) same_order: bool,
+    /// ... and the same score for each.
+    pub(crate) same_scores: bool,
 }
 
 /// One marked search request and the harness's own counts for it.
@@ -51,6 +63,9 @@ pub(crate) struct ProofRequest {
     /// The same count for the vector without the marker (hybrid only). The marker must leave
     /// the candidates within `max_distance` as they were, so the two counts must be equal.
     pub(crate) within_distance_unmarked: Option<u64>,
+    /// The same request without the marker (lexical scenario only): the lexical order and
+    /// scores must not depend on the marked form.
+    pub(crate) unmarked_lexical: Option<LexicalProbe>,
     /// Items the HTTP response returned.
     pub(crate) returned: u64,
 }
@@ -293,6 +308,7 @@ pub(crate) fn check_record(record: &ProofRecord, run: &ProofRun) -> Result<(), S
                 "{at}: the marker changes the candidates within max_distance"
             ));
         }
+        check_probe(request, hybrid).map_err(|why| format!("{at}: {why}"))?;
         if let Some(ordinal) = request.ordinal
             && !ordinals.insert(ordinal)
         {
@@ -361,6 +377,31 @@ pub(crate) fn check_proofs(records: &[TimingRecord], proofs: &[ProofRecord]) -> 
     Ok(())
 }
 
+/// The unmarked lexical probe is present exactly in the lexical scenario, is of this query's
+/// term, and found the order and the scores of the marked request unchanged.
+fn check_probe(request: &ProofRequest, hybrid: bool) -> Result<(), String> {
+    let Some(probe) = &request.unmarked_lexical else {
+        return if hybrid {
+            Ok(())
+        } else {
+            Err("the lexical scenario has no unmarked lexical probe".to_owned())
+        };
+    };
+    if hybrid {
+        return Err("an unmarked lexical probe belongs to the lexical scenario".to_owned());
+    }
+    if probe.text != Corpus::term(request.query) {
+        return Err("the unmarked lexical probe is not this query's term".to_owned());
+    }
+    if !probe.same_order {
+        return Err("the marker changes the lexical order".to_owned());
+    }
+    if !probe.same_scores {
+        return Err("the marker changes the lexical scores".to_owned());
+    }
+    Ok(())
+}
+
 /// What each logged plan of this record must show, for [`crate::plan::bind`].
 pub(crate) fn expectations(record: &ProofRecord, run: &ProofRun) -> Result<Vec<Expect>, String> {
     check_record(record, run)?;
@@ -376,6 +417,16 @@ pub(crate) fn expectations(record: &ProofRecord, run: &ProofRun) -> Result<Vec<E
             filtered_rows: None,
             hnsw: false,
         });
+        if let Some(probe) = &request.unmarked_lexical {
+            expected.push(Expect {
+                statement: Statement::Lexical,
+                marker: plain_marker(&probe.text),
+                bound,
+                limit_rows: bound.min(request.lexical_matches),
+                filtered_rows: None,
+                hnsw: false,
+            });
+        }
         if let (Some(ordinal), Some(within)) = (request.ordinal, request.within_distance) {
             expected.push(Expect {
                 statement: Statement::Semantic,
@@ -560,6 +611,11 @@ pub(crate) mod tests {
                     lexical_matches: 900,
                     within_distance: hybrid.then_some(850),
                     within_distance_unmarked: hybrid.then_some(850),
+                    unmarked_lexical: (!hybrid).then(|| LexicalProbe {
+                        text: Corpus::term(q),
+                        same_order: true,
+                        same_scores: true,
+                    }),
                     returned: 20,
                 })
                 .collect(),
@@ -887,7 +943,11 @@ pub(crate) mod tests {
 
         let lexical = configured(&[("STUBE_LATENCY_SCENARIO", Some("lexical"))]).unwrap();
         let only = expectations(&record_for(&lexical), &lexical).unwrap();
-        assert_eq!(only.len(), QUERIES);
+        assert_eq!(
+            only.len(),
+            QUERIES * 2,
+            "each request and its unmarked probe"
+        );
         assert!(only.iter().all(|e| e.statement == Statement::Lexical));
 
         let mut short = record_for(&exact);
@@ -898,6 +958,78 @@ pub(crate) mod tests {
         assert_eq!(
             (tuned[0].limit_rows, tuned[1].filtered_rows),
             (800, Some(800))
+        );
+    }
+
+    fn lexical_run() -> ProofRun {
+        configured(&[("STUBE_LATENCY_SCENARIO", Some("lexical"))]).unwrap()
+    }
+
+    #[test]
+    fn a_lexical_proof_must_show_the_marker_changes_neither_order_nor_scores() {
+        let run = lexical_run();
+        assert!(check_record(&record_for(&run), &run).is_ok());
+        let cases: [Change; 5] = [
+            ("no unmarked probe", |r| {
+                r.requests[3].unmarked_lexical = None;
+            }),
+            ("a probe of another term", |r| {
+                r.requests[3].unmarked_lexical.as_mut().unwrap().text = "term04".to_owned();
+            }),
+            ("another order", |r| {
+                r.requests[3].unmarked_lexical.as_mut().unwrap().same_order = false;
+            }),
+            ("other scores", |r| {
+                r.requests[3].unmarked_lexical.as_mut().unwrap().same_scores = false;
+            }),
+            ("a hybrid field in a lexical record", |r| {
+                r.requests[3].ordinal = Some(3);
+            }),
+        ];
+        for (name, change) in cases {
+            let mut record = record_for(&run);
+            change(&mut record);
+
+            assert!(check_record(&record, &run).is_err(), "{name}");
+        }
+        let exact = configured(&[]).unwrap();
+        let mut hybrid = record_for(&exact);
+        hybrid.requests[3].unmarked_lexical = Some(LexicalProbe {
+            text: Corpus::term(3),
+            same_order: true,
+            same_scores: true,
+        });
+        assert!(
+            check_record(&hybrid, &exact).is_err(),
+            "a probe on a hybrid run"
+        );
+    }
+
+    #[test]
+    fn a_lexical_proof_also_expects_the_plan_of_each_unmarked_probe() {
+        let run = lexical_run();
+        let expected = expectations(&record_for(&run), &run).unwrap();
+
+        let plain: Vec<&Expect> = expected
+            .iter()
+            .filter(|e| e.marker.starts_with(crate::plan::PLAIN_PREFIX))
+            .collect();
+
+        assert_eq!(plain.len(), QUERIES);
+        assert_eq!(plain.len() * 2, expected.len());
+        assert_eq!(plain[3].marker, plain_marker("term03"));
+        assert_eq!(plain[3].statement, Statement::Lexical);
+        let bound = bound_of(run.build);
+        assert_eq!(
+            (plain[3].bound, plain[3].limit_rows),
+            (bound, bound.min(900))
+        );
+        let exact = configured(&[]).unwrap();
+        let hybrid = expectations(&record_for(&exact), &exact).unwrap();
+        assert!(
+            hybrid
+                .iter()
+                .all(|e| !e.marker.starts_with(crate::plan::PLAIN_PREFIX))
         );
     }
 }

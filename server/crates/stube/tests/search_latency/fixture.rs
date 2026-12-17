@@ -281,6 +281,8 @@ pub(crate) fn encode(text: &str) -> String {
 pub(crate) struct Answer {
     /// The object ids of the page, in order.
     pub(crate) ids: Vec<Uuid>,
+    /// The `score` of each item, in the same order.
+    pub(crate) scores: Vec<f64>,
     /// Wall time from just before sending to the body fully read.
     pub(crate) micros: u64,
 }
@@ -298,13 +300,26 @@ pub(crate) fn search(f: &Fixture, token: &str, text: &str, mode: Mode) -> Result
     if reply.status != 200 {
         return Err(format!("{path}: status {}: {}", reply.status, reply.text));
     }
-    let ids = reply.body["items"]
+    let items = reply.body["items"]
         .as_array()
-        .ok_or_else(|| format!("{path}: no items"))?
+        .ok_or_else(|| format!("{path}: no items"))?;
+    let ids = items
         .iter()
         .filter_map(|item| item["id"].as_str()?.rsplit(':').next()?.parse().ok())
         .collect();
-    Ok(Answer { ids, micros })
+    let scores = items
+        .iter()
+        .map(|item| {
+            item["score"]
+                .as_f64()
+                .ok_or_else(|| format!("{path}: an item has no score"))
+        })
+        .collect::<Result<_, _>>()?;
+    Ok(Answer {
+        ids,
+        scores,
+        micros,
+    })
 }
 
 /// One block: `warmups` discarded requests, then `measured` timed ones, per query, strictly
