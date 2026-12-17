@@ -523,6 +523,16 @@ impl Fixture {
         request(&self.addr, method, path, &headers, body.as_deref())
     }
 
+    /// A REST call without credentials, as a share-link redemption makes.
+    pub fn rest_anonymous(&self, method: &str, path: &str, body: Option<Value>) -> Reply {
+        let body = body.map(|body| body.to_string());
+        let mut headers = vec![("Content-Type".to_owned(), "application/json".to_owned())];
+        if let Some(length) = body.as_ref().map(String::len) {
+            headers.push(("Content-Length".to_owned(), length.to_string()));
+        }
+        request(&self.addr, method, path, &headers, body.as_deref())
+    }
+
     /// A REST call with caller-supplied headers and an optional raw body.
     pub fn rest_with_headers(
         &self,
