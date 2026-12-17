@@ -513,6 +513,56 @@ async fn person_place_folder_and_coordinates_are_not_searchable() {
     f.stop().await;
 }
 
+/// The ids a lexical search returns and the whole response text, to look for leaked words.
+fn search_text(f: &Fixture, token: &str, query: &str) -> (Vec<String>, String) {
+    let path = format!("/api/v1/search?type=photos/asset&mode=lexical&query={query}");
+    let reply = f.rest(token, "GET", &path, None);
+    assert_eq!(reply.status, 200, "{}", reply.text);
+    let ids = reply.body["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|item| item["id"].as_str().unwrap().to_owned())
+        .collect();
+    (ids, reply.text)
+}
+
+/// A person's name kept only in the excluded folder path of the member's own photo finds
+/// nothing and appears in no response; the same surname in an indexed field is found (the
+/// control is another member's photo, so it cannot blur the negative).
+#[tokio::test(flavor = "multi_thread")]
+async fn a_persons_name_in_the_folder_path_is_not_searchable_or_disclosed() {
+    let f = fixture().await;
+    promote_admin(&f).await;
+    let (owner, other) = (f.new_member().await, f.new_member().await);
+    let (id, _) = seed_photo(&f, owner).await;
+    update_asset(&f, id, "folder_path = 'Trips/Elinor Fairbrook'").await;
+    let (control, _) = seed_photo(&f, other).await;
+    update_asset(&f, control, "description = 'Fairbrook picnic'").await;
+    reindex(&f);
+    let (token, other_token) = (user_token(&f, owner), user_token(&f, other));
+    wait_for_hit(&f, &token, FIELDS[0], id).await;
+    wait_for_hit(&f, &other_token, "Fairbrook", control).await;
+
+    for query in ["Fairbrook", "Elinor", "Elinor%20Fairbrook", "Trips"] {
+        let (ids, text) = search_text(&f, &token, query);
+        assert_eq!(ids, Vec::<String>::new(), "{query}");
+        for name in ["Elinor", "Fairbrook"] {
+            assert!(!text.contains(name), "{query}: {name} in {text}");
+        }
+    }
+    let (ids, text) = search_text(&f, &token, FIELDS[0]);
+    assert_eq!(ids, [global(id)]);
+    for name in ["Elinor", "Fairbrook"] {
+        assert!(!text.contains(name), "{name} in {text}");
+    }
+
+    let (ids, text) = search_text(&f, &other_token, "Fairbrook");
+    assert_eq!(ids, [global(control)]);
+    assert!(text.contains("Fairbrook"), "{text}");
+    f.stop().await;
+}
+
 /// Gives `sharee` the album-only path to an asset: the asset sits in an album that has `sharee`
 /// as a viewer. Returns whether the engine grants `sharee` `view` on the asset through it.
 async fn album_only_view(f: &Fixture, owner: AccountId, asset: Uuid, sharee: AccountId) -> bool {
