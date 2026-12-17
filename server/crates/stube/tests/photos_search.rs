@@ -245,3 +245,148 @@ async fn files_grant_adds_and_revocation_removes_the_match() {
     );
     f.stop().await;
 }
+
+/// The word every asset of the rank-201 fixture carries, so their lexical scores tie.
+const TIED: &str = "Quartzfoam";
+
+/// What the rank-201 fixture seeds: one eligible asset and 200 others the member hides.
+struct Tied {
+    eligible: Uuid,
+    /// The Files file of the 200th, which the member reaches only by one direct share.
+    shared_file: Uuid,
+}
+
+/// 201 ready assets with identical indexed text. The eligible one has the oldest
+/// `updated_at`, so the order `ts_rank_cd DESC, updated_at DESC, object_id DESC` puts it
+/// 201st. The member views 200 of them through their own files, the 200th through one
+/// viewer tuple on a file of `other`, and hides all 200 that are not the eligible one.
+async fn seed_tied(f: &Fixture, member: AccountId, other: AccountId) -> Tied {
+    let ids: Vec<Uuid> = (0..201).map(|_| Uuid::now_v7()).collect();
+    let files: Vec<Uuid> = (0..201).map(|_| Uuid::now_v7()).collect();
+    let mut tx = ModuleTxSource::new(f.db().clone(), "photos")
+        .unwrap()
+        .begin(&TxScope::for_job(f.home, "photos.search-test"))
+        .await
+        .unwrap();
+    sqlx::query(
+        "INSERT INTO m_photos.assets (household_id, id, file_id, content_version, origin, \
+         kind, media_type, size, file_name, folder_path, state, width, height, taken_local, \
+         taken_at, taken_source, description, thumbhash, updated_at) \
+         SELECT core.current_household(), a.id, a.file, 1, 'managed', 'photo', 'image/jpeg', \
+         4, 'bulk.jpg', 'Trips', 'ready', 320, 240, '2026-07-12 10:00:00', \
+         '2026-07-12 10:00:00', 'exif', $3, decode('010203', 'hex'), \
+         now() - CASE WHEN a.n = 1 THEN interval '1 day' ELSE interval '0 seconds' END \
+         FROM unnest($1::uuid[], $2::uuid[]) WITH ORDINALITY AS a(id, file, n)",
+    )
+    .bind(&ids)
+    .bind(&files)
+    .bind(TIED)
+    .execute(tx.conn())
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO m_photos.asset_account_state (household_id, asset_id, account_id, hidden) \
+         SELECT core.current_household(), unnest($1::uuid[]), $2, true",
+    )
+    .bind(&ids[1..])
+    .bind(member.uuid())
+    .execute(tx.conn())
+    .await
+    .unwrap();
+    let mut add = Vec::new();
+    for (n, (id, file)) in ids.iter().zip(&files).enumerate() {
+        let viewer = if n == 200 { other } else { member };
+        let source = TupleKey::new(
+            ObjectRef::new("photos/asset", *id),
+            "source",
+            SubjectRef::new("files/file", *file),
+        );
+        let view = TupleKey::new(
+            ObjectRef::new("files/file", *file),
+            "viewer",
+            SubjectRef::new("core/account", viewer.uuid()),
+        );
+        add.extend([TupleWrite::permanent(source), TupleWrite::permanent(view)]);
+    }
+    let actor = actor(member, f.home);
+    for chunk in add.chunks(100) {
+        engine().write(&mut tx, &actor, chunk, &[]).await.unwrap();
+    }
+    tx.commit().await.unwrap();
+    Tied {
+        eligible: ids[0],
+        shared_file: files[200],
+    }
+}
+
+/// How many `photos/asset` objects the member's `library` listing names, as explicit items:
+/// the prefilter path, never `all_objects`.
+async fn listed_assets(f: &Fixture, member: AccountId) -> usize {
+    let mut tx = ModuleTxSource::new(f.db().clone(), "photos")
+        .unwrap()
+        .begin(&TxScope::for_job(f.home, "photos.search-test"))
+        .await
+        .unwrap();
+    let listed = engine()
+        .list_objects(
+            &mut tx,
+            &actor(member, f.home),
+            "library",
+            "photos/asset",
+            None,
+            stube_authz::MAX_LIST_LIMIT,
+        )
+        .await
+        .unwrap();
+    assert!(
+        !listed.all_objects,
+        "an explicit listing, so the prefilter path"
+    );
+    assert!(listed.next_cursor.is_none());
+    listed.items.len()
+}
+
+/// Waits until the reindex has indexed `count` photo documents.
+async fn wait_indexed(f: &Fixture, count: i64) {
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(60);
+    loop {
+        let mut tx = ModuleTxSource::core(f.db().clone())
+            .begin(&TxScope::for_job(f.home, "search.test"))
+            .await
+            .unwrap();
+        let indexed: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM core.search_documents WHERE kind = 'photos/asset'",
+        )
+        .fetch_one(tx.conn())
+        .await
+        .unwrap();
+        drop(tx);
+        if indexed == count {
+            return;
+        }
+        assert!(tokio::time::Instant::now() < deadline, "indexed {indexed}");
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn two_hundred_hidden_matches_hide_an_eligible_201st_until_core_refill() {
+    let f = fixture().await;
+    promote_admin(&f).await;
+    let (member, other) = (f.new_member().await, f.new_member().await);
+    let tied = seed_tied(&f, member, other).await;
+    reindex(&f);
+    wait_indexed(&f, 201).await;
+    let token = user_token(&f, member);
+    let eligible = vec![global(tied.eligible)];
+
+    // Control: with the 200th out of the member's candidates the eligible asset is rank 200.
+    assert_eq!(listed_assets(&f, member).await, 200);
+    assert_eq!(search(&f, &token, TIED), eligible, "rank 200");
+
+    // With all 200 others present and hidden it is rank 201: core refills past them.
+    share_file(&f, other, tied.shared_file, member, true).await;
+    assert_eq!(listed_assets(&f, member).await, 201);
+    assert_eq!(search(&f, &token, TIED), eligible, "rank 201");
+    f.stop().await;
+}
