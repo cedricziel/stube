@@ -25,11 +25,20 @@ use stube_sdk::{AccountId, CORE_ID, GlobalId, HouseholdId, Principal};
 use uuid::Uuid;
 
 async fn fixture() -> Fixture {
+    fixture_env(&[]).await
+}
+
+async fn fixture_env(extra: &[(&str, &str)]) -> Fixture {
     let mut env: Vec<(String, String)> = vec![
         ("STUBE_MODULES__FILES__ENABLED".into(), "true".into()),
         ("STUBE_MODULES__PHOTOS__ENABLED".into(), "true".into()),
     ];
     env.extend(photos_tools::startup_env());
+    env.extend(
+        extra
+            .iter()
+            .map(|(k, v)| ((*k).to_owned(), (*v).to_owned())),
+    );
     let env: Vec<(&str, &str)> = env.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
     Fixture::with_modules_and_env(
         vec![
@@ -964,5 +973,188 @@ async fn files_source_link_token_with_forged_claims_is_refused_forbidden() {
     let forged = f.link_token_with_scope(&linked.link, "core:read photos:read");
     assert_refused_without_leak(&f, &forged, &linked, "forged");
     assert!(search(&f, &linked.owner_token, FIELDS[0]).contains(&global(linked.photo)));
+    f.stop().await;
+}
+
+const RARE: &str = "Zyxquartz";
+
+/// One caller as REST (`/api`) and as MCP (`/mcp`).
+struct Caller {
+    rest: String,
+    agent: String,
+}
+
+fn caller(f: &Fixture, account: AccountId) -> Caller {
+    Caller {
+        rest: user_token(f, account),
+        agent: f.token_for(account, "agent", "core:read photos:read", "/mcp"),
+    }
+}
+
+/// `hider` and `friend` both view a visible photo and a photo whose description is [`RARE`],
+/// which only `hider` hides. Both are indexed.
+struct Hidden {
+    hider_account: AccountId,
+    hider: Caller,
+    friend: Caller,
+    visible: Uuid,
+    rare: Uuid,
+}
+
+async fn hidden_scenario(f: &Fixture) -> Hidden {
+    promote_admin(f).await;
+    let (hider, friend) = (f.new_member().await, f.new_member().await);
+    let (visible, visible_file) = seed_photo(f, hider).await;
+    let (rare, rare_file) = seed_photo(f, hider).await;
+    update_asset(f, rare, &format!("description = '{RARE}'")).await;
+    for file in [visible_file, rare_file] {
+        share_file(f, hider, file, friend, true).await;
+    }
+    hide(f, rare, hider).await;
+    for account in [hider, friend] {
+        f.approve_account(account).await;
+    }
+    reindex(f);
+    wait_indexed(f, 2).await;
+    Hidden {
+        hider_account: hider,
+        hider: caller(f, hider),
+        friend: caller(f, friend),
+        visible,
+        rare,
+    }
+}
+
+/// The answers of REST and `core_search` to one lexical query (browse without one) with
+/// `facets=kind,year`, as JSON.
+fn ask(f: &Fixture, who: &Caller, query: Option<&str>) -> [serde_json::Value; 2] {
+    let text = query.map(|q| format!("&query={q}")).unwrap_or_default();
+    let rest = f.rest(
+        &who.rest,
+        "GET",
+        &format!("{PHOTO_SEARCH}{text}&facets=kind,year"),
+        None,
+    );
+    assert_eq!(rest.status, 200, "{}", rest.text);
+    let mut args =
+        json!({ "type": ["photos/asset"], "mode": "lexical", "facets": ["kind", "year"] });
+    if let Some(q) = query {
+        args["query"] = json!(q);
+    }
+    let tool = f.mcp_call(&who.agent, "core_search", &args);
+    assert_eq!(tool.status, 200, "{}", tool.text);
+    [rest.body, tool.structured().clone()]
+}
+
+fn ids(page: &serde_json::Value) -> Vec<String> {
+    let items = page["items"].as_array().unwrap();
+    items
+        .iter()
+        .map(|i| i["id"].as_str().unwrap().to_owned())
+        .collect()
+}
+
+/// The page names nothing, discloses no facet value and keeps no cursor.
+fn assert_nothing_disclosed(page: &serde_json::Value, label: &str) {
+    assert_eq!(ids(page), Vec::<String>::new(), "{label}");
+    assert!(page["next_cursor"].is_null(), "{label}");
+    assert!(!page.to_string().contains(RARE), "{label}");
+    for facet in page["facets"].as_array().unwrap() {
+        assert_eq!(facet["values"], json!([]), "{label}: {facet}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn rare_term_matching_only_the_hidden_photo_returns_no_items_snippet_cursor_or_facet_values()
+{
+    let f = fixture().await;
+    let s = hidden_scenario(&f).await;
+
+    for (label, page) in ["rest", "core_search"]
+        .into_iter()
+        .zip(ask(&f, &s.hider, Some(RARE)))
+    {
+        assert_nothing_disclosed(&page, label);
+        assert_eq!(page["facets_exact"], true, "{label}");
+    }
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn another_authorized_account_still_finds_the_hidden_photo() {
+    let f = fixture().await;
+    let s = hidden_scenario(&f).await;
+
+    for page in ask(&f, &s.friend, Some(RARE)) {
+        assert_eq!(ids(&page), [global(s.rare)]);
+        assert!(page["items"][0]["snippet"].as_str().unwrap().contains(RARE));
+    }
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn query_less_browse_with_explicit_facets_returns_no_facet_values() {
+    let f = fixture().await;
+    let s = hidden_scenario(&f).await;
+
+    for (who, want) in [
+        (&s.hider, vec![s.visible]),
+        (&s.friend, vec![s.visible, s.rare]),
+    ] {
+        for page in ask(&f, who, None) {
+            let mut got = ids(&page);
+            got.sort();
+            let mut want: Vec<_> = want.iter().copied().map(global).collect();
+            want.sort();
+            assert_eq!(got, want);
+            for facet in page["facets"].as_array().unwrap() {
+                assert_eq!(facet["values"], json!([]), "{facet}");
+            }
+        }
+    }
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn facet_and_hidden_term_privacy_hold_on_the_prefilter_and_post_filter_paths() {
+    // The hider views two photos: within the default limit the prefilter path answers
+    // (`facets_exact`), below it the post-filter path does (`facets_exact` false).
+    for (limit, exact) in [("20000", true), ("1", false)] {
+        let f = fixture_env(&[("STUBE_SEARCH__PREFILTER_LIMIT", limit)]).await;
+        let s = hidden_scenario(&f).await;
+
+        for page in ask(&f, &s.hider, Some(RARE)) {
+            assert_nothing_disclosed(&page, limit);
+            assert_eq!(page["facets_exact"], exact, "{limit}");
+        }
+        for page in ask(&f, &s.hider, Some(FIELDS[0])) {
+            assert_eq!(ids(&page), [global(s.visible)], "{limit}");
+            assert_eq!(page["facets_exact"], exact, "{limit}");
+        }
+        f.stop().await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn facets_disclose_no_hidden_stale_or_ineligible_count_over_rest_and_core_search() {
+    let f = fixture().await;
+    let s = hidden_scenario(&f).await;
+    let (pending, _) = seed_photo(&f, s.hider_account).await;
+    let (trashed, _) = seed_photo(&f, s.hider_account).await;
+    reindex(&f);
+    wait_indexed(&f, 4).await;
+    update_asset(&f, pending, "state = 'pending'").await;
+    update_asset(&f, trashed, "trashed_at = now()").await;
+
+    // Hidden (the rare one), pending and trashed photos are all indexed; none is counted.
+    for query in [Some(FIELDS[0]), None] {
+        for page in ask(&f, &s.hider, query) {
+            assert_eq!(ids(&page), [global(s.visible)], "{query:?}");
+            assert_eq!(page["facets_exact"], true, "{query:?}");
+            for facet in page["facets"].as_array().unwrap() {
+                assert_eq!(facet["values"], json!([]), "{query:?}: {facet}");
+            }
+        }
+    }
     f.stop().await;
 }
