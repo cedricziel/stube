@@ -44,6 +44,7 @@ void main() {
   late Future<http.Response> Function(http.Request) answer;
   var generation = 1;
   var current = true;
+  var refreshes = 0;
   final transports = <http.Client>[];
 
   PhotosSearchClient client({
@@ -67,7 +68,13 @@ void main() {
   }
 
   setUp(() async {
-    account = await SearchSession.open(refresh: SearchSession.refreshed);
+    refreshes = 0;
+    account = await SearchSession.open(
+      refresh: () {
+        refreshes++;
+        return SearchSession.refreshed();
+      },
+    );
     snapshot = confirmedSnapshot(account.identity);
     seen = [];
     answer = (_) async => _page(['stube:photos:asset:$_uuid']);
@@ -352,27 +359,65 @@ void main() {
     }
   });
 
-  test(
-    'search_thumbnail_discards_a_stale_generation_without_refreshing',
-    () async {
-      final reply = Completer<http.Response>();
-      answer = (_) => reply.future;
-      var reauthentications = 0;
-      final pending = client(
-        onReauthenticationRequired: (_) async => reauthentications++,
-      ).getThumbnail(assetId: _uuid);
-      await pumpEventQueue();
-      generation++;
-      reply.complete(http.Response(_problem, 401));
-      await expectLater(pending, throwsStateError);
-      expect(reauthentications, 0);
-      expect(
-        seen,
-        hasLength(1),
-        reason: 'no refresh replay for a stale generation',
-      );
-    },
+  // A 401 that reaches the client after the screen or the session moved on must neither refresh
+  // the token, replay the request nor ask for reauthentication; the same flow in the current
+  // generation does all three. Both use the real `unauthenticated` problem.
+  http.Response unauthenticated() => http.Response(
+    _problem,
+    401,
+    headers: {'content-type': 'application/problem+json'},
   );
+
+  final inFlight = <String, Future<Object?> Function(PhotosSearchClient)>{
+    'search': (c) => c.search(query: 'sunset'),
+    'thumbnail': (c) => c.getThumbnail(assetId: _uuid),
+  };
+
+  for (final MapEntry(:key, :value) in inFlight.entries) {
+    test(
+      'search_in_flight_${key}_401_is_live_in_the_current_generation',
+      () async {
+        var reauthentications = 0;
+        answer = (_) async => unauthenticated();
+        await expectLater(
+          value(
+            client(
+              onReauthenticationRequired: (_) async => reauthentications++,
+            ),
+          ),
+          throwsA(anything),
+        );
+        expect(refreshes, 1, reason: 'the token was refreshed');
+        expect(seen, hasLength(2), reason: 'and the request replayed');
+        expect(reauthentications, 1, reason: 'then reauthentication asked for');
+      },
+    );
+
+    test(
+      'search_in_flight_${key}_stale_401_does_not_refresh_replay_or_reauthenticate',
+      () async {
+        for (final stale in [() => current = false, () => generation++]) {
+          seen.clear();
+          var reauthentications = 0;
+          final reply = Completer<http.Response>();
+          answer = (_) => reply.future;
+          final pending = value(
+            client(
+              onReauthenticationRequired: (_) async => reauthentications++,
+            ),
+          );
+          await pumpEventQueue();
+          stale();
+          reply.complete(unauthenticated());
+          await expectLater(pending, throwsStateError);
+          current = true;
+          expect(refreshes, 0, reason: 'no token refresh');
+          expect(seen, hasLength(1), reason: 'no replay');
+          expect(reauthentications, 0, reason: 'no reauthentication');
+        }
+      },
+    );
+  }
 
   test(
     'search_thumbnail_and_preview_clients_never_end_the_session_on_401',
