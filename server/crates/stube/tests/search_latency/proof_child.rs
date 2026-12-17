@@ -213,6 +213,8 @@ pub(crate) fn prove(
                     let sent = mark(corpus.query_vector(query), ordinal);
                     rank_visible(&visible_docs, &sent).len() as u64
                 }),
+                within_distance_unmarked: hybrid
+                    .then(|| rank_visible(&visible_docs, corpus.query_vector(query)).len() as u64),
                 returned: answer.ids.len() as u64,
             })
         })
@@ -445,6 +447,17 @@ mod tests {
                     .map(|n| u16::try_from(n).unwrap())
                     .collect();
                 assert_eq!(ordinals, expected);
+                let visible = corpus.visible_docs();
+                for request in &requests {
+                    let plain =
+                        rank_visible(&visible, corpus.query_vector(request.query)).len() as u64;
+                    assert_eq!(
+                        (request.within_distance, request.within_distance_unmarked),
+                        (Some(plain), Some(plain)),
+                        "query {}: the marker changed the candidates within max_distance",
+                        request.query
+                    );
+                }
             }
             assert!(requests.iter().all(|r| r.visible == listing.matching));
             let record = ProofRecord {
