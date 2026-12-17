@@ -1398,3 +1398,106 @@ async fn browse_exhausted_budget_keeps_a_cursor_and_next_may_open_empty_or_parti
     assert!(!ids(&second).contains(&global(tied.eligible)));
     f.stop().await;
 }
+
+const REINDEX: &str = "/api/v1/search/reindex";
+
+fn start_photos_reindex(f: &Fixture, scopes: &str, key: &str) -> parity::Reply {
+    let token = f.token("user", scopes, "/api", f.home);
+    let body = Some(json!({ "type": "photos/asset" }));
+    f.rest_with_idempotency(&token, "POST", REINDEX, body, key)
+}
+
+fn reindex_status(f: &Fixture, scopes: &str, run: &str) -> parity::Reply {
+    let token = f.token("user", scopes, "/api", f.home);
+    f.rest(&token, "GET", &format!("{REINDEX}/{run}"), None)
+}
+
+fn assert_forbidden(reply: &parity::Reply, label: &str) {
+    assert_eq!(reply.status, 403, "{label}: {}", reply.text);
+    assert_eq!(reply.problem(), "urn:stube:problem:forbidden", "{label}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn reindex_requires_household_manager_with_core_write_and_core_admin() {
+    let f = fixture().await;
+
+    // A plain member who claims `core:admin` is not a manager.
+    let claimed = start_photos_reindex(&f, "core:write core:admin", "member-claims-admin");
+    assert_forbidden(&claimed, "member with claimed core:admin");
+
+    // A manager still needs both scopes to start a run.
+    promote_admin(&f).await;
+    let read_only = start_photos_reindex(&f, "core:write", "manager-without-admin");
+    assert_forbidden(&read_only, "manager without core:admin");
+    let no_write = start_photos_reindex(&f, "core:admin", "manager-without-write");
+    assert_forbidden(&no_write, "manager without core:write");
+
+    // Control: the same manager with both scopes starts the run.
+    let started = start_photos_reindex(&f, "core:write core:admin", "manager-with-both");
+    assert_eq!(started.status, 202, "{}", started.text);
+    let run = started.body["id"].as_str().expect("run id").to_owned();
+
+    // The run status needs `core:admin` as well, and a manager role.
+    let no_admin = reindex_status(&f, "core:read", &run);
+    assert_forbidden(&no_admin, "status without core:admin");
+    let seen = reindex_status(&f, "core:read core:admin", &run);
+    assert_eq!(seen.status, 200, "{}", seen.text);
+    let mut tx = f.db().instance_tx().await.unwrap();
+    sqlx::query("UPDATE core.memberships SET role = 'member' WHERE household_id = $1")
+        .bind(f.home)
+        .execute(tx.conn())
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    let demoted = reindex_status(&f, "core:read core:admin", &run);
+    assert_forbidden(&demoted, "status for a demoted member");
+    f.stop().await;
+}
+
+/// Photos rows that no hook submitted reach the index through the reindex run alone.
+#[tokio::test(flavor = "multi_thread")]
+async fn reindex_run_indexes_existing_assets_without_submission() {
+    let f = fixture().await;
+    promote_admin(&f).await;
+    let owner = f.new_member().await;
+    let token = user_token(&f, owner);
+    let (first, _) = seed_photo(&f, owner).await;
+    let (second, _) = seed_photo(&f, owner).await;
+
+    // Control: seeded rows have no documents yet, so nothing is found.
+    assert_eq!(indexed_documents(&f).await, 0);
+    assert_eq!(search(&f, &token, FIELDS[0]), Vec::<String>::new());
+
+    let started = start_photos_reindex(&f, "core:write core:admin", "existing-assets");
+    assert_eq!(started.status, 202, "{}", started.text);
+    let run = started.body["id"].as_str().expect("run id").to_owned();
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(60);
+    loop {
+        let seen = reindex_status(&f, "core:read core:admin", &run);
+        assert_eq!(seen.status, 200, "{}", seen.text);
+        match seen.body["state"].as_str() {
+            Some("completed") => break,
+            Some("queued" | "running") => {}
+            other => panic!("run ended as {other:?}: {}", seen.text),
+        }
+        assert!(tokio::time::Instant::now() < deadline, "run did not finish");
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    }
+
+    assert_eq!(indexed_documents(&f).await, 2);
+    let found = search(&f, &token, FIELDS[0]);
+    assert_eq!(found.len(), 2, "{found:?}");
+    assert!(found.contains(&global(first)) && found.contains(&global(second)));
+    f.stop().await;
+}
+
+async fn indexed_documents(f: &Fixture) -> i64 {
+    let mut tx = ModuleTxSource::core(f.db().clone())
+        .begin(&TxScope::for_job(f.home, "search.test"))
+        .await
+        .unwrap();
+    sqlx::query_scalar("SELECT count(*) FROM core.search_documents WHERE kind = 'photos/asset'")
+        .fetch_one(tx.conn())
+        .await
+        .unwrap()
+}
