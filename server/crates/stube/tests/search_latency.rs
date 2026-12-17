@@ -22,6 +22,8 @@ mod inprocess;
 mod net;
 #[path = "search_latency/outer.rs"]
 mod outer;
+#[path = "search_latency/outer_proof.rs"]
+mod outer_proof;
 #[path = "parity/mod.rs"]
 mod parity;
 #[path = "search_latency/plan.rs"]
@@ -46,6 +48,14 @@ mod stats;
 async fn search_latency_proof_child() {
     let run = proof::configure_proof(&|name| std::env::var(name).ok()).unwrap();
     proof_child::run(&run).await.unwrap();
+}
+
+/// One proof run of one scenario on one build, in a proof container of its own; inert unless
+/// the workflow names a block. It measures nothing.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "driven by the search-latency workflow"]
+async fn search_latency_proof() {
+    outer_proof::proof_from_environment().await.unwrap();
 }
 
 /// One timing block, run as a child of the outer timing test; it fails without its guard.
