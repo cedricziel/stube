@@ -968,7 +968,7 @@ async fn redeemed_files_source_link_token_gets_403_forbidden_problem() {
 /// nothing and the token is refused like the real one. The summary provider's own omission of link
 /// principals is pinned at unit level by `summaries::tests::link_principal_gets_no_summary`.
 #[tokio::test(flavor = "multi_thread")]
-async fn files_source_link_token_with_fabricated_scopes_gets_no_item_from_summaries() {
+async fn files_source_link_token_with_forged_claims_is_refused_forbidden() {
     let f = fixture().await;
     let linked = linked_photo(&f).await;
 
