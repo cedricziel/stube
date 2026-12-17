@@ -1328,3 +1328,73 @@ async fn core_activity_tool_unchanged() {
     assert_eq!(tool["orderedItems"][0]["object"], bare);
     f.stop().await;
 }
+
+fn browse(f: &Fixture, token: &str, cursor: Option<&str>) -> serde_json::Value {
+    let cursor = cursor.map(|c| format!("&cursor={c}")).unwrap_or_default();
+    let path = format!("{PHOTO_SEARCH}&limit=1&facets=kind,year{cursor}");
+    let reply = f.rest(token, "GET", &path, None);
+    assert_eq!(reply.status, 200, "{}", reply.text);
+    reply.body
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn browse_full_page_then_empty_last_page_pins_the_open_omitted_tail_signal() {
+    // Fixed form (#825 is on `main`): a full page whose only remaining documents are omitted
+    // proves its end with a null cursor. 199 hidden rows follow the one visible photo, more
+    // than the first scan batch on either path (prefilter: `scan_window` 100; post-filter:
+    // batches of `4 * limit`), so only the look-ahead past that batch can find the end.
+    for (prefilter_limit, window, exact) in [("20000", "100", true), ("1", "500", false)] {
+        let f = fixture_env(&[
+            ("STUBE_SEARCH__PREFILTER_LIMIT", prefilter_limit),
+            ("STUBE_SEARCH__SCAN_WINDOW", window),
+        ])
+        .await;
+        promote_admin(&f).await;
+        let (member, other) = (f.new_member().await, f.new_member().await);
+        let tied = seed_tied(&f, member, other).await;
+        update_asset(&f, tied.eligible, "updated_at = now() + interval '1 hour'").await;
+        reindex(&f);
+        wait_indexed(&f, 201).await;
+        assert_eq!(listed_assets(&f, member).await, 200, "{prefilter_limit}");
+        let token = user_token(&f, member);
+
+        let page = browse(&f, &token, None);
+        assert_eq!(ids(&page), [global(tied.eligible)], "{prefilter_limit}");
+        assert_eq!(page["facets_exact"], exact, "{prefilter_limit}");
+        assert!(page["next_cursor"].is_null(), "{prefilter_limit}: {page}");
+        f.stop().await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn browse_exhausted_budget_keeps_a_cursor_and_next_may_open_empty_or_partial_pins_the_residual_c2_case()
+ {
+    // Both limits sit below the data: a visible set larger than the prefilter limit and an
+    // omitted run longer than the check budget. The page still returns what it proved, keeps
+    // its cursor and says its facets are not exact; the next page can come back empty and the
+    // oldest eligible photo is not reached. This pins today's behavior, not a promise.
+    let f = fixture_env(&[
+        ("STUBE_SEARCH__PREFILTER_LIMIT", "1"),
+        ("STUBE_SEARCH__CHECK_BUDGET", "100"),
+    ])
+    .await;
+    promote_admin(&f).await;
+    let (member, other) = (f.new_member().await, f.new_member().await);
+    let tied = seed_tied(&f, member, other).await;
+    let (newest, _) = seed_photo(&f, member).await;
+    update_asset(&f, newest, "updated_at = now() + interval '1 hour'").await;
+    reindex(&f);
+    wait_indexed(&f, 202).await;
+    let token = user_token(&f, member);
+
+    let first = browse(&f, &token, None);
+    assert_eq!(ids(&first), [global(newest)], "{first}");
+    assert_eq!(first["facets_exact"], false, "{first}");
+    let cursor = first["next_cursor"].as_str().expect("cursor kept");
+
+    let second = browse(&f, &token, Some(cursor));
+    assert_eq!(ids(&second), Vec::<String>::new(), "{second}");
+    assert!(second["next_cursor"].is_null(), "{second}");
+    assert!(!ids(&second).contains(&global(tied.eligible)));
+    f.stop().await;
+}
