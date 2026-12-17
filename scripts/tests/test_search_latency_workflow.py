@@ -17,6 +17,23 @@ SETTINGS = (
 )
 
 
+def array(name: str) -> list[str]:
+    """The words of a bash array the runner declares, e.g. SCENARIOS=(lexical hybrid-exact)."""
+    match = re.search(rf"^{name}=\(([^)]*)\)$", RUNNER.read_text(), re.MULTILINE)
+    assert match, f"{name} is not declared by the runner"
+    return match.group(1).split()
+
+
+def timing_children() -> int:
+    """One child per scenario and block."""
+    return len(array("SCENARIOS")) * len(array("BLOCK_ORDER"))
+
+
+def proof_children() -> int:
+    """One child per scenario and distinct build."""
+    return len(array("SCENARIOS")) * len(set(array("BLOCK_ORDER")))
+
+
 def workflow() -> str:
     return WORKFLOW.read_text()
 
@@ -113,13 +130,33 @@ class WorkflowPolicyTest(unittest.TestCase):
         self.assertEqual(len(timeout), 1)
         self.assertEqual(constants()["SEARCH_LATENCY_JOB_TIMEOUT_MINUTES"], timeout[0])
 
-    def test_the_committed_constants_keep_the_real_run_blocked_until_a_measured_value_is_reviewed(self) -> None:
+    def test_the_committed_limits_are_the_reviewed_values_and_fit_the_job_with_margin(self) -> None:
         values = constants()
-        for name in ("SEARCH_LATENCY_MIN_FREE_KIB", "SEARCH_LATENCY_CHILD_TIMEOUT_SECS", "SEARCH_LATENCY_BUILD_BUDGET_SECS"):
-            self.assertEqual(values[name], "", f"{name} must stay empty until a measured value is reviewed and committed")
-        result = subprocess.run(["bash", str(RUNNER), "preflight"], cwd=ROOT, env={**os.environ, **values}, capture_output=True, text=True, timeout=120)
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn("is not set to a positive number", result.stderr)
+        for name, value in values.items():
+            with self.subTest(name=name):
+                self.assertRegex(value, r"^[1-9][0-9]{0,11}$", f"{name} must be a positive whole number of at most twelve digits")
+        floor, child, build, job = (int(values[name]) for name in SETTINGS)
+        self.assertEqual(floor, 16 * 1024 * 1024, "16 GiB, about 3.4 times the 4.7 GiB the capacity dry run used")
+        self.assertEqual(build, 30 * 60, "30 minutes, about 2.1 times the 14.4 minutes the dry run's two builds took")
+        self.assertEqual(child, 1000, "proposed, never observed: no child duration was measured")
+        self.assertEqual(job, 360)
+        children = timing_children() + proof_children()
+        self.assertEqual(children, 18)
+        worst = child * children + build
+        self.assertLess(worst, job * 60)
+        self.assertGreaterEqual(job * 60 - worst, 30 * 60, "a margin of at least 30 minutes if every child ran to its limit")
+
+    def test_the_children_are_counted_from_the_runner_not_assumed(self) -> None:
+        runner = RUNNER.read_text()
+        self.assertEqual(timing_children(), int(re.search(r"^EXPECTED_RECORDS=(\d+)$", runner, re.MULTILINE).group(1)))
+        self.assertEqual(proof_children(), int(re.search(r"^EXPECTED_PROOFS=(\d+)$", runner, re.MULTILINE).group(1)))
+
+    def test_the_labels_say_which_numbers_were_derived_and_which_are_only_proposed(self) -> None:
+        text = workflow()
+        self.assertIn("run 49890046579 (artifact 49890046579-1", text)
+        self.assertRegex(text, r"(?is)PROPOSED, never observed.{0,400}SEARCH_LATENCY_CHILD_TIMEOUT_SECS")
+        self.assertRegex(text, r"(?is)DERIVED from the capacity dry run.{0,600}SEARCH_LATENCY_MIN_FREE_KIB")
+        self.assertRegex(text, r"(?is)DERIVED from the capacity dry run.{0,600}SEARCH_LATENCY_BUILD_BUDGET_SECS")
 
 
 class RunnerPolicyTest(unittest.TestCase):
