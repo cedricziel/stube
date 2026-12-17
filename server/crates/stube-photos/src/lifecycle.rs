@@ -302,12 +302,14 @@ mod tests {
 
         deliver(db, handler.as_ref(), &deleted).await;
 
+        let expected = GlobalId::from_parts("photos", "asset", asset).unwrap();
         let published = events.0.lock().unwrap();
-        assert!(
-            published
-                .iter()
-                .any(|event| event.type_ == ASSET_DELETED && event.subject.uuid() == asset)
-        );
+        let deleted: Vec<_> = published
+            .iter()
+            .filter(|event| event.type_ == ASSET_DELETED)
+            .collect();
+        assert_eq!(deleted.len(), 1);
+        assert_eq!(deleted[0].subject, expected);
     }
 
     async fn folder_path_event(event_type: &str, changed: &[&str]) {
