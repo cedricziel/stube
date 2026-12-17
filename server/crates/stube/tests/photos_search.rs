@@ -20,7 +20,7 @@ use stube_db::ModuleTxSource;
 use stube_sdk::authz::{ObjectRef, SubjectRef, TupleKey, TupleWrite};
 use stube_sdk::db::sqlx;
 use stube_sdk::principal::{Jti, PrincipalKind, Role, Scopes};
-use stube_sdk::scope::{TxScope, TxSource as _};
+use stube_sdk::scope::{HouseholdTx, TxScope, TxSource as _};
 use stube_sdk::{AccountId, CORE_ID, GlobalId, HouseholdId, Principal};
 use uuid::Uuid;
 
@@ -65,15 +65,8 @@ fn actor(account: AccountId, household: HouseholdId) -> Principal {
 
 const FIELDS: [&str; 5] = ["Marienplatz", "Pixel", "Tensorcam", "Tele50", "July"];
 
-/// A ready asset of `owner` carrying one distinct word in each indexed field, readable
-/// through its Files file; no document exists until a reindex runs.
-async fn seed_photo(f: &Fixture, owner: AccountId) -> (Uuid, Uuid) {
-    let (id, file) = (Uuid::now_v7(), Uuid::now_v7());
-    let mut tx = ModuleTxSource::new(f.db().clone(), "photos")
-        .unwrap()
-        .begin(&TxScope::for_job(f.home, "photos.search-test"))
-        .await
-        .unwrap();
+/// One ready, searchable asset row in the household of `tx`.
+async fn insert_asset(tx: &mut HouseholdTx, id: Uuid, file: Uuid) {
     sqlx::query(
         "INSERT INTO m_photos.assets (household_id, id, file_id, content_version, origin, \
          kind, media_type, size, file_name, folder_path, state, width, height, taken_local, \
@@ -90,6 +83,18 @@ async fn seed_photo(f: &Fixture, owner: AccountId) -> (Uuid, Uuid) {
     .execute(tx.conn())
     .await
     .unwrap();
+}
+
+/// A ready asset of `owner` carrying one distinct word in each indexed field, readable
+/// through its Files file; no document exists until a reindex runs.
+async fn seed_photo(f: &Fixture, owner: AccountId) -> (Uuid, Uuid) {
+    let (id, file) = (Uuid::now_v7(), Uuid::now_v7());
+    let mut tx = ModuleTxSource::new(f.db().clone(), "photos")
+        .unwrap()
+        .begin(&TxScope::for_job(f.home, "photos.search-test"))
+        .await
+        .unwrap();
+    insert_asset(&mut tx, id, file).await;
     let source = TupleKey::new(
         ObjectRef::new("photos/asset", id),
         "source",
@@ -590,5 +595,224 @@ async fn tampered_cursor_is_400_invalid_cursor_problem() {
         let want = "urn:stube:problem:search:invalid-cursor";
         assert_eq!(reply.problem(), want, "{label}");
     }
+    f.stop().await;
+}
+
+/// Changes one asset row behind the index's back, so its document goes stale.
+async fn update_asset(f: &Fixture, id: Uuid, set: &str) {
+    let mut tx = ModuleTxSource::new(f.db().clone(), "photos")
+        .unwrap()
+        .begin(&TxScope::for_job(f.home, "photos.search-test"))
+        .await
+        .unwrap();
+    let sql = format!("UPDATE m_photos.assets SET {set} WHERE id = $1");
+    sqlx::query(sqlx::AssertSqlSafe(sql))
+        .bind(id)
+        .execute(tx.conn())
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+}
+
+/// A document of `owner`'s household for an asset that exists only in the other household.
+async fn plant_foreign(f: &Fixture, owner: AccountId) -> Uuid {
+    let (id, file) = (Uuid::now_v7(), Uuid::now_v7());
+    let mut foreign = ModuleTxSource::new(f.db().clone(), "photos")
+        .unwrap()
+        .begin(&TxScope::for_job(f.other, "photos.search-test"))
+        .await
+        .unwrap();
+    insert_asset(&mut foreign, id, file).await;
+    foreign.commit().await.unwrap();
+    let mut core = ModuleTxSource::core(f.db().clone())
+        .begin(&TxScope::for_job(f.home, "search.test"))
+        .await
+        .unwrap();
+    sqlx::query(
+        "INSERT INTO core.search_documents (household_id, object_id, kind, revision, title, \
+         body, lang, facets, created_at, updated_at, generation, tsv) \
+         VALUES ($1, $2, 'photos/asset', 1, 'Marienplatz', 'Marienplatz', 'simple', '{}'::jsonb, \
+         now(), now(), 1, to_tsvector('simple', 'Marienplatz'))",
+    )
+    .bind(f.home)
+    .bind(id)
+    .execute(core.conn())
+    .await
+    .unwrap();
+    core.commit().await.unwrap();
+    let mut tx = ModuleTxSource::new(f.db().clone(), "photos")
+        .unwrap()
+        .begin(&TxScope::for_job(f.home, "photos.search-test"))
+        .await
+        .unwrap();
+    let key =
+        |object, relation, subject| TupleWrite::permanent(TupleKey::new(object, relation, subject));
+    let add = [
+        key(
+            ObjectRef::new("photos/asset", id),
+            "source",
+            SubjectRef::new("files/file", file),
+        ),
+        key(
+            ObjectRef::new("files/file", file),
+            "viewer",
+            SubjectRef::new("core/account", owner.uuid()),
+        ),
+    ];
+    let actor = actor(owner, f.home);
+    engine().write(&mut tx, &actor, &add, &[]).await.unwrap();
+    tx.commit().await.unwrap();
+    id
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn ineligible_and_other_household_photos_never_match_with_stale_documents() {
+    let f = fixture().await;
+    promote_admin(&f).await;
+    let owner = f.new_member().await;
+    let token = user_token(&f, owner);
+    let mut ids = Vec::new();
+    for _ in 0..5 {
+        ids.push(seed_photo(&f, owner).await.0);
+    }
+    let [eligible, trashed, pending, failed, clip] = ids[..] else {
+        unreachable!()
+    };
+    reindex(&f);
+    wait_indexed(&f, 5).await;
+    let foreign = plant_foreign(&f, owner).await;
+    let sorted = |ids: &[Uuid]| {
+        let mut ids: Vec<_> = ids.iter().copied().map(global).collect();
+        ids.sort();
+        ids
+    };
+    let found = || {
+        let mut found = search(&f, &token, FIELDS[0]);
+        found.sort();
+        found
+    };
+    assert_eq!(found(), sorted(&ids), "control: all five are served");
+
+    // The rows change without an event: every document is stale from here on.
+    update_asset(&f, trashed, "trashed_at = now()").await;
+    update_asset(&f, pending, "state = 'pending'").await;
+    update_asset(&f, failed, "state = 'failed'").await;
+    let paired =
+        format!("kind = 'video', media_type = 'video/quicktime', motion_of = '{eligible}'");
+    update_asset(&f, clip, &paired).await;
+
+    assert_eq!(found(), sorted(&[eligible]));
+    assert!(!found().contains(&global(foreign)));
+    f.stop().await;
+}
+
+/// The `<module>/<type>` kinds the discovery document offers for search.
+fn discovered_sources(f: &Fixture) -> Vec<String> {
+    let reply = f.rest("invalid", "GET", "/.well-known/stube", None);
+    assert_eq!(reply.status, 200, "{}", reply.text);
+    reply.body["search"]["source_types"]
+        .as_array()
+        .map(|kinds| {
+            kinds
+                .iter()
+                .map(|k| k.as_str().unwrap().to_owned())
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn discovery_lists_photos_asset_only_with_the_source_registered() {
+    let both = fixture().await;
+    assert!(discovered_sources(&both).contains(&"photos/asset".to_owned()));
+    both.stop().await;
+
+    let files_only = Fixture::with_modules(vec![Box::new(stube_files::Files::default())]).await;
+    assert!(!discovered_sources(&files_only).contains(&"photos/asset".to_owned()));
+    files_only.stop().await;
+
+    let mut env: Vec<(String, String)> = vec![
+        ("STUBE_MODULES__FILES__ENABLED".into(), "true".into()),
+        ("STUBE_MODULES__PHOTOS__ENABLED".into(), "false".into()),
+    ];
+    env.extend(photos_tools::startup_env());
+    let env: Vec<(&str, &str)> = env.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+    let off = Fixture::with_modules_and_env(
+        vec![
+            Box::new(stube_files::Files::default()),
+            Box::new(stube_photos::Photos::default()),
+        ],
+        &env,
+    )
+    .await;
+    assert!(!discovered_sources(&off).contains(&"photos/asset".to_owned()));
+    off.stop().await;
+}
+
+/// The household administrator's choice for the Photos module.
+fn set_photos_enabled(f: &Fixture, enabled: bool) {
+    let admin = f.token("user", "core:read core:write", "/api", f.home);
+    let reply = f.rest_with_idempotency(
+        &admin,
+        "PUT",
+        "/api/v1/household/modules/photos",
+        Some(json!({ "enabled": enabled })),
+        &format!("photos-module-{}", Uuid::now_v7()),
+    );
+    assert_eq!(reply.status, 200, "{}", reply.text);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn disabled_photos_module_gets_empty_result() {
+    let f = fixture().await;
+    promote_admin(&f).await;
+    let owner = f.new_member().await;
+    let token = user_token(&f, owner);
+    let (id, _) = seed_photo(&f, owner).await;
+    reindex(&f);
+    wait_for_hit(&f, &token, FIELDS[0], id).await;
+
+    set_photos_enabled(&f, false);
+    assert_eq!(search(&f, &token, FIELDS[0]), Vec::<String>::new());
+
+    set_photos_enabled(&f, true);
+    assert_eq!(search(&f, &token, FIELDS[0]), [global(id)]);
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn rest_and_core_search_tool_return_the_same_asset_ids() {
+    let f = fixture().await;
+    promote_admin(&f).await;
+    let (owner, other) = (f.new_member().await, f.new_member().await);
+    let (first, _) = seed_photo(&f, owner).await;
+    let (second, _) = seed_photo(&f, owner).await;
+    let (hidden, _) = seed_photo(&f, owner).await;
+    let (strangers, _) = seed_photo(&f, other).await;
+    hide(&f, hidden, owner).await;
+    reindex(&f);
+    wait_indexed(&f, 4).await;
+    f.approve_account(owner).await;
+    let rest = user_token(&f, owner);
+    let agent = f.token_for(owner, "agent", "core:read photos:read", "/mcp");
+
+    let mut want = vec![global(first), global(second)];
+    want.sort();
+    let mut by_rest = search(&f, &rest, FIELDS[0]);
+    by_rest.sort();
+    let args = json!({ "query": FIELDS[0], "type": ["photos/asset"], "mode": "lexical" });
+    let reply = f.mcp_call(&agent, "core_search", &args);
+    assert_eq!(reply.status, 200, "{}", reply.text);
+    let mut by_tool: Vec<String> = reply.structured()["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|item| item["id"].as_str().unwrap().to_owned())
+        .collect();
+    by_tool.sort();
+
+    assert_eq!(by_rest, want);
+    assert_eq!(by_tool, want);
+    assert!(!by_tool.contains(&global(hidden)) && !by_tool.contains(&global(strangers)));
     f.stop().await;
 }
