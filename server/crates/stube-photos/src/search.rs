@@ -286,6 +286,7 @@ fn body_of(row: &AssetRow) -> String {
     let parts = [
         row.description.clone(),
         Some(row.file_name.clone()),
+        Some(file_name_words(&row.file_name)),
         row.camera_make.clone(),
         row.camera_model.clone(),
         row.lens.clone(),
@@ -299,6 +300,15 @@ fn body_of(row: &AssetRow) -> String {
         .collect::<Vec<_>>()
         .join("\n");
     cut(&body, MAX_BODY_BYTES)
+}
+
+/// The file name without its extension, split into words at `_`, `-` and `.`: full-text
+/// search reads `IMG_0001.jpg` as one token, so `IMG_0001` would find nothing.
+fn file_name_words(file_name: &str) -> String {
+    let stem = file_name
+        .rsplit_once('.')
+        .map_or(file_name, |(stem, _)| stem);
+    stem.replace(['_', '-', '.'], " ")
 }
 
 /// `text` cut to at most `max` bytes on a character boundary.
@@ -377,12 +387,19 @@ pub(crate) mod tests {
         assert_eq!(document.title, "Beach day");
         assert_eq!(
             document.body,
-            "Beach day\nsecond line\nIMG_0001.jpg\nCanon\nEOS R5\nRF 24-70mm\nJuly 2026"
+            "Beach day\nsecond line\nIMG_0001.jpg\nIMG 0001\nCanon\nEOS R5\nRF 24-70mm\nJuly 2026"
         );
         assert_eq!(document.created_at, asset.taken_at);
         assert_eq!(document.updated_at, asset.updated_at);
         assert_eq!(document.language, None);
         assert!(super::document(&video).unwrap().body.ends_with("\nvideo"));
+    }
+
+    #[test]
+    fn file_name_words_split_the_stem_at_separators() {
+        assert_eq!(file_name_words("IMG_0001.jpg"), "IMG 0001");
+        assert_eq!(file_name_words("beach-day.2026.JPG"), "beach day 2026");
+        assert_eq!(file_name_words("noext"), "noext");
     }
 
     #[test]

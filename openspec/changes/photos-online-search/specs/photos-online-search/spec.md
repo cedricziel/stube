@@ -22,7 +22,7 @@ Photos SHALL declare the `search` capability and contribute one `SearchSource` f
 
 ### Requirement: Documents hold only shipped, readable metadata
 
-A document SHALL hold only the title (the first non-empty line of the effective description, else the file name), the description, the file name, camera make, model and lens, English month and year words and `video` for videos. It SHALL carry no facets and SHALL NOT hold person or face data or ids, embeddings, place names, folder or file paths, coordinates, Files identity or `source`, content hashes, ratings or per-account flags.
+A document SHALL hold only the title (the first non-empty line of the effective description, else the file name), the description, the file name and its words (split at `_`, `-` and `.`), camera make, model and lens, English month and year words and `video` for videos. It SHALL carry no facets and SHALL NOT hold person or face data or ids, embeddings, place names, folder or file paths, coordinates, Files identity or `source`, content hashes, ratings or per-account flags.
 
 #### Scenario: Fields outside the contract are not searchable
 
