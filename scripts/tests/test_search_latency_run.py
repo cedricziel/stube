@@ -270,6 +270,7 @@ class PositiveTest(Case):
         order = [(run["env"]["STUBE_LATENCY_SCENARIO"], run["env"]["STUBE_LATENCY_SEQUENCE"], run["env"]["STUBE_LATENCY_BUILD"]) for run in runs[:12]]
         self.assertEqual(order[:4], [("lexical", "0", "baseline"), ("lexical", "1", "candidate"), ("lexical", "2", "candidate"), ("lexical", "3", "baseline")])
         self.assertEqual(runs[12]["args"][-3:], ["--exact", "search_latency_gate", "--test-threads=1"])
+        self.assertEqual(runs[12]["env"]["STUBE_LATENCY_PROOF_DIR"], str(self.root / "out" / "proofs"))
         self.assertEqual({run["env"].get("STUBE_LATENCY_CHILD_TIMEOUT_SECS") for run in runs[:12]}, {"900"})
         toolchain = runs[0]["env"]["STUBE_LATENCY_BIND_TOOLCHAIN"]
         self.assertIn("\n", toolchain)
