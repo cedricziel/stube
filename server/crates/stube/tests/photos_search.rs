@@ -816,3 +816,22 @@ async fn rest_and_core_search_tool_return_the_same_asset_ids() {
     assert!(!by_tool.contains(&global(hidden)) && !by_tool.contains(&global(strangers)));
     f.stop().await;
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_word_of_the_file_name_finds_the_photo_and_the_folder_does_not() {
+    let f = fixture().await;
+    promote_admin(&f).await;
+    let (owner, stranger) = (f.new_member().await, f.new_member().await);
+    let (id, _) = seed_photo(&f, owner).await;
+    reindex(&f);
+    wait_for_hit(&f, &user_token(&f, owner), FIELDS[0], id).await;
+
+    // The file is `IMG_4021.jpg` in the folder `Trips`: the name's words find it, the folder's do not.
+    let (owner, stranger) = (user_token(&f, owner), user_token(&f, stranger));
+    for word in ["IMG_4021", "4021", "img", "IMG_4021.jpg"] {
+        assert_eq!(search(&f, &owner, word), [global(id)], "{word}");
+        assert_eq!(search(&f, &stranger, word), Vec::<String>::new(), "{word}");
+    }
+    assert_eq!(search(&f, &owner, "Trips"), Vec::<String>::new());
+    f.stop().await;
+}
