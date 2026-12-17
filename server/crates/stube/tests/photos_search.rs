@@ -77,10 +77,12 @@ async fn seed_photo(f: &Fixture, owner: AccountId) -> (Uuid, Uuid) {
     sqlx::query(
         "INSERT INTO m_photos.assets (household_id, id, file_id, content_version, origin, \
          kind, media_type, size, file_name, folder_path, state, width, height, taken_local, \
-         taken_at, taken_source, place_city, camera_make, camera_model, lens, description, \
+         taken_at, taken_source, place_city, place_region, place_country, latitude, \
+         longitude, camera_make, camera_model, lens, description, \
          thumbhash) VALUES (core.current_household(), $1, $2, 1, 'managed', 'photo', \
          'image/jpeg', 4, 'IMG_4021.jpg', 'Trips', 'ready', 320, 240, '2026-07-12 10:00:00', \
-         '2026-07-12 10:00:00', 'exif', 'Munich', 'Pixel', 'Tensorcam', 'Tele50', \
+         '2026-07-12 10:00:00', 'exif', 'Munich', 'Oberbayern', 'Germany', 48.1374, \
+         11.5755, 'Pixel', 'Tensorcam', 'Tele50', \
          'Marienplatz', decode('010203', 'hex'))",
     )
     .bind(id)
@@ -388,5 +390,205 @@ async fn two_hundred_hidden_matches_hide_an_eligible_201st_until_core_refill() {
     share_file(&f, other, tied.shared_file, member, true).await;
     assert_eq!(listed_assets(&f, member).await, 201);
     assert_eq!(search(&f, &token, TIED), eligible, "rank 201");
+    f.stop().await;
+}
+
+/// Hides the asset from `account`'s own views, as the hider's `hidden` state does.
+async fn hide(f: &Fixture, asset: Uuid, account: AccountId) {
+    let mut tx = ModuleTxSource::new(f.db().clone(), "photos")
+        .unwrap()
+        .begin(&TxScope::for_job(f.home, "photos.search-test"))
+        .await
+        .unwrap();
+    sqlx::query(
+        "INSERT INTO m_photos.asset_account_state (household_id, asset_id, account_id, hidden) \
+         VALUES (core.current_household(), $1, $2, true)",
+    )
+    .bind(asset)
+    .bind(account.uuid())
+    .execute(tx.conn())
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+}
+
+const PHOTO_SEARCH: &str = "/api/v1/search?type=photos/asset&mode=lexical";
+
+#[tokio::test(flavor = "multi_thread")]
+async fn missing_core_read_is_403_forbidden_problem() {
+    let f = fixture().await;
+    promote_admin(&f).await;
+    let owner = f.new_member().await;
+    let (id, _) = seed_photo(&f, owner).await;
+    reindex(&f);
+    wait_for_hit(&f, &user_token(&f, owner), FIELDS[0], id).await;
+
+    let token = f.token_for(owner, "user", "photos:read", "/api");
+    let denied = f.rest(
+        &token,
+        "GET",
+        &format!("{PHOTO_SEARCH}&query=Marienplatz"),
+        None,
+    );
+    assert_eq!(denied.status, 403, "{}", denied.text);
+    assert_eq!(denied.problem(), "urn:stube:problem:forbidden");
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn missing_photos_read_scope_gets_empty_result() {
+    let f = fixture().await;
+    promote_admin(&f).await;
+    let owner = f.new_member().await;
+    let (id, _) = seed_photo(&f, owner).await;
+    reindex(&f);
+    wait_for_hit(&f, &user_token(&f, owner), FIELDS[0], id).await;
+
+    let token = f.token_for(owner, "user", "core:read", "/api");
+    assert_eq!(search(&f, &token, FIELDS[0]), Vec::<String>::new());
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn hidden_photo_is_omitted_only_for_its_hider() {
+    let f = fixture().await;
+    promote_admin(&f).await;
+    let (owner, friend) = (f.new_member().await, f.new_member().await);
+    let (id, file) = seed_photo(&f, owner).await;
+    share_file(&f, owner, file, friend, true).await;
+    reindex(&f);
+    wait_for_hit(&f, &user_token(&f, owner), FIELDS[0], id).await;
+    wait_for_hit(&f, &user_token(&f, friend), FIELDS[0], id).await;
+
+    hide(&f, id, owner).await;
+
+    assert_eq!(
+        search(&f, &user_token(&f, owner), FIELDS[0]),
+        Vec::<String>::new()
+    );
+    assert_eq!(search(&f, &user_token(&f, friend), FIELDS[0]), [global(id)]);
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn person_place_folder_and_coordinates_are_not_searchable() {
+    let f = fixture().await;
+    promote_admin(&f).await;
+    let owner = f.new_member().await;
+    let token = user_token(&f, owner);
+    let (id, _) = seed_photo(&f, owner).await;
+    reindex(&f);
+    wait_for_hit(&f, &token, FIELDS[0], id).await;
+
+    // The asset's city, region, country, folder and coordinates are stored but never indexed.
+    for word in [
+        "Munich",
+        "Oberbayern",
+        "Germany",
+        "Trips",
+        "48.1374",
+        "11.5755",
+    ] {
+        assert_eq!(search(&f, &token, word), Vec::<String>::new(), "{word}");
+    }
+    f.stop().await;
+}
+
+/// Gives `sharee` the album-only path to an asset: the asset sits in an album that has `sharee`
+/// as a viewer. Returns whether the engine grants `sharee` `view` on the asset through it.
+async fn album_only_view(f: &Fixture, owner: AccountId, asset: Uuid, sharee: AccountId) -> bool {
+    let album = Uuid::now_v7();
+    let mut tx = ModuleTxSource::new(f.db().clone(), "photos")
+        .unwrap()
+        .begin(&TxScope::for_job(f.home, "photos.search-test"))
+        .await
+        .unwrap();
+    let tuples = [
+        TupleKey::new(
+            ObjectRef::new("photos/asset", asset),
+            "in_album",
+            SubjectRef::new("photos/album", album),
+        ),
+        TupleKey::new(
+            ObjectRef::new("photos/album", album),
+            "viewer",
+            SubjectRef::new("core/account", sharee.uuid()),
+        ),
+    ];
+    let add: Vec<_> = tuples.into_iter().map(TupleWrite::permanent).collect();
+    engine()
+        .write(&mut tx, &actor(owner, f.home), &add, &[])
+        .await
+        .unwrap();
+    let object = ObjectRef::new("photos/asset", asset);
+    let viewed = engine()
+        .check(&mut tx, &actor(sharee, f.home), "view", &object)
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    viewed
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn album_only_sharee_gets_empty_result() {
+    let f = fixture().await;
+    promote_admin(&f).await;
+    let (owner, sharee) = (f.new_member().await, f.new_member().await);
+    let (id, _) = seed_photo(&f, owner).await;
+    reindex(&f);
+    wait_for_hit(&f, &user_token(&f, owner), FIELDS[0], id).await;
+
+    // The album path opens the asset itself, yet `library` (`source->view`) does not follow it.
+    assert!(album_only_view(&f, owner, id, sharee).await);
+    for word in FIELDS {
+        let found = search(&f, &user_token(&f, sharee), word);
+        assert_eq!(found, Vec::<String>::new(), "{word}");
+    }
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn tampered_cursor_is_400_invalid_cursor_problem() {
+    let f = fixture().await;
+    promote_admin(&f).await;
+    let (owner, friend) = (f.new_member().await, f.new_member().await);
+    let (first, file) = seed_photo(&f, owner).await;
+    let (second, second_file) = seed_photo(&f, owner).await;
+    for file in [file, second_file] {
+        share_file(&f, owner, file, friend, true).await;
+    }
+    reindex(&f);
+    let token = user_token(&f, owner);
+    wait_for_hit(&f, &token, FIELDS[0], first).await;
+    wait_for_hit(&f, &token, FIELDS[0], second).await;
+
+    let page = |token: &str, query: &str, cursor: Option<&str>| {
+        let cursor = cursor.map(|c| format!("&cursor={c}")).unwrap_or_default();
+        let path = format!("{PHOTO_SEARCH}&query={query}&limit=1{cursor}");
+        f.rest(token, "GET", &path, None)
+    };
+    let head = page(&token, FIELDS[0], None);
+    assert_eq!(head.status, 200, "{}", head.text);
+    let cursor = head.body["next_cursor"].as_str().unwrap().to_owned();
+    assert_eq!(
+        page(&token, FIELDS[0], Some(&cursor)).status,
+        200,
+        "control"
+    );
+
+    let mut flipped = cursor.clone();
+    let last = flipped.pop().unwrap();
+    flipped.push(if last == 'A' { 'B' } else { 'A' });
+    let foreign = user_token(&f, friend);
+    for (label, who, query, cursor) in [
+        ("flipped", &token, FIELDS[0], flipped.as_str()),
+        ("other caller", &foreign, FIELDS[0], cursor.as_str()),
+        ("other query", &token, FIELDS[1], cursor.as_str()),
+    ] {
+        let reply = page(who, query, Some(cursor));
+        assert_eq!(reply.status, 400, "{label}: {}", reply.text);
+        let want = "urn:stube:problem:search:invalid-cursor";
+        assert_eq!(reply.problem(), want, "{label}");
+    }
     f.stop().await;
 }
