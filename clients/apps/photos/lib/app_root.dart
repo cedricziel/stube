@@ -326,7 +326,10 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
   DiscoveryAvailability? get discovery => _services?.discovery;
 
   /// The read-only discovery availability of the active server; null until the folder is granted.
-  DiscoveryView? get discoveryView => null;
+  DiscoveryView? get discoveryView {
+    final services = _services;
+    return services == null ? null : DiscoveryView._(services.discovery);
+  }
 
   /// The identity the coordinator was last bound to, null while it is unbound.
   DiscoveryIdentity? _discoveryBound;

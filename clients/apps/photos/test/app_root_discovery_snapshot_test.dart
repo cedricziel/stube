@@ -98,28 +98,27 @@ void main() {
       .where((r) => r.url.path == '/.well-known/stube' && !r.followRedirects)
       .length;
 
-  /// Everything the app keeps in its folder, with contents.
-  Map<String, String> saved() => phone.files();
+  /// Everything the app keeps in its folder, with contents; lock files are the app's own churn.
+  Map<String, String> saved() => {
+    for (final entry in phone.files().entries)
+      if (!entry.key.contains('/locks/')) entry.key: entry.value,
+  };
 
-  /// What is on screen and what could be above it.
-  ({Set<String> texts, int screens, bool popup, bool canPop}) screen(
-    WidgetTester tester,
-  ) {
-    final texts = {
+  /// What is on screen and what could be above it, as one comparable string.
+  String screen(WidgetTester tester) {
+    final texts = [
       for (final text in tester.widgetList<Text>(find.byType(Text)))
         text.data ?? text.textSpan!.toPlainText(),
-    };
-    return (
-      texts: texts,
-      screens: tester.widgetList(find.byType(Scaffold)).length,
-      popup:
-          find.byType(Dialog).evaluate().isNotEmpty ||
-          find.byType(AlertDialog).evaluate().isNotEmpty ||
-          find.byType(BottomSheet).evaluate().isNotEmpty ||
-          find.byType(SnackBar).evaluate().isNotEmpty,
-      canPop: Navigator.of(tester.element(find.byType(Scaffold).first))
-          .canPop(),
-    );
+    ]..sort();
+    final popup =
+        find.byType(Dialog).evaluate().isNotEmpty ||
+        find.byType(AlertDialog).evaluate().isNotEmpty ||
+        find.byType(BottomSheet).evaluate().isNotEmpty ||
+        find.byType(SnackBar).evaluate().isNotEmpty;
+    final canPop = Navigator.of(tester.element(find.byType(Scaffold).first))
+        .canPop();
+    return 'texts=$texts screens=${tester.widgetList(find.byType(Scaffold)).length} '
+        'popup=$popup canPop=$canPop';
   }
 
   testWidgets(
