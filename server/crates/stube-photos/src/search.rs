@@ -490,6 +490,20 @@ pub(crate) mod tests {
         file
     }
 
+    /// Every document a reindex would submit, paged as the core reindex pages them.
+    pub(crate) async fn reindexed(tx: &mut HouseholdTx) -> Vec<IndexDocument> {
+        let mut all = Vec::new();
+        let mut cursor: Option<String> = None;
+        loop {
+            let page = page_in(tx, cursor.as_deref()).await.unwrap();
+            all.extend(page.documents);
+            match page.next_cursor {
+                Some(next) => cursor = Some(next),
+                None => return all,
+            }
+        }
+    }
+
     async fn paged(tx: &mut HouseholdTx, cursor: Option<&str>) -> Vec<Uuid> {
         let page = page_in(tx, cursor).await.unwrap();
         page.documents.iter().map(|doc| doc.id.uuid()).collect()
@@ -699,7 +713,7 @@ pub(crate) mod tests {
         }
     }
 
-    fn ctx(queue: &Arc<Queue>) -> ModuleCtx {
+    pub(crate) fn ctx(queue: &Arc<Queue>) -> ModuleCtx {
         let manifest = Manifest::new("photos", "0.1.0").capabilities(&[Capability::Search]);
         let metrics = ModuleMetrics::new("photos", Arc::new(SharedMetrics::default()));
         let search: Arc<dyn Search> = queue.clone();

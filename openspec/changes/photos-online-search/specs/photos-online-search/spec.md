@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Defines the narrow, online-only lexical search of a signed-in member's own Photos library: a search-only hit-summary contribution in core, the Photos search source and summaries, how core search authorizes and renders them, and the Photos app's search screen from query to still preview and back. It adds no REST route, MCP tool or event and, only if the user approves it in the separate migration review (O6), one Photos table, the search-sync membership table of migration `0010`; it enables no resolver, share, link or activity behavior for assets, and leaves photos groups 16 and 17 and mobile-apps task 19.3 as they are.
+Defines the narrow, online-only lexical search of a signed-in member's own Photos library: a search-only hit-summary contribution in core, the Photos search source and summaries, how core search authorizes and renders them, and the Photos app's search screen from query to still preview and back. It adds no REST route, MCP tool, event, table or migration; it enables no resolver, share, link or activity behavior for assets, and leaves photos groups 16 and 17 and mobile-apps task 19.3 as they are.
 
 ## ADDED Requirements
 
@@ -112,7 +112,7 @@ Photos documents SHALL carry no facets, so no facet count over `photos/asset` ex
 
 ### Requirement: The index follows asset changes
 
-Photos SHALL submit or remove an asset's document in the transaction that changes it (ready, rename, trash, restore, pair, unpair); a failure SHALL roll the change back with `search-index-failed`. When a trash or restore touches more than 500 assets, the same transaction SHALL enqueue a durable `photos.search-sync` job and an enqueue failure SHALL roll it back; the job then runs asynchronously, as an explicit exception, and cannot undo the commit.
+Photos SHALL submit or remove an asset's document in the transaction that changes it (ready, rename, file trash, file restore, pair, unpair); a failure SHALL roll the change back with `search-index-failed`. A folder trash or restore moves rows only; the per-file events Files publishes for each file below it settle each asset the same way.
 
 #### Scenario: A new photo becomes searchable
 
@@ -132,17 +132,27 @@ Photos SHALL submit or remove an asset's document in the transaction that change
 #### Scenario: A clip freed by unpairing is searchable again
 
 - **WHEN** a clip is paired (removed), its still is trashed and the pair is cleared
-- **THEN** the clip is resubmitted at a higher revision and found by search, through the pair job, the bulk job and reindex alike
+- **THEN** the clip is resubmitted at a higher revision and found by search, through the pair job and reindex alike
 
 #### Scenario: A clip freed by permanent deletion is searchable again
 
 - **WHEN** a paired clip's still is permanently deleted
-- **THEN** the inline hook from `delete_file`, with no bulk scan, resubmits the clip under current eligibility at a higher revision, and a later reindex keeps it
+- **THEN** the inline hook from `delete_file` resubmits the clip under current eligibility at a higher revision, and a later reindex keeps it
 
-#### Scenario: Bulk trash and restore
+#### Scenario: Folder trash and restore
 
-- **WHEN** a folder or file holding more than 500 photos is trashed and later restored
-- **THEN** trashed photos are hidden at query time at once and restored ones return as the job's batches of at most 500 commit; if the job fails it retries from the same cursor and never undoes the restore, and a household owner or admin's reindex repairs what it left; the job's membership does not depend on `updated_at`, so an earlier-started writer cannot drop a row, and a restored photo a writer without a hook left `pending` or `failed` is not searchable until it becomes `ready`, which is not guaranteed; only the over-500 job path writes member rows (the inline path, up to 500, writes none), and Photos migration `0010` and any orphan-retention risk are approved only by the user, separately from the delegation that decided O6 = C
+- **WHEN** a folder holding photos is trashed and later restored
+- **THEN** trashed photos are hidden at query time at once and a restored row is eligible at once, but its document returns, eventually, as Files delivers an event for each file's current state (a durable job in batches of 500, resumed from a cursor), which settles the asset even when the folder restore already cleared its trash mark; the stale documents of the trashed set stay in the index and use candidate slots, yet every hit is checked against live eligibility and the caller's authorization, so nothing trashed is shown; a handler that fails retries the same event with capped backoff, and that retry is the first repair; an event skipped while Photos is disabled is lost and never retried; a household owner or admin's reindex refreshes or adds the documents of rows eligible in Photos' own state and, once it completes successfully, removes older-generation documents its source no longer yields, so a stale document can persist until a reindex completes and is then removed; it never revives a trashed row, cannot apply a Files transition Photos never received, and promises nothing about hidden rows or repaired events while Photos' own state is stale; a restored photo a writer without a hook left `pending` or `failed` is not searchable until it becomes `ready`, which is not guaranteed
+
+#### Scenario: A photo that turns ready while its folder is trashed
+
+- **WHEN** derivation finishes a photo whose folder is trashed, the folder is restored, and then its per-file restored event is delivered
+- **THEN** derivation and the folder restore submit nothing, a reindex run before the event submits the same document the event submits, and the event submits it at the current revision
+
+#### Scenario: Denied variant, a photo trashed on its own in a restored folder
+
+- **WHEN** a photo trashed on its own sits in a folder that is trashed and restored
+- **THEN** it stays hidden and gets no document from the folder restore, the file events or a reindex
 
 #### Scenario: Existing library
 
@@ -549,7 +559,7 @@ The Photos app SHALL offer and send a Search only from the current round's own `
 
 ### Requirement: Search adds no other surface or inactive control
 
-The search screen SHALL be reached from one active, accessibly named Search action on the Photos Library destination only and SHALL show no filter, semantic mode, person, place, backup or other inactive control. The change SHALL NOT alter shared navigation, `StubeScaffold` or the existing Library and album requirements, and SHALL NOT add a REST route, MCP tool, `ParityCase` or `ParityExemption`, or a migration other than the user-approved search-sync table (O6).
+The search screen SHALL be reached from one active, accessibly named Search action on the Photos Library destination only and SHALL show no filter, semantic mode, person, place, backup or other inactive control. The change SHALL NOT alter shared navigation, `StubeScaffold` or the existing Library and album requirements, and SHALL NOT add a REST route, MCP tool, `ParityCase` or `ParityExemption`, or a migration.
 
 #### Scenario: Open and leave search
 
