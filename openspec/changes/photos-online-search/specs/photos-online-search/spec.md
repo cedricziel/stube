@@ -98,7 +98,7 @@ Photos documents SHALL carry no facets, so no facet count over `photos/asset` ex
 #### Scenario: Query-less browse tail
 
 - **WHEN** a query-less browse page fills and only omitted `photos/asset` documents follow
-- **THEN** with #825's production group 1 on `main`, a page whose look-ahead reaches the end of the omitted documents carries `next_cursor: null`, on the prefilter and the post-filter path, as pinned by `photos_search::browse_full_page_then_empty_last_page_pins_the_open_omitted_tail_signal` (199 omitted rows follow the one visible photo, beyond the first scan batch); the exhausted-budget residual remains and is pinned, not promised, by `photos_search::browse_exhausted_budget_keeps_a_cursor_and_next_may_open_empty_or_partial_pins_the_residual_c2_case`: the cursor is kept and Next may open an empty or partial page; the user accepted that residual under path B on 2026-12-16, and no stronger claim is made
+- **THEN** with #825's production group 1 on `main`, a page whose look-ahead reaches the end of the omitted documents carries `next_cursor: null`, on the prefilter and the post-filter path, as pinned by `photos_search::browse_full_page_then_empty_last_page_pins_the_open_omitted_tail_signal` (199 omitted rows follow the one visible photo, beyond the first scan batch); the exhausted-budget residual remains and is pinned, not promised, by `photos_search::browse_exhausted_budget_keeps_a_cursor_and_next_may_open_empty_or_partial_pins_the_residual_c2_case`: the cursor is kept and Next may open an empty or partial page; no stronger claim is made
 
 #### Scenario: Ranked window
 
