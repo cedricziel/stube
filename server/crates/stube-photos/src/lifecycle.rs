@@ -912,4 +912,155 @@ mod tests {
         t.file(db, &a_file, FILE_RESTORED).await;
         assert!(eligible(db, t.home, a).await);
     }
+
+    /// A tree whose index queue the test can read.
+    async fn queued_tree(db: &stube_db::Db) -> (Tree, Arc<crate::search::tests::Queue>) {
+        let queue = Arc::new(crate::search::tests::Queue::default());
+        let tree = Tree {
+            home: household(db, "Photos").await,
+            space: Uuid::now_v7(),
+            handler: crate::ingest::tests::handler_with_search(true, queue.clone()),
+        };
+        (tree, queue)
+    }
+
+    async fn set_state(db: &stube_db::Db, t: &Tree, asset: Uuid, state: &str) {
+        let mut tx = begin(db, t.home).await;
+        sqlx::query("UPDATE m_photos.assets SET state = $2 WHERE id = $1")
+            .bind(asset)
+            .bind(state)
+            .execute(tx.conn())
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+    }
+
+    /// What the end of `derive.rs` does: the `ready` update, which has no trash guard, then
+    /// the search sync.
+    async fn derive_ready(
+        db: &stube_db::Db,
+        t: &Tree,
+        queue: &Arc<crate::search::tests::Queue>,
+        asset: Uuid,
+    ) {
+        let mut tx = begin(db, t.home).await;
+        sqlx::query(
+            "UPDATE m_photos.assets SET state = 'ready', revision = revision + 1 \
+             WHERE id = $1 AND state IN ('pending', 'failed')",
+        )
+        .bind(asset)
+        .execute(tx.conn())
+        .await
+        .unwrap();
+        let ctx = crate::search::tests::ctx(queue);
+        crate::search::sync(&ctx, &mut tx, asset).await.unwrap();
+        tx.commit().await.unwrap();
+    }
+
+    fn documents_of(queue: &crate::search::tests::Queue, asset: Uuid) -> Vec<i64> {
+        let documents = queue.documents.lock().unwrap();
+        let of = documents.iter().filter(|doc| doc.id.uuid() == asset);
+        of.map(|doc| doc.revision).collect()
+    }
+
+    /// A photo that turned `ready` while its folder was trashed, after the folder restore
+    /// and before any per-file event: the row is eligible and has no document.
+    async fn revived_without_document(
+        db: &stube_db::Db,
+    ) -> (Tree, Arc<crate::search::tests::Queue>, Uuid, GlobalId) {
+        let (t, queue) = queued_tree(db).await;
+        let folder = Uuid::now_v7();
+        let (asset, file) = t.asset_at(db, "Root/P").await;
+        set_state(db, &t, asset, "pending").await;
+        t.folder(db, folder, "Root/P", FOLDER_TRASHED).await;
+        assert_eq!(t.marker(db, asset).await, Some(folder));
+
+        derive_ready(db, &t, &queue, asset).await;
+        assert_eq!(documents_of(&queue, asset), Vec::<i64>::new());
+        assert!(!eligible(db, t.home, asset).await, "still trashed");
+
+        t.folder(db, folder, "Root/P", FOLDER_RESTORED).await;
+        assert!(eligible(db, t.home, asset).await);
+        assert_eq!(documents_of(&queue, asset), Vec::<i64>::new());
+        (t, queue, asset, file)
+    }
+
+    #[tokio::test]
+    async fn a_photo_ready_in_a_trashed_folder_gets_its_document_from_the_per_file_restore() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let (t, queue, asset, file) = revived_without_document(db).await;
+
+        t.file(db, &file, FILE_RESTORED).await;
+
+        let current = revision(db, t.home, asset).await;
+        assert_eq!(documents_of(&queue, asset), [current]);
+    }
+
+    #[tokio::test]
+    async fn reindex_recovers_a_revived_row_with_the_document_the_restore_event_submits() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let (t, queue, asset, file) = revived_without_document(db).await;
+        let mut tx = begin(db, t.home).await;
+        let reindexed = crate::search::tests::reindexed(&mut tx).await;
+        drop(tx);
+
+        t.file(db, &file, FILE_RESTORED).await;
+
+        let documents = queue.documents.lock().unwrap().clone();
+        assert_eq!(documents.len(), 1);
+        assert_eq!(documents[0].id.uuid(), asset);
+        assert_eq!(reindexed, documents);
+    }
+
+    #[tokio::test]
+    async fn an_individually_trashed_row_stays_documentless_through_folder_file_and_reindex() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let (t, queue) = queued_tree(db).await;
+        let folder = Uuid::now_v7();
+        let (own, own_file) = t.asset_at(db, "Root/P").await;
+        let (inside, inside_file) = t.asset_at(db, "Root/P").await;
+        t.file(db, &own_file, FILE_TRASHED).await;
+        let removed = revision(db, t.home, own).await;
+
+        t.folder(db, folder, "Root/P", FOLDER_TRASHED).await;
+        assert_eq!(t.marker(db, own).await, None, "trashed on its own");
+        t.folder(db, folder, "Root/P", FOLDER_RESTORED).await;
+        t.file(db, &own_file, FILE_TRASHED).await;
+        t.file(db, &inside_file, FILE_RESTORED).await;
+
+        assert!(!eligible(db, t.home, own).await);
+        assert!(eligible(db, t.home, inside).await);
+        assert_eq!(documents_of(&queue, own), Vec::<i64>::new());
+        let removals = queue.removals.lock().unwrap().clone();
+        assert_eq!(removals, [(own, removed)]);
+        let mut tx = begin(db, t.home).await;
+        let reindexed = crate::search::tests::reindexed(&mut tx).await;
+        let ids: Vec<Uuid> = reindexed.iter().map(|doc| doc.id.uuid()).collect();
+        assert_eq!(ids, [inside]);
+    }
+
+    #[tokio::test]
+    async fn a_restored_row_left_pending_by_a_hookless_writer_is_not_submitted_until_ready() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let (t, queue) = queued_tree(db).await;
+        let (asset, file) = t.asset_at(db, "Root/P").await;
+        t.file(db, &file, FILE_TRASHED).await;
+        set_state(db, &t, asset, "pending").await;
+
+        t.file(db, &file, FILE_RESTORED).await;
+
+        assert_eq!(documents_of(&queue, asset), Vec::<i64>::new());
+        let current = revision(db, t.home, asset).await;
+        assert_eq!(
+            queue.removals.lock().unwrap().last(),
+            Some(&(asset, current))
+        );
+        derive_ready(db, &t, &queue, asset).await;
+        let ready = revision(db, t.home, asset).await;
+        assert_eq!(documents_of(&queue, asset), [ready]);
+    }
 }
