@@ -42,6 +42,10 @@ pub const SEARCH_PURGE_JOB: &str = "core.search-purge";
 /// The most rows one drain transaction claims.
 const BATCH: i64 = 200;
 
+/// The most ranked items one query shows over all its pages, and the depth whose lists
+/// feed the facet counts.
+const RANKED_SHOWN_CAP: usize = 200;
+
 /// The body length the drain retries with when PostgreSQL refuses the whole text as a
 /// `tsvector` (1 MiB).
 const TRUNCATED_BODY: usize = 64 * 1024;
@@ -664,7 +668,16 @@ impl SearchService {
         } else {
             self.authorize_candidates(tx, principal, &lists).await?
         };
-        let candidates: Vec<_> = lists.iter().flatten().cloned().collect();
+        let facet_depth = if ranked && visible.is_some() {
+            RANKED_SHOWN_CAP
+        } else {
+            usize::MAX
+        };
+        let candidates: Vec<_> = lists
+            .iter()
+            .flat_map(|list| list.iter().take(facet_depth))
+            .cloned()
+            .collect();
         let mut visible_pairs: BTreeSet<_> = visible.into_iter().flatten().cloned().collect();
         if visible.is_none() {
             visible_pairs.extend(
@@ -696,6 +709,12 @@ impl SearchService {
         })
     }
 
+    /// How deep a prefilter query retrieves and fuses: the shown cap plus the render budget.
+    fn ranked_depth(&self) -> usize {
+        RANKED_SHOWN_CAP
+            .saturating_add(usize::try_from(self.config.ranked_render_budget).unwrap_or(usize::MAX))
+    }
+
     async fn ranked_candidates(
         &self,
         tx: &mut stube_sdk::HouseholdTx,
@@ -713,7 +732,7 @@ impl SearchService {
                 .collect::<Vec<_>>()
         });
         let candidate_limit = if visible_ids.is_some() {
-            200
+            self.ranked_depth()
         } else {
             usize::try_from(self.config.scan_window).unwrap_or(usize::MAX)
         };
@@ -983,7 +1002,10 @@ impl SearchService {
         ))
     }
 
-    /// Renders the fused ranked list, skipping what an earlier page already showed.
+    /// Renders the fused ranked list in rounds of doubling size, skipping what an earlier
+    /// page already showed, until the page and its lookahead are found, the sequence ends
+    /// or the render budget is spent. Returns the page and whether a lookahead proved
+    /// that more follow.
     async fn ranked_page(
         &self,
         tx: &mut stube_sdk::HouseholdTx,
@@ -991,52 +1013,76 @@ impl SearchService {
         ordered: Vec<(Candidate, f32)>,
         previous_shown: &[u64],
     ) -> Result<(Vec<crate::render::RenderedHit>, bool), Problem> {
-        let snippets = crate::query::snippets(
-            tx,
-            context.language,
-            &context.query.text,
-            &ordered
-                .iter()
-                .map(|(candidate, _)| candidate.clone())
-                .collect::<Vec<_>>(),
-        )
-        .await
-        .map_err(|error| Problem::internal(&error))?;
-        let render_candidates: Vec<_> = ordered
+        let room = RANKED_SHOWN_CAP.saturating_sub(previous_shown.len());
+        let need = context.limit.min(room);
+        if need == 0 {
+            return Ok((Vec::new(), false));
+        }
+        let want = if need < room { need + 1 } else { need };
+        let budget = usize::try_from(self.config.ranked_render_budget).unwrap_or(usize::MAX);
+        let shown: BTreeSet<u64> = previous_shown.iter().copied().collect();
+        let unshown: Vec<&(Candidate, f32)> = ordered
+            .iter()
+            .filter(|(candidate, _)| {
+                global_id(candidate).is_some_and(|id| !shown.contains(&crate::cursor::id_hash(&id)))
+            })
+            .collect();
+        let mut hits = Vec::new();
+        let mut examined = 0;
+        let mut size = want;
+        while hits.len() < want {
+            let take = size.min(budget - examined).min(unshown.len() - examined);
+            if take == 0 {
+                break;
+            }
+            let round = &unshown[examined..examined + take];
+            hits.extend(self.render_round(context, round).await?);
+            examined += take;
+            size = take.saturating_mul(2);
+        }
+        let more = hits.len() > need;
+        hits.truncate(need);
+        let page: Vec<Candidate> = unshown[..examined]
+            .iter()
+            .filter(|(candidate, _)| hits.iter().any(|hit| hit.id.uuid() == candidate.object_id))
+            .map(|(candidate, _)| candidate.clone())
+            .collect();
+        let snippets = crate::query::snippets(tx, context.language, &context.query.text, &page)
+            .await
+            .map_err(|error| Problem::internal(&error))?;
+        for hit in &mut hits {
+            hit.snippet = snippets.get(&hit.id.uuid()).cloned().unwrap_or_default();
+        }
+        Ok((hits, more))
+    }
+
+    /// Resolves one round of ranked candidates, one summary call per object type, and
+    /// keeps those the resolvers answer, in rank order.
+    async fn render_round(
+        &self,
+        context: &QueryContext<'_>,
+        round: &[&(Candidate, f32)],
+    ) -> Result<Vec<crate::render::RenderedHit>, Problem> {
+        let candidates: Vec<_> = round
             .iter()
             .map(|(candidate, score)| crate::render::RenderCandidate {
                 candidate: candidate.clone(),
                 score: *score,
-                snippet: snippets
-                    .get(&candidate.object_id)
-                    .cloned()
-                    .unwrap_or_default(),
+                snippet: String::new(),
             })
             .collect();
-        let eligible: Vec<_> = render_candidates
-            .iter()
-            .filter_map(|candidate| {
-                Some(crate::cursor::RankedItem {
-                    id: global_id(&candidate.candidate)?,
-                    value: candidate.clone(),
-                })
-            })
-            .collect();
-        let render_candidates = crate::cursor::ranked_page(&eligible, previous_shown, 200)
-            .0
-            .into_iter()
-            .map(|item| item.value)
-            .collect::<Vec<_>>();
-        let ids: Vec<_> = render_candidates
+        let ids: Vec<_> = candidates
             .iter()
             .filter_map(|candidate| global_id(&candidate.candidate))
             .collect();
         let summaries = self
             .render_search_summaries(context.runtime, context.scope, &ids)
             .await?;
-        let rendered = crate::render::render_page(&render_candidates, &summaries, ids.len());
-        let more = rendered.len() > context.limit;
-        Ok((rendered.into_iter().take(context.limit).collect(), more))
+        Ok(crate::render::render_page(
+            &candidates,
+            &summaries,
+            ids.len(),
+        ))
     }
 
     /// Waits until `post_filter_floor_ms` have passed since `started`, adding nothing when
@@ -1182,12 +1228,12 @@ impl SearchService {
             }
         };
         let ordered = if results.ranked {
-            let path = if context.visible.is_some() {
-                crate::rank::FusionPath::Prefilter
+            let (path, cut) = if context.visible.is_some() {
+                (crate::rank::FusionPath::Prefilter, self.ranked_depth())
             } else {
-                crate::rank::FusionPath::PostFilter
+                (crate::rank::FusionPath::PostFilter, RANKED_SHOWN_CAP)
             };
-            Self::fuse_candidates(&results.lists[0], &results.lists[1], path, 200)
+            Self::fuse_candidates(&results.lists[0], &results.lists[1], path, cut)
         } else {
             results
                 .candidates
@@ -4386,34 +4432,98 @@ mod tests {
         }
     }
 
+    // Bounded ranked refill (tasks 2.2 and 2.5): a prefilter page walks the sequence in
+    // rounds past candidates the resolver omits, within the render budget.
+
     #[tokio::test]
-    async fn ranked_prefilter_201st_is_unreachable_until_refill() {
+    async fn ranked_refills_past_omitted_candidates_without_exceeding_the_result_limit() {
         let missing = refill_ids(1..=200).into_iter().collect();
         let (fixture, _) = refill_fixture(missing, false, |_| {}).await;
         refill_seed(&fixture, 201, serde_json::json!({})).await;
 
         let pages = refill_pages(&fixture, refill_listing(201), refill_query(20, None)).await;
 
-        assert_eq!(pages, [(Vec::new(), None)]);
+        assert_eq!(pages, [(refill_ids(201..=201), None)]);
     }
 
     #[tokio::test]
-    async fn ranked_prefilter_230_with_150_omitted_reaches_only_50_until_refill() {
+    async fn ranked_partial_page_after_omissions() {
+        let missing = refill_ids(1..=195).into_iter().collect();
+        let (fixture, _) = refill_fixture(missing, false, |_| {}).await;
+        refill_seed(&fixture, 205, serde_json::json!({})).await;
+
+        let pages = refill_pages(&fixture, refill_listing(205), refill_query(20, None)).await;
+
+        assert_eq!(pages, [(refill_ids(196..=205), None)]);
+    }
+
+    #[tokio::test]
+    async fn ranked_cursor_under_omissions_yields_a_non_empty_next_page() {
         let missing = refill_ids(1..=150).into_iter().collect();
         let (fixture, _) = refill_fixture(missing, false, |_| {}).await;
         refill_seed(&fixture, 230, serde_json::json!({})).await;
 
         let pages = refill_pages(&fixture, refill_listing(230), refill_query(20, None)).await;
 
-        assert_eq!(refill_sizes(&pages), [20, 20, 10]);
+        assert_eq!(refill_sizes(&pages), [20, 20, 20, 20]);
+        assert!(pages[..3].iter().all(|(_, cursor)| cursor.is_some()));
+        assert_eq!(pages[3].1, None);
+        assert_eq!(refill_items(&pages), refill_ids(151..=230));
+    }
+
+    #[tokio::test]
+    async fn ranked_pages_do_not_repeat_when_a_newer_document_is_indexed() {
+        let (fixture, _) = refill_fixture(BTreeSet::new(), false, |_| {}).await;
+        refill_seed(&fixture, 45, serde_json::json!({})).await;
+        let mut query = refill_query(10, None);
+        fixture.authz.listing(refill_listing(45)());
+        let first = fixture.search(query.clone()).await;
         assert_eq!(
-            pages
+            first
+                .items
                 .iter()
-                .map(|(_, cursor)| cursor.is_some())
+                .map(|hit| hit.id.uuid())
                 .collect::<Vec<_>>(),
-            [true, true, false]
+            refill_ids(1..=10)
         );
-        assert_eq!(refill_items(&pages), refill_ids(151..=200));
+
+        // A newer note outranks every earlier one and is indexed between the pages.
+        let newest = OffsetDateTime::from_unix_timestamp(1_700_001_000).unwrap();
+        fixture
+            .index_document(object(46), "alpha", newest, serde_json::json!({}))
+            .await;
+        fixture.authz.listing(refill_listing(46)());
+        query.cursor = first.next_cursor;
+        let second = fixture.search(query).await;
+
+        let mut expected = vec![object(46)];
+        expected.extend(refill_ids(11..=19));
+        assert_eq!(
+            second
+                .items
+                .iter()
+                .map(|hit| hit.id.uuid())
+                .collect::<Vec<_>>(),
+            expected
+        );
+    }
+
+    #[tokio::test]
+    async fn ranked_snippets_are_built_only_for_page_items() {
+        let missing = refill_ids(1..=400).into_iter().collect();
+        let (fixture, _) = refill_fixture(missing, false, |_| {}).await;
+        refill_seed(&fixture, 420, serde_json::json!({})).await;
+        fixture.authz.listing(refill_listing(420)());
+        let recorder = Arc::new(Mutex::new(Vec::new()));
+
+        let page = crate::query::SNIPPET_INPUT
+            .scope(recorder.clone(), fixture.search(refill_query(20, None)))
+            .await;
+
+        let ids: Vec<_> = page.items.iter().map(|hit| hit.id.uuid()).collect();
+        assert_eq!(ids, refill_ids(401..=420));
+        let received = recorder.lock().unwrap().clone();
+        assert_eq!(received, ids);
     }
 
     // Guards of group 2 (tasks 2.2, 2.3, 2.4 and 2.6) that are green before the rounds

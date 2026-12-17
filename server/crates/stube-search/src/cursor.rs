@@ -11,35 +11,6 @@ pub(crate) enum SearchCursor {
     Browse { updated_at: String, id: String },
 }
 
-#[derive(Debug, Clone, PartialEq)]
-pub(crate) struct RankedItem<T> {
-    pub(crate) id: GlobalId,
-    pub(crate) value: T,
-}
-
-pub(crate) fn ranked_page<T: Clone>(
-    candidates: &[RankedItem<T>],
-    shown: &[u64],
-    limit: usize,
-) -> (Vec<RankedItem<T>>, Vec<u64>, bool) {
-    let page: Vec<_> = candidates
-        .iter()
-        .filter(|item| !shown.contains(&id_hash(&item.id)))
-        .take(limit)
-        .cloned()
-        .collect();
-    let mut next_shown = shown.to_vec();
-    for hash in page.iter().map(|item| id_hash(&item.id)) {
-        if !next_shown.contains(&hash) {
-            next_shown.push(hash);
-        }
-    }
-    let more = candidates
-        .iter()
-        .any(|item| !next_shown.contains(&id_hash(&item.id)));
-    (page, next_shown, more)
-}
-
 pub(crate) fn id_hash(id: &GlobalId) -> u64 {
     id.to_string()
         .bytes()
@@ -162,47 +133,6 @@ mod tests {
     use stube_sdk::{FieldError, HouseholdId, Jti, PrincipalKind, Scopes};
 
     use super::*;
-
-    fn id(value: u128) -> GlobalId {
-        GlobalId::from_parts(
-            "files",
-            "file",
-            uuid::Uuid::parse_str(&format!("00000000-0000-7000-8000-{value:012x}")).unwrap(),
-        )
-        .unwrap()
-    }
-
-    #[test]
-    fn no_repeats_while_documents_are_indexed() {
-        let first = id(1);
-        let candidates = [
-            RankedItem {
-                id: id(3),
-                value: "new",
-            },
-            RankedItem {
-                id: first.clone(),
-                value: "shown",
-            },
-            RankedItem {
-                id: id(2),
-                value: "next",
-            },
-            RankedItem {
-                id: id(4),
-                value: "later",
-            },
-        ];
-
-        let (page, shown, more) = ranked_page(&candidates, &[id_hash(&first)], 2);
-
-        assert_eq!(
-            page.iter().map(|item| item.value).collect::<Vec<_>>(),
-            ["new", "next"]
-        );
-        assert!(more);
-        assert_eq!(shown, [id_hash(&first), id_hash(&id(3)), id_hash(&id(2))]);
-    }
 
     struct BoundCursors {
         state: Mutex<Option<(Principal, [u8; 32], Value)>>,
