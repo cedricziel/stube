@@ -649,4 +649,30 @@ mod tests {
     async fn without_a_named_block_nothing_runs() {
         assert!(proof_with(&|_| None).await.unwrap().is_none());
     }
+
+    #[test]
+    fn an_exact_arm_run_leaves_a_semantic_plan_for_each_ordering_page() {
+        let (record, expected) = template();
+        let pages = record.ordering.len();
+
+        assert_eq!(pages, 40);
+        assert_eq!(
+            bind_log(&record, &configured(&[]).unwrap(), &log_for(&expected)),
+            Ok(())
+        );
+        let run = configured(&[]).unwrap();
+        for dropped in [0, pages / 2, pages - 1] {
+            let marker = record.ordering[dropped].ordinal.to_string();
+            let without: Vec<Expect> = expected
+                .iter()
+                .filter(|e| !(e.statement == Statement::Semantic && e.marker == marker))
+                .cloned()
+                .collect();
+
+            assert!(
+                bind_log(&record, &run, &log_for(&without)).is_err(),
+                "ordering page {dropped} has no plan"
+            );
+        }
+    }
 }

@@ -19,14 +19,14 @@ use stube_sdk::{HouseholdId, Jti, Principal, PrincipalKind, Role};
 use uuid::Uuid;
 
 use crate::child::{DATABASE_URL, write_record_as};
-use crate::fixture::{Answer, EmbedderState, LatencyNotes, Mode, SPACE, search, seed};
+use crate::fixture::{Answer, EmbedderState, LatencyNotes, Mode, SPACE, search, search_page, seed};
 use crate::parity::Fixture;
 use crate::preflight::read_server_facts;
 use crate::proof::{
-    LexicalProbe, Listing, ListingKind, ProofRecord, ProofRequest, ProofRun, SeededCounts,
-    check_record, verify_proof_server,
+    LexicalProbe, Listing, ListingKind, ORDER_PAGE, ORDER_PAGES, OrderingPage, ProofRecord,
+    ProofRequest, ProofRun, SeededCounts, check_record, verify_proof_server,
 };
-use crate::seed::{Corpus, Doc, EXACT_TOTAL, HNSW_TOTAL, mark, rank_visible};
+use crate::seed::{Corpus, Doc, EXACT_TOTAL, HNSW_TOTAL, Hit, mark, rank_visible};
 use crate::stats::{QUERIES, Scenario};
 
 /// The marker token of query `query` in this run: `zq`, the nonce's letters and digits, then
@@ -239,6 +239,79 @@ pub(crate) fn prove(
         .collect()
 }
 
+/// The ids page `page` of the brute-force ranking holds: its items `page * 100` on, at most 100.
+pub(crate) fn expected_page(corpus: &Corpus, ranked: &[Hit], page: usize) -> Vec<Uuid> {
+    ranked
+        .iter()
+        .skip(page * ORDER_PAGE)
+        .take(ORDER_PAGE)
+        .map(|hit| corpus.doc(hit.index).object_id)
+        .collect()
+}
+
+/// What one ordering page found: its counts and whether `ids` are the ranking's page.
+pub(crate) fn ordering_page(
+    corpus: &Corpus,
+    ranked: &[Hit],
+    (query, page): (usize, usize),
+    ordinal: u16,
+    ids: &[Uuid],
+) -> OrderingPage {
+    OrderingPage {
+        query,
+        page,
+        ordinal,
+        within_distance: ranked.len() as u64,
+        returned: ids.len() as u64,
+        same_ids: ids == expected_page(corpus, ranked, page),
+    }
+}
+
+/// The semantic-only ordering proof: per query, `GET /api/v1/search?mode=semantic` for the first
+/// page of 100 and then the page the sealed cursor leads to, each page's ids against the
+/// brute-force ranking of that page's own marked vector. A rejected cursor is an error, never
+/// a pass.
+pub(crate) fn prove_ordering(
+    f: &Fixture,
+    token: &str,
+    state: &EmbedderState,
+    corpus: &Corpus,
+) -> Result<Vec<OrderingPage>, String> {
+    let visible = corpus.visible_docs();
+    let mut pages = Vec::new();
+    for query in 0..QUERIES {
+        let text = Corpus::term(query);
+        let mut cursor: Option<String> = None;
+        for page in 0..ORDER_PAGES {
+            let at = format!("ordering query {query} page {page}");
+            let before = state.calls();
+            let limit = u32::try_from(ORDER_PAGE).map_err(|_| "the page size left u32")?;
+            let answer = search_page(f, token, &text, Mode::Semantic, limit, cursor.as_deref())
+                .map_err(|why| format!("{at}: {why}"))?;
+            let consumed = state.calls() - before;
+            if consumed != 1 {
+                return Err(format!(
+                    "{at}: the request consumed {consumed} embedder calls"
+                ));
+            }
+            let ordinal = u16::try_from(before).map_err(|_| "the ordinal left u16")?;
+            let ranked = rank_visible(&visible, &mark(corpus.query_vector(query), ordinal));
+            pages.push(ordering_page(
+                corpus,
+                &ranked,
+                (query, page),
+                ordinal,
+                &answer.ids,
+            ));
+            cursor = answer.next_cursor;
+            if page + 1 < ORDER_PAGES && cursor.is_none() {
+                return Err(format!("{at}: the first page has no cursor to a second"));
+            }
+        }
+    }
+    Ok(pages)
+}
+
 /// Verifies the proof server, seeds, sends the marked requests and writes the record.
 pub(crate) async fn run(run: &ProofRun) -> Result<(), String> {
     let url = std::env::var(DATABASE_URL).map_err(|_| format!("{DATABASE_URL} is not set"))?;
@@ -255,7 +328,12 @@ pub(crate) async fn run(run: &ProofRun) -> Result<(), String> {
     let token = f.token("user", "core:read notes:read", "/api", f.home);
     let proved = prove_seeded(&f, &token, &state, &corpus, run).await;
     f.stop().await;
-    let (seeded, listing, requests) = proved?;
+    let Proved {
+        seeded,
+        listing,
+        requests,
+        ordering,
+    } = proved?;
     let record = ProofRecord {
         nonce: run.nonce.clone(),
         build: run.build,
@@ -267,9 +345,18 @@ pub(crate) async fn run(run: &ProofRun) -> Result<(), String> {
         seeded,
         listing,
         requests,
+        ordering,
     };
     check_record(&record, run)?;
     write_record_as(&run.record_path, &run.nonce, &record)
+}
+
+/// What a proof run found out, before it is made a record.
+struct Proved {
+    seeded: Vec<SeededCounts>,
+    listing: Listing,
+    requests: Vec<ProofRequest>,
+    ordering: Vec<OrderingPage>,
 }
 
 /// Seeds, reads the seeded counts of both households back, measures the explicit listing
@@ -280,7 +367,7 @@ async fn prove_seeded(
     state: &EmbedderState,
     corpus: &Corpus,
     run: &ProofRun,
-) -> Result<(Vec<SeededCounts>, Listing, Vec<ProofRequest>), String> {
+) -> Result<Proved, String> {
     seed(f, corpus).await?;
     let seeded = vec![
         read_counts(f, f.home).await?,
@@ -288,7 +375,17 @@ async fn prove_seeded(
     ];
     let listing = measure_listing(f, state, corpus).await?;
     let requests = prove(f, token, state, corpus, &run.nonce, run.scenario, &listing)?;
-    Ok((seeded, listing, requests))
+    let ordering = if run.scenario == Scenario::HybridExact {
+        prove_ordering(f, token, state, corpus)?
+    } else {
+        Vec::new()
+    };
+    Ok(Proved {
+        seeded,
+        listing,
+        requests,
+        ordering,
+    })
 }
 
 #[cfg(test)]
@@ -334,10 +431,35 @@ mod tests {
         );
     }
 
+    /// The ordering proof of `scenario` (the exact arm only), every page matching the ranking.
+    fn proved_ordering(
+        f: &Fixture,
+        token: &str,
+        state: &EmbedderState,
+        corpus: &Corpus,
+        scenario: Scenario,
+    ) -> Vec<OrderingPage> {
+        if scenario != Scenario::HybridExact {
+            return Vec::new();
+        }
+        let pages = prove_ordering(f, token, state, corpus)
+            .unwrap_or_else(|error| panic!("{}: {error}", scenario.name()));
+        assert_eq!(pages.len(), QUERIES * ORDER_PAGES);
+        for page in &pages {
+            assert!(
+                page.same_ids,
+                "query {} page {}: the semantic-only ids are not the brute-force ranking's",
+                page.query, page.page
+            );
+        }
+        pages
+    }
+
     fn answer(ids: std::ops::Range<u128>, scores: &[f64]) -> Answer {
         Answer {
             ids: ids.map(Uuid::from_u128).collect(),
             scores: scores.to_vec(),
+            next_cursor: None,
             micros: 0,
         }
     }
@@ -513,6 +635,7 @@ mod tests {
                 }
             }
             assert!(requests.iter().all(|r| r.visible == listing.matching));
+            let ordering = proved_ordering(&f, &token, &state, &corpus, scenario);
             let record = ProofRecord {
                 nonce: run.nonce.clone(),
                 build: run.build,
@@ -524,6 +647,7 @@ mod tests {
                 seeded: seeded.clone(),
                 listing: listing.clone(),
                 requests,
+                ordering,
             };
             check_record(&record, &run)
                 .unwrap_or_else(|error| panic!("{}: {error}", scenario.name()));
@@ -598,8 +722,67 @@ mod tests {
             seeded: vec![counts, read_counts(&f, f.other).await.unwrap()],
             listing,
             requests,
+            ordering: Vec::new(),
         };
         assert!(check_record(&record, &run).is_err());
         f.stop().await;
+    }
+
+    #[test]
+    fn a_page_of_the_ranking_is_its_hundred_items_from_its_own_offset() {
+        let corpus = Corpus::new(EXACT_TOTAL);
+        let visible = corpus.visible_docs();
+        let ranked = rank_visible(&visible, corpus.query_vector(0));
+        assert!(ranked.len() >= 2 * ORDER_PAGE);
+        let id = |position: usize| corpus.doc(ranked[position].index).object_id;
+
+        let first = expected_page(&corpus, &ranked, 0);
+        let second = expected_page(&corpus, &ranked, 1);
+
+        assert_eq!((first.len(), second.len()), (ORDER_PAGE, ORDER_PAGE));
+        assert_eq!(
+            (first[0], first[ORDER_PAGE - 1]),
+            (id(0), id(ORDER_PAGE - 1))
+        );
+        assert_eq!(
+            (second[0], second[ORDER_PAGE - 1]),
+            (id(ORDER_PAGE), id(2 * ORDER_PAGE - 1))
+        );
+        let past = ranked.len() / ORDER_PAGE + 1;
+        assert_eq!(expected_page(&corpus, &ranked, past), Vec::<Uuid>::new());
+    }
+
+    #[test]
+    fn a_page_is_the_rankings_only_when_its_ids_are_that_page_in_order() {
+        let corpus = Corpus::new(EXACT_TOTAL);
+        let ranked = rank_visible(&corpus.visible_docs(), corpus.query_vector(1));
+        let second = expected_page(&corpus, &ranked, 1);
+        let judged = |page: usize, ids: &[Uuid]| ordering_page(&corpus, &ranked, (1, page), 7, ids);
+
+        let right = judged(1, &second);
+        assert_eq!(
+            (
+                right.query,
+                right.page,
+                right.ordinal,
+                right.returned,
+                right.same_ids
+            ),
+            (1, 1, 7, ORDER_PAGE as u64, true)
+        );
+        assert_eq!(right.within_distance, ranked.len() as u64);
+        let mut swapped = second.clone();
+        swapped.swap(0, 1);
+        assert!(
+            !judged(1, &swapped).same_ids,
+            "the same ids in another order"
+        );
+        assert!(
+            !judged(0, &second).same_ids,
+            "the second page's ids on the first"
+        );
+        assert!(!judged(1, &second[1..]).same_ids, "a short page");
+        let short = judged(1, &second[1..]);
+        assert_eq!(short.returned, ORDER_PAGE as u64 - 1);
     }
 }
