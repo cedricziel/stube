@@ -88,7 +88,12 @@ async fn insert_asset(tx: &mut HouseholdTx, id: Uuid, file: Uuid) {
 /// A ready asset of `owner` carrying one distinct word in each indexed field, readable
 /// through its Files file; no document exists until a reindex runs.
 async fn seed_photo(f: &Fixture, owner: AccountId) -> (Uuid, Uuid) {
-    let (id, file) = (Uuid::now_v7(), Uuid::now_v7());
+    seed_photo_on(f, owner, Uuid::now_v7()).await
+}
+
+/// [`seed_photo`] on an existing Files file.
+async fn seed_photo_on(f: &Fixture, owner: AccountId, file: Uuid) -> (Uuid, Uuid) {
+    let id = Uuid::now_v7();
     let mut tx = ModuleTxSource::new(f.db().clone(), "photos")
         .unwrap()
         .begin(&TxScope::for_job(f.home, "photos.search-test"))
@@ -833,5 +838,131 @@ async fn a_word_of_the_file_name_finds_the_photo_and_the_folder_does_not() {
         assert_eq!(search(&f, &stranger, word), Vec::<String>::new(), "{word}");
     }
     assert_eq!(search(&f, &owner, "Trips"), Vec::<String>::new());
+    f.stop().await;
+}
+
+/// A Markdown file in the first space of `token`'s household, as the Files API creates it.
+fn create_file(f: &Fixture, token: &str, name: &str) -> Uuid {
+    let spaces = f.rest(token, "GET", "/api/files/v1/spaces", None);
+    assert_eq!(spaces.status, 200, "{}", spaces.text);
+    let root = spaces.body["items"][0]["root"].as_str().unwrap();
+    let headers = [
+        ("Upload-Complete", "?1".to_owned()),
+        ("Upload-Length", "5".to_owned()),
+        ("Content-Type", "text/markdown".to_owned()),
+    ];
+    let upload = f.rest_with_headers(token, "POST", "/api/v1/uploads", &headers, Some("hello"));
+    assert_eq!(upload.status, 201, "{}", upload.text);
+    let file = f.rest_with_idempotency(
+        token,
+        "POST",
+        "/api/files/v1/files",
+        Some(json!({"parent": root, "name": name, "blob": upload.body["blake3"]})),
+        &format!("photos-search-{name}"),
+    );
+    assert_eq!(file.status, 201, "{}", file.text);
+    Uuid::parse_str(
+        file.body["id"]
+            .as_str()
+            .unwrap()
+            .rsplit(':')
+            .next()
+            .unwrap(),
+    )
+    .unwrap()
+}
+
+/// A photo whose source is a Files file with a real share link, redeemed.
+struct Linked {
+    photo: Uuid,
+    link: GlobalId,
+    redeemed: String,
+    owner_token: String,
+}
+
+async fn linked_photo(f: &Fixture) -> Linked {
+    promote_admin(f).await;
+    let files = f.token(
+        "user",
+        "core:read core:write files:read files:write",
+        "/api",
+        f.home,
+    );
+    let file = create_file(f, &files, "IMG_4021.md");
+    let (photo, _) = seed_photo_on(f, f.account, file).await;
+    reindex(f);
+    let owner_token = user_token(f, f.account);
+    wait_for_hit(f, &owner_token, FIELDS[0], photo).await;
+
+    let object = GlobalId::from_parts("files", "file", file)
+        .unwrap()
+        .to_string();
+    let created = f.rest_with_idempotency(
+        &files,
+        "POST",
+        "/api/v1/share-links",
+        Some(json!({ "object": object, "role": "viewer" })),
+        &format!("photos-link-{}", Uuid::now_v7()),
+    );
+    assert_eq!(created.status, 201, "{}", created.text);
+    let link = created.body["id"].as_str().unwrap().parse().unwrap();
+    let redeem = f.rest_anonymous(
+        "POST",
+        "/api/v1/share-links/redeem",
+        Some(json!({"token": created.body["token"]})),
+    );
+    assert_eq!(redeem.status, 200, "{}", redeem.text);
+    let redeemed = redeem.body["access_token"].as_str().unwrap().to_owned();
+    Linked {
+        photo,
+        link,
+        redeemed,
+        owner_token,
+    }
+}
+
+/// The photo's words, ids and file name that no refusal may carry.
+fn assert_refused_without_leak(f: &Fixture, token: &str, linked: &Linked, label: &str) {
+    let reply = f.rest(
+        token,
+        "GET",
+        &format!("{PHOTO_SEARCH}&query=Marienplatz"),
+        None,
+    );
+    assert_eq!(reply.status, 403, "{label}: {}", reply.text);
+    assert_eq!(reply.problem(), "urn:stube:problem:forbidden", "{label}");
+    for secret in [
+        &linked.photo.to_string(),
+        "Marienplatz",
+        "IMG_4021",
+        "photos/asset",
+    ] {
+        assert!(!reply.text.contains(secret), "{label} leaks {secret}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn redeemed_files_source_link_token_gets_403_forbidden_problem() {
+    let f = fixture().await;
+    let linked = linked_photo(&f).await;
+
+    assert_refused_without_leak(&f, &linked.redeemed, &linked, "redeemed");
+    assert!(search(&f, &linked.owner_token, FIELDS[0]).contains(&global(linked.photo)));
+    f.stop().await;
+}
+
+/// A link token's `scope` claim is not trusted: the principal's scopes come from the persisted
+/// link (`<module>:read` of its object, `stube-authz/src/links.rs:918`, minted at
+/// `stube-identity/src/tokens/verify.rs:273`), so claiming `core:read photos:read` changes
+/// nothing and the token is refused like the real one. The summary provider's own omission of link
+/// principals is pinned at unit level by `summaries::tests::link_principal_gets_no_summary`.
+#[tokio::test(flavor = "multi_thread")]
+async fn files_source_link_token_with_forged_claims_is_refused_forbidden() {
+    let f = fixture().await;
+    let linked = linked_photo(&f).await;
+
+    let forged = f.link_token_with_scope(&linked.link, "core:read photos:read");
+    assert_refused_without_leak(&f, &forged, &linked, "forged");
+    assert!(search(&f, &linked.owner_token, FIELDS[0]).contains(&global(linked.photo)));
     f.stop().await;
 }
