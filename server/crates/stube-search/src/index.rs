@@ -3878,7 +3878,21 @@ mod tests {
     // `object(1)`, `object(2)`, ...; with identical text the lexical rank of
     // `object(n)` is `n`, because `updated_at` falls as `n` rises.
 
-    type RefillSeen = Arc<Mutex<Vec<Uuid>>>;
+    /// What the `RefillResolver`s were asked for: every id in call order, and the type and
+    /// size of each call.
+    #[derive(Default)]
+    struct RefillLog {
+        ids: Mutex<Vec<Uuid>>,
+        calls: Mutex<Vec<(&'static str, usize)>>,
+    }
+
+    impl RefillLog {
+        fn lock(&self) -> std::sync::LockResult<std::sync::MutexGuard<'_, Vec<Uuid>>> {
+            self.ids.lock()
+        }
+    }
+
+    type RefillSeen = Arc<RefillLog>;
 
     /// One page of a walk: the item ids and the next cursor.
     type RefillPage = (Vec<Uuid>, Option<String>);
@@ -3901,15 +3915,16 @@ mod tests {
         229, 150, 115, 189, 271, 116, 151, 230, 190, 117, 152, 118, 272, 231, 191, 153, 119, 120, 154, 192,
     ];
 
-    /// A resolver for `notes/note` that omits `missing` and records every id it is asked for.
+    /// A resolver for `kind` that omits `missing` and records every id it is asked for.
     struct RefillResolver {
+        kind: &'static str,
         missing: Arc<BTreeSet<Uuid>>,
         seen: RefillSeen,
     }
 
     impl ObjectResolver for RefillResolver {
         fn object_type(&self) -> &'static str {
-            "notes/note"
+            self.kind
         }
 
         fn resolve<'a>(
@@ -3922,13 +3937,14 @@ mod tests {
                 .lock()
                 .unwrap()
                 .extend(ids.iter().map(GlobalId::uuid));
+            self.seen.calls.lock().unwrap().push((self.kind, ids.len()));
             let summaries = ids
                 .iter()
                 .filter(|id| !self.missing.contains(&id.uuid()))
                 .map(|id| {
                     ObjectSummary::new(
                         id.clone(),
-                        "notes/note",
+                        self.kind,
                         format!("Note {}", id.uuid()),
                         "note",
                         at(),
@@ -3961,6 +3977,7 @@ mod tests {
         missing: Arc<BTreeSet<Uuid>>,
         seen: RefillSeen,
         embedder: bool,
+        memo: bool,
     }
 
     impl Module for RefillNotes {
@@ -3982,9 +3999,23 @@ mod tests {
                     .visibility("view"),
             );
             c.add::<Box<dyn ObjectResolver>>(Box::new(RefillResolver {
+                kind: "notes/note",
                 missing: self.missing.clone(),
                 seen: self.seen.clone(),
             }));
+            if self.memo {
+                c.add(SearchSource::new("notes/memo", Arc::new(NoDocuments)));
+                c.add(
+                    AuthzTypeDef::new("memo")
+                        .permission("view", Vec::<&str>::new())
+                        .visibility("view"),
+                );
+                c.add::<Box<dyn ObjectResolver>>(Box::new(RefillResolver {
+                    kind: "notes/memo",
+                    missing: self.missing.clone(),
+                    seen: self.seen.clone(),
+                }));
+            }
             if self.embedder {
                 c.add::<Box<dyn QueryEmbedder>>(Box::new(RefillEmbedder));
             }
@@ -4038,6 +4069,7 @@ mod tests {
         missing: BTreeSet<Uuid>,
         seen: &RefillSeen,
         embedder: bool,
+        memo: bool,
     ) -> AllContributions {
         let mut registry = Registry::default();
         registry
@@ -4045,6 +4077,7 @@ mod tests {
                 missing: Arc::new(missing),
                 seen: seen.clone(),
                 embedder,
+                memo,
             }))
             .unwrap();
         registry.provide(Capability::Search);
@@ -4067,8 +4100,18 @@ mod tests {
         embedder: bool,
         tune: impl FnOnce(&mut SearchConfig),
     ) -> (Fixture, RefillSeen) {
+        refill_fixture_of(missing, embedder, false, tune).await
+    }
+
+    /// `refill_fixture` that, with `memo`, also registers the `notes/memo` type.
+    async fn refill_fixture_of(
+        missing: BTreeSet<Uuid>,
+        embedder: bool,
+        memo: bool,
+        tune: impl FnOnce(&mut SearchConfig),
+    ) -> (Fixture, RefillSeen) {
         let seen = RefillSeen::default();
-        let contributions = refill_contributions(missing, &seen, embedder);
+        let contributions = refill_contributions(missing, &seen, embedder, memo);
         let authz = Arc::new(crate::testing::Grants::default());
         let test_db = TestDb::with_max_connections(5).await.unwrap();
         migrate(
@@ -4557,6 +4600,89 @@ mod tests {
         assert_eq!(pages.last().unwrap().1, None);
     }
 
+    // Rounds and the work bound (task 2.4). Round sizes count the ids handed to the
+    // summary step; the first round holds the page and one lookahead.
+
+    fn refill_round_sizes(seen: &RefillSeen) -> Vec<usize> {
+        refill_calls(seen)
+            .into_iter()
+            .map(|(_, size)| size)
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn ranked_round_sizes_double_within_the_budget() {
+        let missing = refill_ids(1..=400).into_iter().collect();
+        let (fixture, seen) = refill_fixture(missing, false, |_| {}).await;
+        refill_seed(&fixture, 600, serde_json::json!({})).await;
+
+        fixture.authz.listing(refill_listing(600)());
+
+        let page = fixture.search(refill_query(20, None)).await;
+
+        let ids: Vec<_> = page.items.iter().map(|hit| hit.id.uuid()).collect();
+        assert_eq!(ids, refill_ids(401..=420));
+        assert_eq!(refill_round_sizes(&seen), [21, 42, 84, 168, 285]);
+    }
+
+    #[tokio::test]
+    async fn ranked_round_sizes_are_clamped_to_the_budget_still_unspent() {
+        let missing = refill_ids(1..=300).into_iter().collect();
+        let (fixture, seen) = refill_fixture(missing, false, |config| {
+            config.ranked_render_budget = 200;
+        })
+        .await;
+        refill_seed(&fixture, 320, serde_json::json!({})).await;
+
+        let pages = refill_pages(&fixture, refill_listing(320), refill_query(20, None)).await;
+
+        assert_eq!(pages, [(Vec::new(), None)]);
+        assert_eq!(refill_round_sizes(&seen), [21, 42, 84, 53]);
+    }
+
+    #[tokio::test]
+    async fn ranked_round_stops_at_the_end_of_the_sequence() {
+        let missing = refill_ids(1..=25).into_iter().collect();
+        let (fixture, seen) = refill_fixture(missing, false, |_| {}).await;
+        refill_seed(&fixture, 25, serde_json::json!({})).await;
+
+        let pages = refill_pages(&fixture, refill_listing(25), refill_query(20, None)).await;
+
+        assert_eq!(pages, [(Vec::new(), None)]);
+        assert_eq!(refill_round_sizes(&seen), [21, 4]);
+    }
+
+    #[tokio::test]
+    async fn ranked_first_round_resolves_at_most_limit_plus_one_ids_across_types() {
+        let (fixture, seen) = refill_fixture_of(BTreeSet::new(), false, true, |_| {}).await;
+        refill_seed(&fixture, 60, serde_json::json!({})).await;
+        // Odd notes become memos: ranked memo, note, memo, ... with 30 of each type.
+        let memos: Vec<_> = (1..=60).filter(|n| n % 2 == 1).map(object).collect();
+        let notes: Vec<_> = (1..=60).filter(|n| n % 2 == 0).map(object).collect();
+        let mut tx = fixture.begin().await;
+        sqlx::query(
+            "UPDATE core.search_documents SET kind = 'notes/memo' WHERE object_id = ANY($1)",
+        )
+        .bind(&memos)
+        .execute(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        // `visible_ids` asks for `notes/memo` first, then `notes/note`.
+        fixture.authz.listings([
+            ListedObjects::page(memos, None),
+            ListedObjects::page(notes, None),
+        ]);
+
+        let page = fixture.search(refill_query(20, None)).await;
+
+        assert_eq!(page.items.len(), 20);
+        assert_eq!(
+            refill_calls(&seen),
+            [("notes/memo", 11), ("notes/note", 10)]
+        );
+    }
+
     #[tokio::test]
     async fn ranked_snippets_are_built_only_for_page_items() {
         let missing = refill_ids(1..=400).into_iter().collect();
@@ -4595,6 +4721,11 @@ mod tests {
     /// Every id the resolver was asked for, in call order, repeats included.
     fn refill_seen(seen: &RefillSeen) -> Vec<Uuid> {
         seen.lock().unwrap().clone()
+    }
+
+    /// The type and size of every resolver call, in call order.
+    fn refill_calls(seen: &RefillSeen) -> Vec<(&'static str, usize)> {
+        seen.calls.lock().unwrap().clone()
     }
 
     #[tokio::test]
