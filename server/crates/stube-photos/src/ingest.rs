@@ -562,6 +562,60 @@ async fn enqueue_restored(
     Ok(())
 }
 
+/// A folder trash marks the rows it trashes with its id; the restore revives only those.
+async fn toggle_folder(
+    ctx: &ModuleCtx,
+    tx: &mut HouseholdTx,
+    event: &EventEnvelope,
+) -> Result<(), ErrorCode> {
+    let path = event
+        .data
+        .get("path")
+        .and_then(serde_json::Value::as_str)
+        .ok_or_else(|| error_code("invalid-event"))?;
+    let space = event_space(event)?;
+    let trashed = event.type_ == FOLDER_TRASHED;
+    let rows: Vec<(Uuid, i64, bool, bool, bool)> = sqlx::query_as(
+        "UPDATE m_photos.assets SET trashed_at = CASE WHEN $3 THEN now() ELSE NULL END, \
+             trashed_by_folder = CASE WHEN $3 THEN $5 ELSE NULL END, \
+             revision = revision + 1, updated_at = now() \
+             WHERE household_id = $1 AND space_id = $4 \
+               AND (($3 AND trashed_at IS NULL \
+                     AND (folder_path = $2 OR left(folder_path, length($2) + 1) = $2 || '/')) \
+                 OR (NOT $3 AND trashed_by_folder = $5)) \
+             RETURNING id, content_version, state = 'pending', state = 'ready', \
+               (motion_of IS NOT NULL OR EXISTS ( \
+                  SELECT 1 FROM m_photos.assets clip \
+                  WHERE clip.household_id = $1 AND clip.motion_of = m_photos.assets.id))",
+    )
+    .bind(tx.household())
+    .bind(path)
+    .bind(trashed)
+    .bind(space)
+    .bind(event.subject.uuid())
+    .fetch_all(tx.conn())
+    .await
+    .map_err(|error| storage_error(&error))?;
+    // Trashing frees a partner only for an asset in a stored pair, so only those
+    // are seeds and the cost follows the number of pairs. Restoring can create
+    // pairs for any ready asset, in jobs of at most 64 seeds each; a pending one
+    // is seeded by derive once it is ready.
+    let seeds: Vec<Uuid> = rows
+        .iter()
+        .filter(|(_, _, _, ready, paired)| if trashed { *paired } else { *ready })
+        .map(|(asset, ..)| *asset)
+        .collect();
+    let changed = rows
+        .into_iter()
+        .map(|(asset, version, pending, ..)| (asset, version, pending))
+        .collect();
+    enqueue_restored(ctx, tx, changed, trashed).await?;
+    if !seeds.is_empty() {
+        crate::pairing_job::enqueue_pair(ctx, tx, &seeds).await?;
+    }
+    Ok(())
+}
+
 async fn handle_lifecycle(
     ctx: &ModuleCtx,
     tx: &mut HouseholdTx,
@@ -574,7 +628,7 @@ async fn handle_lifecycle(
             let trashed = event.type_ == FILE_TRASHED;
             let changed: Vec<(Uuid, i64, bool)> = sqlx::query_as(
                 "UPDATE m_photos.assets SET trashed_at = CASE WHEN $3 THEN now() ELSE NULL END, \
-                 revision = revision + 1, updated_at = now() \
+                 trashed_by_folder = NULL, revision = revision + 1, updated_at = now() \
                  WHERE household_id = $1 AND file_id = $2 \
                    AND (($3 AND trashed_at IS NULL) OR (NOT $3 AND trashed_at IS NOT NULL)) \
                  RETURNING id, content_version, state = 'pending'",
@@ -595,51 +649,7 @@ async fn handle_lifecycle(
         }
         FILE_DELETED => delete_file(ctx, tx, scope, event).await,
         FOLDER_UPDATED | FOLDER_MOVED => move_folder(tx, event).await,
-        FOLDER_TRASHED | FOLDER_RESTORED => {
-            let path = event
-                .data
-                .get("path")
-                .and_then(serde_json::Value::as_str)
-                .ok_or_else(|| error_code("invalid-event"))?;
-            let space = event_space(event)?;
-            let trashed = event.type_ == FOLDER_TRASHED;
-            let rows: Vec<(Uuid, i64, bool, bool, bool)> = sqlx::query_as(
-                "UPDATE m_photos.assets SET trashed_at = CASE WHEN $3 THEN now() ELSE NULL END, \
-                 revision = revision + 1, updated_at = now() \
-                 WHERE household_id = $1 AND space_id = $4 \
-                   AND (folder_path = $2 OR left(folder_path, length($2) + 1) = $2 || '/') \
-                   AND (($3 AND trashed_at IS NULL) OR (NOT $3 AND trashed_at IS NOT NULL)) \
-                 RETURNING id, content_version, state = 'pending', state = 'ready', \
-                   (motion_of IS NOT NULL OR EXISTS ( \
-                      SELECT 1 FROM m_photos.assets clip \
-                      WHERE clip.household_id = $1 AND clip.motion_of = m_photos.assets.id))",
-            )
-            .bind(tx.household())
-            .bind(path)
-            .bind(trashed)
-            .bind(space)
-            .fetch_all(tx.conn())
-            .await
-            .map_err(|error| storage_error(&error))?;
-            // Trashing frees a partner only for an asset in a stored pair, so only those
-            // are seeds and the cost follows the number of pairs. Restoring can create
-            // pairs for any ready asset, in jobs of at most 64 seeds each; a pending one
-            // is seeded by derive once it is ready.
-            let seeds: Vec<Uuid> = rows
-                .iter()
-                .filter(|(_, _, _, ready, paired)| if trashed { *paired } else { *ready })
-                .map(|(asset, ..)| *asset)
-                .collect();
-            let changed = rows
-                .into_iter()
-                .map(|(asset, version, pending, ..)| (asset, version, pending))
-                .collect();
-            enqueue_restored(ctx, tx, changed, trashed).await?;
-            if !seeds.is_empty() {
-                crate::pairing_job::enqueue_pair(ctx, tx, &seeds).await?;
-            }
-            Ok(())
-        }
+        FOLDER_TRASHED | FOLDER_RESTORED => toggle_folder(ctx, tx, event).await,
         FOLDER_DELETED => {
             let path = event
                 .data
@@ -4944,7 +4954,17 @@ pub(crate) mod tests {
         kind: &str,
         data: serde_json::Value,
     ) -> EventEnvelope {
-        let folder = GlobalId::from_parts("files", "folder", Uuid::now_v7()).unwrap();
+        folder_event_by(home, Uuid::now_v7(), kind, data)
+    }
+
+    /// A folder event whose subject is `folder`, so a trash and its restore name one folder.
+    fn folder_event_by(
+        home: stube_sdk::HouseholdId,
+        folder: Uuid,
+        kind: &str,
+        data: serde_json::Value,
+    ) -> EventEnvelope {
+        let folder = GlobalId::from_parts("files", "folder", folder).unwrap();
         EventEnvelope::new(
             EventId::new(),
             home,
@@ -4998,25 +5018,33 @@ pub(crate) mod tests {
         let pair = seed_live_pair(db, home).await;
         let ready = seed_in_camera(db, home, &["A.JPG", "B.JPG"]).await;
         let pending = seed_in_camera(db, home, &["P1.JPG", "P2.JPG"]).await;
+        let folder = Uuid::now_v7();
         let mut tx = begin(db, home).await;
         sqlx::query(
-            "UPDATE m_photos.assets SET state = 'pending', trashed_at = now() WHERE id = ANY($1)",
+            "UPDATE m_photos.assets SET state = 'pending', trashed_at = now(), \
+             trashed_by_folder = $2 WHERE id = ANY($1)",
         )
         .bind(&pending)
+        .bind(folder)
         .execute(tx.conn())
         .await
         .unwrap();
-        sqlx::query("UPDATE m_photos.assets SET trashed_at = now() WHERE id = ANY($1)")
-            .bind([vec![pair.still, pair.clip], ready.clone()].concat())
-            .execute(tx.conn())
-            .await
-            .unwrap();
+        sqlx::query(
+            "UPDATE m_photos.assets SET trashed_at = now(), trashed_by_folder = $2 \
+             WHERE id = ANY($1)",
+        )
+        .bind([vec![pair.still, pair.clip], ready.clone()].concat())
+        .bind(folder)
+        .execute(tx.conn())
+        .await
+        .unwrap();
         tx.commit().await.unwrap();
         let jobs = Arc::new(JobsRecorder::default());
         let handler = gated_handler(true, jobs.clone());
 
-        let event = folder_event(
+        let event = folder_event_by(
             home,
+            folder,
             FOLDER_RESTORED,
             json!({"path": "Camera", "space": Uuid::nil()}),
         );
@@ -5034,18 +5062,24 @@ pub(crate) mod tests {
         let names: Vec<String> = (0..130).map(|n| format!("P{n}.JPG")).collect();
         let names: Vec<&str> = names.iter().map(String::as_str).collect();
         let ids = seed_in_camera(db, home, &names).await;
+        let folder = Uuid::now_v7();
         let mut tx = begin(db, home).await;
-        sqlx::query("UPDATE m_photos.assets SET trashed_at = now() WHERE id = ANY($1)")
-            .bind(&ids)
-            .execute(tx.conn())
-            .await
-            .unwrap();
+        sqlx::query(
+            "UPDATE m_photos.assets SET trashed_at = now(), trashed_by_folder = $2 \
+             WHERE id = ANY($1)",
+        )
+        .bind(&ids)
+        .bind(folder)
+        .execute(tx.conn())
+        .await
+        .unwrap();
         tx.commit().await.unwrap();
         let jobs = Arc::new(JobsRecorder::default());
         let handler = gated_handler(true, jobs.clone());
 
-        let event = folder_event(
+        let event = folder_event_by(
             home,
+            folder,
             FOLDER_RESTORED,
             json!({"path": "Camera", "space": Uuid::nil()}),
         );
@@ -5183,9 +5217,11 @@ pub(crate) mod tests {
             .unwrap()
         };
 
+        let folder = Uuid::now_v7();
         for (kind, expected) in [(FOLDER_TRASHED, None), (FOLDER_RESTORED, Some(pair.still))] {
             jobs.0.lock().unwrap().clear();
-            let event = folder_event(home, kind, json!({"path": "Camera", "space": Uuid::nil()}));
+            let data = json!({"path": "Camera", "space": Uuid::nil()});
+            let event = folder_event_by(home, folder, kind, data);
             deliver(db, handler.as_ref(), &event).await;
             let payloads: Vec<String> = jobs
                 .0
@@ -5268,7 +5304,17 @@ pub(crate) mod tests {
         kind: &str,
         data: serde_json::Value,
     ) -> EventEnvelope {
-        let folder = GlobalId::from_parts("files", "folder", Uuid::now_v7()).unwrap();
+        space_folder_event_by(home, Uuid::now_v7(), kind, data)
+    }
+
+    /// A folder event whose subject is `folder`, so a trash and its restore name one folder.
+    fn space_folder_event_by(
+        home: stube_sdk::HouseholdId,
+        folder: Uuid,
+        kind: &str,
+        data: serde_json::Value,
+    ) -> EventEnvelope {
+        let folder = GlobalId::from_parts("files", "folder", folder).unwrap();
         EventEnvelope::new(
             EventId::new(),
             home,
@@ -5352,16 +5398,22 @@ pub(crate) mod tests {
         let home = household(db, "Photos").await;
         let two = seed_two_spaces(db, home).await;
         let mut tx = begin(db, home).await;
-        sqlx::query("UPDATE m_photos.assets SET trashed_at = now() WHERE household_id = $1")
-            .bind(home)
-            .execute(tx.conn())
-            .await
-            .unwrap();
+        let folder = Uuid::now_v7();
+        sqlx::query(
+            "UPDATE m_photos.assets SET trashed_at = now(), trashed_by_folder = $2 \
+             WHERE household_id = $1",
+        )
+        .bind(home)
+        .bind(folder)
+        .execute(tx.conn())
+        .await
+        .unwrap();
         tx.commit().await.unwrap();
         let handler = folder_handler(Arc::default());
 
-        let event = space_folder_event(
+        let event = space_folder_event_by(
             home,
+            folder,
             FOLDER_RESTORED,
             json!({"path": "Trips/2024", "space": two.space_a}),
         );
@@ -5650,10 +5702,12 @@ pub(crate) mod tests {
         let handler = gated_handler(true, jobs.clone());
         let mut expected = vec![in_a.still, in_a.clip];
         expected.sort();
+        let folder = Uuid::now_v7();
 
         for kind in [FOLDER_TRASHED, FOLDER_RESTORED] {
             jobs.0.lock().unwrap().clear();
-            let event = folder_event(home, kind, json!({"path": "Camera", "space": Uuid::nil()}));
+            let data = json!({"path": "Camera", "space": Uuid::nil()});
+            let event = folder_event_by(home, folder, kind, data);
             deliver(db, handler.as_ref(), &event).await;
 
             let mut seeds: Vec<Uuid> = pair_seeds(&jobs).into_iter().flatten().collect();

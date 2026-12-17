@@ -693,6 +693,7 @@ mod tests {
         deliver(db, handler.as_ref(), &folder_event(&f, FOLDER_RESTORED)).await;
 
         restored(db, &f, &queue).await;
+        assert!(!eligible(db, f.home, f.files[1].0).await);
     }
 
     #[tokio::test]
@@ -708,5 +709,207 @@ mod tests {
 
         let removed = queue.removals.lock().unwrap().clone();
         assert!(!removed.iter().any(|r| r.0 == f.files[2].0), "{removed:?}");
+    }
+
+    /// Folders by id and path in one space, for the nested and path-reuse cases.
+    struct Tree {
+        home: stube_sdk::HouseholdId,
+        space: Uuid,
+        handler: Arc<dyn stube_sdk::events::EventHandler>,
+    }
+
+    async fn tree(db: &stube_db::Db) -> Tree {
+        let queue = Arc::new(crate::search::tests::Queue::default());
+        Tree {
+            home: household(db, "Photos").await,
+            space: Uuid::now_v7(),
+            handler: crate::ingest::tests::handler_with_search(true, queue),
+        }
+    }
+
+    impl Tree {
+        async fn asset_at(&self, db: &stube_db::Db, path: &str) -> (Uuid, GlobalId) {
+            use crate::search::tests::{READY, insert};
+            let id = Uuid::now_v7();
+            let mut tx = begin(db, self.home).await;
+            let file = insert(&mut tx, id, &READY).await;
+            sqlx::query("UPDATE m_photos.assets SET space_id = $2, folder_path = $3 WHERE id = $1")
+                .bind(id)
+                .bind(self.space)
+                .bind(path)
+                .execute(tx.conn())
+                .await
+                .unwrap();
+            tx.commit().await.unwrap();
+            (id, GlobalId::from_parts("files", "file", file).unwrap())
+        }
+
+        async fn folder(&self, db: &stube_db::Db, id: Uuid, path: &str, kind: &str) {
+            let node = GlobalId::from_parts("files", "folder", id).unwrap();
+            let data = json!({"path": path, "space": self.space});
+            let event = EventEnvelope::new(
+                EventId::new(),
+                self.home,
+                "files",
+                kind,
+                node,
+                data,
+                OffsetDateTime::now_utc(),
+            );
+            deliver(db, self.handler.as_ref(), &event).await;
+        }
+
+        async fn file(&self, db: &stube_db::Db, file: &GlobalId, kind: &str) {
+            let event = file_event(self.home, file, "image/jpeg", "managed", kind);
+            deliver(db, self.handler.as_ref(), &event).await;
+        }
+
+        async fn marker(&self, db: &stube_db::Db, asset: Uuid) -> Option<Uuid> {
+            let mut tx = begin(db, self.home).await;
+            sqlx::query_scalar("SELECT trashed_by_folder FROM m_photos.assets WHERE id = $1")
+                .bind(asset)
+                .fetch_one(tx.conn())
+                .await
+                .unwrap()
+        }
+
+        /// How many rows a reindex would submit.
+        async fn reindexable(&self, db: &stube_db::Db) -> i64 {
+            let mut tx = begin(db, self.home).await;
+            sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+                "SELECT count(*) FROM m_photos.assets WHERE {}",
+                crate::search::ELIGIBLE
+            )))
+            .fetch_one(tx.conn())
+            .await
+            .unwrap()
+        }
+    }
+
+    #[tokio::test]
+    async fn folder_restore_alone_revives_no_individually_trashed_row() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let queue = Arc::new(crate::search::tests::Queue::default());
+        let handler = crate::ingest::tests::handler_with_search(true, queue.clone());
+        let f = trashed_folder(db, handler.as_ref()).await;
+
+        deliver(db, handler.as_ref(), &folder_event(&f, FOLDER_RESTORED)).await;
+
+        assert!(!eligible(db, f.home, f.files[0].0).await);
+        assert!(!eligible(db, f.home, f.files[1].0).await);
+        assert!(
+            eligible(db, f.home, f.files[2].0).await,
+            "the folder's own row"
+        );
+        let mut tx = begin(db, f.home).await;
+        let reindexed: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+            "SELECT count(*) FROM m_photos.assets WHERE {}",
+            crate::search::ELIGIBLE
+        )))
+        .fetch_one(tx.conn())
+        .await
+        .unwrap();
+        assert_eq!(reindexed, 1);
+    }
+
+    #[tokio::test]
+    async fn restoring_a_parent_keeps_a_separately_trashed_child_folder_trashed() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let t = tree(db).await;
+        let (parent, child) = (Uuid::now_v7(), Uuid::now_v7());
+        let (p1, p1_file) = t.asset_at(db, "Root/P").await;
+        let (c1, c1_file) = t.asset_at(db, "Root/P/C").await;
+        t.folder(db, child, "Root/P/C", FOLDER_TRASHED).await;
+        t.folder(db, parent, "Root/P", FOLDER_TRASHED).await;
+
+        // Only the folder handler ran: the pump's per-file events were lost.
+        t.folder(db, parent, "Root/P", FOLDER_RESTORED).await;
+
+        assert!(eligible(db, t.home, p1).await);
+        assert!(!eligible(db, t.home, c1).await);
+        assert_eq!(t.reindexable(db).await, 1, "a reindex submits only P's row");
+        assert_eq!(t.marker(db, c1).await, Some(child));
+
+        // The pump's Trashed for a row that is already trashed keeps its marker.
+        t.file(db, &c1_file, FILE_TRASHED).await;
+        t.file(db, &p1_file, FILE_RESTORED).await;
+        assert_eq!(t.marker(db, c1).await, Some(child));
+        assert!(!eligible(db, t.home, c1).await);
+
+        t.folder(db, child, "Root/P/C", FOLDER_RESTORED).await;
+        assert!(eligible(db, t.home, c1).await);
+        assert_eq!(t.marker(db, c1).await, None);
+    }
+
+    #[tokio::test]
+    async fn a_per_file_restore_clears_the_marker_and_a_self_trashed_row_survives_a_folder_restore()
+    {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let t = tree(db).await;
+        let folder = Uuid::now_v7();
+        let (a, a_file) = t.asset_at(db, "Root/P").await;
+        t.folder(db, folder, "Root/P", FOLDER_TRASHED).await;
+        assert_eq!(t.marker(db, a).await, Some(folder));
+
+        t.file(db, &a_file, FILE_RESTORED).await;
+        assert!(eligible(db, t.home, a).await);
+        assert_eq!(t.marker(db, a).await, None);
+
+        t.file(db, &a_file, FILE_TRASHED).await;
+        t.folder(db, folder, "Root/P", FOLDER_RESTORED).await;
+        assert!(!eligible(db, t.home, a).await, "trashed on its own");
+    }
+
+    #[tokio::test]
+    async fn a_folder_restore_follows_the_folder_id_not_the_path_or_the_space() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let t = tree(db).await;
+        let (first, second) = (Uuid::now_v7(), Uuid::now_v7());
+        let (a, _) = t.asset_at(db, "Root/P").await;
+        t.folder(db, first, "Root/P", FOLDER_TRASHED).await;
+        let (b, _) = t.asset_at(db, "Root/P").await;
+        t.folder(db, second, "Root/P", FOLDER_TRASHED).await;
+        let elsewhere = Tree {
+            space: Uuid::now_v7(),
+            home: t.home,
+            handler: t.handler.clone(),
+        };
+
+        elsewhere.folder(db, first, "Root/P", FOLDER_RESTORED).await;
+        assert!(!eligible(db, t.home, a).await, "another space");
+        t.folder(db, first, "Root/P", FOLDER_RESTORED).await;
+
+        assert!(eligible(db, t.home, a).await);
+        assert!(
+            !eligible(db, t.home, b).await,
+            "another folder at the same path"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_row_trashed_before_the_marker_fails_closed_until_its_per_file_restore() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let t = tree(db).await;
+        let folder = Uuid::now_v7();
+        let (a, a_file) = t.asset_at(db, "Root/P").await;
+        let mut tx = begin(db, t.home).await;
+        sqlx::query("UPDATE m_photos.assets SET trashed_at = now() WHERE id = $1")
+            .bind(a)
+            .execute(tx.conn())
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+        assert_eq!(t.marker(db, a).await, None, "a legacy row");
+
+        t.folder(db, folder, "Root/P", FOLDER_RESTORED).await;
+        assert!(!eligible(db, t.home, a).await);
+
+        t.file(db, &a_file, FILE_RESTORED).await;
+        assert!(eligible(db, t.home, a).await);
     }
 }
