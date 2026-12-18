@@ -18,6 +18,7 @@ export 'src/states/stube_loading.dart';
 export 'src/states/stube_message_block.dart';
 export 'src/states/stube_offline_banner.dart';
 export 'src/states/stube_problem_view.dart';
+export 'src/states/stube_toast.dart';
 export 'src/stube_icon.dart';
 export 'src/theme/stube_theme.dart';
 export 'src/theme/tokens.dart';
