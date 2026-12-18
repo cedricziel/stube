@@ -180,7 +180,7 @@ One host serves one account and household: after `ended`, or when either
 changes, the app builds a new controller, handoff and host and calls
 `dispose()` on the old ones. General wires all of this for Files
 (`clients/apps/general/lib/modules/web_module_mount.dart`, task 25.5); its
-toast needs `ModuleWebViewHost.onToast` and `showStubeToast` (task 24.3c). Left
+toast needs `ModuleWebViewHost.onToast` and `showStubeToast` (task 24.3b.1). Left
 open: the services above, mounting a `backgrounds` entry, and the session
 cookie and gateway CSRF behaviour on a device.
 
