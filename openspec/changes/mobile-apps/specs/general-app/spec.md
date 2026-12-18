@@ -97,6 +97,11 @@ The General app SHALL build its destinations from the `surface.nav` entries of t
 - **WHEN** the app receives the `dev.stube.core.module.*` state event for music
 - **THEN** the destination disappears without waiting for a foreground refresh
 
+#### Scenario: A module the app cannot host yet
+
+- **WHEN** the person opens the Files destination and the app has neither a native package nor a web host for it
+- **THEN** the page shows Files' mode "Browser", its link base and "Open in browser", which opens `<public_url>/app/files` in the platform browser, and no "later release" notice
+
 #### Scenario: Household with no navigation modules
 
 - **WHEN** no enabled module has a nav entry
@@ -135,6 +140,21 @@ Settings SHALL contain a "Modules" screen listing every enabled module with its 
 
 - **WHEN** the household's module list marks a module as not enabled
 - **THEN** the Modules screen does not list it and offers no link for it
+
+#### Scenario: Reached from Settings
+
+- **WHEN** the person opens Settings and taps "Modules"
+- **THEN** the screen lists every enabled module of the signed-in household, including one with no navigation entry, from the same module list as the navigation, and Back returns to Settings
+
+#### Scenario: Actions follow the list
+
+- **WHEN** a refresh no longer lists a module, answers 403 or 401, or the account changes
+- **THEN** that module's destination, row, link and any "could not be opened" message are gone, and no "Open in browser" action remains for it
+
+#### Scenario: A refresh fails but the list is still good
+
+- **WHEN** a refresh fails for another reason, such as the server being unreachable
+- **THEN** the destinations and rows from the last good list stay, with a quiet "Couldn't refresh your apps." message
 
 ### Requirement: Links in the web URL scheme open in the app
 
