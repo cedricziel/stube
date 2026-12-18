@@ -196,12 +196,22 @@ bool photosSearchSupported(
 /// Account-bound Photos search for one session.
 ///
 /// Like `PhotosLibraryClient`, each call is tied to the session and the screen generation at the
-/// time it starts, and it never signs the account out: a terminal 401 reaches
-/// [onReauthenticationRequired] and the caller. It sends only while [snapshot] confirms Photos
-/// search for this session's own (origin, account), reading nothing else about support. That
-/// support is part of every call's freshness, so losing it after a 401 stops the token refresh
-/// and the replay, exactly as a changed generation does. Thumbnails and previews follow the same
-/// rule.
+/// time it starts, and it never signs the account out.
+///
+/// Support is read from [snapshot] only, never from stored server info, `lastKnown` or
+/// `offered`: the search and the household probe send only while the current snapshot confirms
+/// `photos/asset` for this session's own (origin, account). The check runs immediately before
+/// every actual send of those requests, including the replay after a token refresh. A token
+/// refresh that a 401 started may therefore still complete, but support lost meanwhile sends
+/// nothing and the call ends with [PhotosSearchUnavailable].
+///
+/// Thumbnails and previews are account-bound and generation-bound only, not gated on the
+/// snapshot, so images for results already on screen keep loading.
+///
+/// A terminal 401 with the `unauthenticated` problem reaches [onReauthenticationRequired] once.
+/// If that callback advances the screen generation, the in-flight call is stale and its
+/// completion is dropped with a [StateError]; otherwise it ends with
+/// [PhotosSearchFailureKind.reauthenticationRequired]. Neither signs the account out.
 class PhotosSearchClient {
   /// Creates a client for [session]; a null session, or one without an account, sends nothing.
   PhotosSearchClient({
