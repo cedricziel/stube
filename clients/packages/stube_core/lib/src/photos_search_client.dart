@@ -132,7 +132,7 @@ class PhotosSearchClient {
           await CoreApi(
             StubeClient(
               baseUrl: session.server.origin,
-              httpClient: _httpClient,
+              httpClient: _SupportGuardedClient(_httpClient, () => canSearch),
               auth: AccountSessionAuthHandler(
                 session,
                 isCurrent: _isCurrent,
@@ -231,5 +231,23 @@ class PhotosSearchClient {
       throw FormatException('Not a Photos asset id', id);
     }
     return local;
+  }
+}
+
+/// Sends a search request only while [allowed] still holds when the request is about to leave.
+///
+/// Every actual transport send of a search passes through here, the replay after a successful
+/// token refresh included, so support lost during the refresh sends nothing. Throws
+/// [PhotosSearchUnavailable] instead of sending.
+final class _SupportGuardedClient extends http.BaseClient {
+  _SupportGuardedClient(this._inner, this._allowed);
+
+  final http.Client _inner;
+  final bool Function() _allowed;
+
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) async {
+    if (!_allowed()) throw const PhotosSearchUnavailable();
+    return _inner.send(request);
   }
 }
