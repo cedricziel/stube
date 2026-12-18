@@ -194,6 +194,31 @@ The webview SHALL load only same-origin content from the server's `public_url`, 
 - **WHEN** a module page navigates to `/oauth/authorize`
 - **THEN** the webview cancels the navigation and the app starts sign-in in the platform browser
 
+#### Scenario: Account page inside the webview
+
+- **WHEN** a module page navigates to `/account/security`, `/login` or `/bff/login`
+- **THEN** the webview cancels the navigation and the page opens in the platform browser
+
+#### Scenario: Frame cannot reach the browser
+
+- **WHEN** a frame other than the main frame requests another origin or one of the server's sign-in pages
+- **THEN** the navigation is refused and no browser opens
+
+#### Scenario: Unsupported scheme
+
+- **WHEN** a module page navigates to a `javascript:`, `data:`, `file:`, `intent:`, `tel:` or `mailto:` URL, or to a URL that carries credentials
+- **THEN** the webview refuses it and nothing else opens
+
+#### Scenario: Handoff URL stays in the webview's own request
+
+- **WHEN** any page navigates to `/bff/handoff` or `/bff/handoff/done`
+- **THEN** the navigation is refused and neither the platform browser nor any other app receives that URL
+
+#### Scenario: Session revoked while a module is open
+
+- **WHEN** the server answers the webview 401 from its own origin after the app's session family was revoked
+- **THEN** the webview's cookies are cleared, its page is blank and the app shows "Sign in again"; a 401 from another origin changes nothing
+
 ### Requirement: Background surfaces stay alive
 
 A module that starts a background surface through `ctx.background.start` SHALL get its own webview mounting the bundle's `backgrounds` entry with a `BackgroundContext`, kept alive while the person switches destinations, with at most one such surface at a time; starting a second one SHALL stop the first.

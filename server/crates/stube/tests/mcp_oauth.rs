@@ -195,24 +195,52 @@ async fn signed_in_member(db: &TestDb) -> String {
 
 /// Registers a public client with the loopback redirect and returns its ID.
 fn register(addr: &str) -> String {
-    let body = serde_json::json!({
-        "client_name": "Agent",
-        "redirect_uris": [REDIRECT],
-        "grant_types": ["authorization_code", "refresh_token"],
-        "response_types": ["code"],
-        "token_endpoint_auth_method": "none",
-    })
-    .to_string();
+    register_with(
+        addr,
+        &serde_json::json!({
+            "client_name": "Agent",
+            "redirect_uris": [REDIRECT],
+            "grant_types": ["authorization_code", "refresh_token"],
+            "response_types": ["code"],
+            "token_endpoint_auth_method": "none",
+        }),
+    )
+}
+
+/// Registers the client `metadata` describes and returns its ID.
+fn register_with(addr: &str, metadata: &serde_json::Value) -> String {
     let reply = call(
         addr,
         "POST",
         "/oauth/register",
         &[("Content-Type", "application/json")],
-        &body,
+        &metadata.to_string(),
     );
-    assert_eq!(reply.status, 201, "{}", reply.body);
-    let client: serde_json::Value = serde_json::from_str(&reply.body).unwrap();
-    client["client_id"].as_str().unwrap().to_owned()
+    assert_eq!(reply.status, 201, "{}", outcome(&reply));
+    json(&reply)["client_id"].as_str().unwrap().to_owned()
+}
+
+/// A reply's status and OAuth error members, for failure messages: a body can carry tokens
+/// or a CSRF value, so no assertion prints one.
+fn outcome(reply: &Reply) -> String {
+    let body = serde_json::from_str::<serde_json::Value>(&reply.body).ok();
+    let member = |name: &str| {
+        body.as_ref()
+            .and_then(|body| body[name].as_str())
+            .unwrap_or("-")
+            .to_owned()
+    };
+    format!(
+        "status {}, error {}, description {}",
+        reply.status,
+        member("error"),
+        member("error_description")
+    )
+}
+
+/// The JSON body of `reply`; a parse failure does not echo the body.
+fn json(reply: &Reply) -> serde_json::Value {
+    serde_json::from_str(&reply.body).unwrap()
 }
 
 fn rpc_post(addr: &str, token: &str, session: Option<&str>, body: &serde_json::Value) -> Reply {
@@ -367,26 +395,38 @@ async fn consent_then_token_opens_an_mcp_session_with_its_tools() {
     let code = granted.location_param("code").unwrap();
     assert_eq!(approvals(&db).await, 1);
 
-    let tokens = call(
+    let tokens = token_request(
         &addr,
-        "POST",
-        "/oauth/token",
-        &[("Content-Type", "application/x-www-form-urlencoded")],
-        &form(&[
+        &[
             ("grant_type", "authorization_code"),
             ("client_id", &client),
             ("code", &code),
             ("redirect_uri", REDIRECT),
             ("code_verifier", VERIFIER),
-        ]),
+        ],
     );
-    assert_eq!(tokens.status, 200, "{}", tokens.body);
-    let tokens: serde_json::Value = serde_json::from_str(&tokens.body).unwrap();
-    let token = tokens["access_token"].as_str().unwrap();
+    assert_eq!(tokens.status, 200, "{}", outcome(&tokens));
 
     // The granted token opens an MCP session and lists the tools the approval allows.
+    let names = listed_tools(&addr, json(&tokens)["access_token"].as_str().unwrap());
+    assert!(names.contains(&"core_whoami".to_owned()), "{names:?}");
+}
+
+/// A token request of the public client `client`.
+fn token_request(addr: &str, pairs: &[(&str, &str)]) -> Reply {
+    call(
+        addr,
+        "POST",
+        "/oauth/token",
+        &[("Content-Type", "application/x-www-form-urlencoded")],
+        &form(pairs),
+    )
+}
+
+/// The tool names `tools/list` returns for `token`, over a fresh MCP session.
+fn listed_tools(addr: &str, token: &str) -> Vec<String> {
     let initialize = rpc_post(
-        &addr,
+        addr,
         token,
         None,
         &serde_json::json!({
@@ -398,27 +438,223 @@ async fn consent_then_token_opens_an_mcp_session_with_its_tools() {
             },
         }),
     );
-    assert_eq!(initialize.status, 200, "{}", initialize.body);
+    assert_eq!(initialize.status, 200, "{}", outcome(&initialize));
     assert_eq!(initialize.rpc()["result"]["serverInfo"]["name"], "stube");
     let session = initialize.header("mcp-session-id").map(str::to_owned);
     let _ = rpc_post(
-        &addr,
+        addr,
         token,
         session.as_deref(),
         &serde_json::json!({"jsonrpc": "2.0", "method": "notifications/initialized"}),
     );
     let tools = rpc_post(
-        &addr,
+        addr,
         token,
         session.as_deref(),
         &serde_json::json!({"jsonrpc": "2.0", "id": 2, "method": "tools/list"}),
     );
-    assert_eq!(tools.status, 200, "{}", tools.body);
-    let names: Vec<String> = tools.rpc()["result"]["tools"]
+    assert_eq!(tools.status, 200, "{}", outcome(&tools));
+    tools.rpc()["result"]["tools"]
         .as_array()
         .unwrap()
         .iter()
         .map(|tool| tool["name"].as_str().unwrap().to_owned())
-        .collect();
-    assert!(names.contains(&"core_whoami".to_owned()), "{names:?}");
+        .collect()
+}
+
+/// The scopes a token response grants.
+fn granted_scopes(tokens: &serde_json::Value) -> std::collections::BTreeSet<String> {
+    tokens["scope"]
+        .as_str()
+        .unwrap()
+        .split(' ')
+        .map(str::to_owned)
+        .collect()
+}
+
+/// A GET of `path` with no credentials, parsed as JSON.
+fn discovery_document(addr: &str, path: &str) -> serde_json::Value {
+    let reply = call(addr, "GET", path, &[], "");
+    assert_eq!(reply.status, 200, "{path}: {}", outcome(&reply));
+    json(&reply)
+}
+
+/// What a client learns before it asks the person, as the MCP authorization flow has it: the
+/// anonymous `initialize` is challenged, and the challenge leads to the resource and to the
+/// authorization server. Returns the challenge's scopes and the advertised resource.
+fn discover(addr: &str) -> (String, String) {
+    let challenged = call(
+        addr,
+        "POST",
+        "/mcp",
+        &[
+            ("Content-Type", "application/json"),
+            ("Accept", "application/json, text/event-stream"),
+        ],
+        r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"e2e","version":"1"}}}"#,
+    );
+    assert_eq!(challenged.status, 401, "{}", outcome(&challenged));
+    let challenge = challenged.header("www-authenticate").unwrap();
+    let quoted = |name: &str| {
+        challenge
+            .split(&format!("{name}=\""))
+            .nth(1)
+            .and_then(|rest| rest.split('"').next())
+            .unwrap()
+            .to_owned()
+    };
+    let scope = quoted("scope");
+    assert!(
+        !scope.contains(":write"),
+        "the challenge names write scopes"
+    );
+    assert!(
+        !scope.contains("core:admin"),
+        "the challenge names core:admin"
+    );
+    let resource = discovery_document(
+        addr,
+        quoted("resource_metadata")
+            .strip_prefix(&format!("http://{addr}"))
+            .unwrap(),
+    );
+    let issuer = resource["authorization_servers"][0].as_str().unwrap();
+    assert_eq!(issuer, format!("http://{addr}"));
+    let server = discovery_document(addr, "/.well-known/oauth-authorization-server");
+    assert_eq!(server["issuer"], issuer);
+    for member in [
+        "registration_endpoint",
+        "authorization_endpoint",
+        "token_endpoint",
+    ] {
+        assert!(server[member].is_string(), "{member} is not advertised");
+    }
+    let supports = |member: &str, value: &str| {
+        server[member]
+            .as_array()
+            .is_some_and(|values| values.iter().any(|v| v == value))
+    };
+    assert!(supports("scopes_supported", "offline_access"));
+    assert!(supports("token_endpoint_auth_methods_supported", "none"));
+    assert!(supports("code_challenge_methods_supported", "S256"));
+    (scope, resource["resource"].as_str().unwrap().to_owned())
+}
+
+/// A client that follows the MCP authorization flow the way Rakazo's MCP client does
+/// (`packages/adapters/src/mcp/mcp-oauth.ts` over the MCP TypeScript SDK): it learns the
+/// resource and authorization server from the 401 challenge, registers a public client,
+/// asks for the challenge's scopes plus `offline_access` for the advertised resource, and
+/// lists tools with the first and then the refreshed token. The consent page stays required
+/// and the token never reaches `/api`. This is a synthetic request sequence, not that app.
+#[tokio::test(flavor = "multi_thread")]
+async fn discovered_public_client_with_offline_access_refreshes_and_lists_tools() {
+    let db = TestDb::new().await.unwrap();
+    let dir = TempDir::new().unwrap();
+    let (addr, _running) = start(&db, &dir).await;
+    let cookie = format!("__Host-stube_session={}", signed_in_member(&db).await);
+
+    let (challenged_scope, resource) = discover(&addr);
+    assert_eq!(resource, format!("http://{addr}/mcp"));
+    let client = register_with(
+        &addr,
+        &serde_json::json!({
+            "redirect_uris": [REDIRECT],
+            "client_name": "Rakazo",
+            "grant_types": ["authorization_code", "refresh_token"],
+            "response_types": ["code"],
+            "token_endpoint_auth_method": "none",
+            "application_type": "native",
+        }),
+    );
+
+    // The person still has to consent, and sees the tools.
+    let scope = format!("{challenged_scope} offline_access");
+    let page = authorize_page(&addr, &cookie, &client, &scope, "mcp");
+    assert_eq!(page.status, 200, "status {}", page.status);
+    assert!(page.body.contains("core_whoami"));
+    assert_eq!(approvals(&db).await, 0);
+    let granted = answer(&addr, &cookie, &page, "allow");
+    assert_eq!(granted.status, 303, "status {}", granted.status);
+    let code = granted.location_param("code").unwrap();
+    assert_eq!(granted.location_param("state").as_deref(), Some("s1"));
+    assert_eq!(approvals(&db).await, 1);
+
+    // The public client sends its ID and the resource, and gets a refresh token.
+    let tokens = token_request(
+        &addr,
+        &[
+            ("grant_type", "authorization_code"),
+            ("client_id", &client),
+            ("code", &code),
+            ("redirect_uri", REDIRECT),
+            ("code_verifier", VERIFIER),
+            ("resource", &resource),
+        ],
+    );
+    assert_eq!(tokens.status, 200, "{}", outcome(&tokens));
+    let tokens = json(&tokens);
+    let access = tokens["access_token"].as_str().unwrap().to_owned();
+    let refresh = tokens["refresh_token"].as_str().unwrap().to_owned();
+    // No broader access than asked.
+    let requested: std::collections::BTreeSet<String> =
+        scope.split(' ').map(str::to_owned).collect();
+    assert_eq!(granted_scopes(&tokens), requested);
+    let first = listed_tools(&addr, &access);
+    assert!(first.contains(&"core_whoami".to_owned()), "{first:?}");
+
+    // The MCP token is not an API credential.
+    let api = call(
+        &addr,
+        "GET",
+        "/api/v1/me/export",
+        &[("Authorization", &format!("Bearer {access}"))],
+        "",
+    );
+    assert_eq!(api.status, 401, "status {}", api.status);
+
+    // Refresh as the SDK sends it: the client ID, the resource and the refresh token.
+    let refreshed = token_request(
+        &addr,
+        &[
+            ("grant_type", "refresh_token"),
+            ("client_id", &client),
+            ("refresh_token", &refresh),
+            ("resource", &resource),
+        ],
+    );
+    assert_eq!(refreshed.status, 200, "{}", outcome(&refreshed));
+    let refreshed = json(&refreshed);
+    assert!(
+        refreshed["access_token"].as_str().unwrap() != access,
+        "the refresh reissued the same access token"
+    );
+    assert!(
+        refreshed["refresh_token"].as_str().unwrap() != refresh,
+        "the refresh did not rotate the refresh token"
+    );
+    assert_eq!(granted_scopes(&refreshed), requested);
+    assert_eq!(
+        listed_tools(&addr, refreshed["access_token"].as_str().unwrap()),
+        first
+    );
+
+    // The old refresh token is dead.
+    let replay = token_request(
+        &addr,
+        &[
+            ("grant_type", "refresh_token"),
+            ("client_id", &client),
+            ("refresh_token", &refresh),
+        ],
+    );
+    assert_eq!(replay.status, 400, "{}", outcome(&replay));
+
+    // Consent stays required for the same client and scopes: again for `/mcp`, and for
+    // `/api` as its own page, not the MCP one.
+    let again = authorize_page(&addr, &cookie, &client, &scope, "mcp");
+    assert_eq!(again.status, 200, "status {}", again.status);
+    assert!(again.body.contains("The agent may use"));
+    let api_page = authorize_page(&addr, &cookie, &client, &scope, "api");
+    assert_eq!(api_page.status, 200, "status {}", api_page.status);
+    assert!(!api_page.body.contains("The agent may use"));
 }
