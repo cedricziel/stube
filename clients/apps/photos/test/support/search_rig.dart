@@ -119,6 +119,9 @@ class SearchRig {
   final snapshots = StreamController<DiscoverySnapshot>.broadcast(sync: true);
   var retries = 0;
 
+  /// A confirming foreground return, as the app announces it to the open screen.
+  final foreground = StreamController<void>.broadcast(sync: true);
+
   /// Whether the account session is still the active one; false makes a call stale.
   var current = true;
   var reauthentications = 0;
@@ -195,6 +198,7 @@ class SearchRig {
       identity: identity,
       snapshot: () => snapshot,
       snapshots: snapshots.stream,
+      foregroundConfirmed: foreground.stream,
       now: now,
       createClient: (generation) => PhotosSearchClient(
         session: session,
@@ -251,6 +255,7 @@ class SearchRig {
 
   Future<void> dispose() async {
     unawaited(snapshots.close());
+    unawaited(foreground.close());
     client.close();
     await locks.delete(recursive: true);
   }

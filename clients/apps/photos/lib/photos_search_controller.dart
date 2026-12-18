@@ -100,15 +100,19 @@ class PhotosSearchController extends ChangeNotifier {
 
   var _probeRetrying = false;
 
-  /// Submits [raw] as a new query: trimmed, never empty, never while a request is in flight.
+  /// Submits [raw] as a new query: trimmed and never empty; one still in flight is replaced.
   ///
   /// Whatever the old query showed is dropped first, so no result of it survives the submit.
   void submit(String raw) {
     final trimmed = raw.trim();
-    if (_disposed || trimmed.isEmpty || busy) return;
+    if (_disposed || trimmed.isEmpty) return;
+    // A held request sends nothing and cancels nothing; any other query replaces a request still
+    // in flight, not queued: its generation is over, so whatever it returns is dropped by the
+    // client and by this controller.
     if (_isHeld(PhotosSearchHolds.first(trimmed))) return;
     _generation++;
     _query = trimmed;
+    _retained = '';
     _reset();
     _phase = PhotosSearchPhase.loading;
     notifyListeners();
@@ -148,12 +152,37 @@ class PhotosSearchController extends ChangeNotifier {
     unawaited(_page());
   }
 
+  /// The query whose results [clearResults] dropped, until the next submit, rerun or [clear].
+  String get retainedQuery => _retained;
+
+  var _retained = '';
+
+  /// Drops the results, the paging and everything in flight, and remembers the query so it can be
+  /// [rerun] once the server confirms again. Nothing of the old results survives.
+  void clearResults() {
+    if (_disposed) return;
+    if (_query.isNotEmpty) _retained = _query;
+    _generation++;
+    _query = '';
+    _reset();
+    _phase = PhotosSearchPhase.idle;
+    notifyListeners();
+  }
+
+  /// Asks the retained query again from the first page, once.
+  void rerun() {
+    final retained = _retained;
+    if (_disposed || retained.isEmpty) return;
+    submit(retained);
+  }
+
   /// Drops the results and the query, and everything in flight with them.
   void clear() {
     if (_disposed) return;
     _holds.clear();
     _generation++;
     _query = '';
+    _retained = '';
     _reset();
     _phase = PhotosSearchPhase.idle;
     notifyListeners();

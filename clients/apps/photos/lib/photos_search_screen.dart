@@ -37,6 +37,7 @@ class PhotosSearchScreen extends StatefulWidget {
     required this.onRetryAvailability,
     required this.onReauthenticate,
     this.now,
+    this.foregroundConfirmed,
     super.key,
   });
 
@@ -63,6 +64,10 @@ class PhotosSearchScreen extends StatefulWidget {
 
   /// The clock a Retry-After is judged by; defaults to [DateTime.now].
   final DateTime Function()? now;
+
+  /// One event each time a foreground return confirmed this identity and still lists
+  /// `photos/asset`; null when the app sends none. The retained query is asked again, once.
+  final Stream<void>? foregroundConfirmed;
 
   @override
   State<PhotosSearchScreen> createState() => _PhotosSearchScreenState();
@@ -104,14 +109,40 @@ class _PhotosSearchScreenState extends State<PhotosSearchScreen> {
       now: widget.now,
     );
     _controller.addListener(_changed);
-    _availability = widget.snapshots.listen((_) {
-      if (mounted) setState(() {});
-    });
+    _wasReady = _availabilityNow == _Availability.ready;
+    _availability = widget.snapshots.listen((_) => _availabilityChanged());
+    _foreground = widget.foregroundConfirmed?.listen((_) => _rerun());
+  }
+
+  late bool _wasReady;
+  StreamSubscription<void>? _foreground;
+
+  /// Losing the server's confirmation (a foreground return asking again, a failed refresh, a
+  /// source that is no longer listed) drops every result, image and page at once and keeps only
+  /// the query text; nothing of them returns when the server confirms again.
+  void _availabilityChanged() {
+    if (!mounted) return;
+    final ready = _availabilityNow == _Availability.ready;
+    if (_wasReady && !ready) {
+      _controller.clearResults();
+      _thumbnails.clear();
+    }
+    _wasReady = ready;
+    setState(() {});
+  }
+
+  /// The retained query again, from the first page, once, after a confirming foreground return.
+  void _rerun() {
+    if (!mounted || _availabilityNow != _Availability.ready) return;
+    final before = _controller.generation;
+    _controller.rerun();
+    if (_controller.generation != before) _thumbnails.clear();
   }
 
   @override
   void dispose() {
     unawaited(_availability.cancel());
+    unawaited(_foreground?.cancel());
     _controller
       ..removeListener(_changed)
       ..dispose();
