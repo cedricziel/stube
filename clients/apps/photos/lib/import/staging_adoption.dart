@@ -56,8 +56,7 @@ final class SweepReport {
 extension StagingAdoption on StagingArea {
   // Directory names of this account, links excluded (a link is never entered).
   List<String> _batchIds() {
-    if (!accountDirectory.existsSync() ||
-        FileSystemEntity.isLinkSync(accountDirectory.path)) {
+    if (!directoriesAreSafe || !accountDirectory.existsSync()) {
       return const [];
     }
     return [
@@ -93,7 +92,9 @@ extension StagingAdoption on StagingArea {
   /// The queue must belong to this area's own server and account; that is
   /// checked first, before anything is read or written, and a queue of another
   /// scope throws [StagingScopeMismatch]. A manifest that does not describe its
-  /// directory throws [StagingManifestInvalid] and stays as it is. Idempotent by
+  /// directory throws [StagingManifestInvalid] and stays as it is, and so does a
+  /// batch with a staged item that is not a plain file ([StagingUnsafePath]).
+  /// Idempotent by
   /// batch id: a row that already exists (a crash between the write and the
   /// flip) is not written again. Returns whether it wrote the row.
   Future<bool> adopt(String batchId, ImportQueue queue) async {
@@ -104,6 +105,16 @@ extension StagingAdoption on StagingArea {
     if (manifest.phase == StagingPhase.adopted) return false;
     if (manifest.phase != StagingPhase.confirmed) {
       throw StateError('only a confirmed batch can be adopted');
+    }
+    // A staged file that is a link (or anything but a plain file) would make
+    // the upload read whatever it points at: refused, and the batch is kept for
+    // the person to discard.
+    for (final i in manifest.items) {
+      final type = FileSystemEntity.typeSync(
+        '${staged.directory.path}/${i.id}',
+        followLinks: false,
+      );
+      if (type != FileSystemEntityType.file) throw const StagingUnsafePath();
     }
     final created = await queue.atomically(() async {
       if (await queue.batch(batchId) != null) return false;

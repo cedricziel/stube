@@ -33,7 +33,12 @@ final class World {
     var total = 0;
     for (final f in root.listSync(recursive: true, followLinks: false)) {
       if (f is! File) continue;
-      if (const {'manifest.json', 'lease'}.contains(f.uri.pathSegments.last)) {
+      if (const {
+        'manifest.json',
+        'manifest.json.tmp',
+        'lease',
+        'lease.tmp',
+      }.contains(f.uri.pathSegments.last)) {
         continue;
       }
       try {
