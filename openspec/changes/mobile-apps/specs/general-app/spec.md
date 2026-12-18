@@ -174,6 +174,21 @@ When the account belongs to more than one household, the General app SHALL show 
 - **WHEN** the person switches from "Home" to "Grandparents"
 - **THEN** the destinations show Grandparents' enabled modules and no cached content of Home
 
+#### Scenario: Switch refused or failed
+
+- **WHEN** the switch fails, or the server refuses it because the account left the target household
+- **THEN** the app stays in the current household with its destinations unchanged, says why ("You are no longer a member of <name>" takes the household off the list), and offers to try again when trying again can work
+
+#### Scenario: Old household's answer arrives late
+
+- **WHEN** a module list requested for Home answers after the account switched to Grandparents
+- **THEN** the destinations keep Grandparents' modules and nothing of the late answer is shown
+
+#### Scenario: Nothing to act on while switching
+
+- **WHEN** a switch is running
+- **THEN** the page of the old household is covered and out of reach of touch, keyboard and screen readers, so Sign out cannot start until the token moved or the switch failed
+
 ### Requirement: Android share intents reach modules
 
 On Android the General app SHALL receive `ACTION_SEND` and `ACTION_SEND_MULTIPLE` for the MIME types in the enabled modules' `share_targets`, let the person choose the module when several match, upload shared files through the resumable upload client, and open the module's share target route with the shared items.
