@@ -47,21 +47,4 @@ void main() {
       },
     );
   }
-
-  testWidgets(
-    'empty_state_in_an_unbounded_height_is_not_wrapped_in_a_scroll_view',
-    (tester) async {
-      await tester.pumpWidget(
-        MaterialApp(
-          theme: StubeTheme.light(),
-          home: const Scaffold(
-            body: SingleChildScrollView(
-              child: StubeEmptyState(title: 'Nothing'),
-            ),
-          ),
-        ),
-      );
-      expect(find.byType(SingleChildScrollView), findsOneWidget);
-    },
-  );
 }

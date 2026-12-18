@@ -33,55 +33,51 @@ class StubeEmptyState extends StatelessWidget {
     final scheme = Theme.of(context).colorScheme;
     final style = Theme.of(context).textTheme;
     final glyph = tokens?.space12 ?? 0;
-    final content = Center(
-      child: Padding(
-        padding: EdgeInsets.all(tokens?.space6 ?? 0),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: <Widget>[
-            Container(
-              width: glyph,
-              height: glyph,
-              decoration: BoxDecoration(
-                color: scheme.primaryContainer,
-                borderRadius: BorderRadius.circular(tokens?.radiusMd ?? 0),
-              ),
-              child: StubeIcon(
-                icon,
-                size: tokens?.iconLg,
-                color: scheme.onPrimaryContainer,
-              ),
-            ),
-            SizedBox(height: tokens?.space4 ?? 0),
-            Text(title, style: style.titleMedium, textAlign: TextAlign.center),
-            if (description != null) ...<Widget>[
-              SizedBox(height: tokens?.space2 ?? 0),
-              Text(
-                description!,
-                style: style.bodyMedium?.copyWith(
-                  color: scheme.onSurfaceVariant,
+    // A short region or a large text scale scrolls the state instead of overflowing it.
+    return Center(
+      child: SingleChildScrollView(
+        child: Padding(
+          padding: EdgeInsets.all(tokens?.space6 ?? 0),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: <Widget>[
+              Container(
+                width: glyph,
+                height: glyph,
+                decoration: BoxDecoration(
+                  color: scheme.primaryContainer,
+                  borderRadius: BorderRadius.circular(tokens?.radiusMd ?? 0),
                 ),
+                child: StubeIcon(
+                  icon,
+                  size: tokens?.iconLg,
+                  color: scheme.onPrimaryContainer,
+                ),
+              ),
+              SizedBox(height: tokens?.space4 ?? 0),
+              Text(
+                title,
+                style: style.titleMedium,
                 textAlign: TextAlign.center,
               ),
+              if (description != null) ...<Widget>[
+                SizedBox(height: tokens?.space2 ?? 0),
+                Text(
+                  description!,
+                  style: style.bodyMedium?.copyWith(
+                    color: scheme.onSurfaceVariant,
+                  ),
+                  textAlign: TextAlign.center,
+                ),
+              ],
+              if (action != null) ...<Widget>[
+                SizedBox(height: tokens?.space4 ?? 0),
+                action!,
+              ],
             ],
-            if (action != null) ...<Widget>[
-              SizedBox(height: tokens?.space4 ?? 0),
-              action!,
-            ],
-          ],
+          ),
         ),
       ),
-    );
-    // A short viewport or a large text scale scrolls the state instead of overflowing it.
-    return LayoutBuilder(
-      builder: (context, constraints) => constraints.hasBoundedHeight
-          ? SingleChildScrollView(
-              child: ConstrainedBox(
-                constraints: BoxConstraints(minHeight: constraints.maxHeight),
-                child: content,
-              ),
-            )
-          : content,
     );
   }
 }

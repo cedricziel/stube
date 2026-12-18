@@ -45,7 +45,7 @@ A per-screen copy of a shared component is a bug to fix in the PR that touches i
 | Theme and icons | `StubeTheme`, `StubeTokens`, `StubeIcon` |
 | Layout | `StubeScaffold`, `StubeSettingsTile` family, `StubeProgressRow`, `StubeActionPage` (scrolling body, bottom action region above the keyboard) |
 | Collections | `StubeMediaGrid`, ThumbHash placeholder; per-item `canOpen` limits opening without changing selection-mode taps; `onItemShown` reports each built tile so a caller loads thumbnails lazily; `StubeMediaItem.failed` marks a tile whose thumbnail could not load; `onRetry` gives a failed tile that cannot open (`canOpen` false) its own separate Retry action, so the tile stays a non-button |
-| States | `StubeEmptyState`, `StubeLoading`, `StubeOfflineBanner`, `StubeProblemView`, `StubeMessageBlock` (info or error icon plus words; the caller decides how it is read) |
+| States | `StubeEmptyState` (scrolls in a short region instead of overflowing at a large text scale), `StubeLoading`, `StubeOfflineBanner`, `StubeProblemView`, `StubeMessageBlock` (info or error icon plus words; the caller decides how it is read) |
 | Missing, build here first | `StubeTable` (large screens), `StubeStat`/`StubeStatGrid` |
 
 ## Table contract
