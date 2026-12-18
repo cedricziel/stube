@@ -54,6 +54,24 @@ impl Consent {
         }
     }
 
+    /// The screen over every tool of `catalog`, with the scopes each call needs and whether
+    /// its contribution marks it destructive; a tool without a contribution is shown as a
+    /// plain one.
+    #[must_use]
+    pub fn for_catalog(catalog: &crate::catalog::Catalog, approvals: Arc<dyn Approvals>) -> Self {
+        let tools = catalog
+            .entries()
+            .map(|entry| ConsentTool {
+                name: entry.name().to_owned(),
+                scopes: entry.scopes().to_vec(),
+                destructive: entry
+                    .tool()
+                    .is_some_and(|tool| tool.annotations.destructive),
+            })
+            .collect();
+        Self::new(tools, approvals)
+    }
+
     /// The same screen, emitting [`APPROVAL_CREATED`] through `events`.
     #[must_use]
     pub fn with_events(mut self, events: Arc<dyn Events>) -> Self {

@@ -558,3 +558,47 @@ async fn sessions_list_and_sign_out() {
     tx.commit().await.unwrap();
     assert_eq!(revoked, 2);
 }
+
+#[tokio::test]
+async fn export_names_the_resource_of_each_consent_grant() {
+    let f = Fixture::new().await;
+    let api = f.api().await;
+    let alice = f.account("alice").await;
+    let bob = f.account("bob").await;
+    let home = f.household("Home").await;
+    f.member(home, alice, "owner").await;
+    f.member(home, bob, "member").await;
+    common::oauth::dynamic_client(&f).await;
+    let mut tx = f.db().instance_tx().await.unwrap();
+    for resource in ["api", "mcp", "legacy"] {
+        sqlx::query(
+            "INSERT INTO core.consent_grants (account_id, client_id, household_id, resource, \
+               scopes, updated_at) VALUES ($1, $2, $3, $4, '{files:read}', now())",
+        )
+        .bind(alice)
+        .bind(common::oauth::TOOL)
+        .bind(home)
+        .bind(resource)
+        .execute(tx.conn())
+        .await
+        .unwrap();
+    }
+    tx.commit().await.unwrap();
+    let me = f.principal(alice, Some((home, Role::Owner)), &["openid", "core:read"]);
+    let other = f.principal(bob, Some((home, Role::Member)), &["openid", "core:read"]);
+
+    let export = api.get(&me, "/me/export").await;
+
+    assert_eq!(export.status, StatusCode::OK, "{}", export.text);
+    let mut resources: Vec<&str> = export.body["consent_grants"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|grant| grant["resource"].as_str().unwrap())
+        .collect();
+    resources.sort_unstable();
+    assert_eq!(resources, ["api", "legacy", "mcp"]);
+    // Another account's export holds none of them.
+    let theirs = api.get(&other, "/me/export").await;
+    assert_eq!(theirs.body["consent_grants"].as_array().unwrap().len(), 0);
+}

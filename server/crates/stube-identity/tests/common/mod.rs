@@ -10,6 +10,7 @@
 
 pub mod api;
 pub mod authenticator;
+pub mod consent;
 pub mod oauth;
 
 use std::sync::Arc;
@@ -44,6 +45,9 @@ pub struct Fixture {
     pub clock: Arc<ManualClock>,
     /// The server's data directory.
     pub data_dir: tempfile::TempDir,
+    /// The consent extensions of `/mcp` the authorization pages and the token
+    /// endpoint of this fixture consult; none until a test attaches one.
+    pub consent: stube_identity::oauth::consent::ConsentExtensions,
 }
 
 impl std::fmt::Debug for Fixture {
@@ -76,6 +80,7 @@ impl Fixture {
             clock: Arc::new(ManualClock::new(
                 time::OffsetDateTime::from_unix_timestamp(1_800_000_000).unwrap(),
             )),
+            consent: stube_identity::oauth::consent::ConsentExtensions::default(),
         }
     }
 
@@ -163,6 +168,7 @@ impl Fixture {
             self.sealer.clone(),
             self.clock.clone(),
         );
+        parts.consent = self.consent.clone();
         parts.modules.insert("files".into());
         parts.modules.insert("notes".into());
         parts.household_modules = Some(Arc::new(
@@ -208,12 +214,13 @@ impl Fixture {
     pub async fn token_endpoint(&self) -> axum::Router {
         let keys = self.signing_keys();
         keys.rotate().await.unwrap();
-        stube_identity::oauth::token::TokenEndpoint::new(
+        stube_identity::oauth::token::TokenEndpoint::with_consent_extensions(
             self.db().clone(),
             stube_identity::oauth::clients::Clients::new(self.db().clone(), self.clock.clone()),
             keys,
             &oauth::ISSUER.parse().unwrap(),
             self.clock.clone(),
+            self.consent.clone(),
         )
         .router()
     }

@@ -80,7 +80,7 @@ An account SHALL be able to delete itself through `DELETE /api/v1/me` after step
 
 ### Requirement: Account data export
 
-An account SHALL be able to export its own profile, memberships, linked upstream identities, consent grants and token metadata as one JSON document from `GET /api/v1/me/export`. The export never contains credential secrets, password hashes, TOTP seeds, recovery codes or token values.
+An account SHALL be able to export its own profile, memberships, linked upstream identities, consent grants (each with the resource it was given for) and token metadata as one JSON document from `GET /api/v1/me/export`. The export never contains credential secrets, password hashes, TOTP seeds, recovery codes or token values.
 
 #### Scenario: Export own data
 
