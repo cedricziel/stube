@@ -1,5 +1,6 @@
-//! `POST /bff/handoff` (design D28): the General app turns its bearer token
-//! into a single-use code, stored only as a hash, for its webview to redeem.
+//! `/bff/handoff` (design D28): the General app turns its bearer token into a
+//! single-use code, stored only as a hash, and its webview redeems it with the
+//! code in a request header a link cannot carry.
 
 #![expect(clippy::unwrap_used, reason = "tests fail by panicking")]
 
@@ -359,4 +360,502 @@ async fn retry_with_same_idempotency_key_mints_new_code() {
     // The key is ignored: a retry is another code, and the first is unused.
     assert_ne!(first.2["code"], second.2["code"]);
     assert_eq!(rows(&h).await.len(), 2);
+}
+
+/// A code for the app session of `token`.
+async fn code(h: &Harness, token: &Token) -> String {
+    let (status, _, body) = post(&h.router, Some(&token.access), &[]).await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    body["code"].as_str().unwrap().to_owned()
+}
+
+/// The header that carries the code: what a link cannot add.
+const CODE_HEADER: &str = "stube-handoff-code";
+
+/// The webview's top-level load of `/bff/handoff`, as the app makes it: the
+/// code in [`CODE_HEADER`], none in the URL, and no site initiated it.
+async fn load(
+    h: &Harness,
+    webview: &mut Browser,
+    code: &str,
+    return_to: &str,
+    site: &str,
+) -> common::Answer {
+    load_with(
+        h,
+        webview,
+        return_to,
+        &[(CODE_HEADER, code), ("sec-fetch-site", site)],
+    )
+    .await
+}
+
+/// `GET /bff/handoff?return_to=…` with exactly `headers`.
+async fn load_with(
+    h: &Harness,
+    webview: &mut Browser,
+    return_to: &str,
+    headers: &[(&str, &str)],
+) -> common::Answer {
+    let query = url::form_urlencoded::Serializer::new(String::new())
+        .append_pair("return_to", return_to)
+        .finish();
+    h.get_with(webview, &format!("/bff/handoff?{query}"), headers)
+        .await
+}
+
+fn assert_expired_page(answer: &common::Answer) {
+    assert_eq!(answer.status, StatusCode::BAD_REQUEST, "{}", answer.body);
+    assert!(
+        answer.body.contains("Sign-in link expired"),
+        "{}",
+        answer.body
+    );
+    assert!(
+        answer.set_cookies().is_empty(),
+        "{:?}",
+        answer.set_cookies()
+    );
+    assert_eq!(answer.headers[header::CACHE_CONTROL], "no-store");
+    assert!(
+        !answer.body.contains("<script"),
+        "the page carries no script"
+    );
+}
+
+#[tokio::test]
+async fn code_sets_cookie_and_redirects() {
+    let h = Harness::new().await;
+    let api = common::api::api(&h);
+    let (household, account, token) = member(&h, APP_SCOPE).await;
+    let code = code(&h, &token).await;
+    let mut webview = Browser::default();
+
+    let answer = load(&h, &mut webview, &code, "/bff/handoff/done", "none").await;
+    assert_eq!(answer.status, StatusCode::SEE_OTHER, "{}", answer.body);
+    assert_eq!(answer.location(), Some("/bff/handoff/done"));
+    assert_eq!(answer.headers[header::CACHE_CONTROL], "no-store");
+    let cookies = answer.set_cookies();
+    assert_eq!(cookies.len(), 1, "{cookies:?}");
+    for attribute in [
+        "__Host-stube_web=",
+        "Path=/",
+        "HttpOnly",
+        "Secure",
+        "SameSite=Strict",
+    ] {
+        assert!(cookies[0].contains(attribute), "{}", cookies[0]);
+    }
+    // The code is spent.
+    assert_eq!(rows(&h).await.len(), 0);
+
+    // The webview is signed in as the app's account and household, on a
+    // family of its own linked to the app's.
+    let session = h.get(&mut webview, "/bff/session").await;
+    assert_eq!(session.status, StatusCode::OK, "{}", session.body);
+    assert_eq!(session.json()["account_id"], account.to_string());
+    assert_eq!(session.json()["household_id"], household.to_string());
+    let mut tx = h.db().instance_tx().await.unwrap();
+    let (sid, client, parent): (Uuid, String, Option<Uuid>) = sqlx::query_as(
+        "SELECT f.id, f.client_id, f.parent_sid FROM core.web_sessions s \
+         JOIN core.refresh_families f ON f.id = s.sid",
+    )
+    .fetch_one(tx.conn())
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    assert_eq!((client.as_str(), parent), ("stube-web", Some(token.sid)));
+    assert_ne!(sid, token.sid);
+    // Its same-origin API calls carry the cookie.
+    let (status, body) = common::api::call(&api, &webview, "/api/v1/household").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body, format!("stube-web|{sid}|{account}|{household}"));
+
+    // The done page is static, with no script, for the app to watch for.
+    let done = h.get(&mut webview, "/bff/handoff/done").await;
+    assert_eq!(done.status, StatusCode::OK, "{}", done.body);
+    assert!(!done.body.contains("<script"), "{}", done.body);
+    assert_eq!(done.set_cookies().len(), 0);
+    assert!(
+        done.headers[header::CONTENT_SECURITY_POLICY]
+            .to_str()
+            .unwrap()
+            .contains("default-src 'none'")
+    );
+}
+
+#[tokio::test]
+async fn second_use_renders_expired_page() {
+    let h = Harness::new().await;
+    let (_, _, token) = member(&h, APP_SCOPE).await;
+    let code = code(&h, &token).await;
+
+    let first = load(&h, &mut Browser::default(), &code, "/", "none").await;
+    assert_eq!(first.status, StatusCode::SEE_OTHER, "{}", first.body);
+    let second = load(&h, &mut Browser::default(), &code, "/", "none").await;
+    assert_expired_page(&second);
+    // Unknown and missing codes look the same.
+    assert_expired_page(&load(&h, &mut Browser::default(), "nope", "/", "none").await);
+    let missing = h
+        .get_with(&mut Browser::default(), "/bff/handoff", &[])
+        .await;
+    assert_expired_page(&missing);
+    let empty = load_with(&h, &mut Browser::default(), "/", &[(CODE_HEADER, "")]).await;
+    assert_expired_page(&empty);
+    assert_eq!(h.web_sessions().await, 1);
+}
+
+#[tokio::test]
+async fn code_after_60_s_is_refused() {
+    let h = Harness::new().await;
+    let (_, _, token) = member(&h, APP_SCOPE).await;
+    let last_second = code(&h, &token).await;
+    let stale = code(&h, &token).await;
+
+    // Still good one second before it expires ...
+    h.clock.advance(Duration::seconds(59));
+    let ok = load(&h, &mut Browser::default(), &last_second, "/", "none").await;
+    assert_eq!(ok.status, StatusCode::SEE_OTHER, "{}", ok.body);
+    // ... and refused from the sixtieth second on, with nothing set.
+    h.clock.advance(Duration::seconds(1));
+    let mut webview = Browser::default();
+    assert_expired_page(&load(&h, &mut webview, &stale, "/", "none").await);
+    assert!(webview.jar.is_empty());
+    assert_eq!(h.web_sessions().await, 1);
+}
+
+#[tokio::test]
+async fn cross_site_load_sets_nothing() {
+    let h = Harness::new().await;
+    let (_, _, token) = member(&h, APP_SCOPE).await;
+    let code = code(&h, &token).await;
+
+    for site in ["cross-site", "same-site", "same-origin"] {
+        let mut victim = Browser::default();
+        let answer = load(&h, &mut victim, &code, "/", site).await;
+        assert_expired_page(&answer);
+        assert!(victim.jar.is_empty(), "{site}");
+    }
+    assert_eq!(h.web_sessions().await, 0);
+    assert_eq!(rows(&h).await.len(), 1, "refused before it was spent");
+    // The app's own load works, with `none` or with no `Sec-Fetch-Site`
+    // (a webview that does not send one).
+    let ok = load(&h, &mut Browser::default(), &code, "/", "none").await;
+    assert_eq!(ok.status, StatusCode::SEE_OTHER, "{}", ok.body);
+    let code = self::code(&h, &token).await;
+    let absent = load_with(&h, &mut Browser::default(), "/", &[(CODE_HEADER, &code)]).await;
+    assert_eq!(absent.status, StatusCode::SEE_OTHER, "{}", absent.body);
+}
+
+/// The review of PR #993: a link a victim opens by hand reaches the server
+/// with `Sec-Fetch-Site: none` or none at all, so those prove nothing. Only
+/// the header the app adds does.
+#[tokio::test]
+async fn link_without_the_header_sets_nothing() {
+    let h = Harness::new().await;
+    let (household, _, token) = member(&h, APP_SCOPE).await;
+    let code = code(&h, &token).await;
+    let link = format!("/bff/handoff?code={code}&return_to=/app");
+
+    // The victim already has a web session of their own.
+    let bob = h.account("bob").await;
+    h.member(household, bob, "member").await;
+    let mut victim = h.signed_in(bob).await;
+    let callback = h.sign_in_until_callback(&mut victim, "").await;
+    let done = h.get(&mut victim, callback.location().unwrap()).await;
+    assert_eq!(done.status, StatusCode::SEE_OTHER, "{}", done.body);
+    let own = victim.jar.clone();
+    assert_eq!(h.web_sessions().await, 1);
+    for headers in [
+        &[("sec-fetch-site", "none")][..],
+        &[],
+        &[("sec-fetch-site", "none"), ("sec-fetch-mode", "navigate")],
+    ] {
+        let answer = h.get_with(&mut victim, &link, headers).await;
+        assert_expired_page(&answer);
+        // Without return_to the same.
+        let bare = h
+            .get_with(&mut victim, &format!("/bff/handoff?code={code}"), headers)
+            .await;
+        assert_expired_page(&bare);
+    }
+    assert_eq!(victim.jar, own, "the victim's cookie is untouched");
+    assert_eq!(h.web_sessions().await, 1, "the victim's session survives");
+    assert_eq!(rows(&h).await.len(), 1, "the code is not spent");
+    let session = h.get(&mut victim, "/bff/session").await;
+    assert_eq!(session.status, StatusCode::OK, "{}", session.body);
+
+    // The app's own request still redeems it.
+    let ok = load(&h, &mut Browser::default(), &code, "/", "none").await;
+    assert_eq!(ok.status, StatusCode::SEE_OTHER, "{}", ok.body);
+}
+
+#[tokio::test]
+async fn query_code_is_no_proof() {
+    let h = Harness::new().await;
+    let (_, _, token) = member(&h, APP_SCOPE).await;
+    let code = code(&h, &token).await;
+    let other = self::code(&h, &token).await;
+
+    // A valid header cannot be combined with a code in the URL, whether it
+    // is the same code or another one.
+    for query in [code.as_str(), other.as_str(), "", "x"] {
+        let answer = h
+            .get_with(
+                &mut Browser::default(),
+                &format!("/bff/handoff?code={query}&return_to=/"),
+                &[(CODE_HEADER, &code), ("sec-fetch-site", "none")],
+            )
+            .await;
+        assert_expired_page(&answer);
+    }
+    assert_eq!(rows(&h).await.len(), 2, "no code was spent");
+    assert_eq!(h.web_sessions().await, 0);
+    // The header alone does it.
+    let ok = load(&h, &mut Browser::default(), &code, "/", "none").await;
+    assert_eq!(ok.status, StatusCode::SEE_OTHER, "{}", ok.body);
+}
+
+#[tokio::test]
+async fn malformed_or_repeated_proof_spends_nothing() {
+    let h = Harness::new().await;
+    let (_, _, token) = member(&h, APP_SCOPE).await;
+    let code = code(&h, &token).await;
+    let too_long = "A".repeat(129);
+    let two_values = format!("{code}, {code}");
+    let padded = format!(" {code}");
+
+    let cases: Vec<(&str, Vec<(&str, &str)>)> = vec![
+        (
+            "header twice",
+            vec![(CODE_HEADER, &code), (CODE_HEADER, &code)],
+        ),
+        (
+            "valid code and an unknown one",
+            vec![(CODE_HEADER, &code), (CODE_HEADER, "nope")],
+        ),
+        ("empty", vec![(CODE_HEADER, "")]),
+        ("too long", vec![(CODE_HEADER, &too_long)]),
+        ("a space", vec![(CODE_HEADER, "abc def")]),
+        ("two values in one header", vec![(CODE_HEADER, &two_values)]),
+        ("padded with a space", vec![(CODE_HEADER, &padded)]),
+        (
+            "Sec-Fetch-Site twice",
+            vec![
+                (CODE_HEADER, &code),
+                ("sec-fetch-site", "none"),
+                ("sec-fetch-site", "none"),
+            ],
+        ),
+        (
+            "Sec-Fetch-Site none and cross-site",
+            vec![
+                (CODE_HEADER, &code),
+                ("sec-fetch-site", "none"),
+                ("sec-fetch-site", "cross-site"),
+            ],
+        ),
+        (
+            "Sec-Fetch-Site cross-site and none",
+            vec![
+                (CODE_HEADER, &code),
+                ("sec-fetch-site", "cross-site"),
+                ("sec-fetch-site", "none"),
+            ],
+        ),
+    ];
+    for (name, headers) in cases {
+        let mut webview = Browser::default();
+        let answer = load_with(&h, &mut webview, "/", &headers).await;
+        assert_eq!(answer.status, StatusCode::BAD_REQUEST, "{name}");
+        assert_expired_page(&answer);
+        assert!(webview.jar.is_empty(), "{name}");
+    }
+    assert_eq!(rows(&h).await.len(), 1, "no code was spent");
+    assert_eq!(h.web_sessions().await, 0);
+    // None of it used up the code.
+    let ok = load(&h, &mut Browser::default(), &code, "/", "none").await;
+    assert_eq!(ok.status, StatusCode::SEE_OTHER, "{}", ok.body);
+}
+
+#[tokio::test]
+async fn refusal_keeps_the_current_session() {
+    let h = Harness::new().await;
+    let api = common::api::api(&h);
+    let (_, account, token) = member(&h, APP_SCOPE).await;
+    let mut webview = Browser::default();
+    let first = code(&h, &token).await;
+    let answer = load(&h, &mut webview, &first, "/", "none").await;
+    assert_eq!(answer.status, StatusCode::SEE_OTHER, "{}", answer.body);
+    let signed_in = webview.jar.clone();
+    assert_eq!(h.web_sessions().await, 1);
+
+    let next = code(&h, &token).await;
+    // Every way to be refused: no proof, cross-site, an unknown code, a
+    // spent one and an expired one.
+    let refusals = [
+        h.get_with(&mut webview, &format!("/bff/handoff?code={next}"), &[])
+            .await,
+        load(&h, &mut webview, &next, "/", "cross-site").await,
+        load(&h, &mut webview, "unknown", "/", "none").await,
+        load(&h, &mut webview, &first, "/", "none").await,
+    ];
+    for answer in &refusals {
+        assert_expired_page(answer);
+    }
+    h.clock.advance(Duration::seconds(60));
+    assert_expired_page(&load(&h, &mut webview, &next, "/", "none").await);
+    assert_eq!(webview.jar, signed_in, "the cookie is the same");
+    assert_eq!(h.web_sessions().await, 1);
+    let (status, body) = common::api::call(&api, &webview, "/api/v1/household").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+
+    // A load that redeems a code replaces the session, and only then.
+    let fresh = code(&h, &token).await;
+    let before = webview.jar["__Host-stube_web"].clone();
+    let answer = load(&h, &mut webview, &fresh, "/", "none").await;
+    assert_eq!(answer.status, StatusCode::SEE_OTHER, "{}", answer.body);
+    assert_ne!(webview.jar["__Host-stube_web"], before);
+    assert_eq!(h.web_sessions().await, 1, "replaced, not added to");
+    let session = h.get(&mut webview, "/bff/session").await;
+    assert_eq!(session.json()["account_id"], account.to_string());
+}
+
+#[tokio::test]
+async fn preflight_gets_no_cors_headers() {
+    let h = Harness::new().await;
+    // Another origin cannot send the header from a script: the browser asks
+    // first, and the answer allows nothing.
+    let request = Request::builder()
+        .method(Method::OPTIONS)
+        .uri("/bff/handoff?return_to=/")
+        .header(header::ORIGIN, "https://evil.example")
+        .header("access-control-request-method", "GET")
+        .header("access-control-request-headers", CODE_HEADER)
+        .extension(axum::extract::ConnectInfo(std::net::SocketAddr::from((
+            [192, 0, 2, 10],
+            40000,
+        ))))
+        .body(Body::empty())
+        .unwrap();
+    let response = h.router.clone().oneshot(request).await.unwrap();
+    assert!(!response.status().is_success(), "{}", response.status());
+    let allowed: Vec<_> = response
+        .headers()
+        .keys()
+        .filter(|name| name.as_str().starts_with("access-control-allow"))
+        .collect();
+    assert!(allowed.is_empty(), "{allowed:?}");
+}
+
+#[tokio::test]
+async fn foreign_return_to_falls_back_to_root() {
+    let h = Harness::new().await;
+    let (_, _, token) = member(&h, APP_SCOPE).await;
+    for target in [
+        "//evil.example/app",
+        "https://evil.example/app",
+        "/\\evil.example",
+        "/bff/logout",
+        "/bff/handoff/done/",
+        "/bff/handoff",
+    ] {
+        let code = code(&h, &token).await;
+        let answer = load(&h, &mut Browser::default(), &code, target, "none").await;
+        assert_eq!(answer.status, StatusCode::SEE_OTHER, "{target}");
+        assert_eq!(answer.location(), Some("/"), "{target}");
+    }
+    // A path into the shell is kept as it is; no `return_to` means `/`.
+    let code = code(&h, &token).await;
+    let deep = "/app/files/folder/stube:files:folder:01J?sort=name";
+    let answer = load(&h, &mut Browser::default(), &code, deep, "none").await;
+    assert_eq!(answer.location(), Some(deep));
+    let code = self::code(&h, &token).await;
+    let none = h
+        .get_with(
+            &mut Browser::default(),
+            "/bff/handoff",
+            &[(CODE_HEADER, &code)],
+        )
+        .await;
+    assert_eq!(none.location(), Some("/"));
+}
+
+#[tokio::test]
+async fn dot_segment_return_to_falls_back_to_root() {
+    let h = Harness::new().await;
+    let (_, _, token) = member(&h, APP_SCOPE).await;
+    for target in [
+        "/app/../oauth/authorize",
+        "/app/%2e%2e/oauth/authorize",
+        "/bff/handoff/done/../../logout",
+        "/bff/handoff/../logout",
+        "/app/./files",
+    ] {
+        let code = code(&h, &token).await;
+        let answer = load(&h, &mut Browser::default(), &code, target, "none").await;
+        assert_eq!(answer.status, StatusCode::SEE_OTHER, "{target}");
+        assert_eq!(answer.location(), Some("/"), "{target}");
+    }
+}
+
+#[tokio::test]
+async fn app_sign_out_ends_web_session() {
+    let h = Harness::new().await;
+    let api = common::api::api(&h);
+    let (_, _, token) = member(&h, APP_SCOPE).await;
+    let code = code(&h, &token).await;
+    let mut webview = Browser::default();
+    let answer = load(&h, &mut webview, &code, "/", "none").await;
+    assert_eq!(answer.status, StatusCode::SEE_OTHER, "{}", answer.body);
+    let (status, body) = common::api::call(&api, &webview, "/api/v1/household").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+
+    // The app signs out.
+    let form = url::form_urlencoded::Serializer::new(String::new())
+        .append_pair("client_id", "stube-app")
+        .append_pair("token", &token.refresh)
+        .finish();
+    let revoke = h
+        .send(
+            &mut Browser::default(),
+            Method::POST,
+            "/oauth/revoke",
+            Some(form),
+        )
+        .await;
+    assert_eq!(revoke.status, StatusCode::OK, "{}", revoke.body);
+
+    // The web session's access token stops within 30 s, and its next
+    // refresh ends the session.
+    h.clock.advance(Duration::seconds(30));
+    let (status, body) = common::api::call(&api, &webview, "/api/v1/household").await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED, "{body}");
+    h.clock.advance(Duration::minutes(10));
+    let (status, _) = common::api::call(&api, &webview, "/api/v1/household").await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    assert_eq!(h.web_sessions().await, 0);
+}
+
+#[tokio::test]
+async fn code_of_a_signed_out_app_session_is_refused() {
+    let h = Harness::new().await;
+    let (_, _, token) = member(&h, APP_SCOPE).await;
+    let code = code(&h, &token).await;
+    let form = url::form_urlencoded::Serializer::new(String::new())
+        .append_pair("client_id", "stube-app")
+        .append_pair("token", &token.refresh)
+        .finish();
+    h.send(
+        &mut Browser::default(),
+        Method::POST,
+        "/oauth/revoke",
+        Some(form),
+    )
+    .await;
+
+    let mut webview = Browser::default();
+    assert_expired_page(&load(&h, &mut webview, &code, "/", "none").await);
+    assert!(webview.jar.is_empty());
+    assert_eq!(h.web_sessions().await, 0);
 }

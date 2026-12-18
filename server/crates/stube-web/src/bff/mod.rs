@@ -35,13 +35,14 @@ mod sweeper;
 mod switch;
 
 /// The paths the BFF serves.
-pub const PATHS: [&str; 6] = [
+pub const PATHS: [&str; 7] = [
     "/bff/session",
     "/bff/login",
     "/bff/callback",
     "/bff/logout",
     "/bff/household",
     "/bff/handoff",
+    "/bff/handoff/done",
 ];
 
 const NO_STORE: HeaderValue = HeaderValue::from_static("no-store");
@@ -117,7 +118,8 @@ pub(crate) fn router(services: BffServices) -> Router {
         .route("/bff/callback", get(callback::callback))
         .route("/bff/logout", post(logout::logout))
         .route("/bff/household", post(switch::switch))
-        .route("/bff/handoff", post(handoff::create))
+        .route("/bff/handoff", post(handoff::create).get(handoff::redeem))
+        .route("/bff/handoff/done", get(handoff::done))
         .with_state(Arc::new(services))
 }
 

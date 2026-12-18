@@ -246,6 +246,17 @@ impl Harness {
         self.send_with(browser, method, uri, form, &[]).await
     }
 
+    /// `GET uri` from `browser` with `headers`.
+    pub async fn get_with(
+        &self,
+        browser: &mut Browser,
+        uri: &str,
+        headers: &[(&str, &str)],
+    ) -> Answer {
+        self.send_with(browser, Method::GET, uri, None, headers)
+            .await
+    }
+
     /// `POST uri` from `browser` with `headers` and no body.
     pub async fn post(&self, browser: &mut Browser, uri: &str, headers: &[(&str, &str)]) -> Answer {
         self.send_with(browser, Method::POST, uri, None, headers)

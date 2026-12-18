@@ -56,7 +56,7 @@ The BFF SHALL accept as return target only a relative path that is `/`, `/app` o
 
 #### Scenario: Handoff uses the same check
 
-- **WHEN** a webview loads `/bff/handoff?code=<valid code>&return_to=/app/../oauth/authorize`
+- **WHEN** a webview loads `/bff/handoff?return_to=/app/../oauth/authorize` with a valid `Stube-Handoff-Code` header
 - **THEN** the session cookie is set and the redirect goes to `/`
 
 ### Requirement: Tokens never reach the browser
@@ -225,7 +225,7 @@ The shell document SHALL be served with a Content Security Policy that allows sc
 
 #### Scenario: Webview signs in
 
-- **WHEN** the General app posts its access token to `/bff/handoff` and loads `/bff/handoff?code=<code>&return_to=/bff/handoff/done` in its webview within 60 s
+- **WHEN** the General app posts its access token to `/bff/handoff` and loads `/bff/handoff?return_to=/bff/handoff/done` in its webview within 60 s with the code in `Stube-Handoff-Code`
 - **THEN** the webview receives `__Host-stube_web`, is redirected to `/bff/handoff/done`, and its same-origin `fetch` calls to `/api` succeed
 
 #### Scenario: Web client token
@@ -243,15 +243,44 @@ The shell document SHALL be served with a Content Security Policy that allows sc
 - **WHEN** the same code is loaded a second time
 - **THEN** an expired-link page is shown and no cookie is set
 
-#### Scenario: Link from another site
-
-- **WHEN** a page on another site links to `/bff/handoff?code=<valid code>`
-- **THEN** the request with `Sec-Fetch-Site: cross-site` sets no cookie and the code stays unused
-
 #### Scenario: Retried code request
 
 - **WHEN** the app retries `POST /bff/handoff` with the same `Idempotency-Key`
 - **THEN** a second code is returned, the first expires unused after 60 s, and neither shares a refresh token with the app
+
+### Requirement: Only the app's own request redeems a handoff code
+
+`GET /bff/handoff` SHALL redeem a code only when it arrives in exactly one `Stube-Handoff-Code` request header, which a link, bookmark, address-bar or OS-opened navigation cannot carry, and never from the query. A request without that proof, with a duplicated or malformed header, or with `Sec-Fetch-Site` other than `none` or absent (or repeated) SHALL spend no code, change no session and set no cookie.
+
+#### Scenario: Link from another site
+
+- **WHEN** a page on another site links to `/bff/handoff?code=<valid code>`, or a script there sends the code in the header
+- **THEN** the request with `Sec-Fetch-Site: cross-site`, `same-site` or `same-origin` sets no cookie and the code stays unused
+
+#### Scenario: Link someone opens by hand
+
+- **WHEN** a person opens `/bff/handoff?code=<valid code>` from a bookmark, the address bar or a link another app hands to the browser, so that `Sec-Fetch-Site` is `none` or absent and no `Stube-Handoff-Code` header is present
+- **THEN** the expired-link page is shown, no cookie is set, the person's own web session stays signed in and the code stays unused
+
+#### Scenario: Code in the query is no proof
+
+- **WHEN** the webview sends a valid `Stube-Handoff-Code` header and also a `code` query parameter
+- **THEN** the expired-link page is shown, nothing is set and the code stays unused
+
+#### Scenario: Malformed or repeated proof
+
+- **WHEN** the header appears twice, is empty, is longer than 128 characters or has characters outside base64url, or `Sec-Fetch-Site` appears twice
+- **THEN** the expired-link page is shown, nothing is set and no code is spent
+
+#### Scenario: Refusal keeps the current session
+
+- **WHEN** a webview with a web session sends a handoff request that is refused for any of those reasons, or presents an unknown, used or expired code
+- **THEN** its `__Host-stube_web` session, family and cookie are unchanged, and only a request that redeems a code replaces the session
+
+#### Scenario: Cross-origin preflight
+
+- **WHEN** a page on another origin sends an `OPTIONS` preflight to `/bff/handoff` asking to send `Stube-Handoff-Code`
+- **THEN** the answer carries no `Access-Control-Allow-*` header, so the browser never sends the real request
 
 ### Requirement: Handed-off sessions end with the app session
 
