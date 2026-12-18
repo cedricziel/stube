@@ -186,6 +186,36 @@ impl WebTokenService {
         Ok(granted.into())
     }
 
+    /// Begins a `stube-web` refresh family for the webview of the General
+    /// app (amendment I7, design D28), linked to the app's family
+    /// `parent_sid`, for `account` in `household` and at most `scopes`. The
+    /// family has its own refresh token, so the app's never reaches the web
+    /// session; revoking the app's family revokes this one with it.
+    /// `instance:admin` is never handed down, and `core:admin` follows the
+    /// live role.
+    ///
+    /// # Errors
+    ///
+    /// [`WebTokenError::InvalidGrant`] when `parent_sid` is not a live
+    /// `stube-app` family of `account` bound to `household`, when `scopes`
+    /// exceed the family's, or when the account no longer belongs to the
+    /// household; [`WebTokenError::Unavailable`] when the client may not use
+    /// the grant, or the database or signing fails.
+    pub async fn exchange_handoff(
+        &self,
+        parent_sid: Uuid,
+        account: AccountId,
+        household: HouseholdId,
+        scopes: &[String],
+    ) -> Result<WebGrant, WebTokenError> {
+        let client = self.client().await?;
+        let granted = self
+            .endpoint
+            .handoff_grant(&client, parent_sid, account, household, scopes)
+            .await?;
+        Ok(granted.into())
+    }
+
     /// Revokes `token` as `/oauth/revoke` does for `stube-web`: a refresh
     /// token revokes its whole family, whose access tokens then stop at
     /// once; an access token is revoked alone. A token that is unknown or
