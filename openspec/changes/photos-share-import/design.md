@@ -4,16 +4,19 @@ A person looks at a photo in a chat, a browser or a mail app and wants it in the
 
 The server already has everything this needs. This change is a client change: two OS entry points, a confirmation sheet, a small durable queue, and a pipeline built from calls the backup design already uses.
 
-The server surface used, all existing (see `server/openapi.json`):
+The server surface used, all existing (checked against `server/openapi.json` and the module code on `main` bfa73ea0):
 
-| Step | Call | Scope |
-| --- | --- | --- |
-| Library lookup | `POST /api/photos/v1/assets/lookup` | `photos:read` |
-| Blob check | `POST /api/v1/blobs/check` | `core:write` |
-| Upload | `POST/HEAD/PATCH/DELETE /api/v1/uploads` | `core:write` |
-| Landing folder | `POST /api/files/v1/folders` (`ensure: true`) | `files:write` |
-| Create file | `POST /api/files/v1/files` with `Idempotency-Key` | `files:write`, `core:write` |
-| Albums | `GET /api/photos/v1/albums?filter=owned`, `POST /api/photos/v1/albums/{id}/assets` | `photos:read`, `photos:write` |
+| Step | Call | Scope | Checked in |
+| --- | --- | --- | --- |
+| Library lookup | `POST /api/photos/v1/assets/lookup` | `photos:read` | `stube-photos/src/lookup.rs` |
+| Blob check | `POST /api/v1/blobs/check` | `core:write` | OpenAPI `BlobCheckRequest` |
+| Upload | `POST/HEAD/PATCH/DELETE /api/v1/uploads` | `core:write` | `stube-blobs` |
+| Home root | `GET /api/files/v1/spaces` (`kind: home`, `root`) | `files:read` | `stube-files/src/spaces.rs:28-39` |
+| Landing folder | `POST /api/files/v1/folders {parent, name}` | `files:write` | `stube-files/src/folders.rs:339` |
+| Read a node | `GET /api/files/v1/nodes/{id}`, `GET .../nodes/{id}/path`, `GET .../folders/{id}/children` | `files:read` | `stube-files/src/nodes.rs:110,171` |
+| Create file | `POST /api/files/v1/files` with `Idempotency-Key` | `files:write` and `core:write` | `stube-files/src/uploads.rs:77` |
+| Folder and album sharing state | `GET /api/v1/shares?object=`, `GET /api/v1/share-links?object=` | `core:read` | `stube-authz/src/shares.rs:147,307` |
+| Albums | `GET /api/photos/v1/albums?filter=owned`, `POST /api/photos/v1/albums/{id}/assets` | `photos:read`, `photos:write` | `stube-photos/src/album_items.rs` |
 
 The Photos app already requests all of these scopes (`clients/apps/photos/lib/sign_in_panel.dart` asks for `photos` and `files`). The server answers 403 for a module the household has switched off.
 
@@ -21,10 +24,10 @@ The Photos app already requests all of these scopes (`clients/apps/photos/lib/si
 
 **Goals**
 
-- One or many photos and videos from the OS share sheet to the person's own library, once each, with original bytes.
+- One or many photos and videos from the OS share sheet to the person's own library, once each, with original bytes; a Live Photo keeps both of its parts when the sender supplies both.
 - The person sees which account and household receive them, and picks an optional album they may write to.
-- Private by default; sharing is never a side effect.
-- A confirmed import survives kills, restarts and flaky networks, never mixes accounts, and cleans up after itself.
+- Private by default; sharing is never a side effect, and a folder or album that became shared since the confirmation is noticed before anything is added.
+- A confirmed import survives kills, restarts and flaky networks, never mixes accounts, never silently discards confirmed work, and cleans up after itself.
 - No server change.
 
 **Non-Goals**
@@ -37,29 +40,33 @@ Those in the proposal: outbound sharing, camera-roll backup, third-party integra
 
 Alternatives: a server "import" endpoint that takes a batch (rejected: the upload, link and album routes already compose, and a batch endpoint would need its own authorization, parity and MCP surface for no new capability); a module-side inbox (rejected: modules never see the phone).
 
-Pipeline per item, after the person confirms:
+Pipeline per item, after the person confirms and the destination checks of D5 and D7 pass:
 
 1. Hash the staged file (BLAKE3, streaming).
 2. In-batch dedupe: equal hashes collapse to one item.
 3. `assets/lookup`: a hit means the library holds it; skip upload and link, and add the asset to the album when one was chosen.
 4. `blobs/check`: present means create the Files entry from the claim without bytes.
 5. Otherwise resumable upload via `ResumableUploader` (`clients/packages/stube_core/lib/src/upload/resumable_uploader.dart`), which already runs its own check, create, append and HEAD-resume.
-6. `POST /api/files/v1/files` into `Shared to Stube/` with a stored `Idempotency-Key`.
-7. If an album was chosen, wait for the asset (D6), then `POST .../albums/{id}/assets` with a stored `Idempotency-Key`.
+6. `POST /api/files/v1/files` into the landing folder with a stored `Idempotency-Key`.
+7. If an album was chosen, wait for the asset (D6), re-check the album (D7), then `POST .../albums/{id}/assets` with a stored `Idempotency-Key`.
 
 There is no server change, no new scope, no migration, no OpenAPI diff and therefore no `make api-client` run. REST/MCP parity holds trivially: this change adds no capability to the server, so no tool or `ParityExemption` is needed.
+
+**What the lookup and the check actually say.** `assets/lookup` takes up to 1000 BLAKE3 hashes and returns, per hash, the oldest asset the caller holds in their library (`library` permission, `source->view`). It leaves out trashed assets and assets the caller has hidden (`lookup.rs:216`), and an asset visible only through an album or a direct share. So "not found" does not prove the bytes are absent from the server: the file may be trashed, hidden or only shared with the person. `blobs/check` covers that case, because it answers for content the household already stores and the caller may claim. A hidden or trashed copy therefore leads to step 4 (a new Files entry from the claim) rather than a second upload, and, when an album was chosen, the new asset is added.
 
 ### D2: What is reused, and where it does not fit
 
 | Existing piece | Path | Use here | Gap |
 | --- | --- | --- | --- |
 | Resumable uploader | `clients/packages/stube_core/lib/src/upload/resumable_uploader.dart`, `state_store.dart`, `upload_source.dart`, `abort.dart` | Used as is for step 5 | Needs a BLAKE3 for the item, which does not exist yet (D4) |
-| Backup ledger | `clients/apps/photos/lib/backup/backup_ledger.dart`, `ledger_database.dart`, `ledger_upload_state_store.dart` | `ItemKeyCodec` idea and the "ledger per account" scoping | Does not fit: items are keyed by `device_id` and a photo-library `local_id`, `modified_at` is `NOT NULL`, the destination is `device.root_folder_id` under `Photos/<device>`, rows hang off run accounting, and schema v1 refuses newer schemas. A shared item has no device resource, no run and a different folder |
+| Backup ledger | `clients/apps/photos/lib/backup/backup_ledger.dart`, `ledger_database.dart`, `ledger_upload_state_store.dart` | The `ItemKeyCodec` idea and "one store per account" scoping | Does not fit: items are keyed by `device_id` and a photo-library `local_id`, `modified_at` is `NOT NULL`, the destination is `device.root_folder_id` under `Photos/<device>`, rows hang off run accounting, and schema v1 refuses newer schemas. A shared item has no device resource, no run and a different folder |
 | Account scoping | `clients/apps/photos/lib/backup/account_scope.dart`, `clients/packages/stube_core/lib/src/household_scope.dart`, `account_sessions.dart` | Used as is: one queue per `(server, account)`, sign-out hook | None |
-| Album list | `owner_album_list_client.dart` | Used as is for the picker | Returns owner albums only; the role and sharing fields are read for the safeguard in D7 |
+| Album list | `owner_album_list_client.dart` | Used as is for the picker | Returns owned albums only; the role and sharing fields are read for D7 |
 | Account labels | `clients/apps/photos/lib/account_labels.dart` | Used for the sheet and the extension snapshot | None |
-| Sheet and progress | `clients/packages/stube_ui` (`StubeSheet`, `StubeProgressRow`) | The Android and in-app sheets | The iOS extension cannot run Flutter (D8) |
-| Backup folder rules | `mobile-apps` D6 name-conflict handling | Same 409 policy for D5 | Different folder |
+| Sheet and progress | `clients/packages/stube_ui` (`StubeSheet`, `StubeProgressRow`) | The Android and in-app sheets | The iOS extension should not run Flutter (D8) |
+| Backup folder rules | `mobile-apps` D6 name-conflict handling | Same idea for D5 | Different folder, and a different 409 reading (D5) |
+| Backup network policy | `mobile-apps` D7 (Wi-Fi only by default; a metered Wi-Fi counts as cellular; roaming never uploads) | Followed by D10 | The settings screen and policy code are not built (`mobile-apps` group 14, no code under `clients/`), so this change carries a minimal per-share version |
+| Live Photo model | `apps/photos/lib/backup/library_source.dart` (`pairedVideoName`, `isLivePhoto`) | Naming only | It reads `PHAssetResource`s from a photo-library asset; a share extension receives no `PHAsset`, so the resources are not available (D9) |
 
 Alternative considered and rejected: add a "shared" device to the ledger. It would put share imports on the backup screen's counters, make a backup reset delete them, and bind their lifecycle to a library scan.
 
@@ -67,43 +74,68 @@ Alternative considered and rejected: add a "shared" device to the ledger. It wou
 
 A drift database per `(server, account)`, in the app's private storage, schema version 1. A newer schema is refused rather than migrated down.
 
-- `import_batch(id, created_at, confirmed_at, server, account, household_id, album_id NULL, album_ack, state, reason, expires_at)`
-- `import_item(id, batch_id, staged_name, display_name, media_type, size, blake3 NULL, state, reason, upload_key NULL, create_key, add_key, file_id NULL, asset_id NULL, album_added, attempts, next_attempt_at)`
+- `import_batch(id, created_at, confirmed_at, server, account, household_id, album_id NULL, album_ack, album_snapshot, landing_folder NULL, state, reason, attention_since NULL)`
+- `import_item(id, batch_id, group_id NULL, part ('single'|'still'|'motion'), staged_name, display_name, media_type, size, blake3 NULL, state, reason, upload_key NULL, create_key, create_key_rename NULL, add_key, file_id NULL, asset_id NULL, album_added, attempts, next_attempt_at)`
+- `landing_folder(id, folder_id, name, created_at, verified_at)`, one current row per account (D5)
 
-States: `staged`, `hashing`, `waiting_network`, `uploading`, `linking`, `waiting_asset`, `adding_to_album`, `done`, plus terminal `skipped`, `failed`, `expired`, `cancelled`. `reason` carries the named cause for the UI.
+States per item: `staged`, `hashing`, `waiting_network`, `uploading`, `linking`, `waiting_asset`, `adding_to_album`, `done`, plus `held` (needs the person's decision: see D5, D7, D12), `skipped`, `failed`, `cancelled`. `reason` carries the named cause for the UI. There is no silent terminal "expired" state (D12).
 
-An `UploadStateStore` adapter stores the uploader's state in the item row. `create_key` and `add_key` are written before their request is sent.
+An `UploadStateStore` adapter stores the uploader's state in the item row. `create_key`, `create_key_rename` and `add_key` are written before their request is sent, and a key is only ever used for one request body (D5).
 
 Data portability: the queue is transient client state, not household data. Everything that matters lands in Files and Photos, which stay readable without Stube. No export format is needed.
 
-Rollback: delete the database file and sweep the staging directory. Nothing server-side depends on it. Uploads in flight become unfinished uploads the server expires, and files already linked remain.
+Rollback: delete the database file and sweep the staging directory (after the person has retried or discarded held work). Nothing server-side depends on it. Uploads in flight become unfinished uploads the server expires, and files already linked remain.
 
 No CloudEvents are produced or consumed by the client. The server already emits `file.created`, which makes the asset (see D6).
 
 ### D4: Hashing needs a streaming BLAKE3 that does not exist yet
 
-No BLAKE3 exists in the clients (`mobile-apps` 12.2 is unbuilt). Group 1 builds a streaming hasher behind an interface in `stube_core` (additive SDK piece; no break). Pure Dart or FFI is chosen by a benchmark on a mid-range Android device and a recent iPhone, with the 120 MB iOS extension limit in mind: the hasher runs in the app, not in the extension. `mobile-apps` 12.2 later reuses it.
+No BLAKE3 exists in the clients (`mobile-apps` 12.2 is unbuilt). Group 1 builds a streaming hasher behind an interface in `stube_core` (additive SDK piece; no break). Pure Dart or FFI is chosen by a benchmark on a mid-range Android device and a recent iPhone. The hasher runs in the app, not in the iOS extension. `mobile-apps` 12.2 later reuses it.
 
-### D5: The landing folder and name conflicts
+### D5: The landing folder, and the 409
 
-Files go to `Shared to Stube/` in the person's home space, created with `POST /api/files/v1/folders {space: "home", path, ensure: true}`. It is deliberately not under `Photos/`, because `mobile-apps` D6 offers each folder there as a backup device. The folder is private to the account, like the rest of the home space.
+**Why not `ensure: true`.** `POST /folders` with `ensure` is `mkdir -p`: it returns 200 with whatever live folder already has that name (`folders.rs:362`, `descend_or_create` at `folders.rs:468-490` returns the existing id). In the home space that folder can be one the person created and shared on purpose. Permissions flow down the tree: `files/folder` and `files/file` take `view` from `parent->view` and `edit` from `parent->edit` (`stube-files/src/authz.rs:15-33`), so a share or link on the folder, or on an ancestor, reaches every file created below it, and a Photos asset reads its source file's `view` (`stube-photos/src/authz.rs`, `library: source->view`). Reusing a pre-existing folder by name could therefore expose imported photos without any album or consent.
 
-The original filename is kept after sanitizing; `modified_at` is passed when the provider supplies it. The first create uses `on_conflict: "fail"`. On 409 `files:name-conflict` the response's `existing` file is compared by BLAKE3: equal records that file as the item; different retries with `rename`. This is the backup policy (`mobile-apps` D6), reused unchanged.
+**Safe default.** The app never reuses a folder by name. It creates its own and remembers it:
+
+1. Find the home root: `GET /api/files/v1/spaces`, the item with `kind: "home"` and its `root` (`files:read`).
+2. Create `POST /api/files/v1/folders {parent: <root>, name: "Shared to Stube"}` (no `ensure`). `201` creates a fresh folder. `409 files:name-conflict` means the name is taken: do not look inside, try `Shared to Stube (2)`, `(3)`, and so on (client-side; folder creation has no rename option, `OnConflict::Fail` at `folders.rs:435`). Record the created folder's id and name in `landing_folder`.
+3. At execution, before the first `POST /files` of every engine run, verify the recorded folder: `GET /nodes/{id}` answers 200 as a folder (404 means trashed, missing or invisible: create a fresh one as in step 2), and it is private: `GET /api/v1/shares?object=stube:files:folder:<id>` and `GET /api/v1/share-links?object=...` return no entries for the folder or for any ancestor in `GET /nodes/{id}/path` (`core:read`; they need `share` on the object, which the home owner holds through `parent->share`).
+4. If any of those checks fails, answers anything but 200 with an empty list, or cannot be read, the batch is `held` with "Your Stube folder for shared photos has been shared or can't be checked. Import anyway, choose a new private folder, or cancel?". "Choose a new private folder" creates the next free name and records it. Nothing is created in a folder that is shared or unknown without the person saying so.
+
+A folder this app recorded for another account is never used: `landing_folder` is per account and per household. Naming it under the home root (not under `Photos/`) keeps it out of the backup "devices" of `mobile-apps` D6.
+
+**API limit, stated plainly.** The share routes list direct grants on the object asked about, not inherited ones, and need `share` on it. The client therefore walks the folder and its ancestors itself. A grant on a sibling or a descendant of the folder does not affect new files and is not checked. Whether household-wide visibility is always a share tuple is the server's model (the household audience appears in `ShareItem.audience`); the client treats an unreadable answer as unknown.
+
+**The 409 on creating a file.** `POST /api/files/v1/files` with `on_conflict: "fail"` answers `409 urn:stube:problem:files:name-conflict` with the extension `existing`, a global id only (`stube-files/src/tree.rs:463-471`). The id's type says what is in the way: `stube:files:file:<uuid>` or `stube:files:folder:<uuid>`.
+
+- Folder: a folder owns the name. Do not read inside it, never overwrite; create the file again with `on_conflict: "rename"` under a new key.
+- File: `GET /api/files/v1/nodes/{id}` (`files:read`) returns a `FilesNode` with `blake3`, `size` and `available`. Same `blake3` as the item: record that file as the item (nothing created). Different `blake3`, or a node without one: create again with `on_conflict: "rename"`. `replace` is never sent.
+- A missing blob is not a 409: `POST /files` answers 404 `not-found` for a blob "the caller holds no claim on" (`uploads.rs:74-77`). The client then uploads the bytes, not retries the link.
+- `409 files:not-a-folder` or `files:too-deep` means the recorded folder no longer fits: `held`, re-verify (D5 step 3).
+
+**Idempotency.** The create body is fixed per key: `create_key` belongs to the `fail` body, `create_key_rename` to the `rename` body, both written before sending. A changed payload always takes a new key; a retry takes the same key and the server replays the stored response, or completes a half-settled create (`uploads.rs:778`). `422 urn:stube:problem:idempotency-key-reused` means the server saw that key with another body, which the client's own rules should make impossible. The client does not rotate and resend, because the earlier request may have created the file. It re-resolves first: `GET /folders/{landing}/children` (`files:read`) and look for the item's name or a node with its `blake3`. A node with the item's `blake3`: record it. A same-named node with another `blake3`: handle as a file conflict above. Nothing found, and no pending half-created file: the item is `held` with "Couldn't confirm this file", and a retry from the person uses a new key once. The same applies to `409 conflict` while a request is in flight: wait and retry with the same key.
 
 ### D6: Album membership waits for the asset, by lookup
 
 Photos creates assets from Files `file.created` events, asynchronously. The client therefore cannot add to the album right after the link. It polls `assets/lookup` for the hash with backoff 1, 2, 4, 8, 16, 32 s, up to about 5 minutes while the app is in the foreground, then parks the item as `waiting_asset`. Parked items retry on app open and on background runs for up to 24 hours. After that the item stays a library file and shows "Added to Stube, not to the album". The wait is bounded so a broken Photos worker never loops forever.
 
-`album_added` and `add_key` make the add idempotent; the server's `already-present` skip reason counts as added. Alternative: a client-side server event stream. Rejected for v1: the app has no event subscriber and polling is bounded and simple.
+Album add semantics as the server defines them (`album_items.rs`, OpenAPI `POST /albums/{id}/assets`): up to 500 asset ids per call, answered with which were added and which skipped. A skipped id is `not-found` (missing, trashed, hidden by the caller, or a motion clip its still withholds), `forbidden` (viewable but not in the caller's library) or `already-present`. An add that adds nothing changes nothing, and a retry with the same `Idempotency-Key` replays. The album routes answer 404 for an album that is not the caller's own, 403 for a share-link caller, 409 `photos:album-limit` at 50 000 and 422 for a reused key. The client reads the three skip reasons as: `already-present` is added; `not-found` for a photo it just waited for is shown as "Couldn't add: hidden or removed in your library"; `forbidden` as "Not in your library". Neither is retried silently. On `422 idempotency-key-reused` the client re-reads the album's assets through lookup before deciding, never blindly rotating (same rule as D5).
 
-### D7: Private by default and the album safeguard
+Alternative to polling: a client-side server event stream. Rejected for v1: the app has no event subscriber and polling is bounded and simple.
 
-The destination is private unless the person chooses an album. Albums are owner-only today (`PhotosAlbumSummary.role == "owner"`, `shared == false`). The sheet is written for the day sharing lands, without waiting for it:
+### D7: Private by default, and the album is re-checked at execution
 
-- Offer only albums where `role` is `owner` or `editor`.
-- If `shared` is true, `role` is not `owner`, or either value is missing or unparseable, treat the album as shared: show who can see it (when known) and require a second explicit acknowledgement.
-- The sheet never creates a share, a link or a permission and never changes an album's sharing.
-- Location: an album may show location to viewers (`link_show_location` defaults off server-side). The acknowledgement names that photos carry their location unless the album hides it.
+The destination is private unless the person chooses an album. What the album API gives the client today: `GET /api/photos/v1/albums` lists the caller's own albums only, each with `role` (`owner`) and `shared` (always `false`) while albums are owner-only; a share-link caller gets an empty page. `PhotosAlbumSummary` has no link or visibility field. The core share routes can show direct grants (`GET /api/v1/shares?object=stube:photos:album:<id>` and `/share-links?object=...`, `core:read`, need `share` on the album, which only the owner holds, `stube-photos/src/authz.rs`). Whether the Photos module resolves album objects for those routes today is not verified here; an error or empty-because-unresolved answer is `unknown` and counts as shared.
+
+Rules:
+
+- Offer only albums with `role` `owner` or `editor`. Today that is every owned album.
+- At confirmation: an album with `shared: true`, a `role` that is not `owner`, or a missing or unparseable value, needs the second acknowledgement. The sheet says who can see it when it knows, and that the photos carry their location unless the album hides it.
+- The confirmation stores `album_snapshot` (album id, `role`, `shared`, `updated_at`, and the share and link counts read at that moment).
+- **At execution, not from the snapshot.** Before the first album add of every engine run and before every retry after a pause, the app re-reads `GET /albums` (the album must still be listed with a writable `role`) and the two share routes. It then `hold`s the batch, asks again and adds nothing when: the album is no longer listed or no longer writable; the album is `shared`, has a direct share or a link now and the person has not acknowledged sharing; the share routes cannot be read (unknown); or the album id differs from the confirmed one.
+- A held album step leaves the photos in the library; the person can add anyway, choose another album, or skip the album.
+- The import never creates a share, a link or a permission and never changes an album's sharing.
 
 ### D8: Platform entry points
 
@@ -113,80 +145,108 @@ No new permission. `MediaStore.setRequireOriginal` is used only when the app alr
 
 The General app does not register for `image/*` or `video/*` (Amendment A2); it keeps its other share types.
 
-**iOS.** A Share extension target `dev.stube.photos.share` in `clients/apps/photos/ios`, a native SwiftUI sheet, not Flutter: a Flutter engine does not fit in the extension's memory limit (about 120 MB) and starts slowly. This is a documented exception to "one UI" in `ui-components`: the extension uses system fonts and colours only, no literal brand colours, and mirrors the sheet's wording from one shared strings list that a test compares with the Flutter sheet.
+**iOS.** A Share extension target `dev.stube.photos.share` in `clients/apps/photos/ios`, a native SwiftUI sheet, not Flutter: extensions run under tight, OS-controlled memory limits, and a Flutter engine inside one is an avoidable risk and a slow start. The extension therefore streams, never loads a whole file, and does no hashing, decoding or networking. This is a documented exception to "one UI" in `ui-components`: the extension uses system fonts and colours only, no literal brand colours, and mirrors the sheet's wording from one shared strings list that a test compares with the Flutter sheet.
 
 The extension:
 
 1. Receives `NSItemProvider`s. It uses file representations only (`loadFileRepresentation`, preferring the highest-fidelity registered type such as `public.heic`), never `UIImage` or `Data` re-encodes.
-2. Copies each file into the App Group container `group.dev.stube.photos` in 64 KiB chunks.
-3. Reads a non-secret snapshot the app wrote to the same container: account labels (privacy-safe, from `account_labels.dart`), households, owner albums with `shared` and `role`, and an `updatedAt`. No token is ever shared with the extension, and the extension makes no network call.
-4. Shows the sheet; on confirm it writes `manifest.json` (batch id, items, target, `confirmed: true`) and finishes.
-5. The app picks up confirmed manifests when it next runs, once, idempotent by batch id, and creates the batch in the `ImportQueue`.
+2. Copies each file into the App Group container `group.dev.stube.photos` in small chunks.
+3. Reads a non-secret snapshot the app wrote to the same container: account labels (privacy-safe, from `account_labels.dart`), households, owned albums with `shared` and `role`, and an `updatedAt`. No token is shared with the extension, and the extension makes no network call. The snapshot is a convenience for the sheet only; the app re-checks everything at execution (D5, D7).
+4. Shows the sheet; on confirm it writes `manifest.json` atomically (write a temporary file, then rename) with the batch id, items, target and `confirmed: true`, and finishes.
+5. The app adopts confirmed manifests when it next runs, once, idempotent by batch id (D12).
 
-An extension cannot reliably open its host app, so the sheet says "Stube Photos will upload these when you next open it" until background continuation (D10) exists. An unconfirmed manifest older than 24 hours is deleted. If the snapshot is missing or stale, the sheet says to open Stube Photos once and signs nothing.
+**v1 iOS behaviour: next open.** An extension cannot reliably open its host app and the OS gives no guarantee that the app runs afterwards. In v1 the extension hands off and the app completes the upload the next time the person opens it, and also opportunistically if a real background transfer is actually scheduled (D10). The sheet's last line and the queue say "Stube Photos will upload these the next time you open it." This is a stated limitation, not a defect, and the guide repeats it.
 
-Alternative: the extension only stages and the app asks for confirmation on open. Rejected as the primary design: the person leaves the share sheet believing it worked, and the account and household choice should be made where the photo was chosen. It stays as the documented fallback when the snapshot is unavailable.
+If the snapshot is missing or stale, the sheet says to open Stube Photos once and sends nothing.
 
-### D9: Original bytes, and what the OS withholds
+Alternative: the extension only stages and the app asks for confirmation on open. Rejected as the primary design: the person leaves the share sheet believing it worked, and the account and household choice should be made where the photo was chosen. It stays the documented fallback when the snapshot is unavailable.
+
+### D9: Original bytes, Live Photos, and what the OS withholds
 
 The app never decodes or re-encodes a media file. Metadata, including GPS, is exactly what the supplied file holds. The OS can still withhold things before the app sees them, and the guide says so without claiming a result:
 
 - Android photo pickers and `MediaStore` can redact GPS unless `ACCESS_MEDIA_LOCATION` is held; the sender may also strip it.
 - iOS shares of "Most compatible" convert HEIC to JPEG and the sheet cannot undo that; sender apps may strip location (the Photos share sheet has a "Location" option).
-- A Live Photo arrives as a still unless the provider supplies the paired video; v1 imports stills only and never searches for the companion.
 - Some providers hand over a lower-resolution preview or no readable file; the item is marked unreadable, not uploaded in a lesser form.
 
-### D10: Scheduling and the dependency on `mobile-apps`
+**Live Photos: both parts, only when both are supplied.** A Live Photo is a still and a short video. The app keeps both, byte for byte, when the sender supplies both, and never invents, merges or strips a part.
 
-Until background scheduling exists, uploads run while the app is alive and resume on the next open; the sheet and queue say so. Background continuation (Android WorkManager and the user-initiated data-transfer job on API 34+, a `dataSync` foreground service on 29–33 with its Android 15 limits, `POST_NOTIFICATIONS`; iOS background `URLSession`, `BGProcessingTask`) is `mobile-apps` D7 and D8 (tasks 13.1, 15.x, 16.x), which are not built. This change builds on them in its last functional group rather than duplicating them, and Requires them there.
+- A pair is recognised from the structure the OS hands over, never from file names. On iOS: one `NSItemProvider` whose registered type identifiers include a still image type and a movie type that both load as file representations, or a single bundle type that holds both files (a Live Photo is delivered by some senders as a bundle). On Android: nothing pairs the parts at the intent level, so a still and a video in one `ACTION_SEND_MULTIPLE` are two plain items; a Motion Photo is one file with the clip embedded and is imported as that one file.
+- What iOS senders really hand over for a Live Photo is not verified here. A `PHLivePhoto` object loaded with `loadObject(ofClass:)` carries no file bytes and no `PHAssetResource` is available without photo-library access, so it is not a source. The first task of the iOS group is a spike on real devices (Photos, Files, Messages, Safari as senders) that records the exact type identifiers and what loads, and fixes the recognition rule in the spec's scenarios. Until it says a sender supplies both parts, that sender's Live Photo imports as the still alone, and the sheet says "Live Photo: still only (the sender didn't include the video)".
+- Pair handling in the queue: the two parts are two `import_item` rows sharing a `group_id`, with `part` `still` and `motion`. Each has its own hash, upload state, `create_key` and `file_id`; each moves through the pipeline on its own and resumes on its own. A group is `done` only when every part is `done`. If one part uploads and the other fails, a retry skips the finished part (its `file_id` or upload completion is stored) and resumes only the other; nothing is re-uploaded and no part is dropped.
+- Names: both parts keep their supplied names. If either needs a conflict rename, both take the same ` (n)` suffix, because the server pairs a still with a clip in the same folder by content identifier or by equal stem (`stube-photos/src/pairing.rs:80-100`, clip at most 5 s and 2 s from the still). Pairing is the server's job: the client creates no link between the parts and does not claim they are paired.
+- Link order: the motion part first, then the still, so the still's ingestion finds its clip. The album add names the still's asset only; a clip is not an album entry of its own. If the server leaves the two unpaired, both are still in the library as two items and the group is `done`.
+- Dedupe is per part: a part whose hash is already in the library is not imported again; the missing part alone is.
 
-An explicit share is a user-initiated action: it uses any connected network and ignores the backup's Wi-Fi-only and charging policies, except that iOS Low Data Mode makes it wait. This is a stated policy, not a setting, in v1.
+### D10: Network, scheduling and the dependency on `mobile-apps`
+
+**Network policy.** A manual share does not get to spend mobile data silently. It follows the backup default from `mobile-apps` D7: Wi-Fi only, a metered Wi-Fi network counts as cellular, roaming never uploads, Low Data Mode and Android Data Saver wait. The sheet shows the batch's total size and, when the current network is not allowed, offers "Upload over mobile data for this share" as an explicit, per-share opt-in. When the backup policy settings of `mobile-apps` group 14 exist, a global opt-in there is honoured as the default and the per-share choice still overrides it for that share. Until then (the settings are unbuilt: no network-policy code exists under `clients/`) group 2 carries a minimal check with the same defaults and the per-share flag.
+
+**What runs when.** Group 4 (Android) runs the queue in the foreground while the app process is alive and resumes on the next open, with basic status, retry and verification (group 4, task 4.4). Android and iOS background continuation (WorkManager and the user-initiated data-transfer job on API 34+, a `dataSync` foreground service on 29–33 with its Android 15 limits, `POST_NOTIFICATIONS`; iOS background `URLSession`, `BGProcessingTask`) is `mobile-apps` D7 and D8 (tasks 13.1, 15.x, 16.x), which are not built. It is the last functional group here, Requires them, and is not needed for the first usable slice.
 
 ### D11: Accounts, households and sign-out
 
-A batch binds to the confirmed `(server, account, household)`. Uploads proceed only with the session whose `hh` claim equals the batch's household; a mismatch parks the batch (never uploads elsewhere), so switching the active account or household in the app neither redirects nor drops it. Sign-out (`AccountSignOutHooks.cancelScheduledWork`) deletes that account's batches, in-flight uploads and staging, and removes it from the extension snapshot.
+A batch binds to the confirmed `(server, account, household)`. Uploads proceed only with the session whose `hh` claim equals the batch's household; a mismatch parks the batch (never uploads elsewhere), so switching the active account or household in the app neither redirects nor drops it. Sign-out (`AccountSignOutHooks.cancelScheduledWork`) deletes that account's batches, in-flight uploads and staging, and removes the account from the extension snapshot.
 
 The sheet names account, server and household. With several accounts it shows a picker; the household is the one the session is bound to and cannot be changed in the sheet (switch in the app, then share again).
 
-### D12: Bounds
+### D12: Staging, the sweeper and confirmed work
 
-Initial, tunable values: 100 items per share; about 5 GiB staged in total; the free-space floor is 1 GiB after staging; an unconfirmed batch's staging is deleted after 24 hours; a confirmed unfinished item expires after 7 days. A sweeper deletes staging directories with no batch row. Staging is excluded from OS backups (Android `allowBackup=false` already; iOS `isExcludedFromBackup` on the group directory).
+Initial, tunable bounds: 100 items per share; about 5 GiB staged in total; a free-space floor of 1 GiB after staging. Staging is excluded from OS backups (Android `allowBackup=false` already; iOS `isExcludedFromBackup` on the group directory).
+
+**Layout and ownership.** Each batch has its own directory `<staging>/<server-key>/<account-key>/<batch-id>/` with a `manifest.json` and a `lease` file. The app and the extension create the directory and take the lease (a heartbeat timestamp rewritten at least once a minute while they copy or upload). A batch is in exactly one phase, recorded in `manifest.json`: `staging` (copy in progress, lease held), `unconfirmed` (copy done, waiting for the person), `confirmed` (the person confirmed; written by atomic rename), `adopted` (the app has a batch row). Every file is written to a temporary name and renamed.
+
+**What the sweeper may delete.** Only these, and only inside the account scope it runs for:
+
+1. An `unconfirmed` or `staging` directory with no batch row, whose lease heartbeat is older than 24 hours. This is the only silent expiry.
+2. A temporary file older than 24 hours with no lease.
+3. A directory of an account that was signed out (done by the sign-out hook, not by the sweeper's age rule).
+
+It never deletes: another account's directory; a `confirmed` manifest that is not yet `adopted`; any directory whose lease is fresh (an extension or an app crash between "copy done" and "manifest written" leaves a stale lease, never a deleted file earlier than 24 hours); a directory with a batch row in a non-terminal state. Adoption writes the batch row in one transaction and only then flips the manifest to `adopted`, so a crash between the two re-adopts by batch id instead of losing or duplicating the batch.
+
+**Confirmed work is never silently discarded.** After 7 days without finishing, a confirmed unfinished item becomes `held` with "This didn't finish. Retry or discard?" (the queue shows it, and a notification when notifications are allowed). Its staged file stays until the person retries or discards it. Discard deletes the staging for that item. Because held staging counts against the cap, a new share that would exceed the cap is refused with a message that names the waiting items.
+
+Cancel by the person aborts in-flight uploads (`DELETE /api/v1/uploads/{id}`), deletes that batch's staging and leaves files already linked in Files.
 
 ### D13: Problem handling
 
-Mapping reuses `mobile-apps` D17; the rows that apply: 401 refresh then sign-in-required (batch waits, keeps staging to the 7-day limit); 403 `access` pause with sign-in again; 404 on the album → items stay in library, album step ends; 409 `files:name-conflict` per D5; 413 `payload-too-large` skip the item; 422 `idempotency-key-reused` new key once; 429 wait `Retry-After`; 507 `insufficient-storage` pause naming the scope; 503 and network errors back off. Nothing is marked `done` unless the server confirmed the file (and the album add, when chosen).
+Mapping reuses `mobile-apps` D17; the rows that apply: 401 refresh then sign-in-required (batch waits, staging kept); 403 `access` pause with sign-in again; 404 on the album → items stay in library, album step ends; 409 `files:name-conflict` per D5; 413 `payload-too-large` skip the item; 422 `idempotency-key-reused` re-resolve per D5 and D6, never blind rotation; 429 wait `Retry-After`; 507 `insufficient-storage` pause naming the scope; 503 and network errors back off. Nothing is marked `done` unless the server confirmed the file (and the album add, when chosen).
 
 ## Failure states
 
 | State | What the person sees | Behaviour |
 | --- | --- | --- |
-| Extension killed before confirm | Nothing was sent | Unconfirmed staging deleted after 24 h |
-| Extension killed after confirm | Waiting to upload | App picks up the manifest once |
-| No network | "Waiting for network" | Resumes when a connection returns |
-| Signed out or expired token | "Sign in to finish" | Waits; staging kept to 7 days; sign-out deletes it |
+| Extension killed before confirm | Nothing was sent | Unconfirmed staging deleted after 24 h without a lease |
+| Extension killed after confirm | Waiting to upload | App adopts the manifest once |
+| No network, or only mobile data | "Waiting for Wi-Fi" with the opt-in | Resumes when allowed |
+| Signed out or expired token | "Sign in to finish" | Waits; staging kept; sign-out deletes it |
 | Account switched | Unchanged | Batch keeps its own account; household mismatch parks it |
-| Album deleted or not writable | "Not added to the album" | Photos stay in library |
+| Landing folder shared or unreadable | "Your folder for shared photos has been shared or can't be checked" | `held` for the person's choice |
+| Album gone, not writable, newly shared or unreadable | "The album changed since you confirmed" | Album step `held`; photos stay in library |
 | Quota (507) | "Server is out of space (scope)" | Pause, retry later |
 | Too large (413) | "Too large for this server (limit)" | Item skipped |
 | Duplicate | "Already in your library" | No upload; album add if chosen |
+| Hidden or trashed copy exists | Imported as a new file | The check finds the blob; a new library entry is created |
 | Unsupported type | "Not a photo or video" | Left out of the batch |
 | Unreadable URI | "Couldn't read this item" | Item marked unreadable |
 | Phone storage full | "Not enough space on this phone" | Item refused, rest continue |
+| One part of a Live Photo failed | "1 of 2 parts uploaded" | Retry resumes only the missing part |
 | OS kills background work | "Will continue when you open Stube Photos" | Resume from the server's offset |
+| Waiting longer than 7 days | "This didn't finish. Retry or discard?" | `held`; staging kept until the person chooses |
 | 429 | "Server is busy" | Wait `Retry-After` |
 | Asset never appears | "Added to Stube, not to the album" | After 24 h, item stays a file |
 
 ## Prerequisites
 
-**iOS (needs the Apple Developer account owner; real blocker for signed builds, not for code or unsigned lanes):**
+**iOS (needs the Apple Developer account owner; a real blocker for signed builds, not for code or unsigned lanes):**
 
 - New App ID `dev.stube.photos.share` and App Group `group.dev.stube.photos`, enabled on both it and `dev.stube.photos`. Portal actions are the account owner's to make.
 - Entitlements: `Runner.entitlements` gains the App Group; the extension gets its own entitlements file with the same group.
 - Provisioning profiles through `match`: add only the missing profile for the new App ID and refresh the app's, never `match nuke` (rule from `ios-fastlane-builds`).
 - `clients/fastlane/Fastfile`: `APPS` has one bundle id per app and `build_signed_app` calls `match` and sets `export_options` provisioning profiles with one identifier; both must take two for Photos. `verify_signed_entitlements` expects one app in the IPA; it must check `PlugIns/*.appex` too (App Group and no unexpected capability) and keep the applinks and webcredentials checks.
-- Unsigned lanes (`flutter build ios --release --no-codesign`) must still compile the extension target, so a broken extension fails `make check`'s iOS lane before any signing.
+- Unsigned lanes (`flutter build ios --release --no-codesign`) must still compile the extension target, so a broken extension fails before any signing.
 - Info.plist `NSExtensionActivationRule` as a dictionary (`NSExtensionActivationSupportsImageWithMaxCount`, `NSExtensionActivationSupportsMovieWithMaxCount`), never `TRUEPREDICATE`. Deployment target 17.4 for the extension.
-- The extension's memory (about 120 MB) and time limits bound what it may do: copy and confirm only.
+- Extensions run under tight, OS-controlled memory and time limits; the extension copies and confirms only, and streams, never loading a whole file. No fixed number is promised here; the XCTest in task 5.2 measures peak memory against the limit of the test device and fails on growth with file size.
 
 **Android:**
 
@@ -195,17 +255,19 @@ Mapping reuses `mobile-apps` D17; the rows that apply: 401 refresh then sign-in-
 
 ## Risks / Trade-offs
 
-- [Memory in the extension] → copy in 64 KiB chunks, no decoding, no network; a XCTest measures peak memory on a synthetic 500 MB file.
+- [Memory in the extension] → copy in small chunks, no decoding, no network; an XCTest checks that peak memory does not grow with file size.
 - [Apple prerequisites delay signed builds] → ship Android, the engine and the extension code behind unsigned compile checks first; signing is its own group.
 - [Polling for the asset hides a stuck Photos worker] → bounded to 24 hours, and the failure is named.
-- [Staging holds a lot of private data] → bounded size, app-private/App Group storage, excluded from backup, deleted on cancel, sign-out and expiry.
+- [Staging holds a lot of private data] → bounded size, app-private/App Group storage, excluded from backup, deleted on cancel, sign-out and unconfirmed expiry; confirmed work is held visibly, not kept invisibly.
 - [A person confirms for the wrong account] → the sheet names account and household before the button; a test fails when they are absent.
 - [BLAKE3 in Dart is slow] → benchmark decides pure Dart or FFI; the interface hides the choice.
+- [Sharing state is partly unreadable] → every unreadable answer is treated as unknown and holds the step; the cost is an occasional extra question.
+- [The Live Photo recognition rule depends on what senders hand over] → a spike fixes it before the iOS group's pairing code; unpaired parts still import safely as plain items.
 - [mobile-apps changes shape under this change] → Requires lines pin the groups this change depends on.
 
 ## Migration Plan
 
-Additive. Each group lands behind the app's normal release. Nothing needs a server release. Rollback of the feature: remove the intent filter and the extension target in a release; the queue's database and staging are removed at the next start (`import_queue` is deleted when the feature flag in the build is off). Already-imported files stay in Files and Photos.
+Additive. Each group lands behind the app's normal release. Nothing needs a server release. Rollback of the feature: remove the intent filter and the extension target in a release. The queue's database and staging are deleted at the next start only when they hold no held or confirmed unfinished work; otherwise the app keeps them until the person retries or discards. Already-imported files stay in Files and Photos.
 
 ## Spec amendments
 
@@ -216,15 +278,11 @@ Both amendments are narrow and edit `mobile-apps`' own files in this PR (listed 
 
 ## Open Questions
 
-Decisions for the owner, with the recommendation taken in this plan:
+Decisions still for the owner, with the recommendation taken in this plan:
 
-1. iOS confirmation: native SwiftUI sheet fed by an App Group snapshot (taken) versus open-app-to-confirm.
-2. Apple Developer portal actions need the account owner.
-3. Explicit share ignores Wi-Fi-only and charging, waits on Low Data Mode (taken).
-4. The General app does not handle images or videos (taken).
-5. Landing folder name `Shared to Stube/` (taken; low stakes).
-6. Caps: 100 items, about 5 GiB, 1 GiB floor, 24 h and 7 d TTLs (taken; tunable).
-7. Live Photos import as stills only in v1 (taken).
-8. BLAKE3 pure Dart versus FFI decided by benchmark in group 1.
-9. Name-conflict rename policy as in backup (taken).
-10. Background continuation waits on `mobile-apps` 13.1, 15 and 16 (taken).
+1. Apple Developer portal actions (App ID, App Group, profiles) need the account owner. Blocks signed iOS builds only.
+2. Whether a pre-existing folder may ever be reused: the plan says no, create a fresh private folder and offer "choose a new folder" when a check fails.
+3. The caps (100 items, about 5 GiB, 1 GiB floor, 24 h unconfirmed expiry, 7-day attention prompt) are tunable defaults.
+4. Whether to ship Android first as slice 1 and iOS after the Live Photo spike and the signing prerequisites (the plan says yes).
+
+Decided here and no longer open: native SwiftUI sheet fed by an App Group snapshot (with open-the-app as the fallback); Wi-Fi-only default with explicit per-share cellular opt-in; the General app does not handle images or videos; landing folder name `Shared to Stube` with collision-safe fresh creation; Live Photos keep both parts when both are supplied; BLAKE3 implementation by benchmark in group 1; name-conflict policy per D5; background continuation waits for `mobile-apps` 13.1, 15 and 16.

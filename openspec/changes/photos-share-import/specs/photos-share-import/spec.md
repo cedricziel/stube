@@ -56,7 +56,7 @@ The sheet SHALL name the account, its server and its household, and offer an opt
 
 ### Requirement: Imports are private unless the person chooses an album, and sharing is never silent
 
-A confirmed import SHALL land in the person's own home space and join no album unless one is chosen. When the chosen album is shared, or its sharing state is unknown, the sheet SHALL say who can see it and require a second explicit acknowledgement. The import SHALL create no share, no link and no permission.
+A confirmed import SHALL land in the person's own home space and join no album unless one is chosen. When the chosen album is shared, or its sharing state is unknown, the sheet SHALL say who can see it and require a second explicit acknowledgement. Album writability and sharing SHALL be re-read right before the add, not taken from the confirmation. The import SHALL create no share, no link and no permission.
 
 #### Scenario: Private by default
 
@@ -83,9 +83,24 @@ A confirmed import SHALL land in the person's own home space and join no album u
 - **WHEN** adding to the chosen album answers 404 `urn:stube:problem:not-found` or 403 `urn:stube:problem:forbidden`
 - **THEN** the photos stay in the library, the batch says they were not added to that album, and the person can choose another album
 
+#### Scenario: Album became shared after confirmation
+
+- **WHEN** the album was private at confirmation and, before the add, the album list or the share routes show it shared or linked
+- **THEN** nothing is added, the batch is held and asks again, and the photos stay in the library
+
+#### Scenario: Sharing state cannot be read at execution
+
+- **WHEN** the share routes answer an error or cannot be resolved for the album
+- **THEN** the state is unknown, it counts as shared, nothing is added without the acknowledgement, and the batch is held
+
+#### Scenario: Album removed or no longer writable
+
+- **WHEN** the album is not listed any more or its `role` no longer allows adding
+- **THEN** nothing is added and the person can choose another album or skip the album
+
 ### Requirement: Original bytes and metadata are kept exactly
 
-The Photos app SHALL upload the bytes the sender supplied: no re-encoding, resizing, transcoding, metadata removal, metadata addition or rename of content. GPS and other metadata SHALL be present exactly when the supplied file holds them. The app SHALL NOT claim a location it did not receive.
+The Photos app SHALL upload the bytes the sender supplied: no re-encoding, resizing, transcoding, metadata removal, metadata addition or rename of content. GPS and other metadata SHALL be present exactly when the supplied file holds them. The app SHALL NOT claim a location it did not receive. A Live Photo keeps both parts only when the sender supplies both.
 
 #### Scenario: Byte-identical upload
 
@@ -102,10 +117,59 @@ The Photos app SHALL upload the bytes the sender supplied: no re-encoding, resiz
 - **WHEN** the sender supplies a HEIC file
 - **THEN** the library file is that HEIC with its original extension and media type
 
-#### Scenario: Live Photo companion not supplied
+#### Scenario: Live Photo with both parts supplied
 
-- **WHEN** the system supplies only the still of a Live Photo
-- **THEN** the still is imported as a photo and no motion clip is invented or searched for
+- **WHEN** one shared item hands over both a still and its paired video as readable files
+- **THEN** both are imported byte for byte, each once, in the same folder under their supplied names, and neither is merged, converted or stripped
+
+#### Scenario: Live Photo with one part supplied
+
+- **WHEN** the sender supplies only the still
+- **THEN** the still is imported as a photo, no clip is invented or searched for, and the sheet says the video was not included
+
+#### Scenario: A still and a video that nothing pairs
+
+- **WHEN** a share carries a photo and a video as separate items with no structure that ties them together, or Android delivers them in one `ACTION_SEND_MULTIPLE`
+- **THEN** they are two plain items, and pairing by file name is not attempted by the app
+
+#### Scenario: One part of a pair fails
+
+- **WHEN** the still has uploaded and linked and the video upload fails
+- **THEN** a retry uploads only the video, the finished still is not uploaded or linked again, and the group counts as done only when both parts are done
+
+#### Scenario: One part is already in the library
+
+- **WHEN** the video's hash is already in the library and the still's is not
+- **THEN** only the still is imported
+
+### Requirement: Files land in a private folder the app created
+
+Imported files SHALL go into a folder the app itself created under the person's home root and recorded for that account. The app SHALL NOT reuse a folder by name, and SHALL verify at execution that the recorded folder is live and that neither it nor an ancestor carries a share or link. A folder that is shared or whose state cannot be read SHALL hold the batch.
+
+#### Scenario: Name already taken
+
+- **WHEN** creating `Shared to Stube` answers 409 `urn:stube:problem:files:name-conflict`
+- **THEN** the app creates the next free name such as `Shared to Stube (2)`, records it, and does not read or use the folder that held the name
+
+#### Scenario: Recorded folder was shared since
+
+- **WHEN** a share or link exists on the recorded folder or an ancestor when a run starts
+- **THEN** nothing is created, the batch is held, and the person can import anyway, choose a new private folder, or cancel
+
+#### Scenario: Recorded folder cannot be checked
+
+- **WHEN** reading the folder or its shares answers 403 `urn:stube:problem:forbidden` or fails
+- **THEN** the folder counts as unknown and the batch is held
+
+#### Scenario: Recorded folder was deleted
+
+- **WHEN** reading the folder answers 404 `urn:stube:problem:not-found`
+- **THEN** the app creates a fresh private folder and records it
+
+#### Scenario: Another account's folder
+
+- **WHEN** a second account on the phone imports
+- **THEN** it uses its own recorded folder and never one recorded for the first account
 
 ### Requirement: Only exact copies are treated as duplicates
 
@@ -153,12 +217,46 @@ After confirmation the batch SHALL be written to a durable per-account queue bef
 #### Scenario: iOS extension ended early
 
 - **WHEN** the extension was terminated after staging but before the person confirmed
-- **THEN** the unconfirmed batch is never uploaded and is deleted after 24 hours
+- **THEN** the unconfirmed batch is never uploaded and, once its lease is 24 hours stale, is deleted
 
 #### Scenario: Background limits
 
 - **WHEN** the operating system does not give the app background time
 - **THEN** the batch shows "Will continue when you open Stube Photos" and loses nothing
+
+#### Scenario: iOS completes on the next open
+
+- **WHEN** the iOS extension handed off a confirmed batch and the app is not running
+- **THEN** the sheet said the upload happens the next time the app is opened, nothing is promised sooner, and the app uploads on that open unless a real background transfer already did
+
+#### Scenario: Status, retry and verification
+
+- **WHEN** the person opens the queue
+- **THEN** every item shows its state and reason, a held or failed item offers retry and discard, and a finished item can be checked against the library by hash
+
+### Requirement: A manual share follows the network policy
+
+A share SHALL upload only on a network the person's policy allows, which by default is Wi-Fi only, with a metered Wi-Fi network counted as cellular and roaming never uploading. On a network that is not allowed the sheet SHALL show the batch's total size and offer a per-share opt-in to mobile data. A global opt-in SHALL set the default and the per-share choice SHALL override it.
+
+#### Scenario: Mobile data without opt-in
+
+- **WHEN** a person confirms a 2 GiB share on mobile data and has not opted in
+- **THEN** nothing is uploaded, the batch shows "Waiting for Wi-Fi", and it uploads when Wi-Fi returns
+
+#### Scenario: Per-share opt-in
+
+- **WHEN** the person chooses "Upload over mobile data for this share"
+- **THEN** only that batch may use mobile data, and the next share asks again
+
+#### Scenario: Roaming
+
+- **WHEN** the phone is roaming
+- **THEN** nothing is uploaded even with an opt-in
+
+#### Scenario: Low Data Mode
+
+- **WHEN** iOS Low Data Mode or Android Data Saver is on and the network is restricted
+- **THEN** the batch waits and says why
 
 ### Requirement: Accounts and households never mix
 
@@ -186,7 +284,7 @@ A batch SHALL be bound at confirmation to one server, account and household, and
 
 ### Requirement: Staging is bounded and cancelling cleans up
 
-Staged copies SHALL stay inside the app's private storage, SHALL be limited in item count and total bytes, SHALL be refused when the phone lacks free space, and SHALL be deleted when the batch finishes, is cancelled or is not confirmed within 24 hours. Cancelling SHALL abort in-flight uploads.
+Staged copies SHALL stay in app-private or App Group storage under an owner and lease marker, SHALL be limited in count and bytes, and SHALL be refused when the phone lacks free space. They SHALL be deleted when the batch finishes, is cancelled, or was never confirmed and idle for 24 hours. Confirmed work SHALL never be deleted silently. Cancelling SHALL abort in-flight uploads.
 
 #### Scenario: Too many items
 
@@ -203,10 +301,30 @@ Staged copies SHALL stay inside the app's private storage, SHALL be limited in i
 - **WHEN** the person cancels a running batch
 - **THEN** in-flight uploads are aborted with `DELETE /api/v1/uploads/{upload_id}`, staging is deleted, and files already linked stay in the library
 
-#### Scenario: Orphaned staging
+#### Scenario: Orphaned unconfirmed staging
 
-- **WHEN** staged files exist with no batch row after 24 hours
-- **THEN** the next start deletes them
+- **WHEN** a staging directory has no batch row, is not confirmed, and its lease is older than 24 hours
+- **THEN** the next start deletes it, and deletes nothing newer
+
+#### Scenario: Confirmed manifest not yet adopted
+
+- **WHEN** the extension confirmed a batch and the app has not adopted it yet, however long ago
+- **THEN** the sweeper leaves its files alone and the app adopts it on its next run
+
+#### Scenario: Crash between steps
+
+- **WHEN** the app or the extension was killed after copying and before writing the confirmed manifest, or after writing it and before the batch row exists
+- **THEN** a fresh lease protects the files, a stale unconfirmed one expires after 24 hours, and a confirmed one is adopted once by batch id
+
+#### Scenario: Another account's staging
+
+- **WHEN** the sweeper runs for one account
+- **THEN** it never deletes, reads or counts another account's directories
+
+#### Scenario: Cap reached by waiting items
+
+- **WHEN** held items fill the staging cap and a new share arrives
+- **THEN** the share is refused with a message naming the waiting items, and nothing is deleted to make room
 
 ### Requirement: A retry never duplicates a file or an album entry
 
@@ -219,23 +337,43 @@ Every creating request SHALL carry an `Idempotency-Key` stored before it is sent
 
 #### Scenario: Same name and same content
 
-- **WHEN** creating a file answers 409 `urn:stube:problem:files:name-conflict` and the `existing` file's `blake3` equals the item's
+- **WHEN** creating a file answers 409 `urn:stube:problem:files:name-conflict`, the `existing` global id is a file, and reading it with `GET /api/files/v1/nodes/{id}` shows a `blake3` equal to the item's
 - **THEN** the existing file is recorded as the item and nothing is created
 
 #### Scenario: Same name and different content
 
-- **WHEN** the `existing` file's `blake3` differs
-- **THEN** the item is created again with `on_conflict: "rename"`
+- **WHEN** the `existing` file's `blake3` differs or is absent
+- **THEN** the item is created again with `on_conflict: "rename"` under a new `Idempotency-Key`, and `replace` is never sent
+
+#### Scenario: A folder holds the name
+
+- **WHEN** the `existing` global id is a folder
+- **THEN** the folder is not read or changed, and the item is created with `on_conflict: "rename"` under a new key
+
+#### Scenario: Blob not claimed
+
+- **WHEN** creating a file answers 404 `urn:stube:problem:not-found` because the caller holds no claim on the blob
+- **THEN** the bytes are uploaded and the file is created again, and the link is not retried unchanged
+
+#### Scenario: Denied read of the existing file
+
+- **WHEN** reading the `existing` node answers 403 `urn:stube:problem:forbidden` or 404
+- **THEN** the item is held as unresolved and nothing is overwritten or created under that name
 
 #### Scenario: Album add repeated
 
 - **WHEN** the same add is sent again with the same `Idempotency-Key`, or the server answers `already-present`
 - **THEN** the album holds the photo once and the item counts as added
 
-#### Scenario: Reused key for different content
+#### Scenario: Reused key
 
 - **WHEN** the server answers 422 `urn:stube:problem:idempotency-key-reused`
-- **THEN** the app uses a new key once and records the event as a client fault
+- **THEN** the app does not rotate the key and resend, it first lists the folder and looks for the item's name or hash, records a match, and otherwise holds the item for the person
+
+#### Scenario: Changed payload
+
+- **WHEN** a request body changes, for example from `fail` to `rename`
+- **THEN** it is sent under a new `Idempotency-Key` stored before sending, and a retry of the same body reuses its own key
 
 ### Requirement: Failures are named and the person can act
 
@@ -254,17 +392,17 @@ Each failure SHALL be shown on the item or batch with its cause in plain words a
 #### Scenario: Signed out meanwhile
 
 - **WHEN** a refresh and replay both answer 401 `urn:stube:problem:unauthenticated`
-- **THEN** the batch waits for sign-in and keeps its staging until the 7-day limit
+- **THEN** the batch waits for sign-in and keeps its staging
 
 #### Scenario: Unreadable shared file
 
 - **WHEN** the system cannot open a shared item
 - **THEN** that item is marked unreadable, the rest continue, and nothing partial is uploaded
 
-#### Scenario: Expired batch
+#### Scenario: Confirmed work that did not finish
 
-- **WHEN** an item has waited 7 days
-- **THEN** it is marked "Expired", its staging is deleted and the person can share it again
+- **WHEN** a confirmed item has not finished after 7 days
+- **THEN** it is held with "This didn't finish. Retry or discard?", its staged file is kept, and it is deleted only when the person discards it
 
 ### Requirement: Album membership waits for the library asset
 
