@@ -181,6 +181,12 @@ curl -s -X POST -D "$work/handoff-headers" -o "$work/handoff" "http://127.0.0.1:
 head -n1 "$work/handoff-headers" | grep -q ' 401'
 grep -qi '^content-type: application/problem+json' "$work/handoff-headers"
 grep -q 'urn:stube:problem:unauthenticated' "$work/handoff"
+# Redeeming a code that does not exist is a page, never a cookie; the done page is static.
+curl -s -D "$work/redeem-headers" -o "$work/redeem" "http://127.0.0.1:$port/bff/handoff?code=nope&return_to=/app"
+head -n1 "$work/redeem-headers" | grep -q ' 400'
+grep -q 'Sign-in link expired' "$work/redeem"
+if grep -qi '^set-cookie:' "$work/redeem-headers"; then echo "cookie set for an unknown code"; exit 1; fi
+curl -sf "http://127.0.0.1:$port/bff/handoff/done" | grep -q 'Signed in'
 # OAuth discovery and the JWK Set (one EdDSA and one RS256 key).
 curl -sf "http://127.0.0.1:$port/.well-known/openid-configuration" | grep -q '"code_challenge_methods_supported":\["S256"\]'
 curl -sf "http://127.0.0.1:$port/oauth/jwks.json" | python3 -c '

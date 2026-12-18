@@ -360,3 +360,289 @@ async fn retry_with_same_idempotency_key_mints_new_code() {
     assert_ne!(first.2["code"], second.2["code"]);
     assert_eq!(rows(&h).await.len(), 2);
 }
+
+/// A code for the app session of `token`.
+async fn code(h: &Harness, token: &Token) -> String {
+    let (status, _, body) = post(&h.router, Some(&token.access), &[]).await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    body["code"].as_str().unwrap().to_owned()
+}
+
+/// The webview's top-level load of `/bff/handoff` for `code`, as the app
+/// makes it: no site initiated it.
+async fn load(
+    h: &Harness,
+    webview: &mut Browser,
+    code: &str,
+    return_to: &str,
+    site: &str,
+) -> common::Answer {
+    let query = url::form_urlencoded::Serializer::new(String::new())
+        .append_pair("code", code)
+        .append_pair("return_to", return_to)
+        .finish();
+    h.get_with(
+        webview,
+        &format!("/bff/handoff?{query}"),
+        &[("sec-fetch-site", site)],
+    )
+    .await
+}
+
+fn assert_expired_page(answer: &common::Answer) {
+    assert_eq!(answer.status, StatusCode::BAD_REQUEST, "{}", answer.body);
+    assert!(
+        answer.body.contains("Sign-in link expired"),
+        "{}",
+        answer.body
+    );
+    assert!(
+        answer.set_cookies().is_empty(),
+        "{:?}",
+        answer.set_cookies()
+    );
+    assert_eq!(answer.headers[header::CACHE_CONTROL], "no-store");
+    assert!(
+        !answer.body.contains("<script"),
+        "the page carries no script"
+    );
+}
+
+#[tokio::test]
+async fn code_sets_cookie_and_redirects() {
+    let h = Harness::new().await;
+    let api = common::api::api(&h);
+    let (household, account, token) = member(&h, APP_SCOPE).await;
+    let code = code(&h, &token).await;
+    let mut webview = Browser::default();
+
+    let answer = load(&h, &mut webview, &code, "/bff/handoff/done", "none").await;
+    assert_eq!(answer.status, StatusCode::SEE_OTHER, "{}", answer.body);
+    assert_eq!(answer.location(), Some("/bff/handoff/done"));
+    assert_eq!(answer.headers[header::CACHE_CONTROL], "no-store");
+    let cookies = answer.set_cookies();
+    assert_eq!(cookies.len(), 1, "{cookies:?}");
+    for attribute in [
+        "__Host-stube_web=",
+        "Path=/",
+        "HttpOnly",
+        "Secure",
+        "SameSite=Strict",
+    ] {
+        assert!(cookies[0].contains(attribute), "{}", cookies[0]);
+    }
+    // The code is spent.
+    assert_eq!(rows(&h).await.len(), 0);
+
+    // The webview is signed in as the app's account and household, on a
+    // family of its own linked to the app's.
+    let session = h.get(&mut webview, "/bff/session").await;
+    assert_eq!(session.status, StatusCode::OK, "{}", session.body);
+    assert_eq!(session.json()["account_id"], account.to_string());
+    assert_eq!(session.json()["household_id"], household.to_string());
+    let mut tx = h.db().instance_tx().await.unwrap();
+    let (sid, client, parent): (Uuid, String, Option<Uuid>) = sqlx::query_as(
+        "SELECT f.id, f.client_id, f.parent_sid FROM core.web_sessions s \
+         JOIN core.refresh_families f ON f.id = s.sid",
+    )
+    .fetch_one(tx.conn())
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    assert_eq!((client.as_str(), parent), ("stube-web", Some(token.sid)));
+    assert_ne!(sid, token.sid);
+    // Its same-origin API calls carry the cookie.
+    let (status, body) = common::api::call(&api, &webview, "/api/v1/household").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body, format!("stube-web|{sid}|{account}|{household}"));
+
+    // The done page is static, with no script, for the app to watch for.
+    let done = h.get(&mut webview, "/bff/handoff/done").await;
+    assert_eq!(done.status, StatusCode::OK, "{}", done.body);
+    assert!(!done.body.contains("<script"), "{}", done.body);
+    assert_eq!(done.set_cookies().len(), 0);
+    assert!(
+        done.headers[header::CONTENT_SECURITY_POLICY]
+            .to_str()
+            .unwrap()
+            .contains("default-src 'none'")
+    );
+}
+
+#[tokio::test]
+async fn second_use_renders_expired_page() {
+    let h = Harness::new().await;
+    let (_, _, token) = member(&h, APP_SCOPE).await;
+    let code = code(&h, &token).await;
+
+    let first = load(&h, &mut Browser::default(), &code, "/", "none").await;
+    assert_eq!(first.status, StatusCode::SEE_OTHER, "{}", first.body);
+    let second = load(&h, &mut Browser::default(), &code, "/", "none").await;
+    assert_expired_page(&second);
+    // Unknown and missing codes look the same.
+    assert_expired_page(&load(&h, &mut Browser::default(), "nope", "/", "none").await);
+    let missing = h
+        .get_with(&mut Browser::default(), "/bff/handoff", &[])
+        .await;
+    assert_expired_page(&missing);
+    assert_eq!(h.web_sessions().await, 1);
+}
+
+#[tokio::test]
+async fn code_after_60_s_is_refused() {
+    let h = Harness::new().await;
+    let (_, _, token) = member(&h, APP_SCOPE).await;
+    let last_second = code(&h, &token).await;
+    let stale = code(&h, &token).await;
+
+    // Still good one second before it expires ...
+    h.clock.advance(Duration::seconds(59));
+    let ok = load(&h, &mut Browser::default(), &last_second, "/", "none").await;
+    assert_eq!(ok.status, StatusCode::SEE_OTHER, "{}", ok.body);
+    // ... and refused from the sixtieth second on, with nothing set.
+    h.clock.advance(Duration::seconds(1));
+    let mut webview = Browser::default();
+    assert_expired_page(&load(&h, &mut webview, &stale, "/", "none").await);
+    assert!(webview.jar.is_empty());
+    assert_eq!(h.web_sessions().await, 1);
+}
+
+#[tokio::test]
+async fn cross_site_load_sets_nothing() {
+    let h = Harness::new().await;
+    let (_, _, token) = member(&h, APP_SCOPE).await;
+    let code = code(&h, &token).await;
+
+    for site in ["cross-site", "same-site", "same-origin"] {
+        let mut victim = Browser::default();
+        let answer = load(&h, &mut victim, &code, "/", site).await;
+        assert_expired_page(&answer);
+        assert!(victim.jar.is_empty(), "{site}");
+    }
+    assert_eq!(h.web_sessions().await, 0);
+    // Refused before it was spent: the app's own load still works, with or
+    // without the header.
+    let ok = load(&h, &mut Browser::default(), &code, "/", "none").await;
+    assert_eq!(ok.status, StatusCode::SEE_OTHER, "{}", ok.body);
+    let code = self::code(&h, &token).await;
+    let absent = h
+        .get_with(
+            &mut Browser::default(),
+            &format!("/bff/handoff?code={code}"),
+            &[],
+        )
+        .await;
+    assert_eq!(absent.status, StatusCode::SEE_OTHER, "{}", absent.body);
+}
+
+#[tokio::test]
+async fn foreign_return_to_falls_back_to_root() {
+    let h = Harness::new().await;
+    let (_, _, token) = member(&h, APP_SCOPE).await;
+    for target in [
+        "//evil.example/app",
+        "https://evil.example/app",
+        "/\\evil.example",
+        "/bff/logout",
+        "/bff/handoff/done/",
+        "/bff/handoff",
+    ] {
+        let code = code(&h, &token).await;
+        let answer = load(&h, &mut Browser::default(), &code, target, "none").await;
+        assert_eq!(answer.status, StatusCode::SEE_OTHER, "{target}");
+        assert_eq!(answer.location(), Some("/"), "{target}");
+    }
+    // A path into the shell is kept as it is; no `return_to` means `/`.
+    let code = code(&h, &token).await;
+    let deep = "/app/files/folder/stube:files:folder:01J?sort=name";
+    let answer = load(&h, &mut Browser::default(), &code, deep, "none").await;
+    assert_eq!(answer.location(), Some(deep));
+    let code = self::code(&h, &token).await;
+    let none = h
+        .get_with(
+            &mut Browser::default(),
+            &format!("/bff/handoff?code={code}"),
+            &[],
+        )
+        .await;
+    assert_eq!(none.location(), Some("/"));
+}
+
+#[tokio::test]
+async fn dot_segment_return_to_falls_back_to_root() {
+    let h = Harness::new().await;
+    let (_, _, token) = member(&h, APP_SCOPE).await;
+    for target in [
+        "/app/../oauth/authorize",
+        "/app/%2e%2e/oauth/authorize",
+        "/bff/handoff/done/../../logout",
+        "/bff/handoff/../logout",
+        "/app/./files",
+    ] {
+        let code = code(&h, &token).await;
+        let answer = load(&h, &mut Browser::default(), &code, target, "none").await;
+        assert_eq!(answer.status, StatusCode::SEE_OTHER, "{target}");
+        assert_eq!(answer.location(), Some("/"), "{target}");
+    }
+}
+
+#[tokio::test]
+async fn app_sign_out_ends_web_session() {
+    let h = Harness::new().await;
+    let api = common::api::api(&h);
+    let (_, _, token) = member(&h, APP_SCOPE).await;
+    let code = code(&h, &token).await;
+    let mut webview = Browser::default();
+    let answer = load(&h, &mut webview, &code, "/", "none").await;
+    assert_eq!(answer.status, StatusCode::SEE_OTHER, "{}", answer.body);
+    let (status, body) = common::api::call(&api, &webview, "/api/v1/household").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+
+    // The app signs out.
+    let form = url::form_urlencoded::Serializer::new(String::new())
+        .append_pair("client_id", "stube-app")
+        .append_pair("token", &token.refresh)
+        .finish();
+    let revoke = h
+        .send(
+            &mut Browser::default(),
+            Method::POST,
+            "/oauth/revoke",
+            Some(form),
+        )
+        .await;
+    assert_eq!(revoke.status, StatusCode::OK, "{}", revoke.body);
+
+    // The web session's access token stops within 30 s, and its next
+    // refresh ends the session.
+    h.clock.advance(Duration::seconds(30));
+    let (status, body) = common::api::call(&api, &webview, "/api/v1/household").await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED, "{body}");
+    h.clock.advance(Duration::minutes(10));
+    let (status, _) = common::api::call(&api, &webview, "/api/v1/household").await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    assert_eq!(h.web_sessions().await, 0);
+}
+
+#[tokio::test]
+async fn code_of_a_signed_out_app_session_is_refused() {
+    let h = Harness::new().await;
+    let (_, _, token) = member(&h, APP_SCOPE).await;
+    let code = code(&h, &token).await;
+    let form = url::form_urlencoded::Serializer::new(String::new())
+        .append_pair("client_id", "stube-app")
+        .append_pair("token", &token.refresh)
+        .finish();
+    h.send(
+        &mut Browser::default(),
+        Method::POST,
+        "/oauth/revoke",
+        Some(form),
+    )
+    .await;
+
+    let mut webview = Browser::default();
+    assert_expired_page(&load(&h, &mut webview, &code, "/", "none").await);
+    assert!(webview.jar.is_empty());
+    assert_eq!(h.web_sessions().await, 0);
+}
