@@ -265,6 +265,11 @@ The search screen SHALL clear results, decoded images, semantics and any preview
 
 A change of active account, server or session SHALL clear the query text, pages, results, decoded images, semantics and pending requests, render or announce nothing from the old identity, and send nothing for the new identity before its own submit. Only a same-identity foreground return retains the text, and it re-runs it once from page 1 only after a successful refresh that lists `photos/asset`.
 
+#### Scenario: Same-identity session replacement keeps the screen open and empty
+
+- **WHEN** the session is replaced for the same account and server (a sign-in again after a 401) while Search is open
+- **THEN** the Search screen stays open with the same clearing as an identity switch, replays no query, and sends the next deliberate search with the new sign-in; a different account or server removes the screen
+
 #### Scenario: Denied variant, identity switch
 
 - **WHEN** the active account, server or session changes, also while the app was in the background, while results, thumbnails or a query are pending
