@@ -196,6 +196,7 @@ class AppRoot extends StatefulWidget {
     this.selectionWrite,
     this.selectionRead,
     this.selectionAfterWrite,
+    this.storedServerGone,
     this.now,
     this.libraryContentBuilder,
     super.key,
@@ -235,6 +236,11 @@ class AppRoot extends StatefulWidget {
   /// Runs after a selection write has released its cross-instance transaction lock.
   @visibleForTesting
   final Future<void> Function(File file, String contents)? selectionAfterWrite;
+
+  /// Whether the saved server at an origin should read as gone, for a test; the registry's own
+  /// list when null.
+  @visibleForTesting
+  final bool Function(Uri origin)? storedServerGone;
 
   /// Clock used by session-scoped owner album retry deadlines.
   final DateTime Function()? now;
@@ -420,6 +426,7 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
     unawaited(_gateIdleWatch?.cancel());
     _searchGate.dispose();
     unawaited(_foregroundConfirmed.close());
+    unawaited(_foregroundStarted.close());
     _flow.dispose();
     super.dispose();
   }
@@ -432,14 +439,23 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
   /// The app's search-availability gate: "cannot confirm", the time a hold ends and the trigger
   /// sequence, keyed by the bound identity. A screen does not own it.
   final _searchGate = PhotosSearchGate();
+
+  /// The gate, for a test to read what the app did to it.
+  @visibleForTesting
+  PhotosSearchGate get searchGate => _searchGate;
+
   StreamSubscription<DiscoverySnapshot>? _gateIdleWatch;
   final _foregroundConfirmed = StreamController<void>.broadcast(sync: true);
+  final _foregroundStarted = StreamController<void>.broadcast(sync: true);
 
   /// Asks discovery again on a return to the foreground, whether or not Search is open, and
   /// applies the result to the gate; a recovering result also tells an open screen to rerun.
   Future<void> _foregroundReturn() async {
     final services = _services;
     if (services == null) return;
+    // An open screen drops what it shows now, whatever discovery does next: a round that is
+    // reused from the coalescing window publishes no pending snapshot to clear it.
+    _foregroundStarted.add(null);
     final trigger = _searchGate.begin();
     final result = await services.discovery.refresh(
       DiscoveryTrigger.foreground,
@@ -462,16 +478,20 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
 
   PhotosSearchGateOutcome? _applyToGate(
     PhotosSearchTrigger trigger,
-    DiscoveryResult result,
-  ) {
-    final page = _page;
+    DiscoveryResult result, {
+    DiscoveryIdentity? identity,
+  }) {
     final view = discoveryView;
-    if (!mounted || page is! _SignedIn || view == null) return null;
-    final session = page.session;
-    final identity = DiscoveryIdentity(
-      origin: session.server.origin,
-      accountKey: session.record.accountKey,
-    );
+    if (!mounted || view == null) return null;
+    if (identity == null) {
+      final page = _page;
+      if (page is! _SignedIn) return null;
+      final session = page.session;
+      identity = DiscoveryIdentity(
+        origin: session.server.origin,
+        accountKey: session.record.accountKey,
+      );
+    }
     return _searchGate.apply(
       trigger,
       result,
@@ -501,7 +521,16 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
         : DiscoveryTrigger.accountChange;
     _discoveryTrigger = trigger;
     _discoveryBound = identity;
-    unawaited(services.discovery.bind(identity, trigger: trigger));
+    // The bind's own result decides the gate, a held bind's included; a later bind, unbind or
+    // trigger makes it stale and it is ignored.
+    final gateTrigger = _searchGate.begin();
+    unawaited(
+      services.discovery
+          .bind(identity, trigger: trigger)
+          .then(
+            (result) => _applyToGate(gateTrigger, result, identity: identity),
+          ),
+    );
   }
 
   /// A signed-out account leaves nothing bound and nothing remembered: no later foreground reaches
@@ -510,7 +539,8 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
     final discovery = _services?.discovery;
     _discoverySession = null;
     _discoveryBound = null;
-    _searchGate.reset();
+    // A sign-out that finishes after the app is gone has no gate left to start over.
+    if (mounted) _searchGate.reset();
     discovery?.unbind(reason: DiscoveryUnbind.signOut);
     discovery?.forgetAccount(session.record.accountKey);
   }
@@ -600,9 +630,19 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
             storage: FileServerStorage(storage.serversFile),
           );
     await registry.load();
+    final gone = widget.storedServerGone;
     final discovery = DiscoveryAvailability(
       registry: registry,
       clock: widget.now,
+      storedLookup: gone == null
+          ? null
+          : (key) => gone(key)
+                ? null
+                : registry.servers
+                      .where(
+                        (s) => ServerRegistry.normalizedOrigin(s.origin) == key,
+                      )
+                      .firstOrNull,
     );
     // The coordinator unbinds itself with no app call (a stored server that is missing or
     // changed): the gate starts over on that idle event, never from a discarded result.
@@ -1882,6 +1922,7 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
             now: widget.now,
             gate: _searchGate,
             focusLoadingOnOpen: current.rebound,
+            foregroundStarted: _foregroundStarted.stream,
             foregroundConfirmed: _foregroundConfirmed.stream,
             createClient: (generation) => PhotosSearchClient(
               session: session,

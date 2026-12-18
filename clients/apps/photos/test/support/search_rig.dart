@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:photos/photos_search_controller.dart';
 import 'package:photos/photos_search_gate.dart';
 import 'package:photos/photos_search_screen.dart';
 import 'package:stube_core/stube_core.dart';
@@ -276,6 +277,21 @@ class SearchRig {
       await tester.pump(const Duration(milliseconds: 50));
       if (until != null && until.evaluate().isNotEmpty) return;
     }
+  }
+
+  /// A controller over a client that reads its generation, with the rig's snapshot and transport.
+  PhotosSearchController controller({DateTime Function()? now}) {
+    late final PhotosSearchController controller;
+    final client = PhotosSearchClient(
+      session: session,
+      httpClient: this.client,
+      isCurrent: () => current,
+      searchGeneration: () => controller.generation,
+      snapshot: () => snapshot,
+    );
+    controller = PhotosSearchController(client: client, now: now);
+    addTearDown(controller.dispose);
+    return controller;
   }
 
   Future<void> dispose() async {

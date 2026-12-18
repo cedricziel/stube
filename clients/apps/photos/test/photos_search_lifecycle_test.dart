@@ -4,15 +4,11 @@
 // do not outlive a sign-out, a session replacement or an account switch.
 
 import 'dart:async';
-import 'dart:convert';
-import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
-import 'package:jose_plus/jose.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:photos/app_root.dart';
-import 'package:photos/main.dart';
 import 'package:photos/photos_library_read_signal.dart';
 import 'package:photos/photos_search_screen.dart';
 import 'package:stube_core/stube_core.dart';
@@ -21,21 +17,7 @@ import 'package:stube_ui/stube_ui.dart';
 import 'support/app_fixture.dart';
 import 'support/identity_fixture.dart';
 import 'support/search_rig.dart';
-
-const _second = 'https://second.example.org';
-const _buckets = '/api/photos/v1/timeline/buckets';
-
-String _claimsFor(String account) => base64Url
-    .encode(
-      utf8.encode(
-        jsonEncode({
-          'sub': account,
-          'sid': 'session-1',
-          'hh': 'stube:identity:household:h1',
-        }),
-      ),
-    )
-    .replaceAll('=', '');
+import 'support/search_session.dart';
 
 /// Builds, in its own frame, a widget that publishes the way the Library screen does while the
 /// framework is building: the write is deferred to the end of the frame.
@@ -49,147 +31,6 @@ class _Publishing extends StatelessWidget {
     during();
     return const SizedBox();
   }
-}
-
-/// A server for two origins: discovery that lists `photos/asset`, a Library that answers or is
-/// held or refused, a search, and the identity server of [FakeServer] for everything else.
-class _Net extends http.BaseClient {
-  _Net(this.identity);
-
-  final FakeServer identity;
-  final asked = <http.BaseRequest>[];
-  final bucketHolds = <String, Completer<void>>{};
-  final bucketStatus = <String, int>{};
-  var refuseRefresh = false;
-  Completer<void>? discoveryHold;
-
-  /// Answers for the next discovery requests, in order, before the default one.
-  final nextDiscovery = <Future<http.Response> Function()>[];
-  int? discoveryStatus;
-  var searchUnauthorized = false;
-  var searchRateLimited = false;
-  var bucketAsks = <String, int>{};
-
-  Iterable<http.BaseRequest> get searches =>
-      asked.where((r) => r.url.path == '/api/v1/search');
-
-  @override
-  Future<http.StreamedResponse> send(http.BaseRequest request) async {
-    asked.add(request);
-    final path = request.url.path;
-    final origin = request.url.origin;
-    if (path == '/.well-known/stube' && !request.followRedirects) {
-      await discoveryHold?.future;
-      if (nextDiscovery.isNotEmpty) {
-        return _reply(await nextDiscovery.removeAt(0)());
-      }
-      final failing = discoveryStatus;
-      if (failing != null) return _reply(http.Response('', failing));
-      return _reply(
-        searchJson({
-          'name': 'Home',
-          'version': '0.1.0',
-          'modules': const <Object?>[],
-          'links': {
-            'openid-configuration': '$origin/.well-known/openid-configuration',
-          },
-          'search': {
-            'source_types': ['photos/asset'],
-          },
-        }),
-      );
-    }
-    if (path == _buckets) {
-      bucketAsks[origin] = (bucketAsks[origin] ?? 0) + 1;
-      await bucketHolds[origin]?.future;
-      final status = bucketStatus[origin] ?? 200;
-      return _reply(
-        status == 200
-            ? searchJson({'buckets': const <Object?>[]})
-            : searchProblem(status, 'forbidden'),
-      );
-    }
-    if (path == '/api/v1/search') {
-      if (searchRateLimited) {
-        return _reply(
-          searchProblem(429, 'rate-limited', headers: {'retry-after': '600'}),
-        );
-      }
-      return _reply(
-        searchUnauthorized
-            ? searchProblem(401, 'unauthenticated')
-            : searchPage(0, 3),
-      );
-    }
-    if (request is http.Request &&
-        path == '/oauth/token' &&
-        request.bodyFields['grant_type'] == 'refresh_token') {
-      if (refuseRefresh) {
-        return _reply(searchJson({'error': 'invalid_grant'}, 400));
-      }
-      final account = origin == _second
-          ? 'stube:identity:account:bea'
-          : subject;
-      final token = 'e30.${_claimsFor(account)}.sig.refresh${issued.length}';
-      issued.add(token);
-      return _reply(
-        searchJson({
-          'access_token': token,
-          'refresh_token': refreshToken,
-          'token_type': 'Bearer',
-          'expires_in': 3600,
-          'scope': 'openid offline_access core:read photos:read',
-        }),
-      );
-    }
-    final response = await identity.client.send(request);
-    if (request is http.Request &&
-        path == '/oauth/token' &&
-        request.bodyFields['grant_type'] == 'authorization_code') {
-      // A sign-in's own token, told apart from every other one the app holds.
-      final body = jsonDecode(await response.stream.bytesToString());
-      final token = '${(body as Map)['access_token']}.signin${issued.length}';
-      issued.add(token);
-      return _reply(searchJson({...body, 'access_token': token}));
-    }
-    return response;
-  }
-
-  /// The access tokens this server handed out, in order.
-  final issued = <String>[];
-
-  Future<http.StreamedResponse> _reply(http.Response response) async =>
-      http.StreamedResponse(
-        Stream.value(response.bodyBytes),
-        response.statusCode,
-        headers: response.headers,
-      );
-}
-
-class _Fixed extends AccountSessions {
-  _Fixed(Directory base, SecretStore secrets, this.sessions)
-    : super(
-        base: base,
-        secrets: secrets,
-        hooks: const AccountSignOutHooks.none(),
-      );
-
-  final List<AccountSession> sessions;
-
-  @override
-  Future<RestoreResult> restore(List<Server> servers) async =>
-      RestoreResult(sessions: sessions);
-
-  @override
-  Future<RestoreResult> restoreAccount(
-    String accountKey,
-    List<Server> servers,
-  ) async => RestoreResult(
-    sessions: [
-      for (final s in sessions)
-        if (s.record.accountKey == accountKey) s,
-    ],
-  );
 }
 
 void main() {
@@ -551,88 +392,31 @@ void main() {
   });
 
   group('in the signed-in app', () {
-    late Phone phone;
-    late JsonWebKey key;
+    late SignedInSearch app;
     late FakeBrowser browser;
-    late _Net net;
-    late DateTime clock;
+    late SearchNet net;
 
-    setUpAll(() => key = JsonWebKey.generate('RS256', keyBitLength: 2048));
     setUp(() async {
-      phone = await Phone.create();
-      browser = FakeBrowser();
-      net = _Net(FakeServer(key)..browser = browser);
-      clock = DateTime.now().toUtc();
+      app = await SignedInSearch.create();
+      browser = app.browser;
+      net = app.net;
     });
-    tearDown(() => phone.dispose());
+    tearDown(() => app.dispose());
 
-    Future<void> frames(WidgetTester tester) async {
-      for (var i = 0; i < 8; i++) {
-        await tester.pump(const Duration(milliseconds: 250));
-      }
-    }
-
-    bool shows(String who) =>
-        find.bySemanticsLabel('Account, $who').evaluate().isNotEmpty;
-
-    Future<AppRootState> open(WidgetTester tester, {bool bea = false}) async {
-      platform(TargetPlatform.android);
-      tester.view.physicalSize = const Size(390, 844);
-      tester.view.devicePixelRatio = 1;
-      addTearDown(tester.view.reset);
-      final fixed = <AccountSession>[];
-      await real(tester, () async {
-        fixed.add(
-          (await phone.seed(servers: [serverAt(home), serverAt(_second)]))!,
-        );
-        if (bea) {
-          final adopted = await phone.sessions().adopt(
-            serverAt(_second),
-            signedIn(account: 'stube:identity:account:bea', name: 'Bea'),
-          );
-          fixed.add((adopted as SessionAdopted).session);
-        }
-      });
-      await tester.pumpWidget(
-        StubeApp(
-          httpClient: net,
-          browser: browser,
-          openStorage: phone.open,
-          secrets: phone.secrets,
-          lockTimeout: const Duration(milliseconds: 200),
-          now: () => clock,
-          createSessions: bea
-              ? (base) => _Fixed(base, phone.secrets, fixed)
-              : null,
-        ),
-      );
-      await settle(tester, done: () => shows('Alex'));
-      await settle(
-        tester,
-        done: () => find.byTooltip('Search').evaluate().isNotEmpty,
-      );
-      await elapse(tester);
-      return tester.state<AppRootState>(find.byType(AppRoot));
-    }
-
-    Future<void> openSearch(WidgetTester tester) async {
-      await tester.tap(find.byTooltip('Search'));
-      await frames(tester);
-      expect(find.byType(PhotosSearchScreen), findsOneWidget);
-    }
-
-    Future<void> search(WidgetTester tester, String text) async {
-      await tester.enterText(find.byType(EditableText), text);
-      await tester.testTextInput.receiveAction(TextInputAction.done);
-      await frames(tester);
-    }
-
-    Future<void> showAlbumsAndLibrary(WidgetTester tester) async {
-      await tester.tap(find.text('Albums'));
-      await frames(tester);
-      await tester.tap(find.text('Library'));
-      await frames(tester);
-    }
+    Future<void> frames(WidgetTester tester) => app.frames(tester);
+    bool shows(String who) => app.shows(who);
+    Future<AppRootState> open(WidgetTester tester, {bool bea = false}) =>
+        app.open(tester, bea: bea);
+    Future<void> openSearch(WidgetTester tester) => app.openSearch(tester);
+    Future<void> search(WidgetTester tester, String text) =>
+        app.search(tester, text);
+    Future<void> showAlbumsAndLibrary(WidgetTester tester) =>
+        app.showAlbumsAndLibrary(tester);
+    Future<void> accountSheetUnderSearch(WidgetTester tester) =>
+        app.accountSheetUnderSearch(tester);
+    Future<void> signOut(WidgetTester tester) => app.signOut(tester);
+    Future<void> foreground(WidgetTester tester) => app.foreground(tester);
+    String fieldText(WidgetTester tester) => app.fieldText(tester);
 
     testWidgets(
       'photos_search_action_is_hidden_during_a_library_refresh_and_offered_again_on_success',
@@ -673,49 +457,6 @@ void main() {
         );
       },
     );
-
-    // The account sheet lives on the Library under the search route; something other than the
-    // search screen (another window, a remote sign-out) can reach it, so the test calls it.
-    Future<void> accountSheetUnderSearch(WidgetTester tester) async {
-      final button = find.ancestor(
-        of: find.byTooltip('Account', skipOffstage: false),
-        matching: find.byType(IconButton, skipOffstage: false),
-      );
-      tester.widget<IconButton>(button.first).onPressed!();
-      await frames(tester);
-    }
-
-    Future<void> signOut(WidgetTester tester) async {
-      await accountSheetUnderSearch(tester);
-      await tester.tap(find.widgetWithText(TextButton, 'Sign out'));
-      await frames(tester);
-      await tester.tap(find.widgetWithText(FilledButton, 'Sign out'));
-      await settle(
-        tester,
-        done: () =>
-            find.widgetWithText(FilledButton, 'Sign in').evaluate().isNotEmpty,
-      );
-      await elapse(tester);
-    }
-
-    Future<void> foreground(WidgetTester tester) async {
-      clock = clock.add(const Duration(seconds: 5));
-      for (final state in [
-        AppLifecycleState.inactive,
-        AppLifecycleState.hidden,
-        AppLifecycleState.paused,
-        AppLifecycleState.hidden,
-        AppLifecycleState.inactive,
-        AppLifecycleState.resumed,
-      ]) {
-        tester.binding.handleAppLifecycleStateChanged(state);
-      }
-      await tester.pump();
-      await elapse(tester);
-    }
-
-    String fieldText(WidgetTester tester) =>
-        tester.widget<EditableText>(find.byType(EditableText)).controller.text;
 
     testWidgets(
       'photos_search_foreground_in_the_app_clears_then_reruns_once_after_its_own_confirmed_result',
@@ -799,7 +540,7 @@ void main() {
         expect(fieldText(tester), 'sunset', reason: 'the text is kept');
 
         // Past the hold, the next foreground confirms and the gate releases.
-        clock = clock.add(const Duration(minutes: 11));
+        app.clock = app.clock.add(const Duration(minutes: 11));
         await foreground(tester);
         await frames(tester);
         expect(
@@ -975,9 +716,9 @@ void main() {
         final alexSearches = net.searches.length;
         expect(alexSearches, 1);
 
-        net.bucketHolds[_second] = Completer<void>();
+        net.bucketHolds[secondOrigin] = Completer<void>();
         await accountSheetUnderSearch(tester);
-        await tester.tap(find.text('Bea on $_second'));
+        await tester.tap(find.text('Bea on $secondOrigin'));
         await settle(tester, done: () => shows('Bea'));
         await elapse(tester);
 
@@ -990,7 +731,7 @@ void main() {
         );
         expect(net.searches, hasLength(alexSearches));
 
-        net.bucketHolds[_second]!.complete();
+        net.bucketHolds[secondOrigin]!.complete();
         await frames(tester);
         expect(find.byTooltip('Search'), findsOneWidget);
         await openSearch(tester);

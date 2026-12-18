@@ -100,12 +100,16 @@ class PhotosSearchController extends ChangeNotifier {
 
   var _probeRetrying = false;
 
-  /// Submits [raw] as a new query: trimmed and never empty; one still in flight is replaced.
+  /// Submits [raw] as a new query: trimmed and never empty; a different query still in flight is
+  /// replaced, and the same one is left to finish.
   ///
   /// Whatever the old query showed is dropped first, so no result of it survives the submit.
   void submit(String raw) {
     final trimmed = raw.trim();
     if (_disposed || trimmed.isEmpty) return;
+    // The query that is loading right now, asked for again: the request in flight is the answer,
+    // so nothing is bumped, cleared or announced and it is not restarted.
+    if (_phase == PhotosSearchPhase.loading && trimmed == _query) return;
     // A held request sends nothing and cancels nothing; any other query replaces a request still
     // in flight, not queued: its generation is over, so whatever it returns is dropped by the
     // client and by this controller.
@@ -171,8 +175,15 @@ class PhotosSearchController extends ChangeNotifier {
 
   /// A result's image says the session must sign in again: every result goes at once, as for a
   /// search that answers 401, and the account is not signed out.
-  void requireReauthentication() {
-    if (_disposed || _phase != PhotosSearchPhase.results) return;
+  ///
+  /// [generation] is the one the image belonged to; an image of an older search says nothing about
+  /// the results shown now and is ignored.
+  void requireReauthentication(int generation) {
+    if (_disposed ||
+        generation != _generation ||
+        _phase != PhotosSearchPhase.results) {
+      return;
+    }
     _generation++;
     _hits.clear();
     _nextCursor = null;

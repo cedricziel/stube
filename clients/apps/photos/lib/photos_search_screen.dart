@@ -38,6 +38,7 @@ class PhotosSearchScreen extends StatefulWidget {
     required this.onRetryAvailability,
     required this.onReauthenticate,
     this.now,
+    this.foregroundStarted,
     this.foregroundConfirmed,
     this.gate,
     this.focusLoadingOnOpen = false,
@@ -67,6 +68,9 @@ class PhotosSearchScreen extends StatefulWidget {
 
   /// The clock a Retry-After is judged by; defaults to [DateTime.now].
   final DateTime Function()? now;
+
+  /// A return to the foreground has begun: the screen drops its results at once, keeping the query.
+  final Stream<void>? foregroundStarted;
 
   /// One event each time a foreground return confirmed this identity and still lists
   /// `photos/asset`; null when the app sends none. The retained query is asked again, once.
@@ -153,11 +157,25 @@ class _PhotosSearchScreenState extends State<PhotosSearchScreen> {
     }
     _gate.addListener(_gateChanged);
     _availability = widget.snapshots.listen((_) => _availabilityChanged());
+    _foregroundBegan = widget.foregroundStarted?.listen(
+      (_) => _foregroundStart(),
+    );
     _foreground = widget.foregroundConfirmed?.listen((_) => _rerun());
   }
 
   late bool _wasReady;
   StreamSubscription<void>? _foreground;
+  StreamSubscription<void>? _foregroundBegan;
+
+  /// A return to the foreground begins: everything shown, decoded or in flight goes at once and
+  /// only the query text stays, so a round that discovery reuses cannot leave old results behind.
+  void _foregroundStart() {
+    if (!mounted) return;
+    _controller.clearResults();
+    _thumbnails.clear();
+    setState(() {});
+    _track();
+  }
 
   /// Losing the server's confirmation (a foreground return asking again, a failed refresh, a
   /// source that is no longer listed) drops every result, image and page at once and keeps only
@@ -192,6 +210,7 @@ class _PhotosSearchScreenState extends State<PhotosSearchScreen> {
   void dispose() {
     unawaited(_availability.cancel());
     unawaited(_foreground?.cancel());
+    unawaited(_foregroundBegan?.cancel());
     _gate.removeListener(_gateChanged);
     if (widget.gate == null) _gate.dispose();
     for (final node in [
@@ -438,7 +457,7 @@ class _PhotosSearchScreenState extends State<PhotosSearchScreen> {
         skipTraversal: true,
         child: const StubeEmptyState(
           icon: 'search',
-          title: "Search isn't available right now",
+          title: "Search isn't available on this server right now",
         ),
       ),
     ),
@@ -540,7 +559,7 @@ class _PhotosSearchScreenState extends State<PhotosSearchScreen> {
           if (failure is PhotosThumbnailReauthenticate) {
             // Never while building; the person signs in again, nothing else is lost.
             SchedulerBinding.instance.addPostFrameCallback((_) {
-              if (mounted) _controller.requireReauthentication();
+              if (mounted) _controller.requireReauthentication(generation);
             });
           }
           items.add(
