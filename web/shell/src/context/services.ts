@@ -1,7 +1,7 @@
 /**
  * The services every window and background surface of a module shares (design D3). Events, drag
- * and drop, background surfaces and progress get their shell implementations in groups 22, 24
- * and 25; until then they answer as a host without those features would.
+ * and drop and background surfaces get their shell implementations in groups 22, 24 and 25;
+ * until then they answer as a host without those features would.
  */
 import type {
   ApiAccess,
@@ -11,6 +11,7 @@ import type {
 } from "@stube/sdk";
 import type { Session } from "../boot/types.ts";
 import type { ModuleServices } from "./context.ts";
+import type { Progress } from "./progress.ts";
 import type { Toasts } from "./toasts.ts";
 
 export interface ServicesOptions {
@@ -20,6 +21,7 @@ export interface ServicesOptions {
   readonly objects: ObjectAccess;
   readonly openModule: ModuleServices["openModule"];
   readonly toasts: Toasts;
+  readonly progress: Progress;
   readonly theme: ThemeState;
   /** `navigator.language` and the resolved IANA time zone. */
   readonly locale: string;
@@ -173,6 +175,8 @@ export function createServices(options: ServicesOptions): ModuleServices {
       stop: () => undefined,
       running: () => false,
     },
-    progress: () => undefined,
+    progress: (module, taskId, state) => {
+      options.progress.report(module, taskId, state);
+    },
   };
 }

@@ -30,8 +30,8 @@ function replacing(
 
 describe("host conformance", () => {
   // The suite checks shape, the version string and effect-free probes. The shell's events,
-  // `dnd.offer`, background surfaces and progress are still no-op stubs that pass it; groups 22,
-  // 24 and 25 prove their behaviour with their own tests.
+  // `dnd.offer` and background surfaces are still no-op stubs that pass it; groups 22, 24 and 25
+  // prove their behaviour with their own tests (progress has `progress.test.ts`).
   it("shell_context_passes", () => {
     const ctx = shellContext();
 
