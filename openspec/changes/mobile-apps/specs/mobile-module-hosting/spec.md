@@ -64,6 +64,31 @@ For each module enabled for the household, the General app SHALL use a compiled-
 - **WHEN** the `POST /bff/handoff` response is lost and the app repeats it
 - **THEN** the app uses only the code from the response it received, and an unredeemed code expires within 60 seconds
 
+#### Scenario: Handoff code request needs sign-in
+
+- **WHEN** `POST /bff/handoff` answers 401 `urn:stube:problem:unauthenticated` after one token refresh
+- **THEN** the webview loads nothing, the app shows "Sign in again", and the account's session ends as it does for any API call the server rejects
+
+#### Scenario: Handoff refused for this account
+
+- **WHEN** `POST /bff/handoff` answers 403 `urn:stube:problem:forbidden`
+- **THEN** the webview holds no session cookie, no further code is requested, and the module is not mounted
+
+#### Scenario: Retries are bounded
+
+- **WHEN** three codes in a row end on the "Sign-in link expired" page, a native load error or no answer within 20 s
+- **THEN** the app requests no fourth code, the webview holds no session, and the module is not mounted
+
+#### Scenario: Handoff leaves the server
+
+- **WHEN** the handoff load redirects to another origin or to any page other than `/bff/handoff/done`
+- **THEN** the webview refuses the navigation and the app requests no further code for that start
+
+#### Scenario: Account switched while a code is in flight
+
+- **WHEN** the person signs out or switches household or account before the `POST /bff/handoff` reply arrives
+- **THEN** the reply is dropped without loading it, the webview's cookie store is cleared, and its page is blank
+
 ### Requirement: The host page carries the shell's CSP
 
 The host page SHALL carry a `Content-Security-Policy` meta element equal to the shell's `index.html` policy, except that `script-src` lists the hashes of the host page's own inline scripts instead of the shell's import-map hash and directives a meta policy ignores are left out. Same-origin API requests from the host page SHALL pass the gateway's CSRF rule on iOS and Android.
