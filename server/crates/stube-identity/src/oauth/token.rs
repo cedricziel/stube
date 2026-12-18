@@ -51,6 +51,7 @@ use crate::tokens::keys::{KeyAlg, KeyError, SigningKeys};
 use crate::tokens::verify::{Checked, Resource, SKEW, TokenVerifiers};
 
 mod exchange;
+mod handoff;
 mod revocation;
 
 use exchange::{Exchange, Subject};
@@ -1102,9 +1103,10 @@ async fn insert_family(
     Ok(())
 }
 
-/// Revokes the refresh family `family` and lists its ID as a revoked `sid`,
-/// so the access tokens it issued stop working too.
-async fn revoke_family(
+/// Revokes the refresh family `family` and the families linked to it, and
+/// lists their IDs as revoked `sid`s, so the access tokens they issued stop
+/// working too.
+pub(crate) async fn revoke_family(
     tx: &mut InstanceTx,
     family: Uuid,
     now: OffsetDateTime,
@@ -1121,6 +1123,30 @@ async fn revoke_family(
          ON CONFLICT (sid) DO NOTHING",
     )
     .bind(family)
+    .bind(now)
+    .bind(now + REVOKED_SID_KEEP)
+    .execute(tx.conn())
+    .await?;
+    revoke_children(tx, family, now).await
+}
+
+/// Revokes the families that began as a handoff from `parent` (amendment
+/// I7) and lists their IDs as revoked `sid`s. A separate statement after
+/// the parent's own, so a handoff that holds the parent's row lock commits
+/// its child before this looks for it.
+pub(crate) async fn revoke_children(
+    tx: &mut InstanceTx,
+    parent: Uuid,
+    now: OffsetDateTime,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "WITH revoked AS ( \
+           UPDATE core.refresh_families SET revoked_at = $2 \
+           WHERE parent_sid = $1 AND revoked_at IS NULL RETURNING id) \
+         INSERT INTO core.revoked_sids (sid, revoked_at, expires_at) \
+         SELECT id, $2, $3 FROM revoked ON CONFLICT (sid) DO NOTHING",
+    )
+    .bind(parent)
     .bind(now)
     .bind(now + REVOKED_SID_KEEP)
     .execute(tx.conn())

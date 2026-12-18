@@ -23,6 +23,7 @@ use crate::authn::password::PasswordError;
 use crate::authn::recovery::{RecoveryError, display};
 use crate::authn::session::{ABSOLUTE_TIMEOUT, IDLE_TIMEOUT};
 use crate::authn::totp::TotpSecret;
+use crate::oauth::token::revoke_children;
 
 pub(super) fn routes() -> Vec<Route> {
     vec![
@@ -197,7 +198,7 @@ async fn end_session(
     let expires = if let Some(created_at) = browser {
         created_at + ABSOLUTE_TIMEOUT
     } else {
-        sqlx::query_scalar(
+        let expires = sqlx::query_scalar(
             "UPDATE core.refresh_families SET revoked_at = $3 \
              WHERE id = $1 AND account_id = $2 AND revoked_at IS NULL \
              RETURNING absolute_expires_at",
@@ -208,7 +209,9 @@ async fn end_session(
         .fetch_optional(tx.conn())
         .await
         .map_err(internal)?
-        .ok_or_else(not_found)?
+        .ok_or_else(not_found)?;
+        revoke_children(&mut tx, id, now).await.map_err(internal)?;
+        expires
     };
     sqlx::query(
         "INSERT INTO core.revoked_sids (sid, revoked_at, expires_at) VALUES ($1, $2, $3) \
