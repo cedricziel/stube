@@ -17,6 +17,21 @@ Future<List<SseEvent>> _decode(
 ).bind(_chunks(parts)).toList();
 
 void main() {
+  test('line_and_event_caps_count_utf8_bytes', () async {
+    expect(
+      (await _decode(['data: 🙂\n\n'], maxEventBytes: 10)).single.data,
+      '🙂',
+    );
+    await expectLater(
+      _decode(['data: 🙂\n\n'], maxEventBytes: 9),
+      throwsA(isA<SseProtocolError>()),
+    );
+    await expectLater(
+      _decode(['data: ü\ndata: ü\n\n'], maxEventBytes: 15),
+      throwsA(isA<SseProtocolError>()),
+    );
+  });
+
   test('wire_example_decodes_state_reset_and_reauth_events', () async {
     final retries = <Duration>[];
     final events = await _decode([

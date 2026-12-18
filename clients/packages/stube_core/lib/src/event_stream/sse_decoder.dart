@@ -65,7 +65,7 @@ final class SseDecoder {
       _atStart = false;
       if (text.codeUnitAt(0) == 0xFEFF) text = text.substring(1);
     }
-    for (final unit in text.codeUnits) {
+    for (final unit in text.runes) {
       if (_afterCr) {
         _afterCr = false;
         if (unit == 0x0A) continue;
@@ -76,7 +76,13 @@ final class SseDecoder {
         if (event != null) yield event;
         continue;
       }
-      if (++_lineSize > maxEventBytes) {
+      _lineSize += switch (unit) {
+        <= 0x7f => 1,
+        <= 0x7ff => 2,
+        <= 0xffff => 3,
+        _ => 4,
+      };
+      if (_lineSize > maxEventBytes) {
         throw const SseProtocolError('line is too long');
       }
       _line.writeCharCode(unit);
@@ -86,6 +92,7 @@ final class SseDecoder {
   SseEvent? _endLine() {
     final line = _line.toString();
     _line = StringBuffer();
+    final lineBytes = _lineSize;
     _lineSize = 0;
     if (line.isEmpty) return _dispatch();
     if (line.startsWith(':')) return null;
@@ -93,7 +100,7 @@ final class SseDecoder {
     final field = colon < 0 ? line : line.substring(0, colon);
     var value = colon < 0 ? '' : line.substring(colon + 1);
     if (value.startsWith(' ')) value = value.substring(1);
-    _size += line.length;
+    _size += lineBytes;
     if (_size > maxEventBytes) {
       throw const SseProtocolError('event is too large');
     }
