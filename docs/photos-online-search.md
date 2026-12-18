@@ -58,7 +58,14 @@ Tap a photo to open its preview. The preview shows one screen-sized picture and 
 
 ### Screen readers and focus
 
-Each state below is announced once when it appears, and focus moves once to the part that changed: the results heading, the loading message or the explanation. A disabled field always says why it is off, in words, under the field.
+Each state below is a live region, so a screen reader announces it when it appears. Focus does not move on every announcement. It moves in these cases only:
+
+- When **Can't check whether search is available** appears, and when the screen turns to one of the explanations (Photos turned off, or search not available on this server), focus goes to that heading.
+- While search is being checked, or a search is loading, focus goes to **Checking search** or the loading message only if it was on the part of the screen that just went away, such as the disabled field. Typing a word and pressing Enter leaves focus in the field.
+- After the app returns to the foreground and the same word runs again, focus goes to the results heading.
+- When you leave a preview with **Back**, focus goes to the tile you opened, or to the results heading if that photo is gone.
+
+A disabled field always says why it is off, in words, under the field.
 
 ## When there are no results or Search is off
 
@@ -87,13 +94,15 @@ Each state below is announced once when it appears, and focus moves once to the 
 Retry repeats only the request that failed. A failed search offers Retry for a temporary problem: the server is busy or unavailable, the connection broke, or the answer was not one the app recognizes. It does not offer Retry for a refusal, a turned-off Photos, a missing sign-in or a server without photo search.
 
 - A server's **Retry-After** is respected, up to ten minutes. The Retry button counts down, and the wait holds only that request: another word, another page or another photo is not held by it.
-- If a later page fails, the pages already loaded stay and only that page is asked for again.
+- If a later page fails for a temporary reason (the same causes as above), the pages already loaded stay, the failure shows under them with a Retry, and only that page is asked for again.
+- If the server refuses a later page, or says the session must sign in again, the whole search ends: every result is cleared and you see **Forbidden** or **Sign in again to search**, as for a first page. Results the server may no longer show are not kept.
+- If the server no longer accepts the place where the next page starts (an invalid cursor), the loaded results stay and there is no Retry, because asking again would give the same answer. This is not the generic failure below: it is the "more results are no longer available" case that follows.
 - If a thumbnail is not ready, only its tile shows a Retry. A photo the server no longer lets you see is removed from the results and not asked for again.
 - If more results are no longer available for a search, the screen says so and offers **Start a new search**, which selects your word for you to change.
 
 ### Coming back to the app
 
-When the app returns to the foreground with Search open, it clears the results and the pictures at once, shows **Checking search**, and sends nothing while it asks the server again.
+When the app returns to the foreground with Search open, it clears the results and the pictures at once, shows **Checking search**, and sends no search while it asks the server again. That check does not always reach the network: when a check of the same server finished within the last two seconds, or one is still running, the app reuses or joins that answer instead of asking again, and while the server's Retry-After wait is in force it asks nothing and shows the cannot-confirm state instead.
 
 ![Search right after the app returned to the foreground, on a 390 dp wide screen: the results are gone, the field is off and reads Search is off while it checks, and a spinner sits above Checking search. A real-widget render with synthetic data.](images/photos-online-search/search-foreground-return.png)
 
@@ -112,10 +121,15 @@ Photo search reaches people in a fixed order. Do each step before the next one:
 1. **Server.** Deploy the server version that includes photo search. This change does not run a reindex for you: no live reindex was run, and none starts by itself.
 2. **Discovery and reindex, before any app release.** Check both:
    - `GET /.well-known/stube` lists `photos/asset` under `search.source_types`. A server that does not list it never shows Search in the app.
-   - For each household that already has photos, a household owner or admin starts a reindex of the photo source with `POST /api/v1/search/reindex` and the body `{"type": "photos/asset"}`, follows it with `GET /api/v1/search/reindex/{id}` until its state is `completed`, and then runs a **smoke search** for the name of one file they know is in the library; the photo must come back. Both calls need the `core:admin` scope, which only household owners and admins hold; a member gets a refusal.
+   - For each household that already has photos, a household owner or admin starts a reindex of the photo source, follows it to the end and then runs a **smoke search**. The calls are below.
+   - **Start.** `POST /api/v1/search/reindex` with the body `{"type": "photos/asset"}`. The type is the module and type name `photos/asset`; leaving `type` out would reindex every enabled source, not only photos. The token needs the scopes `core:write` **and** `core:admin`; one of them alone is refused with 403. The request also needs an `Idempotency-Key` header holding one quoted string of 1 to 255 characters, for example `Idempotency-Key: "photos-reindex-2026-07-05"`. Use a **fresh** key for each new reindex. **Reuse the same key** only to retry the same operation, for example after a timeout: the server then replays the first answer instead of starting a second run. The server answers 202 with `{"id": "<run id>", "state": "queued"}`.
+   - **Follow.** `GET /api/v1/search/reindex/{id}`, with the run's `id`, needs the scopes `core:read` **and** `core:admin`. Its `state` is `queued`, `running`, `completed` or `failed`. Ask again until it is `completed`.
+   - **Stop on `failed`.** If the state is `failed`, stop. Do not run the smoke search and do not release the app; find out why the run failed and start a new one with a fresh key.
+   - **Smoke search.** Once the state is `completed`, search for the name of one file you know is in the library. The photo must come back before you go on.
+   - `core:admin` is held only by household owners and admins. A member is refused with 403, even a token that claims the scope.
 3. **App.** Only then release the Photos app with the Search action.
 
-This guide is the only part of the change that mentions the reindex. Nothing in it triggers one, and the app cannot tell whether step 2 was done: it only shows what the server answers.
+Nothing in this change triggers a reindex, and the app cannot tell whether step 2 was done: it only shows what the server answers. When a search finds nothing, the app's own text says that a household owner or admin can rebuild the search index.
 
 ## Reproduce the captures
 

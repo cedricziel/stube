@@ -73,6 +73,39 @@ void main() {
       expect(text, contains('**smoke search**'));
       expect(text, contains('`core:admin`'));
       expect(text, contains('no live reindex was run'));
+
+      // The reindex calls, as server/crates/stube/tests/photos_search.rs drives them.
+      expect(text, contains('`{"type": "photos/asset"}`'));
+      expect(
+        text,
+        contains('the scopes `core:write` **and** `core:admin`'),
+        reason: 'starting a run needs both scopes',
+      );
+      expect(
+        text,
+        contains('the scopes `core:read` **and** `core:admin`'),
+        reason: 'reading a run needs both scopes',
+      );
+      expect(text, contains('`Idempotency-Key` header'));
+      expect(text, contains('Use a **fresh** key for each new reindex.'));
+      expect(
+        text,
+        contains('**Reuse the same key** only to retry the same operation'),
+      );
+      expect(text, contains('`{"id": "<run id>", "state": "queued"}`'));
+      expect(text, contains('`queued`, `running`, `completed` or `failed`'));
+      expect(text, contains('**Stop on `failed`.**'));
+      expect(text, contains('Do not run the smoke search'));
+      expect(
+        text.indexOf('**Stop on `failed`.**'),
+        lessThan(text.indexOf('**Smoke search.**')),
+        reason: 'stop is said before the smoke search',
+      );
+      expect(
+        text,
+        isNot(contains('only part of the change that mentions the reindex')),
+      );
+      expect(text, isNot(contains('only part of the change')));
       expect(text, contains('## Why a photo may be missing'));
       expect(text, contains('the server does not rebuild it on its own'));
 
@@ -95,6 +128,34 @@ void main() {
       }
       expect(text, contains('Retry repeats only the request that failed.'));
       expect(text, contains('up to ten minutes'));
+
+      // A later page fails in three different ways.
+      expect(text, contains('If a later page fails for a temporary reason'));
+      expect(
+        text,
+        contains('the whole search ends: every result is cleared'),
+        reason: 'a typed denial or a lost sign-in on a later page clears all',
+      );
+      expect(text, contains('(an invalid cursor)'));
+      expect(text, contains('the loaded results stay and there is no Retry'));
+      expect(text, contains('This is not the generic failure below'));
+      expect(
+        text,
+        isNot(contains('If a later page fails, the pages already loaded stay')),
+      );
+
+      // Focus moves only in the cases the screen's tests prove.
+      expect(text, contains('Focus does not move on every announcement.'));
+      expect(text, contains('Typing a word and pressing Enter leaves focus'));
+      expect(text, contains('focus goes to the tile you opened'));
+      expect(text, isNot(contains('focus moves once')));
+      expect(text, isNot(contains('announced once')));
+
+      // The foreground check can reuse a recent round.
+      expect(text, contains('does not always reach the network'));
+      expect(text, contains('finished within the last two seconds'));
+      expect(text, contains('reuses or joins that answer'));
+      expect(text, contains('Retry-After wait is in force'));
 
       // The command that reproduces the captures.
       expect(text, contains('TZ=UTC PHOTOS_SCREEN_EXPORT_DIR='));
