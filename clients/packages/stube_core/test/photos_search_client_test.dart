@@ -1108,6 +1108,111 @@ void main() {
     },
   );
 
+  test('search_a_probe_that_still_waits_is_not_sent_and_the_empty_page_is_unknown_not_no_matches', () async {
+    emptyFirstPage(() => _modules({'photos': true}));
+    Duration? held = const Duration(seconds: 30);
+    var consulted = 0;
+    final page = await client().search(
+      query: 'sunset',
+      probeHeldFor: () {
+        consulted++;
+        return held;
+      },
+    );
+
+    expect((searches(), probes()), (1, 0), reason: 'the probe is not sent');
+    expect(consulted, 1);
+    expect(page.emptiness, isNull, reason: 'never no matches while held');
+    expect(page.probeFailure!.kind, PhotosSearchFailureKind.rateLimited);
+    expect(page.probeFailure!.retryable, isTrue);
+    expect(page.probeFailure!.retryAfter, const Duration(seconds: 30));
+    expect(page.retryProbe, isNotNull);
+
+    await expectLater(page.retryProbe!(), throwsA(isA<PhotosSearchFailure>()));
+    expect(
+      (searches(), probes()),
+      (1, 0),
+      reason: 'a held retry sends nothing',
+    );
+
+    held = null;
+    expect(await page.retryProbe!(), PhotosSearchEmptiness.noMatches);
+    expect(
+      (searches(), probes()),
+      (1, 1),
+      reason: 'after the wait only the probe is sent, never the search',
+    );
+  });
+
+  test(
+    'search_a_held_probe_does_not_touch_a_page_with_hits_or_a_zero_wait',
+    () async {
+      var consulted = 0;
+      final withHits = await client().search(
+        query: 'sunset',
+        probeHeldFor: () {
+          consulted++;
+          return const Duration(seconds: 30);
+        },
+      );
+      expect(withHits.hits, isNotEmpty);
+      expect(
+        consulted,
+        0,
+        reason: 'a page with hits never asks about the probe',
+      );
+      expect(probes(), 0);
+
+      emptyFirstPage(() => _modules({'photos': true}));
+      for (final over in <Duration?>[
+        null,
+        Duration.zero,
+        const Duration(seconds: -3),
+      ]) {
+        seen.clear();
+        final page = await client().search(
+          query: 'sunset',
+          probeHeldFor: () => over,
+        );
+        expect(
+          page.emptiness,
+          PhotosSearchEmptiness.noMatches,
+          reason: '$over',
+        );
+        expect(probes(), 1);
+      }
+    },
+  );
+
+  test(
+    'search_a_held_probe_still_drops_a_stale_call_and_refuses_without_support',
+    () async {
+      emptyFirstPage(() => _modules({'photos': true}));
+      final reply = Completer<http.Response>();
+      answer = (request) => request.url.path == _modulesPath
+          ? Future.value(_modules({'photos': true}))
+          : reply.future;
+      final pending = client().search(
+        query: 'sunset',
+        probeHeldFor: () => const Duration(seconds: 30),
+      );
+      await pumpEventQueue();
+      generation++;
+      reply.complete(_page([]));
+      await expectLater(pending, throwsA(isA<PhotosSearchStale>()));
+      expect(probes(), 0);
+
+      snapshot = DiscoverySnapshot();
+      await expectLater(
+        client().search(
+          query: 'sunset',
+          probeHeldFor: () => const Duration(seconds: 30),
+        ),
+        throwsA(isA<PhotosSearchUnavailable>()),
+      );
+    },
+  );
+
   test('search_probe_retry_is_stale_after_a_generation_or_session_change_and_sends_nothing', () async {
     for (final stale in [() => generation++, () => current = false]) {
       seen.clear();

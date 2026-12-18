@@ -33,42 +33,49 @@ class StubeEmptyState extends StatelessWidget {
     final scheme = Theme.of(context).colorScheme;
     final style = Theme.of(context).textTheme;
     final glyph = tokens?.space12 ?? 0;
+    // A short region or a large text scale scrolls the state instead of overflowing it.
     return Center(
-      child: Padding(
-        padding: EdgeInsets.all(tokens?.space6 ?? 0),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: <Widget>[
-            Container(
-              width: glyph,
-              height: glyph,
-              decoration: BoxDecoration(
-                color: scheme.primaryContainer,
-                borderRadius: BorderRadius.circular(tokens?.radiusMd ?? 0),
-              ),
-              child: StubeIcon(
-                icon,
-                size: tokens?.iconLg,
-                color: scheme.onPrimaryContainer,
-              ),
-            ),
-            SizedBox(height: tokens?.space4 ?? 0),
-            Text(title, style: style.titleMedium, textAlign: TextAlign.center),
-            if (description != null) ...<Widget>[
-              SizedBox(height: tokens?.space2 ?? 0),
-              Text(
-                description!,
-                style: style.bodyMedium?.copyWith(
-                  color: scheme.onSurfaceVariant,
+      child: SingleChildScrollView(
+        child: Padding(
+          padding: EdgeInsets.all(tokens?.space6 ?? 0),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: <Widget>[
+              Container(
+                width: glyph,
+                height: glyph,
+                decoration: BoxDecoration(
+                  color: scheme.primaryContainer,
+                  borderRadius: BorderRadius.circular(tokens?.radiusMd ?? 0),
                 ),
+                child: StubeIcon(
+                  icon,
+                  size: tokens?.iconLg,
+                  color: scheme.onPrimaryContainer,
+                ),
+              ),
+              SizedBox(height: tokens?.space4 ?? 0),
+              Text(
+                title,
+                style: style.titleMedium,
                 textAlign: TextAlign.center,
               ),
+              if (description != null) ...<Widget>[
+                SizedBox(height: tokens?.space2 ?? 0),
+                Text(
+                  description!,
+                  style: style.bodyMedium?.copyWith(
+                    color: scheme.onSurfaceVariant,
+                  ),
+                  textAlign: TextAlign.center,
+                ),
+              ],
+              if (action != null) ...<Widget>[
+                SizedBox(height: tokens?.space4 ?? 0),
+                action!,
+              ],
             ],
-            if (action != null) ...<Widget>[
-              SizedBox(height: tokens?.space4 ?? 0),
-              action!,
-            ],
-          ],
+          ),
         ),
       ),
     );

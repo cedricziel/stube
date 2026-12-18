@@ -62,6 +62,9 @@ class _Net extends http.BaseClient {
   final bucketStatus = <String, int>{};
   var refuseRefresh = false;
   Completer<void>? discoveryHold;
+
+  /// Answers for the next discovery requests, in order, before the default one.
+  final nextDiscovery = <Future<http.Response> Function()>[];
   int? discoveryStatus;
   var searchUnauthorized = false;
   var searchRateLimited = false;
@@ -77,6 +80,9 @@ class _Net extends http.BaseClient {
     final origin = request.url.origin;
     if (path == '/.well-known/stube' && !request.followRedirects) {
       await discoveryHold?.future;
+      if (nextDiscovery.isNotEmpty) {
+        return _reply(await nextDiscovery.removeAt(0)());
+      }
       final failing = discoveryStatus;
       if (failing != null) return _reply(http.Response('', failing));
       return _reply(
@@ -124,9 +130,11 @@ class _Net extends http.BaseClient {
       final account = origin == _second
           ? 'stube:identity:account:bea'
           : subject;
+      final token = 'e30.${_claimsFor(account)}.sig.refresh${issued.length}';
+      issued.add(token);
       return _reply(
         searchJson({
-          'access_token': 'e30.${_claimsFor(account)}.sig',
+          'access_token': token,
           'refresh_token': refreshToken,
           'token_type': 'Bearer',
           'expires_in': 3600,
@@ -134,8 +142,21 @@ class _Net extends http.BaseClient {
         }),
       );
     }
-    return identity.client.send(request);
+    final response = await identity.client.send(request);
+    if (request is http.Request &&
+        path == '/oauth/token' &&
+        request.bodyFields['grant_type'] == 'authorization_code') {
+      // A sign-in's own token, told apart from every other one the app holds.
+      final body = jsonDecode(await response.stream.bytesToString());
+      final token = '${(body as Map)['access_token']}.signin${issued.length}';
+      issued.add(token);
+      return _reply(searchJson({...body, 'access_token': token}));
+    }
+    return response;
   }
+
+  /// The access tokens this server handed out, in order.
+  final issued = <String>[];
 
   Future<http.StreamedResponse> _reply(http.Response response) async =>
       http.StreamedResponse(
@@ -732,6 +753,69 @@ void main() {
     );
 
     testWidgets(
+      'photos_search_a_held_foreground_over_a_confirmed_snapshot_shows_cannot_confirm_with_the_time_and_releases',
+      (tester) async {
+        await open(tester);
+        await openSearch(tester);
+        await search(tester, 'sunset');
+        expect(net.searches, hasLength(1));
+        expect(find.byType(StubeMediaGrid), findsOneWidget);
+
+        // F1 is superseded by F2, and learns of a Retry-After only after that: dropped, but held.
+        final late = Completer<http.Response>();
+        net.nextDiscovery.add(() => late.future);
+        await foreground(tester);
+        expect(find.text('Checking search'), findsOneWidget);
+        await foreground(tester);
+        late.complete(
+          searchProblem(429, 'rate-limited', headers: {'retry-after': '600'}),
+        );
+        await elapse(tester);
+        await frames(tester);
+        expect(
+          find.byType(StubeMediaGrid),
+          findsOneWidget,
+          reason: 'F2 confirmed, and its rerun brought the results back',
+        );
+        final discoveries = net.asked
+            .where((r) => r.url.path == '/.well-known/stube')
+            .length;
+        final searches = net.searches.length;
+
+        await foreground(tester);
+        await frames(tester);
+        expect(
+          net.asked.where((r) => r.url.path == '/.well-known/stube'),
+          hasLength(discoveries),
+          reason: 'a held foreground sends nothing',
+        );
+        expect(
+          find.text("Can't check whether search is available"),
+          findsOneWidget,
+        );
+        expect(find.textContaining('Try again after'), findsOneWidget);
+        expect(find.byType(StubeMediaGrid), findsNothing);
+        expect(net.searches, hasLength(searches), reason: 'nothing is sent');
+        expect(fieldText(tester), 'sunset', reason: 'the text is kept');
+
+        // Past the hold, the next foreground confirms and the gate releases.
+        clock = clock.add(const Duration(minutes: 11));
+        await foreground(tester);
+        await frames(tester);
+        expect(
+          find.text("Can't check whether search is available"),
+          findsNothing,
+        );
+        expect(find.byType(StubeMediaGrid), findsOneWidget);
+        expect(
+          net.searches.length,
+          searches + 1,
+          reason: 'one rerun, not more',
+        );
+      },
+    );
+
+    testWidgets(
       'photos_search_foreground_refresh_failure_stays_cannot_confirm_and_reruns_nothing',
       (tester) async {
         await open(tester);
@@ -822,7 +906,7 @@ void main() {
     );
 
     testWidgets(
-      'photos_search_session_replacement_removes_the_route_and_clears_query_and_pending_requests',
+      'photos_search_reauthentication_for_the_same_identity_keeps_search_open_and_starts_empty',
       (tester) async {
         await open(tester);
         await openSearch(tester);
@@ -847,30 +931,38 @@ void main() {
         await tester.tap(find.widgetWithText(FilledButton, 'Sign in'));
         await settle(
           tester,
-          done: () => find.byType(PhotosSearchScreen).evaluate().isEmpty,
-        );
-        await elapse(tester);
-
-        expect(find.byType(PhotosSearchScreen), findsNothing);
-        expect(find.text('sunset'), findsNothing);
-        expect(
-          net.searches,
-          hasLength(asked),
-          reason: 'no request is replayed',
+          done: () => find.text('Sign in again to search').evaluate().isEmpty,
         );
         await settle(
           tester,
-          done: () => find.byTooltip('Search').evaluate().isNotEmpty,
+          done: () => find.text('Search your photos').evaluate().isNotEmpty,
         );
-        await openSearch(tester);
+        await elapse(tester);
+
+        expect(find.byType(PhotosSearchScreen), findsOneWidget);
+        expect(fieldText(tester), isEmpty, reason: 'the old query is not kept');
+        expect(find.byType(StubeMediaGrid), findsNothing);
+        expect(net.searches, hasLength(asked), reason: 'nothing is replayed');
+
+        await search(tester, 'beach');
         expect(
-          tester
-              .widget<EditableText>(find.byType(EditableText))
-              .controller
-              .text,
-          isEmpty,
+          net.searches,
+          hasLength(asked + 1),
+          reason: 'a deliberate submit',
         );
-        expect(net.searches, hasLength(asked));
+        expect(net.searches.last.url.queryParameters['query'], 'beach');
+        expect(find.byType(StubeMediaGrid), findsOneWidget);
+        expect(
+          net.searches.last.headers['authorization'],
+          'Bearer ${net.issued.last}',
+          reason: 'the new session\'s credentials',
+        );
+        expect(net.issued.last, contains('.signin'));
+        expect(
+          net.searches.last.headers['authorization'],
+          isNot(net.searches.first.headers['authorization']),
+          reason: 'not the session that was replaced',
+        );
       },
     );
 
