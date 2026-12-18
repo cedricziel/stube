@@ -126,6 +126,36 @@ describe("progress tray", () => {
     expect(document.querySelector("[role=progressbar]")).toBeNull();
   });
 
+  it("last_task_returns_focus_to_the_dock_only_if_the_tray_had_it", async () => {
+    const progress = new Progress();
+    const view = mount(TrayBottomBar, {
+      target: document.body,
+      props: { windows: windowsFixture(), progress },
+    });
+    cleanup.push(() => unmount(view));
+    const task = { label: "Uploading", done: 1, total: 4 };
+    progress.report("files", "upload", task);
+    flushSync();
+    await userEvent.click(tray());
+    expect(document.activeElement).toBe(tray());
+
+    progress.report("files", "upload", null);
+    flushSync();
+    await vi.waitFor(() => {
+      expect(document.activeElement?.getAttribute("aria-label")).toBe("Home");
+    });
+
+    progress.report("files", "upload", task);
+    flushSync();
+    const field = document.createElement("input");
+    document.body.append(field);
+    field.focus();
+    progress.report("files", "upload", null);
+    flushSync();
+    await new Promise(requestAnimationFrame);
+    expect(document.activeElement).toBe(field);
+  });
+
   it("button_is_a_touch_target_and_its_popover_fits_the_phone_in_the_bottom_bar", async () => {
     await page.viewport(390, 844);
     const progress = new Progress();

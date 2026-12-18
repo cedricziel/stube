@@ -1,5 +1,7 @@
 <script lang="ts">
   import { IconButton, Popover, ProgressBar } from "@stube/ui";
+  import { tick } from "svelte";
+  import { focusDock } from "../keys/regions.ts";
   import type { Progress, ProgressTask } from "../context/progress.ts";
 
   let {
@@ -11,6 +13,7 @@
     moduleName: (module: string) => string;
   } = $props();
 
+  const triggerId = $props.id();
   let tasks: readonly ProgressTask[] = $state([]);
 
   $effect(() => {
@@ -18,6 +21,12 @@
     tasks = progress.tasks;
     return progress.subscribe(() => {
       tasks = progress.tasks;
+      if (!tasks.length && document.activeElement?.id === triggerId) {
+        // Let the toolbar choose its next tab stop before restoring focus.
+        void tick().then(() => {
+          if (document.activeElement === document.body) focusDock();
+        });
+      }
     });
   });
 
@@ -32,6 +41,7 @@
     {#snippet trigger(props)}
       <IconButton
         {...props}
+        id={triggerId}
         icon="upload"
         label="Tasks, {tasks.length} running"
         size="lg"
