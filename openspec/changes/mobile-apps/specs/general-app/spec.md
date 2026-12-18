@@ -105,7 +105,22 @@ The General app SHALL build its destinations from the `surface.nav` entries of t
 #### Scenario: A module the app cannot host yet
 
 - **WHEN** the person opens the Files destination and the app has neither a native package nor a web host for it
-- **THEN** the page shows Files' mode "Browser", its link base and "Open in browser", which opens `<public_url>/app/files` in the platform browser, and no "later release" notice
+- **THEN** the page shows Files' own icon and name, the server's name and host, and a prominent "Open in browser" that opens `<public_url>/app/files` in the platform browser, with no "later release" notice and no version, mode or full address on the page
+
+#### Scenario: Browser sign-in and household can differ
+
+- **WHEN** the person is on the page of a module the app opens in the browser
+- **THEN** one short sentence says the browser signs in on its own and may be in a different household than Hub, so they check the household there before they upload or change anything; the page shows no household name, account name or other value the app did not read
+
+#### Scenario: The details stay in Settings → Modules
+
+- **WHEN** the person wants the module's version, how the app runs it or its full address
+- **THEN** Settings → Modules shows them on that module's row, with the same "Open in browser", failed-open message and "Try again" as the destination page
+
+#### Scenario: Actions stay usable
+
+- **WHEN** the page is shown on a compact or wide window, in the dark theme, or at twice the normal text size
+- **THEN** "Open in browser" keeps a touch target of at least 48 dp and an accessible name that includes the module's name, the page scrolls instead of clipping, and its text stays within a readable width
 
 #### Scenario: Household with no navigation modules
 

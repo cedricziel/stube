@@ -112,8 +112,11 @@ void main() {
       find.text('This app opens here in a later release of General.'),
       findsNothing,
     );
-    expect(find.text('Browser · Version 0.1.0'), findsOneWidget);
-    expect(find.text('https://home.example.org/app/files'), findsOneWidget);
+    expect(find.text('Home'), findsOneWidget);
+    expect(find.text('home.example.org'), findsOneWidget);
+    expect(find.textContaining('different household'), findsOneWidget);
+    expect(find.text('Browser · Version 0.1.0'), findsNothing);
+    expect(find.text('https://home.example.org/app/files'), findsNothing);
 
     await tester.tap(openButton('Files'));
     await tester.pump();
@@ -178,6 +181,11 @@ void main() {
       inBar('backups'),
       findsNothing,
       reason: 'it was never a destination',
+    );
+    expect(
+      find.text('Browser · Version 0.1.0'),
+      findsWidgets,
+      reason: 'version and mode live in Settings → Modules',
     );
 
     await tester.tap(openButton('Photos'));
@@ -256,7 +264,7 @@ void main() {
       await tester.tap(find.widgetWithText(FilledButton, 'Sign in'));
       await settle(
         tester,
-        done: () => find.text('Browser · Version 0.1.0').evaluate().isNotEmpty,
+        done: () => find.text('Open in browser').evaluate().isNotEmpty,
       );
 
       await tester.tap(openButton('Files'));

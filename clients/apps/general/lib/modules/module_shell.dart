@@ -327,16 +327,12 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
         StubeDestination(
           label: module.name,
           icon: module.icon,
-          page: ListView(
-            children: <Widget>[
-              ModuleBrowserRow(
-                key: ValueKey<String>(module.id),
-                module: byId[module.id]!,
-                serverOrigin: widget.session.server.origin,
-                mode: _hostModeOf(byId[module.id]!),
-                openInBrowser: widget.openInBrowser,
-              ),
-            ],
+          page: ModuleBrowserLanding(
+            key: ValueKey<String>(module.id),
+            module: byId[module.id]!,
+            serverName: widget.session.server.info.name,
+            serverOrigin: widget.session.server.origin,
+            openInBrowser: widget.openInBrowser,
           ),
         ),
       StubeDestination(
