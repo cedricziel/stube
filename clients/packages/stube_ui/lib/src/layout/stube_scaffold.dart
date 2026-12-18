@@ -29,10 +29,14 @@ class StubeDestination {
   final Widget page;
 }
 
-/// The app's frame: a bottom bar on a phone and a rail on a wide screen (mobile-apps design D6).
+/// The app's frame: a bottom bar on a phone and a rail on a wide screen (mobile-apps design D6,
+/// D18).
 ///
 /// Up to four destinations fit the bottom bar; a fifth or later moves behind "More", which the
 /// bar shows as its fourth item and which opens the rest.
+///
+/// Crossing the breakpoint, as an iPad window does in Split View, only swaps the bar for the
+/// rail. The page stays mounted, so its route, back stack and focus stay put.
 class StubeScaffold extends StatelessWidget {
   /// Creates the frame; [onSelected] reports the destination the person chose.
   const StubeScaffold({
@@ -81,11 +85,14 @@ class StubeScaffold extends StatelessWidget {
       actions: actions,
     );
 
-    if (wide) {
-      return Scaffold(
-        appBar: bar,
-        body: Row(
-          children: <Widget>[
+    // One tree for both layouts: only the rail and the bar come and go, so the page is never
+    // remounted when the window changes width.
+    return Scaffold(
+      appBar: bar,
+      body: Row(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          if (wide) ...<Widget>[
             NavigationRail(
               selectedIndex: current,
               onDestinationSelected: onSelected,
@@ -99,35 +106,36 @@ class StubeScaffold extends StatelessWidget {
               ],
             ),
             const VerticalDivider(width: 1),
-            Expanded(child: page),
           ],
-        ),
-      );
-    }
-    return Scaffold(
-      appBar: bar,
-      body: page,
-      bottomNavigationBar: NavigationBar(
-        selectedIndex: more
-            ? (current < barSlots - 1 ? current : barSlots - 1)
-            : current,
-        onDestinationSelected: (index) {
-          if (more && index == barSlots - 1) {
-            _showMore(context);
-            return;
-          }
-          onSelected(index);
-        },
-        destinations: <Widget>[
-          for (final destination in shown)
-            NavigationDestination(
-              icon: StubeIcon(destination.icon),
-              label: destination.label,
-            ),
-          if (more)
-            const NavigationDestination(icon: StubeIcon('menu'), label: 'More'),
+          Expanded(child: page),
         ],
       ),
+      bottomNavigationBar: wide
+          ? null
+          : NavigationBar(
+              selectedIndex: more
+                  ? (current < barSlots - 1 ? current : barSlots - 1)
+                  : current,
+              onDestinationSelected: (index) {
+                if (more && index == barSlots - 1) {
+                  _showMore(context);
+                  return;
+                }
+                onSelected(index);
+              },
+              destinations: <Widget>[
+                for (final destination in shown)
+                  NavigationDestination(
+                    icon: StubeIcon(destination.icon),
+                    label: destination.label,
+                  ),
+                if (more)
+                  const NavigationDestination(
+                    icon: StubeIcon('menu'),
+                    label: 'More',
+                  ),
+              ],
+            ),
     );
   }
 
