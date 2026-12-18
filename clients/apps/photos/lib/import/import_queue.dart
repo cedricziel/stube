@@ -74,6 +74,7 @@ final class ImportQueue {
   }) async {
     final db = ImportDatabase(executor);
     try {
+      await _pinScope(db, scope);
       final foreign = await _mapDriverErrors(() async {
         final other = '(server <> ?1 OR account <> ?2)';
         final vars = [
@@ -100,6 +101,28 @@ final class ImportQueue {
     }
     return ImportQueue._(scope, db, newKey ?? _randomKey);
   }
+
+  // The first open writes the scope; every open reads it back and refuses any
+  // other. INSERT OR IGNORE inside one transaction, and a primary key that
+  // admits one row, mean two first opens cannot both win.
+  static Future<void> _pinScope(ImportDatabase db, AccountScope scope) =>
+      _mapDriverErrors(
+        () => db.transaction(() async {
+          await db.customStatement(
+            'INSERT OR IGNORE INTO import_scope (id, server, account) '
+            'VALUES (1, ?, ?)',
+            [scope.server, scope.account],
+          );
+          final pinned = await db
+              .customSelect('SELECT server, account FROM import_scope')
+              .getSingle();
+          if (pinned.read<String>('server') != scope.server ||
+              pinned.read<String>('account') != scope.account) {
+            throw const ImportScopeMismatch();
+          }
+        }),
+        (type) => ImportReadFailed(causeType: type),
+      );
 
   /// The underlying database, for sibling queue code and tests.
   ImportDatabase get database => _db;
@@ -134,11 +157,20 @@ final class ImportQueue {
     });
   }
 
-  /// Every batch of this queue's scope, oldest first.
-  Future<List<ImportBatchRow>> batches() => _read(
+  /// The batch [id], or null.
+  Future<ImportBatchRow?> batch(String id) => _read(
     () => (_db.select(
       _db.importBatches,
-    )..orderBy([(b) => OrderingTerm.asc(b.createdAt)])).get(),
+    )..where((b) => b.id.equals(id) & _ownBatch(b))).getSingleOrNull(),
+  );
+
+  /// Every batch of this queue's scope, oldest first.
+  Future<List<ImportBatchRow>> batches() => _read(
+    () =>
+        (_db.select(_db.importBatches)
+              ..where(_ownBatch)
+              ..orderBy([(b) => OrderingTerm.asc(b.createdAt)]))
+            .get(),
   );
 
   /// Adds a staged file to [batchId].
@@ -157,7 +189,7 @@ final class ImportQueue {
   }) => _tx(() async {
     final batch = await (_db.select(
       _db.importBatches,
-    )..where((b) => b.id.equals(batchId))).getSingleOrNull();
+    )..where((b) => b.id.equals(batchId) & _ownBatch(b))).getSingleOrNull();
     if (batch == null) throw const ImportUnknownBatch();
     final createKey = await _freshKey(const {});
     final addKey = await _freshKey({createKey});
@@ -184,14 +216,14 @@ final class ImportQueue {
   Future<ImportItemRow?> item(String id) => _read(
     () => (_db.select(
       _db.importItems,
-    )..where((i) => i.id.equals(id))).getSingleOrNull(),
+    )..where((i) => i.id.equals(id) & _ownItem(i))).getSingleOrNull(),
   );
 
   /// The items of [batchId], in the order they were added.
   Future<List<ImportItemRow>> items(String batchId) => _read(
     () =>
         (_db.select(_db.importItems)
-              ..where((i) => i.batchId.equals(batchId))
+              ..where((i) => i.batchId.equals(batchId) & _ownItem(i))
               ..orderBy([(i) => OrderingTerm.asc(i.rowId)]))
             .get(),
   );
@@ -205,8 +237,7 @@ final class ImportQueue {
     final existing = row.createKeyRename;
     if (existing != null) return existing;
     final key = await _freshKey(const {});
-    await (_db.update(_db.importItems)..where((i) => i.id.equals(itemId)))
-        .write(ImportItemsCompanion(createKeyRename: Value(key)));
+    await _update(itemId, ImportItemsCompanion(createKeyRename: Value(key)));
     return key;
   });
 
@@ -270,6 +301,10 @@ final class ImportQueue {
   /// new album). Nothing else of the row changes. Returns the new key.
   Future<String> replaceAddKey(String itemId) => _tx(() async {
     await _requireItem(itemId);
+    return _replaceAddKey(itemId);
+  });
+
+  Future<String> _replaceAddKey(String itemId) async {
     final key = await _freshKey(const {});
     await _update(
       itemId,
@@ -279,6 +314,35 @@ final class ImportQueue {
       ),
     );
     return key;
+  }
+
+  /// Moves [batchId] to another album (or to none, with a null [albumId]).
+  ///
+  /// In one transaction it records the album and drops the acknowledgement of
+  /// the old one, and gives every item that has not joined the old album a new
+  /// add key: the old key belongs to the old album's request body. The album
+  /// cannot change without the keys, nor the keys without the album. The same
+  /// album again changes nothing. Items already added stay where they are.
+  Future<void> changeAlbum(
+    String batchId, {
+    required String? albumId,
+    String? albumRole,
+  }) => _tx(() async {
+    final batch =
+        await this.batch(batchId) ?? (throw const ImportUnknownBatch());
+    if (batch.albumId == albumId) return;
+    await (_db.update(
+      _db.importBatches,
+    )..where((b) => b.id.equals(batchId))).write(
+      ImportBatchesCompanion(
+        albumId: Value(albumId),
+        albumRole: Value(albumRole),
+        albumAck: const Value(null),
+      ),
+    );
+    for (final item in await items(batchId)) {
+      if (!item.albumAdded) await _replaceAddKey(item.id);
+    }
   });
 
   /// Gives [itemId] a new key for the create request of [body], after the
@@ -321,9 +385,8 @@ final class ImportQueue {
     if (key != row.uploadKey && await _keyInUse(key)) {
       throw const ImportKeyReused();
     }
-    await (_db.update(
-      _db.importItems,
-    )..where((i) => i.id.equals(itemId))).write(
+    await _update(
+      itemId,
       ImportItemsCompanion(uploadKey: Value(key), uploadPath: Value(path)),
     );
   });
@@ -331,9 +394,8 @@ final class ImportQueue {
   /// Forgets the upload key and path of [itemId].
   Future<void> clearUploadState(String itemId) => _tx(() async {
     await _requireItem(itemId);
-    await (_db.update(
-      _db.importItems,
-    )..where((i) => i.id.equals(itemId))).write(
+    await _update(
+      itemId,
       const ImportItemsCompanion(
         uploadKey: Value(null),
         uploadPath: Value(null),
@@ -403,14 +465,25 @@ final class ImportQueue {
     ].join();
   }
 
+  // Every read and write of a row goes through these: a row counts only when
+  // its batch belongs to this queue's scope.
+  Expression<bool> _ownBatch($ImportBatchesTable b) =>
+      b.server.equals(scope.server) & b.account.equals(scope.account);
+
+  Expression<bool> _ownItem($ImportItemsTable i) => i.batchId.isInQuery(
+    _db.selectOnly(_db.importBatches)
+      ..addColumns([_db.importBatches.id])
+      ..where(_ownBatch(_db.importBatches)),
+  );
+
   Future<void> _update(String id, ImportItemsCompanion values) => (_db.update(
     _db.importItems,
-  )..where((i) => i.id.equals(id))).write(values);
+  )..where((i) => i.id.equals(id) & _ownItem(i))).write(values);
 
   Future<ImportItemRow> _requireItem(String id) async =>
       await (_db.select(
         _db.importItems,
-      )..where((i) => i.id.equals(id))).getSingleOrNull() ??
+      )..where((i) => i.id.equals(id) & _ownItem(i))).getSingleOrNull() ??
       (throw const ImportUnknownItem());
 
   // A key another request already uses is never drawn again: it would make two

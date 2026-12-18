@@ -3,6 +3,257 @@
 part of 'import_database.dart';
 
 // ignore_for_file: type=lint
+class $ImportScopesTable extends ImportScopes
+    with TableInfo<$ImportScopesTable, ImportScopeRow> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $ImportScopesTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _idMeta = const VerificationMeta('id');
+  @override
+  late final GeneratedColumn<int> id = GeneratedColumn<int>(
+    'id',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    $customConstraints: 'NOT NULL CHECK (id = 1)',
+  );
+  static const VerificationMeta _serverMeta = const VerificationMeta('server');
+  @override
+  late final GeneratedColumn<String> server = GeneratedColumn<String>(
+    'server',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _accountMeta = const VerificationMeta(
+    'account',
+  );
+  @override
+  late final GeneratedColumn<String> account = GeneratedColumn<String>(
+    'account',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  @override
+  List<GeneratedColumn> get $columns => [id, server, account];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'import_scope';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<ImportScopeRow> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('id')) {
+      context.handle(_idMeta, id.isAcceptableOrUnknown(data['id']!, _idMeta));
+    }
+    if (data.containsKey('server')) {
+      context.handle(
+        _serverMeta,
+        server.isAcceptableOrUnknown(data['server']!, _serverMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_serverMeta);
+    }
+    if (data.containsKey('account')) {
+      context.handle(
+        _accountMeta,
+        account.isAcceptableOrUnknown(data['account']!, _accountMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_accountMeta);
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {id};
+  @override
+  ImportScopeRow map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return ImportScopeRow(
+      id: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}id'],
+      )!,
+      server: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}server'],
+      )!,
+      account: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}account'],
+      )!,
+    );
+  }
+
+  @override
+  $ImportScopesTable createAlias(String alias) {
+    return $ImportScopesTable(attachedDatabase, alias);
+  }
+}
+
+class ImportScopeRow extends DataClass implements Insertable<ImportScopeRow> {
+  /// Always 1.
+  final int id;
+
+  /// The server the file belongs to.
+  final String server;
+
+  /// The account's id on [server].
+  final String account;
+  const ImportScopeRow({
+    required this.id,
+    required this.server,
+    required this.account,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['id'] = Variable<int>(id);
+    map['server'] = Variable<String>(server);
+    map['account'] = Variable<String>(account);
+    return map;
+  }
+
+  ImportScopesCompanion toCompanion(bool nullToAbsent) {
+    return ImportScopesCompanion(
+      id: Value(id),
+      server: Value(server),
+      account: Value(account),
+    );
+  }
+
+  factory ImportScopeRow.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return ImportScopeRow(
+      id: serializer.fromJson<int>(json['id']),
+      server: serializer.fromJson<String>(json['server']),
+      account: serializer.fromJson<String>(json['account']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'id': serializer.toJson<int>(id),
+      'server': serializer.toJson<String>(server),
+      'account': serializer.toJson<String>(account),
+    };
+  }
+
+  ImportScopeRow copyWith({int? id, String? server, String? account}) =>
+      ImportScopeRow(
+        id: id ?? this.id,
+        server: server ?? this.server,
+        account: account ?? this.account,
+      );
+  ImportScopeRow copyWithCompanion(ImportScopesCompanion data) {
+    return ImportScopeRow(
+      id: data.id.present ? data.id.value : this.id,
+      server: data.server.present ? data.server.value : this.server,
+      account: data.account.present ? data.account.value : this.account,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('ImportScopeRow(')
+          ..write('id: $id, ')
+          ..write('server: $server, ')
+          ..write('account: $account')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(id, server, account);
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is ImportScopeRow &&
+          other.id == this.id &&
+          other.server == this.server &&
+          other.account == this.account);
+}
+
+class ImportScopesCompanion extends UpdateCompanion<ImportScopeRow> {
+  final Value<int> id;
+  final Value<String> server;
+  final Value<String> account;
+  const ImportScopesCompanion({
+    this.id = const Value.absent(),
+    this.server = const Value.absent(),
+    this.account = const Value.absent(),
+  });
+  ImportScopesCompanion.insert({
+    this.id = const Value.absent(),
+    required String server,
+    required String account,
+  }) : server = Value(server),
+       account = Value(account);
+  static Insertable<ImportScopeRow> custom({
+    Expression<int>? id,
+    Expression<String>? server,
+    Expression<String>? account,
+  }) {
+    return RawValuesInsertable({
+      if (id != null) 'id': id,
+      if (server != null) 'server': server,
+      if (account != null) 'account': account,
+    });
+  }
+
+  ImportScopesCompanion copyWith({
+    Value<int>? id,
+    Value<String>? server,
+    Value<String>? account,
+  }) {
+    return ImportScopesCompanion(
+      id: id ?? this.id,
+      server: server ?? this.server,
+      account: account ?? this.account,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (id.present) {
+      map['id'] = Variable<int>(id.value);
+    }
+    if (server.present) {
+      map['server'] = Variable<String>(server.value);
+    }
+    if (account.present) {
+      map['account'] = Variable<String>(account.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('ImportScopesCompanion(')
+          ..write('id: $id, ')
+          ..write('server: $server, ')
+          ..write('account: $account')
+          ..write(')'))
+        .toString();
+  }
+}
+
 class $ImportBatchesTable extends ImportBatches
     with TableInfo<$ImportBatchesTable, ImportBatchRow> {
   @override
@@ -2592,6 +2843,7 @@ class LandingFoldersCompanion extends UpdateCompanion<LandingFolderRow> {
 abstract class _$ImportDatabase extends GeneratedDatabase {
   _$ImportDatabase(QueryExecutor e) : super(e);
   $ImportDatabaseManager get managers => $ImportDatabaseManager(this);
+  late final $ImportScopesTable importScopes = $ImportScopesTable(this);
   late final $ImportBatchesTable importBatches = $ImportBatchesTable(this);
   late final $ImportItemsTable importItems = $ImportItemsTable(this);
   late final $LandingFoldersTable landingFolders = $LandingFoldersTable(this);
@@ -2600,12 +2852,177 @@ abstract class _$ImportDatabase extends GeneratedDatabase {
       allSchemaEntities.whereType<TableInfo<Table, Object?>>();
   @override
   List<DatabaseSchemaEntity> get allSchemaEntities => [
+    importScopes,
     importBatches,
     importItems,
     landingFolders,
   ];
 }
 
+typedef $$ImportScopesTableCreateCompanionBuilder =
+    ImportScopesCompanion Function({
+      Value<int> id,
+      required String server,
+      required String account,
+    });
+typedef $$ImportScopesTableUpdateCompanionBuilder =
+    ImportScopesCompanion Function({
+      Value<int> id,
+      Value<String> server,
+      Value<String> account,
+    });
+
+class $$ImportScopesTableFilterComposer
+    extends Composer<_$ImportDatabase, $ImportScopesTable> {
+  $$ImportScopesTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<int> get id => $composableBuilder(
+    column: $table.id,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get server => $composableBuilder(
+    column: $table.server,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get account => $composableBuilder(
+    column: $table.account,
+    builder: (column) => ColumnFilters(column),
+  );
+}
+
+class $$ImportScopesTableOrderingComposer
+    extends Composer<_$ImportDatabase, $ImportScopesTable> {
+  $$ImportScopesTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<int> get id => $composableBuilder(
+    column: $table.id,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get server => $composableBuilder(
+    column: $table.server,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get account => $composableBuilder(
+    column: $table.account,
+    builder: (column) => ColumnOrderings(column),
+  );
+}
+
+class $$ImportScopesTableAnnotationComposer
+    extends Composer<_$ImportDatabase, $ImportScopesTable> {
+  $$ImportScopesTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<int> get id =>
+      $composableBuilder(column: $table.id, builder: (column) => column);
+
+  GeneratedColumn<String> get server =>
+      $composableBuilder(column: $table.server, builder: (column) => column);
+
+  GeneratedColumn<String> get account =>
+      $composableBuilder(column: $table.account, builder: (column) => column);
+}
+
+class $$ImportScopesTableTableManager
+    extends
+        RootTableManager<
+          _$ImportDatabase,
+          $ImportScopesTable,
+          ImportScopeRow,
+          $$ImportScopesTableFilterComposer,
+          $$ImportScopesTableOrderingComposer,
+          $$ImportScopesTableAnnotationComposer,
+          $$ImportScopesTableCreateCompanionBuilder,
+          $$ImportScopesTableUpdateCompanionBuilder,
+          (
+            ImportScopeRow,
+            BaseReferences<
+              _$ImportDatabase,
+              $ImportScopesTable,
+              ImportScopeRow
+            >,
+          ),
+          ImportScopeRow,
+          PrefetchHooks Function()
+        > {
+  $$ImportScopesTableTableManager(_$ImportDatabase db, $ImportScopesTable table)
+    : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$ImportScopesTableFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $$ImportScopesTableOrderingComposer($db: db, $table: table),
+          createComputedFieldComposer: () =>
+              $$ImportScopesTableAnnotationComposer($db: db, $table: table),
+          updateCompanionCallback: ({
+            Value<int> id = const Value.absent(),
+            Value<String> server = const Value.absent(),
+            Value<String> account = const Value.absent(),
+          }) => ImportScopesCompanion(id: id, server: server, account: account),
+          createCompanionCallback:
+              ({
+                Value<int> id = const Value.absent(),
+                required String server,
+                required String account,
+              }) => ImportScopesCompanion.insert(
+                id: id,
+                server: server,
+                account: account,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map(
+                (e) => (
+                  e.readTable<$ImportScopesTable, ImportScopeRow>(table),
+                  BaseReferences<
+                    _$ImportDatabase,
+                    $ImportScopesTable,
+                    ImportScopeRow
+                  >(db, table, e),
+                ),
+              )
+              .toList(),
+          prefetchHooksCallback: null,
+        ),
+      );
+}
+
+typedef $$ImportScopesTableProcessedTableManager =
+    ProcessedTableManager<
+      _$ImportDatabase,
+      $ImportScopesTable,
+      ImportScopeRow,
+      $$ImportScopesTableFilterComposer,
+      $$ImportScopesTableOrderingComposer,
+      $$ImportScopesTableAnnotationComposer,
+      $$ImportScopesTableCreateCompanionBuilder,
+      $$ImportScopesTableUpdateCompanionBuilder,
+      (
+        ImportScopeRow,
+        BaseReferences<_$ImportDatabase, $ImportScopesTable, ImportScopeRow>,
+      ),
+      ImportScopeRow,
+      PrefetchHooks Function()
+    >;
 typedef $$ImportBatchesTableCreateCompanionBuilder =
     ImportBatchesCompanion Function({
       required String id,
@@ -3805,6 +4222,8 @@ typedef $$LandingFoldersTableProcessedTableManager =
 class $ImportDatabaseManager {
   final _$ImportDatabase _db;
   $ImportDatabaseManager(this._db);
+  $$ImportScopesTableTableManager get importScopes =>
+      $$ImportScopesTableTableManager(_db, _db.importScopes);
   $$ImportBatchesTableTableManager get importBatches =>
       $$ImportBatchesTableTableManager(_db, _db.importBatches);
   $$ImportItemsTableTableManager get importItems =>

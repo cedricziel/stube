@@ -27,7 +27,7 @@ void main() {
     expect(
       [for (final t in tables) t['name']],
       [
-        'import_batch', 'import_item', 'landing_folder', //
+        'import_batch', 'import_item', 'import_scope', 'landing_folder', //
       ],
     );
     expect((await select(q, 'PRAGMA user_version')).single['user_version'], 1);
@@ -46,6 +46,7 @@ void main() {
       'next_attempt_at',
       'key_replaced', //
     ]);
+    expect(await _columns(q, 'import_scope'), ['id', 'server', 'account']);
     expect(await _columns(q, 'landing_folder'), [
       'id', 'server', 'account', 'household_id', 'folder_id', 'name',
       'created_at', 'verified_at', //

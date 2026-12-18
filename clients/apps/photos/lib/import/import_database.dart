@@ -201,8 +201,32 @@ class LandingFolders extends Table {
   ];
 }
 
+/// The account a database file belongs to, pinned on its first open.
+///
+/// One row, kept single by the primary key and `CHECK (id = 1)`: whoever opens
+/// the file first decides the scope, even while the file is still empty.
+@DataClassName('ImportScopeRow')
+class ImportScopes extends Table {
+  @override
+  String get tableName => 'import_scope';
+
+  /// Always 1.
+  IntColumn get id => integer().customConstraint('NOT NULL CHECK (id = 1)')();
+
+  /// The server the file belongs to.
+  TextColumn get server => text()();
+
+  /// The account's id on [server].
+  TextColumn get account => text()();
+
+  @override
+  Set<Column<Object>> get primaryKey => {id};
+}
+
 /// The drift database behind `ImportQueue`; use that, not this, from the app.
-@DriftDatabase(tables: [ImportBatches, ImportItems, LandingFolders])
+@DriftDatabase(
+  tables: [ImportScopes, ImportBatches, ImportItems, LandingFolders],
+)
 class ImportDatabase extends _$ImportDatabase {
   /// Opens the queue on [executor]; migrations run on first use.
   ImportDatabase(super.executor);

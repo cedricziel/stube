@@ -292,5 +292,63 @@ void main() {
       final all = [row.createKey, row.createKeyRename, row.addKey];
       expect(all.toSet(), hasLength(3));
     });
+
+    test('changes_album_and_replaces_add_key_atomically', () async {
+      var n = 0;
+      var failAt = -1;
+      final q = await openQueue(
+        newKey: () {
+          if (n == failAt) throw StateError('no entropy');
+          return 'k${n++}';
+        },
+      );
+      addTearDown(q.close);
+      await q.createBatch(
+        id: 'b1',
+        owner: ada,
+        householdId: 'h1',
+        createdAt: t0,
+        albumId: 'album-1',
+        albumRole: 'owner',
+      );
+      final todo = await item(q);
+      await item(q, id: 'i2');
+      // The second item already joined the first album; it stays there.
+      await q.database.customStatement(
+        "UPDATE import_item SET album_added = 1 WHERE id = 'i2'",
+      );
+      await q.database.customStatement(
+        "UPDATE import_batch SET album_ack = 'album-1@1' WHERE id = 'b1'",
+      );
+      final done = (await q.item('i2'))!;
+
+      // A failure while drawing the new key rolls the whole change back.
+      failAt = n;
+      await expectLater(
+        q.changeAlbum('b1', albumId: 'album-2', albumRole: 'owner'),
+        throwsA(isA<ImportWriteFailed>()),
+      );
+      failAt = -1;
+      expect((await q.batch('b1'))!.albumId, 'album-1');
+      expect(await q.item('i1'), todo);
+
+      await q.changeAlbum('b1', albumId: 'album-2', albumRole: 'owner');
+      final batchRow = (await q.batch('b1'))!;
+      expect([batchRow.albumId, batchRow.albumRole], ['album-2', 'owner']);
+      // The acknowledgement for the first album does not carry over.
+      expect(batchRow.albumAck, isNull);
+      final changed = (await q.item('i1'))!;
+      expect(changed.addKey, isNot(todo.addKey));
+      expect(changed.keyReplaced, 'add_key:album_changed');
+      expect(
+        changed.copyWith(addKey: todo.addKey, keyReplaced: const Value(null)),
+        todo,
+      );
+      expect(await q.item('i2'), done);
+
+      // The same album again changes nothing, keys included.
+      await q.changeAlbum('b1', albumId: 'album-2', albumRole: 'owner');
+      expect((await q.item('i1'))!, changed);
+    });
   });
 }
