@@ -13,6 +13,7 @@ class SignedInPage extends StatefulWidget {
     required this.session,
     required this.sessions,
     required this.onSignedOut,
+    this.intro,
     super.key,
   });
 
@@ -24,6 +25,9 @@ class SignedInPage extends StatefulWidget {
 
   /// Called once the account's secret is gone, with a quiet [notice] when something stayed behind.
   final void Function(Server server, String? notice) onSignedOut;
+
+  /// A sentence above the account, such as why the app has nothing else to show yet.
+  final String? intro;
 
   @override
   State<SignedInPage> createState() => _SignedInPageState();
@@ -90,6 +94,10 @@ class _SignedInPageState extends State<SignedInPage> {
         body: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: <Widget>[
+            if (widget.intro case final intro?) ...<Widget>[
+              StubeMessageBlock.info(message: intro),
+              SizedBox(height: tokens.space4),
+            ],
             Semantics(
               header: true,
               child: Text(
