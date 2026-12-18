@@ -16,6 +16,19 @@ export 'import_database.dart'
         importItemStates;
 export 'import_errors.dart';
 
+/// What a planning write did.
+enum PlanWrite {
+  /// The row was written.
+  applied,
+
+  /// The item was restaged since the work began: the work belongs to bytes that
+  /// are gone and nothing of it was written.
+  stale,
+
+  /// The item had already left the undecided states.
+  alreadyDecided,
+}
+
 /// Which `POST /files` body a create key belongs to.
 enum CreateBody {
   /// The body with `on_conflict: "fail"` (`create_key`).
@@ -304,62 +317,123 @@ final class ImportQueue {
   }
 
   /// Marks a staged item as being hashed. Any other state is left alone.
-  Future<void> beginHashing(String itemId) =>
-      _moveItem(itemId, from: const ['staged'], to: 'hashing');
+  ///
+  /// Every planning write names the item's `create_key` as it was when the work
+  /// started ([ifCreateKey]). [restage] draws a new one, so work that began on
+  /// the old bytes finds a different key and is refused as [PlanWrite.stale]:
+  /// nothing of it is written.
+  Future<PlanWrite> beginHashing(
+    String itemId, {
+    required String ifCreateKey,
+  }) => _moveItem(
+    itemId,
+    ifCreateKey: ifCreateKey,
+    from: const ['staged'],
+    to: 'hashing',
+  );
 
   /// Takes an item whose hashing was stopped back to `staged`.
-  Future<void> abandonHashing(String itemId) =>
-      _moveItem(itemId, from: const ['hashing'], to: 'staged');
+  Future<PlanWrite> abandonHashing(
+    String itemId, {
+    required String ifCreateKey,
+  }) => _moveItem(
+    itemId,
+    ifCreateKey: ifCreateKey,
+    from: const ['hashing'],
+    to: 'staged',
+  );
+
+  /// Records the hash of [itemId]'s staged copy, only while the item still has
+  /// [ifCreateKey] (see [beginHashing]).
+  Future<PlanWrite> recordPlannedHash(
+    String itemId, {
+    required String ifCreateKey,
+    required String blake3,
+    required int size,
+  }) {
+    if (!_hex64.hasMatch(blake3)) throw ArgumentError('blake3 is not hex');
+    return _tx(() async {
+      final row = await _requireItem(itemId);
+      if (row.createKey != ifCreateKey) return PlanWrite.stale;
+      if (row.blake3 == null) {
+        await _update(
+          itemId,
+          ImportItemsCompanion(blake3: Value(blake3), size: Value(size)),
+        );
+      } else if (row.blake3 != blake3 || row.size != size) {
+        throw const ImportContentChanged();
+      }
+      return PlanWrite.applied;
+    });
+  }
 
   /// Records what the plan decided for an item that has not been decided yet
-  /// (`staged` or `hashing`); an item in any other state is left alone, so a
-  /// second run never decides twice.
+  /// (`staged` or `hashing`) and still has [ifCreateKey]; an item in any other
+  /// state is left alone ([PlanWrite.alreadyDecided]), so a second run never
+  /// decides twice.
   ///
   /// [state] is where the plan sends the item: `uploading` (bytes needed),
-  /// `linking` (the household already stores them), `adding_to_album` or `done`
-  /// (the library holds them, with [assetId]), `skipped` (the share holds the
-  /// same bytes twice) or `held`. [reason] is a fixed code, never error text.
-  Future<void> decide(
+  /// `linking` (the household already stores them), `skipped` (the share holds
+  /// the same bytes twice) or `held`. [reason] is a fixed code, never error
+  /// text. A library hit goes through [decideInLibrary].
+  Future<PlanWrite> decide(
     String itemId, {
+    required String ifCreateKey,
     required String state,
     String? reason,
-    String? assetId,
   }) {
-    const allowed = {
-      'uploading',
-      'linking',
-      'adding_to_album',
-      'done',
-      'skipped',
-      'held',
-    };
+    const allowed = {'uploading', 'linking', 'skipped', 'held'};
     if (!allowed.contains(state)) throw ArgumentError('not a plan state');
     return _moveItem(
       itemId,
+      ifCreateKey: ifCreateKey,
       from: const ['staged', 'hashing'],
       to: state,
       reason: reason,
-      assetId: assetId,
     );
   }
 
-  Future<void> _moveItem(
+  /// Records that the library holds [itemId]'s bytes as [assetId]: `done`, or
+  /// `adding_to_album` when the batch has an album *now*. The album is read in
+  /// the same transaction as the write, so a change of album while the lookup
+  /// was in flight is honoured, never decided against a stale choice.
+  Future<PlanWrite> decideInLibrary(
     String itemId, {
-    required List<String> from,
-    required String to,
-    String? reason,
-    String? assetId,
+    required String ifCreateKey,
+    required String assetId,
   }) => _tx(() async {
     final row = await _requireItem(itemId);
-    if (!from.contains(row.state)) return;
+    if (row.createKey != ifCreateKey) return PlanWrite.stale;
+    if (!const ['staged', 'hashing'].contains(row.state)) {
+      return PlanWrite.alreadyDecided;
+    }
+    final batch = await this.batch(row.batchId);
     await _update(
       itemId,
       ImportItemsCompanion(
-        state: Value(to),
-        reason: Value(reason),
-        assetId: assetId == null ? const Value.absent() : Value(assetId),
+        state: Value(batch?.albumId == null ? 'done' : 'adding_to_album'),
+        reason: const Value('in_library'),
+        assetId: Value(assetId),
       ),
     );
+    return PlanWrite.applied;
+  });
+
+  Future<PlanWrite> _moveItem(
+    String itemId, {
+    required String ifCreateKey,
+    required List<String> from,
+    required String to,
+    String? reason,
+  }) => _tx(() async {
+    final row = await _requireItem(itemId);
+    if (row.createKey != ifCreateKey) return PlanWrite.stale;
+    if (!from.contains(row.state)) return PlanWrite.alreadyDecided;
+    await _update(
+      itemId,
+      ImportItemsCompanion(state: Value(to), reason: Value(reason)),
+    );
+    return PlanWrite.applied;
   });
 
   /// Takes [itemId] back to a staged copy of [size] bytes that is not hashed.

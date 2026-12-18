@@ -36,9 +36,15 @@ final class FakeServer implements LibraryLookup, BlobPresence {
   /// The hashes of every blob check request, in order.
   final List<List<String>> checks = [];
 
+  /// When set, the answer waits until it completes (the request is recorded
+  /// first, so a test can tell it is in flight).
+  Completer<void>? lookupGate;
+  Completer<void>? checkGate;
+
   @override
   Future<Map<String, String>> lookup(List<String> blake3) async {
     lookups.add(List.of(blake3));
+    await lookupGate?.future;
     if (lookupForbidden) throw const RemoteAccessDenied();
     return {for (final h in blake3) h: ?library[h]};
   }
@@ -46,6 +52,7 @@ final class FakeServer implements LibraryLookup, BlobPresence {
   @override
   Future<Set<String>> present(List<String> blake3) async {
     checks.add(List.of(blake3));
+    await checkGate?.future;
     if (checkForbidden) throw const RemoteAccessDenied();
     return blake3.where(blobs.contains).toSet();
   }
@@ -64,6 +71,15 @@ final class FakeSource implements StagedSource {
 
   /// Called after every read with the running read count (all files).
   void Function(int reads)? onRead;
+
+  /// Read number (1-based, counted over all files) to a gate that read waits for.
+  final Map<int, Completer<void>> gates = {};
+
+  /// Called when a read reports the end of a file.
+  void Function()? onEof;
+
+  /// Called when a reader is closed.
+  void Function()? onClose;
 
   /// Staged names in the order they were opened.
   final List<String> opened = [];
@@ -90,7 +106,11 @@ final class _Reader implements PieceReader {
 
   @override
   Future<List<int>?> read() async {
-    if (_offset >= _bytes.length) return null;
+    if (_offset >= _bytes.length) {
+      _source.onEof?.call();
+      return null;
+    }
+    await _source.gates[_source.reads + 1]?.future;
     final end = (_offset + _source.pieceSize).clamp(0, _bytes.length);
     final piece = _bytes.sublist(_offset, end);
     _offset = end;
@@ -100,7 +120,10 @@ final class _Reader implements PieceReader {
   }
 
   @override
-  Future<void> close() async => _source.closed++;
+  Future<void> close() async {
+    _source.closed++;
+    _source.onClose?.call();
+  }
 }
 
 /// A hasher that counts its updates.

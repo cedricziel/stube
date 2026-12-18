@@ -248,12 +248,16 @@ void main() {
       await stage('a', bytesOf(24));
       await planner.plan('b1');
 
-      await queue.decide('a', state: 'held', reason: 'access');
+      final key = (await row('a')).createKey;
       await queue.decide(
         'a',
-        state: 'done',
-        reason: 'in_library',
-        assetId: 'x',
+        ifCreateKey: key,
+        state: 'held',
+        reason: 'access',
+      );
+      expect(
+        await queue.decideInLibrary('a', ifCreateKey: key, assetId: 'x'),
+        PlanWrite.alreadyDecided,
       );
 
       final a = await row('a');
