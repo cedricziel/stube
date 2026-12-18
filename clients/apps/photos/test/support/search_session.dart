@@ -379,10 +379,11 @@ class SignedInSearch {
     await tester.tap(find.widgetWithText(TextButton, 'Sign out'));
     await frames(tester);
     await tester.tap(find.widgetWithText(FilledButton, 'Sign out'));
-    await settle(
+    await settleOrFail(
       tester,
       done: () =>
           find.widgetWithText(FilledButton, 'Sign in').evaluate().isNotEmpty,
+      what: 'the Sign in button after signing out',
     );
     await elapse(tester);
   }
