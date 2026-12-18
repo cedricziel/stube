@@ -23,7 +23,7 @@ These rules exist so a third-party module can do anything a first-party one can,
 
 ## Commands
 
-- `make check`: the standard full suite. CI selects its jobs by changed paths and does not run the Dart visuals check. The suite covers rustfmt, clippy with `-D warnings`, rustdoc, Rust tests, `cargo deny`, `scripts/check-architecture.py`, `dart format`, `dart analyze --fatal-infos`, Dart tests, and `make web-check`, plus `make spec-check` (`openspec validate --all --strict` and the `scripts/tests` suite), the Dart visuals check, and the token, deploy, semver and API staleness checks.
+- `make check`: the standard full suite. CI selects its jobs by changed paths and does not run the Dart visuals check. The suite covers rustfmt, clippy with `-D warnings`, rustdoc, Rust tests, `cargo deny`, `scripts/check-architecture.py`, `dart format`, `dart analyze --fatal-infos`, Dart tests, and `make web-check`, plus `make spec-check` (`openspec validate --all --strict` and the `check-requires` tests; `make architecture` runs the full `scripts/tests` suite), the Dart visuals check, and the token, deploy, semver and API staleness checks.
 - One Rust test: `cargo test -p stube-files <name>`. Database tests use a throwaway database per test (`stube-db`'s `testing` module): on the server named by `STUBE_TEST_DATABASE_URL` (an admin URL) when set, otherwise in a `pgvector/pgvector` container started through `docker`.
 - One Dart test: `cd clients/packages/stube_core && dart test test/<file>.dart`; Flutter packages and apps use `flutter test` instead. One web test: `pnpm exec vitest run <path>` from the root, whose `vitest.config.ts` defines one project per package and module UI.
 - `make fmt`: format Rust, Dart and the web workspace.
