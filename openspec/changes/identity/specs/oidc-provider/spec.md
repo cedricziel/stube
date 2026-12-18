@@ -444,6 +444,11 @@ The exchanged token's `aud` SHALL equal the subject's resource (for a refresh to
 - **WHEN** a client whose authorization consent step already recorded an MCP approval for (account, client, household) exchanges an `/mcp` refresh token for a narrower scope
 - **THEN** the new access token has `aud` `<public_url>/mcp` and the narrowed scope
 
+#### Scenario: Exchange keeps the audience
+
+- **WHEN** an exchange names `<public_url>/mcp` for a subject issued for `/api`, or narrows an `/mcp` token after its approval was revoked
+- **THEN** the response is 400 with OAuth error `invalid_grant` and error_description `consent_required`; `/mcp` tokens come only from `/oauth/authorize`, where the consent step records the approval
+
 ### Requirement: Client credentials for service accounts
 
 Service account clients SHALL authenticate with `client_secret_basic` and receive access tokens (`kind` = `service`) for their single household, with scopes limited to those set at creation. No refresh token is issued.

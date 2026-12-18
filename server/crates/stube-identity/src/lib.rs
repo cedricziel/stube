@@ -198,6 +198,7 @@ pub const PAGE_PATHS: &[&str] = &[
 #[derive(Debug, Clone)]
 pub struct Identity {
     pages: pages::Pages,
+    consent: oauth::consent::ConsentExtensions,
     protocol: axum::Router,
     web_tokens: web::WebTokenService,
     verifiers: tokens::verify::TokenVerifiers,
@@ -345,7 +346,9 @@ impl Identity {
             clock.clone(),
             client_ip.clone(),
         );
-        let authorizer = authorizer_parts(&db, &clients, config, &server, &sealer, &clock)?;
+        let consent = oauth::consent::ConsentExtensions::default();
+        let mut authorizer = authorizer_parts(&db, &clients, config, &server, &sealer, &clock)?;
+        authorizer.consent = consent.clone();
         let server_url = server.public_url.clone();
         let mut page_config = pages::PagesConfig::new(server.public_url);
         page_config.client_ip = client_ip;
@@ -366,12 +369,13 @@ impl Identity {
         let keys = tokens::keys::SigningKeys::new(db.clone(), sealer, clock.clone());
         // Keys exist before anything is served; afterwards hourly checks.
         keys.rotate().await?;
-        let token_endpoint = oauth::token::TokenEndpoint::new(
+        let token_endpoint = oauth::token::TokenEndpoint::with_consent_extensions(
             db.clone(),
             clients.clone(),
             keys.clone(),
             &server_url,
             clock.clone(),
+            consent.clone(),
         );
         let web_tokens = token_endpoint.web_token_service();
         let verifiers = token_endpoint.token_verifiers();
@@ -392,6 +396,7 @@ impl Identity {
         );
         Ok(Self {
             pages,
+            consent,
             protocol,
             web_tokens,
             verifiers,
@@ -423,6 +428,17 @@ impl Identity {
         resource: tokens::verify::Resource,
     ) -> std::sync::Arc<dyn stube_sdk::TokenVerifier> {
         self.verifiers.verifier(resource)
+    }
+
+    /// Attaches the consent extensions the authorization page and the token
+    /// exchange consult for `/mcp`: they decide whether a grant needs the
+    /// person's consent, add their sections to the page and record what was
+    /// approved with the grant. Later calls replace the earlier extensions.
+    pub fn set_consent_extensions(
+        &self,
+        extensions: Vec<std::sync::Arc<dyn stube_sdk::mcp::ConsentExtension>>,
+    ) {
+        self.consent.set(extensions);
     }
 
     /// Makes the `/api` verifier accept link tokens, using authorization's lookup

@@ -8,7 +8,9 @@ use http::StatusCode;
 use stube_sdk::HouseholdId;
 
 use common::Fixture;
-use common::oauth::{Browser, TOOL, TOOL_REDIRECT, codes, dynamic_client, params};
+use common::consent::{READ_TOOL, Spy, WRITE_TOOL, approvals};
+use common::oauth::{Browser, TOOL, TOOL_REDIRECT, codes, dynamic_client, params, web_client};
+use stube_identity::oauth::clients::{APP_CLIENT_ID, APP_PRIVATE_USE_REDIRECT};
 
 async fn signed_in_member(fx: &Fixture) -> (Browser, HouseholdId) {
     dynamic_client(fx).await;
@@ -143,4 +145,177 @@ async fn consent_form_needs_the_session_csrf_and_origin() {
     let answer = other.decide(&page, "allow", None).await;
     assert_eq!(answer.status, StatusCode::FORBIDDEN);
     assert_eq!(codes(&fx).await.len(), 0);
+}
+
+/// The `/mcp` resource of the test instance.
+const MCP: &str = "https://home.example/mcp";
+
+fn mcp_params<'a>(client: &'a str, redirect: &'a str, scope: &'a str) -> Vec<(&'a str, &'a str)> {
+    let mut request = params(client, redirect, scope);
+    request.push(("resource", MCP));
+    request
+}
+
+#[tokio::test]
+async fn mcp_sections_rendered_and_granted_atomically() {
+    let fx = Fixture::new().await;
+    let spy = Spy::attach(&fx).await;
+    let (browser, household) = signed_in_member(&fx).await;
+
+    let page = browser
+        .authorize(&mcp_params(TOOL, TOOL_REDIRECT, "files:read files:write"))
+        .await;
+
+    // The page names every tool the scopes expose and what each can do, and
+    // offers the extension's choice; nothing is stored until the person answers.
+    assert_eq!(page.status, StatusCode::OK, "{}", page.body);
+    assert!(page.body.contains(READ_TOOL), "{}", page.body);
+    assert!(page.body.contains(WRITE_TOOL), "{}", page.body);
+    assert!(page.body.contains("deletes data"));
+    assert!(page.body.contains("Allow unattended writes"));
+    assert_eq!(spy.granted_calls(), 0);
+    assert_eq!(approvals(&fx).await.len(), 0);
+    assert_eq!(grants(&fx).await.len(), 0);
+
+    let field = format!("choice.{household}.unattended_writes");
+    let answer = browser
+        .decide_with(&page, "allow", None, &[(field.as_str(), "on")])
+        .await;
+
+    assert!(answer.param("code").is_some(), "{:?}", answer.location);
+    assert_eq!(
+        grants(&fx).await,
+        [vec!["files:read".to_owned(), "files:write".to_owned()]]
+    );
+    assert_eq!(
+        approvals(&fx).await,
+        [(
+            TOOL.to_owned(),
+            vec!["files:read".to_owned(), "files:write".to_owned()],
+            vec![READ_TOOL.to_owned(), WRITE_TOOL.to_owned()],
+            true
+        )]
+    );
+    assert_eq!(spy.granted_calls(), 1);
+    assert_eq!(codes(&fx).await[0].household, Some(household.uuid()));
+}
+
+#[tokio::test]
+async fn unchecked_choice_is_off_and_forged_choices_are_ignored() {
+    let fx = Fixture::new().await;
+    Spy::attach(&fx).await;
+    let (browser, _) = signed_in_member(&fx).await;
+    let page = browser
+        .authorize(&mcp_params(TOOL, TOOL_REDIRECT, "files:read"))
+        .await;
+
+    // A choice of another household and an unknown choice name change nothing.
+    let other = format!("choice.{}.unattended_writes", HouseholdId::new());
+    let answer = browser
+        .decide_with(
+            &page,
+            "allow",
+            None,
+            &[(other.as_str(), "on"), ("unattended_writes", "on")],
+        )
+        .await;
+
+    assert!(answer.param("code").is_some());
+    assert!(!approvals(&fx).await[0].3);
+}
+
+#[tokio::test]
+async fn missing_mcp_approval_forces_consent() {
+    let fx = Fixture::new().await;
+    let spy = Spy::attach(&fx).await;
+    let (browser, _) = signed_in_member(&fx).await;
+    // An `/api` grant exists; it says nothing about `/mcp`.
+    let page = browser
+        .authorize(&params(TOOL, TOOL_REDIRECT, "files:read"))
+        .await;
+    browser.decide(&page, "allow", None).await;
+    assert_eq!(approvals(&fx).await.len(), 0);
+
+    let request = mcp_params(TOOL, TOOL_REDIRECT, "files:read");
+    let page = browser.authorize(&request).await;
+    assert_eq!(page.status, StatusCode::OK, "{:?}", page.location);
+    assert!(page.body.contains(READ_TOOL));
+    let mut silent = request.clone();
+    silent.push(("prompt", "none"));
+    let answer = browser.authorize(&silent).await;
+    assert_eq!(answer.param("error").as_deref(), Some("consent_required"));
+    assert_eq!(approvals(&fx).await.len(), 0);
+    assert_eq!(spy.granted_calls(), 0);
+
+    // Answering records the approval beside the grant.
+    browser.decide(&page, "allow", None).await;
+    assert_eq!(approvals(&fx).await.len(), 1);
+}
+
+#[tokio::test]
+async fn first_party_client_is_asked_for_the_mcp_approval_too() {
+    let fx = Fixture::new().await;
+    let spy = Spy::attach(&fx).await;
+    web_client(&fx).await;
+    let household = fx.household("Home").await;
+    let account = fx.account("alice").await;
+    fx.member(household, account, "member").await;
+    let mut browser = Browser::new(&fx);
+    browser.sign_in(&fx, account).await;
+
+    let page = browser
+        .authorize(&mcp_params(
+            APP_CLIENT_ID,
+            APP_PRIVATE_USE_REDIRECT,
+            "files:read",
+        ))
+        .await;
+    assert_eq!(page.status, StatusCode::OK, "{:?}", page.location);
+    assert!(page.body.contains(READ_TOOL));
+    let answer = browser.decide(&page, "allow", None).await;
+
+    assert!(answer.param("code").is_some());
+    // A first-party client has no consent grant; its approval is still recorded.
+    assert_eq!(grants(&fx).await.len(), 0);
+    assert_eq!(approvals(&fx).await[0].0, APP_CLIENT_ID);
+    assert_eq!(spy.granted_calls(), 1);
+}
+
+#[tokio::test]
+async fn failed_on_granted_stores_no_grant() {
+    let fx = Fixture::new().await;
+    let spy = Spy::attach(&fx).await;
+    spy.fail_after_insert
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    let (browser, _) = signed_in_member(&fx).await;
+    let page = browser
+        .authorize(&mcp_params(TOOL, TOOL_REDIRECT, "files:read"))
+        .await;
+
+    let answer = browser.decide(&page, "allow", None).await;
+
+    assert_eq!(answer.param("error").as_deref(), Some("server_error"));
+    assert!(answer.param("code").is_none());
+    // The approval was inserted before the failure; it rolled back with the grant.
+    assert_eq!(spy.granted_calls(), 1);
+    assert_eq!(grants(&fx).await.len(), 0);
+    assert_eq!(approvals(&fx).await.len(), 0);
+    assert_eq!(codes(&fx).await.len(), 0);
+}
+
+#[tokio::test]
+async fn api_consent_never_touches_the_mcp_extension() {
+    let fx = Fixture::new().await;
+    let spy = Spy::attach(&fx).await;
+    let (browser, _) = signed_in_member(&fx).await;
+    let page = browser
+        .authorize(&params(TOOL, TOOL_REDIRECT, "files:read"))
+        .await;
+    assert!(!page.body.contains(READ_TOOL));
+
+    let answer = browser.decide(&page, "allow", None).await;
+
+    assert!(answer.param("code").is_some());
+    assert_eq!(spy.granted_calls(), 0);
+    assert_eq!(approvals(&fx).await.len(), 0);
 }
