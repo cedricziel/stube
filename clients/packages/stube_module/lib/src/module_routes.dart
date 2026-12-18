@@ -27,19 +27,33 @@ void _checkPath(String path) {
       ? path.substring(0, path.length - 1)
       : path;
   final valid =
+      !path.contains('#') &&
+      path != '//' &&
       trimmed.startsWith('/') &&
-      (trimmed == '/' ||
-          trimmed
-              .substring(1)
-              .split('/')
-              .every((s) => s.isNotEmpty && s != '.' && s != '..'));
+      (trimmed == '/' || trimmed.substring(1).split('/').every(_safeSegment));
   if (!valid) {
     throw ArgumentError.value(path, 'path', 'not a module-relative path');
   }
 }
 
+bool _safeSegment(String segment) {
+  try {
+    final decoded = Uri.decodeComponent(segment);
+    return decoded.isNotEmpty &&
+        !decoded.contains('\\') &&
+        decoded.split('/').every((part) => part != '.' && part != '..');
+  } on FormatException {
+    return false;
+  } on ArgumentError {
+    return false;
+  }
+}
+
 /// `/app` followed by a module-qualified route (`/photos/asset/x`).
-String appRouteOf(String qualifiedRoute) => '$_appPrefix$qualifiedRoute';
+String appRouteOf(String qualifiedRoute) {
+  _checkPath(qualifiedRoute.split('?').first);
+  return '$_appPrefix$qualifiedRoute';
+}
 
 /// The module-relative path of [appRoute] for [moduleId]; null when the route
 /// belongs to another module or is not an app route.
@@ -48,6 +62,11 @@ String? modulePath(String moduleId, String appRoute) {
   final pathOnly = cut < 0 ? appRoute : appRoute.substring(0, cut);
   final query = cut < 0 ? '' : appRoute.substring(cut);
   final base = '$_appPrefix/$moduleId';
+  try {
+    _checkPath(pathOnly);
+  } on ArgumentError {
+    return null;
+  }
   if (pathOnly == base) return '/$query';
   return pathOnly.startsWith('$base/')
       ? '${pathOnly.substring(base.length)}$query'

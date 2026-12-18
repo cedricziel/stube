@@ -37,6 +37,81 @@ _opener(
 }
 
 void main() {
+  test('invalid_deep_links_never_reach_navigation', () async {
+    final t = _opener([manifestModule('photos')]);
+    for (final path in [
+      '/photos/../files/x',
+      '/photos/%2e%2E/files/x',
+      '/photos//x',
+      '/photos/..%5cfiles',
+    ]) {
+      expect(() => appRouteOf(path), throwsArgumentError);
+      await expectLater(
+        t.opener.open(_ref(_photoId, 'photos/asset', path)),
+        throwsArgumentError,
+      );
+    }
+    expect(t.opened, isEmpty);
+  });
+
+  test('a_handler_cannot_route_into_another_module', () async {
+    final t = _opener([
+      manifestModule(
+        'viewer',
+        openWith: [
+          {'mime': 'image/*', 'route': '/files/{id}'},
+        ],
+      ),
+    ]);
+    await expectLater(
+      t.opener.open(
+        _ref(_fileId, 'files/file', '/files/file/$_fileId', mime: 'image/jpeg'),
+      ),
+      throwsArgumentError,
+    );
+    expect(t.opened, isEmpty);
+  });
+
+  test('only_validation_errors_are_mapped_to_not_found', () async {
+    for (final status in [400, 403]) {
+      final opener = ObjectOpener(
+        hosts: () => [],
+        onOpen: (_) => fail('unexpected navigation'),
+        resolve: (_) async => throw StubeProblem(
+          type: 'urn:stube:problem:validation',
+          title: 'Invalid',
+          status: status,
+        ),
+      );
+      await expectLater(
+        opener.open(const ObjectRef.unresolved('invalid')),
+        throwsA(status == 400 ? isA<ObjectNotFound>() : isA<StubeProblem>()),
+      );
+    }
+  });
+
+  test('resolution_respects_the_server_batch_limit', () async {
+    final batches = <Object?>[];
+    final client = StubeClient(
+      baseUrl: Uri.parse('https://home.test'),
+      httpClient: MockClient((request) async {
+        final body = jsonDecode(request.body) as Map<String, Object?>;
+        batches.add(body['ids']);
+        return http.Response(
+          '{"items":[],"not_found":[]}',
+          200,
+          headers: {'content-type': 'application/json'},
+        );
+      }),
+    );
+    final ids = List.generate(101, (i) => 'stube:files:file:$i');
+    await resolveObjects(client, ids);
+    expect(batches, [
+      ids.take(100).toList(),
+      [ids.last],
+    ]);
+  });
+
   test('open_resolves_and_routes_to_owner', () async {
     final t = _opener(
       [manifestModule('files'), manifestModule('photos')],

@@ -32,7 +32,11 @@ class NoModuleForObject implements Exception {
 /// Where the app takes the person to show an object.
 class ObjectTarget {
   /// Creates a target in [moduleId] at the module-qualified [route].
-  const ObjectTarget({required this.moduleId, required this.route});
+  ObjectTarget({required this.moduleId, required this.route}) {
+    if (modulePath(moduleId, appRoute) == null) {
+      throw ArgumentError.value(route, 'route', 'outside the target module');
+    }
+  }
 
   /// The module that shows the object.
   final String moduleId;
@@ -50,19 +54,24 @@ Future<List<ObjectRef>> resolveObjects(
   StubeClient client,
   List<String> ids,
 ) async {
-  if (ids.isEmpty) return const [];
-  final result = await CoreApi(client)
-      .resolveObjects(body: ResolveRequest(ids: ids));
-  return [
-    for (final item in result.items)
-      ObjectRef(
-        id: item.id,
-        type: item.type_,
-        title: item.title,
-        mime: item.mime,
-        deepLink: item.deepLink,
-      ),
-  ];
+  final refs = <ObjectRef>[];
+  const limit = 100;
+  for (var start = 0; start < ids.length; start += limit) {
+    final batch = ids.skip(start).take(limit).toList();
+    final result = await CoreApi(client)
+        .resolveObjects(body: ResolveRequest(ids: batch));
+    refs.addAll([
+      for (final item in result.items)
+        ObjectRef(
+          id: item.id,
+          type: item.type_,
+          title: item.title,
+          mime: item.mime,
+          deepLink: item.deepLink,
+        ),
+    ]);
+  }
+  return refs;
 }
 
 /// Opens an object in the module that shows it (`ctx.objects.open`).
@@ -98,7 +107,16 @@ class ObjectOpener {
   Future<void> open(ObjectRef ref, {String? mime}) async {
     var resolved = ref;
     if (ref.deepLink == null) {
-      final found = await resolve([ref.id]);
+      final List<ObjectRef> found;
+      try {
+        found = await resolve([ref.id]);
+      } on StubeProblem catch (problem) {
+        if (problem.status == 400 &&
+            problem.type == 'urn:stube:problem:validation') {
+          throw ObjectNotFound(ref.id);
+        }
+        rethrow;
+      }
       final match = found.where((r) => r.id == ref.id).firstOrNull;
       if (match?.deepLink == null) throw ObjectNotFound(ref.id);
       resolved = match!;
