@@ -40,7 +40,13 @@ final class PhotosSearchHit {
 /// One page of a Photos search.
 final class PhotosSearchPage {
   /// Creates a page; a null [nextCursor] ends paging.
-  const PhotosSearchPage({required this.hits, this.nextCursor, this.emptiness});
+  const PhotosSearchPage({
+    required this.hits,
+    this.nextCursor,
+    this.emptiness,
+    this.probeFailure,
+    this.retryProbe,
+  });
 
   /// The page's results, in the server's order.
   final List<PhotosSearchHit> hits;
@@ -48,8 +54,21 @@ final class PhotosSearchPage {
   /// The sealed cursor of the next page, forwarded as the server sent it.
   final String? nextCursor;
 
-  /// Why an empty first page is empty; null for a page with hits and for any continuation.
+  /// Why an empty first page is empty; null for a page with hits, for any continuation, and
+  /// while the probe has failed ([probeFailure]): a failed probe is never "no matches".
   final PhotosSearchEmptiness? emptiness;
+
+  /// Why the probe of an empty first page failed. The search itself succeeded, so this page
+  /// stays; the client never delays and never retries on its own, so the caller applies
+  /// [PhotosSearchFailure.retryAfter].
+  final PhotosSearchFailure? probeFailure;
+
+  /// Re-runs only the probe of this page, for a retryable [probeFailure]; null otherwise. The
+  /// search is never sent again. It is bound to the generation and support the search had: it
+  /// throws a [StateError] without any request once the session or generation changed, a
+  /// [PhotosSearchUnavailable] once support is lost, and the classified [PhotosSearchFailure]
+  /// when it fails again.
+  final Future<PhotosSearchEmptiness> Function()? retryProbe;
 }
 
 /// Why a first search page has no hits. Core cannot tell the two apart from the search itself.
@@ -260,11 +279,22 @@ class PhotosSearchClient {
           mime: item.mime,
         ),
     ];
+    PhotosSearchEmptiness? emptiness;
+    PhotosSearchFailure? probeFailure;
+    if (hits.isEmpty && cursor == null) {
+      try {
+        emptiness = await _probe(api, isFresh);
+      } on PhotosSearchFailure catch (failure) {
+        probeFailure = failure;
+      }
+    }
     return PhotosSearchPage(
       hits: hits,
       nextCursor: response.nextCursor,
-      emptiness: hits.isEmpty && cursor == null
-          ? await _probe(api, isFresh)
+      emptiness: emptiness,
+      probeFailure: probeFailure,
+      retryProbe: probeFailure?.retryable ?? false
+          ? () => _probe(api, isFresh)
           : null,
     );
   }
@@ -275,6 +305,7 @@ class PhotosSearchClient {
     CoreApi api,
     bool Function() isFresh,
   ) async {
+    _checkCurrent(isFresh);
     final ModulesPage modules;
     try {
       modules = await api.listHouseholdModules();

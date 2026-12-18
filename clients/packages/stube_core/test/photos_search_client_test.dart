@@ -862,33 +862,29 @@ void main() {
     }
   });
 
-  test('search_any_404_on_search_or_probe_is_a_generic_error', () async {
-    for (final key in ['404 about:blank', '404 bare', '404 typed not-found']) {
-      answer = (_) async => untyped[key]!;
-      expect(
-        (await failureOfSearch()).kind,
-        PhotosSearchFailureKind.generic,
-        reason: key,
-      );
-      answer = (request) async =>
-          request.url.path == _modulesPath ? untyped[key]! : _page([]);
-      expect(
-        (await failureOfSearch()).kind,
-        PhotosSearchFailureKind.generic,
-        reason: 'probe $key',
-      );
-    }
-  });
-
   // The probe: an empty first page asks the household module list, once.
   void emptyFirstPage(http.Response Function() modules) =>
       answer = (request) async =>
           request.url.path == _modulesPath ? modules() : _page([]);
 
-  Future<PhotosSearchFailure> probeFailure(http.Response Function() modules) {
+  /// The first page of an empty search whose probe fails: the page itself succeeded.
+  Future<PhotosSearchPage> probeFailedPage(
+    http.Response Function() modules,
+  ) async {
     emptyFirstPage(modules);
-    return failureOfSearch();
+    final page = await client().search(query: 'sunset');
+    expect(page.hits, isEmpty);
+    expect(
+      page.emptiness,
+      isNull,
+      reason: 'a failed probe is never no matches',
+    );
+    return page;
   }
+
+  Future<PhotosSearchFailure> probeFailure(
+    http.Response Function() modules,
+  ) async => (await probeFailedPage(modules)).probeFailure!;
 
   test(
     'search_empty_first_page_probes_household_modules_not_library_buckets',
@@ -941,11 +937,18 @@ void main() {
     answer = (request) async => request.url.path == _modulesPath
         ? _problemResponse(401, _urn('unauthenticated'))
         : _page([]);
-    final failure = await _failureOf(
-      client(onReauthenticationRequired: (_) async => reauthentications++)
-          .search(query: 'sunset'),
+    final page = await client(
+      onReauthenticationRequired: (_) async => reauthentications++,
+    ).search(query: 'sunset');
+    expect(
+      page.probeFailure?.kind,
+      PhotosSearchFailureKind.reauthenticationRequired,
     );
-    expect(failure.kind, PhotosSearchFailureKind.reauthenticationRequired);
+    expect(
+      page.retryProbe,
+      isNull,
+      reason: 'a 401 is not retried by the client',
+    );
     expect(reauthentications, 1);
     expect(current, isTrue, reason: 'the session was not ended');
   });
@@ -1021,6 +1024,107 @@ void main() {
       expect(failure.kind, PhotosSearchFailureKind.generic, reason: key);
       expect(failure.retryable, isTrue, reason: key);
     }
+  });
+
+  test('search_any_404_on_search_or_probe_is_a_generic_error', () async {
+    for (final key in ['404 about:blank', '404 bare', '404 typed not-found']) {
+      answer = (_) async => untyped[key]!;
+      expect(
+        (await failureOfSearch()).kind,
+        PhotosSearchFailureKind.generic,
+        reason: key,
+      );
+      expect(
+        (await probeFailure(() => untyped[key]!)).kind,
+        PhotosSearchFailureKind.generic,
+        reason: 'probe $key',
+      );
+    }
+  });
+
+  int searches() => seen.where((r) => r.url.path == '/api/v1/search').length;
+  int probes() => seen.where((r) => r.url.path == _modulesPath).length;
+
+  test(
+    'search_probe_failure_keeps_the_first_page_and_retries_only_the_probe',
+    () async {
+      var up = false;
+      final page = await probeFailedPage(
+        () => up
+            ? _modules({'photos': true})
+            : _problemResponse(503, _urn('unavailable')),
+      );
+      expect(page.probeFailure!.kind, PhotosSearchFailureKind.unavailable);
+      expect(page.probeFailure!.retryable, isTrue);
+      expect((searches(), probes()), (1, 1));
+
+      // A second failure of the retry throws the classified failure and re-sends nothing else.
+      await expectLater(
+        page.retryProbe!(),
+        throwsA(isA<PhotosSearchFailure>()),
+      );
+      expect((searches(), probes()), (1, 2));
+
+      up = true;
+      expect(await page.retryProbe!(), PhotosSearchEmptiness.noMatches);
+      expect(
+        (searches(), probes()),
+        (1, 3),
+        reason: 'the search was never re-sent',
+      );
+    },
+  );
+
+  test('search_probe_retry_is_stale_after_a_generation_or_session_change_and_sends_nothing', () async {
+    for (final stale in [() => generation++, () => current = false]) {
+      seen.clear();
+      current = true;
+      final page = await probeFailedPage(
+        () => _problemResponse(503, _urn('unavailable')),
+      );
+      expect(seen, hasLength(2));
+      stale();
+      await expectLater(page.retryProbe!(), throwsStateError);
+      expect(seen, hasLength(2), reason: 'a stale retry sends nothing');
+    }
+  });
+
+  test(
+    'search_probe_retry_sends_nothing_once_the_snapshot_lost_photos_asset',
+    () async {
+      final page = await probeFailedPage(
+        () => _problemResponse(503, _urn('unavailable')),
+      );
+      snapshot = confirmedSnapshot(account.identity, capabilities: const {});
+      await expectLater(
+        page.retryProbe!(),
+        throwsA(isA<PhotosSearchUnavailable>()),
+      );
+      expect(seen, hasLength(2));
+    },
+  );
+
+  test('search_probe_503_keeps_retry_after_on_the_probe_failure', () async {
+    final failure = await probeFailure(
+      () => _problemResponse(
+        503,
+        _urn('unavailable'),
+        headers: {'retry-after': '9'},
+      ),
+    );
+    expect(failure.retryAfter, const Duration(seconds: 9));
+  });
+
+  test('search_probe_denied_and_a_successful_probe_offer_no_retry', () async {
+    final denied = await probeFailedPage(
+      () => _problemResponse(403, _urn('forbidden')),
+    );
+    expect(denied.probeFailure!.kind, PhotosSearchFailureKind.denied);
+    expect(denied.retryProbe, isNull);
+
+    emptyFirstPage(() => _modules({'photos': true}));
+    final ok = await client().search(query: 'sunset');
+    expect((ok.probeFailure, ok.retryProbe), (null, null));
   });
 
   test('search_probe_result_after_generation_change_is_discarded', () async {
