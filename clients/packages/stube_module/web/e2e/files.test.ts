@@ -89,7 +89,8 @@ function hostPage(): string {
   }).html;
 }
 
-const UNAVAILABLE = new Set(["events.subscribe", "objects.open", "objects.resolve", "progress", "dnd.offer", "toast"]);
+// What the app still answers `unavailable` (24.3); `toast` is the app's since 24.3b.
+const UNAVAILABLE = new Set(["events.subscribe", "objects.open", "objects.resolve", "progress", "dnd.offer"]);
 
 beforeAll(async () => {
   if (!existsSync(join(SHELL_DIST, "importmap.json")) || !existsSync(join(FILES_DIST, "stube-bundle.json")))
@@ -178,6 +179,25 @@ describe("the real Files bundle in the host page", () => {
     expect(create.headers["x-stube-csrf"]).toBe(CSRF_TOKEN);
     expect(create.headers["idempotency-key"]).toMatch(/^"[0-9a-f-]{36}"$/);
     expect(JSON.parse(create.body)).toMatchObject({ name: "Invoices" });
+  });
+
+  it("a_files_failure_posts_an_error_toast", async () => {
+    // Opening a file needs `objects.open`, which the app does not provide yet: Files says so.
+    await page.getByText("Quarterly report.pdf").first().dblclick();
+    await expect
+      .poll(() => posted.filter((m) => m.method === "toast").map((m) => m.args))
+      .toContainEqual({ message: "Quarterly report.pdf could not be opened.", kind: "error" });
+  });
+
+  it("a_files_confirmation_posts_a_toast", async () => {
+    await page.getByRole("button", { name: "New folder" }).first().click();
+    await page.getByRole("textbox").fill(".archive");
+    await page.keyboard.press("Enter");
+    await expect
+      .poll(() => posted.filter((m) => m.method === "toast").map((m) => m.args))
+      .toContainEqual({ message: ".archive was created. Hidden items are not shown here.", kind: "info" });
+    // The app accepted both: no toast was refused as unavailable.
+    expect(warnings.filter((text) => text.startsWith("toast "))).toEqual([]);
   });
 
   it("refuses a mutation without the CSRF token", async () => {
