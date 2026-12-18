@@ -374,6 +374,91 @@ async fn replace_releases_previous_blob() {
     assert!(refs[0].1.as_deref().unwrap().ends_with("/notes.txt"));
 }
 
+/// The file's persisted `content_version` and live blob-reference count.
+async fn stored_version_and_refs(world: &World, id: Uuid) -> (i64, i64) {
+    let mut tx = begin(world.db.db(), world.alice.household_id().unwrap()).await;
+    let version = sqlx::query_scalar("SELECT content_version FROM m_files.nodes WHERE id = $1")
+        .bind(id)
+        .fetch_one(tx.conn())
+        .await
+        .unwrap();
+    let refs = sqlx::query_scalar("SELECT count(*) FROM core.blob_refs WHERE owner_id = $1")
+        .bind(id)
+        .fetch_one(tx.conn())
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    (version, refs)
+}
+
+#[tokio::test]
+async fn replace_retry_with_same_key_bumps_content_version_once() {
+    let world = World::new().await;
+    let id = create_file(&world, "notes.txt", b"first").await;
+    let replacement = world.storage.upload(&world.alice, b"second", None).await;
+    let path = format!("/api/files/v1/files/{id}/content");
+    let body = replace_body(&replacement);
+    let replace = |key: &'static str, body: Vec<u8>| {
+        let app = world.app(&world.alice);
+        let path = path.clone();
+        async move {
+            send(
+                app,
+                Method::PUT,
+                &path,
+                TOKEN,
+                &[
+                    ("content-type", "application/json"),
+                    ("idempotency-key", key),
+                ],
+                Some(&body),
+            )
+            .await
+        }
+    };
+
+    let (first_status, first_headers, first) = replace("\"replace-once\"", body.clone()).await;
+    assert_eq!(
+        first_status,
+        StatusCode::OK,
+        "{}",
+        String::from_utf8_lossy(&first)
+    );
+    assert!(!first_headers.contains_key(stube_gateway::IDEMPOTENCY_REPLAYED));
+    assert_eq!(stored_version_and_refs(&world, id).await, (2, 1));
+
+    // The client lost the response and repeats the request with the same key.
+    let (status, headers, replayed) = replace("\"replace-once\"", body).await;
+
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "{}",
+        String::from_utf8_lossy(&replayed)
+    );
+    assert_eq!(replayed, first, "the stored response is returned");
+    assert!(headers.contains_key(stube_gateway::IDEMPOTENCY_REPLAYED));
+    let item: serde_json::Value = serde_json::from_slice(&replayed).unwrap();
+    assert_eq!(item["content_version"], 2);
+    assert_eq!(item["blake3"], replacement.to_string());
+    assert_eq!(stored_version_and_refs(&world, id).await, (2, 1));
+
+    // Control: a replacement with a new key and a new blob runs and bumps the version, so
+    // the route does advance `content_version`; only the retry above was suppressed.
+    let third = world.storage.upload(&world.alice, b"third", None).await;
+    let (status, headers, fresh) = replace("\"replace-again\"", replace_body(&third)).await;
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "{}",
+        String::from_utf8_lossy(&fresh)
+    );
+    assert!(!headers.contains_key(stube_gateway::IDEMPOTENCY_REPLAYED));
+    let item: serde_json::Value = serde_json::from_slice(&fresh).unwrap();
+    assert_eq!(item["content_version"], 3);
+    assert_eq!(stored_version_and_refs(&world, id).await, (3, 1));
+}
+
 #[tokio::test]
 async fn replace_with_stale_etag_is_412() {
     let world = World::new().await;
