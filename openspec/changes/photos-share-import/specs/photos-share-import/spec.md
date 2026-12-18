@@ -95,47 +95,67 @@ The sheet SHALL name the account, its server and its household, and offer an opt
 
 ### Requirement: Imports are private unless the person chooses an album, and sharing is never silent
 
-A confirmed import SHALL land in the person's own home space and join no album unless one is chosen. When the chosen album is shared, or its sharing state is unknown, the sheet SHALL say who can see it and require a second explicit acknowledgement. Album writability and sharing SHALL be re-read right before the add, not taken from the confirmation. The import SHALL create no share, no link and no permission.
+A confirmed import SHALL land in the person's own home space and join no album unless one is chosen. Because an album's audience cannot be verified in v1, choosing one SHALL show an audience warning that claims neither private nor shared, acknowledged once per destination. Writability SHALL be re-read from the album list right before each add. The import SHALL create no share, link or permission.
 
 #### Scenario: Private by default
 
 - **WHEN** the person confirms with no album
 - **THEN** the files are created in their home space and no album request is made
 
-#### Scenario: A shared album needs a second step
+#### Scenario: Audience warning when sharing cannot be verified
 
-- **WHEN** the person picks an album the server reports as `shared: true`
-- **THEN** the confirm button stays disabled until the person acknowledges that everyone who can see the album will see these photos, with their location where the album shows it
+- **WHEN** the person picks an album, which in v1 always has an unverifiable audience
+- **THEN** the confirm button stays disabled until the person acknowledges that Stube Photos cannot check who can see the album and that the photos join it with their location, and the wording says neither that the album is private nor that it is shared
 
-#### Scenario: Unknown sharing state is treated as shared
+#### Scenario: An empty share list proves nothing
 
-- **WHEN** an album summary arrives without a readable `shared` value
-- **THEN** the sheet treats the album as shared and asks for the acknowledgement
+- **WHEN** the share and share-link routes would answer an empty list for the album
+- **THEN** the app does not read them for albums and does not treat the album as private
+
+#### Scenario: A listed album reports sharing
+
+- **WHEN** the album list shows `shared: true` or a role other than `owner` for the chosen album
+- **THEN** the warning says the album is shared, and the acknowledgement is asked again if it was given for another state
 
 #### Scenario: An album the person cannot write to
 
 - **WHEN** an album's `role` is not one that may add photos
 - **THEN** the album is not offered
 
+#### Scenario: Acknowledged once per destination
+
+- **WHEN** an add is retried or the batch resumes for the same album id and role
+- **THEN** the audience question is not asked again
+
+#### Scenario: Destination changed
+
+- **WHEN** the person chooses another album, or the list shows another id, role or `shared` value for it
+- **THEN** the audience warning is shown and acknowledged again
+
+#### Scenario: Album missing at execution
+
+- **WHEN** the album is not listed when the first add of a run or a retry is about to be sent
+- **THEN** nothing is added, the batch is held, the photos stay in the library, and the person can only choose another album or skip the album
+
+#### Scenario: Album no longer writable at execution
+
+- **WHEN** the listed album's `role` no longer allows adding
+- **THEN** nothing is added and the batch is held, and acknowledging the audience does not override this
+
+#### Scenario: Album id or role changed at execution
+
+- **WHEN** the listed album's id or role differs from the confirmed one
+- **THEN** nothing is added, the batch is held, and the person can only choose another album or skip the album
+
 #### Scenario: Denied at add time
 
 - **WHEN** adding to the chosen album answers 404 `urn:stube:problem:not-found` or 403 `urn:stube:problem:forbidden`
 - **THEN** the photos stay in the library, the batch says they were not added to that album, and the person can choose another album
 
-#### Scenario: Album became shared after confirmation
+#### Scenario: Offline snapshot makes no live claims
 
-- **WHEN** the album was private at confirmation and, before the add, the album list or the share routes show it shared or linked
-- **THEN** nothing is added, the batch is held and asks again, and the photos stay in the library
-
-#### Scenario: Sharing state cannot be read at execution
-
-- **WHEN** the share routes answer an error or cannot be resolved for the album
-- **THEN** the state is unknown, it counts as shared, nothing is added without the acknowledgement, and the batch is held
-
-#### Scenario: Album removed or no longer writable
-
-- **WHEN** the album is not listed any more or its `role` no longer allows adding
-- **THEN** nothing is added and the person can choose another album or skip the album
+- **WHEN** the iOS extension shows albums from the App Group snapshot
+- **THEN** the list is labelled as last seen, carries ids and names only, shows no counts and no privacy or sharing claim, and the live checks happen in the app at execution
 
 ### Requirement: Original bytes and metadata are kept exactly
 
@@ -183,27 +203,42 @@ The Photos app SHALL upload the bytes the sender supplied: no re-encoding, resiz
 
 ### Requirement: Files land in a private folder the app created
 
-Imported files SHALL go into a folder the app itself created under the person's home root and recorded for that account. The app SHALL NOT reuse a folder by name, and SHALL verify at execution that the recorded folder is live and that neither it nor an ancestor carries a share or link. A folder that is shared or whose state cannot be read SHALL hold the batch.
+Imported files SHALL go into a folder the app itself created under the person's home root and recorded for that account. The app SHALL NOT reuse a folder by name, and SHALL check at execution that the folder is live and that neither it nor any ancestor up to the home root carries a share or link. A found share, or a check that cannot be completed, SHALL hold the batch. The check holds for the moment it ran only.
 
 #### Scenario: Name already taken
 
 - **WHEN** creating `Shared to Stube` answers 409 `urn:stube:problem:files:name-conflict`
 - **THEN** the app creates the next free name such as `Shared to Stube (2)`, records it, and does not read or use the folder that held the name
 
-#### Scenario: Recorded folder was shared since
+#### Scenario: A fresh folder is checked too
+
+- **WHEN** the app has just created a fresh folder and the home root carries a share or link
+- **THEN** the check covers the root's grants, finds the share, and holds the batch before any file is created, because the new folder inherits the root's audience
+
+#### Scenario: Recorded folder visible to others
 
 - **WHEN** a share or link exists on the recorded folder or an ancestor when a run starts
 - **THEN** nothing is created, the batch is held, and the person can import anyway, choose a new private folder, or cancel
 
+#### Scenario: Import anyway does not override a missing folder
+
+- **WHEN** the recorded folder is missing, trashed, unreadable or its chain does not reach the home root
+- **THEN** import anyway is not offered, and the app creates a fresh folder or holds the batch
+
 #### Scenario: Recorded folder cannot be checked
 
-- **WHEN** reading the folder or its shares answers 403 `urn:stube:problem:forbidden` or fails
+- **WHEN** reading the folder, its path or its shares answers 403 `urn:stube:problem:forbidden` or fails
 - **THEN** the folder counts as unknown and the batch is held
 
 #### Scenario: Recorded folder was deleted
 
 - **WHEN** reading the folder answers 404 `urn:stube:problem:not-found`
-- **THEN** the app creates a fresh private folder and records it
+- **THEN** the app creates a fresh private folder, records it, and checks it
+
+#### Scenario: Change after the check
+
+- **WHEN** someone shares the folder or the home root after the check passed and while the run is still creating files
+- **THEN** the app makes no promise about that run, the guarantee is only that the folder was checked when the run started, and the next run checks again and holds the batch
 
 #### Scenario: Another account's folder
 
@@ -474,11 +509,11 @@ When an album was chosen, the app SHALL add a photo only after Photos has made i
 
 #### Scenario: The new album needs the sharing confirmation again
 
-- **WHEN** the newly chosen album is shared, linked or of unknown sharing state
-- **THEN** the sharing acknowledgement is asked again, an earlier acknowledgement does not carry over, and nothing is added until it is given
+- **WHEN** another album is chosen after the first was refused
+- **THEN** the audience warning is shown and acknowledged again, an acknowledgement for the first album does not carry over, and nothing is added until it is given
 
 #### Scenario: The replacement album is refused too
 
-- **WHEN** the new album also answers 403 or 404, is not writable, or its sharing state cannot be read
+- **WHEN** the new album also answers 403 or 404 or is not writable
 - **THEN** nothing is added, the library files stay, the batch stays open, and the person can try another album, skip the album, or leave the photos in the library
 
