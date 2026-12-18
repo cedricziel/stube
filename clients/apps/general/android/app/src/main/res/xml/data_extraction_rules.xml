@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Android 12 and newer: the app's own folder (the application support
+     directory's `stube/`) is excluded from cloud backup and from device-to-device
+     transfer (mobile-apps design D3). Device transfer is governed by this file on
+     Android 12+ even though allowBackup is false. The folder holds the server list
+     and the accounts' records (issuer, subject, household, session id): not
+     secrets, but private, and they must not leave the device. AppStorage
+     .directoryName names it. -->
+<data-extraction-rules>
+    <cloud-backup>
+        <exclude domain="file" path="stube"/>
+    </cloud-backup>
+    <device-transfer>
+        <exclude domain="file" path="stube"/>
+    </device-transfer>
+</data-extraction-rules>
