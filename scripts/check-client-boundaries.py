@@ -13,7 +13,8 @@ DART_ALLOWED = {
     "general": {"stube_core", "stube_ui", "stube_module", "stube_photos"},
     "photos": {"stube_core", "stube_ui", "stube_module", "stube_photos"},
     "stube_core": {"stube_api"},
-    "stube_ui": {"stube_api", "stube_tokens"},
+    "stube_module": {"stube_api"},
+    "stube_ui": {"stube_api", "stube_core", "stube_tokens"},
 }
 WEB_ALLOWED = {
     "@stube/shell": {"@stube/sdk", "@stube/ui", "@stube/tokens", "@stube/vite-plugin", "@stube/system"},

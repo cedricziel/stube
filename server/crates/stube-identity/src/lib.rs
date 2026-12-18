@@ -25,7 +25,7 @@ use stube_db::migrate::MigrationSource;
 use stube_sdk::Migration;
 
 /// The migrations of `core/identity`, applied after `core/db`.
-const MIGRATIONS: [Migration; 12] = [
+const MIGRATIONS: [Migration; 13] = [
     Migration {
         version: 1,
         name: "accounts",
@@ -83,8 +83,13 @@ const MIGRATIONS: [Migration; 12] = [
     },
     Migration {
         version: 12,
+        name: "consent_grant_resource",
+        sql: include_str!("../migrations/0012_consent_grant_resource.sql"),
+    },
+    Migration {
+        version: 13,
         name: "refresh_family_parent",
-        sql: include_str!("../migrations/0012_refresh_family_parent.sql"),
+        sql: include_str!("../migrations/0013_refresh_family_parent.sql"),
     },
 ];
 
@@ -203,6 +208,7 @@ pub const PAGE_PATHS: &[&str] = &[
 #[derive(Debug, Clone)]
 pub struct Identity {
     pages: pages::Pages,
+    consent: oauth::consent::ConsentExtensions,
     protocol: axum::Router,
     web_tokens: web::WebTokenService,
     verifiers: tokens::verify::TokenVerifiers,
@@ -350,7 +356,9 @@ impl Identity {
             clock.clone(),
             client_ip.clone(),
         );
-        let authorizer = authorizer_parts(&db, &clients, config, &server, &sealer, &clock)?;
+        let consent = oauth::consent::ConsentExtensions::default();
+        let mut authorizer = authorizer_parts(&db, &clients, config, &server, &sealer, &clock)?;
+        authorizer.consent = consent.clone();
         let server_url = server.public_url.clone();
         let mut page_config = pages::PagesConfig::new(server.public_url);
         page_config.client_ip = client_ip;
@@ -371,12 +379,13 @@ impl Identity {
         let keys = tokens::keys::SigningKeys::new(db.clone(), sealer, clock.clone());
         // Keys exist before anything is served; afterwards hourly checks.
         keys.rotate().await?;
-        let token_endpoint = oauth::token::TokenEndpoint::new(
+        let token_endpoint = oauth::token::TokenEndpoint::with_consent_extensions(
             db.clone(),
             clients.clone(),
             keys.clone(),
             &server_url,
             clock.clone(),
+            consent.clone(),
         );
         let web_tokens = token_endpoint.web_token_service();
         let verifiers = token_endpoint.token_verifiers();
@@ -397,6 +406,7 @@ impl Identity {
         );
         Ok(Self {
             pages,
+            consent,
             protocol,
             web_tokens,
             verifiers,
@@ -430,6 +440,17 @@ impl Identity {
         self.verifiers.verifier(resource)
     }
 
+    /// Attaches the consent extensions the authorization page and the token
+    /// exchange consult for `/mcp`: they decide whether a grant needs the
+    /// person's consent, add their sections to the page and record what was
+    /// approved with the grant. Later calls replace the earlier extensions.
+    pub fn set_consent_extensions(
+        &self,
+        extensions: Vec<std::sync::Arc<dyn stube_sdk::mcp::ConsentExtension>>,
+    ) {
+        self.consent.set(extensions);
+    }
+
     /// Makes the `/api` verifier accept link tokens, using authorization's lookup
     /// (R61). Later calls change nothing.
     pub fn attach_link_lookup(&self, links: std::sync::Arc<dyn stube_sdk::LinkLookup>) {
@@ -454,5 +475,87 @@ impl Identity {
     #[must_use]
     pub fn api_services(&self) -> api::ApiServices {
         self.api.clone()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::MIGRATIONS;
+    use sqlx::{Connection, PgConnection};
+    use stube_db::migrate::{MigrationSource, migrate};
+    use stube_db::testing::TestDb;
+    use stube_sdk::Migration;
+
+    /// A grant recorded before `0012` stays, bound to no resource, and the table then takes
+    /// an `api` and an `mcp` grant for the same person, client and household beside it.
+    #[tokio::test]
+    async fn old_consent_grants_survive_as_legacy_beside_per_resource_grants() {
+        let all: &'static [Migration] = &MIGRATIONS;
+        let before = &all[..11];
+        let test_db = TestDb::new().await.unwrap();
+        migrate(test_db.db(), &[stube_db::core_migrations()])
+            .await
+            .unwrap();
+        migrate(test_db.db(), &[MigrationSource::core("identity", before)])
+            .await
+            .unwrap();
+
+        let mut conn = PgConnection::connect(test_db.admin_url()).await.unwrap();
+        for setup in [
+            "INSERT INTO core.households (id, name) \
+             VALUES ('00000000-0000-7000-8000-00000000000a', 'A')",
+            "INSERT INTO core.accounts (id, kind, username, display_name, created_at) \
+             VALUES ('00000000-0000-7000-8000-0000000000a1', 'person', 'alice', 'Alice', now())",
+            "INSERT INTO core.oauth_clients (id, kind, name, redirect_uris, grant_types, \
+               auth_method, created_at) VALUES ('app', 'dynamic', 'App', '{}', '{}', 'none', now())",
+            "INSERT INTO core.consent_grants (account_id, client_id, household_id, scopes, \
+               updated_at) VALUES ('00000000-0000-7000-8000-0000000000a1', 'app', \
+               '00000000-0000-7000-8000-00000000000a', '{files:read}', now())",
+        ] {
+            sqlx::query(setup).execute(&mut conn).await.unwrap();
+        }
+
+        migrate(test_db.db(), &[super::migrations()]).await.unwrap();
+
+        let kept: Vec<(String, Vec<String>)> =
+            sqlx::query_as("SELECT resource, scopes FROM core.consent_grants")
+                .fetch_all(&mut conn)
+                .await
+                .unwrap();
+        assert_eq!(kept, [("legacy".to_owned(), vec!["files:read".to_owned()])]);
+
+        for resource in ["api", "mcp"] {
+            sqlx::query(
+                "INSERT INTO core.consent_grants (account_id, client_id, household_id, resource, \
+                   scopes, updated_at) VALUES ('00000000-0000-7000-8000-0000000000a1', 'app', \
+                   '00000000-0000-7000-8000-00000000000a', $1, '{files:read}', now())",
+            )
+            .bind(resource)
+            .execute(&mut conn)
+            .await
+            .unwrap();
+        }
+        let resources: Vec<(String,)> =
+            sqlx::query_as("SELECT resource FROM core.consent_grants ORDER BY resource")
+                .fetch_all(&mut conn)
+                .await
+                .unwrap();
+        assert_eq!(
+            resources,
+            [
+                ("api".to_owned(),),
+                ("legacy".to_owned(),),
+                ("mcp".to_owned(),)
+            ]
+        );
+
+        let unknown = sqlx::query(
+            "INSERT INTO core.consent_grants (account_id, client_id, household_id, resource, \
+               scopes, updated_at) VALUES ('00000000-0000-7000-8000-0000000000a1', 'app', \
+               '00000000-0000-7000-8000-00000000000a', 'other', '{}', now())",
+        )
+        .execute(&mut conn)
+        .await;
+        assert!(unknown.is_err(), "an unknown resource was accepted");
     }
 }

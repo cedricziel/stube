@@ -45,8 +45,11 @@ def affected(path: str) -> set[str]:
         return jobs
     if path in {".prettierrc.json", ".prettierignore", "eslint.config.js", "vitest.config.ts"}:
         return {"web"}
+    if path == "web/packages/sdk/src/contract.ts":
+        return WEB | {"dart"}
+    if path == "web/packages/sdk/src/index.ts":
+        return WEB | SERVER | {"dart"}
     if path in {
-        "web/packages/sdk/src/index.ts",
         "web/packages/sdk/shared-specifiers.json",
         "web/packages/tokens/dist/tokens.css",
     }:
@@ -82,6 +85,8 @@ def affected(path: str) -> set[str]:
         jobs = SERVER | {"machete"}
         if path.startswith("server/crates/stube-sdk/"):
             jobs.add("semver")
+        if path == "server/crates/stube-sdk/src/web_contract.rs":
+            jobs.add("dart")
         if path == "server/crates/stube-sdk/src/icons.rs":
             jobs.add("web")
         return jobs

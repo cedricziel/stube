@@ -47,7 +47,7 @@ class StubeApp extends StatefulWidget {
   /// The client every server request goes through; the app makes its own when null.
   final http.Client? httpClient;
 
-  /// Opens the private folder; [AppStorage.open] when null.
+  /// Opens the private folder; [openPhotosStorage] when null.
   final Future<AppStorage> Function()? openStorage;
 
   /// Where refresh tokens are kept; the platform keystore when null.
@@ -128,7 +128,7 @@ class _StubeAppState extends State<StubeApp> {
       },
       home: AppRoot(
         httpClient: _http,
-        openStorage: widget.openStorage ?? AppStorage.open,
+        openStorage: widget.openStorage ?? openPhotosStorage,
         secrets: _secrets,
         lockTimeout: widget.lockTimeout,
         createSessions: widget.createSessions,

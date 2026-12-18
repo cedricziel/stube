@@ -235,3 +235,11 @@ export function createTestContext(
     intent: options.intent ?? null,
   };
 }
+
+export {
+  assertHostBehavior,
+  assertHostConformance,
+  checkHostBehavior,
+  checkHostConformance,
+  type HostProbes,
+} from "./conformance.ts";

@@ -218,6 +218,19 @@ void main() {
   });
 
   group('the system Back on the sign-in step while the sign-in is kept', () {
+    /// Carl was the selected account and is now signed out (his refresh token is gone).
+    Future<void> signCarlOut(WidgetTester tester) async {
+      await real(
+        tester,
+        () => c.phone.sessions().adopt(
+          serverAt(home),
+          signedIn(account: carlSubject, name: 'Carl', sid: 'sid-carl'),
+        ),
+      );
+      c.phone.secrets.values.remove(refreshTokenKey(c.carlKey));
+      c.select(account: c.carlKey.toString());
+    }
+
     /// The step of a server the person chose to follow, and the step of a signed-out account.
     for (final (name, restoreStep) in [
       ('a_pending_servers', false),
@@ -225,17 +238,7 @@ void main() {
     ]) {
       testWidgets('is_held_on_$name', (tester) async {
         await c.followHomeWithDan(tester);
-        if (restoreStep) {
-          await real(
-            tester,
-            () => c.phone.sessions().adopt(
-              serverAt(home),
-              signedIn(account: carlSubject, name: 'Carl', sid: 'sid-carl'),
-            ),
-          );
-          c.phone.secrets.values.remove(refreshTokenKey(c.carlKey));
-          c.select(account: c.carlKey.toString());
-        }
+        if (restoreStep) await signCarlOut(tester);
         await c.pumpApp(tester);
         expect(c.text('Sign in to $home'), findsOneWidget);
         final gate = await c.keeping(tester);
@@ -244,12 +247,63 @@ void main() {
 
         expect(c.text('Sign in to $home'), findsOneWidget);
         expect(c.sessions.adopted, ['$home $subject']);
+        // Both steps start from a selection file (`select`), and writes replace it atomically,
+        // so polling its JSON never reads a partial file.
+        expect(c.selectionFile.existsSync(), isTrue);
         gate.complete();
-        await settle(tester, done: () => signedInAs('Alex'));
-        await elapse(tester);
+        await settleOrFail(
+          tester,
+          done: () => c.selection['account'] == c.alexKey.toString(),
+          what: 'the selection file to name Alex',
+        );
         expect(c.selection['account'], c.alexKey.toString());
       });
     }
+
+    testWidgets(
+      'the_screen_shows_the_account_before_the_selection_is_written',
+      (tester) async {
+        final writeStarted = Completer<void>();
+        final allowWrite = Completer<void>();
+        await c.followHomeWithDan(tester);
+        await signCarlOut(tester);
+        await c.pumpApp(
+          tester,
+          write: (file, contents) async {
+            final selection = jsonDecode(contents) as Map<String, Object?>;
+            if (selection['account'] == c.alexKey.toString()) {
+              if (!writeStarted.isCompleted) writeStarted.complete();
+              await allowWrite.future;
+            }
+            await writeSelectionFile(file, contents);
+          },
+        );
+        final gate = await c.keeping(tester);
+
+        // A failure before the end must not leave the held sign-in or write waiting.
+        try {
+          gate.complete();
+          await settleOrFail(
+            tester,
+            done: () => signedInAs('Alex') && writeStarted.isCompleted,
+            what: 'Alex on screen and the selection write started',
+          );
+          // The write replaces the file atomically and is held before it starts, so the file
+          // still holds what it did.
+          expect(c.selection['account'], c.carlKey.toString(), reason: 'held');
+        } finally {
+          if (!gate.isCompleted) gate.complete();
+          if (!allowWrite.isCompleted) allowWrite.complete();
+        }
+
+        await settleOrFail(
+          tester,
+          done: () => c.selection['account'] == c.alexKey.toString(),
+          what: 'the selection file to name Alex',
+        );
+        expect(c.selection['account'], c.alexKey.toString());
+      },
+    );
 
     testWidgets('works_again_once_the_sign_in_is_over', (tester) async {
       await c.followHomeWithDan(tester);

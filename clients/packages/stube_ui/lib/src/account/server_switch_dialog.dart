@@ -1,8 +1,8 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:stube_core/stube_core.dart';
-import 'package:stube_ui/stube_ui.dart';
 
-import 'touch_target.dart';
+import '../layout/touch_target.dart';
+import '../theme/tokens.dart';
 
 /// The server asked to be reached at another public address; the person decides. It pops `true`
 /// for the new address and `false` for the other choice.

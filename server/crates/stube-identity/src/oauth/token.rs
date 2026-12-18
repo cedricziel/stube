@@ -43,6 +43,7 @@ use crate::oauth::clients::{
     AUTH_NONE, Client, ClientError, ClientKind, Clients, GRANT_AUTHORIZATION_CODE,
     GRANT_REFRESH_TOKEN, GRANT_TOKEN_EXCHANGE,
 };
+use crate::oauth::consent::ConsentExtensions;
 use crate::oauth::metadata::issuer;
 use crate::oauth::no_store;
 use crate::oauth::scopes;
@@ -79,6 +80,8 @@ struct Inner {
     clock: Arc<dyn Clock>,
     issuer: String,
     verifiers: TokenVerifiers,
+    /// Asked before an exchange issues an `/mcp` token.
+    consent: ConsentExtensions,
 }
 
 impl std::fmt::Debug for TokenEndpoint {
@@ -369,6 +372,27 @@ impl TokenEndpoint {
         public_url: &Url,
         clock: Arc<dyn Clock>,
     ) -> Self {
+        Self::with_consent_extensions(
+            db,
+            clients,
+            keys,
+            public_url,
+            clock,
+            ConsentExtensions::default(),
+        )
+    }
+
+    /// The endpoints of the provider at `public_url`, asking `consent` before
+    /// an exchange issues an `/mcp` token.
+    #[must_use]
+    pub fn with_consent_extensions(
+        db: Db,
+        clients: Clients,
+        keys: SigningKeys,
+        public_url: &Url,
+        clock: Arc<dyn Clock>,
+        consent: ConsentExtensions,
+    ) -> Self {
         let issuer = issuer(public_url);
         Self(Arc::new(Inner {
             verifiers: TokenVerifiers::new(db.clone(), keys.clone(), public_url, clock.clone()),
@@ -378,6 +402,7 @@ impl TokenEndpoint {
             keys,
             clock,
             issuer,
+            consent,
         }))
     }
 

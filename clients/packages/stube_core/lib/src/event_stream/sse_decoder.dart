@@ -30,15 +30,18 @@ final class SseProtocolError implements Exception {
 
 /// Decodes a `text/event-stream` body per the HTML living standard's event stream interpretation.
 ///
-/// Comments (heartbeats) are ignored here: the caller sees them as bytes arriving. An event
+/// Comments (heartbeats) are not events: they only reach [onComment]. An event
 /// without `data:` is not dispatched, and an unfinished event at the end of the stream is
 /// dropped. One decoder serves one connection, because the last event ID persists across events.
 final class SseDecoder {
   /// Creates a decoder that reports `retry:` hints to [onRetry].
-  SseDecoder({this.onRetry, this.maxEventBytes = 256 * 1024});
+  SseDecoder({this.onRetry, this.onComment, this.maxEventBytes = 256 * 1024});
 
   /// Called for each valid `retry:` field, as soon as its line is read.
   final void Function(Duration retry)? onRetry;
+
+  /// Called for each comment line, which servers use as a heartbeat.
+  final void Function()? onComment;
 
   /// The most bytes one event, or one line, may take.
   final int maxEventBytes;
@@ -92,7 +95,10 @@ final class SseDecoder {
     final lineBytes = _lineSize;
     _lineSize = 0;
     if (line.isEmpty) return _dispatch();
-    if (line.startsWith(':')) return null;
+    if (line.startsWith(':')) {
+      onComment?.call();
+      return null;
+    }
     final colon = line.indexOf(':');
     final field = colon < 0 ? line : line.substring(0, colon);
     var value = colon < 0 ? '' : line.substring(colon + 1);

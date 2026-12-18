@@ -175,6 +175,18 @@ impl Browser {
     /// Answers the authorization page in `page` with `decision`
     /// (`allow`/`deny`) and, when given, `household`.
     pub async fn decide(&self, page: &Answer, decision: &str, household: Option<&str>) -> Answer {
+        self.decide_with(page, decision, household, &[]).await
+    }
+
+    /// The same answer with the extra form fields `extra`, e.g. checked
+    /// choices of the consent extensions.
+    pub async fn decide_with(
+        &self,
+        page: &Answer,
+        decision: &str,
+        household: Option<&str>,
+        extra: &[(&str, &str)],
+    ) -> Answer {
         let mut form = url::form_urlencoded::Serializer::new(String::new());
         form.append_pair("csrf", &page.field("csrf"))
             .append_pair("request", &page.field("request"))
@@ -182,6 +194,7 @@ impl Browser {
         if let Some(household) = household {
             form.append_pair("household", household);
         }
+        form.extend_pairs(extra);
         self.send(
             Request::builder()
                 .method(Method::POST)
