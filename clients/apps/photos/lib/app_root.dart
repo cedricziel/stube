@@ -432,6 +432,11 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
   /// The app's search-availability gate: "cannot confirm", the time a hold ends and the trigger
   /// sequence, keyed by the bound identity. A screen does not own it.
   final _searchGate = PhotosSearchGate();
+
+  /// The gate, for a test to read what the app did to it.
+  @visibleForTesting
+  PhotosSearchGate get searchGate => _searchGate;
+
   StreamSubscription<DiscoverySnapshot>? _gateIdleWatch;
   final _foregroundConfirmed = StreamController<void>.broadcast(sync: true);
 
