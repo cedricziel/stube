@@ -1,0 +1,156 @@
+// Pins what the Dart side sends the Kotlin MediaStore bridge and how it reads
+// the answer, at the binary messenger, the way photo_manager_platform_test.dart
+// does for the plugin. What MediaStore then returns is a device check.
+
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:photos/backup/media_store_bridge.dart';
+
+const _channel = MethodChannel('dev.stube.photos/media_store');
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  final messenger =
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+  late List<MethodCall> calls;
+  late Future<Object?> Function(MethodCall) answer;
+
+  setUp(() {
+    calls = [];
+    answer = (_) async => null;
+    messenger.setMockMethodCallHandler(_channel, (call) {
+      calls.add(call);
+      return answer(call);
+    });
+  });
+  tearDown(() => messenger.setMockMethodCallHandler(_channel, null));
+
+  const bridge = MethodChannelMediaStoreBridge();
+
+  test('volumes_are_read_with_their_versions', () async {
+    answer = (_) async => [
+      {'name': 'external_primary', 'version': '1337'},
+      {'name': '0A1B-2C3D', 'version': '77'},
+    ];
+
+    final volumes = await bridge.volumes();
+
+    expect(calls.single.method, 'volumes');
+    expect(calls.single.arguments, isNull);
+    expect(volumes.map((v) => '${v.name}/${v.version}'), [
+      'external_primary/1337',
+      '0A1B-2C3D/77',
+    ]);
+  });
+
+  test('a_volume_with_no_version_comes_back_with_an_empty_one', () async {
+    answer = (_) async => [
+      {'name': 'external_primary'},
+    ];
+
+    expect((await bridge.volumes()).single.version, isEmpty);
+  });
+
+  test('no_volumes_answer_is_an_empty_list', () async {
+    expect(await bridge.volumes(), isEmpty);
+  });
+
+  test('a_page_asks_for_one_volume_under_its_version', () async {
+    answer = (_) async => {'rows': <Object?>[]};
+
+    await bridge.page(
+      volume: 'external_primary',
+      version: '1337',
+      offset: 200,
+      limit: 100,
+    );
+
+    expect(calls.single.method, 'page');
+    expect(calls.single.arguments, {
+      'volume': 'external_primary',
+      'version': '1337',
+      'offset': 200,
+      'limit': 100,
+    });
+  });
+
+  test('page_rows_map_to_media_store_rows', () async {
+    answer = (_) async => {
+      'rows': [
+        {
+          'id': 9223372036854775807,
+          'video': true,
+          'name': 'clip.mp4',
+          'added': 1772323200,
+          'modified': 1772409600,
+          'taken': 1772300000000,
+        },
+        {'id': 2, 'video': false, 'name': 'a.jpg', 'added': 5, 'modified': 6},
+      ],
+    };
+
+    final page = await bridge.page(
+      volume: 'v',
+      version: '1',
+      offset: 0,
+      limit: 2,
+    );
+
+    final rows = (page as MediaStoreRows).rows;
+    expect(rows[0].mediaId, 9223372036854775807);
+    expect(rows[0].isVideo, isTrue);
+    expect(rows[0].displayName, 'clip.mp4');
+    expect(rows[0].dateTakenMillis, 1772300000000);
+    expect(rows[1].isVideo, isFalse);
+    expect(rows[1].dateTakenMillis, isNull);
+  });
+
+  test('a_changed_volume_is_not_an_error', () async {
+    answer = (_) async => {'changed': true};
+
+    expect(
+      await bridge.page(volume: 'v', version: '1', offset: 0, limit: 2),
+      isA<MediaStoreVolumeChanged>(),
+    );
+  });
+
+  test('a_row_without_a_usable_shape_is_left_out_not_fatal', () async {
+    answer = (_) async => {
+      'rows': [
+        {'id': 'x', 'name': 'bad.jpg'},
+        {'id': 3, 'video': false, 'name': 'ok.jpg', 'added': 1, 'modified': 1},
+      ],
+    };
+
+    final page = await bridge.page(
+      volume: 'v',
+      version: '1',
+      offset: 0,
+      limit: 2,
+    );
+
+    expect((page as MediaStoreRows).rows.map((r) => r.displayName), ['ok.jpg']);
+  });
+
+  test('a_native_failure_keeps_its_type_and_names_nothing', () async {
+    answer = (_) async => throw PlatformException(
+      code: 'permission',
+      message: '/storage/emulated/0/DCIM/private.jpg',
+    );
+
+    await expectLater(
+      bridge.page(volume: 'v', version: '1', offset: 0, limit: 2),
+      throwsA(isA<PlatformException>()),
+    );
+  });
+
+  test('nothing_here_can_ask_for_access', () async {
+    answer = (call) async =>
+        call.method == 'volumes' ? <Object?>[] : {'rows': <Object?>[]};
+
+    await bridge.volumes();
+    await bridge.page(volume: 'v', version: '1', offset: 0, limit: 1);
+
+    expect(calls.map((c) => c.method).toSet(), {'volumes', 'page'});
+  });
+}

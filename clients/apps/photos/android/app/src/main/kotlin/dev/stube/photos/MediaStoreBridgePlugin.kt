@@ -1,0 +1,166 @@
+package dev.stube.photos
+
+import android.content.ContentResolver
+import android.content.Context
+import android.os.Build
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.provider.MediaStore
+import io.flutter.embedding.engine.plugins.FlutterPlugin
+import io.flutter.plugin.common.MethodCall
+import io.flutter.plugin.common.MethodChannel
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
+
+/**
+ * The backup's read of the Android photo library, one MediaStore volume at a
+ * time (mobile-apps 12.1b, design D6). Dart merges the volumes and names each
+ * item `a1:<volume>:<version>:<id>`; this class only lists volumes with their
+ * versions and reads a volume's photos and videos, newest first.
+ *
+ * It never asks for a permission and never reads a location: a selection
+ * (READ_MEDIA_VISUAL_USER_SELECTED) simply shows up as fewer rows. Failures
+ * reach Dart as a fixed code and the exception's class name, never its
+ * message, which can hold a path or a file name.
+ *
+ * Every call needs API 29 (`getExternalVolumeNames`, `getVersion(volume)`),
+ * which is the app's minSdk, so there is no older fallback to carry.
+ */
+class MediaStoreBridgePlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
+    private var context: Context? = null
+    private var channel: MethodChannel? = null
+    private var executor: ExecutorService? = null
+    private val main = Handler(Looper.getMainLooper())
+
+    override fun onAttachedToEngine(binding: FlutterPlugin.FlutterPluginBinding) {
+        context = binding.applicationContext
+        executor = Executors.newSingleThreadExecutor()
+        channel = MethodChannel(binding.binaryMessenger, CHANNEL).also {
+            it.setMethodCallHandler(this)
+        }
+    }
+
+    override fun onDetachedFromEngine(binding: FlutterPlugin.FlutterPluginBinding) {
+        channel?.setMethodCallHandler(null)
+        channel = null
+        executor?.shutdown()
+        executor = null
+        context = null
+    }
+
+    override fun onMethodCall(call: MethodCall, result: MethodChannel.Result) {
+        val app = context
+        val worker = executor
+        if (app == null || worker == null) {
+            result.error("detached", null, null)
+            return
+        }
+        worker.execute {
+            try {
+                val answer: Any = when (call.method) {
+                    "volumes" -> volumes(app)
+                    "page" -> page(app, call)
+                    else -> {
+                        main.post { result.notImplemented() }
+                        return@execute
+                    }
+                }
+                main.post { result.success(answer) }
+            } catch (e: Exception) {
+                main.post { result.error("platform", e.javaClass.simpleName, null) }
+            }
+        }
+    }
+
+    private fun volumes(app: Context): List<Map<String, String>> =
+        MediaStore.getExternalVolumeNames(app).sorted().map { name ->
+            mapOf("name" to name, "version" to (versionOf(app, name) ?: ""))
+        }
+
+    private fun page(app: Context, call: MethodCall): Map<String, Any> {
+        val volume = call.argument<String>("volume") ?: throw IllegalArgumentException()
+        val version = call.argument<String>("version") ?: throw IllegalArgumentException()
+        val offset = call.argument<Int>("offset") ?: throw IllegalArgumentException()
+        val limit = call.argument<Int>("limit") ?: throw IllegalArgumentException()
+        if (offset < 0 || limit <= 0) throw IllegalArgumentException()
+        // The version is checked on both sides of the read: ids read across a
+        // version change may name other items, so those rows are never returned.
+        if (versionOf(app, volume) != version) return CHANGED
+        val rows = read(app, volume, offset, limit)
+        if (versionOf(app, volume) != version) return CHANGED
+        return mapOf("rows" to rows)
+    }
+
+    private fun versionOf(app: Context, volume: String): String? = try {
+        if (volume in MediaStore.getExternalVolumeNames(app)) {
+            MediaStore.getVersion(app, volume).takeIf { it.isNotEmpty() }
+        } else {
+            null
+        }
+    } catch (e: RuntimeException) {
+        null
+    }
+
+    private fun read(app: Context, volume: String, offset: Int, limit: Int): List<Map<String, Any?>> {
+        val uri = MediaStore.Files.getContentUri(volume)
+        val projection = arrayOf(
+            MediaStore.MediaColumns._ID,
+            MediaStore.Files.FileColumns.MEDIA_TYPE,
+            MediaStore.MediaColumns.DISPLAY_NAME,
+            MediaStore.MediaColumns.DATE_ADDED,
+            MediaStore.MediaColumns.DATE_MODIFIED,
+            MediaStore.MediaColumns.DATE_TAKEN,
+        )
+        val order = "${MediaStore.MediaColumns.DATE_ADDED} DESC, ${MediaStore.MediaColumns._ID} DESC"
+        val args = Bundle().apply {
+            putString(
+                ContentResolver.QUERY_ARG_SQL_SELECTION,
+                "${MediaStore.Files.FileColumns.MEDIA_TYPE} IN (?, ?)",
+            )
+            putStringArray(
+                ContentResolver.QUERY_ARG_SQL_SELECTION_ARGS,
+                arrayOf(
+                    MediaStore.Files.FileColumns.MEDIA_TYPE_IMAGE.toString(),
+                    MediaStore.Files.FileColumns.MEDIA_TYPE_VIDEO.toString(),
+                ),
+            )
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                // R and newer validate the sort order, so the window is passed as arguments.
+                putString(ContentResolver.QUERY_ARG_SQL_SORT_ORDER, order)
+                putInt(ContentResolver.QUERY_ARG_LIMIT, limit)
+                putInt(ContentResolver.QUERY_ARG_OFFSET, offset)
+            } else {
+                // Q's MediaProvider takes the window as part of the sort order.
+                putString(ContentResolver.QUERY_ARG_SQL_SORT_ORDER, "$order LIMIT $limit OFFSET $offset")
+            }
+        }
+        val rows = mutableListOf<Map<String, Any?>>()
+        app.contentResolver.query(uri, projection, args, null)?.use { cursor ->
+            val id = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns._ID)
+            val type = cursor.getColumnIndexOrThrow(MediaStore.Files.FileColumns.MEDIA_TYPE)
+            val name = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns.DISPLAY_NAME)
+            val added = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns.DATE_ADDED)
+            val modified = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns.DATE_MODIFIED)
+            val taken = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns.DATE_TAKEN)
+            while (cursor.moveToNext()) {
+                rows.add(
+                    mapOf(
+                        "id" to cursor.getLong(id),
+                        "video" to (cursor.getInt(type) == MediaStore.Files.FileColumns.MEDIA_TYPE_VIDEO),
+                        "name" to (cursor.getString(name) ?: ""),
+                        "added" to cursor.getLong(added),
+                        "modified" to cursor.getLong(modified),
+                        "taken" to if (cursor.isNull(taken)) null else cursor.getLong(taken),
+                    ),
+                )
+            }
+        }
+        return rows
+    }
+
+    private companion object {
+        const val CHANNEL = "dev.stube.photos/media_store"
+        val CHANGED: Map<String, Any> = mapOf("changed" to true)
+    }
+}
