@@ -8,6 +8,7 @@ import 'package:http/http.dart' as http;
 import 'package:stube_core/stube_core.dart';
 
 import 'photos_library_month_loader.dart';
+import 'photos_search_retry_after.dart';
 
 /// Opens a thumbnail byte stream; `PhotosLibraryClient.getAssetThumbnail`.
 ///
@@ -510,9 +511,10 @@ class PhotosLibraryThumbnailLoader extends ChangeNotifier {
       'urn:stube:problem:not-found' => PhotosThumbnailRemoved(error),
       _ => PhotosThumbnailRetryable(
         error,
-        retryAt: error.retryAfter == null
-            ? null
-            : _now().add(error.retryAfter!),
+        retryAt: switch (clampRetryAfter(error.retryAfter)) {
+          final wait? => _now().add(wait),
+          null => null,
+        },
       ),
     };
   }

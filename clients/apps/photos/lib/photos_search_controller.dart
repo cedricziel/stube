@@ -1,0 +1,256 @@
+import 'dart:async';
+
+import 'package:flutter/foundation.dart';
+import 'package:stube_core/stube_core.dart';
+
+/// Where one search stands, for the screen to draw.
+enum PhotosSearchPhase {
+  /// Nothing was submitted.
+  idle,
+
+  /// The first page of a submitted query is loading.
+  loading,
+
+  /// At least one hit is shown.
+  results,
+
+  /// The first page was empty and the household's Photos is on.
+  noMatches,
+
+  /// The first page was empty and the household's Photos is missing or off.
+  disabled,
+
+  /// The server refused access; nothing can be retried.
+  denied,
+
+  /// The account must sign in again; the session is not ended.
+  reauthenticate,
+
+  /// The first page failed in a way a retry can fix.
+  failed,
+}
+
+/// One screen's search: the query, the pages loaded for it and the failure of the request that
+/// last failed, held in memory only.
+///
+/// At most one search request is in flight. A failure belongs to the request that raised it: its
+/// retry, its wait and its text live here and are replaced by the next submit, never kept by
+/// the screen.
+class PhotosSearchController extends ChangeNotifier {
+  /// Creates the controller over [client], which must read [generation] as its search generation.
+  PhotosSearchController({required this.client});
+
+  /// The account-bound client; its `searchGeneration` is [generation].
+  final PhotosSearchClient client;
+
+  int _generation = 0;
+  var _phase = PhotosSearchPhase.idle;
+  var _query = '';
+  final _hits = <PhotosSearchHit>[];
+  String? _nextCursor;
+  PhotosSearchFailure? _failure;
+  PhotosSearchFailure? _pageFailure;
+  PhotosSearchPage? _probePage;
+  var _loadingMore = false;
+  var _invalidCursor = false;
+  var _disposed = false;
+
+  /// What a call made now belongs to; a call whose value changed is dropped.
+  int get generation => _generation;
+
+  /// The phase to draw.
+  PhotosSearchPhase get phase => _phase;
+
+  /// The trimmed query the results belong to; empty while idle.
+  String get query => _query;
+
+  /// The hits loaded so far, in the server's order.
+  List<PhotosSearchHit> get hits => List.unmodifiable(_hits);
+
+  /// Whether another page can be asked for.
+  bool get hasMore => _nextCursor != null;
+
+  /// Whether a next page is loading.
+  bool get loadingMore => _loadingMore;
+
+  /// Why the first page failed, for [PhotosSearchPhase.denied], [PhotosSearchPhase.reauthenticate]
+  /// and [PhotosSearchPhase.failed].
+  PhotosSearchFailure? get failure => _failure;
+
+  /// Why the page after the loaded ones failed; the loaded pages stay.
+  PhotosSearchFailure? get pageFailure => _pageFailure;
+
+  /// Whether the server refused the cursor: the results stay, and only a new search helps.
+  bool get invalidCursor => _invalidCursor;
+
+  /// Whether a request of this controller is in flight.
+  bool get busy =>
+      _phase == PhotosSearchPhase.loading || _loadingMore || _probeRetrying;
+
+  var _probeRetrying = false;
+
+  /// Submits [raw] as a new query: trimmed, never empty, never while a request is in flight.
+  ///
+  /// Whatever the old query showed is dropped first, so no result of it survives the submit.
+  void submit(String raw) {
+    final trimmed = raw.trim();
+    if (_disposed || trimmed.isEmpty || busy) return;
+    _generation++;
+    _query = trimmed;
+    _reset();
+    _phase = PhotosSearchPhase.loading;
+    notifyListeners();
+    unawaited(_first());
+  }
+
+  /// Repeats the one request that failed: the first page, the probe of an empty first page or the
+  /// next page, whichever it was. A failure that cannot be retried repeats nothing.
+  void retry() {
+    if (_disposed || busy) return;
+    if (_probePage?.retryProbe != null && _failure != null) {
+      unawaited(_retryProbe());
+    } else if (_pageFailure?.retryable ?? false) {
+      unawaited(_page());
+    } else if (_phase == PhotosSearchPhase.failed && _failure!.retryable) {
+      _phase = PhotosSearchPhase.loading;
+      _failure = null;
+      notifyListeners();
+      unawaited(_first());
+    }
+  }
+
+  /// Asks for the next page, once, when there is one and the last request did not fail.
+  void loadMore() {
+    if (_disposed ||
+        busy ||
+        _phase != PhotosSearchPhase.results ||
+        _nextCursor == null ||
+        _pageFailure != null ||
+        _invalidCursor) {
+      return;
+    }
+    unawaited(_page());
+  }
+
+  /// Drops the results and the query, and everything in flight with them.
+  void clear() {
+    if (_disposed) return;
+    _generation++;
+    _query = '';
+    _reset();
+    _phase = PhotosSearchPhase.idle;
+    notifyListeners();
+  }
+
+  void _reset() {
+    _hits.clear();
+    _nextCursor = null;
+    _failure = null;
+    _pageFailure = null;
+    _probePage = null;
+    _loadingMore = false;
+    _probeRetrying = false;
+    _invalidCursor = false;
+  }
+
+  Future<void> _first() async {
+    final generation = _generation;
+    try {
+      final page = await client.search(query: _query);
+      if (_stale(generation)) return;
+      _hits.addAll(page.hits);
+      _nextCursor = page.nextCursor;
+      if (page.hits.isNotEmpty) {
+        _phase = PhotosSearchPhase.results;
+      } else if (page.probeFailure case final probe?) {
+        _probePage = page;
+        _fail(probe);
+      } else {
+        _phase = page.emptiness == PhotosSearchEmptiness.disabled
+            ? PhotosSearchPhase.disabled
+            : PhotosSearchPhase.noMatches;
+      }
+    } on PhotosSearchFailure catch (failure) {
+      if (_stale(generation)) return;
+      _fail(failure);
+    } on Object {
+      // A stale call, or support lost before the send: nothing to show for it.
+      if (_stale(generation)) return;
+      _phase = PhotosSearchPhase.idle;
+    }
+    _settled();
+  }
+
+  Future<void> _retryProbe() async {
+    final generation = _generation;
+    final retry = _probePage!.retryProbe!;
+    _probeRetrying = true;
+    _phase = PhotosSearchPhase.loading;
+    _failure = null;
+    notifyListeners();
+    try {
+      final emptiness = await retry();
+      if (_stale(generation)) return;
+      _probePage = null;
+      _phase = emptiness == PhotosSearchEmptiness.disabled
+          ? PhotosSearchPhase.disabled
+          : PhotosSearchPhase.noMatches;
+    } on PhotosSearchFailure catch (failure) {
+      if (_stale(generation)) return;
+      _fail(failure);
+    } on Object {
+      if (_stale(generation)) return;
+      _phase = PhotosSearchPhase.idle;
+    }
+    _probeRetrying = false;
+    _settled();
+  }
+
+  Future<void> _page() async {
+    final generation = _generation;
+    _loadingMore = true;
+    _pageFailure = null;
+    notifyListeners();
+    try {
+      final page = await client.search(query: _query, cursor: _nextCursor);
+      if (_stale(generation)) return;
+      _hits.addAll(page.hits);
+      _nextCursor = page.nextCursor;
+    } on PhotosSearchFailure catch (failure) {
+      if (_stale(generation)) return;
+      if (failure.kind == PhotosSearchFailureKind.invalidCursor) {
+        _invalidCursor = true;
+        _nextCursor = null;
+      } else {
+        _pageFailure = failure;
+      }
+    } on Object {
+      if (_stale(generation)) return;
+    }
+    _loadingMore = false;
+    _settled();
+  }
+
+  void _fail(PhotosSearchFailure failure) {
+    _failure = failure;
+    _phase = switch (failure.kind) {
+      PhotosSearchFailureKind.denied => PhotosSearchPhase.denied,
+      PhotosSearchFailureKind.reauthenticationRequired =>
+        PhotosSearchPhase.reauthenticate,
+      _ => PhotosSearchPhase.failed,
+    };
+  }
+
+  bool _stale(int generation) => _disposed || generation != _generation;
+
+  void _settled() {
+    if (!_disposed) notifyListeners();
+  }
+
+  @override
+  void dispose() {
+    _disposed = true;
+    _generation++;
+    super.dispose();
+  }
+}
