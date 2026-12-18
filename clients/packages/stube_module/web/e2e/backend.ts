@@ -37,7 +37,12 @@ export interface Recorded {
 }
 
 export interface Api {
-  (request: { method: string; path: string; body: string }): { status?: number; body?: unknown } | undefined;
+  (request: {
+    method: string;
+    path: string;
+    body: string;
+    headers: IncomingMessage["headers"];
+  }): { status?: number; body?: unknown; headers?: Record<string, string> } | undefined;
 }
 
 export interface Backend {
@@ -77,9 +82,14 @@ export async function startBackend(options: { hostPage: string; api: Api }): Pro
       const path = request.url ?? "/";
       const method = request.method ?? "GET";
       const body = Buffer.concat(chunks).toString();
-      const finish = (status: number, payload: unknown, type = "application/json"): void => {
+      const finish = (
+        status: number,
+        payload: unknown,
+        type = "application/json",
+        headers: Record<string, string> = {},
+      ): void => {
         requests.push({ method, path, headers: request.headers, body, status });
-        response.writeHead(status, { "content-type": type });
+        response.writeHead(status, { "content-type": type, ...headers });
         response.end(typeof payload === "string" ? payload : JSON.stringify(payload));
       };
 
@@ -97,8 +107,8 @@ export async function startBackend(options: { hostPage: string; api: Api }): Pro
         if (!here || request.headers["x-stube-csrf"] !== CSRF_TOKEN)
           return finish(403, { type: "urn:stube:problem:web:csrf-failed", title: "CSRF check failed", status: 403 }, "application/problem+json");
       }
-      const answer = options.api({ method, path, body });
-      if (answer) return finish(answer.status ?? 200, answer.body ?? {});
+      const answer = options.api({ method, path, body, headers: request.headers });
+      if (answer) return finish(answer.status ?? 200, answer.body ?? {}, "application/json", answer.headers);
       finish(404, { type: "urn:stube:problem:not-found", title: "Not found", status: 404 }, "application/problem+json");
     });
   });
