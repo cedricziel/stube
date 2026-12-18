@@ -54,7 +54,7 @@ class _StubeAppState extends State<StubeApp> {
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
-      title: 'General',
+      title: 'Stube Hub',
       theme: StubeTheme.light(),
       darkTheme: StubeTheme.dark(),
       themeMode: widget.themeMode,
