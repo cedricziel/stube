@@ -178,9 +178,11 @@ empty or longer than 500 characters, or a kind other than `info`, `success` and
 
 One host serves one account and household: after `ended`, or when either
 changes, the app builds a new controller, handoff and host and calls
-`dispose()` on the old ones. Left open: the services above, mounting a
-`backgrounds` entry, the app-side wiring of the opener and sign-out hooks
-(General), and the session cookie and gateway CSRF behaviour on a device.
+`dispose()` on the old ones. General wires all of this for Files
+(`clients/apps/general/lib/modules/web_module_mount.dart`, task 25.5); its
+toast needs `ModuleWebViewHost.onToast` and `showStubeToast` (task 24.3c). Left
+open: the services above, mounting a `backgrounds` entry, and the session
+cookie and gateway CSRF behaviour on a device.
 
 Test it in headless Chromium from the repository root (`make web` builds the
 shell and the Files bundle first):

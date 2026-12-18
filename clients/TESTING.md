@@ -183,6 +183,17 @@ The Photos app starts sign-in from its onboarding (group 17); the General app st
       lacks Auth Tab support, sign-in still completes through Custom Tabs and
       the verified App Link.
 
+## General Files tab (mobile-apps 25.5, 25.6)
+
+The widget tests cover the host with a fake webview platform and a fake server (`clients/apps/general/test/files_tab_test.dart`). These need a real device and a server with the Files bundle built (`make web`):
+
+- [ ] **Files mounts** — sign in to General, open the Files tab: "Opening Files…", then the household's folders. The platform webview keeps the `__Host-stube_web` cookie, and a create-folder request passes the gateway's CSRF rule.
+- [ ] **Back** — open two nested folders, press Back (Android) or use the back gesture: Files goes to the parent folder, and only the last Back leaves Hub.
+- [ ] **Tabs** — switch to Settings and back: Files keeps its folder and scroll position, with no new "Opening Files…".
+- [ ] **Toast** — rename a file to an existing name: the error appears as a Hub notice and is read out by TalkBack and VoiceOver.
+- [ ] **Sign-out and household switch** — with Files open, sign out, then sign in as another account: Files shows only that account's household. Repeat with a household switch.
+- [ ] **Links** — a link in Files that leaves the server opens the platform browser, not the webview.
+
 ## Getting an internal Photos build
 
 Open Actions, choose "iOS signed archives" and Run workflow on `main`. Set app

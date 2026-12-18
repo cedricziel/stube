@@ -255,6 +255,11 @@ The General app SHALL show the Files destination as the real Files web bundle wh
 - **WHEN** a mount that ended finishes ending after the person signed in again
 - **THEN** it does not clear the cookie store the new sign-in's web session uses
 
+#### Scenario: Another tab and back
+
+- **WHEN** the person opens Settings and returns to Files
+- **THEN** Files is where they left it, with no new web session
+
 #### Scenario: Back inside Files
 
 - **WHEN** the person has opened a folder inside Files and presses Back

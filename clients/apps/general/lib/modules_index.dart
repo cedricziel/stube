@@ -256,11 +256,15 @@ class ModuleBrowserLanding extends StatelessWidget {
     required this.serverName,
     required this.serverOrigin,
     required this.openInBrowser,
+    this.notice,
     super.key,
   });
 
   /// The module as the server returned it.
   final ModuleItem module;
+
+  /// Why the app does not run the module itself, when the page replaces a hosted one.
+  final String? notice;
 
   /// The server's own name; empty when it has none.
   final String serverName;
@@ -289,7 +293,9 @@ class ModuleBrowserLanding extends StatelessWidget {
         child: StubeEmptyState(
           title: ModuleBrowserRow.nameOf(module),
           icon: moduleDestination(module)?.icon ?? StubeIcon.fallback,
-          description: 'Opens in your browser.',
+          description: notice == null
+              ? 'Opens in your browser.'
+              : '$notice It opens in your browser.',
           action: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: <Widget>[
