@@ -125,7 +125,10 @@ class _PhotosSearchScreenState extends State<PhotosSearchScreen> {
     super.initState();
     late final PhotosSearchController controller;
     final client = widget.createClient(() => controller.generation);
-    controller = _controller = PhotosSearchController(client: client);
+    controller = _controller = PhotosSearchController(
+      client: client,
+      now: _now,
+    );
     _thumbnails = PhotosLibraryThumbnailLoader(
       accountKey: widget.accountKey,
       retryAfterCap: photosSearchRetryAfterCap,
@@ -592,6 +595,13 @@ class _PhotosSearchScreenState extends State<PhotosSearchScreen> {
                       final hit = byId[item.id];
                       if (hit == null) return;
                       // A failed tile asks again; opening a result is group 8's.
+                      _thumbnails.retry(_bucketItem(hit));
+                    },
+                    // A failed video or unknown-type tile cannot open, so its retry is its own
+                    // action; only a failure that can pass has one.
+                    onRetry: (item) {
+                      final hit = byId[item.id];
+                      if (hit == null) return;
                       _thumbnails.retry(_bucketItem(hit));
                     },
                     onItemShown: (item) {

@@ -64,6 +64,7 @@ class _Net extends http.BaseClient {
   Completer<void>? discoveryHold;
   int? discoveryStatus;
   var searchUnauthorized = false;
+  var searchRateLimited = false;
   var bucketAsks = <String, int>{};
 
   Iterable<http.BaseRequest> get searches =>
@@ -103,6 +104,11 @@ class _Net extends http.BaseClient {
       );
     }
     if (path == '/api/v1/search') {
+      if (searchRateLimited) {
+        return _reply(
+          searchProblem(429, 'rate-limited', headers: {'retry-after': '600'}),
+        );
+      }
       return _reply(
         searchUnauthorized
             ? searchProblem(401, 'unauthenticated')
@@ -418,6 +424,53 @@ void main() {
     );
 
     testWidgets(
+      'photos_search_a_held_submit_sends_nothing_and_leaves_a_different_request_in_flight_running',
+      (tester) async {
+        await open(tester);
+        final moonGate = Completer<void>();
+        rig.answer = (request) async {
+          switch (request.url.queryParameters['query']) {
+            case 'sunset':
+              return searchProblem(
+                429,
+                'rate-limited',
+                headers: {'retry-after': '60'},
+              );
+            default:
+              await moonGate.future;
+              return searchPage(0, 3);
+          }
+        };
+        await rig.submit('sunset');
+        expect(rig.searches, hasLength(1));
+
+        await tester.enterText(find.byType(TextField), 'moon');
+        await tester.testTextInput.receiveAction(TextInputAction.search);
+        await tester.pump();
+        expect(rig.searches, hasLength(2));
+        expect(find.text('Searching'), findsOneWidget);
+
+        // sunset is still inside its Retry-After: nothing is sent, and moon is not replaced.
+        await rig.submit('sunset');
+        expect(
+          rig.searches,
+          hasLength(2),
+          reason: 'a held submit sends nothing',
+        );
+        expect(
+          find.text('Searching'),
+          findsOneWidget,
+          reason: 'moon still runs',
+        );
+
+        moonGate.complete();
+        await rig.settle();
+        expect(find.byType(StubeMediaTile), findsNWidgets(3));
+        expect(rig.searches, hasLength(2), reason: 'moon was never cancelled');
+      },
+    );
+
+    testWidgets(
       'photos_search_new_query_discards_earlier_results_and_replaces_one_in_flight',
       (tester) async {
         await open(tester);
@@ -700,6 +753,35 @@ void main() {
           reason: 'never a rerun, never no matches',
         );
         expect(find.text(photosSearchEmptyTitle), findsNothing);
+      },
+    );
+
+    testWidgets(
+      'photos_search_a_retry_after_wait_does_not_survive_a_sign_out_and_the_next_sign_in',
+      (tester) async {
+        await open(tester);
+        await openSearch(tester);
+        net.searchRateLimited = true;
+        await search(tester, 'sunset');
+        await search(tester, 'sunset');
+        expect(net.searches, hasLength(1), reason: 'the same query waits');
+
+        await signOut(tester);
+        await tester.tap(find.widgetWithText(FilledButton, 'Sign in'));
+        await settle(tester, done: () => shows('Alex'));
+        await settle(
+          tester,
+          done: () => find.byTooltip('Search').evaluate().isNotEmpty,
+        );
+        await elapse(tester);
+        await openSearch(tester);
+        await search(tester, 'sunset');
+
+        expect(
+          net.searches,
+          hasLength(2),
+          reason: 'a new session starts with no waits',
+        );
       },
     );
 

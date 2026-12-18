@@ -349,7 +349,11 @@ void main() {
     });
     tearDown(() => phone.dispose());
 
-    Future<void> open(WidgetTester tester, {bool libraryRead = true}) async {
+    Future<void> open(
+      WidgetTester tester, {
+      bool libraryRead = true,
+      bool awaitSignals = true,
+    }) async {
       await real(tester, phone.seed);
       await tester.pumpWidget(
         StubeApp(
@@ -400,6 +404,38 @@ void main() {
                 find.text('Loading your library').evaluate().isEmpty),
       );
       await elapse(tester);
+      // `settle` gives up quietly after about two seconds of real time; a slow runner would then
+      // assert before discovery and the Library read finished. Wait for the two signals the
+      // offer is made of, and say which one never came.
+      if (awaitSignals &&
+          libraryRead &&
+          discoveryGate == null &&
+          bucketGate == null) {
+        bool discovered() {
+          final status = tester
+              .state<AppRootState>(find.byType(AppRoot))
+              .discoveryView
+              ?.snapshot
+              .status;
+          return status == DiscoveryStatus.succeeded ||
+              status == DiscoveryStatus.failed;
+        }
+
+        bool bucketsRead() => asked.any((r) => r.url.path == _buckets);
+        for (var i = 0; i < 600 && !(discovered() && bucketsRead()); i++) {
+          await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 25)),
+          );
+          await tester.pump(const Duration(milliseconds: 50));
+        }
+        expect(discovered(), isTrue, reason: 'discovery never finished');
+        expect(bucketsRead(), isTrue, reason: 'the Library never read');
+        await settle(
+          tester,
+          done: () => find.text('Loading your library').evaluate().isEmpty,
+        );
+        await elapse(tester);
+      }
     }
 
     Future<void> foreground(WidgetTester tester) async {
@@ -573,6 +609,24 @@ void main() {
           findsOneWidget,
           reason: 'Library is intact',
         );
+      },
+    );
+
+    Future<void> slowDiscovery(WidgetTester tester, Duration after) async {
+      final slow = Completer<http.Response>();
+      nextDiscovery.add(() => slow.future);
+      // A real timer: the server answers after the wall clock, not after a pumped frame.
+      await tester.runAsync(() async {
+        Timer(after, () => slow.complete(json(doc())));
+      });
+    }
+
+    testWidgets(
+      'photos_search_action_is_offered_once_a_slow_discovery_and_library_read_finish',
+      (tester) async {
+        await slowDiscovery(tester, const Duration(seconds: 5));
+        await open(tester);
+        expect(find.byTooltip('Search'), findsOneWidget);
       },
     );
 

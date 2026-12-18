@@ -321,6 +321,39 @@ void main() {
     expect(seen, isEmpty, reason: 'a stale session sends nothing');
   });
 
+  test('photos_search_stale_calls_throw_the_dedicated_stale_error', () async {
+    // A StateError of the transport itself is not a stale call, and is not turned into one.
+    answer = (_) => throw StateError('the transport broke');
+    await expectLater(
+      client().search(query: 'sunset'),
+      throwsA(
+        isA<StateError>().having(
+          (e) => e is PhotosSearchStale,
+          'is the stale signal',
+          isFalse,
+        ),
+      ),
+    );
+
+    for (final stale in [() => current = false, () => generation++]) {
+      final reply = Completer<http.Response>();
+      answer = (_) => reply.future;
+      final pending = client().search(query: 'sunset');
+      await pumpEventQueue();
+      stale();
+      reply.complete(_page(['stube:photos:asset:$_uuid']));
+      await expectLater(pending, throwsA(isA<PhotosSearchStale>()));
+      current = true;
+    }
+    current = false;
+    await expectLater(
+      client().search(query: 'sunset'),
+      throwsA(isA<PhotosSearchStale>()),
+    );
+    // Still a StateError, so a caller that already drops one keeps working.
+    await expectLater(client().search(query: 'sunset'), throwsStateError);
+  });
+
   test('search_discards_stale_errors', () async {
     for (final stale in [() => current = false, () => generation++]) {
       final reply = Completer<http.Response>();
