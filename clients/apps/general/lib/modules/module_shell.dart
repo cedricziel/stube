@@ -204,7 +204,7 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
           page: StubeEmptyState(
             title: module.name,
             icon: module.icon,
-            description: 'This app opens here in a later release of General.',
+            description: 'This app opens here in a later release of Stube Hub.',
           ),
         ),
       StubeDestination(
