@@ -46,15 +46,23 @@ const isLocalPath = (path) =>
   !path.startsWith("//") &&
   !path.includes("\\");
 
-/** A module-relative path: absolute, no empty or dot segments (a module cannot leave its prefix). */
+/** A module-relative path: absolute, no empty or dot segment, so a module cannot leave its prefix. */
 export function isModulePath(path) {
-  if (typeof path !== "string" || !path.startsWith("/")) return false;
-  const [pathname] = path.split(/[?#]/, 1);
-  return pathname
-    .replace(/(.)\/$/, "$1")
-    .split("/")
-    .slice(1)
-    .every((part) => part !== "" && part !== "." && part !== "..");
+  if (typeof path !== "string" || !path.startsWith("/") || path.includes("#")) return false;
+  const [pathname] = path.split("?", 1);
+  const safe = (segment) => {
+    try {
+      const decoded = decodeURIComponent(segment);
+      return (
+        decoded !== "" &&
+        !decoded.includes("\\") &&
+        decoded.split("/").every((part) => part !== "." && part !== "..")
+      );
+    } catch {
+      return false;
+    }
+  };
+  return pathname === "/" || pathname.replace(/(.)\/$/, "$1").split("/").slice(1).every(safe);
 }
 
 /**
