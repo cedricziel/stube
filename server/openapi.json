@@ -1985,6 +1985,52 @@
         ],
         "type": "object"
       },
+      "MyHousehold": {
+        "additionalProperties": false,
+        "properties": {
+          "current": {
+            "type": "boolean"
+          },
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "role": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "role",
+          "current"
+        ],
+        "type": "object"
+      },
+      "MyHouseholds": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/MyHousehold"
+            },
+            "type": "array"
+          },
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "items",
+          "next_cursor"
+        ],
+        "type": "object"
+      },
       "ObjectDto": {
         "description": "One resolved object, as listings show it.",
         "properties": {
@@ -11679,6 +11725,16 @@
       "get": {
         "operationId": "listMyHouseholds",
         "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MyHouseholds"
+                }
+              }
+            },
+            "description": "The households the account belongs to"
+          },
           "401": {
             "content": {
               "application/problem+json": {

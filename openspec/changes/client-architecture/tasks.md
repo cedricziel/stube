@@ -194,7 +194,7 @@ Requires: client-architecture group 18 ("End-to-end harness and fixture modules"
 Requires: client-architecture group 18 ("End-to-end harness and fixture modules")
 
 - [ ] 25.1 `ctx.background.start/stop/running`, `surface.onInput`, slot replacement, undeclared-surface failure, host region in the dock and above the compact bottom bar; prove with failing tests `background.test.ts::start_twice_delivers_input_without_remount`, `other_module_replaces_surface`, `undeclared_surface_rejects`, and e2e `e2e/mini-player.spec.ts::surface_survives_closing_last_window`.
-- [ ] 25.2 `ctx.progress` with the tray button and popover listing tasks (shown while a task runs, also without `features.notifications`), entries kept after the window closes and removed on `null`; prove with failing tests `progress.test.ts::task_survives_window_close`, `null_removes_entry`, `indeterminate_without_total`, `tray_button_only_while_task_runs_without_notifications`.
+- [x] 25.2 `ctx.progress` with the tray button and popover listing tasks (shown while a task runs, also without `features.notifications`), entries kept after the window closes and removed on `null`; prove with failing tests `progress.test.ts::task_survives_window_close`, `null_removes_entry`, `indeterminate_without_total`, `tray_button_only_while_task_runs_without_notifications`, `last_task_returns_focus_to_the_dock_only_if_the_tray_had_it`.
 - [ ] 25.3 `autostart` surfaces mounted at boot without a window; prove with failing tests `background.test.ts::autostart_mounts_after_manifest_without_window`, `autostart_surface_may_close_itself`, and e2e `e2e/mini-player.spec.ts::autostart_shows_restored_player_after_reload`.
 
 ## 26. Compact mode
