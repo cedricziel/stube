@@ -3,8 +3,6 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:photos/server_connect_screen.dart';
-import 'package:photos/sign_in_step.dart';
 import 'package:stube_core/stube_core.dart';
 import 'package:stube_ui/stube_ui.dart';
 
@@ -13,6 +11,7 @@ void main() {
   Future<void> pumpScreen(
     WidgetTester tester, {
     String? notice,
+    String? intro,
     bool back = false,
   }) async {
     await tester.pumpWidget(
@@ -31,6 +30,7 @@ void main() {
             onUseAnotherAddress: useAnotherAddress,
           ),
           notice: notice,
+          intro: intro ?? 'Enter the address of your Stube server.',
           onBack: back ? () {} : null,
         ),
       ),
@@ -57,6 +57,19 @@ void main() {
     addTearDown(tester.view.reset);
     addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
   }
+
+  testWidgets('intro_sentence_is_set_by_the_app', (tester) async {
+    await pumpScreen(
+      tester,
+      intro: 'Enter the address. Your music stays on it.',
+    );
+
+    expect(
+      find.text('Enter the address. Your music stays on it.'),
+      findsOneWidget,
+    );
+    expect(find.textContaining('photos'), findsNothing);
+  });
 
   testWidgets('connect_fits_320dp_at_2x_text', (tester) async {
     phone(tester, keyboard: 300, textScale: 2);

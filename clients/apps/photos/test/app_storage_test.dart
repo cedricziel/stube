@@ -76,6 +76,15 @@ void main() {
     expect(storage.serversFile.path, startsWith(support.path));
   }
 
+  test('photos_opens_its_storage_on_its_own_channel', () async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+
+    await openPhotosStorage(supportDirectory: supportDirectory);
+
+    expect(appStorageChannelName, 'dev.stube.photos/storage');
+    expect(calls.single.method, excludeFromBackupMethod);
+  });
+
   group('verified exclusion grants account storage', () {
     test('ios_true_from_the_runner_after_the_folder_exists', () async {
       debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
@@ -223,7 +232,7 @@ void main() {
   });
 
   test('no_public_member_hands_out_an_ungated_directory', () {
-    final source = File('lib/app_storage.dart').readAsStringSync();
+    final source = File('../../packages/stube_core/lib/src/app_storage.dart').readAsStringSync();
     final start = source.indexOf('class AppStorage {');
     final body = source.substring(start, source.indexOf('\n}\n', start));
     final publicDirectory = RegExp(
@@ -243,7 +252,7 @@ void main() {
   });
 
   test('dart_excludes_before_anything_can_be_built_on_the_folder', () {
-    final source = File('lib/app_storage.dart').readAsStringSync();
+    final source = File('../../packages/stube_core/lib/src/app_storage.dart').readAsStringSync();
     final created = source.indexOf('create(recursive: true)');
     final excluded = source.indexOf('_exclude(channel, root)');
     final granted = source.indexOf('AccountFolderGranted(base)');
