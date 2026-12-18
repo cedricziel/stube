@@ -196,6 +196,70 @@ Settings SHALL contain a "Modules" screen listing every enabled module with its 
 - **WHEN** a refresh fails for another reason, such as the server being unreachable
 - **THEN** the destinations and rows from the last good list stay, with a quiet "Couldn't refresh your apps." message
 
+### Requirement: Files runs as web content in the signed-in session
+
+The General app SHALL show the Files destination as the real Files web bundle when the server authorizes the session for it with a bundle the app's bridge can run, mounted only in the signed-in account and household, and SHALL host no other module as web content. A web session SHALL open only after the previous one's cleanup settled.
+
+#### Scenario: Files opens in the app
+
+- **WHEN** the signed-in person opens the Files destination and the manifest authorizes Files with a compatible bundle
+- **THEN** the Files bundle mounts after the app confirmed the web session belongs to the account and household, shows the app's loading state until then, follows the app's theme and runs at the route it last showed
+
+#### Scenario: A message from Files
+
+- **WHEN** Files reports a failure or a confirmation through `ctx.toast`
+- **THEN** the person sees it as the app's toast, and nothing is shown after the mount ended
+
+#### Scenario: A link from Files
+
+- **WHEN** a Files page links to another origin or to a sign-in page
+- **THEN** the platform browser opens the bare URL and the web session of the app stays unchanged
+
+#### Scenario: Files cannot load
+
+- **WHEN** the handoff or the manifest fails
+- **THEN** the page says Files couldn't be opened, offers "Try again" and "Open in browser", and "Try again" asks for a new handoff code and manifest
+
+#### Scenario: Files is denied
+
+- **WHEN** the manifest says the session may not read Files
+- **THEN** the page says the person has no access to Files in this household, loads nothing and offers no browser fallback
+
+#### Scenario: The web session is not the app's
+
+- **WHEN** the webview holds the web session of another account or household
+- **THEN** nothing is loaded, the web session is ended and the page says so with "Try again"
+
+#### Scenario: Files has no bundle the app can run
+
+- **WHEN** the manifest has no Files bundle, or one that needs a newer app
+- **THEN** the destination is the browser landing with its "Open in browser", Settings → Modules lists Files as "Browser" and nothing is loaded
+
+#### Scenario: Settings tells the truth
+
+- **WHEN** the person opens Settings → Modules
+- **THEN** Files is "Web" only while its bundle is mounted, otherwise "Browser", and every other module is "Browser"
+
+#### Scenario: The last web session could not be removed
+
+- **WHEN** a clear of the web session cookie failed earlier and still fails
+- **THEN** no web session is opened, the page says so with "Try again", and Files loads once a clear succeeds
+
+#### Scenario: The mount ends with its session
+
+- **WHEN** the person signs out, switches household, Files is turned off, or the shell is closed
+- **THEN** the Files page is blank at once, no later reply of it shows anything, a sign-out or switch clears the cookie store as before, and the next mount opens a new web session for the account and household then active
+
+#### Scenario: A late end cannot clear the next sign-in
+
+- **WHEN** a mount that ended finishes ending after the person signed in again
+- **THEN** it does not clear the cookie store the new sign-in's web session uses
+
+#### Scenario: Back inside Files
+
+- **WHEN** the person has opened a folder inside Files and presses Back
+- **THEN** Files returns to the previous folder, and only when there is none does Back leave Hub
+
 ### Requirement: Links in the web URL scheme open in the app
 
 The app SHALL accept a web URL `<public_url>/app<deep_link>`, where `deep_link` is a module-qualified `ClientSurface` route, as the link `dev.stube.general:/open?url=<encoded web URL>`, as a universal link in builds whose app-link domain is the instance's own, or pasted or shared by the person. It SHALL pick the account for the origin and the module whose route matches the path after `/app`, pass the module-relative route, and SHALL open other paths in the platform browser.
