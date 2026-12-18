@@ -16,7 +16,8 @@ use uuid::Uuid;
 
 use super::{
     Caller, Failure, FamilyRow, Form, Granted, Issued, TokenEndpoint, insert_refresh,
-    invalid_grant, invalid_request, mark_used, oauth, revoke_family, standing, unauthorized_client,
+    invalid_grant, invalid_request, mark_used, oauth, revoke_children, revoke_family, standing,
+    unauthorized_client,
 };
 use crate::crypto::{OpaqueKind, OpaqueToken};
 use crate::oauth::clients::{Client, ClientKind, GRANT_TOKEN_EXCHANGE};
@@ -212,6 +213,11 @@ impl TokenEndpoint {
             return Err(invalid_grant("the subject token was already used"));
         }
         rebind(&mut tx, family.id, household, &scopes).await?;
+        // A handed-off child is valid only in the household its parent was
+        // bound to when it began; the parent keeps its own session.
+        if household != family.household_id {
+            revoke_children(&mut tx, family.id, now).await?;
+        }
         let refresh = insert_refresh(&mut tx, family.id, now, family.absolute_expires_at).await?;
         mark_used(&mut tx, &client.id, now).await?;
         let granted = self
