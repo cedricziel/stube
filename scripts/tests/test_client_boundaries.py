@@ -51,6 +51,30 @@ class ClientBoundaryTests(unittest.TestCase):
         )
         self.assertTrue(CHECKER.dart_errors(self.dart_packages))
 
+    def test_module_package_may_use_the_api_client_but_not_an_app_module(self):
+        module = self.root / "dart" / "module"
+        (module / "lib").mkdir(parents=True)
+        (module / "pubspec.yaml").write_text(
+            "name: stube_module\ndependencies:\n  stube_api: ^0.1.0\n"
+        )
+        (module / "lib" / "host.dart").write_text(
+            "import 'package:stube_api/stube_api.dart';\n"
+        )
+        packages = {"stube_module": module, "stube_api": self.dart_api}
+        self.assertEqual(CHECKER.dart_errors(packages), [])
+
+        (module / "lib" / "host.dart").write_text(
+            "import 'package:stube_photos/stube_photos.dart';\n"
+        )
+        (module / "pubspec.yaml").write_text(
+            "name: stube_module\ndependencies:\n  stube_photos: ^0.1.0\n"
+        )
+        photos = self.root / "dart" / "stube_photos"
+        (photos / "lib").mkdir(parents=True)
+        (photos / "pubspec.yaml").write_text("name: stube_photos\n")
+        packages["stube_photos"] = photos
+        self.assertTrue(CHECKER.dart_errors(packages))
+
     def test_dart_test_import_does_not_apply_production_allowlist(self):
         (self.dart_core / "test" / "core_test.dart").write_text(
             "import 'package:photos/photos.dart';\n"

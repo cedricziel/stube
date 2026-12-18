@@ -176,7 +176,7 @@ Policies (settings, per device, defaults in bold): network **Wi-Fi only** / Wi-F
 
 ### D9. Module hosting in the General app
 
-`NativeModule` (Dart, `stube_module`) is the Dart twin of the web contract (client-architecture D3, web contract `1.0.0`). A native module gets the same members with Dart types:
+`NativeModule` (Dart, `stube_module`) is the Dart twin of the web contract (client-architecture D3, web contract `1.1.0`, the version `@stube/sdk` and `stube-sdk` export). A native module gets the same members with Dart types; a test reads `web/packages/sdk/src/contract.ts` and fails when `BaseContext` or `ModuleContext` gains a member that `NativeModuleContext` lacks:
 
 ```dart
 abstract interface class NativeModule {
@@ -185,25 +185,26 @@ abstract interface class NativeModule {
   Widget build(BuildContext context, NativeModuleContext ctx);
 }
 abstract interface class NativeModuleContext {
-  String get contractVersion;               // "1.0.0", a string as on the web
+  String get contractVersion;               // "1.1.0", a string as on the web
   ModuleInfo get module;                    // id, version
   String get basePath;                      // "/app/photos"
-  SessionInfo get session;                  // accountId, householdId, role, displayName, locale, timeZone, scopes
-  StubeApi get api;                         // authenticated stube_api client for this household
-  ThemeState get theme;                     // scheme, contrast, reducedMotion, changes
-  EventAccess get events;                   // subscribe(collections) -> Stream<StateChange>
-  ObjectAccess get objects;                 // open(idOrRef, {mime}), resolve(ids)
-  DragAndDrop get dnd;                      // offer(payload) -> "Send to…"; draggable/dropTarget unsupported
-  BackgroundControl get background;         // start(surfaceId, input), stop(surfaceId), running(surfaceId)
+  SessionInfo get session;                  // kind (user|link), accountId, householdId, role, displayName, locale, timeZone, scopes
+  StubeClient get api;                      // authenticated stube_api client for this household
+  ThemeState get theme;                     // scheme, contrast, reducedMotion
+  Stream<ThemeState> get themeChanges;
+  EventAccess get events;                   // subscribe(collections) -> Stream<CollectionEvent> (changed | reset)
+  ObjectAccess get objects;                 // open(ObjectRef, {mime}) (ObjectRef.unresolved(id) for a bare id), resolve(ids)
+  DragAndDrop get dnd;                      // pointerDrag == false; offer(items) -> "Send to…"
+  BackgroundControl get background;         // start(surfaceId, {input}), stop(surfaceId), running(surfaceId)
   void progress(String taskId, TaskProgress? state); // {label, done, total?}; null ends the task
-  void toast(String message, {ToastOptions? opts});
+  void toast(String message, {ToastOptions? options});
   Future<void> openModule(String moduleId, {String? path});
   Future<void> get disposed;                // completes when this mount ends (the web `signal`)
-  WindowHandle get window;                  // id, presentation = fullscreen, setTitle, setBadge, close, onBeforeClose
+  WindowHandle get window;                  // id, presentation = "fullscreen", setTitle, setBadge, close, onBeforeClose
   ModuleRoute get route;                    // module-relative path and query
   Stream<ModuleRoute> get routeChanges;
   void navigate(String path, {bool replace = false});   // module-relative
-  Intent? get intent;                       // open {objects} | share {objects?, files?}
+  ModuleIntent? get intent;                 // OpenIntent {objects} | ShareIntent {objects, files} (not `Intent`: Flutter owns that name)
 }
 ```
 
