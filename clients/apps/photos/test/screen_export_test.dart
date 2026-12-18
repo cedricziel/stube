@@ -16,6 +16,8 @@ import 'package:stube_ui/stube_ui.dart';
 
 import 'support/app_fixture.dart';
 import 'support/library_capture_fixture.dart';
+import 'support/search_capture_fixture.dart';
+import 'support/search_session.dart';
 
 final _screens = {
   'find-your-stube',
@@ -25,6 +27,7 @@ final _screens = {
   'album-still-preview',
   'albums-empty',
   for (final capture in LibraryCapture.values) capture.screen,
+  for (final capture in SearchCapture.all) capture.screen,
 };
 const _forcePreviewUnavailable = bool.fromEnvironment(
   'PHOTOS_PREVIEW_EXPORT_FAIL',
@@ -74,6 +77,31 @@ void main() {
 
   testWidgets('exports a settled production Photos screen', (tester) async {
     expect(_screens, contains(screen));
+    final searchCapture = SearchCapture.named(screen);
+    if (searchCapture != null) {
+      final app = (await tester.runAsync(SignedInSearch.create))!;
+      addTearDown(() => tester.runAsync(app.dispose));
+      final scene = SearchCaptureScene(app, searchCapture);
+      await scene.show(
+        tester,
+        pixelRatio: _pixelRatio,
+        wrap: (app) => RepaintBoundary(
+          key: const ValueKey('photos-screen-capture'),
+          child: app,
+        ),
+      );
+      scene.expectState(tester);
+      await _export(
+        tester,
+        screen,
+        searchCapture.size,
+        output!,
+        // The foreground return is captured while Search checks, with its spinner showing.
+        loading: searchCapture.state == SearchCaptureState.foregroundReturn,
+      );
+      await scene.release(tester);
+      return;
+    }
     final libraryCapture = LibraryCapture.named(screen);
     final library = libraryCapture == null
         ? null
@@ -262,36 +290,45 @@ void main() {
         break;
     }
 
-    expect(find.byType(StubeLoading), findsNothing);
-    expect(tester.takeException(), isNull);
-    expect(
-      tester.getSize(find.byKey(const ValueKey('photos-screen-capture'))),
-      size,
-    );
-
-    final directory = Directory(output!);
-    await tester.runAsync(() => directory.create(recursive: true));
-    final boundary = tester.renderObject<RenderRepaintBoundary>(
-      find.byKey(const ValueKey('photos-screen-capture')),
-    );
-    final image = await boundary.toImage(pixelRatio: _pixelRatio);
-    final data = await tester.runAsync(
-      () => image.toByteData(format: ui.ImageByteFormat.png),
-    );
-    final bytes = data!.buffer.asUint8List();
-    final codec = (await tester.runAsync(
-      () => ui.instantiateImageCodec(bytes),
-    ))!;
-    final frame = (await tester.runAsync(() => codec.getNextFrame()))!;
-    expect(frame.image.width, (size.width * _pixelRatio).round());
-    expect(frame.image.height, (size.height * _pixelRatio).round());
-    await tester.runAsync(
-      () => File('${directory.path}/$screen.png').writeAsBytes(bytes),
-    );
-    frame.image.dispose();
-    codec.dispose();
-    image.dispose();
+    await _export(tester, screen, size, output!);
   }, skip: output == null);
+}
+
+/// Writes the settled capture boundary of [screen] as a PNG into [output].
+Future<void> _export(
+  WidgetTester tester,
+  String screen,
+  Size size,
+  String output, {
+  bool loading = false,
+}) async {
+  if (!loading) expect(find.byType(StubeLoading), findsNothing);
+  expect(tester.takeException(), isNull);
+  expect(
+    tester.getSize(find.byKey(const ValueKey('photos-screen-capture'))),
+    size,
+  );
+
+  final directory = Directory(output);
+  await tester.runAsync(() => directory.create(recursive: true));
+  final boundary = tester.renderObject<RenderRepaintBoundary>(
+    find.byKey(const ValueKey('photos-screen-capture')),
+  );
+  final image = await boundary.toImage(pixelRatio: _pixelRatio);
+  final data = await tester.runAsync(
+    () => image.toByteData(format: ui.ImageByteFormat.png),
+  );
+  final bytes = data!.buffer.asUint8List();
+  final codec = (await tester.runAsync(() => ui.instantiateImageCodec(bytes)))!;
+  final frame = (await tester.runAsync(() => codec.getNextFrame()))!;
+  expect(frame.image.width, (size.width * _pixelRatio).round());
+  expect(frame.image.height, (size.height * _pixelRatio).round());
+  await tester.runAsync(
+    () => File('${directory.path}/$screen.png').writeAsBytes(bytes),
+  );
+  frame.image.dispose();
+  codec.dispose();
+  image.dispose();
 }
 
 Future<ui.Image?> _waitForDecodedPreviewImage(WidgetTester tester) async {

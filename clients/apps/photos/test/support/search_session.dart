@@ -59,6 +59,13 @@ class SearchNet extends http.BaseClient {
   /// Whether a `thumb` request is answered with a small picture, not by the identity server.
   var healthyThumbnails = false;
 
+  /// Answers a `thumb` request instead of the small picture, when set.
+  Future<http.Response> Function(http.Request request)? thumbnailAnswer;
+
+  /// Whether the household's Photos module reads as enabled, when set; otherwise the identity
+  /// server answers the probe.
+  bool? photosEnabled;
+
   /// Told of every request the moment it is dispatched, before anything else happens to it.
   void Function(http.BaseRequest request)? onDispatch;
 
@@ -150,6 +157,14 @@ class SearchNet extends http.BaseClient {
               ),
             )),
       );
+    }
+    if (photosEnabled != null && path == '/api/v1/household/modules') {
+      return _reply(searchModules(photosEnabled: photosEnabled!));
+    }
+    if (request is http.Request &&
+        thumbnailAnswer != null &&
+        path.endsWith('/thumbnail/thumb')) {
+      return _reply(await thumbnailAnswer!(request));
     }
     if (healthyThumbnails && path.endsWith('/thumbnail/thumb')) {
       return _reply(
@@ -283,10 +298,14 @@ class SignedInSearch {
     WidgetTester tester, {
     bool bea = false,
     List<NavigatorObserver> observers = const [],
+    Size size = const Size(390, 844),
+    double pixelRatio = 1,
+    ThemeMode themeMode = ThemeMode.system,
+    Widget Function(Widget app)? wrap,
   }) async {
     platform(TargetPlatform.android);
-    tester.view.physicalSize = const Size(390, 844);
-    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = size * pixelRatio;
+    tester.view.devicePixelRatio = pixelRatio;
     addTearDown(tester.view.reset);
     final fixed = <AccountSession>[];
     await real(tester, () async {
@@ -301,21 +320,21 @@ class SignedInSearch {
         fixed.add((adopted as SessionAdopted).session);
       }
     });
-    await tester.pumpWidget(
-      StubeApp(
-        httpClient: net,
-        browser: browser,
-        openStorage: phone.open,
-        secrets: phone.secrets,
-        lockTimeout: const Duration(milliseconds: 200),
-        now: () => clock,
-        navigatorObservers: observers,
-        storedServerGone: (_) => storedGone,
-        createSessions: bea
-            ? (base) => FixedSessions(base, phone.secrets, fixed)
-            : null,
-      ),
+    final app = StubeApp(
+      httpClient: net,
+      browser: browser,
+      openStorage: phone.open,
+      secrets: phone.secrets,
+      lockTimeout: const Duration(milliseconds: 200),
+      now: () => clock,
+      navigatorObservers: observers,
+      storedServerGone: (_) => storedGone,
+      createSessions: bea
+          ? (base) => FixedSessions(base, phone.secrets, fixed)
+          : null,
+      themeMode: themeMode,
     );
+    await tester.pumpWidget(wrap == null ? app : wrap(app));
     await settle(tester, done: () => shows('Alex'));
     await settle(
       tester,

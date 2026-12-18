@@ -25,3 +25,15 @@ PHOTOS_SCREEN_EXPORT_FONT=/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf \
 ```
 
 The exporter loads the font under `Roboto` as well as the Stube family, because Material text roles that `StubeTheme` leaves undefined, such as the Library's month and day headings and the navigation labels, fall back to it. Glyph shapes follow the font you pass, so captures from different fonts differ in text width and weight. The committed images in `docs/images/photos-online-library/` were all rendered with the system Arial of a Mac; the "Reproduce the captures" section of `docs/photos-online-library.md` has the loop.
+
+## Search captures
+
+The online search screen has 27 captures: nine states, each at 390 × 844 and at 320 × 480 (a short phone) in the Day theme, and at 390 × 844 in the Evening theme. The screen names are `search-<state>`, `search-<state>-320-short` and `search-<state>-evening`, where `<state>` is one of `idle`, `results`, `no-matches`, `denied`, `preview`, `cannot-confirm`, `turned-off`, `not-available` and `foreground-return`. They render the production `StubeApp` signed in to the synthetic account, over a fake server that answers generated pictures and canned search results, through `support/search_capture_fixture.dart`. `photos_search_capture_test.dart` renders the same scenes in every normal test run and asserts the grid columns, the reachable Back button, that no control is inactive and that every disabled field says why, that every string, id, query and request is synthetic, and that no permission or plugin channel is called.
+
+The exporter needs the app's own assets (the Material ink shader), so run it from `clients/apps/photos`, not from `clients/`. Set `TZ=UTC` so the held time in the cannot-confirm capture reads the same on every machine:
+
+```sh
+cd clients/apps/photos
+TZ=UTC PHOTOS_SCREEN_EXPORT_DIR=/tmp/photos-search-captures \
+"${FLUTTER_BIN:-flutter}" test test/screen_export_test.dart --dart-define=PHOTOS_SCREEN=search-results
+```
