@@ -95,6 +95,11 @@ The web shell, the share page and the mobile General app SHALL implement every `
 - **WHEN** a host's context answers `ctx.events.subscribe` as unsupported or reports a numeric `contractVersion`
 - **THEN** the host conformance suite of `@stube/sdk/testing` fails
 
+#### Scenario: Host with a no-op Send to…
+
+- **WHEN** a host with more than one window has a `ctx.dnd.offer` that throws or reaches no "Send to…" surface of a controlled host fixture
+- **THEN** the host behavior check of `@stube/sdk/testing` fails
+
 ### Requirement: Objects open in the module that owns them
 
 `ctx.objects.open(id)` SHALL resolve the object through the core object resolution API and open its deep link; with a MIME type, the host SHALL prefer the enabled module whose `open_with` matches most specifically. An object the caller cannot see SHALL open nothing.

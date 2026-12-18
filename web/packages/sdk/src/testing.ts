@@ -236,4 +236,10 @@ export function createTestContext(
   };
 }
 
-export { assertHostConformance, checkHostConformance } from "./conformance.ts";
+export {
+  assertHostBehavior,
+  assertHostConformance,
+  checkHostBehavior,
+  checkHostConformance,
+  type HostProbes,
+} from "./conformance.ts";

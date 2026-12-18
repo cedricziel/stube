@@ -4,11 +4,13 @@
  * `dnd.draggable` and `dnd.dropTarget` as unsupported, with `dnd.pointerDrag` false. Every other
  * member has to be there, of the right kind, and `contractVersion` has to be a version string.
  *
- * The check sees the shape of the context and runs the probes that are safe in any host. It
- * cannot tell a real implementation from a no-op that has the right shape, so each host's own
- * tests still prove what its members do.
+ * {@link checkHostConformance} sees the shape of the context and runs the probes that are safe
+ * in any host. It cannot tell a real implementation from a no-op that has the right shape.
+ * {@link checkHostBehavior} can, for `dnd.offer`: it calls the member, so it only runs against a
+ * controlled host fixture that stands in for the real surface and records what reached it.
+ * Everything else a host does is still proved by that host's own tests.
  */
-import type { ModuleContext } from "./contract.ts";
+import type { ModuleContext, ObjectRef } from "./contract.ts";
 
 type Kind = "function" | "string" | "boolean" | "object";
 
@@ -189,5 +191,66 @@ export function assertHostConformance(ctx: ModuleContext): void {
   if (failures.length)
     throw new Error(
       `host does not conform to the module contract:\n- ${failures.join("\n- ")}`,
+    );
+}
+
+/**
+ * What a controlled host fixture saw. It replaces the host's real "Send to…" dialog, so probing
+ * opens nothing and changes no user state; never hand it a context wired to a real host.
+ */
+export interface HostProbes {
+  /** The items of every `dnd.offer` call that reached the fixture's surface, in call order. */
+  offered(): readonly (readonly ObjectRef[])[];
+  /** A host with one window (the share page) makes `dnd.offer` a no-op by design (D3). */
+  readonly singleWindow?: boolean;
+}
+
+const PROBE_ITEM: ObjectRef = {
+  id: "stube:conformance:probe:00000000-0000-7000-8000-000000000000",
+  type: "conformance/probe",
+  title: "Host conformance probe",
+};
+
+/**
+ * Names every way `ctx` fails to do what the contract promises, beyond its shape: `dnd.offer`
+ * throws, or has no effect on the fixture's surface (a no-op stub). Empty when it behaves.
+ */
+export function checkHostBehavior(
+  ctx: ModuleContext,
+  probes: HostProbes,
+): string[] {
+  const offer = (ctx.dnd as Partial<ModuleContext["dnd"]> | undefined)?.offer;
+  if (typeof offer !== "function")
+    return [`dnd.offer is ${describe(offer)}, expected function`];
+
+  const before = probes.offered().length;
+  try {
+    offer.call(ctx.dnd, [PROBE_ITEM]);
+  } catch (error) {
+    return [
+      `dnd.offer threw ${error instanceof Error ? error.message : String(error)}: the host answers it as unsupported`,
+    ];
+  }
+  if (probes.singleWindow) return [];
+
+  const batches = probes.offered().slice(before);
+  if (batches.length === 0)
+    return [
+      "dnd.offer had no observable effect: the host answers it with a no-op",
+    ];
+  if (!batches.some((b) => b.length === 1 && b[0]?.id === PROBE_ITEM.id))
+    return ["dnd.offer reached the host without the items it was given"];
+  return [];
+}
+
+/** Throws one error listing every failure of {@link checkHostBehavior}. */
+export function assertHostBehavior(
+  ctx: ModuleContext,
+  probes: HostProbes,
+): void {
+  const failures = checkHostBehavior(ctx, probes);
+  if (failures.length)
+    throw new Error(
+      `host does not behave as the module contract promises:\n- ${failures.join("\n- ")}`,
     );
 }
