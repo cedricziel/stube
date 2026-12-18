@@ -73,10 +73,12 @@ final class PlanReport {
     required this.decisions,
     required this.pausedFor,
     required this.cancelled,
+    required this.stale,
+    required this.undecided,
   });
 
-  /// The decision for each item decided in this run, by item id. An item decided
-  /// earlier does not appear again.
+  /// The decision for each item decided in this run, by item id: only what was
+  /// really written. An item decided earlier does not appear again.
   final Map<String, PlanDecision> decisions;
 
   /// The named cause when the whole run paused (`access`), else null.
@@ -84,6 +86,14 @@ final class PlanReport {
 
   /// Whether the run stopped because it was cancelled.
   final bool cancelled;
+
+  /// Items whose work was thrown away because they were restaged while it ran.
+  /// Nothing of that work was written; the next run plans the new bytes.
+  final int stale;
+
+  /// Items this run looked at and left undecided (a cancelled run); the next run
+  /// decides them.
+  final int undecided;
 
   /// How many items were left out because the share holds the same bytes twice.
   int get duplicatesLeftOut =>
@@ -126,14 +136,21 @@ final class ImportPlanner {
   /// Plans every undecided item of [batchId].
   ///
   /// Files are hashed one piece at a time: a piece is read, hashed, then the
-  /// event loop gets a turn before the next read, and [cancel] is checked on
-  /// both sides of every read. A cancelled run decides nothing more.
+  /// event loop gets a turn before the next read. [cancel] is checked at every
+  /// boundary: before a cached hash is used, before and after each read and at
+  /// the end of the file, before the lookup is sent, after it answers and before
+  /// the blob check is sent, after that answers, and before every write. Once it
+  /// is set nothing more is sent and no decision is written; the report names
+  /// what was really decided and what is left for the next run.
+  ///
+  /// Every write names the item's create key as it was when the work began, so
+  /// work for bytes that were replaced by [ImportQueue.restage] in the meantime
+  /// is discarded and counted in [PlanReport.stale].
   Future<PlanReport> plan(String batchId, {ImportCancel? cancel}) async {
-    cancel ??= ImportCancel();
-    final batch =
-        await queue.batch(batchId) ?? (throw const ImportUnknownBatch());
+    final run = _Run(cancel ?? ImportCancel());
+    if (await queue.batch(batchId) == null) throw const ImportUnknownBatch();
     final items = await queue.items(batchId);
-    final decisions = <String, PlanDecision>{};
+    final pending = items.where((i) => _undecided.contains(i.state)).toList();
 
     // Content an earlier run already settled counts for the twins of this run.
     final seen = <String, String>{
@@ -145,50 +162,59 @@ final class ImportPlanner {
     };
 
     final open = <String, ImportItemRow>{};
-    for (final item in items.where((i) => _undecided.contains(i.state))) {
-      final hashed = await _hashed(item, cancel);
+    for (final item in pending) {
+      if (run.cancel.isCancelled) return run.report(pending.length);
+      final hashed = await _hashed(item, run);
       if (hashed == null) {
-        return PlanReport(
-          decisions: decisions,
-          pausedFor: null,
-          cancelled: true,
-        );
+        if (run.cancel.isCancelled) return run.report(pending.length);
+        continue; // stale
       }
       if (hashed.isEmpty) {
-        await queue.decide(item.id, state: 'held', reason: 'content_changed');
-        decisions[item.id] = PlanDecision.held;
+        await run.write(
+          item,
+          PlanDecision.held,
+          () => queue.decide(
+            item.id,
+            ifCreateKey: item.createKey,
+            state: 'held',
+            reason: 'content_changed',
+          ),
+        );
         continue;
       }
       if (seen.containsKey(hashed)) {
-        await queue.decide(item.id, state: 'skipped', reason: 'duplicate');
-        decisions[item.id] = PlanDecision.duplicate;
+        await run.write(
+          item,
+          PlanDecision.duplicate,
+          () => queue.decide(
+            item.id,
+            ifCreateKey: item.createKey,
+            state: 'skipped',
+            reason: 'duplicate',
+          ),
+        );
         continue;
       }
       seen[hashed] = item.id;
       open[hashed] = item;
     }
-    if (open.isEmpty) {
-      return PlanReport(
-        decisions: decisions,
-        pausedFor: null,
-        cancelled: false,
-      );
+    if (open.isNotEmpty && !run.cancel.isCancelled) {
+      await _resolve(open, run);
     }
-
-    final String? pausedFor = await _resolve(batch, open, decisions);
-    return PlanReport(
-      decisions: decisions,
-      pausedFor: pausedFor,
-      cancelled: false,
-    );
+    return run.report(pending.length);
   }
 
   // The hash of [item]'s staged bytes, recorded; '' when the bytes are not what
-  // was staged; null when cancelled.
-  Future<String?> _hashed(ImportItemRow item, ImportCancel cancel) async {
+  // was staged; null when the run was cancelled or the item went stale.
+  Future<String?> _hashed(ImportItemRow item, _Run run) async {
+    final cancel = run.cancel;
+    final key = item.createKey;
     if (item.blake3 != null) return item.blake3;
-    if (cancel.isCancelled) return null;
-    await queue.beginHashing(item.id);
+    if (await queue.beginHashing(item.id, ifCreateKey: key) ==
+        PlanWrite.stale) {
+      run.stale++;
+      return null;
+    }
     final reader = await source.open(item);
     final hasher = _newHasher();
     var size = 0;
@@ -196,8 +222,8 @@ final class ImportPlanner {
       while (true) {
         if (cancel.isCancelled) return await _abandon(item);
         final piece = await reader.read();
-        if (piece == null) break;
         if (cancel.isCancelled) return await _abandon(item);
+        if (piece == null) break;
         hasher.update(piece);
         size += piece.length;
         // Let timers and input run before the next read, however fast it is.
@@ -206,28 +232,43 @@ final class ImportPlanner {
     } finally {
       await reader.close();
     }
+    if (cancel.isCancelled) return await _abandon(item);
     if (size != item.size) return '';
     final digest = hasher.finalizeHex();
-    await queue.recordHash(item.id, blake3: digest, size: size);
+    final written = await queue.recordPlannedHash(
+      item.id,
+      ifCreateKey: key,
+      blake3: digest,
+      size: size,
+    );
+    if (written == PlanWrite.stale) {
+      run.stale++;
+      return null;
+    }
     return digest;
   }
 
   Future<String?> _abandon(ImportItemRow item) async {
-    await queue.abandonHashing(item.id);
+    await queue.abandonHashing(item.id, ifCreateKey: item.createKey);
     return null;
   }
 
-  Future<String?> _resolve(
-    ImportBatchRow batch,
-    Map<String, ImportItemRow> open,
-    Map<String, PlanDecision> decisions,
-  ) async {
-    Future<String?> pause(Iterable<ImportItemRow> items) async {
+  Future<void> _resolve(Map<String, ImportItemRow> open, _Run run) async {
+    final cancel = run.cancel;
+    Future<void> pause(Iterable<ImportItemRow> items) async {
       for (final item in items) {
-        await queue.decide(item.id, state: 'held', reason: 'access');
-        decisions[item.id] = PlanDecision.held;
+        await run.write(
+          item,
+          PlanDecision.held,
+          () => queue.decide(
+            item.id,
+            ifCreateKey: item.createKey,
+            state: 'held',
+            reason: 'access',
+          ),
+        );
       }
-      return 'access';
+      if (!cancel.isCancelled) run.pausedFor = 'access';
     }
 
     final Map<String, String> found;
@@ -236,6 +277,7 @@ final class ImportPlanner {
     } on RemoteAccessDenied {
       return pause(open.values);
     }
+    if (cancel.isCancelled) return;
     final misses = <String, ImportItemRow>{};
     for (final entry in open.entries) {
       final asset = found[entry.key];
@@ -243,15 +285,18 @@ final class ImportPlanner {
         misses[entry.key] = entry.value;
         continue;
       }
-      await queue.decide(
-        entry.value.id,
-        state: batch.albumId == null ? 'done' : 'adding_to_album',
-        reason: 'in_library',
-        assetId: asset,
+      final item = entry.value;
+      await run.write(
+        item,
+        PlanDecision.inLibrary,
+        () => queue.decideInLibrary(
+          item.id,
+          ifCreateKey: item.createKey,
+          assetId: asset,
+        ),
       );
-      decisions[entry.value.id] = PlanDecision.inLibrary;
     }
-    if (misses.isEmpty) return null;
+    if (misses.isEmpty || cancel.isCancelled) return;
 
     final Set<String> present;
     try {
@@ -261,15 +306,54 @@ final class ImportPlanner {
     }
     for (final entry in misses.entries) {
       final held = present.contains(entry.key);
-      await queue.decide(
-        entry.value.id,
-        state: held ? 'linking' : 'uploading',
-        reason: held ? 'blob_present' : null,
+      final item = entry.value;
+      await run.write(
+        item,
+        held ? PlanDecision.linkFromClaim : PlanDecision.upload,
+        () => queue.decide(
+          item.id,
+          ifCreateKey: item.createKey,
+          state: held ? 'linking' : 'uploading',
+          reason: held ? 'blob_present' : null,
+        ),
       );
-      decisions[entry.value.id] = held
-          ? PlanDecision.linkFromClaim
-          : PlanDecision.upload;
     }
-    return null;
   }
+}
+
+// What one run has done so far.
+final class _Run {
+  _Run(this.cancel);
+
+  final ImportCancel cancel;
+  final Map<String, PlanDecision> decisions = {};
+  String? pausedFor;
+  int stale = 0;
+
+  // Reports [decision] only when the queue says it wrote it.
+  Future<void> write(
+    ImportItemRow item,
+    PlanDecision decision,
+    Future<PlanWrite> Function() write,
+  ) async {
+    // The last look before the queue is touched: nothing is written once the
+    // run is cancelled, whichever boundary noticed first.
+    if (cancel.isCancelled) return;
+    switch (await write()) {
+      case PlanWrite.applied:
+        decisions[item.id] = decision;
+      case PlanWrite.stale:
+        stale++;
+      case PlanWrite.alreadyDecided:
+        break;
+    }
+  }
+
+  PlanReport report(int pending) => PlanReport(
+    decisions: decisions,
+    pausedFor: pausedFor,
+    cancelled: cancel.isCancelled,
+    stale: stale,
+    undecided: pending - decisions.length - stale,
+  );
 }
