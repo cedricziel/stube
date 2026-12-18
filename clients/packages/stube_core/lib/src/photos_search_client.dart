@@ -40,16 +40,47 @@ final class PhotosSearchHit {
 /// One page of a Photos search.
 final class PhotosSearchPage {
   /// Creates a page; a null [nextCursor] ends paging.
-  const PhotosSearchPage({required this.hits, this.nextCursor});
+  const PhotosSearchPage({
+    required this.hits,
+    this.nextCursor,
+    this.emptiness,
+    this.probeFailure,
+    this.retryProbe,
+  });
 
   /// The page's results, in the server's order.
   final List<PhotosSearchHit> hits;
 
   /// The sealed cursor of the next page, forwarded as the server sent it.
   final String? nextCursor;
+
+  /// Why an empty first page is empty; null for a page with hits, for any continuation, and
+  /// while the probe has failed ([probeFailure]): a failed probe is never "no matches".
+  final PhotosSearchEmptiness? emptiness;
+
+  /// Why the probe of an empty first page failed. The search itself succeeded, so this page
+  /// stays; the client never delays and never retries on its own, so the caller applies
+  /// [PhotosSearchFailure.retryAfter].
+  final PhotosSearchFailure? probeFailure;
+
+  /// Re-runs only the probe of this page, for a retryable [probeFailure]; null otherwise. The
+  /// search is never sent again. It is bound to the generation and support the search had: it
+  /// throws a [StateError] without any request once the session or generation changed, a
+  /// [PhotosSearchUnavailable] once support is lost, and the classified [PhotosSearchFailure]
+  /// when it fails again.
+  final Future<PhotosSearchEmptiness> Function()? retryProbe;
 }
 
-/// How a search request failed, per the design's failure matrix.
+/// Why a first search page has no hits. Core cannot tell the two apart from the search itself.
+enum PhotosSearchEmptiness {
+  /// The household's Photos module is enabled and nothing matched.
+  noMatches,
+
+  /// The household's Photos module is missing or switched off.
+  disabled,
+}
+
+/// How a search or probe request failed, per the design's failure matrix.
 enum PhotosSearchFailureKind {
   /// A terminal 401 with the `unauthenticated` problem: the account must sign in again; the
   /// session is not ended. A 401 without that problem is [generic].
@@ -72,7 +103,7 @@ enum PhotosSearchFailureKind {
   generic,
 }
 
-/// A failed search request, classified; [cause] is the original error.
+/// A failed search or probe request, classified; [cause] is the original error.
 final class PhotosSearchFailure implements Exception {
   /// Creates a failure of [kind].
   const PhotosSearchFailure(this.kind, this.cause, {this.retryAfter});
@@ -98,7 +129,7 @@ final class PhotosSearchFailure implements Exception {
   String toString() => 'PhotosSearchFailure($kind): $cause';
 }
 
-/// Classifies a failure of a search request, or null for an error that is not one
+/// Classifies a failure of a search or probe request, or null for an error that is not one
 /// (a programming error, a stale-session [StateError]): that is rethrown as it is.
 ///
 /// Only a recognized problem `type` decides: access is never inferred from a bare status.
@@ -165,12 +196,22 @@ bool photosSearchSupported(
 /// Account-bound Photos search for one session.
 ///
 /// Like `PhotosLibraryClient`, each call is tied to the session and the screen generation at the
-/// time it starts, and it never signs the account out: a terminal 401 reaches
-/// [onReauthenticationRequired] and the caller. It sends only while [snapshot] confirms Photos
-/// search for this session's own (origin, account), reading nothing else about support. That
-/// support is part of every call's freshness, so losing it after a 401 stops the token refresh
-/// and the replay, exactly as a changed generation does. Thumbnails and previews follow the same
-/// rule.
+/// time it starts, and it never signs the account out.
+///
+/// Support is read from [snapshot] only, never from stored server info, `lastKnown` or
+/// `offered`: the search and the household probe send only while the current snapshot confirms
+/// `photos/asset` for this session's own (origin, account). The check runs immediately before
+/// every actual send of those requests, including the replay after a token refresh. A token
+/// refresh that a 401 started may therefore still complete, but support lost meanwhile sends
+/// nothing and the call ends with [PhotosSearchUnavailable].
+///
+/// Thumbnails and previews are account-bound and generation-bound only, not gated on the
+/// snapshot, so images for results already on screen keep loading.
+///
+/// A terminal 401 with the `unauthenticated` problem reaches [onReauthenticationRequired] once.
+/// If that callback advances the screen generation, the in-flight call is stale and its
+/// completion is dropped with a [StateError]; otherwise it ends with
+/// [PhotosSearchFailureKind.reauthenticationRequired]. Neither signs the account out.
 class PhotosSearchClient {
   /// Creates a client for [session]; a null session, or one without an account, sends nothing.
   PhotosSearchClient({
@@ -240,17 +281,51 @@ class PhotosSearchClient {
       throw _failure(error, isFresh);
     }
     _checkCurrent(isFresh);
+    final hits = [
+      for (final item in response.items)
+        PhotosSearchHit(
+          assetId: _localAssetId(item.id),
+          title: item.title,
+          mime: item.mime,
+        ),
+    ];
+    PhotosSearchEmptiness? emptiness;
+    PhotosSearchFailure? probeFailure;
+    if (hits.isEmpty && cursor == null) {
+      try {
+        emptiness = await _probe(api, isFresh);
+      } on PhotosSearchFailure catch (failure) {
+        probeFailure = failure;
+      }
+    }
     return PhotosSearchPage(
-      hits: [
-        for (final item in response.items)
-          PhotosSearchHit(
-            assetId: _localAssetId(item.id),
-            title: item.title,
-            mime: item.mime,
-          ),
-      ],
+      hits: hits,
       nextCursor: response.nextCursor,
+      emptiness: emptiness,
+      probeFailure: probeFailure,
+      retryProbe: probeFailure?.retryable ?? false
+          ? () => _probe(api, isFresh)
+          : null,
     );
+  }
+
+  /// One `listHouseholdModules` call for an empty first page, never the Library bucket list: a
+  /// member sees only enabled modules, so a missing or switched-off `photos` item is disabled.
+  Future<PhotosSearchEmptiness> _probe(
+    CoreApi api,
+    bool Function() isFresh,
+  ) async {
+    _checkCurrent(isFresh);
+    final ModulesPage modules;
+    try {
+      modules = await api.listHouseholdModules();
+    } on Object catch (error) {
+      throw _failure(error, isFresh);
+    }
+    _checkCurrent(isFresh);
+    return modules.items.any((m) => m.id == 'photos' && m.enabled)
+        ? PhotosSearchEmptiness.noMatches
+        : PhotosSearchEmptiness.disabled;
   }
 
   CoreApi _api(AccountSession session, bool Function() isFresh) => CoreApi(
