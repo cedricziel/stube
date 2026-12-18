@@ -303,65 +303,6 @@ final class ImportQueue {
     });
   }
 
-  /// Marks a staged item as being hashed. Any other state is left alone.
-  Future<void> beginHashing(String itemId) =>
-      _moveItem(itemId, from: const ['staged'], to: 'hashing');
-
-  /// Takes an item whose hashing was stopped back to `staged`.
-  Future<void> abandonHashing(String itemId) =>
-      _moveItem(itemId, from: const ['hashing'], to: 'staged');
-
-  /// Records what the plan decided for an item that has not been decided yet
-  /// (`staged` or `hashing`); an item in any other state is left alone, so a
-  /// second run never decides twice.
-  ///
-  /// [state] is where the plan sends the item: `uploading` (bytes needed),
-  /// `linking` (the household already stores them), `adding_to_album` or `done`
-  /// (the library holds them, with [assetId]), `skipped` (the share holds the
-  /// same bytes twice) or `held`. [reason] is a fixed code, never error text.
-  Future<void> decide(
-    String itemId, {
-    required String state,
-    String? reason,
-    String? assetId,
-  }) {
-    const allowed = {
-      'uploading',
-      'linking',
-      'adding_to_album',
-      'done',
-      'skipped',
-      'held',
-    };
-    if (!allowed.contains(state)) throw ArgumentError('not a plan state');
-    return _moveItem(
-      itemId,
-      from: const ['staged', 'hashing'],
-      to: state,
-      reason: reason,
-      assetId: assetId,
-    );
-  }
-
-  Future<void> _moveItem(
-    String itemId, {
-    required List<String> from,
-    required String to,
-    String? reason,
-    String? assetId,
-  }) => _tx(() async {
-    final row = await _requireItem(itemId);
-    if (!from.contains(row.state)) return;
-    await _update(
-      itemId,
-      ImportItemsCompanion(
-        state: Value(to),
-        reason: Value(reason),
-        assetId: assetId == null ? const Value.absent() : Value(assetId),
-      ),
-    );
-  });
-
   /// Takes [itemId] back to a staged copy of [size] bytes that is not hashed.
   ///
   /// In one transaction it drops everything that came from the old bytes: hash,
@@ -534,59 +475,6 @@ final class ImportQueue {
           ),
     );
   }
-
-  /// Holds [batchId] for the person's decision with the named [reason]. The
-  /// time it first needed attention is kept across repeated holds.
-  Future<void> holdBatch(
-    String batchId, {
-    required String reason,
-    required DateTime now,
-  }) => _tx(() async {
-    final batch =
-        await this.batch(batchId) ?? (throw const ImportUnknownBatch());
-    await (_db.update(
-      _db.importBatches,
-    )..where((b) => b.id.equals(batchId))).write(
-      ImportBatchesCompanion(
-        state: const Value('held'),
-        reason: Value(reason),
-        attentionSince: Value(batch.attentionSince ?? _ms(now)),
-      ),
-    );
-  });
-
-  /// Points [batchId] at its checked landing folder and stamps the recorded
-  /// folder as verified at [verifiedAt]. A hold the folder check put on the
-  /// batch (`folder_shared`, `folder_unknown`, `access`) is lifted; a hold for
-  /// any other reason stays.
-  Future<void> useLandingFolder(
-    String batchId, {
-    required String folderId,
-    required DateTime verifiedAt,
-  }) => _tx(() async {
-    final batch =
-        await this.batch(batchId) ?? (throw const ImportUnknownBatch());
-    await (_db.update(_db.landingFolders)..where(
-          (f) =>
-              f.server.equals(scope.server) &
-              f.account.equals(scope.account) &
-              f.householdId.equals(batch.householdId) &
-              f.folderId.equals(folderId),
-        ))
-        .write(LandingFoldersCompanion(verifiedAt: Value(_ms(verifiedAt))));
-    const folderHolds = {'folder_shared', 'folder_unknown', 'access'};
-    final release = batch.state == 'held' && folderHolds.contains(batch.reason);
-    await (_db.update(
-      _db.importBatches,
-    )..where((b) => b.id.equals(batchId))).write(
-      ImportBatchesCompanion(
-        landingFolder: Value(folderId),
-        state: release ? const Value('staged') : const Value.absent(),
-        reason: release ? const Value(null) : const Value.absent(),
-        attentionSince: release ? const Value(null) : const Value.absent(),
-      ),
-    );
-  });
 
   /// The landing folder of this account in [householdId], or null.
   Future<LandingFolderRow?> landingFolder(String householdId) => _read(
