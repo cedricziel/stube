@@ -23,26 +23,28 @@ class ModuleDestination {
   final String icon;
 }
 
-/// The destinations of a household's enabled modules that have a navigation entry, sorted by name.
+/// The navigation entry of [module], or null when it is off or has no usable `nav` entry.
 ///
 /// A module that is off has no surface, and one without a `nav` entry adds nothing to the bar.
-List<ModuleDestination> moduleDestinations(ModulesPage page) {
-  final found = <ModuleDestination>[];
-  for (final module in page.items) {
-    if (!module.enabled) continue;
-    final nav = module.surface?['nav'];
-    if (nav is! Map) continue;
-    final name = nav['name'];
-    final icon = nav['icon'];
-    if (name is! String || name.trim().isEmpty) continue;
-    found.add(
-      ModuleDestination(
-        id: module.id,
-        name: name.trim(),
-        icon: icon is String ? icon : '',
-      ),
-    );
-  }
+ModuleDestination? moduleDestination(ModuleItem module) {
+  if (!module.enabled) return null;
+  final nav = module.surface?['nav'];
+  if (nav is! Map) return null;
+  final name = nav['name'];
+  final icon = nav['icon'];
+  if (name is! String || name.trim().isEmpty) return null;
+  return ModuleDestination(
+    id: module.id,
+    name: name.trim(),
+    icon: icon is String ? icon : '',
+  );
+}
+
+/// The destinations of the enabled [modules] that have a navigation entry, sorted by name.
+List<ModuleDestination> moduleDestinations(Iterable<ModuleItem> modules) {
+  final found = <ModuleDestination>[
+    for (final module in modules) ?moduleDestination(module),
+  ];
   found.sort((a, b) {
     final byName = a.name.toLowerCase().compareTo(b.name.toLowerCase());
     return byName != 0 ? byName : a.id.compareTo(b.id);
@@ -72,11 +74,12 @@ class HouseholdModulesClient {
   /// Account-scoped session end after a refresh and replay both fail.
   final Future<void> Function(AccountSession session) onAuthenticationFailure;
 
-  /// Lists the navigation destinations, refreshing the access token once through the API client.
+  /// Lists the household's modules, enabled or not, refreshing the access token once through the
+  /// API client; derive the navigation with [moduleDestinations].
   ///
   /// A 403 (`urn:stube:problem:forbidden`, for a token without `core:read`) and every other
   /// server answer reach the caller as a [StubeProblem].
-  Future<List<ModuleDestination>> listDestinations() async {
+  Future<List<ModuleItem>> listModules() async {
     final page = await CoreApi(
       StubeClient(
         baseUrl: session.server.origin,
@@ -88,6 +91,6 @@ class HouseholdModulesClient {
         ),
       ),
     ).listHouseholdModules();
-    return moduleDestinations(page);
+    return page.items;
   }
 }

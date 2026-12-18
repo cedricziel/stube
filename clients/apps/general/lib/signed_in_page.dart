@@ -14,6 +14,7 @@ class SignedInPage extends StatefulWidget {
     required this.sessions,
     required this.onSignedOut,
     this.intro,
+    this.extra,
     super.key,
   });
 
@@ -28,6 +29,9 @@ class SignedInPage extends StatefulWidget {
 
   /// A sentence above the account, such as why the app has nothing else to show yet.
   final String? intro;
+
+  /// A row below the account, such as the way to Settings → Modules.
+  final Widget? extra;
 
   @override
   State<SignedInPage> createState() => _SignedInPageState();
@@ -111,6 +115,10 @@ class _SignedInPageState extends State<SignedInPage> {
               canonicalOrigin(session.server.origin).toString(),
               style: text.bodyMedium,
             ),
+            if (widget.extra case final extra?) ...<Widget>[
+              SizedBox(height: tokens.space4),
+              extra,
+            ],
             if (_notice case final notice?) ...<Widget>[
               SizedBox(height: tokens.space4),
               Semantics(

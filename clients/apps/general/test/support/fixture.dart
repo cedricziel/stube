@@ -201,6 +201,16 @@ class FakeServer {
   /// Every path the app asked of the server, in order.
   final paths = <String>[];
 
+  /// What `GET /api/v1/household/modules` returns while [modulesStatus] is 200; a test changes it
+  /// between two refreshes.
+  List<Map<String, Object?>> modules = [];
+
+  /// The status the module list answers with; anything but 200 is a problem document.
+  int modulesStatus = 200;
+
+  /// The `Authorization` header of every module-list request, in order.
+  final moduleAuthorizations = <String?>[];
+
   http.Client get client => MockClient((request) async {
     paths.add(request.url.path);
     final origin = request.url.origin;
@@ -232,7 +242,21 @@ class FakeServer {
       case '/oauth/token':
         return _json(_tokens());
       case '/api/v1/household/modules':
-        return _json({'items': <Object>[]});
+        moduleAuthorizations.add(request.headers['authorization']);
+        if (modulesStatus != 200) {
+          final forbidden = modulesStatus == 403;
+          return http.Response(
+            jsonEncode({
+              'type':
+                  'urn:stube:problem:${forbidden ? 'forbidden' : 'unavailable'}',
+              'title': forbidden ? 'Forbidden' : 'Unavailable',
+              'status': modulesStatus,
+            }),
+            modulesStatus,
+            headers: {'content-type': 'application/problem+json'},
+          );
+        }
+        return _json({'items': modules});
     }
     return http.Response('', 404);
   });
@@ -261,4 +285,54 @@ class FakeServer {
     200,
     headers: {'content-type': 'application/json'},
   );
+}
+
+/// One entry of `GET /api/v1/household/modules`; a module without [nav] has no navigation entry
+/// and a module that is not [enabled] has no surface.
+Map<String, Object?> module(
+  String id, {
+  String? name,
+  String icon = 'folder',
+  bool enabled = true,
+  bool nav = true,
+}) => {
+  'id': id,
+  'version': '0.1.0',
+  'protocols': <String>[],
+  'enabled': enabled,
+  if (enabled)
+    'surface': {
+      if (nav) 'nav': {'name': name ?? id, 'icon': icon},
+      'routes': <String>[],
+      'open_with': <Object>[],
+      'share_targets': <Object>[],
+    },
+};
+
+/// The server's module list, changed by a test between two refreshes.
+class ModuleList {
+  List<Map<String, Object?>> items = [];
+  int status = 200;
+  String problem = 'forbidden';
+  final requests = <http.Request>[];
+
+  http.Client get client => MockClient((request) async {
+    requests.add(request);
+    if (status != 200) {
+      return http.Response(
+        jsonEncode({
+          'type': 'urn:stube:problem:$problem',
+          'title': problem,
+          'status': status,
+        }),
+        status,
+        headers: {'content-type': 'application/problem+json'},
+      );
+    }
+    return http.Response(
+      jsonEncode({'items': items}),
+      200,
+      headers: {'content-type': 'application/json'},
+    );
+  });
 }
