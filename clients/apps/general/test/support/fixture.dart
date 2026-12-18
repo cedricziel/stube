@@ -1,0 +1,349 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter/foundation.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:general/general_storage.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+import 'package:jose_plus/jose.dart';
+import 'package:stube_core/flutter.dart';
+import 'package:stube_core/stube_core.dart';
+import 'package:stube_ui/stube_ui.dart';
+
+const home = 'https://home.example.org';
+const subject = 'stube:identity:account:alex';
+const refreshToken = 'refresh-SECRET-1';
+const accessToken = 'access-SECRET-1';
+const callback = 'https://stube.58lab.org/oauth/app-callback/general';
+
+/// A keystore in memory that can be made to fail.
+class FakeSecrets implements SecretStore {
+  final values = <String, String>{};
+  bool failReads = false;
+  bool failDeletes = false;
+  bool failWrites = false;
+
+  /// How many times a secret was read; a refused start must leave it at zero.
+  int reads = 0;
+
+  @override
+  Future<String?> read(String key) async {
+    reads++;
+    if (failReads) throw StateError('keystore unavailable');
+    return values[key];
+  }
+
+  @override
+  Future<void> write(String key, String value) async {
+    if (failWrites) throw StateError('keystore unavailable');
+    values[key] = value;
+  }
+
+  @override
+  Future<void> delete(String key) async {
+    if (failDeletes) throw StateError('keystore unavailable');
+    values.remove(key);
+  }
+}
+
+/// A server with validated sign-in configuration, as the registry stores it.
+Server serverAt(String origin, {String name = 'Home'}) => Server(
+  origin: Uri.parse(origin),
+  info: ServerInfo(
+    name: name,
+    version: '0.1.0',
+    modules: {
+      for (final id in ['files', 'photos', 'music'])
+        id: ModuleInfo(id: id, version: '0.1.0', apiBase: '/api/$id/v1'),
+    },
+  ),
+  metadata: OpenIdMetadata(
+    issuer: Uri.parse(origin),
+    authorizationEndpoint: Uri.parse('$origin/oauth/authorize'),
+    tokenEndpoint: Uri.parse('$origin/oauth/token'),
+    jwksUri: Uri.parse('$origin/.well-known/jwks.json'),
+  ),
+);
+
+SignInSucceeded signedIn({String name = 'Alex'}) => SignInSucceeded(
+  tokens: TokenSet(
+    accessToken: accessToken,
+    refreshToken: refreshToken,
+    expiresAt: DateTime.now().add(const Duration(hours: 1)),
+    scopes: const ['openid'],
+  ),
+  account: SignedInAccount(
+    subject: subject,
+    sessionId: 'session-1',
+    name: name,
+    household: 'stube:identity:household:h1',
+  ),
+);
+
+/// A phone's app folder in a temp directory, standing for an earlier run.
+class Phone {
+  Phone._(this.support);
+
+  static Future<Phone> create() async =>
+      Phone._(await Directory.systemTemp.createTemp('stube-general-app'));
+
+  final Directory support;
+  final secrets = FakeSecrets();
+
+  Directory get root =>
+      Directory('${support.path}/${AppStorage.directoryName}');
+
+  Directory get accounts =>
+      Directory('${root.path}/${AppStorage.accountsDirectoryName}');
+
+  AccountSessions sessions() => AccountSessions(
+    base: accounts,
+    secrets: secrets,
+    hooks: const AccountSignOutHooks.none(),
+    httpClient: MockClient((_) async => http.Response('{}', 404)),
+  );
+
+  /// Saves the server and, unless [signIn] is false, signs an account in to it.
+  Future<AccountSession?> seed({bool signIn = true}) async {
+    await accounts.create(recursive: true);
+    await FileServerStorage(File('${root.path}/servers.json'))
+        .save([serverAt(home)]);
+    if (!signIn) return null;
+    final result = await sessions().adopt(serverAt(home), signedIn());
+    return (result as SessionAdopted).session;
+  }
+
+  File get accountsFile => File('${accounts.path}/accounts.json');
+
+  /// Files under the app folder with their contents, to see what a start wrote.
+  Map<String, String> files() => {
+    if (root.existsSync())
+      for (final e in root.listSync(recursive: true))
+        if (e is File) e.path.substring(root.path.length): e.readAsStringSync(),
+  };
+
+  Future<void> dispose() => support.delete(recursive: true);
+
+  Future<AppStorage> open() =>
+      openGeneralStorage(supportDirectory: () async => support);
+}
+
+/// Sets the platform for this test and puts it back before the framework checks.
+void platform(TargetPlatform value) {
+  debugDefaultTargetPlatformOverride = value;
+  addTearDown(() => debugDefaultTargetPlatformOverride = null);
+}
+
+/// Real file and lock I/O does not run under the test clock; run it outside.
+Future<T> real<T>(WidgetTester tester, Future<T> Function() action) async =>
+    (await tester.runAsync(action)) as T;
+
+/// Lets real I/O finish, one short real wait at a time, until [done] holds; by default until
+/// nothing is loading.
+Future<void> settle(WidgetTester tester, {bool Function()? done}) async {
+  bool finished() =>
+      done?.call() ?? find.byType(StubeLoading).evaluate().isEmpty;
+  for (var i = 0; i < 80; i++) {
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 25)),
+    );
+    await tester.pump(const Duration(milliseconds: 50));
+    if (finished()) {
+      await tester.pump(const Duration(milliseconds: 400));
+      return;
+    }
+  }
+}
+
+String _base64Url(List<int> bytes) =>
+    base64UrlEncode(bytes).replaceAll('=', '');
+
+String _segment(Map<String, Object?> json) =>
+    _base64Url(utf8.encode(jsonEncode(json)));
+
+/// The browser: records the authorization request and answers with a callback.
+class FakeBrowser implements BrowserAuthenticator {
+  /// Answers a callback built from the request, as the server's page would.
+  Uri? Function(Uri request) answer = approve;
+
+  /// Every authorization request the app opened.
+  final opened = <Uri>[];
+
+  /// A person who approved: the code, the app's own `state` and the server's `iss`.
+  static Uri approve(Uri request) => Uri.parse(callback).replace(
+    queryParameters: {
+      'code': 'code-1',
+      'state': request.queryParameters['state']!,
+      'iss': home,
+    },
+  );
+
+  /// A person who closed the browser.
+  static Uri? close(Uri request) => null;
+
+  @override
+  Future<Uri?> authenticate(Uri authorizationUrl) async {
+    opened.add(authorizationUrl);
+    return answer(authorizationUrl);
+  }
+}
+
+/// A Stube server that discovers, publishes its keys and mints tokens for [subject].
+class FakeServer {
+  FakeServer(this.key);
+
+  final JsonWebKey key;
+
+  /// The browser whose last request holds the `nonce` the ID token must echo.
+  late FakeBrowser browser;
+
+  /// Every path the app asked of the server, in order.
+  final paths = <String>[];
+
+  /// What `GET /api/v1/household/modules` returns while [modulesStatus] is 200; a test changes it
+  /// between two refreshes.
+  List<Map<String, Object?>> modules = [];
+
+  /// The status the module list answers with; anything but 200 is a problem document.
+  int modulesStatus = 200;
+
+  /// The `Authorization` header of every module-list request, in order.
+  final moduleAuthorizations = <String?>[];
+
+  http.Client get client => MockClient((request) async {
+    paths.add(request.url.path);
+    final origin = request.url.origin;
+    switch (request.url.path) {
+      case '/.well-known/stube':
+        return _json({
+          'name': 'Home',
+          'version': '0.1.0',
+          'public_url': origin,
+          'modules': [
+            {'id': 'files', 'version': '0.1.0', 'api': '/api/files/v1'},
+            {'id': 'photos', 'version': '0.1.0', 'api': '/api/photos/v1'},
+          ],
+          'links': {
+            'openid-configuration': '$origin/.well-known/openid-configuration',
+          },
+        });
+      case '/.well-known/openid-configuration':
+        return _json({
+          'issuer': origin,
+          'authorization_endpoint': '$origin/oauth/authorize',
+          'token_endpoint': '$origin/oauth/token',
+          'jwks_uri': '$origin/.well-known/jwks.json',
+        });
+      case '/.well-known/jwks.json':
+        return _json({
+          'keys': [key.toJson()],
+        });
+      case '/oauth/token':
+        return _json(_tokens());
+      case '/api/v1/me/households':
+        return _json({
+          'items': [
+            {
+              'id': 'stube:identity:household:h1',
+              'name': 'Flat',
+              'role': 'member',
+              'current': true,
+            },
+          ],
+        });
+      case '/api/v1/household/modules':
+        moduleAuthorizations.add(request.headers['authorization']);
+        if (modulesStatus != 200) {
+          final forbidden = modulesStatus == 403;
+          return http.Response(
+            jsonEncode({
+              'type':
+                  'urn:stube:problem:${forbidden ? 'forbidden' : 'unavailable'}',
+              'title': forbidden ? 'Forbidden' : 'Unavailable',
+              'status': modulesStatus,
+            }),
+            modulesStatus,
+            headers: {'content-type': 'application/problem+json'},
+          );
+        }
+        return _json({'items': modules});
+    }
+    return http.Response('', 404);
+  });
+
+  Map<String, Object?> _tokens() {
+    final nonce = browser.opened.last.queryParameters['nonce'];
+    final input =
+        '${_segment({'alg': 'RS256', 'typ': 'JWT', 'kid': key.keyId})}.'
+        '${_segment({'iss': home, 'aud': appClientId, 'sub': subject, 'sid': 'session-1', 'name': 'Alex', 'exp': DateTime.now().add(const Duration(minutes: 10)).millisecondsSinceEpoch ~/ 1000, 'nonce': nonce})}';
+    final signature = _base64Url(
+      key.sign(utf8.encode(input), algorithm: 'RS256'),
+    );
+    return {
+      'access_token':
+          'e30.${_segment({'sub': subject, 'sid': 'session-1', 'hh': 'stube:identity:household:h1'})}.sig',
+      'refresh_token': refreshToken,
+      'id_token': '$input.$signature',
+      'token_type': 'Bearer',
+      'expires_in': 3600,
+      'scope': 'openid profile offline_access core:read core:write',
+    };
+  }
+
+  http.Response _json(Object body) => http.Response(
+    jsonEncode(body),
+    200,
+    headers: {'content-type': 'application/json'},
+  );
+}
+
+/// One entry of `GET /api/v1/household/modules`; a module without [nav] has no navigation entry
+/// and a module that is not [enabled] has no surface.
+Map<String, Object?> module(
+  String id, {
+  String? name,
+  String icon = 'folder',
+  bool enabled = true,
+  bool nav = true,
+}) => {
+  'id': id,
+  'version': '0.1.0',
+  'protocols': <String>[],
+  'enabled': enabled,
+  if (enabled)
+    'surface': {
+      if (nav) 'nav': {'name': name ?? id, 'icon': icon},
+      'routes': <String>[],
+      'open_with': <Object>[],
+      'share_targets': <Object>[],
+    },
+};
+
+/// The server's module list, changed by a test between two refreshes.
+class ModuleList {
+  List<Map<String, Object?>> items = [];
+  int status = 200;
+  String problem = 'forbidden';
+  final requests = <http.Request>[];
+
+  http.Client get client => MockClient((request) async {
+    requests.add(request);
+    if (status != 200) {
+      return http.Response(
+        jsonEncode({
+          'type': 'urn:stube:problem:$problem',
+          'title': problem,
+          'status': status,
+        }),
+        status,
+        headers: {'content-type': 'application/problem+json'},
+      );
+    }
+    return http.Response(
+      jsonEncode({'items': items}),
+      200,
+      headers: {'content-type': 'application/json'},
+    );
+  });
+}
