@@ -262,6 +262,26 @@ void main() {
     expect(failure, HandoffIssueFailure.superseded);
   });
 
+  test('stale_401_never_refreshes_the_new_household', () async {
+    var current = true;
+    var refreshes = 0;
+    tokenResponse = (_) async {
+      refreshes++;
+      return http.Response('{}', 500);
+    };
+    final failure = await failureOf(
+      client(
+        MockClient((_) async {
+          current = false;
+          return problem(401, 'urn:stube:problem:unauthenticated');
+        }),
+        isCurrent: () => current,
+      ),
+    );
+    expect(refreshes, 0);
+    expect(failure, HandoffIssueFailure.superseded);
+  });
+
   test('handoff_reply_after_a_household_switch_is_dropped', () async {
     String jwt(String household) {
       String part(Map<String, Object?> json) =>

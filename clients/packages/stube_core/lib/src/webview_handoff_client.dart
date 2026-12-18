@@ -107,18 +107,26 @@ final class WebviewHandoffClient implements HandoffCodeSource {
 
   @override
   Future<HandoffCode> issue() async {
-    if (!isCurrent()) {
-      throw const HandoffIssueException(HandoffIssueFailure.superseded);
-    }
     final household = session.tokens.household;
-    final first = await _post(await _token(refresh: false));
-    final response = first.statusCode == 401
-        ? await _post(await _token(refresh: true))
-        : first;
-    // A reply for a session or household that has since changed is not ours.
-    if (!isCurrent() || session.tokens.household != household) {
-      throw const HandoffIssueException(HandoffIssueFailure.superseded);
+    void checkSession() {
+      if (!isCurrent() || session.tokens.household != household) {
+        throw const HandoffIssueException(HandoffIssueFailure.superseded);
+      }
     }
+
+    Future<http.Response> request({required bool refresh}) async {
+      checkSession();
+      final token = await _token(refresh: refresh);
+      checkSession();
+      final response = await _post(token);
+      checkSession();
+      return response;
+    }
+
+    final first = await request(refresh: false);
+    final response = first.statusCode == 401
+        ? await request(refresh: true)
+        : first;
     return _code(response);
   }
 

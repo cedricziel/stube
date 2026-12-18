@@ -107,7 +107,6 @@ final class ModuleWebViewHandoff extends ChangeNotifier {
   int _run = 0;
   Completer<bool>? _pending;
   bool _redirected = false;
-  bool _delegateInstalled = false;
   bool _disposed = false;
 
   /// Where the handoff stands.
@@ -121,9 +120,16 @@ final class ModuleWebViewHandoff extends ChangeNotifier {
     _settle(false);
     _redirected = false;
     _set(ModuleWebViewHandoffState.establishing);
-    await _install();
-    if (!_live(run)) return;
     for (var attempt = 0; attempt < maxAttempts; attempt++) {
+      // The host may have taken over navigation since our last sign-in.
+      // Each attempt also needs to ignore callbacks from its predecessor.
+      try {
+        await _install(run, attempt);
+      } on Object {
+        if (!_live(run)) return;
+        return _set(ModuleWebViewHandoffState.unavailable);
+      }
+      if (!_live(run)) return;
       final HandoffCode code;
       try {
         code = await _codes.issue();
@@ -204,12 +210,15 @@ final class ModuleWebViewHandoff extends ChangeNotifier {
     }
   }
 
-  Future<void> _install() async {
-    if (_delegateInstalled) return;
-    _delegateInstalled = true;
+  int _attempt = 0;
+
+  Future<void> _install(int run, int attempt) async {
+    _attempt = attempt;
+    bool current() => _live(run) && _attempt == attempt;
     await _controller.setNavigationDelegate(
       NavigationDelegate(
         onNavigationRequest: (request) {
+          if (!current()) return NavigationDecision.prevent;
           final allowed = _allows(request.url);
           if (!allowed && _pending != null) {
             _redirected = true;
@@ -220,14 +229,17 @@ final class ModuleWebViewHandoff extends ChangeNotifier {
               : NavigationDecision.prevent;
         },
         onPageFinished: (url) {
+          if (!current()) return;
           final page = Uri.tryParse(url);
           if (page == null || !_sameOrigin(page)) return;
           if (page.path == _donePath) _settle(true);
           if (page.path == _handoffPath) _settle(false);
         },
-        onHttpError: (_) => _settle(false),
+        onHttpError: (_) {
+          if (current()) _settle(false);
+        },
         onWebResourceError: (error) {
-          if (error.isForMainFrame ?? true) _settle(false);
+          if (current() && (error.isForMainFrame ?? true)) _settle(false);
         },
       ),
     );

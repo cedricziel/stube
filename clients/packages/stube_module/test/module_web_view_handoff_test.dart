@@ -259,6 +259,39 @@ void main() {
     await loading;
   });
 
+  test('restart_reclaims_navigation_from_the_host', () async {
+    await make().start();
+    await controller.setNavigationDelegate(
+      NavigationDelegate(
+        onNavigationRequest: (_) => NavigationDecision.navigate,
+      ),
+    );
+    final host = fake.delegate;
+    fake.onLoad = null;
+    final restart = handoff.start();
+    await pumpEventQueue();
+    expect(fake.delegate, isNot(same(host)));
+    fake.delegate.onPageFinished!(doneUrl);
+    await restart;
+    expect(handoff.state, ModuleWebViewHandoffState.ready);
+  });
+
+  test('old_delegate_cannot_complete_a_new_attempt', () async {
+    fake.onLoad = null;
+    final first = make().start();
+    await pumpEventQueue();
+    final old = fake.delegate;
+    old.onHttpError!(const HttpResponseError());
+    await pumpEventQueue();
+    expect(fake.requests, hasLength(2));
+    old.onPageFinished!(doneUrl);
+    await pumpEventQueue();
+    expect(handoff.state, ModuleWebViewHandoffState.establishing);
+    fake.delegate.onPageFinished!(doneUrl);
+    await first;
+    expect(handoff.state, ModuleWebViewHandoffState.ready);
+  });
+
   test('navigation_after_ready_is_refused_until_the_host_takes_over', () async {
     await make().start();
 
