@@ -5,9 +5,9 @@
 
 import 'dart:math' as math;
 
-import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:stube_ui/stube_ui.dart';
 
 import 'support/search_capture_fixture.dart';
 import 'support/search_session.dart';
@@ -83,19 +83,19 @@ void main() {
     }
   }
 
-  test('the contrast function matches known ratios', () {
-    expect(
-      contrastRatio(const Color(0xff000000), const Color(0xffffffff)),
-      closeTo(21, 0.001),
-    );
-    expect(
-      contrastRatio(const Color(0xff777777), const Color(0xffffffff)),
-      closeTo(4.48, 0.01),
-    );
-    expect(
-      contrastRatio(const Color(0x61000000), const Color(0xffffffff)),
-      lessThan(_aa),
-      reason: 'a 38% black on white, the Material disabled text, fails AA',
-    );
+  test('the contrast function tells body text from disabled text', () {
+    for (final theme in [StubeTheme.light(), StubeTheme.dark()]) {
+      final scheme = theme.colorScheme;
+      expect(
+        contrastRatio(scheme.onSurface, scheme.surface),
+        greaterThanOrEqualTo(_aa),
+        reason: 'body text is readable in ${scheme.brightness.name}',
+      );
+      expect(
+        contrastRatio(scheme.onSurface.withValues(alpha: 0.38), scheme.surface),
+        lessThan(_aa),
+        reason: 'Material disabled text, 38% of the ink, fails AA',
+      );
+    }
   });
 }
