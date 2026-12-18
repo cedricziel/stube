@@ -168,7 +168,7 @@ class _HouseholdSwitcherState extends State<HouseholdSwitcher> {
         setState(() {
           _switching = false;
           _notice =
-              "You are no longer a member of ${target.name}. It was taken off your list.";
+              'You are no longer a member of ${target.name}. It was taken off your list.';
         });
         unawaited(_load());
       case HouseholdSwitch.failed:

@@ -225,7 +225,7 @@ void main() {
 
       expect(
         find.text(
-          "You are no longer a member of Cabin. It was taken off your list.",
+          'You are no longer a member of Cabin. It was taken off your list.',
         ),
         findsOneWidget,
       );
