@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 import 'dart:math';
+import 'dart:typed_data';
 
 import 'package:stube_core/hashing.dart';
 import 'package:stube_core/upload.dart';
@@ -105,32 +106,41 @@ final class StagingSourceChanged implements Exception {
 ///
 /// Before [open] is called, [freeBytes] must report [stagingSpaceNeeded] of [expectedSize], or
 /// at least [stagingReserveBytes] when the size is unknown; otherwise the result is
-/// [NotEnoughSpace] and nothing was read. The bytes that may still be written are the free
-/// space less the reserve: a chunk larger than that is refused before it is written, and the
-/// figure is read again every [stagingRecheckEvery] bytes. Completing [cancel] ends the copy
-/// at once, also while the source is stalled or the file is being flushed. Whatever ends the
-/// copy short of a [Staged] result, including an error from the source or from [open] itself,
-/// removes the file and cancels the source; errors are rethrown as they were.
+/// [NotEnoughSpace] and nothing was read. That is the admission check. Copying then has its own
+/// check, which does not keep the 2x figure: the bytes that may still be written are the free
+/// space reported at the last probe less the reserve and what was written since, a chunk larger
+/// than that is refused before it is written, and the figure is probed again every
+/// [stagingRecheckEvery] bytes and once more after the last byte, before the copy is returned.
+/// Another process can still use space after that probe. A [NotEnoughSpace] from a chunk
+/// reports the reserve plus that chunk as `needed` and the space it was admitted against as
+/// `free`, an estimate after earlier writes.
 ///
-/// A resource whose length differs from [expectedSize] throws [StagingSourceChanged]. The
-/// source is only read: its bytes are never modified. Hashing runs on the calling isolate, so
-/// the caller runs this in a background isolate or task.
+/// Completing [cancel] ends the copy at once, also while the first probe, the directory, the
+/// source or a flush is pending; completing it with an error fails the copy with that error.
+/// Whatever ends the copy short of a [Staged] result, including an error from the source, from
+/// the file or from [open] itself, cancels the source without waiting for it, lets an active
+/// flush settle, closes and deletes the file; errors are rethrown as they were.
+///
+/// The bytes hashed are the bytes written: each chunk is copied once and the copy goes to both,
+/// so a source that reuses its buffer cannot make the file differ from its hash. A resource
+/// whose length differs from [expectedSize] throws [StagingSourceChanged]. The source is only
+/// read. Hashing runs on the calling isolate, so the caller runs this in a background isolate
+/// or task. [openSink] replaces `File.openWrite` in tests.
 Future<StageResult> stageResource({
   required Stream<List<int>> Function() open,
   required Directory directory,
   required Future<int> Function() freeBytes,
   int? expectedSize,
   Future<void>? cancel,
+  IOSink Function(File file)? openSink,
 }) async {
   final needed = expectedSize == null
       ? stagingReserveBytes
       : stagingSpaceNeeded(expectedSize);
-  final free = await freeBytes();
-  if (free < needed) {
-    return NotEnoughSpace(needed: needed, free: free);
-  }
 
   final finished = Completer<StageResult>();
+  // An error nobody awaits any more (the copy is over) is not an uncaught one.
+  finished.future.ignore();
   void finish(StageResult result) {
     if (!finished.isCompleted) finished.complete(result);
   }
@@ -140,26 +150,44 @@ Future<StageResult> stageResource({
   }
 
   if (cancel != null) {
-    unawaited(cancel.then((_) => finish(const StageCancelled())));
+    unawaited(
+      cancel.then((_) => finish(const StageCancelled()), onError: fail),
+    );
+  }
+
+  final probe = freeBytes();
+  final first = await Future.any<Object>([probe, finished.future]);
+  if (first is StageResult) {
+    // Cancelled while probing: the probe's own late answer or error is no one's now.
+    unawaited(probe.then<void>((_) {}, onError: (Object _) {}));
+    return first;
+  }
+  final free = first as int;
+  if (free < needed) {
+    return NotEnoughSpace(needed: needed, free: free);
   }
   // A cancel that is already complete is seen only after a turn of the event loop.
   await Future<void>.delayed(Duration.zero);
-  if (finished.isCompleted) {
-    return const StageCancelled();
-  }
+  if (finished.isCompleted) return finished.future;
 
   File? file;
   IOSink? sink;
   StreamSubscription<List<int>>? source;
+  Future<void>? flushing;
   var kept = false;
   try {
     await directory.create(recursive: true);
+    if (finished.isCompleted) return await finished.future;
     final copy = file = File('${directory.path}/${_name()}.part');
-    final out = sink = copy.openWrite();
+    final out = sink = (openSink ?? (f) => f.openWrite())(copy);
+    // Writes fail on the sink's own schedule, also while the source is stalled.
+    unawaited(out.done.then<void>((_) {}, onError: fail));
     final hasher = Blake3Hasher();
     var written = 0;
     var sinceCheck = 0;
     var budget = free - stagingReserveBytes;
+
+    Future<void> flush() => flushing = out.flush();
 
     Future<void> take(List<int> chunk) async {
       final next = written + chunk.length;
@@ -169,20 +197,23 @@ Future<StageResult> stageResource({
       if (chunk.length > budget) {
         finish(
           NotEnoughSpace(
-            needed: stagingReserveBytes + next,
-            free: budget + stagingReserveBytes,
+            needed: stagingReserveBytes + chunk.length,
+            free: stagingReserveBytes + budget,
           ),
         );
         return;
       }
-      hasher.update(chunk);
-      out.add(chunk);
+      // The source may reuse its buffer once it is resumed and the sink may keep what it
+      // is given until the file takes it, so both get one copy that is no one else's.
+      final bytes = Uint8List.fromList(chunk);
+      hasher.update(bytes);
+      out.add(bytes);
       written = next;
       budget -= chunk.length;
       sinceCheck += chunk.length;
       if (sinceCheck >= stagingRecheckEvery) {
         sinceCheck = 0;
-        await out.flush();
+        await flush();
         final left = await freeBytes();
         budget = left - stagingReserveBytes;
         if (budget < 0) {
@@ -209,7 +240,14 @@ Future<StageResult> stageResource({
           if (expectedSize != null && written != expectedSize) {
             throw const StagingSourceChanged();
           }
-          await out.flush();
+          await flush();
+          if (finished.isCompleted) return;
+          final left = await freeBytes();
+          if (finished.isCompleted) return;
+          if (left < stagingReserveBytes) {
+            finish(NotEnoughSpace(needed: stagingReserveBytes, free: left));
+            return;
+          }
           await out.close();
           finish(Staged(StagedResource._(copy, hasher.finalizeHex(), written)));
         } on Object catch (error, stack) {
@@ -222,7 +260,10 @@ Future<StageResult> stageResource({
     return result;
   } finally {
     if (!kept) {
-      await _quietly(() => source?.cancel());
+      // A source whose teardown never ends must not hold the copy on disk, and a sink
+      // cannot be closed while a flush is pending.
+      unawaited(_quietly(() => source?.cancel()));
+      await _quietly(() => flushing);
       await _quietly(() => sink?.close());
       await _quietly(() => file?.delete());
     }

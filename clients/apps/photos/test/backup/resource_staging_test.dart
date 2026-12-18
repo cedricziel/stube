@@ -8,6 +8,7 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:photos/backup/resource_staging.dart';
 import 'package:stube_api/stube_api.dart' show StubeClient;
+import 'package:stube_core/hashing.dart';
 import 'package:stube_core/upload.dart';
 
 /// BLAKE3 of the empty input and of `abc`.
@@ -64,6 +65,87 @@ class _CountingFuture implements Future<void> {
     listens++;
     return _inner.timeout(timeLimit, onTimeout: onTimeout);
   }
+}
+
+/// A sink the test holds: it keeps what it is given by reference until it is closed (as a
+/// file consumer may), can hold a flush, and refuses a close while one is pending, as
+/// `IOSink.close` does.
+class _TestSink implements IOSink {
+  _TestSink(this.file, {this.holdFlush = false});
+
+  final File file;
+  bool holdFlush;
+  final added = <List<int>>[];
+  final events = <String>[];
+  final flushGate = Completer<void>();
+  final flushStarted = Completer<void>();
+  final _done = Completer<void>();
+  var _flushPending = false;
+  var closedWhileFlushing = false;
+
+  void failWrites(Object error) => _done.completeError(error);
+
+  @override
+  Future<void> get done => _done.future;
+
+  @override
+  void add(List<int> data) {
+    events.add('add');
+    added.add(data);
+  }
+
+  @override
+  Future<void> flush() {
+    events.add('flush');
+    if (!holdFlush) return Future.value();
+    _flushPending = true;
+    if (!flushStarted.isCompleted) flushStarted.complete();
+    return flushGate.future.whenComplete(() => _flushPending = false);
+  }
+
+  @override
+  Future<void> close() async {
+    events.add('close');
+    if (_flushPending) {
+      closedWhileFlushing = true;
+      throw StateError('close while a flush is pending');
+    }
+    file.writeAsBytesSync([for (final chunk in added) ...chunk]);
+    if (!_done.isCompleted) _done.complete();
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) =>
+      throw UnimplementedError(invocation.memberName.toString());
+}
+
+/// A directory whose creation the test holds.
+class _GatedDirectory implements Directory {
+  _GatedDirectory(this._inner);
+
+  final Directory _inner;
+  final creating = Completer<void>();
+  final gate = Completer<void>();
+
+  @override
+  String get path => _inner.path;
+
+  @override
+  Future<Directory> create({bool recursive = false}) async {
+    creating.complete();
+    await gate.future;
+    return _inner.create(recursive: recursive);
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) =>
+      throw UnimplementedError(invocation.memberName.toString());
+}
+
+/// Keeps [item] in [into] and returns it, so a test can reach what staging was given.
+T _keep<T>(List<T> into, T item) {
+  into.add(item);
+  return item;
 }
 
 void main() {
@@ -246,13 +328,16 @@ void main() {
     test('cancelling_mid_copy_stops_reading_and_removes_the_copy', () async {
       final cancel = Completer<void>();
       var listening = false;
+      final taken = Completer<void>();
       final controller = StreamController<List<int>>(
         onListen: () => listening = true,
         onCancel: () => listening = false,
+        // Staging resumes the source once it has taken the chunk.
+        onResume: () => taken.complete(),
       );
       final pending = stage(() => controller.stream, cancel: cancel.future);
       controller.add([1, 2, 3]);
-      await Future<void>.delayed(const Duration(milliseconds: 20));
+      await taken.future;
       expect(listening, isTrue);
 
       cancel.complete();
@@ -364,13 +449,15 @@ void main() {
 
     test('a_throwing_cancel_still_returns_cancelled_and_cleans_up', () async {
       final cancel = Completer<void>();
+      final taken = Completer<void>();
       final controller = StreamController<List<int>>(
         onCancel: () => throw StateError('cancel'),
+        onResume: () => taken.complete(),
       );
       addTearDown(() => controller.close().catchError((Object _) {}));
       final pending = stage(() => controller.stream, cancel: cancel.future);
       controller.add([1, 2, 3]);
-      await Future<void>.delayed(const Duration(milliseconds: 20));
+      await taken.future;
 
       cancel.complete();
       expect(await pending, isA<StageCancelled>());
@@ -395,13 +482,18 @@ void main() {
 
     test('a_stalled_source_is_cancelled_after_many_chunks', () async {
       final cancel = Completer<void>();
-      final controller = StreamController<List<int>>();
-      addTearDown(controller.close);
-      final pending = stage(() => controller.stream, cancel: cancel.future);
-      for (var i = 0; i < 2000; i++) {
-        controller.add([i % 256]);
+      final stalled = Completer<void>();
+      Stream<List<int>> manyThenStall() async* {
+        for (var i = 0; i < 2000; i++) {
+          yield [i % 256];
+        }
+        // Reached only once staging has taken the last chunk and resumed the source.
+        stalled.complete();
+        await Completer<void>().future;
       }
-      await Future<void>.delayed(const Duration(milliseconds: 50));
+
+      final pending = stage(manyThenStall, cancel: cancel.future);
+      await stalled.future;
 
       cancel.complete();
       expect(await pending, isA<StageCancelled>());
@@ -420,6 +512,262 @@ void main() {
         final result = await stage(endsWithCancel, cancel: cancel.future);
 
         expect(result, isA<StageCancelled>());
+        expect(left(), isEmpty);
+      },
+    );
+  });
+
+  group('cancellation and failure points', () {
+    test('cancel_during_the_first_probe_never_opens_the_source', () async {
+      final probe = Completer<int>();
+      final cancel = Completer<void>();
+      var opened = 0;
+      final pending = stage(
+        () {
+          opened++;
+          return const Stream.empty();
+        },
+        freeBytes: () => probe.future,
+        cancel: cancel.future,
+      );
+
+      cancel.complete();
+      expect(await pending, isA<StageCancelled>());
+      // The probe answers, or fails, after nobody is waiting for it.
+      probe.completeError(StateError('late'));
+      await Future<void>.delayed(Duration.zero);
+
+      expect(opened, 0);
+      expect(left(), isEmpty);
+    });
+
+    test('a_cancel_that_fails_fails_the_copy_and_cleans_up', () async {
+      final cancel = Completer<void>();
+      var listening = false;
+      final taken = Completer<void>();
+      final controller = StreamController<List<int>>(
+        onListen: () => listening = true,
+        onCancel: () => listening = false,
+        onResume: () => taken.complete(),
+      );
+      addTearDown(controller.close);
+      final pending = stage(() => controller.stream, cancel: cancel.future);
+      controller.add([1]);
+      await taken.future;
+
+      cancel.completeError(StateError('cancel failed'));
+
+      await expectLater(pending, throwsA(isA<StateError>()));
+      expect(listening, isFalse);
+      expect(left(), isEmpty);
+    });
+
+    test('a_cancel_error_after_the_copy_is_done_is_consumed', () async {
+      final cancel = Completer<void>();
+      final result = await stage(
+        () => Stream.value([1, 2, 3]),
+        cancel: cancel.future,
+      );
+
+      cancel.completeError(StateError('too late'));
+      await Future<void>.delayed(Duration.zero);
+
+      expect(result, isA<Staged>());
+      await (result as Staged).resource.discard();
+    });
+
+    test('cancel_while_the_directory_is_created_opens_no_source', () async {
+      final gated = _GatedDirectory(directory);
+      final cancel = Completer<void>();
+      var opened = 0;
+      final pending = stageResource(
+        open: () {
+          opened++;
+          return const Stream.empty();
+        },
+        directory: gated,
+        freeBytes: free(100 * _gib),
+        cancel: cancel.future,
+      );
+      await gated.creating.future;
+
+      cancel.complete();
+      gated.gate.complete();
+
+      expect(await pending, isA<StageCancelled>());
+      expect(opened, 0);
+      expect(left(), isEmpty);
+    });
+
+    test('a_write_error_while_the_source_is_stalled_is_reported', () async {
+      final sinks = <_TestSink>[];
+      final listening = Completer<void>();
+      var cancelled = false;
+      final controller = StreamController<List<int>>(
+        onListen: listening.complete,
+        onCancel: () => cancelled = true,
+      );
+      addTearDown(controller.close);
+      final pending = stageResource(
+        open: () => controller.stream,
+        directory: directory,
+        freeBytes: free(100 * _gib),
+        openSink: (file) => _keep(sinks, _TestSink(file)),
+      );
+      await listening.future;
+
+      while (sinks.isEmpty) {
+        await Future<void>.delayed(Duration.zero);
+      }
+      sinks.single.failWrites(StateError('disk'));
+
+      await expectLater(pending, throwsA(isA<StateError>()));
+      expect(cancelled, isTrue);
+      expect(left(), isEmpty);
+    });
+
+    test('a_source_whose_teardown_never_ends_does_not_hold_the_copy', () async {
+      final cancel = Completer<void>();
+      final taken = Completer<void>();
+      final controller = StreamController<List<int>>(
+        onCancel: () => Completer<void>().future,
+        onResume: () => taken.complete(),
+      );
+      addTearDown(() => unawaited(controller.close()));
+      final pending = stage(() => controller.stream, cancel: cancel.future);
+      controller.add([1, 2, 3]);
+      await taken.future;
+
+      cancel.complete();
+
+      expect(await pending, isA<StageCancelled>());
+      expect(left(), isEmpty);
+    });
+  });
+
+  group('space at the end and on rejection', () {
+    test('a_copy_that_leaves_less_than_the_reserve_is_not_returned', () async {
+      var probes = 0;
+      final result = await stage(
+        () => Stream.value([1, 2, 3]),
+        freeBytes: () async => ++probes == 1 ? 100 * _gib : _gib - 1,
+      );
+
+      expect(result, isA<NotEnoughSpace>());
+      expect((result as NotEnoughSpace).free, _gib - 1);
+      expect(result.needed, _gib);
+      expect(left(), isEmpty);
+    });
+
+    test(
+      'a_refused_chunk_reports_its_own_need_against_the_space_it_had',
+      () async {
+        final result = await stage(
+          () => Stream.fromIterable([List.filled(80, 1), List.filled(30, 2)]),
+          freeBytes: free(_gib + 100),
+        );
+
+        expect(result, isA<NotEnoughSpace>());
+        expect((result as NotEnoughSpace).needed, _gib + 30);
+        expect(result.free, _gib + 20);
+        expect(left(), isEmpty);
+      },
+    );
+  });
+
+  group('one snapshot of every chunk', () {
+    test(
+      'a_source_that_reuses_its_buffer_cannot_split_file_and_hash',
+      () async {
+        final buffer = Uint8List(3);
+        Stream<List<int>> reusing() async* {
+          for (final value in [1, 2, 3]) {
+            buffer.fillRange(0, 3, value);
+            yield buffer;
+          }
+        }
+
+        final sinks = <_TestSink>[];
+        final result = await stageResource(
+          open: reusing,
+          directory: directory,
+          freeBytes: free(100 * _gib),
+          openSink: (file) => _keep(sinks, _TestSink(file)),
+        );
+
+        final expected = [1, 1, 1, 2, 2, 2, 3, 3, 3];
+        final staged = (result as Staged).resource;
+        expect(staged.file.readAsBytesSync(), expected);
+        expect(staged.blake3, (Blake3Hasher()..update(expected)).finalizeHex());
+        expect(
+          sinks.single.added.every((chunk) => !identical(chunk, buffer)),
+          isTrue,
+        );
+        await staged.discard();
+      },
+    );
+  });
+
+  group('cleanup waits for an active flush', () {
+    test(
+      'cancel_during_the_final_flush_closes_only_after_it_settles',
+      () async {
+        final cancel = Completer<void>();
+        final sinks = <_TestSink>[];
+        final pending = stageResource(
+          open: () => Stream.value([1, 2, 3]),
+          directory: directory,
+          freeBytes: free(100 * _gib),
+          cancel: cancel.future,
+          openSink: (file) => _keep(sinks, _TestSink(file, holdFlush: true)),
+        );
+        while (sinks.isEmpty) {
+          await Future<void>.delayed(Duration.zero);
+        }
+        await sinks.single.flushStarted.future;
+
+        cancel.complete();
+        var settled = false;
+        unawaited(pending.whenComplete(() => settled = true));
+        await Future<void>.delayed(Duration.zero);
+        await Future<void>.delayed(Duration.zero);
+        expect(settled, isFalse, reason: 'the flush is still pending');
+        expect(sinks.single.events, isNot(contains('close')));
+
+        sinks.single.flushGate.complete();
+
+        expect(await pending, isA<StageCancelled>());
+        expect(sinks.single.closedWhileFlushing, isFalse);
+        expect(sinks.single.events.last, 'close');
+        expect(left(), isEmpty);
+      },
+    );
+
+    test(
+      'cancel_during_a_periodic_flush_closes_only_after_it_settles',
+      () async {
+        final cancel = Completer<void>();
+        final sinks = <_TestSink>[];
+        final chunk = List.filled(4 * _mib, 7);
+        final pending = stageResource(
+          open: () => Stream.fromIterable([chunk, chunk, chunk, chunk, chunk]),
+          directory: directory,
+          freeBytes: free(100 * _gib),
+          cancel: cancel.future,
+          openSink: (file) => _keep(sinks, _TestSink(file, holdFlush: true)),
+        );
+        while (sinks.isEmpty) {
+          await Future<void>.delayed(Duration.zero);
+        }
+        await sinks.single.flushStarted.future;
+
+        cancel.complete();
+        await Future<void>.delayed(Duration.zero);
+        expect(sinks.single.events, isNot(contains('close')));
+        sinks.single.flushGate.complete();
+
+        expect(await pending, isA<StageCancelled>());
+        expect(sinks.single.closedWhileFlushing, isFalse);
         expect(left(), isEmpty);
       },
     );
@@ -466,6 +814,9 @@ void main() {
               'upload-limit': 'max-size=${bytes.length}, max-age=3600',
             },
           );
+        }
+        if (request.method != 'PATCH' || path != '/api/v1/uploads/$id') {
+          return http.StreamedResponse(const Stream.empty(), 405);
         }
         patched.add(data);
         return http.StreamedResponse(
