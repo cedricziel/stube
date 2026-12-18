@@ -105,6 +105,25 @@ pub(crate) async fn revoke_families(
     .bind(REVOKED_SID_KEEP.as_seconds_f64())
     .execute(tx.conn())
     .await?;
+    // Families that began as a handoff from one of them, whichever household
+    // they were switched to since (amendment I7).
+    sqlx::query(
+        "WITH revoked AS ( \
+           UPDATE core.refresh_families c SET revoked_at = now() \
+           FROM core.refresh_families p \
+           WHERE c.parent_sid = p.id AND p.household_id = $1 \
+             AND ($2::uuid IS NULL OR p.account_id = $2) \
+             AND p.revoked_at IS NOT NULL AND c.revoked_at IS NULL \
+           RETURNING c.id) \
+         INSERT INTO core.revoked_sids (sid, revoked_at, expires_at) \
+         SELECT id, now(), now() + make_interval(secs => $3) FROM revoked \
+         ON CONFLICT (sid) DO NOTHING",
+    )
+    .bind(household)
+    .bind(account)
+    .bind(REVOKED_SID_KEEP.as_seconds_f64())
+    .execute(tx.conn())
+    .await?;
     Ok(())
 }
 
