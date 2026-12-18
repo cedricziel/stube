@@ -9,8 +9,10 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:material_ui/material_ui.dart';
+import 'package:photos/photos_library_thumbnail_loader.dart';
 import 'package:photos/photos_search_screen.dart';
 import 'package:photos/photos_search_still_preview.dart';
+import 'package:stube_core/stube_core.dart';
 import 'package:stube_ui/stube_ui.dart';
 
 import 'support/search_rig.dart';
@@ -523,6 +525,442 @@ void main() {
         await rig.until(() => !cached(provider), 'the decoded image to go');
       },
     );
+  });
+
+  group('what the server says', () {
+    Finder retry() =>
+        find.descendant(of: shown(), matching: find.byType(FilledButton));
+    Finder waiting() =>
+        find.descendant(of: shown(), matching: find.textContaining('Retry in'));
+
+    String resultOrder() => find
+        .byType(StubeMediaTile)
+        .evaluate()
+        .map((e) => (e.widget as StubeMediaTile).item.id)
+        .join(',');
+
+    testWidgets(
+      'photos_search_preview_denial_removes_only_asset_from_results',
+      (tester) async {
+        final semantics = tester.ensureSemantics();
+        await open(tester);
+        rig.preview = (request) async =>
+            request.url.path.contains(searchAssetUuid(1))
+            ? searchProblem(403, 'forbidden')
+            : http.Response.bytes(searchPng, 200);
+        await results(tester);
+        final before = resultOrder();
+        final thumbsOfOne = rig.thumbs
+            .where((r) => r.url.path.contains(searchAssetUuid(1)))
+            .length;
+
+        await tester.tap(tile(1));
+        await rig.until(
+          () => tile(1).evaluate().isEmpty,
+          'the denied tile to go',
+        );
+        await rig.until(
+          () => shown().evaluate().isEmpty,
+          'the preview to close',
+        );
+
+        expect(tile(0), findsOneWidget);
+        expect(tile(2), findsOneWidget);
+        expect(
+          resultOrder().split(',').length,
+          before.split(',').length - 1,
+          reason: 'only that asset is gone',
+        );
+        expect(find.bySemanticsLabel(RegExp(r'^Photo 1$')), findsNothing);
+        expect(find.byType(StubeProblemView), findsNothing);
+        expect(rig.reauthentications, 0);
+        expect(rig.searches, hasLength(1), reason: 'the query is not replayed');
+
+        // Another result opens as before; the denied one is never asked for again.
+        await openPreview(tester, 2);
+        await backFromPreview(tester);
+        await tester.pump(const Duration(seconds: 1));
+        expect(tile(1), findsNothing, reason: 'denied across Back');
+        expect(find.bySemanticsLabel(RegExp(r'^Photo 1$')), findsNothing);
+        expect(
+          previewsOf(1),
+          hasLength(1),
+          reason: 'no reopen, no second request',
+        );
+        expect(
+          rig.thumbs.where((r) => r.url.path.contains(searchAssetUuid(1))),
+          hasLength(thumbsOfOne),
+          reason: 'its thumbnail is not asked for again either',
+        );
+        semantics.dispose();
+      },
+    );
+
+    testWidgets('photos_search_asset_hidden_after_search_is_removed_on_open', (
+      tester,
+    ) async {
+      await open(tester);
+      rig.preview = (request) async =>
+          request.url.path.contains(searchAssetUuid(1))
+          ? searchProblem(404, 'not-found')
+          : http.Response.bytes(searchPng, 200);
+      await results(tester);
+
+      await tester.tap(tile(1));
+      await rig.until(() => shown().evaluate().isEmpty, 'the preview to close');
+      await rig.until(
+        () => tile(1).evaluate().isEmpty,
+        'the hidden tile to go',
+      );
+
+      expect(tile(0), findsOneWidget);
+      expect(tile(2), findsOneWidget);
+      await rig.until(
+        () => focusedLabel() == 'photos-search-results-heading',
+        'focus on the results heading',
+      );
+      await tester.pump(const Duration(seconds: 1));
+      expect(previewsOf(1), hasLength(1));
+      expect(rig.searches, hasLength(1));
+    });
+
+    testWidgets(
+      'photos_search_preview_derivative_unavailable_retries_without_fallback',
+      (tester) async {
+        await open(tester);
+        var ready = false;
+        rig.preview = (request) async =>
+            ready || !request.url.path.contains(searchAssetUuid(1))
+            ? http.Response.bytes(searchPng, 200)
+            : searchProblem(404, 'derivative-unavailable');
+        await results(tester);
+        final thumbs = rig.thumbs.length;
+
+        await tester.tap(tile(1));
+        await rig.until(() => retry().evaluate().isNotEmpty, 'the retry');
+
+        expect(tile(1), findsOneWidget, reason: 'the item stays');
+        expect(
+          shownImage(),
+          findsNothing,
+          reason: 'no picture to fall back to',
+        );
+        expect(previewsOf(1), hasLength(1));
+        expect(requestsOf(1).map((r) => r.url.pathSegments.last).toSet(), {
+          'thumb',
+          'preview',
+        }, reason: 'no original, no other rendition');
+        expect(rig.thumbs.length, thumbs, reason: 'no thumbnail fallback');
+
+        ready = true;
+        await tester.tap(retry());
+        await rig.until(
+          () => shownImage().evaluate().isNotEmpty,
+          'the picture',
+        );
+        expect(previewsOf(1), hasLength(2));
+        expect(requestsOf(1).map((r) => r.url.pathSegments.last).toSet(), {
+          'thumb',
+          'preview',
+        });
+        expect(rig.thumbs.length, thumbs);
+      },
+    );
+
+    testWidgets(
+      'photos_search_preview_401_clears_results_and_preview_without_signing_out',
+      (tester) async {
+        await open(tester);
+        rig.preview = (_) async => searchProblem(401, 'unauthenticated');
+        await results(tester);
+
+        await tester.tap(tile(1));
+        await rig.until(
+          () => find.text('Sign in again to search').evaluate().isNotEmpty,
+          'the sign-in notice',
+        );
+        await rig.until(
+          () => shown().evaluate().isEmpty,
+          'the preview to close',
+        );
+
+        expect(find.byType(StubeMediaGrid), findsNothing);
+        expect(find.byType(StubeMediaTile), findsNothing);
+        expect(
+          rig.reauthentications,
+          0,
+          reason: 'the person signs in; nothing signs out',
+        );
+        expect(rig.searches, hasLength(1), reason: 'the query is not replayed');
+        // The session's own token refresh may resend a 401 once; nothing of Search's own does.
+        final asked = previewsOf(1).length;
+        expect(asked, lessThanOrEqualTo(2));
+        await tester.pump(const Duration(seconds: 2));
+        expect(previewsOf(1), hasLength(asked), reason: 'no retry loop');
+      },
+    );
+
+    testWidgets(
+      'photos_search_preview_429_waits_only_for_search_preview_retries_and_ignores_the_library_hold',
+      (tester) async {
+        await open(tester);
+        var limited = true;
+        rig.preview = (request) async =>
+            limited && request.url.path.contains(searchAssetUuid(1))
+            ? searchProblem(429, 'rate-limited', headers: {'retry-after': '60'})
+            : http.Response.bytes(searchPng, 200);
+
+        // The Library holds the same asset for ten minutes. It is another loader, on another
+        // generation: nothing of it reaches Search.
+        final library = PhotosLibraryThumbnailLoader(
+          accountKey: 'library',
+          now: () => clock,
+          fetch:
+              ({
+                required assetId,
+                required thumbV,
+                required transfer,
+                required canSendRequest,
+              }) =>
+                  OwnerAlbumContentsClient(
+                    session: rig.session,
+                    httpClient: rig.client,
+                    isCurrent: () => true,
+                    onAuthenticationFailure: (_) async {},
+                  ).getAssetThumbnail(
+                    assetId: assetId,
+                    variant: 'thumb',
+                    version: thumbV,
+                    transfer: transfer,
+                    canSendRequest: canSendRequest,
+                  ),
+        );
+        addTearDown(library.dispose);
+        final held = PhotosTimelineBucketItem(
+          archived: false,
+          favourite: false,
+          hasMotion: false,
+          id: searchAssetUuid(1),
+          kind: 'image',
+          takenLocal: '2030-01-01T00:00:00',
+          thumbV: 'library',
+        );
+        rig.thumbnail = (request) async =>
+            request.url.queryParameters.containsKey('v')
+            ? searchProblem(
+                429,
+                'rate-limited',
+                headers: {'retry-after': '600'},
+              )
+            : http.Response.bytes(searchPng, 200);
+        library.demand(held);
+        await rig.until(
+          () => library.failureFor(held) is PhotosThumbnailRetryable,
+          'the Library hold',
+        );
+        await results(tester);
+
+        await tester.tap(tile(1));
+        await rig.until(() => waiting().evaluate().isNotEmpty, 'the wait');
+        expect(
+          previewsOf(1),
+          hasLength(1),
+          reason: 'the Library hold did not delay the first request',
+        );
+        expect(
+          tester.widget<FilledButton>(retry()).onPressed,
+          isNull,
+          reason: 'its own 429 holds the retry',
+        );
+        expect(find.text('Retry in 60 s'), findsOneWidget);
+        await tester.tap(retry(), warnIfMissed: false);
+        await tester.pump(const Duration(milliseconds: 200));
+        expect(previewsOf(1), hasLength(1), reason: 'nothing during the wait');
+
+        // Only that asset waits.
+        await backFromPreview(tester);
+        await openPreview(tester, 2);
+        await rig.until(
+          () => shownImage().evaluate().isNotEmpty,
+          'the picture',
+        );
+        expect(previewsOf(2), hasLength(1));
+        await backFromPreview(tester);
+
+        // The wait ends with the clock, not with the Library's hold.
+        expect(
+          (library.failureFor(held) as PhotosThumbnailRetryable).retryAt,
+          clock.add(const Duration(minutes: 10)),
+        );
+        clock = clock.add(const Duration(seconds: 61));
+        limited = false;
+        await openPreview(tester, 1);
+        await rig.until(() => retry().evaluate().isNotEmpty, 'the retry');
+        expect(tester.widget<FilledButton>(retry()).onPressed, isNotNull);
+        await tester.tap(retry());
+        await rig.until(
+          () => shownImage().evaluate().isNotEmpty,
+          'the picture',
+        );
+        expect(previewsOf(1), hasLength(2));
+      },
+    );
+
+    testWidgets(
+      'photos_search_preview_429_deadline_survives_back_and_reopen_in_same_generation',
+      (tester) async {
+        await open(tester);
+        var asked = 0;
+        rig.preview = (request) async {
+          if (!request.url.path.contains(searchAssetUuid(1))) {
+            return http.Response.bytes(searchPng, 200);
+          }
+          asked++;
+          return asked == 1
+              ? searchProblem(
+                  429,
+                  'rate-limited',
+                  headers: {'retry-after': '600'},
+                )
+              : http.Response.bytes(searchPng, 200);
+        };
+        await results(tester);
+
+        await tester.tap(tile(1));
+        await rig.until(() => waiting().evaluate().isNotEmpty, 'the wait');
+        expect(find.text('Retry in 600 s'), findsOneWidget);
+        await backFromPreview(tester);
+
+        clock = clock.add(const Duration(seconds: 100));
+        await openPreview(tester, 1);
+        await rig.until(
+          () => waiting().evaluate().isNotEmpty,
+          'the wait again',
+        );
+        await tester.pump(const Duration(milliseconds: 200));
+        expect(
+          find.text('Retry in 500 s'),
+          findsOneWidget,
+          reason: 'the remaining time, not a fresh one',
+        );
+        expect(previewsOf(1), hasLength(1), reason: 'reopening asked nothing');
+        expect(tester.widget<FilledButton>(retry()).onPressed, isNull);
+        await backFromPreview(tester);
+
+        // A new search is a new generation: the same asset starts afresh.
+        await tester.enterText(find.byType(TextField), 'beach');
+        await tester.testTextInput.receiveAction(TextInputAction.search);
+        await rig.until(() => rig.searches.length == 2, 'the second search');
+        await rig.until(thumbnailsDone, 'its results');
+        await tester.tap(tile(1));
+        await rig.until(
+          () => shownImage().evaluate().isNotEmpty,
+          'the picture',
+        );
+        expect(
+          previewsOf(1),
+          hasLength(2),
+          reason: 'the deadline did not carry over',
+        );
+      },
+    );
+
+    testWidgets(
+      'photos_search_preview_503_and_transport_retry_only_that_asset',
+      (tester) async {
+        await open(tester);
+        var failure = 0;
+        rig.preview = (request) async {
+          if (!request.url.path.contains(searchAssetUuid(1))) {
+            return http.Response.bytes(searchPng, 200);
+          }
+          failure++;
+          return switch (failure) {
+            1 => searchProblem(503, 'unavailable'),
+            2 => throw http.ClientException('connection lost'),
+            _ => http.Response.bytes(searchPng, 200),
+          };
+        };
+        await results(tester);
+        final searches = rig.searches.length;
+        final thumbs = rig.thumbs.length;
+
+        await tester.tap(tile(1));
+        await rig.until(() => retry().evaluate().isNotEmpty, 'the retry');
+        expect(tester.widget<FilledButton>(retry()).onPressed, isNotNull);
+        expect(tile(1), findsOneWidget);
+
+        await tester.tap(retry());
+        await rig.until(() => previewsOf(1).length == 2, 'a transport failure');
+        await rig.until(() => retry().evaluate().isNotEmpty, 'the retry again');
+        expect(previewsOf(1), hasLength(2));
+        expect(shownImage(), findsNothing);
+
+        await tester.tap(retry());
+        await rig.until(
+          () => shownImage().evaluate().isNotEmpty,
+          'the picture',
+        );
+        expect(previewsOf(1), hasLength(3));
+        expect(previewsOf(2), isEmpty, reason: 'no other asset was asked');
+        expect(rig.previews, hasLength(3));
+        expect(
+          rig.searches.length,
+          searches,
+          reason: 'the query is not replayed',
+        );
+        expect(
+          rig.thumbs.length,
+          thumbs,
+          reason: 'no thumbnail was asked again',
+        );
+        await backFromPreview(tester);
+        expect(tile(1), findsOneWidget);
+        expect(tile(2), findsOneWidget);
+      },
+    );
+
+    testWidgets('photos_search_preview_untyped_403_and_404_retry_that_item', (
+      tester,
+    ) async {
+      await open(tester);
+      final ready = <int>{};
+      rig.preview = (request) async {
+        for (final entry in {1: 403, 2: 404}.entries) {
+          if (request.url.path.contains(searchAssetUuid(entry.key)) &&
+              !ready.contains(entry.key)) {
+            return http.Response('', entry.value);
+          }
+        }
+        return http.Response.bytes(searchPng, 200);
+      };
+      await results(tester);
+
+      for (final (n, status) in [(1, 403), (2, 404)]) {
+        await tester.tap(tile(n));
+        await rig.until(
+          () => retry().evaluate().isNotEmpty,
+          'the retry for $status',
+        );
+        expect(
+          tile(n),
+          findsOneWidget,
+          reason: '$status without a type is not a denial',
+        );
+        expect(previewsOf(n), hasLength(1));
+
+        ready.add(n);
+        await tester.tap(retry());
+        await rig.until(
+          () => shownImage().evaluate().isNotEmpty,
+          'the picture after $status',
+        );
+        expect(previewsOf(n), hasLength(2));
+        await backFromPreview(tester);
+        expect(tile(n), findsOneWidget, reason: 'it stays across Back');
+      }
+      expect(rig.searches, hasLength(1));
+    });
   });
 
   group('foreground', () {
