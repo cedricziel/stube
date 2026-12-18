@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:material_ui/material_ui.dart';
 import 'package:stube_ui/stube_ui.dart';
 
@@ -19,6 +20,8 @@ class PhotosLibraryNavigation extends StatefulWidget {
     this.onLibraryReturned,
     this.onLibraryWillHide,
     this.notice,
+    this.searchOffered,
+    this.onSearch,
     super.key,
   });
 
@@ -44,6 +47,12 @@ class PhotosLibraryNavigation extends StatefulWidget {
   /// One account-scoped AppRoot notice, announced once as a live region.
   final String? notice;
 
+  /// Whether the Library offers Search now. Null offers none.
+  final ValueListenable<bool>? searchOffered;
+
+  /// Opens the search screen; the Search action calls it.
+  final VoidCallback? onSearch;
+
   @override
   State<PhotosLibraryNavigation> createState() =>
       _PhotosLibraryNavigationState();
@@ -56,6 +65,30 @@ class _PhotosLibraryNavigationState extends State<PhotosLibraryNavigation> {
   final _albumsController = ScrollController();
   final _libraryVisibility = ValueNotifier(true);
   int _current = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    widget.searchOffered?.addListener(_offerChanged);
+  }
+
+  @override
+  void didUpdateWidget(PhotosLibraryNavigation oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.searchOffered != widget.searchOffered) {
+      oldWidget.searchOffered?.removeListener(_offerChanged);
+      widget.searchOffered?.addListener(_offerChanged);
+    }
+  }
+
+  void _offerChanged() {
+    if (mounted) setState(() {});
+  }
+
+  bool get _searchShown =>
+      _current == 0 &&
+      widget.onSearch != null &&
+      (widget.searchOffered?.value ?? false);
 
   void _selectDestination(int index) {
     if (index == _current) return;
@@ -74,6 +107,7 @@ class _PhotosLibraryNavigationState extends State<PhotosLibraryNavigation> {
 
   @override
   void dispose() {
+    widget.searchOffered?.removeListener(_offerChanged);
     _libraryVisibility.dispose();
     _libraryController.dispose();
     _albumsController.dispose();
@@ -128,6 +162,7 @@ class _PhotosLibraryNavigationState extends State<PhotosLibraryNavigation> {
           ),
         ],
         actions: <Widget>[
+          if (_searchShown) _SearchAction(onPressed: widget.onSearch!),
           _AccountAvatar(name: widget.accountName, onPressed: widget.onAccount),
         ],
       ),
@@ -202,6 +237,19 @@ class _RetainedPages extends StatelessWidget {
       ],
     );
   }
+}
+
+class _SearchAction extends StatelessWidget {
+  const _SearchAction({required this.onPressed});
+
+  final VoidCallback onPressed;
+
+  @override
+  Widget build(BuildContext context) => IconButton(
+    tooltip: 'Search',
+    onPressed: onPressed,
+    icon: const StubeIcon('search'),
+  );
 }
 
 class _AccountAvatar extends StatelessWidget {

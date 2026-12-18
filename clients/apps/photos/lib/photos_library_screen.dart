@@ -1,6 +1,6 @@
 import 'dart:async';
 
-import 'package:flutter/scheduler.dart' show SchedulerPhase;
+import 'package:flutter/scheduler.dart' show SchedulerBinding, SchedulerPhase;
 import 'package:flutter/semantics.dart' show SemanticsService;
 import 'package:material_ui/material_ui.dart';
 import 'package:stube_core/stube_core.dart';
@@ -120,6 +120,7 @@ class PhotosLibraryScreen extends StatefulWidget {
     this.onRefreshStarted,
     this.onDestinationVisibilityChanged,
     this.onReauthenticate,
+    this.readSucceeded,
     super.key,
   }) : assert(renderMonth != null || createThumbnailLoader != null);
 
@@ -169,6 +170,10 @@ class PhotosLibraryScreen extends StatefulWidget {
   /// Opens sign-in again without ending this account's session.
   final VoidCallback? onReauthenticate;
 
+  /// Told whether the bucket list read succeeded in this session, so the app can offer Search
+  /// only after it did. It is only written, and it changes nothing here.
+  final ValueNotifier<bool>? readSucceeded;
+
   @override
   State<PhotosLibraryScreen> createState() => _PhotosLibraryScreenState();
 }
@@ -207,7 +212,25 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
   ValueNotifier<int>? _stillOrderChanges;
   final _previewRetryDeadlines = <String, DateTime>{};
   var _disposedForPreview = false;
-  var _indexAccepted = false;
+  var _indexAcceptedValue = false;
+
+  bool get _indexAccepted => _indexAcceptedValue;
+
+  set _indexAccepted(bool accepted) {
+    _indexAcceptedValue = accepted;
+    final sink = widget.readSucceeded;
+    if (sink == null || sink.value == accepted) return;
+    if (SchedulerBinding.instance.schedulerPhase ==
+        SchedulerPhase.persistentCallbacks) {
+      // Listeners may rebuild: not while the framework is building this very frame.
+      SchedulerBinding.instance.addPostFrameCallback((_) {
+        if (mounted) sink.value = _indexAcceptedValue;
+      });
+    } else {
+      sink.value = accepted;
+    }
+  }
+
   var _clearing = false;
   var _reauthenticationRequired = false;
   var _retryIndex = false;

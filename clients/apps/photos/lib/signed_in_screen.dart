@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:http/http.dart' as http;
 import 'package:material_ui/material_ui.dart';
 import 'package:stube_core/stube_core.dart';
@@ -34,6 +35,8 @@ class SignedInScreen extends StatefulWidget {
     this.libraryContentBuilder,
     this.onLibraryReturned,
     this.onLibraryWillHide,
+    this.searchOffered,
+    this.onSearch,
     this.busy = false,
     super.key,
   });
@@ -76,6 +79,12 @@ class SignedInScreen extends StatefulWidget {
 
   /// Invalidates pending Library work before Albums becomes visible.
   final void Function(AccountSession session)? onLibraryWillHide;
+
+  /// Whether the Library offers Search for [session] now; null offers none.
+  final ValueListenable<bool>? Function(AccountSession session)? searchOffered;
+
+  /// Opens the search screen for [session].
+  final void Function(AccountSession session)? onSearch;
 
   /// Whether an account action is already running.
   final bool busy;
@@ -242,6 +251,10 @@ class _SignedInScreenState extends State<SignedInScreen> {
           onLibraryWillHide: () =>
               widget.onLibraryWillHide?.call(renderedSession),
           notice: notice,
+          searchOffered: widget.searchOffered?.call(renderedSession),
+          onSearch: widget.onSearch == null
+              ? null
+              : () => widget.onSearch!(renderedSession),
         );
       }
     }

@@ -13,6 +13,8 @@ import 'app_storage.dart';
 import 'photos_library_month_loader.dart';
 import 'photos_library_screen.dart';
 import 'photos_library_thumbnail_loader.dart';
+import 'photos_search_offer.dart';
+import 'photos_search_screen.dart';
 import 'server_connect_screen.dart';
 import 'server_switch_dialog.dart';
 import 'sign_in_panel.dart';
@@ -256,6 +258,32 @@ final class DiscoveryView {
   Stream<DiscoverySnapshot> get snapshots => _discovery.snapshots;
 }
 
+/// What the Library's Search action reads for one session: whether the Library's bucket list read
+/// succeeded, and the offer made of that and the coordinator's current snapshot.
+final class _SearchScope {
+  _SearchScope(this.session, DiscoveryView discovery)
+    : libraryRead = ValueNotifier(false) {
+    offer = PhotosSearchOffer(
+      identity: DiscoveryIdentity(
+        origin: session.server.origin,
+        accountKey: session.record.accountKey,
+      ),
+      snapshot: () => discovery.snapshot,
+      snapshots: discovery.snapshots,
+      libraryRead: libraryRead,
+    );
+  }
+
+  final AccountSession session;
+  final ValueNotifier<bool> libraryRead;
+  late final PhotosSearchOffer offer;
+
+  void dispose() {
+    offer.dispose();
+    libraryRead.dispose();
+  }
+}
+
 /// The state of [AppRoot]; public only so tests can read what it keeps.
 class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
   AppStorage? _storage;
@@ -337,6 +365,26 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
   /// The session the coordinator is bound to; showing it again, with a notice, binds nothing.
   AccountSession? _discoverySession;
 
+  _SearchScope? _searchScope;
+
+  /// The Search scope of [session], replaced when another session shows or none does.
+  _SearchScope? _searchScopeOf(AccountSession session) {
+    final kept = _searchScope;
+    if (kept != null && identical(kept.session, session)) return kept;
+    _dropSearchScope();
+    final view = discoveryView;
+    if (view == null) return null;
+    return _searchScope = _SearchScope(session, view);
+  }
+
+  /// Disposes the scope once the frame that may still listen to it is done.
+  void _dropSearchScope() {
+    final dropped = _searchScope;
+    if (dropped == null) return;
+    _searchScope = null;
+    WidgetsBinding.instance.addPostFrameCallback((_) => dropped.dispose());
+  }
+
   /// The origin of the server the person moved to; the next account bound there is the switch.
   Uri? _discoverySwitchedTo;
 
@@ -365,6 +413,8 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
     // The coordinator has no dispose; unbinding abandons the round in flight, so no late reply is
     // applied and nothing is left to send.
     _services?.discovery.unbind(reason: DiscoveryUnbind.signOut);
+    _searchScope?.dispose();
+    _searchScope = null;
     _flow.dispose();
     super.dispose();
   }
@@ -1690,6 +1740,27 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
     }
   }
 
+  /// Pushes the search screen for the active [session]; it reads no more than the Library does.
+  void _openSearch(AccountSession session) {
+    final view = discoveryView;
+    if (view == null || !_isActiveSession(session)) return;
+    final client = PhotosSearchClient(
+      session: session,
+      httpClient: widget.httpClient,
+      isCurrent: () => _isActiveSession(session),
+      searchGeneration: () => 0,
+      snapshot: () => view.snapshot,
+    );
+    unawaited(
+      Navigator.of(context).push<void>(
+        MaterialPageRoute<void>(
+          settings: const RouteSettings(name: 'photos.search'),
+          builder: (_) => PhotosSearchScreen(client: client),
+        ),
+      ),
+    );
+  }
+
   Widget _buildLibraryContent(AccountSession session) {
     final activeSession = session;
     final libraryClient = PhotosLibraryClient(
@@ -1736,6 +1807,7 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
             endSessionOnAuthenticationFailure: false,
           ),
       now: widget.now,
+      readSucceeded: _searchScopeOf(session)?.libraryRead,
       refreshRequest: _libraryRefreshRequestFor(session),
       currentRefreshRequest: () => _libraryRefreshRequestFor(session),
       onRefreshStarted: () => _beginLibraryRefresh(session),
@@ -2103,6 +2175,7 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
   Widget _body(BuildContext context) {
     final services = _services;
     final page = _page;
+    if (page is! _SignedIn) _dropSearchScope();
     return switch (page) {
       _Opening() => const Scaffold(body: StubeLoading(label: 'Opening Photos')),
       _NotPrivate() => _Message(
@@ -2161,6 +2234,8 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
               widget.libraryContentBuilder ?? _buildLibraryContent,
           onLibraryReturned: _onLibraryReturned,
           onLibraryWillHide: _beginLibraryRefresh,
+          searchOffered: (session) => _searchScopeOf(session)?.offer,
+          onSearch: _openSearch,
         ),
     };
   }
