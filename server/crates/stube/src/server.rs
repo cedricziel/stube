@@ -1313,6 +1313,20 @@ async fn start_identity_and_modules<'a>(
     let (identity, bff) =
         start_identity(services, core, identity_config, identity_pages, modules).await?;
     identity_api.set(identity.api_services());
+    if let Some((_, _, _, catalog)) = mcp {
+        // Without it no consent grant records an approval, and `/mcp` answers every
+        // token with 401. Approvals are read live, never through the request path's cache.
+        identity.set_consent_extensions(vec![Arc::new(
+            stube_mcp::consent::Consent::for_catalog(
+                catalog,
+                Arc::new(stube_mcp::approvals::PgApprovals::new(services.db.clone())),
+            )
+            .with_events(Arc::new(ModuleEvents::new(
+                stube_sdk::CORE_ID,
+                Arc::clone(&services.event_types),
+            ))),
+        )]);
+    }
     let sweeper = stube_web::WebSessionSweeper::spawn(&bff);
     let contexts = start_modules(order, sections, services, startup_state.started).await?;
     startup_state

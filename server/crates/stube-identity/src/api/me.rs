@@ -256,7 +256,7 @@ async fn export(
         &mut tx,
         "SELECT json_build_object('client_id', client_id, \
            'household_id', 'stube:core:household:' || household_id, \
-           'scopes', scopes, 'updated_at', updated_at) \
+           'resource', resource, 'scopes', scopes, 'updated_at', updated_at) \
          FROM core.consent_grants WHERE account_id = $1 ORDER BY updated_at, client_id",
         account.id,
     )

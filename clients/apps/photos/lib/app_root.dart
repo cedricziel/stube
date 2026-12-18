@@ -17,11 +17,18 @@ import 'photos_library_thumbnail_loader.dart';
 import 'photos_search_gate.dart';
 import 'photos_search_offer.dart';
 import 'photos_search_screen.dart';
-import 'server_connect_screen.dart';
-import 'server_switch_dialog.dart';
-import 'sign_in_panel.dart';
 import 'signed_in_screen.dart';
-import 'touch_target.dart';
+
+/// What Photos asks the server for when it signs in: its own claimed callback and the scopes of
+/// the modules it shows.
+const photosOAuthApp = OAuthApp(
+  callbackPath: '/oauth/app-callback/photos',
+  modules: ['photos', 'files'],
+);
+
+/// What the connect page says under its heading in Photos.
+const photosConnectIntro =
+    'Enter the address of your Stube server. Your photos stay on it.';
 
 /// What the app has once account storage is granted.
 class _Services {
@@ -1777,6 +1784,7 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
                     constraints: const BoxConstraints(maxWidth: 480),
                     child: SignInPanel(
                       key: const ValueKey<String>('photos-library-reauth'),
+                      app: photosOAuthApp,
                       server: expected.server,
                       title:
                           'Sign in to ${canonicalOrigin(expected.server.origin)}',
@@ -2272,6 +2280,7 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
     VoidCallback? onDecline,
   }) => SignInPanel(
     key: ValueKey(canonicalOrigin(server.origin)),
+    app: photosOAuthApp,
     server: server,
     title: title,
     notice: notice,
@@ -2384,6 +2393,7 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
       _Connect(:final notice, :final back, :final pending) =>
         ServerConnectScreen(
           registry: services!.registry,
+          intro: photosConnectIntro,
           signIn: (server, title, notice, useAnotherAddress) =>
               _panel(services, server, title, notice, useAnotherAddress),
           notice: notice,

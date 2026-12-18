@@ -4,10 +4,12 @@ import 'dart:io' show TlsException;
 import 'package:flutter/semantics.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:stube_core/stube_core.dart';
-import 'package:stube_ui/stube_ui.dart';
 
+import '../layout/stube_action_page.dart';
+import '../layout/touch_target.dart';
+import '../states/stube_message_block.dart';
+import '../theme/tokens.dart';
 import 'server_switch_dialog.dart';
-import 'touch_target.dart';
 
 /// The first screen: the person types the address of their Stube server and the app checks it
 /// (mobile-apps group 17, "Find your Stube").
@@ -19,6 +21,7 @@ class ServerConnectScreen extends StatefulWidget {
   const ServerConnectScreen({
     required this.registry,
     required this.signIn,
+    this.intro = 'Enter the address of your Stube server.',
     this.notice,
     this.onAdded,
     this.onBack,
@@ -40,6 +43,9 @@ class ServerConnectScreen extends StatefulWidget {
     VoidCallback useAnotherAddress,
   )
   signIn;
+
+  /// What the page says under its heading; the app adds what stays on the server, in its own words.
+  final String intro;
 
   /// Why the person is here instead of signed in, when the app sent them back; null otherwise.
   final String? notice;
@@ -256,10 +262,7 @@ class _ServerConnectScreenState extends State<ServerConnectScreen> {
           child: Text('Find your Stube', style: text.titleLarge),
         ),
         SizedBox(height: tokens.space2),
-        Text(
-          'Enter the address of your Stube server. Your photos stay on it.',
-          style: text.bodyLarge,
-        ),
+        Text(widget.intro, style: text.bodyLarge),
         if (widget.notice case final notice?) ...<Widget>[
           SizedBox(height: tokens.space4),
           Semantics(

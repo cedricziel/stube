@@ -9,8 +9,8 @@ pub mod common;
 
 use common::Fixture;
 use common::oauth::{
-    TokenAnswer, WEB, assert_invalid_grant, claims, code_for, exchange, oauth_post, refresh,
-    web_member,
+    Browser, TokenAnswer, WEB, assert_invalid_grant, claims, code_for, exchange, oauth_post,
+    refresh, token_request, web_member,
 };
 use http::{Method, StatusCode};
 use stube_identity::accounts::Accounts;
@@ -25,6 +25,7 @@ const APP_SCOPE: &str = "openid offline_access core:read core:write";
 /// A member signed in to the General app, and the services around it.
 struct Setup {
     fx: Fixture,
+    browser: Browser,
     router: axum::Router,
     service: WebTokenService,
     household: HouseholdId,
@@ -58,6 +59,7 @@ async fn setup() -> Setup {
         refresh_token: answer.str("refresh_token"),
         access_token,
         fx,
+        browser,
         router,
         service,
         household,
@@ -351,4 +353,124 @@ async fn leaving_the_app_households_revokes_a_switched_child() {
             .refresh(switched.refresh_token.unwrap().expose())
             .await,
     );
+}
+
+/// Moves the app family of `refresh_token` to `household` by the RFC 8693
+/// token exchange.
+async fn exchange_into(s: &Setup, refresh_token: &str, household: HouseholdId) -> TokenAnswer {
+    token_request(
+        &s.router,
+        &[
+            (
+                "grant_type",
+                "urn:ietf:params:oauth:grant-type:token-exchange",
+            ),
+            ("client_id", APP_CLIENT_ID),
+            ("subject_token", refresh_token),
+            (
+                "subject_token_type",
+                "urn:ietf:params:oauth:token-type:refresh_token",
+            ),
+            ("household", &household.to_string()),
+        ],
+        None,
+    )
+    .await
+}
+
+#[tokio::test]
+async fn switching_the_app_household_revokes_its_children() {
+    let s = setup().await;
+    let other = s.fx.household("Other").await;
+    s.fx.member(other, s.account, "member").await;
+    let child = s.handoff(&["core:read"]).await.unwrap();
+    let child_refresh = child.refresh_token.unwrap();
+
+    // A second app sign-in of the same account, with a web child of its own.
+    let code = code_for(
+        &s.browser,
+        APP_CLIENT_ID,
+        APP_PRIVATE_USE_REDIRECT,
+        APP_SCOPE,
+        s.household,
+        &[],
+    )
+    .await;
+    let second = exchange(&s.router, APP_CLIENT_ID, APP_PRIVATE_USE_REDIRECT, &code).await;
+    assert_eq!(second.status, StatusCode::OK, "{:?}", second.body);
+    let (second_claims, _) = claims(&second.str("access_token"), &s.fx.jwks().await);
+    let second_sid: Uuid = second_claims["sid"].as_str().unwrap().parse().unwrap();
+    let bystander = s
+        .service
+        .exchange_handoff(second_sid, s.account, s.household, &scopes(&["core:read"]))
+        .await
+        .unwrap();
+
+    // The app moves to the other household.
+    let moved = exchange_into(&s, &s.refresh_token, other).await;
+    assert_eq!(moved.status, StatusCode::OK, "{:?}", moved.body);
+
+    // Its web child still names the old household: it stops at once.
+    assert!(!s.accepted(child.access_token.expose()).await);
+    assert_invalid_grant(&s.service.refresh(child_refresh.expose()).await);
+    // The parent is not revoked; it holds the new household.
+    assert!(s.accepted(&moved.str("access_token")).await);
+    let next = refresh(&s.router, APP_CLIENT_ID, &moved.str("refresh_token")).await;
+    assert_eq!(next.status, StatusCode::OK, "{:?}", next.body);
+    // The other app family and its child are untouched.
+    assert!(s.accepted(&second.str("access_token")).await);
+    assert!(s.accepted(bystander.access_token.expose()).await);
+    s.service
+        .refresh(bystander.refresh_token.unwrap().expose())
+        .await
+        .unwrap();
+    // A new handoff of the moved parent is for its new household only.
+    assert_invalid_grant(&s.handoff(&["core:read"]).await);
+}
+
+#[tokio::test]
+async fn same_household_refresh_keeps_children() {
+    let s = setup().await;
+    let child = s.handoff(&["core:read"]).await.unwrap();
+
+    // Neither a plain refresh nor an exchange that keeps the household
+    // touches the web session.
+    let refreshed = refresh(&s.router, APP_CLIENT_ID, &s.refresh_token).await;
+    assert_eq!(refreshed.status, StatusCode::OK, "{:?}", refreshed.body);
+    let kept = exchange_into(&s, &refreshed.str("refresh_token"), s.household).await;
+    assert_eq!(kept.status, StatusCode::OK, "{:?}", kept.body);
+
+    assert!(s.accepted(child.access_token.expose()).await);
+    s.service
+        .refresh(child.refresh_token.unwrap().expose())
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn reusing_the_parent_refresh_token_revokes_children() {
+    for by_exchange in [false, true] {
+        let s = setup().await;
+        let child = s.handoff(&["core:read"]).await.unwrap();
+        let rotated = refresh(&s.router, APP_CLIENT_ID, &s.refresh_token).await;
+        assert_eq!(rotated.status, StatusCode::OK, "{:?}", rotated.body);
+
+        // The rotated token comes back, at the token endpoint or the exchange.
+        let reused = if by_exchange {
+            exchange_into(&s, &s.refresh_token, s.household).await
+        } else {
+            refresh(&s.router, APP_CLIENT_ID, &s.refresh_token).await
+        };
+        assert_eq!(reused.error(), Some("invalid_grant"), "{:?}", reused.body);
+
+        // The whole app family is revoked, and its web child with it.
+        assert!(!s.accepted(child.access_token.expose()).await);
+        assert_invalid_grant(
+            &s.service
+                .refresh(child.refresh_token.unwrap().expose())
+                .await,
+        );
+        let live = refresh(&s.router, APP_CLIENT_ID, &rotated.str("refresh_token")).await;
+        assert_eq!(live.error(), Some("invalid_grant"), "{:?}", live.body);
+    }
 }

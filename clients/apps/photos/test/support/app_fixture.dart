@@ -149,7 +149,7 @@ class Phone {
   Future<void> dispose() => support.delete(recursive: true);
 
   Future<AppStorage> open() =>
-      AppStorage.open(supportDirectory: () async => support);
+      openPhotosStorage(supportDirectory: () async => support);
 }
 
 /// A server that answers nothing: the app start must not need the network.

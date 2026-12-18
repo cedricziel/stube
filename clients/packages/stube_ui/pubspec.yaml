@@ -12,8 +12,10 @@ dependencies:
   flutter:
     sdk: flutter
   flutter_svg: ^2.6.0
+  http: ^1.7.0
   material_ui: ^1.14.0
   stube_api: ^0.1.0
+  stube_core: ^0.1.0
   stube_tokens: ^0.1.0
 
 dev_dependencies:

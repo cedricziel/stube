@@ -2,6 +2,7 @@ import json
 import os
 import re
 import runpy
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -25,6 +26,9 @@ class PullRequestJobs(unittest.TestCase):
             "clients/apps/general/test/app_test.dart": "dart",
             "server/crates/stube-files/tests/upload.rs": "rust machete",
             "clients/tools/stube_api_gen/test/fixtures/utoipa.json": "dart api rust",
+            "web/packages/sdk/src/contract.ts": "web architecture image dart",
+            "web/packages/sdk/src/index.ts": "rust architecture api image web dart",
+            "server/crates/stube-sdk/src/web_contract.rs": "rust architecture api machete image semver dart",
             "web/packages/sdk/shared-specifiers.json": "rust architecture api image web",
             "openspec/changes/example/tasks.md": "specs",
             "clients/apps/photos/lib/main.dart": "dart architecture",
@@ -66,6 +70,23 @@ class PullRequestJobs(unittest.TestCase):
             )
             jobs = output.decode().removeprefix("jobs=")
             self.assertEqual(set(json.loads(jobs)), {"specs", "architecture", "dart"})
+
+    def test_architecture_owns_the_script_suite_and_spec_check_runs_only_its_own_tests(self):
+        def test_modules(target):
+            dry_run = subprocess.check_output(["make", "-n", "-C", ROOT, target], text=True)
+            modules = set()
+            for line in dry_run.splitlines():
+                words = shlex.split(line)
+                if "unittest" not in words or words[words.index("discover") + 1 : words.index("discover") + 3] != ["-s", "scripts/tests"]:
+                    continue
+                pattern = words[words.index("-p") + 1] if "-p" in words else "test*.py"
+                modules |= {path.name for path in (ROOT / "scripts/tests").glob(pattern)}
+            return modules
+
+        everything = {path.name for path in (ROOT / "scripts/tests").glob("test_*.py")}
+        self.assertEqual(test_modules("architecture"), everything)
+        self.assertEqual(test_modules("spec-check"), {"test_check_requires.py"})
+        self.assertEqual(runpy.run_path(SCRIPT)["affected"]("scripts/check-requires.py"), {"specs"})
 
     def test_required_check(self):
         workflow = (ROOT / ".github/workflows/ci.yml").read_text()

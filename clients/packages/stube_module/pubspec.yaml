@@ -11,8 +11,10 @@ environment:
 dependencies:
   flutter:
     sdk: flutter
+  stube_api: ^0.1.0
 
 dev_dependencies:
   flutter_test:
     sdk: flutter
+  http: ^1.7.0
   lints: ^6.0.0
