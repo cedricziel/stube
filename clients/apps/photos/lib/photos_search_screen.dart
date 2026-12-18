@@ -457,7 +457,7 @@ class _PhotosSearchScreenState extends State<PhotosSearchScreen> {
         skipTraversal: true,
         child: const StubeEmptyState(
           icon: 'search',
-          title: "Search isn't available right now",
+          title: "Search isn't available on this server right now",
         ),
       ),
     ),
