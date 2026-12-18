@@ -149,14 +149,32 @@ await host.open();
    other schemes and the handoff are refused, so nothing replaces the module.
 5. `ModuleBridge` answers the page's messages. `navigate` and the `window`
    members reach the callbacks you pass; `events.subscribe`, `objects.*`,
-   `openModule`, `dnd.offer`, `progress`, `toast` and `background.*` answer
-   `unavailable` and are counted in `unavailableServices`. Nothing pretends they
-   worked.
+   `openModule`, `dnd.offer`, `progress` and `background.*` answer
+   `unavailable` and are counted in `unavailableServices`, as does `toast` until
+   you pass `onToast` (below). Nothing pretends they worked.
 6. `retry()` after `failed` or `signInRequired` takes a new handoff code, reads
    the manifest again and loads a new page; late replies and messages of the
    page it replaces are dropped. `ModuleWebViewHostView` shows the webview with
    the app's `statusBuilder` over it until the module mounted, and passes `retry`
    only in those two states.
+
+`ctx.toast` shows the person what a module did or could not do. Pass the app's
+messenger to the shared notice (`stube_ui`):
+
+```dart
+ModuleWebViewHost(
+  // ...
+  onToast: (message, kind) => showStubeToast(
+    messengerKey.currentState!, // MaterialApp(scaffoldMessengerKey: messengerKey)
+    message,
+    kind: StubeToastKind.values.byName(kind.name),
+  ),
+)
+```
+
+A toast's `action` cannot cross the bridge, so none is shown. A message that is
+empty or longer than 500 characters, or a kind other than `info`, `success` and
+`error`, is refused with `invalid-argument` and never reaches `onToast`.
 
 One host serves one account and household: after `ended`, or when either
 changes, the app builds a new controller, handoff and host and calls
