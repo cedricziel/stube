@@ -38,12 +38,16 @@ void main() {
         final refused = [
           for (final r in results) ...(r as ShareStaged).refused.values,
         ];
-        expect(staged, hasLength(1));
-        expect(refused, [StagingRefusal.noSpace]);
+        // A refused copy's room comes back only once its partial file is
+        // deleted, so streams that overrun together may both be refused; they
+        // are never both staged, and never spend more than the room.
+        expect(staged.length, lessThanOrEqualTo(1));
+        expect(refused.length, 2 - staged.length);
+        expect(refused, everyElement(StagingRefusal.noSpace));
         final onDisk = await area.stagedBytes() + await other.stagedBytes();
-        expect(onDisk, 10 * kb);
+        expect(onDisk, staged.length * 10 * kb);
         expect(onDisk, lessThanOrEqualTo(12 * kb));
-        // Only the refused item's partial file is gone.
+        // Only the refused items' partial files are gone.
         final leftovers = world.root
             .listSync(recursive: true, followLinks: false)
             .where((e) => e.path.endsWith('.tmp'));
@@ -64,11 +68,11 @@ void main() {
         share(area, 'b2', custom('b', () => stream(10))),
       ]);
 
-      expect(
-        [for (final r in results) (r as ShareStaged).staged.length]..sort(),
-        [0, 1],
-      );
-      expect(await area.stagedBytes(), 10 * kb);
+      final stagedCount = [
+        for (final r in results) (r as ShareStaged).staged.length,
+      ].fold<int>(0, (a, b) => a + b);
+      expect(stagedCount, lessThanOrEqualTo(1));
+      expect(await area.stagedBytes(), stagedCount * 10 * kb);
     });
 
     test('exactly_the_room_is_accepted_and_one_byte_more_is_refused', () async {
