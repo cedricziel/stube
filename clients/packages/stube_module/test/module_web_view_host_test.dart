@@ -34,6 +34,7 @@ void main() {
     Duration mountTimeout = const Duration(seconds: 30),
     Duration closeAnswerTimeout = const Duration(seconds: 5),
     void Function(String)? onTitle,
+    void Function(String, ToastKind)? onToast,
   }) => ModuleWebViewHost(
     moduleId: 'files',
     origin: origin,
@@ -47,6 +48,7 @@ void main() {
     onNavigate: (path, {required replace}) =>
         navigations.add('$path replace=$replace'),
     onTitle: onTitle,
+    onToast: onToast,
     mountTimeout: mountTimeout,
     closeAnswerTimeout: closeAnswerTimeout,
   );
@@ -269,6 +271,7 @@ void main() {
       (4, 'objects.open'),
       (5, 'dnd.offer'),
       (6, 'window.setTitle'),
+      (7, 'toast'),
     ]) {
       post({
         'id': id,
@@ -286,7 +289,72 @@ void main() {
       'objects.open': 1,
       'dnd.offer': 1,
       'window.setTitle': 1,
+      'toast': 1,
     });
+    expect(reply('{"id":7}'), contains('"unavailable"'));
+  });
+
+  test('bridge_toast_reaches_the_app_with_its_kind', () async {
+    final toasts = <String>[];
+    final host = make(
+      onToast: (message, kind) => toasts.add('${kind.name}: $message'),
+    );
+    await host.open();
+    await settle();
+
+    // The bytes the real Files bundle posts (web/e2e/files.test.ts).
+    post({
+      'id': 1,
+      'method': 'toast',
+      'args': {'message': 'report.pdf could not be opened.', 'kind': 'error'},
+    });
+    post({
+      'id': 2,
+      'method': 'toast',
+      'args': {'message': 'Link copied.', 'kind': 'info'},
+    });
+    post({
+      'id': 3,
+      'method': 'toast',
+      'args': {'message': 'Scanning.', 'kind': 'success'},
+    });
+    await settle();
+
+    expect(toasts, [
+      'error: report.pdf could not be opened.',
+      'info: Link copied.',
+      'success: Scanning.',
+    ]);
+    expect(reply('{"id":1}'), contains('"result":null'));
+    expect(host.unavailableServices, isEmpty);
+  });
+
+  test('malformed_toast_is_refused_and_shown_nowhere', () async {
+    final toasts = <String>[];
+    final host = make(onToast: (message, kind) => toasts.add(message));
+    await host.open();
+    await settle();
+
+    for (final (id, args) in <(int, Map<String, Object?>)>[
+      (1, {'message': '', 'kind': 'info'}),
+      (2, {'message': 'x' * 501, 'kind': 'info'}),
+      (3, {'message': 'Boom', 'kind': 'fatal'}),
+      (4, {'message': 'Boom'}),
+      (5, {'message': 7, 'kind': 'info'}),
+    ]) {
+      post({'id': id, 'method': 'toast', 'args': args});
+    }
+    await settle();
+
+    expect(toasts, isEmpty);
+    for (var id = 1; id <= 5; id++) {
+      expect(
+        reply('{"id":$id}'),
+        contains('"invalid-argument"'),
+        reason: '$id',
+      );
+    }
+    expect(host.unavailableServices, isEmpty);
   });
 
   test('window_members_with_a_callback_reach_it', () async {

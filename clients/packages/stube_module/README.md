@@ -114,8 +114,27 @@ main barrel like the handoff) follows a `ModuleWebViewHandoff` on one
    task 24.3 routes them.
 4. `ModuleBridge` answers the page's messages. `navigate` and the `window`
    members reach the callbacks you pass; `events.subscribe`, `objects.*`,
-   `openModule`, `dnd.offer`, `progress`, `toast` and `background.*` answer
-   `unavailable` and are counted in `unavailableServices`.
+   `openModule`, `dnd.offer`, `progress` and `background.*` answer
+   `unavailable` and are counted in `unavailableServices`, as does `toast`
+   until you pass `onToast`.
+
+`ctx.toast` shows the person what a module did or could not do. Pass the app's
+messenger to the shared notice (`stube_ui`):
+
+```dart
+ModuleWebViewHost(
+  // ...
+  onToast: (message, kind) => showStubeToast(
+    messengerKey.currentState!, // MaterialApp(scaffoldMessengerKey: messengerKey)
+    message,
+    kind: StubeToastKind.values.byName(kind.name),
+  ),
+)
+```
+
+A toast's `action` cannot cross the bridge, so none is shown. A message that is
+empty or longer than 500 characters, or a kind other than `info`, `success` and
+`error`, is refused with `invalid-argument` and never reaches `onToast`.
 
 One host serves one handoff and one controller: after `ended` or a sign-in the
 app builds new ones.

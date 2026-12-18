@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'contract.dart';
 import 'module_routes.dart';
 
 /// The name of the JavaScript channel the host page posts to.
@@ -9,13 +10,16 @@ const bridgeChannelName = 'StubeBridge';
 /// The largest message the page may post; anything bigger is dropped.
 const _maxMessageLength = 256 * 1024;
 
+/// The longest toast message the app shows.
+const _maxToastLength = 500;
+
 /// What the app does for the members of the module's context that a bundle can
 /// call without any user interface of the app's own.
 ///
 /// Every service the bridge answers with `unavailable` is missing here on
 /// purpose: `events.subscribe`, `objects.*`, `openModule`, `dnd.offer`,
-/// `progress`, `toast` and `background.*` need the app's event stream, object
-/// opener, sheets and progress rows (mobile-apps task 24.3). A window member
+/// `progress` and `background.*` need the app's event stream, object opener,
+/// sheets and progress rows (mobile-apps task 24.3). A window member or `toast`
 /// whose callback is null answers `unavailable` too.
 final class ModuleBridgeHandlers {
   /// Creates the handlers of one mounted module.
@@ -27,6 +31,7 @@ final class ModuleBridgeHandlers {
     this.onTitle,
     this.onBadge,
     this.onClose,
+    this.onToast,
   });
 
   /// The bundle mounted; [route] is the module-relative route it shows.
@@ -52,6 +57,10 @@ final class ModuleBridgeHandlers {
 
   /// `ctx.window.close`: the module asks the app to leave it.
   final void Function()? onClose;
+
+  /// `ctx.toast`: show [message] as a transient notice. The toast's `action`
+  /// closure cannot cross the channel, so only the kind arrives (task 24.3b).
+  final void Function(String message, ToastKind kind)? onToast;
 }
 
 /// The app's end of the `StubeBridge` channel for one module.
@@ -99,7 +108,6 @@ final class ModuleBridge {
     'background.start',
     'background.stop',
     'progress',
-    'toast',
   };
 
   /// Handles one page message; never throws.
@@ -240,6 +248,17 @@ final class ModuleBridge {
         _window(_handlers.onBadge, method)(count as int?);
       case 'window.close':
         _window(_handlers.onClose, method)();
+      case 'toast':
+        final show = _window(_handlers.onToast, method);
+        final kind = ToastKind.values.asNameMap()[args['kind']];
+        if (kind == null) {
+          throw const _Refusal('invalid-argument', 'Not a toast kind');
+        }
+        final message = _text(args, 'message', max: _maxToastLength);
+        if (message.isEmpty) {
+          throw const _Refusal('invalid-argument', 'A toast needs a message');
+        }
+        show(message, kind);
       default:
         if (!_notYetProvided.contains(method)) {
           throw _Refusal('unknown-method', 'Unknown method');

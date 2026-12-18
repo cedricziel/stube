@@ -77,6 +77,7 @@ final class ModuleWebViewHost extends ChangeNotifier {
     this.onTitle,
     this.onBadge,
     this.onClose,
+    this.onToast,
     this.mountTimeout = const Duration(seconds: 30),
     this.closeAnswerTimeout = const Duration(seconds: 5),
   });
@@ -92,6 +93,10 @@ final class ModuleWebViewHost extends ChangeNotifier {
 
   /// `ctx.window.close`; null answers it `unavailable`.
   final void Function()? onClose;
+
+  /// `ctx.toast`: shows the message as a transient notice, for example with
+  /// `showStubeToast`; null answers it `unavailable`, so nothing is hidden.
+  final void Function(String message, ToastKind kind)? onToast;
 
   /// How long the page may take to report `ready` or `failed`.
   final Duration mountTimeout;
@@ -241,6 +246,7 @@ final class ModuleWebViewHost extends ChangeNotifier {
         onTitle: onTitle,
         onBadge: onBadge,
         onClose: onClose,
+        onToast: onToast,
       ),
     );
     _bridge = bridge;
