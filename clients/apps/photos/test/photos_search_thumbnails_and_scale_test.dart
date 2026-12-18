@@ -8,6 +8,7 @@ import 'dart:async';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:material_ui/material_ui.dart';
+import 'package:photos/photos_search_controller.dart';
 import 'package:photos/photos_search_screen.dart';
 import 'package:stube_core/stube_core.dart';
 import 'package:stube_ui/stube_ui.dart';
@@ -118,6 +119,100 @@ void main() {
         await rig.settle();
         expect(thumbsOf(1), hasLength(asked), reason: 'no retry loop');
         expect(rig.searches, hasLength(1), reason: 'the query is not replayed');
+      },
+    );
+
+    testWidgets(
+      'photos_search_a_thumbnail_401_that_arrives_after_a_new_query_is_ignored_and_the_new_results_stay',
+      (tester) async {
+        await open(tester);
+        final late = Completer<http.Response>();
+        rig.thumbnail = (request) =>
+            request.url.path.contains(searchAssetUuid(1))
+            ? late.future
+            : Future.value(http.Response.bytes(searchPng, 200));
+        rig.answer = (request) async =>
+            request.url.queryParameters['query'] == 'sunset'
+            ? searchPage(0, 3)
+            : searchPage(10, 12);
+        await rig.submit('sunset');
+        expect(tile(1), findsOneWidget);
+        await rig.submit('beach');
+        expect(tile(10), findsOneWidget);
+
+        late.complete(searchProblem(401, 'unauthenticated'));
+        await rig.settle();
+
+        expect(find.text('Sign in again to search'), findsNothing);
+        expect(tile(10), findsOneWidget, reason: 'the new results stay');
+        expect(tile(11), findsOneWidget);
+        expect(rig.reauthentications, 0);
+        expect(rig.searches, hasLength(2));
+      },
+    );
+
+    testWidgets(
+      'photos_search_a_thumbnail_401_of_the_current_search_still_asks_the_person_to_sign_in',
+      (tester) async {
+        await open(tester);
+        rig.thumbnail = (request) async =>
+            request.url.path.contains(searchAssetUuid(10))
+            ? searchProblem(401, 'unauthenticated')
+            : http.Response.bytes(searchPng, 200);
+        rig.answer = (request) async =>
+            request.url.queryParameters['query'] == 'sunset'
+            ? searchPage(0, 3)
+            : searchPage(10, 12);
+        await rig.submit('sunset');
+        expect(find.byType(StubeMediaGrid), findsOneWidget);
+
+        await rig.submit('beach', until: find.text('Sign in again to search'));
+
+        expect(find.text('Sign in again to search'), findsOneWidget);
+        expect(find.byType(StubeMediaGrid), findsNothing);
+        expect(
+          rig.reauthentications,
+          0,
+          reason: 'the person signs in; nothing signs out',
+        );
+      },
+    );
+
+    testWidgets(
+      'photos_search_the_controller_ignores_a_reauthentication_of_an_older_generation',
+      (tester) async {
+        await open(tester);
+        rig.answer = (request) async =>
+            request.url.queryParameters['query'] == 'sunset'
+            ? searchPage(0, 3)
+            : searchPage(10, 12);
+        final controller = rig.controller();
+        Future<void> pause() => tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 50)),
+        );
+        controller.submit('sunset');
+        await pause();
+        final older = controller.generation;
+        controller.submit('beach');
+        await pause();
+        expect(controller.phase, PhotosSearchPhase.results);
+        expect(controller.hits, hasLength(2));
+
+        controller.requireReauthentication(older);
+
+        expect(
+          controller.phase,
+          PhotosSearchPhase.results,
+          reason: 'the older image is ignored',
+        );
+        expect(controller.hits, hasLength(2));
+        controller.requireReauthentication(controller.generation);
+        expect(
+          controller.phase,
+          PhotosSearchPhase.reauthenticate,
+          reason: 'the current one is not',
+        );
+        expect(controller.hits, isEmpty);
       },
     );
 

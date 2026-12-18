@@ -48,6 +48,9 @@ class SearchNet extends http.BaseClient {
   int? discoveryStatus;
   var searchUnauthorized = false;
   var searchRateLimited = false;
+
+  /// Answers a search request instead of the default page, when set.
+  Future<http.Response> Function(http.Request request)? searchAnswer;
   var bucketAsks = <String, int>{};
 
   Iterable<http.BaseRequest> get searches =>
@@ -90,6 +93,10 @@ class SearchNet extends http.BaseClient {
       );
     }
     if (path == '/api/v1/search') {
+      final custom = searchAnswer;
+      if (custom != null && request is http.Request) {
+        return _reply(await custom(request));
+      }
       if (searchRateLimited) {
         return _reply(
           searchProblem(429, 'rate-limited', headers: {'retry-after': '600'}),

@@ -426,6 +426,7 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
     unawaited(_gateIdleWatch?.cancel());
     _searchGate.dispose();
     unawaited(_foregroundConfirmed.close());
+    unawaited(_foregroundStarted.close());
     _flow.dispose();
     super.dispose();
   }
@@ -445,12 +446,16 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
 
   StreamSubscription<DiscoverySnapshot>? _gateIdleWatch;
   final _foregroundConfirmed = StreamController<void>.broadcast(sync: true);
+  final _foregroundStarted = StreamController<void>.broadcast(sync: true);
 
   /// Asks discovery again on a return to the foreground, whether or not Search is open, and
   /// applies the result to the gate; a recovering result also tells an open screen to rerun.
   Future<void> _foregroundReturn() async {
     final services = _services;
     if (services == null) return;
+    // An open screen drops what it shows now, whatever discovery does next: a round that is
+    // reused from the coalescing window publishes no pending snapshot to clear it.
+    _foregroundStarted.add(null);
     final trigger = _searchGate.begin();
     final result = await services.discovery.refresh(
       DiscoveryTrigger.foreground,
@@ -473,16 +478,20 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
 
   PhotosSearchGateOutcome? _applyToGate(
     PhotosSearchTrigger trigger,
-    DiscoveryResult result,
-  ) {
-    final page = _page;
+    DiscoveryResult result, {
+    DiscoveryIdentity? identity,
+  }) {
     final view = discoveryView;
-    if (!mounted || page is! _SignedIn || view == null) return null;
-    final session = page.session;
-    final identity = DiscoveryIdentity(
-      origin: session.server.origin,
-      accountKey: session.record.accountKey,
-    );
+    if (!mounted || view == null) return null;
+    if (identity == null) {
+      final page = _page;
+      if (page is! _SignedIn) return null;
+      final session = page.session;
+      identity = DiscoveryIdentity(
+        origin: session.server.origin,
+        accountKey: session.record.accountKey,
+      );
+    }
     return _searchGate.apply(
       trigger,
       result,
@@ -512,7 +521,16 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
         : DiscoveryTrigger.accountChange;
     _discoveryTrigger = trigger;
     _discoveryBound = identity;
-    unawaited(services.discovery.bind(identity, trigger: trigger));
+    // The bind's own result decides the gate, a held bind's included; a later bind, unbind or
+    // trigger makes it stale and it is ignored.
+    final gateTrigger = _searchGate.begin();
+    unawaited(
+      services.discovery
+          .bind(identity, trigger: trigger)
+          .then(
+            (result) => _applyToGate(gateTrigger, result, identity: identity),
+          ),
+    );
   }
 
   /// A signed-out account leaves nothing bound and nothing remembered: no later foreground reaches
@@ -1903,6 +1921,7 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
             now: widget.now,
             gate: _searchGate,
             focusLoadingOnOpen: current.rebound,
+            foregroundStarted: _foregroundStarted.stream,
             foregroundConfirmed: _foregroundConfirmed.stream,
             createClient: (generation) => PhotosSearchClient(
               session: session,

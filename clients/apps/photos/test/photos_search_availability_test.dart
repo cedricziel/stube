@@ -429,6 +429,17 @@ void main() {
         await app.signInAgain(tester);
 
         expect(find.byType(PhotosSearchScreen), findsOneWidget);
+        final gate = app.gate(tester);
+        expect(
+          gate.cannotConfirm,
+          isTrue,
+          reason: "the bind's result is applied",
+        );
+        expect(
+          gate.heldUntil,
+          app.snapshot(tester).retryAt,
+          reason: "copied from the held bind's own result",
+        );
         expect(find.text(_cannotConfirm), findsOneWidget);
         expect(
           find.text(_disabledReason),
@@ -447,6 +458,38 @@ void main() {
           tester.widget<TextField>(find.byType(TextField)).enabled,
           isFalse,
         );
+      },
+    );
+
+    testWidgets(
+      'photos_search_a_held_bind_then_the_release_recovers_the_gate_and_offers_search_again',
+      (tester) async {
+        await app.open(tester);
+        await app.openSearch(tester);
+        await app.holdOrigin(tester);
+        await app.searchUntilSignInIsNeeded(tester, 'sunset');
+        await app.signInAgain(tester);
+        final gate = app.gate(tester);
+        expect(gate.cannotConfirm, isTrue);
+        expect(app.snapshot(tester).confirmation, isNull);
+        final asks = app.discoveryAsks;
+
+        app.clock = app.clock.add(const Duration(minutes: 11));
+        await tester.tap(find.text('Retry'));
+        await elapse(tester);
+        await app.frames(tester);
+
+        expect(
+          app.discoveryAsks,
+          asks + 1,
+          reason: 'past the hold the Retry sends',
+        );
+        expect(app.snapshot(tester).status, DiscoveryStatus.succeeded);
+        expect(gate.cannotConfirm, isFalse);
+        expect(gate.heldUntil, isNull);
+        expect(find.text('Search your photos'), findsOneWidget);
+        await app.back(tester);
+        expect(app.offered, isTrue, reason: 'Search is offered again');
       },
     );
 
@@ -480,7 +523,12 @@ void main() {
 
         expect(gate.cannotConfirm, isFalse, reason: 'the flag starts over');
         expect(gate.heldUntil, isNull);
-        expect(gate.sequence, 0, reason: 'and so does the sequence');
+        expect(
+          gate.sequence,
+          1,
+          reason:
+              "the sequence starts over: the bind's own trigger is the first",
+        );
         expect(
           find.byType(PhotosSearchScreen),
           findsOneWidget,
