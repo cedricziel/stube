@@ -161,12 +161,12 @@ final class ImportPlanner {
     final pending = items.where((i) => _undecided.contains(i.state)).toList();
 
     // Content an earlier run already settled counts for the twins of this run.
-    final seen = <String, String>{
+    final seen = <String, ImportItemRow>{
       for (final i in items)
         if (i.blake3 != null &&
             !_undecided.contains(i.state) &&
             i.state != 'skipped')
-          i.blake3!: i.id,
+          i.blake3!: i,
     };
 
     final open = <String, ImportItemRow>{};
@@ -190,20 +190,22 @@ final class ImportPlanner {
         );
         continue;
       }
-      if (seen.containsKey(hashed)) {
+      final twin = seen[hashed];
+      if (twin != null) {
         await run.write(
           item,
           PlanDecision.duplicate,
-          () => queue.decide(
+          () => queue.decideDuplicate(
             item.id,
             ifCreateKey: item.createKey,
-            state: 'skipped',
-            reason: 'duplicate',
+            blake3: hashed,
+            ofItem: twin.id,
+            ofCreateKey: twin.createKey,
           ),
         );
         continue;
       }
-      seen[hashed] = item.id;
+      seen[hashed] = item;
       open[hashed] = item;
     }
     if (open.isNotEmpty && !run.cancel.isCancelled) {
