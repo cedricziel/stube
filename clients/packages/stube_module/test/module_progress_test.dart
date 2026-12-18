@@ -109,7 +109,13 @@ void main() {
     old.report('upload', _bytes(1, 4, 'Old'));
     fresh.report('upload', _bytes(2, 4, 'New'));
 
+    old.report('upload', _bytes(3, 4, 'Old'));
+    old.report('upload', null);
+    expect(store.entries.map((e) => e.label), ['New']);
+    old.report('upload', _bytes(4, 4, 'Old'));
+    expect(store.entries.map((e) => e.label), ['New']);
     old.clear();
+    expect(notified, 2);
 
     expect(store.entries.map((e) => e.label), ['New']);
   });

@@ -74,6 +74,7 @@ final class ModuleProgressStore extends ChangeNotifier {
   final _rows = <(String, String), _Row>{};
   final _sources = <_Source>{};
   var _order = 0;
+  var _nextSource = 0;
   var _disposed = false;
 
   /// The rows to show, oldest first.
@@ -99,7 +100,7 @@ final class ModuleProgressStore extends ChangeNotifier {
       );
     }
     if (_disposed) throw StateError('The progress store was disposed');
-    final source = _Source(this, moduleId);
+    final source = _Source(this, moduleId, _nextSource++);
     _sources.add(source);
     return source;
   }
@@ -117,12 +118,17 @@ final class ModuleProgressStore extends ChangeNotifier {
   void _report(_Source source, String taskId, TaskProgress? state) {
     if (_disposed || !_sources.contains(source)) return;
     final key = (source.moduleId, taskId);
+    final existing = _rows[key];
+    // A replacement page can reuse a task id while its predecessor winds down.
+    if (existing != null && existing.source.sequence > source.sequence) return;
     final done = state != null && _complete(state);
     if (state == null || done) {
-      if (_rows.remove(key) != null) notifyListeners();
+      if (existing?.source == source) {
+        _rows.remove(key);
+        notifyListeners();
+      }
       return;
     }
-    final existing = _rows[key];
     final row = _Row(
       source,
       ModuleProgressEntry(
@@ -172,7 +178,9 @@ final class _Row {
 }
 
 final class _Source implements ModuleProgressSink {
-  _Source(this._store, this.moduleId);
+  _Source(this._store, this.moduleId, this.sequence);
+
+  final int sequence;
 
   final ModuleProgressStore _store;
   final String moduleId;
