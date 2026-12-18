@@ -387,7 +387,8 @@ Future<Uint8List> _thumbnail(String seed) async {
   final canvas = ui.Canvas(recorder);
   final id = _syntheticThumbnailColors.keys.firstWhere(seed.contains);
   canvas.drawColor(ui.Color(_syntheticThumbnailColors[id]!), ui.BlendMode.src);
-  final paint = ui.Paint()..color = const ui.Color(0xfff5e6ca);
+  // The synthetic scene's light shapes take the theme's surface, not a literal colour.
+  final paint = ui.Paint()..color = StubeTheme.light().colorScheme.surface;
   canvas.drawCircle(const ui.Offset(22, 24), 12, paint);
   canvas.drawRect(const ui.Rect.fromLTWH(34, 30, 22, 25), paint);
   final picture = recorder.endRecording();
