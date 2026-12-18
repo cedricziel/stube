@@ -137,6 +137,15 @@ verification remains **PENDING**.
 - **Order.** Items come newest first. On Android the order is by when each item
   entered MediaStore, so it is approximate; check a photo taken long ago and
   saved today.
+- **Android volumes (PENDING, nothing here has been compiled or run on a
+  device).** `MediaStoreBridgePlugin.kt` lists `getExternalVolumeNames` with
+  `getVersion(volume)` and reads each volume's photos and videos. With an SD
+  card or secondary volume mounted, check: both volumes' items appear merged by
+  when they entered MediaStore; the same `_ID` on two volumes gives two
+  different `local_id`s; unmounting the card mid-scan skips it without marking
+  its rows missing; Android 10 (the sort-order `LIMIT` form) and 11 and newer
+  (`QUERY_ARG_LIMIT`) both page without repeats; with partial access only the
+  selected items appear.
 - **Undated and unusual items.** Items without a creation date, very small or
   very large images, and very short and very long videos all appear.
 - **Hidden items (iOS).** Hidden photos are not listed, a known gap awaiting a
