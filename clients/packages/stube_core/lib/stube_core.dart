@@ -5,6 +5,7 @@ export 'package:stube_api/stube_api.dart'
     show
         ModuleItem,
         ModulesPage,
+        MyHousehold,
         PhotosAlbumAssetPage,
         PhotosAlbumPage,
         PhotosAlbumSummary,
@@ -24,6 +25,7 @@ export 'src/event_stream/event_stream.dart';
 export 'src/household_modules_client.dart';
 export 'src/household_scope.dart';
 export 'src/lock_file.dart';
+export 'src/my_households_client.dart';
 export 'src/oauth_client.dart';
 export 'src/openid_metadata.dart';
 export 'src/owner_album_contents_client.dart';

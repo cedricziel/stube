@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:stube_core/stube_core.dart';
 import 'package:stube_ui/stube_ui.dart';
 
+import '../household_switcher.dart';
 import '../signed_in_page.dart';
 
 /// What General shows for a signed-in account: the household's modules as destinations, sorted
@@ -55,6 +56,10 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
   StubeProblem? _problem;
   String _open = _settingsId;
   int _generation = 0;
+  bool _refreshPending = false;
+
+  /// The household a switch is moving to; the page is covered until the exchange answers.
+  MyHousehold? _switching;
 
   @override
   void initState() {
@@ -85,6 +90,8 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
   }
 
   Future<void> _refresh() async {
+    _refreshPending = true;
+    if (_switching != null) return;
     final generation = ++_generation;
     final client = HouseholdModulesClient(
       session: widget.session,
@@ -109,9 +116,54 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
         ),
       );
       return;
+    } finally {
+      if (generation == _generation) _refreshPending = false;
     }
     if (!mounted || generation != _generation) return;
     _loaded(found);
+  }
+
+  /// Moves the account to [target] and, once the server moved the token, drops everything read
+  /// for the old household and reads the new household's modules.
+  ///
+  /// Ignore old replies as soon as the switch starts. Even a denied list request must
+  /// leave the switching screen in place until the exchange settles.
+  Future<HouseholdSwitch> _switchHousehold(MyHousehold target) async {
+    if (_switching != null) return HouseholdSwitch.failed;
+    _generation++;
+    setState(() => _switching = target);
+    HouseholdSwitch outcome;
+    try {
+      outcome = await widget.session.tokens.switchHousehold(target.id);
+    } on Object {
+      outcome = HouseholdSwitch.failed;
+    }
+    if (!mounted) return outcome;
+    switch (outcome) {
+      case HouseholdSwitch.switched:
+        setState(() {
+          _switching = null;
+          _modules = null;
+          _problem = null;
+          _open = _settingsId;
+        });
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text('Switched to ${target.name}')));
+      case HouseholdSwitch.notAMember:
+        setState(() => _switching = null);
+      case HouseholdSwitch.failed:
+        setState(() => _switching = null);
+        if (widget.session.tokens.serverConfirmedRevocation) {
+          await _endSession(widget.session);
+          return outcome;
+        }
+    }
+    // Resume any missed foreground refresh against the household that is active now.
+    if (outcome == HouseholdSwitch.switched || _refreshPending) {
+      unawaited(_refresh());
+    }
+    return outcome;
   }
 
   bool _mustSignInAgain(StubeProblem problem) =>
@@ -190,12 +242,20 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
       session: widget.session,
       sessions: widget.sessions,
       onSignedOut: widget.onSignedOut,
+      household: HouseholdSwitcher(
+        key: ValueKey(widget.session.record.accountKey),
+        session: widget.session,
+        httpClient: widget.httpClient,
+        switchTo: _switchHousehold,
+        onSignInAgain: widget.onSignInAgain,
+        onAuthenticationFailure: _endSession,
+      ),
       intro: modules.isEmpty
           ? 'No apps are turned on for this household.'
           : null,
     );
     // A bar needs two destinations; a household with no apps has only Settings to show.
-    if (modules.isEmpty) return settings;
+    if (modules.isEmpty) return _whileSwitching(settings);
     final destinations = <StubeDestination>[
       for (final module in modules)
         StubeDestination(
@@ -216,10 +276,37 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
     ];
     final ids = [for (final module in modules) module.id, _settingsId];
     final current = ids.indexOf(_open).clamp(0, ids.length - 1);
-    return StubeScaffold(
-      destinations: destinations,
-      current: current,
-      onSelected: (index) => setState(() => _open = ids[index]),
+    return _whileSwitching(
+      StubeScaffold(
+        destinations: destinations,
+        current: current,
+        onSelected: (index) => setState(() => _open = ids[index]),
+      ),
+    );
+  }
+
+  /// Covers [page] while a switch runs, so nothing of the old household can be read or acted on
+  /// (Sign out included) until the token has moved or the switch has failed.
+  Widget _whileSwitching(Widget page) {
+    final target = _switching;
+    return Stack(
+      children: <Widget>[
+        Positioned.fill(
+          child: ExcludeFocus(
+            excluding: target != null,
+            child: ExcludeSemantics(excluding: target != null, child: page),
+          ),
+        ),
+        if (target != null)
+          Positioned.fill(
+            child: AbsorbPointer(
+              child: Material(
+                color: Theme.of(context).colorScheme.surface,
+                child: StubeLoading(label: 'Switching to ${target.name}…'),
+              ),
+            ),
+          ),
+      ],
     );
   }
 }
