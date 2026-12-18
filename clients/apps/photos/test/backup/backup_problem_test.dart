@@ -110,18 +110,30 @@ void main() {
       expect((outcome as WaitFor).wait, const Duration(seconds: 7));
     });
 
-    test('retry_after_beyond_the_cap_waits_the_cap', () {
-      final outcome = classifyBackupProblem(
-        _problem(429, _rateLimited, retryAfter: const Duration(days: 2)),
-        attempt: 0,
-        backoff: backoff,
-        jitter: unit(0),
-      );
-      expect((outcome as WaitFor).wait, backoff.cap);
+    test('a_long_retry_after_is_honoured_not_capped', () {
+      for (final problem in [
+        _problem(429, _rateLimited, retryAfter: const Duration(seconds: 3600)),
+        _problem(503, _notReady, retryAfter: const Duration(seconds: 3600)),
+      ]) {
+        final outcome = classifyBackupProblem(
+          problem,
+          attempt: 0,
+          backoff: backoff,
+          jitter: unit(0),
+        );
+        outcome as WaitFor;
+        expect(outcome.wait, const Duration(seconds: 3600));
+        expect(outcome.askedByServer, isTrue);
+        expect(outcome.wait, greaterThan(backoff.cap));
+      }
     });
 
     test('a_zero_or_missing_retry_after_backs_off_instead', () {
-      for (final retryAfter in <Duration?>[null, Duration.zero]) {
+      for (final retryAfter in <Duration?>[
+        null,
+        Duration.zero,
+        const Duration(seconds: -5),
+      ]) {
         final outcome = classifyBackupProblem(
           _problem(503, _notReady, retryAfter: retryAfter),
           attempt: 2,

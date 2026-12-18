@@ -1,7 +1,5 @@
 import 'package:stube_core/stube_core.dart';
 
-import '../photos_search_retry_after.dart';
-
 /// Which quota level a 507 says is exhausted.
 enum StorageScope {
   /// The person's own quota.
@@ -46,7 +44,8 @@ final class SkipTooLarge extends ProblemOutcome {
   final int? limit;
 }
 
-/// Wait [wait], then send the same request again. Nothing counts against the item.
+/// Wait [wait], then send the same request again. Nothing counts against the item. A wait the
+/// server asked for is never shortened; only the backoff is capped.
 final class WaitFor extends ProblemOutcome {
   /// A wait of [wait]; [askedByServer] is true when it is the server's `Retry-After`.
   const WaitFor(this.wait, {required this.askedByServer});
@@ -118,8 +117,10 @@ ProblemOutcome? classifyBackupProblem(
     case 413:
       return SkipTooLarge(limit: uploadLimit);
     case 429 || 503:
-      final asked = clampRetryAfter(problem.retryAfter, cap: backoff.cap);
-      return asked == null || asked == Duration.zero
+      // The server's own wait is honoured whatever its length: only a missing, zero or
+      // negative one (a header that did not parse) falls back to the backoff.
+      final asked = problem.retryAfter;
+      return asked == null || asked <= Duration.zero
           ? backOff()
           : WaitFor(asked, askedByServer: true);
     case 409 when problem.type == 'urn:stube:problem:conflict':
