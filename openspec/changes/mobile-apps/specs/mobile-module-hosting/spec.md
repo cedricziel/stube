@@ -195,6 +195,50 @@ The bridge SHALL implement `ctx.toast(message, {kind})` by showing the message a
 - **WHEN** the owner of the host passes no toast callback
 - **THEN** the bridge answers `unavailable` and counts the call, so the missing service stays visible
 
+### Requirement: A module opens its own objects in the app
+
+The bridge SHALL implement `ctx.objects.open` for an object the module itself shows: it SHALL look the object up by its global id alone, choose among that module's own manifest handlers, push the route to the page and record the step in the app's back stack. It SHALL ignore anything else the page supplies, refuse an object the household cannot see or another module shows, and open nothing once the session it asked in has ended.
+
+#### Scenario: Open a file and return to its folder
+
+- **WHEN** the person is in a folder of the files bundle and opens `notes.txt`, and object resolution reports `notes.txt` as a visible `files/file` of type `text/plain`
+- **THEN** the page shows the file in Files' own viewer with its text, the app's back stack holds the folder and then the file, and the system back gesture shows the same folder again
+
+#### Scenario: Open an image
+
+- **WHEN** the person opens `photo.png` from a folder of the files bundle
+- **THEN** the page shows the image in Files' own viewer and the back gesture returns to the folder, even when another enabled module handles `image/*`
+
+#### Scenario: The page names an object the person cannot see
+
+- **WHEN** a bundle calls `ctx.objects.open` with an id that object resolution does not report, or that it rejects as invalid
+- **THEN** the call rejects with `not-found`, the route and the back stack do not change, no detail of the lookup reaches the page, and the files bundle toasts "<name> could not be opened."
+
+#### Scenario: The page supplies its own reference
+
+- **WHEN** a bundle passes a reference whose `type`, `mime` or `deepLink` differ from what object resolution reports
+- **THEN** only its `id` is used and the object opens where the manifest says it opens
+
+#### Scenario: Another module shows the object
+
+- **WHEN** a bundle calls `ctx.objects.open` for a visible object whose deep link belongs to another module
+- **THEN** the call rejects with `unsupported` and nothing opens, until the app's own router opens other modules (task 24.3)
+
+#### Scenario: A route outside the module
+
+- **WHEN** a handler or deep link of the manifest would route outside the module's own paths
+- **THEN** the call fails and nothing opens
+
+#### Scenario: The session ends during the lookup
+
+- **WHEN** the web session ends, the household changes or the host is disposed before the lookup answers
+- **THEN** nothing opens and nothing is pushed to the page
+
+#### Scenario: Not mounted or no lookup
+
+- **WHEN** a bundle calls `ctx.objects.open` before it reported `ready`, or the owner of the host passes no lookup
+- **THEN** the bridge answers `out-of-order`, or `unavailable` and counts the call
+
 ### Requirement: Contract versions are checked before mounting
 
 The app SHALL compare the bundle's `contract` range from the UI manifest with the bridge's contract version before loading the bundle, and SHALL NOT mount a bundle whose range the bridge does not satisfy.
