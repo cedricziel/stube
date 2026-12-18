@@ -66,8 +66,35 @@ final class MediaStoreVolumeChanged extends MediaStorePage {
   const MediaStoreVolumeChanged();
 }
 
+/// What opening one item for reading answered.
+sealed class MediaStoreOpen {
+  const MediaStoreOpen();
+}
+
+/// The item is open; read it through [handle] and close it.
+final class MediaStoreOpened extends MediaStoreOpen {
+  /// An open item under [handle].
+  const MediaStoreOpened(this.handle);
+
+  /// The native stream's handle.
+  final int handle;
+}
+
+/// The volume is not listed or its version is not the one the call named.
+final class MediaStoreOpenVolumeChanged extends MediaStoreOpen {
+  /// The volume's namespace is gone.
+  const MediaStoreOpenVolumeChanged();
+}
+
+/// The store cannot hand out the item's original bytes (an image's location
+/// metadata would be redacted without the media-location permission).
+final class MediaStoreOriginalUnavailable extends MediaStoreOpen {
+  /// Reading would not give the original.
+  const MediaStoreOriginalUnavailable();
+}
+
 /// The Kotlin side of the backup's Android library read: which volumes there
-/// are and a volume's photos and videos, nothing else. It cannot ask for
+/// are, a volume's photos and videos, and one item's bytes. It cannot ask for
 /// access; with a selection (partial access) MediaStore itself returns only
 /// the selected items.
 abstract interface class MediaStoreBridge {
@@ -82,6 +109,23 @@ abstract interface class MediaStoreBridge {
     required int offset,
     required int limit,
   });
+
+  /// Opens item [mediaId] of [volume] through that volume's own content URI
+  /// (the video's when [video], else the image's), only while the volume's
+  /// version is still [version]; the original bytes, never a redacted copy.
+  Future<MediaStoreOpen> open({
+    required String volume,
+    required String version,
+    required int mediaId,
+    required bool video,
+  });
+
+  /// Up to [max] more bytes of an open item; empty at its end, null when the
+  /// volume's version changed since it was opened.
+  Future<Uint8List?> read(int handle, {required int max});
+
+  /// Releases [handle]; safe to call again.
+  Future<void> close(int handle);
 }
 
 /// [MediaStoreBridge] over the app's own method channel
@@ -135,6 +179,43 @@ final class MethodChannelMediaStoreBridge implements MediaStoreBridge {
             },
     ]);
   }
+
+  @override
+  Future<MediaStoreOpen> open({
+    required String volume,
+    required String version,
+    required int mediaId,
+    required bool video,
+  }) async {
+    final answer = await _channel.invokeMapMethod<String, Object?>('open', {
+      'volume': volume,
+      'version': version,
+      'id': mediaId,
+      'video': video,
+    });
+    if (answer?['handle'] case final int handle) {
+      return MediaStoreOpened(handle);
+    }
+    if (answer?['original'] == false) {
+      return const MediaStoreOriginalUnavailable();
+    }
+    return const MediaStoreOpenVolumeChanged();
+  }
+
+  @override
+  Future<Uint8List?> read(int handle, {required int max}) async {
+    final answer = await _channel.invokeMapMethod<String, Object?>('read', {
+      'handle': handle,
+      'max': max,
+    });
+    return answer?['bytes'] is Uint8List
+        ? answer!['bytes']! as Uint8List
+        : null;
+  }
+
+  @override
+  Future<void> close(int handle) =>
+      _channel.invokeMethod<void>('close', {'handle': handle});
 }
 
 MediaStoreRow? _row(Map<Object?, Object?> raw) {

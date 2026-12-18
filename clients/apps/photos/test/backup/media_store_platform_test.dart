@@ -12,73 +12,8 @@ import 'package:photos/backup/media_store_platform.dart';
 import 'package:photos/backup/photo_library_platform.dart';
 import 'package:photos/backup/photo_manager_library_source.dart';
 
+import 'support/fake_media_store.dart';
 import 'support/fake_photo_library_platform.dart';
-
-MediaStoreRow row(
-  int id,
-  String name, {
-  required int added,
-  bool video = false,
-  int modified = 1772409600,
-  int? taken,
-}) => MediaStoreRow(
-  mediaId: id,
-  isVideo: video,
-  displayName: name,
-  dateAddedSeconds: added,
-  dateModifiedSeconds: modified,
-  dateTakenMillis: taken,
-);
-
-/// What the Kotlin side promises: rows of one volume under the version it was
-/// asked about, newest first (`date_added DESC, _id DESC`), or "changed".
-final class FakeMediaStore implements MediaStoreBridge {
-  FakeMediaStore(this.volumeList, this.rows);
-
-  List<MediaStoreVolume> volumeList;
-  final Map<String, List<MediaStoreRow>> rows;
-  final List<String> calls = [];
-
-  /// Volume name → how many page calls it answers before its version moves on.
-  final Map<String, int> versionChangesAfter = {};
-  Object? volumesFailure;
-
-  @override
-  Future<List<MediaStoreVolume>> volumes() async {
-    calls.add('volumes');
-    final failure = volumesFailure;
-    if (failure != null) throw failure;
-    return volumeList;
-  }
-
-  @override
-  Future<MediaStorePage> page({
-    required String volume,
-    required String version,
-    required int offset,
-    required int limit,
-  }) async {
-    calls.add('page:$volume:$version:$offset:$limit');
-    final left = versionChangesAfter[volume];
-    if (left != null) {
-      if (left <= 0) return const MediaStoreVolumeChanged();
-      versionChangesAfter[volume] = left - 1;
-    }
-    final listed = volumeList.where((v) => v.name == volume).toList();
-    if (listed.isEmpty || listed.single.version != version) {
-      return const MediaStoreVolumeChanged();
-    }
-    final all = [...?rows[volume]]
-      ..sort((a, b) {
-        final byDate = b.dateAddedSeconds.compareTo(a.dateAddedSeconds);
-        return byDate != 0 ? byDate : b.mediaId.compareTo(a.mediaId);
-      });
-    final end = offset + limit > all.length ? all.length : offset + limit;
-    return MediaStoreRows(
-      offset >= all.length ? const [] : all.sublist(offset, end),
-    );
-  }
-}
 
 const primary = MediaStoreVolume(name: 'external_primary', version: '1337');
 const card = MediaStoreVolume(name: '0A1B-2C3D', version: '77');
