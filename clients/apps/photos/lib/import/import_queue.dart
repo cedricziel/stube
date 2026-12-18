@@ -393,6 +393,50 @@ final class ImportQueue {
     );
   }
 
+  /// Records that [itemId] repeats the bytes of [ofItem] and is left out, only
+  /// if [ofItem] still stands for those bytes.
+  ///
+  /// The judgement was made against a snapshot of the share. Inside the write
+  /// the representative is read again: it must be another item of the same
+  /// batch that still has [ofCreateKey] (it was not restaged since), still has
+  /// [blake3], and is not itself skipped. Otherwise nothing is written
+  /// ([PlanWrite.stale]) and the twin stays undecided for the next run, which
+  /// elects a representative from what the batch holds then. The twin must also
+  /// still hold [blake3] and [ifCreateKey].
+  Future<PlanWrite> decideDuplicate(
+    String itemId, {
+    required String ifCreateKey,
+    required String blake3,
+    required String ofItem,
+    required String ofCreateKey,
+  }) => _tx(() async {
+    final row = await _requireItem(itemId);
+    if (row.createKey != ifCreateKey) return PlanWrite.stale;
+    if (!_undecidedStates.contains(row.state)) return PlanWrite.alreadyDecided;
+    if (row.blake3 != blake3) return PlanWrite.stale;
+    final twin = await (_db.select(
+      _db.importItems,
+    )..where((i) => i.id.equals(ofItem) & _ownItem(i))).getSingleOrNull();
+    if (twin == null ||
+        twin.id == itemId ||
+        twin.batchId != row.batchId ||
+        twin.createKey != ofCreateKey ||
+        twin.blake3 != blake3 ||
+        twin.state == 'skipped') {
+      return PlanWrite.stale;
+    }
+    await _update(
+      itemId,
+      const ImportItemsCompanion(
+        state: Value('skipped'),
+        reason: Value('duplicate'),
+      ),
+    );
+    return PlanWrite.applied;
+  });
+
+  static const _undecidedStates = ['staged', 'hashing'];
+
   /// Records that the library holds [itemId]'s bytes as [assetId]: `done`, or
   /// `adding_to_album` when the batch has an album *now*. The album is read in
   /// the same transaction as the write, so a change of album while the lookup
@@ -442,8 +486,14 @@ final class ImportQueue {
   /// upload key and path, rename key, file and asset ids, album flag and
   /// attempts, and draws new create and add keys. No key of the old bytes
   /// survives next to the new ones.
+  ///
+  /// The bytes the item held may have been the only reason other items of the
+  /// batch were left out as their twins. In the same transaction, when no other
+  /// item of the batch still holds those bytes unskipped, every such twin goes
+  /// back to `staged` with its hash kept, and the next plan elects a new
+  /// representative.
   Future<void> restage(String itemId, {required int size}) => _tx(() async {
-    await _requireItem(itemId);
+    final old = await _requireItem(itemId);
     final createKey = await _freshKey(const {});
     final addKey = await _freshKey({createKey});
     await _update(
@@ -466,7 +516,44 @@ final class ImportQueue {
         keyReplaced: const Value('restaged'),
       ),
     );
+    final oldHash = old.blake3;
+    if (oldHash != null) {
+      await _reopenTwins(old.batchId, oldHash, except: itemId);
+    }
   });
+
+  // Twins left out because of [hash] go back to staged unless another item
+  // other than [except] still holds those bytes without being skipped.
+  Future<void> _reopenTwins(
+    String batchId,
+    String hash, {
+    required String except,
+  }) async {
+    final holders =
+        await (_db.select(_db.importItems)..where(
+              (i) =>
+                  i.batchId.equals(batchId) &
+                  i.blake3.equals(hash) &
+                  i.id.equals(except).not() &
+                  _ownItem(i),
+            ))
+            .get();
+    if (holders.any((i) => i.state != 'skipped')) return;
+    await (_db.update(_db.importItems)..where(
+          (i) =>
+              i.batchId.equals(batchId) &
+              i.blake3.equals(hash) &
+              i.state.equals('skipped') &
+              i.reason.equals('duplicate') &
+              _ownItem(i),
+        ))
+        .write(
+          const ImportItemsCompanion(
+            state: Value('staged'),
+            reason: Value(null),
+          ),
+        );
+  }
 
   /// Gives [itemId] a new key for the album add, for a changed destination (a
   /// new album). Nothing else of the row changes. Returns the new key.
