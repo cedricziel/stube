@@ -42,6 +42,15 @@ http.Response _problemResponse(
 
 String _urn(String name) => 'urn:stube:problem:$name';
 
+http.Response _modules(Map<String, bool> enabledById) => _json({
+  'items': [
+    for (final MapEntry(:key, :value) in enabledById.entries)
+      {'id': key, 'enabled': value, 'protocols': <String>[], 'version': '1'},
+  ],
+});
+
+const _modulesPath = '/api/v1/household/modules';
+
 Future<PhotosSearchFailure> _failureOf(Future<Object?> call) async {
   try {
     await call;
@@ -776,6 +785,202 @@ void main() {
       expect(failure.retryable, isTrue, reason: key);
     }
   });
+
+  test('search_any_404_on_search_or_probe_is_a_generic_error', () async {
+    for (final key in ['404 about:blank', '404 bare', '404 typed not-found']) {
+      answer = (_) async => untyped[key]!;
+      expect(
+        (await failureOfSearch()).kind,
+        PhotosSearchFailureKind.generic,
+        reason: key,
+      );
+      answer = (request) async =>
+          request.url.path == _modulesPath ? untyped[key]! : _page([]);
+      expect(
+        (await failureOfSearch()).kind,
+        PhotosSearchFailureKind.generic,
+        reason: 'probe $key',
+      );
+    }
+  });
+
+  // The probe: an empty first page asks the household module list, once.
+  void emptyFirstPage(http.Response Function() modules) =>
+      answer = (request) async =>
+          request.url.path == _modulesPath ? modules() : _page([]);
+
+  Future<PhotosSearchFailure> probeFailure(http.Response Function() modules) {
+    emptyFirstPage(modules);
+    return failureOfSearch();
+  }
+
+  test(
+    'search_empty_first_page_probes_household_modules_not_library_buckets',
+    () async {
+      emptyFirstPage(() => _modules({'photos': true}));
+      final first = await client().search(query: 'sunset');
+      expect(first.hits, isEmpty);
+      expect(seen.map((r) => r.url.path), ['/api/v1/search', _modulesPath]);
+      expect(seen.last.method, 'GET');
+      expect(seen.map((r) => r.url.path).join(), isNot(contains('library')));
+
+      seen.clear();
+      final continuation = await client().search(query: 'sunset', cursor: 'c1');
+      expect(continuation.emptiness, isNull, reason: 'never on a continuation');
+      expect(seen, hasLength(1));
+
+      seen.clear();
+      answer = (_) async => _page(['stube:photos:asset:$_uuid']);
+      expect((await client().search(query: 'sunset')).emptiness, isNull);
+      expect(seen, hasLength(1), reason: 'a page with hits is not probed');
+    },
+  );
+
+  test('search_probe_photos_listed_means_no_matches', () async {
+    emptyFirstPage(() => _modules({'files': true, 'photos': true}));
+    expect(
+      (await client().search(query: 'sunset')).emptiness,
+      PhotosSearchEmptiness.noMatches,
+    );
+  });
+
+  test('search_probe_photos_absent_means_disabled', () async {
+    emptyFirstPage(() => _modules({'files': true}));
+    expect(
+      (await client().search(query: 'sunset')).emptiness,
+      PhotosSearchEmptiness.disabled,
+    );
+  });
+
+  test('search_probe_manager_enabled_false_means_disabled', () async {
+    emptyFirstPage(() => _modules({'photos': false}));
+    expect(
+      (await client().search(query: 'sunset')).emptiness,
+      PhotosSearchEmptiness.disabled,
+    );
+  });
+
+  test('search_probe_401_clears_without_signing_out', () async {
+    var reauthentications = 0;
+    answer = (request) async => request.url.path == _modulesPath
+        ? _problemResponse(401, _urn('unauthenticated'))
+        : _page([]);
+    final failure = await _failureOf(
+      client(onReauthenticationRequired: (_) async => reauthentications++)
+          .search(query: 'sunset'),
+    );
+    expect(failure.kind, PhotosSearchFailureKind.reauthenticationRequired);
+    expect(reauthentications, 1);
+    expect(current, isTrue, reason: 'the session was not ended');
+  });
+
+  test(
+    'search_probe_429_retries_after_retry_after_and_is_not_no_matches',
+    () async {
+      final failure = await probeFailure(
+        () => _problemResponse(
+          429,
+          _urn('rate-limited'),
+          headers: {'retry-after': '3'},
+        ),
+      );
+      expect(failure.kind, PhotosSearchFailureKind.rateLimited);
+      expect(failure.retryAfter, const Duration(seconds: 3));
+      expect(seen, hasLength(2), reason: 'one search and one probe, no retry');
+    },
+  );
+
+  test('search_probe_503_unavailable_retries_and_is_not_no_matches', () async {
+    final failure = await probeFailure(
+      () => _problemResponse(503, _urn('unavailable')),
+    );
+    expect(failure.kind, PhotosSearchFailureKind.unavailable);
+    expect(failure.retryable, isTrue);
+    expect(seen, hasLength(2));
+  });
+
+  test(
+    'search_probe_transport_failure_retries_and_is_not_no_matches',
+    () async {
+      final failure = await probeFailure(
+        () => throw http.ClientException('reset'),
+      );
+      expect(failure.kind, PhotosSearchFailureKind.unavailable);
+      expect(failure.retryable, isTrue);
+      expect(seen, hasLength(2));
+    },
+  );
+
+  test(
+    'search_probe_untyped_403_and_404_never_infer_disabled_or_denied',
+    () async {
+      for (final key in [
+        '403 about:blank',
+        '403 bare',
+        '404 about:blank',
+        '404 bare',
+      ]) {
+        final failure = await probeFailure(() => untyped[key]!);
+        expect(failure.kind, PhotosSearchFailureKind.generic, reason: key);
+      }
+    },
+  );
+
+  test(
+    'search_probe_typed_403_forbidden_or_household_required_is_denied',
+    () async {
+      for (final name in ['forbidden', 'household-required']) {
+        final failure = await probeFailure(
+          () => _problemResponse(403, _urn(name)),
+        );
+        expect(failure.kind, PhotosSearchFailureKind.denied, reason: name);
+        expect(failure.retryable, isFalse);
+      }
+    },
+  );
+
+  test('search_probe_non_json_body_is_retryable', () async {
+    for (final key in ['502 proxy page', '200 proxy page']) {
+      final failure = await probeFailure(() => untyped[key]!);
+      expect(failure.kind, PhotosSearchFailureKind.generic, reason: key);
+      expect(failure.retryable, isTrue, reason: key);
+    }
+  });
+
+  test('search_probe_result_after_generation_change_is_discarded', () async {
+    final reply = Completer<http.Response>();
+    answer = (request) => request.url.path == _modulesPath
+        ? reply.future
+        : Future.value(_page([]));
+    final pending = client().search(query: 'sunset');
+    await pumpEventQueue();
+    expect(seen.map((r) => r.url.path), contains(_modulesPath));
+    generation++;
+    reply.complete(_modules({'photos': true}));
+    await expectLater(pending, throwsStateError);
+
+    final failing = Completer<http.Response>();
+    answer = (request) => request.url.path == _modulesPath
+        ? failing.future
+        : Future.value(_page([]));
+    final stale = client().search(query: 'sunset');
+    await pumpEventQueue();
+    generation++;
+    failing.complete(_problemResponse(503, _urn('unavailable')));
+    await expectLater(stale, throwsStateError);
+  });
+
+  test(
+    'search_probe_is_not_sent_once_the_snapshot_lost_photos_asset',
+    () async {
+      answer = (request) async {
+        snapshot = confirmedSnapshot(account.identity, capabilities: const {});
+        return _page([]);
+      };
+      await expectLater(client().search(query: 'sunset'), throwsStateError);
+      expect(seen, hasLength(1), reason: 'the household probe was not sent');
+    },
+  );
 
   test(
     'search_thumbnail_and_preview_are_not_sent_without_the_confirmed_source',

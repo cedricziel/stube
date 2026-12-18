@@ -40,16 +40,28 @@ final class PhotosSearchHit {
 /// One page of a Photos search.
 final class PhotosSearchPage {
   /// Creates a page; a null [nextCursor] ends paging.
-  const PhotosSearchPage({required this.hits, this.nextCursor});
+  const PhotosSearchPage({required this.hits, this.nextCursor, this.emptiness});
 
   /// The page's results, in the server's order.
   final List<PhotosSearchHit> hits;
 
   /// The sealed cursor of the next page, forwarded as the server sent it.
   final String? nextCursor;
+
+  /// Why an empty first page is empty; null for a page with hits and for any continuation.
+  final PhotosSearchEmptiness? emptiness;
 }
 
-/// How a search request failed, per the design's failure matrix.
+/// Why a first search page has no hits. Core cannot tell the two apart from the search itself.
+enum PhotosSearchEmptiness {
+  /// The household's Photos module is enabled and nothing matched.
+  noMatches,
+
+  /// The household's Photos module is missing or switched off.
+  disabled,
+}
+
+/// How a search or probe request failed, per the design's failure matrix.
 enum PhotosSearchFailureKind {
   /// A terminal 401: the account must sign in again; the session is not ended.
   reauthenticationRequired,
@@ -71,7 +83,7 @@ enum PhotosSearchFailureKind {
   generic,
 }
 
-/// A failed search request, classified; [cause] is the original error.
+/// A failed search or probe request, classified; [cause] is the original error.
 final class PhotosSearchFailure implements Exception {
   /// Creates a failure of [kind].
   const PhotosSearchFailure(this.kind, this.cause, {this.retryAfter});
@@ -97,7 +109,7 @@ final class PhotosSearchFailure implements Exception {
   String toString() => 'PhotosSearchFailure($kind): $cause';
 }
 
-/// Classifies a failure of a search request, or null for an error that is not one
+/// Classifies a failure of a search or probe request, or null for an error that is not one
 /// (a programming error, a stale-session [StateError]): that is rethrown as it is.
 ///
 /// Only a recognized problem `type` decides: access is never inferred from a bare status.
@@ -236,17 +248,39 @@ class PhotosSearchClient {
       throw _failure(error, isFresh);
     }
     _checkCurrent(isFresh);
+    final hits = [
+      for (final item in response.items)
+        PhotosSearchHit(
+          assetId: _localAssetId(item.id),
+          title: item.title,
+          mime: item.mime,
+        ),
+    ];
     return PhotosSearchPage(
-      hits: [
-        for (final item in response.items)
-          PhotosSearchHit(
-            assetId: _localAssetId(item.id),
-            title: item.title,
-            mime: item.mime,
-          ),
-      ],
+      hits: hits,
       nextCursor: response.nextCursor,
+      emptiness: hits.isEmpty && cursor == null
+          ? await _probe(api, isFresh)
+          : null,
     );
+  }
+
+  /// One `listHouseholdModules` call for an empty first page, never the Library bucket list: a
+  /// member sees only enabled modules, so a missing or switched-off `photos` item is disabled.
+  Future<PhotosSearchEmptiness> _probe(
+    CoreApi api,
+    bool Function() isFresh,
+  ) async {
+    final ModulesPage modules;
+    try {
+      modules = await api.listHouseholdModules();
+    } on Object catch (error) {
+      throw _failure(error, isFresh);
+    }
+    _checkCurrent(isFresh);
+    return modules.items.any((m) => m.id == 'photos' && m.enabled)
+        ? PhotosSearchEmptiness.noMatches
+        : PhotosSearchEmptiness.disabled;
   }
 
   CoreApi _api(AccountSession session, bool Function() isFresh) => CoreApi(
