@@ -10,6 +10,11 @@ Defines the General app's shell: its own sign-in and account, navigation built f
 
 The General app SHALL verify its private folder is excluded from device backups before it creates or reads any account file, restore accounts through `AccountSessions`, and route by the result: a live session opens the signed-in page, a signed-out account shows its server's sign-in, an unusable account or folder shows a retryable state, and no saved server shows the connect page. It SHALL delete nothing to resolve a state.
 
+#### Scenario: Find the installed app
+
+- **WHEN** a person looks for the General app on their phone
+- **THEN** its launcher label and app title read "Stube Hub" and its account messages use the same name
+
 #### Scenario: Launch with a live session
 
 - **WHEN** the person launches the app and one account restores as live

@@ -1,5 +1,7 @@
 # Testing the mobile apps
 
+Look for **Stube Hub** on the home screen. The project and callback path still use `general`.
+
 Automated coverage: `make dart-check` runs `flutter analyze --fatal-infos` and
 `flutter test` for every Flutter member, and `dart test` for the pure-Dart
 packages. `integration_test` suites need a device or simulator and are not part

@@ -157,7 +157,7 @@ class _ConfirmSignOut extends StatelessWidget {
     title: Text('Sign out of $origin?'),
     scrollable: true,
     content: const Text(
-      'General forgets your sign-in on this phone. Your data stays on the server.',
+      'Stube Hub forgets your sign-in on this phone. Your data stays on the server.',
     ),
     actions: <Widget>[
       TextButton(

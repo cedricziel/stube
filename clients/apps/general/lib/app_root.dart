@@ -139,7 +139,7 @@ class _AppRootState extends State<AppRoot> {
         if (mounted && run == _run) {
           _show(
             const _TryAgain(
-              "General can't keep your sign-in out of this phone's backups, so it can't save it here. Nothing was stored.",
+              "Stube Hub can't keep your sign-in out of this phone's backups, so it can't save it here. Nothing was stored.",
             ),
           );
         }
@@ -153,7 +153,7 @@ class _AppRootState extends State<AppRoot> {
       if (mounted && run == _run) {
         _show(
           const _TryAgain(
-            "General couldn't start. Nothing was changed. Try again.",
+            "Stube Hub couldn't start. Nothing was changed. Try again.",
           ),
         );
       }
@@ -182,7 +182,7 @@ class _AppRootState extends State<AppRoot> {
   _Page _route(RestoreResult result, ServerRegistry registry) {
     if (result.storage != RestoreStorage.ok) {
       return const _TryAgain(
-        "General couldn't read the accounts saved on this phone right now. Nothing was changed. Try again.",
+        "Stube Hub couldn't read the accounts saved on this phone right now. Nothing was changed. Try again.",
       );
     }
     final live = [...result.sessions]
@@ -277,7 +277,7 @@ class _AppRootState extends State<AppRoot> {
         onSignInAgain: () => _show(
           _SignIn(
             session.server,
-            notice: 'Sign in again to let General read your apps.',
+            notice: 'Sign in again to let Stube Hub read your apps.',
           ),
         ),
         onSignedOut: (server, notice) => _show(_SignIn(server, notice: notice)),

@@ -52,6 +52,14 @@ void main() {
     return () => checks;
   }
 
+  testWidgets('app_switcher_names_stube_hub', (tester) async {
+    await launch(tester);
+    expect(
+      tester.widget<MaterialApp>(find.byType(MaterialApp)).title,
+      'Stube Hub',
+    );
+  });
+
   testWidgets('a_live_session_opens_the_signed_in_page', (tester) async {
     platform(TargetPlatform.android);
     await real(tester, phone.seed);
