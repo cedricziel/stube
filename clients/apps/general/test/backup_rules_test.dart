@@ -23,6 +23,14 @@ List<String> _excludes(String xml, String section) {
 }
 
 void main() {
+  test('release_build_can_connect_to_the_server', () {
+    final manifest = _read('android/app/src/main/AndroidManifest.xml');
+    expect(
+      manifest,
+      contains('<uses-permission android:name="android.permission.INTERNET"'),
+    );
+  });
+
   const folder = 'file:${AppStorage.directoryName}';
 
   test('manifest_declares_both_backup_rule_files_and_keeps_backup_off', () {
