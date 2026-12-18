@@ -25,7 +25,7 @@ One statement in the in-flight `mobile-apps` change is narrowed. The edit is mad
 
 - **`mobile-apps/proposal.md`, Non-Goals: "An iOS share extension; Android share intents only."** becomes "An iOS share extension, other than the Photos app's for photos and videos (change `photos-share-import`); Android share intents only." Why: the user asked for iOS share-in for photos and videos, and the non-goal would otherwise contradict that. The General app and every other module still get no iOS extension.
 
-The General app is not amended. It keeps declaring what Files declares (`share_targets` `*/*`, `files/design.md`), and its future "Save to Files" stays a separate action from importing into Stube Photos. If both apps are installed, the system share sheet lists both; only the app the person picks acts, and neither hands anything to the other.
+The General app is not amended. It keeps declaring what Files declares (`share_targets` `*/*`, `files/design.md`), and its future "Save to Files" stays a separate action from importing into Stube Photos. Where both apps are installed and both declare a matching share target for the shared type, the person picks one in the OS chooser and only that app acts; nothing is asserted about how the OS lists them, and neither app hands anything to the other.
 
 ## Non-Goals
 

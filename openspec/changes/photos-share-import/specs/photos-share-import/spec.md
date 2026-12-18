@@ -32,12 +32,12 @@ On Android the Photos app SHALL accept `ACTION_SEND` and `ACTION_SEND_MULTIPLE` 
 
 #### Scenario: Both Stube apps installed
 
-- **WHEN** the General app and Stube Photos are both installed and the person shares a photo
-- **THEN** the system sheet lists both, only the one the person selects acts, neither passes the share to the other, and the General app's own share handling is unchanged
+- **WHEN** the General app and Stube Photos are both installed and both declare a matching share target for the shared type (Files declares `*/*`, so the General app may)
+- **THEN** the person picks one in the OS chooser, only the app picked acts, neither passes the share to the other, and the General app's own share handling is unchanged; the change asserts nothing about how the OS lists or orders them
 
 ### Requirement: Eligibility is checked before any file is copied
 
-Before opening or copying any shared file, the app SHALL check that an eligible signed-in account with a household exists and, on iOS, that a fresh App Group snapshot exists. It SHALL check again at confirmation and at adoption. A share that fails any check SHALL leave nothing staged and send nothing.
+Before opening or copying any shared file, the app SHALL check that an eligible signed-in account with a household exists and, on iOS, that a fresh App Group snapshot exists. It SHALL check again at confirmation and at adoption. A share that fails a check before confirmation SHALL leave nothing staged and send nothing, and an account that signs out SHALL lose its staging. A confirmed batch whose household no longer matches SHALL be parked, never deleted.
 
 #### Scenario: No account
 
@@ -49,25 +49,25 @@ Before opening or copying any shared file, the app SHALL check that an eligible 
 - **WHEN** the extension finds no snapshot, an unreadable or newer-schema one, an empty one, or one older than the freshness limit
 - **THEN** it shows "Open Stube Photos once, then share again", stages zero bytes and sends zero requests
 
-#### Scenario: Signed out after the pick
+#### Scenario: Signed out after the pick, before confirmation
 
 - **WHEN** the chosen account is signed out between the pick and the confirmation
 - **THEN** nothing is adopted, the bytes staged so far are deleted, and the sheet says to share again
 
-#### Scenario: Household changed after the pick
+#### Scenario: Household changed after the pick, before confirmation
 
 - **WHEN** the account's household or the snapshot generation changed between the pick and the confirmation
-- **THEN** the extension writes no confirmed manifest, the staged bytes are deleted, and the person is told to share again
+- **THEN** the extension writes no confirmed manifest, the not-yet-confirmed staged bytes are deleted, and the person is told to share again
 
 #### Scenario: Confirmed batch for an account that signed out
 
-- **WHEN** the app finds a confirmed manifest for an account that is no longer signed in
-- **THEN** the batch is not adopted and its staging is deleted
+- **WHEN** the app finds a confirmed manifest for an account that was explicitly signed out
+- **THEN** the batch is not adopted and its staging is deleted, as sign-out deletes that account's batches
 
 #### Scenario: Confirmed batch for another household
 
 - **WHEN** the account is signed in but its session is bound to another household than the manifest's
-- **THEN** the batch is adopted as parked, nothing is uploaded, and nothing is deleted
+- **THEN** the batch is adopted as parked ("Switch back to <household> to finish"), nothing is uploaded elsewhere, and nothing is deleted, however long it waits
 
 ### Requirement: The person confirms the destination before anything leaves the phone
 
@@ -516,4 +516,3 @@ When an album was chosen, the app SHALL add a photo only after Photos has made i
 
 - **WHEN** the new album also answers 403 or 404 or is not writable
 - **THEN** nothing is added, the library files stay, the batch stays open, and the person can try another album, skip the album, or leave the photos in the library
-
