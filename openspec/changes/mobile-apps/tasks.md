@@ -159,7 +159,7 @@ Requires: photos group 13 ("Albums"); photos group 17 ("Object resolution, clien
 
 Requires: core-foundation group 17 ("Household modules: REST and MCP (`stube`)"); core-foundation group 19 ("Object resolution (`stube-sdk`, `stube`)"); client-architecture group 4 ("`@stube/sdk`: contract and helpers"); client-architecture group 10 ("UI manifest endpoint")
 
-- [ ] 22.1 `NativeModule`, `NativeModuleContext` with every web contract member (string `contractVersion`, `session`, `events`, `objects`, `dnd`, `background`, `progress`, `toast`, `openModule`, `window`, `route`, `intent`, `disposed`), `ModuleHostRegistry` selecting native, web or browser per D9; failing tests `native_context_covers_module_context_members`, `compatible_native_module_preferred`, `incompatible_native_falls_back_to_web`, `bundle_null_offers_browser`.
+- [x] 22.1 `NativeModule`, `NativeModuleContext` with every web contract member (string `contractVersion`, `session`, `events`, `objects`, `dnd`, `background`, `progress`, `toast`, `openModule`, `window`, `route`, `intent`, `disposed`), `ModuleHostRegistry` selecting native, web or browser per D9; failing tests `native_context_covers_module_context_members`, `compatible_native_module_preferred`, `incompatible_native_falls_back_to_web`, `bundle_null_offers_browser`.
 - [ ] 22.2 `objects.open` through object resolution and `open_with` matching, `/app` prefix mapping between module-qualified routes and module-relative paths; failing tests `open_resolves_and_routes_to_owner`, `open_not_found_rejects_and_shows_nothing`, `navigate_maps_module_relative_to_app_route`.
 
 ## 23. Identity: deep-link paths in the Apple association file (amendment A2, scope `server`)
