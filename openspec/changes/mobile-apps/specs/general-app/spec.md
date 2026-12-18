@@ -79,7 +79,7 @@ When the account belongs to more than one household, the General app SHALL show 
 
 ### Requirement: Android share intents reach modules
 
-On Android the General app SHALL receive `ACTION_SEND` and `ACTION_SEND_MULTIPLE` for the MIME types in the enabled modules' `share_targets`, let the person choose the module when several match, upload shared files through the resumable upload client, and open the module's share target route with the shared items.
+On Android the General app SHALL receive `ACTION_SEND` and `ACTION_SEND_MULTIPLE` for the MIME types in the enabled modules' `share_targets`, let the person choose the module when several match, upload shared files through the resumable upload client, and open the module's share target route with the shared items. The General app SHALL NOT register for `image/*` or `video/*`; the Photos app owns those (change `photos-share-import`).
 
 #### Scenario: Share a PDF into Files
 
