@@ -1,0 +1,253 @@
+import 'package:http/http.dart' as http;
+import 'package:stube_api/stube_api.dart';
+
+import 'account_session_auth_handler.dart';
+import 'account_sessions.dart';
+import 'discovery_availability.dart';
+import 'owner_album_contents_client.dart';
+
+/// A search was not sent: nothing is bound, the snapshot does not confirm Photos search for this
+/// account, or the session is not an account's.
+final class PhotosSearchUnavailable implements Exception {
+  /// Creates the signal.
+  const PhotosSearchUnavailable();
+
+  @override
+  String toString() => 'PhotosSearchUnavailable: no search request was sent';
+}
+
+/// One result of a Photos search, as the media grid needs it.
+final class PhotosSearchHit {
+  /// Creates a hit for the module-local [assetId].
+  const PhotosSearchHit({
+    required this.assetId,
+    required this.title,
+    this.mime,
+  });
+
+  /// The asset's module-local UUID, as `thumb` and `preview` take it.
+  final String assetId;
+
+  /// What the server calls the asset.
+  final String title;
+
+  /// The asset's media type, when the server sent one.
+  final String? mime;
+}
+
+/// One page of a Photos search.
+final class PhotosSearchPage {
+  /// Creates a page; a null [nextCursor] ends paging.
+  const PhotosSearchPage({required this.hits, this.nextCursor});
+
+  /// The page's results, in the server's order.
+  final List<PhotosSearchHit> hits;
+
+  /// The sealed cursor of the next page, forwarded as the server sent it.
+  final String? nextCursor;
+}
+
+/// Whether [snapshot] lets [identity] send a Photos search: the current round ended
+/// `succeeded`, confirmed this exact (origin, account), and its own `search.source_types` lists
+/// `photos/asset`.
+///
+/// Pure. It reads the capability only through [CapabilityAvailability.confirmed], so stored
+/// server info, `lastKnown` and `offered` are never consulted, and it compares no discovery
+/// generation: the snapshot is the coordinator's current answer.
+bool photosSearchSupported(
+  DiscoverySnapshot snapshot,
+  DiscoveryIdentity identity,
+) {
+  final confirmation = snapshot.confirmation;
+  if (snapshot.identity != identity ||
+      confirmation == null ||
+      confirmation.identity != identity) {
+    return false;
+  }
+  final search = snapshot.capability('search');
+  if (!search.confirmed) return false;
+  final types = search.member?['source_types'];
+  return types is List<Object?> && types.contains('photos/asset');
+}
+
+/// Account-bound Photos search for one session.
+///
+/// Like `PhotosLibraryClient`, each call is tied to the session and the screen generation at the
+/// time it starts, and it never signs the account out: a terminal 401 reaches
+/// [onReauthenticationRequired] and the caller. It sends only while [snapshot] confirms Photos
+/// search for this session's own (origin, account), reading nothing else about support.
+class PhotosSearchClient {
+  /// Creates a client for [session]; a null session, or one without an account, sends nothing.
+  PhotosSearchClient({
+    required this._session,
+    required this._httpClient,
+    required this._isCurrent,
+    required this.searchGeneration,
+    required this.snapshot,
+    this.onReauthenticationRequired,
+  });
+
+  final AccountSession? _session;
+  final http.Client _httpClient;
+  final bool Function() _isCurrent;
+
+  /// The screen's current search generation; a call is stale once it changes.
+  final int Function() searchGeneration;
+
+  /// The availability coordinator's current snapshot.
+  final DiscoverySnapshot Function() snapshot;
+
+  /// Called when this account needs to reauthenticate; the caller bumps its generation here.
+  final Future<void> Function(AccountSession session)?
+  onReauthenticationRequired;
+
+  /// Whether a search would be sent now.
+  bool get canSearch {
+    final session = _session;
+    if (session == null) return false;
+    return photosSearchSupported(snapshot(), _identityOf(session));
+  }
+
+  /// Reads one page of `photos/asset` results for [query], trimmed, from [cursor] or the start.
+  ///
+  /// An empty or blank query is never sent. Throws [PhotosSearchUnavailable] without a request
+  /// when [canSearch] is false, a [FormatException] for a hit whose id is not a Photos asset's,
+  /// and a [StateError] when the session or generation went stale, for a failure as for a success.
+  Future<PhotosSearchPage> search({
+    required String query,
+    String? cursor,
+  }) async {
+    final trimmed = query.trim();
+    if (trimmed.isEmpty) {
+      throw ArgumentError.value(query, 'query', 'Search needs a query');
+    }
+    final session = _session;
+    if (session == null || !canSearch) throw const PhotosSearchUnavailable();
+    final generation = searchGeneration();
+    bool isFresh() => searchGeneration() == generation;
+    _checkCurrent(isFresh);
+    final SearchResponse response;
+    try {
+      response =
+          await CoreApi(
+            StubeClient(
+              baseUrl: session.server.origin,
+              httpClient: _SupportGuardedClient(_httpClient, () => canSearch),
+              auth: AccountSessionAuthHandler(
+                session,
+                isCurrent: _isCurrent,
+                isFresh: isFresh,
+                onAuthenticationFailure: _reauthenticate,
+              ),
+            ),
+          ).search(
+            query: trimmed,
+            type: 'photos/asset',
+            mode: 'lexical',
+            cursor: cursor,
+          );
+    } on Object {
+      _checkCurrent(isFresh);
+      rethrow;
+    }
+    _checkCurrent(isFresh);
+    return PhotosSearchPage(
+      hits: [
+        for (final item in response.items)
+          PhotosSearchHit(
+            assetId: _localAssetId(item.id),
+            title: item.title,
+            mime: item.mime,
+          ),
+      ],
+      nextCursor: response.nextCursor,
+    );
+  }
+
+  /// Opens the `thumb` stream of a hit through the shared account-bound thumbnail path: no
+  /// version, because a search hit has no `thumb_v`.
+  Future<Stream<List<int>>> getThumbnail({
+    required String assetId,
+    ThumbnailTransfer? transfer,
+    bool Function()? canSendRequest,
+  }) => _open('thumb', assetId, transfer, canSendRequest);
+
+  /// Opens the `preview` stream of a hit, the same way as [getThumbnail].
+  Future<Stream<List<int>>> getPreview({
+    required String assetId,
+    ThumbnailTransfer? transfer,
+    bool Function()? canSendRequest,
+  }) => _open('preview', assetId, transfer, canSendRequest);
+
+  Future<Stream<List<int>>> _open(
+    String variant,
+    String assetId,
+    ThumbnailTransfer? transfer,
+    bool Function()? canSendRequest,
+  ) async {
+    final session = _session;
+    if (session == null) throw const PhotosSearchUnavailable();
+    final generation = searchGeneration();
+    return await OwnerAlbumContentsClient(
+      session: session,
+      httpClient: _httpClient,
+      isCurrent: _isCurrent,
+      onAuthenticationFailure: (_) async {},
+      endSessionOnAuthenticationFailure: false,
+      onReauthenticationRequired: onReauthenticationRequired,
+    ).getAssetThumbnail(
+      assetId: assetId,
+      variant: variant,
+      isFresh: () => searchGeneration() == generation,
+      transfer: transfer,
+      canSendRequest: canSendRequest,
+    );
+  }
+
+  Future<void> _reauthenticate(AccountSession session) =>
+      onReauthenticationRequired?.call(session) ?? Future<void>.value();
+
+  void _checkCurrent(bool Function() isFresh) {
+    if (!_isCurrent()) throw StateError('account session is no longer active');
+    if (!isFresh()) {
+      throw StateError('request refresh generation is no longer current');
+    }
+  }
+
+  static DiscoveryIdentity _identityOf(AccountSession session) =>
+      DiscoveryIdentity(
+        origin: session.server.origin,
+        accountKey: session.record.accountKey,
+      );
+
+  static const _prefix = 'stube:photos:asset:';
+  static final _uuid = RegExp(
+    r'^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$',
+  );
+
+  static String _localAssetId(String id) {
+    final local = id.startsWith(_prefix) ? id.substring(_prefix.length) : '';
+    if (!_uuid.hasMatch(local)) {
+      throw FormatException('Not a Photos asset id', id);
+    }
+    return local;
+  }
+}
+
+/// Sends a search request only while [allowed] still holds when the request is about to leave.
+///
+/// Every actual transport send of a search passes through here, the replay after a successful
+/// token refresh included, so support lost during the refresh sends nothing. Throws
+/// [PhotosSearchUnavailable] instead of sending.
+final class _SupportGuardedClient extends http.BaseClient {
+  _SupportGuardedClient(this._inner, this._allowed);
+
+  final http.Client _inner;
+  final bool Function() _allowed;
+
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) async {
+    if (!_allowed()) throw const PhotosSearchUnavailable();
+    return _inner.send(request);
+  }
+}

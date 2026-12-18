@@ -25,6 +25,7 @@ export 'src/openid_metadata.dart';
 export 'src/owner_album_contents_client.dart';
 export 'src/owner_album_list_client.dart';
 export 'src/photos_library_client.dart';
+export 'src/photos_search_client.dart';
 export 'src/secret_store.dart';
 export 'src/server.dart';
 export 'src/server_info.dart';
