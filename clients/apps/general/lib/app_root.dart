@@ -1,0 +1,299 @@
+import 'dart:async';
+import 'dart:io';
+
+import 'package:flutter/foundation.dart' show kDebugMode, debugPrint;
+import 'package:http/http.dart' as http;
+import 'package:material_ui/material_ui.dart';
+import 'package:stube_core/flutter.dart';
+import 'package:stube_core/stube_core.dart';
+import 'package:stube_module/webview_handoff.dart' show WebviewCookieStore;
+import 'package:stube_ui/stube_ui.dart';
+
+import 'modules/module_shell.dart';
+import 'modules_index.dart';
+import 'web_session_cleanup.dart';
+
+/// What General asks the server for when it signs in: its own claimed callback and the scopes of
+/// the modules it hosts.
+const generalOAuthApp = OAuthApp(
+  callbackPath: '/oauth/app-callback/general',
+  modules: ['files', 'photos', 'music'],
+);
+
+sealed class _Page {
+  const _Page();
+}
+
+class _Opening extends _Page {
+  const _Opening();
+}
+
+class _TryAgain extends _Page {
+  const _TryAgain(this.message);
+  final String message;
+}
+
+class _Connect extends _Page {
+  const _Connect({this.back});
+
+  /// The server whose sign-in the person came from, when there is one to go back to.
+  final Server? back;
+}
+
+class _SignIn extends _Page {
+  const _SignIn(this.server, {this.notice});
+  final Server server;
+  final String? notice;
+}
+
+class _SignedIn extends _Page {
+  const _SignedIn(this.session);
+  final AccountSession session;
+}
+
+class _Services {
+  const _Services(this.registry, this.sessions);
+  final ServerRegistry registry;
+  final AccountSessions sessions;
+}
+
+/// General's start: opens the app's folder, restores its accounts and shows the page that fits
+/// (mobile-apps group 40). It deletes nothing to resolve a state and shows nothing a session and
+/// the server did not return.
+class AppRoot extends StatefulWidget {
+  /// Creates the root; a test passes its own client, storage, keystore and browser.
+  const AppRoot({
+    required this.httpClient,
+    required this.openStorage,
+    required this.secrets,
+    required this.browser,
+    required this.webviewCookies,
+    this.openInBrowser = openInPlatformBrowser,
+    this.debugServers,
+    super.key,
+  });
+
+  /// The client every server request goes through.
+  final http.Client httpClient;
+
+  /// Opens the private folder and keeps it out of backups.
+  final Future<AppStorage> Function() openStorage;
+
+  /// Where refresh tokens are kept.
+  final SecretStore secrets;
+
+  /// Opens the server's sign-in page.
+  final BrowserAuthenticator browser;
+
+  /// The webview cookie store a sign-out and a household switch clear; a test passes a fake.
+  final WebviewCookieStore webviewCookies;
+
+  /// Opens a module's link in the platform browser.
+  final ModuleBrowserLauncher openInBrowser;
+
+  /// Whether plain-http servers on loopback are allowed; true in debug builds when null.
+  final bool? debugServers;
+
+  @override
+  State<AppRoot> createState() => _AppRootState();
+}
+
+class _AppRootState extends State<AppRoot> {
+  _Page _page = const _Opening();
+  AppStorage? _storage;
+  _Services? _services;
+  int _run = 0;
+  int _choice = 0;
+  bool _keeping = false;
+
+  late final WebSessionCleanup _webSession = WebSessionCleanup(
+    widget.webviewCookies,
+  );
+
+  late final SignInFlow _flow = SignInFlow(
+    generation: () => _choice,
+    hold: (keeping) {
+      if (mounted) setState(() => _keeping = keeping);
+    },
+    log: (code) => debugPrint('general:$code'),
+  );
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_start());
+  }
+
+  @override
+  void dispose() {
+    _run++;
+    _flow.dispose();
+    super.dispose();
+  }
+
+  void _show(_Page page) {
+    _choice++;
+    setState(() => _page = page);
+  }
+
+  /// Opens the folder, then restores and routes. Every attempt checks the backup exclusion once:
+  /// the launch through `openStorage`, a retry through [AppStorage.retry].
+  Future<void> _start() async {
+    final run = ++_run;
+    if (_page is! _Opening) setState(() => _page = const _Opening());
+    try {
+      final storage = await (_storage?.retry() ?? widget.openStorage());
+      _storage = storage;
+      final folder = storage.accounts;
+      if (folder is! AccountFolderGranted) {
+        if (mounted && run == _run) {
+          _show(
+            const _TryAgain(
+              "Stube Hub can't keep your sign-in out of this phone's backups, so it can't save it here. Nothing was stored.",
+            ),
+          );
+        }
+        return;
+      }
+      final services = _services ??= await _build(storage, folder.base);
+      final result = await services.sessions.restore(services.registry.servers);
+      if (!mounted || run != _run) return;
+      _show(_route(result, services.registry));
+    } on Object {
+      if (mounted && run == _run) {
+        _show(
+          const _TryAgain(
+            "Stube Hub couldn't start. Nothing was changed. Try again.",
+          ),
+        );
+      }
+    }
+  }
+
+  Future<_Services> _build(AppStorage storage, Directory base) async {
+    final file = FileServerStorage(storage.serversFile);
+    final registry = (widget.debugServers ?? kDebugMode)
+        ? ServerRegistry.debug(httpClient: widget.httpClient, storage: file)
+        : ServerRegistry.release(httpClient: widget.httpClient, storage: file);
+    await registry.load();
+    return _Services(
+      registry,
+      AccountSessions(
+        base: base,
+        secrets: widget.secrets,
+        hooks: _webSession.hooks,
+        httpClient: widget.httpClient,
+      ),
+    );
+  }
+
+  /// General keeps one account at a time, so a second live account (an interrupted sign-out)
+  /// opens in a fixed order: canonical origin, then account key.
+  _Page _route(RestoreResult result, ServerRegistry registry) {
+    if (result.storage != RestoreStorage.ok) {
+      return const _TryAgain(
+        "Stube Hub couldn't read the accounts saved on this phone right now. Nothing was changed. Try again.",
+      );
+    }
+    final live = [...result.sessions]
+      ..sort((a, b) {
+        final byOrigin = '${canonicalOrigin(a.server.origin)}'.compareTo(
+          '${canonicalOrigin(b.server.origin)}',
+        );
+        return byOrigin != 0
+            ? byOrigin
+            : a.record.accountKey.compareTo(b.record.accountKey);
+      });
+    if (live.isNotEmpty) return _SignedIn(live.first);
+    if (result.unavailable.isNotEmpty) {
+      return const _TryAgain(
+        "An account on this phone can't be used right now. Nothing was removed. Try again.",
+      );
+    }
+    for (final gone in result.signedOut) {
+      final server = _serverOf(gone, registry);
+      if (server != null) {
+        return _SignIn(server, notice: 'Sign in again to continue.');
+      }
+    }
+    final saved = registry.servers;
+    return saved.isEmpty ? const _Connect() : _SignIn(saved.first);
+  }
+
+  static Server? _serverOf(AccountRecord record, ServerRegistry registry) {
+    final key = ServerRegistry.normalizedOrigin(record.server);
+    for (final server in registry.servers) {
+      if (ServerRegistry.normalizedOrigin(server.origin) == key) return server;
+    }
+    return null;
+  }
+
+  Widget _panel(
+    Server server,
+    String title,
+    String? notice,
+    VoidCallback? useAnotherAddress,
+  ) => SignInPanel(
+    key: ValueKey(canonicalOrigin(server.origin)),
+    server: server,
+    title: title,
+    notice: notice,
+    app: generalOAuthApp,
+    sessions: _services!.sessions,
+    browser: widget.browser,
+    httpClient: widget.httpClient,
+    flow: _flow,
+    busy: _keeping,
+    onUseAnotherAddress: useAnotherAddress,
+    onSignedIn: (session) {
+      if (mounted) _show(_SignedIn(session));
+    },
+  );
+
+  @override
+  Widget build(BuildContext context) {
+    final page = _page;
+    return switch (page) {
+      _Opening() => const Scaffold(body: StubeLoading()),
+      _TryAgain(:final message) => Scaffold(
+        body: StubeActionPage(
+          body: StubeMessageBlock.error(message: message),
+          actions: <Widget>[
+            FilledButton(onPressed: _start, child: const Text('Try again')),
+          ],
+        ),
+      ),
+      _Connect(:final back) => ServerConnectScreen(
+        registry: _services!.registry,
+        holdBack: _keeping,
+        onBack: back == null ? null : () => _show(_SignIn(back)),
+        signIn: (server, title, notice, useAnotherAddress) =>
+            _panel(server, title, notice, useAnotherAddress),
+      ),
+      _SignIn(:final server, :final notice) => Scaffold(
+        body: _panel(
+          server,
+          'Sign in to ${canonicalOrigin(server.origin)}',
+          notice,
+          () => _show(_Connect(back: server)),
+        ),
+      ),
+      _SignedIn(:final session) => ModuleShell(
+        key: ValueKey(session.record.accountKey),
+        session: session,
+        sessions: _services!.sessions,
+        httpClient: widget.httpClient,
+        webSession: _webSession,
+        openInBrowser: widget.openInBrowser,
+        onSignInAgain: () => _show(
+          _SignIn(
+            session.server,
+            notice: 'Sign in again to let Stube Hub read your apps.',
+          ),
+        ),
+        onSignedOut: (server, notice) =>
+            _show(_SignIn(server, notice: _webSession.withNotice(notice))),
+      ),
+    };
+  }
+}

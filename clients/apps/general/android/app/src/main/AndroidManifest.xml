@@ -14,7 +14,7 @@
         android:allowBackup="false"
         android:dataExtractionRules="@xml/data_extraction_rules"
         android:fullBackupContent="@xml/full_backup_content"
-        android:label="general"
+        android:label="Stube Hub"
         android:name="${applicationName}"
         android:icon="@mipmap/ic_launcher">
         <activity

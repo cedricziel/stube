@@ -1,0 +1,148 @@
+import 'package:flutter_test/flutter_test.dart';
+import 'package:general/general_storage.dart';
+import 'package:general/main.dart';
+import 'package:jose_plus/jose.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:stube_core/flutter.dart';
+
+import 'support/cookie_store.dart';
+import 'support/fixture.dart';
+
+void main() {
+  late Phone phone;
+  late FakeBrowser browser;
+
+  setUp(() async {
+    phone = await Phone.create();
+    browser = FakeBrowser();
+  });
+
+  tearDown(() => phone.dispose());
+
+  Future<void> launch(
+    WidgetTester tester, {
+    Future<AppStorage> Function()? openStorage,
+  }) async {
+    await tester.pumpWidget(
+      StubeApp(
+        httpClient: FakeServer(JsonWebKey.generate('RS256', keyBitLength: 2048))
+            .client,
+        openStorage: openStorage ?? phone.open,
+        secrets: phone.secrets,
+        browser: browser,
+        webviewCookies: FakeCookieStore(),
+        debugServers: false,
+        themeMode: ThemeMode.light,
+      ),
+    );
+    await settle(tester);
+  }
+
+  /// An iPhone whose Runner counts the backup-exclusion checks and answers [answer].
+  int Function() runner(bool Function() answer) {
+    platform(TargetPlatform.iOS);
+    var checks = 0;
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(generalStorageChannel, (call) async {
+      checks++;
+      return answer();
+    });
+    addTearDown(
+      () => messenger.setMockMethodCallHandler(generalStorageChannel, null),
+    );
+    return () => checks;
+  }
+
+  testWidgets('app_switcher_names_stube_hub', (tester) async {
+    await launch(tester);
+    expect(
+      tester.widget<MaterialApp>(find.byType(MaterialApp)).title,
+      'Stube Hub',
+    );
+  });
+
+  testWidgets('a_live_session_opens_the_signed_in_page', (tester) async {
+    platform(TargetPlatform.android);
+    await real(tester, phone.seed);
+
+    await launch(tester);
+
+    expect(find.text('Signed in as Alex'), findsOneWidget);
+    expect(find.text('Home'), findsOneWidget);
+    expect(find.text('https://home.example.org'), findsOneWidget);
+    expect(find.text('Sign in'), findsNothing, reason: 'no sign-in is asked');
+  });
+
+  testWidgets('a_refused_folder_creates_no_account_and_offers_retry', (
+    tester,
+  ) async {
+    runner(() => false);
+
+    await launch(tester);
+
+    expect(find.textContaining("can't keep your sign-in"), findsOneWidget);
+    expect(find.text('Try again'), findsOneWidget);
+    expect(phone.accountsFile.existsSync(), isFalse);
+    expect(phone.accounts.existsSync(), isFalse);
+    expect(phone.secrets.reads, 0, reason: 'no credential is read');
+  });
+
+  testWidgets('retry_checks_the_folder_again', (tester) async {
+    var allowed = false;
+    final checks = runner(() => allowed);
+    await launch(tester);
+    expect(checks(), 1);
+
+    allowed = true;
+    await tester.tap(find.text('Try again'));
+    await settle(tester);
+
+    expect(checks(), 2, reason: 'one check per attempt');
+    expect(find.text('Find your Stube'), findsOneWidget);
+  });
+
+  testWidgets('an_unavailable_account_deletes_nothing_and_offers_retry', (
+    tester,
+  ) async {
+    platform(TargetPlatform.android);
+    await real(tester, phone.seed);
+    final before = phone.files();
+    phone.secrets.failReads = true;
+
+    await launch(tester);
+
+    expect(find.textContaining("can't be used right now"), findsOneWidget);
+    expect(phone.files(), before, reason: 'no record or folder was touched');
+    expect(phone.secrets.values, isNotEmpty, reason: 'the token is kept');
+
+    phone.secrets.failReads = false;
+    await tester.tap(find.text('Try again'));
+    await settle(tester);
+    expect(find.text('Signed in as Alex'), findsOneWidget);
+  });
+
+  testWidgets('a_signed_out_account_shows_its_servers_sign_in', (tester) async {
+    platform(TargetPlatform.android);
+    await real(tester, phone.seed);
+    phone.secrets.values.clear();
+    final before = phone.files();
+
+    await launch(tester);
+
+    expect(find.text('Sign in to https://home.example.org'), findsOneWidget);
+    expect(find.text('Sign in again to continue.'), findsOneWidget);
+    expect(find.widgetWithText(FilledButton, 'Sign in'), findsOneWidget);
+    expect(phone.files(), before, reason: 'the record and folder are kept');
+  });
+
+  testWidgets('no_saved_server_shows_the_connect_page', (tester) async {
+    platform(TargetPlatform.android);
+
+    await launch(tester);
+
+    expect(find.text('Find your Stube'), findsOneWidget);
+    expect(find.byType(TextField), findsOneWidget);
+    expect(phone.files(), isEmpty, reason: 'nothing is stored before a server');
+  });
+}

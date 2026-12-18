@@ -1,0 +1,414 @@
+import 'dart:async';
+
+import 'package:http/http.dart' as http;
+import 'package:material_ui/material_ui.dart';
+import 'package:stube_core/stube_core.dart';
+import 'package:stube_ui/stube_ui.dart';
+
+import '../household_switcher.dart';
+import '../modules_index.dart';
+import '../signed_in_page.dart';
+import '../web_session_cleanup.dart';
+
+/// What General shows for a signed-in account: the household's modules as destinations, sorted
+/// by name, and Settings last (mobile-apps task 25.1).
+///
+/// One list of the household's modules, read through [session] when the page opens, when the app
+/// returns to the foreground and when the person retries, feeds the bar, each module's page and
+/// Settings → Modules, so they cannot disagree. Every refresh replaces it whole, so a module that
+/// is turned off, a denied list or another account leaves no page, row or link behind. Live
+/// module-state events are task 25.3. Module pages are hosted by groups 22 and 24; until they
+/// ship, a module's page offers Open in browser (mobile-apps amendment A5).
+class ModuleShell extends StatefulWidget {
+  /// Creates the shell for [session].
+  const ModuleShell({
+    required this.session,
+    required this.sessions,
+    required this.httpClient,
+    required this.webSession,
+    required this.onSignInAgain,
+    required this.onSignedOut,
+    this.openInBrowser = openInPlatformBrowser,
+    this.onAuthenticationFailure,
+    super.key,
+  });
+
+  /// The signed-in account.
+  final AccountSession session;
+
+  /// Signs the account out.
+  final AccountSessions sessions;
+
+  /// The client every request goes through.
+  final http.Client httpClient;
+
+  /// Clears the webview session when the household changes, and retries a clear that failed.
+  final WebSessionCleanup webSession;
+
+  /// Starts sign-in again on the account's server, when the token can no longer read the list.
+  final VoidCallback onSignInAgain;
+
+  /// Called once the account is signed out, with a quiet notice when something stayed behind.
+  final void Function(Server server, String? notice) onSignedOut;
+
+  /// Opens a module's link in the platform browser; a test passes a fake.
+  final ModuleBrowserLauncher openInBrowser;
+
+  /// Ends the account's session once the server confirms its sign-in was revoked; by default the
+  /// shell signs the account out.
+  final Future<void> Function(AccountSession session)? onAuthenticationFailure;
+
+  @override
+  State<ModuleShell> createState() => _ModuleShellState();
+}
+
+const _settingsId = 'settings';
+
+/// What the app can do for a module today: nothing native or web is hosted yet (groups 22, 24).
+ModuleHostMode _hostModeOf(ModuleItem module) => ModuleHostMode.browser;
+
+class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
+  /// The household's modules as last read, or null before the first read and after a list that
+  /// can no longer be used. The Modules screen follows it.
+  final ValueNotifier<List<ModuleItem>?> _modules = ValueNotifier(null);
+  Route<void>? _modulesRoute;
+  NavigatorState? _navigator;
+  StubeProblem? _problem;
+  String _open = _settingsId;
+  int _generation = 0;
+  bool _refreshPending = false;
+
+  /// The household a switch is moving to; the page is covered until the exchange answers.
+  MyHousehold? _switching;
+  bool _signingOut = false;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    unawaited(widget.webSession.settle());
+    unawaited(_refresh());
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _generation++;
+    final route = _modulesRoute;
+    final navigator = _navigator;
+    if (route != null && navigator != null) {
+      // The tree is locked while this runs; take the screen off right after.
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (route.isActive) navigator.removeRoute(route);
+      });
+    }
+    _modules.dispose();
+    super.dispose();
+  }
+
+  void _openModules() {
+    final navigator = _navigator = Navigator.of(context);
+    final route = MaterialPageRoute<void>(
+      builder: (context) => ValueListenableBuilder<List<ModuleItem>?>(
+        valueListenable: _modules,
+        builder: (context, modules, _) => Scaffold(
+          appBar: AppBar(title: const Text('Modules')),
+          body: modules == null
+              ? const StubeLoading()
+              : ModulesIndex(
+                  modules: modules,
+                  serverOrigin: widget.session.server.origin,
+                  hostModeOf: _hostModeOf,
+                  openInBrowser: widget.openInBrowser,
+                ),
+        ),
+      ),
+    );
+    _modulesRoute = route;
+    unawaited(
+      navigator.push(route).whenComplete(() {
+        if (_modulesRoute == route) _modulesRoute = null;
+      }),
+    );
+  }
+
+  void _closeModules() {
+    final route = _modulesRoute;
+    if (route != null && route.isActive) _navigator?.removeRoute(route);
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      unawaited(widget.webSession.settle());
+      unawaited(_refresh());
+    }
+  }
+
+  Future<void> _endSession(AccountSession session) async {
+    final custom = widget.onAuthenticationFailure;
+    if (custom != null) return custom(session);
+    final outcome = await widget.sessions.signOut(session);
+    if (mounted && outcome is AccountSignedOut) {
+      widget.onSignedOut(session.server, 'Sign in again to continue.');
+    }
+  }
+
+  Future<void> _refresh() async {
+    _refreshPending = true;
+    if (_switching != null || _signingOut) return;
+    final generation = ++_generation;
+    final client = HouseholdModulesClient(
+      session: widget.session,
+      httpClient: widget.httpClient,
+      isCurrent: () => mounted && generation == _generation,
+      onAuthenticationFailure: _endSession,
+    );
+    List<ModuleItem> found;
+    try {
+      found = await client.listModules();
+    } on StubeProblem catch (problem) {
+      if (!mounted || generation != _generation) return;
+      _failed(problem);
+      return;
+    } on Object {
+      if (!mounted || generation != _generation) return;
+      _failed(
+        const StubeProblem(
+          type: 'urn:stube:problem:unavailable',
+          title: "Couldn't load your apps",
+          status: 503,
+        ),
+      );
+      return;
+    } finally {
+      if (generation == _generation) _refreshPending = false;
+    }
+    if (!mounted || generation != _generation) return;
+    _loaded(found);
+  }
+
+  /// Moves the account to [target] and, once the server moved the token, drops everything read
+  /// for the old household and reads the new household's modules.
+  ///
+  /// Ignore old replies as soon as the switch starts. Even a denied list request must
+  /// leave the switching screen in place until the exchange settles.
+  Future<HouseholdSwitch> _switchHousehold(MyHousehold target) async {
+    if (_switching != null) return HouseholdSwitch.failed;
+    _generation++;
+    setState(() => _switching = target);
+    HouseholdSwitch outcome;
+    try {
+      outcome = await widget.session.tokens.switchHousehold(target.id);
+    } on Object {
+      outcome = HouseholdSwitch.failed;
+    }
+    // The old household's web session goes before its page is uncovered, and only once the token
+    // has moved: a refused or failed switch leaves the household, and its web session, as it was.
+    final webCleared =
+        outcome != HouseholdSwitch.switched || await widget.webSession.clear();
+    if (!mounted) return outcome;
+    switch (outcome) {
+      case HouseholdSwitch.switched:
+        setState(() {
+          _switching = null;
+          _modules.value = null;
+          _problem = null;
+          _open = _settingsId;
+        });
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              webCleared
+                  ? 'Switched to ${target.name}'
+                  : "Switched to ${target.name}. Web sign-in data from the previous household couldn't be removed yet; Stube Hub will try again.",
+            ),
+          ),
+        );
+      case HouseholdSwitch.notAMember:
+        setState(() => _switching = null);
+      case HouseholdSwitch.failed:
+        setState(() => _switching = null);
+        if (widget.session.tokens.serverConfirmedRevocation) {
+          await _endSession(widget.session);
+          return outcome;
+        }
+    }
+    // Resume any missed foreground refresh against the household that is active now.
+    if (outcome == HouseholdSwitch.switched || _refreshPending) {
+      unawaited(_refresh());
+    }
+    return outcome;
+  }
+
+  bool _mustSignInAgain(StubeProblem problem) =>
+      problem.status == 401 || problem.type == 'urn:stube:problem:forbidden';
+
+  void _failed(StubeProblem problem) {
+    final keep = _modules.value != null && !_mustSignInAgain(problem);
+    if (keep) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text("Couldn't refresh your apps.")),
+      );
+      return;
+    }
+    _closeModules();
+    _modules.value = null;
+    setState(() => _problem = problem);
+  }
+
+  void _loaded(List<ModuleItem> items) {
+    final found = moduleDestinations(items);
+    final before = _modules.value == null
+        ? null
+        : moduleDestinations(_modules.value!);
+    var turnedOff = '';
+    var open = _open;
+    if (open != _settingsId && !found.any((m) => m.id == open)) {
+      final gone = before?.where((m) => m.id == open);
+      turnedOff = gone == null || gone.isEmpty ? '' : gone.first.name;
+      open = found.isEmpty ? _settingsId : found.first.id;
+    } else if (before == null && found.isNotEmpty) {
+      open = found.first.id;
+    }
+    _modules.value = items;
+    setState(() {
+      _problem = null;
+      _open = open;
+    });
+    if (turnedOff.isNotEmpty) {
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text('$turnedOff was turned off')));
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final problem = _problem;
+    if (problem != null) {
+      return Scaffold(
+        body: SafeArea(
+          child: Column(
+            children: <Widget>[
+              Expanded(
+                child: StubeProblemView(
+                  problem: problem,
+                  onRetry: _mustSignInAgain(problem)
+                      ? null
+                      : () => unawaited(_refresh()),
+                ),
+              ),
+              if (_mustSignInAgain(problem))
+                Padding(
+                  padding: EdgeInsets.all(
+                    Theme.of(context).extension<StubeTokens>()!.space4,
+                  ),
+                  child: FilledButton(
+                    onPressed: widget.onSignInAgain,
+                    child: const Text('Sign in again'),
+                  ),
+                ),
+            ],
+          ),
+        ),
+      );
+    }
+    final items = _modules.value;
+    if (items == null) return const Scaffold(body: StubeLoading());
+    final modules = moduleDestinations(items);
+    final enabled = items.where((module) => module.enabled).length;
+    final settings = SignedInPage(
+      session: widget.session,
+      sessions: widget.sessions,
+      onSignedOut: widget.onSignedOut,
+      onSigningOutChanged: (busy) {
+        setState(() => _signingOut = busy);
+        if (busy) {
+          _generation++;
+        } else if (_refreshPending) {
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (mounted) unawaited(_refresh());
+          });
+        }
+      },
+      household: HouseholdSwitcher(
+        key: ValueKey(widget.session.record.accountKey),
+        session: widget.session,
+        httpClient: widget.httpClient,
+        switchTo: _switchHousehold,
+        onSignInAgain: widget.onSignInAgain,
+        onAuthenticationFailure: _endSession,
+      ),
+      intro: modules.isEmpty
+          ? 'No apps are turned on for this household.'
+          : null,
+      extra: StubeValueTile(
+        icon: 'grid',
+        title: 'Modules',
+        value: enabled == 1 ? '1 turned on' : '$enabled turned on',
+        onTap: _openModules,
+      ),
+    );
+    // A bar needs two destinations; a household with no apps has only Settings to show.
+    if (modules.isEmpty) return _coverDuringAccountChange(settings);
+    final byId = {for (final module in items) module.id: module};
+    final destinations = <StubeDestination>[
+      for (final module in modules)
+        StubeDestination(
+          label: module.name,
+          icon: module.icon,
+          page: ModuleBrowserLanding(
+            key: ValueKey<String>(module.id),
+            module: byId[module.id]!,
+            serverName: widget.session.server.info.name,
+            serverOrigin: widget.session.server.origin,
+            openInBrowser: widget.openInBrowser,
+          ),
+        ),
+      StubeDestination(
+        label: 'Settings',
+        icon: 'settings',
+        title: 'Settings',
+        page: settings,
+      ),
+    ];
+    final ids = [for (final module in modules) module.id, _settingsId];
+    final current = ids.indexOf(_open).clamp(0, ids.length - 1);
+    return _coverDuringAccountChange(
+      StubeScaffold(
+        destinations: destinations,
+        current: current,
+        onSelected: (index) => setState(() => _open = ids[index]),
+      ),
+    );
+  }
+
+  /// Keep Settings mounted until sign-out or a household change finishes.
+  Widget _coverDuringAccountChange(Widget page) {
+    final target = _switching;
+    final covered = _signingOut || target != null;
+    return Stack(
+      children: <Widget>[
+        Positioned.fill(
+          child: ExcludeFocus(
+            excluding: covered,
+            child: ExcludeSemantics(excluding: covered, child: page),
+          ),
+        ),
+        if (covered)
+          Positioned.fill(
+            child: AbsorbPointer(
+              child: Material(
+                color: Theme.of(context).colorScheme.surface,
+                child: StubeLoading(
+                  label: target == null
+                      ? 'Signing out…'
+                      : 'Switching to ${target.name}…',
+                ),
+              ),
+            ),
+          ),
+      ],
+    );
+  }
+}

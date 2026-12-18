@@ -1,28 +1,83 @@
+import 'package:http/http.dart' as http;
 import 'package:material_ui/material_ui.dart';
+import 'package:stube_core/flutter.dart';
+import 'package:stube_module/webview_handoff.dart';
+import 'package:stube_ui/stube_ui.dart';
 
-/// The Stube General app (mobile-apps design D1): the shell that hosts every module, natively or as web content. Its screens arrive with the groups that add them.
+import 'app_root.dart';
+import 'general_browser.dart';
+import 'general_storage.dart';
+import 'modules_index.dart';
+
+/// The Stube General app (mobile-apps design D1): the shell that hosts every module, natively or as web content. Its destinations arrive with the groups that add them; it starts with an account.
 void main() {
   runApp(const StubeApp());
 }
 
-/// The app's root, which owns the theme and the first screen.
-class StubeApp extends StatelessWidget {
-  /// Creates the app.
-  const StubeApp({super.key});
+/// The app's root, which owns the theme and the start.
+class StubeApp extends StatefulWidget {
+  /// Creates the app; a test passes its own [httpClient], [openStorage], [secrets], [browser], [webviewCookies] and [openInBrowser].
+  const StubeApp({
+    this.httpClient,
+    this.openStorage,
+    this.secrets,
+    this.browser,
+    this.webviewCookies,
+    this.openInBrowser,
+    this.debugServers,
+    this.themeMode = ThemeMode.system,
+    super.key,
+  });
+
+  /// The client every server request goes through; the app makes its own when null.
+  final http.Client? httpClient;
+
+  /// Opens the private folder; [openGeneralStorage] when null.
+  final Future<AppStorage> Function()? openStorage;
+
+  /// Where refresh tokens are kept; the platform keystore when null.
+  final SecretStore? secrets;
+
+  /// Opens the server's sign-in page; the platform's authentication browser when null.
+  final BrowserAuthenticator? browser;
+
+  /// The webview cookie store a sign-out and a household switch clear; the platform's when null.
+  final WebviewCookieStore? webviewCookies;
+
+  /// Opens a module's link in the platform browser; the external browser when null.
+  final ModuleBrowserLauncher? openInBrowser;
+
+  /// Whether plain-http servers on loopback are allowed; true in debug builds when null.
+  final bool? debugServers;
+
+  /// Which theme to show; a test pins one.
+  final ThemeMode themeMode;
 
   @override
-  Widget build(BuildContext context) {
-    return const MaterialApp(title: 'General', home: PlaceholderScreen());
-  }
+  State<StubeApp> createState() => _StubeAppState();
 }
 
-/// What a person sees until the app has a first screen.
-class PlaceholderScreen extends StatelessWidget {
-  /// Creates the placeholder.
-  const PlaceholderScreen({super.key});
+class _StubeAppState extends State<StubeApp> {
+  late final http.Client _http = widget.httpClient ?? http.Client();
+  late final SecretStore _secrets = widget.secrets ?? FlutterSecretStore();
 
   @override
   Widget build(BuildContext context) {
-    return const Scaffold(body: Center(child: Text('The app is being built.')));
+    return MaterialApp(
+      title: 'Stube Hub',
+      theme: StubeTheme.light(),
+      darkTheme: StubeTheme.dark(),
+      themeMode: widget.themeMode,
+      home: AppRoot(
+        httpClient: _http,
+        openStorage: widget.openStorage ?? openGeneralStorage,
+        secrets: _secrets,
+        browser: widget.browser ?? defaultGeneralBrowserAuthenticator(),
+        webviewCookies:
+            widget.webviewCookies ?? const PlatformWebviewCookieStore(),
+        openInBrowser: widget.openInBrowser ?? openInPlatformBrowser,
+        debugServers: widget.debugServers,
+      ),
+    );
   }
 }

@@ -1,0 +1,532 @@
+import 'dart:math';
+
+import 'package:drift/drift.dart';
+
+import '../backup/account_scope.dart';
+import 'import_database.dart';
+import 'import_errors.dart';
+
+export '../backup/account_scope.dart';
+export 'import_database.dart'
+    show
+        ImportBatchRow,
+        ImportItemRow,
+        LandingFolderRow,
+        importItemParts,
+        importItemStates;
+export 'import_errors.dart';
+
+/// Which `POST /files` body a create key belongs to.
+enum CreateBody {
+  /// The body with `on_conflict: "fail"` (`create_key`).
+  fail,
+
+  /// The body with `on_conflict: "rename"` (`create_key_rename`).
+  rename,
+}
+
+/// Why a create key is replaced: the only two authorised recoveries.
+enum CreateKeyReplacement {
+  /// The server answered 422 `idempotency-key-reused` and the client then
+  /// listed the folder and found nothing of the item.
+  reuseReconciled('reuse_reconciled'),
+
+  /// The person retried an item the client could not confirm.
+  userRetry('user_retry');
+
+  const CreateKeyReplacement(this.code);
+
+  /// The fixed code stored in `key_replaced`.
+  final String code;
+}
+
+/// What the app has been asked to import and how far each file got
+/// (`photos-share-import` D3), for one [AccountScope].
+///
+/// The caller supplies the [QueryExecutor] and so chooses the file, normally
+/// inside the account's own folder. A queue never answers for another account:
+/// batches and landing folders must match [scope], and there is no query across
+/// scopes.
+///
+/// Drift's generated row classes print their field values in `toString`; do
+/// not log them. The queue's own exceptions print fixed codes only.
+final class ImportQueue {
+  ImportQueue._(this.scope, this._db, this._newKey);
+
+  /// The server and account this queue answers for.
+  final AccountScope scope;
+  final ImportDatabase _db;
+  final String Function() _newKey;
+
+  static const int _drawLimit = 16;
+
+  /// Opens (creating on first use) the queue on [executor].
+  ///
+  /// [newKey] draws idempotency keys; the default is 128 random bits. Throws
+  /// [ImportSchemaTooNew] when the file was written by a newer app and
+  /// [ImportScopeMismatch] when it already holds a batch or landing folder of
+  /// another scope; any driver failure becomes an [ImportReadFailed]. The
+  /// executor is closed on every failure path and the file is left untouched.
+  static Future<ImportQueue> open(
+    QueryExecutor executor,
+    AccountScope scope, {
+    String Function()? newKey,
+  }) async {
+    final db = ImportDatabase(executor);
+    try {
+      await _pinScope(db, scope);
+      final foreign = await _mapDriverErrors(() async {
+        final other = '(server <> ?1 OR account <> ?2)';
+        final vars = [
+          Variable.withString(scope.server),
+          Variable.withString(scope.account),
+        ];
+        final rows = await db
+            .customSelect(
+              'SELECT 1 FROM import_batch WHERE $other UNION ALL '
+              'SELECT 1 FROM landing_folder WHERE $other LIMIT 1',
+              variables: vars,
+            )
+            .get();
+        return rows.isNotEmpty;
+      }, (type) => ImportReadFailed(causeType: type));
+      if (foreign) throw const ImportScopeMismatch();
+    } on Object {
+      try {
+        await db.close();
+      } on Object {
+        // The original failure is the one to report.
+      }
+      rethrow;
+    }
+    return ImportQueue._(scope, db, newKey ?? _randomKey);
+  }
+
+  // The first open writes the scope; every open reads it back and refuses any
+  // other. INSERT OR IGNORE inside one transaction, and a primary key that
+  // admits one row, mean two first opens cannot both win.
+  static Future<void> _pinScope(ImportDatabase db, AccountScope scope) =>
+      _mapDriverErrors(
+        () => db.transaction(() async {
+          await db.customStatement(
+            'INSERT OR IGNORE INTO import_scope (id, server, account) '
+            'VALUES (1, ?, ?)',
+            [scope.server, scope.account],
+          );
+          final pinned = await db
+              .customSelect('SELECT server, account FROM import_scope')
+              .getSingle();
+          if (pinned.read<String>('server') != scope.server ||
+              pinned.read<String>('account') != scope.account) {
+            throw const ImportScopeMismatch();
+          }
+        }),
+        (type) => ImportReadFailed(causeType: type),
+      );
+
+  /// The underlying database, for sibling queue code and tests.
+  ImportDatabase get database => _db;
+
+  /// Records a batch of [owner]; refuses one of another server or account.
+  Future<ImportBatchRow> createBatch({
+    required String id,
+    required AccountScope owner,
+    required String householdId,
+    required DateTime createdAt,
+    String? albumId,
+    String? albumRole,
+  }) async {
+    if (owner != scope) throw const ImportScopeMismatch();
+    return _tx(() async {
+      await _db
+          .into(_db.importBatches)
+          .insert(
+            ImportBatchesCompanion.insert(
+              id: id,
+              createdAt: _ms(createdAt),
+              server: owner.server,
+              account: owner.account,
+              householdId: householdId,
+              albumId: Value(albumId),
+              albumRole: Value(albumRole),
+            ),
+          );
+      return (_db.select(
+        _db.importBatches,
+      )..where((b) => b.id.equals(id))).getSingle();
+    });
+  }
+
+  /// The batch [id], or null.
+  Future<ImportBatchRow?> batch(String id) => _read(
+    () => (_db.select(
+      _db.importBatches,
+    )..where((b) => b.id.equals(id) & _ownBatch(b))).getSingleOrNull(),
+  );
+
+  /// Every batch of this queue's scope, oldest first.
+  Future<List<ImportBatchRow>> batches() => _read(
+    () =>
+        (_db.select(_db.importBatches)
+              ..where(_ownBatch)
+              ..orderBy([(b) => OrderingTerm.asc(b.createdAt)]))
+            .get(),
+  );
+
+  /// Adds a staged file to [batchId].
+  ///
+  /// The row is born with its `create_key` and `add_key`, so no request that
+  /// uses them can be sent before they are stored.
+  Future<ImportItemRow> addItem({
+    required String id,
+    required String batchId,
+    required String part,
+    required String stagedName,
+    required String displayName,
+    required String mediaType,
+    required int size,
+    String? groupId,
+  }) => _tx(() async {
+    final batch = await (_db.select(
+      _db.importBatches,
+    )..where((b) => b.id.equals(batchId) & _ownBatch(b))).getSingleOrNull();
+    if (batch == null) throw const ImportUnknownBatch();
+    final createKey = await _freshKey(const {});
+    final addKey = await _freshKey({createKey});
+    await _db
+        .into(_db.importItems)
+        .insert(
+          ImportItemsCompanion.insert(
+            id: id,
+            batchId: batchId,
+            groupId: Value(groupId),
+            part: part,
+            stagedName: stagedName,
+            displayName: displayName,
+            mediaType: mediaType,
+            size: size,
+            createKey: createKey,
+            addKey: addKey,
+          ),
+        );
+    return _requireItem(id);
+  });
+
+  /// The item [id], or null.
+  Future<ImportItemRow?> item(String id) => _read(
+    () => (_db.select(
+      _db.importItems,
+    )..where((i) => i.id.equals(id) & _ownItem(i))).getSingleOrNull(),
+  );
+
+  /// The items of [batchId], in the order they were added.
+  Future<List<ImportItemRow>> items(String batchId) => _read(
+    () =>
+        (_db.select(_db.importItems)
+              ..where((i) => i.batchId.equals(batchId) & _ownItem(i))
+              ..orderBy([(i) => OrderingTerm.asc(i.rowId)]))
+            .get(),
+  );
+
+  /// The key for the rename-on-conflict create of [itemId].
+  ///
+  /// The first call draws and stores it; every later call, also after a
+  /// restart, returns the same key, because the rename body is fixed.
+  Future<String> renameKeyFor(String itemId) => _tx(() async {
+    final row = await _requireItem(itemId);
+    final existing = row.createKeyRename;
+    if (existing != null) return existing;
+    final key = await _freshKey(const {});
+    await _update(itemId, ImportItemsCompanion(createKeyRename: Value(key)));
+    return key;
+  });
+
+  /// Records the hash and size of [itemId]'s staged copy.
+  ///
+  /// The same content again changes nothing. Different content is refused with
+  /// [ImportContentChanged]: every key, the upload and the links of the item
+  /// belong to the first content, and [restage] is the one way to new bytes.
+  Future<void> recordHash(
+    String itemId, {
+    required String blake3,
+    required int size,
+  }) {
+    if (!_hex64.hasMatch(blake3)) throw ArgumentError('blake3 is not hex');
+    return _tx(() async {
+      final row = await _requireItem(itemId);
+      if (row.blake3 == null) {
+        await _update(
+          itemId,
+          ImportItemsCompanion(blake3: Value(blake3), size: Value(size)),
+        );
+      } else if (row.blake3 != blake3 || row.size != size) {
+        throw const ImportContentChanged();
+      }
+    });
+  }
+
+  /// Takes [itemId] back to a staged copy of [size] bytes that is not hashed.
+  ///
+  /// In one transaction it drops everything that came from the old bytes: hash,
+  /// upload key and path, rename key, file and asset ids, album flag and
+  /// attempts, and draws new create and add keys. No key of the old bytes
+  /// survives next to the new ones.
+  Future<void> restage(String itemId, {required int size}) => _tx(() async {
+    await _requireItem(itemId);
+    final createKey = await _freshKey(const {});
+    final addKey = await _freshKey({createKey});
+    await _update(
+      itemId,
+      ImportItemsCompanion(
+        size: Value(size),
+        blake3: const Value(null),
+        state: const Value('staged'),
+        reason: const Value(null),
+        uploadKey: const Value(null),
+        uploadPath: const Value(null),
+        createKey: Value(createKey),
+        createKeyRename: const Value(null),
+        addKey: Value(addKey),
+        fileId: const Value(null),
+        assetId: const Value(null),
+        albumAdded: const Value(false),
+        attempts: const Value(0),
+        nextAttemptAt: const Value(null),
+        keyReplaced: const Value('restaged'),
+      ),
+    );
+  });
+
+  /// Gives [itemId] a new key for the album add, for a changed destination (a
+  /// new album). Nothing else of the row changes. Returns the new key.
+  Future<String> replaceAddKey(String itemId) => _tx(() async {
+    await _requireItem(itemId);
+    return _replaceAddKey(itemId);
+  });
+
+  Future<String> _replaceAddKey(String itemId) async {
+    final key = await _freshKey(const {});
+    await _update(
+      itemId,
+      ImportItemsCompanion(
+        addKey: Value(key),
+        keyReplaced: const Value('add_key:album_changed'),
+      ),
+    );
+    return key;
+  }
+
+  /// Moves [batchId] to another album (or to none, with a null [albumId]).
+  ///
+  /// In one transaction it records the album and drops the acknowledgement of
+  /// the old one, and gives every item that has not joined the old album a new
+  /// add key: the old key belongs to the old album's request body. The album
+  /// cannot change without the keys, nor the keys without the album. The same
+  /// album again changes nothing. Items already added stay where they are.
+  Future<void> changeAlbum(
+    String batchId, {
+    required String? albumId,
+    String? albumRole,
+  }) => _tx(() async {
+    final batch =
+        await this.batch(batchId) ?? (throw const ImportUnknownBatch());
+    if (batch.albumId == albumId) return;
+    await (_db.update(
+      _db.importBatches,
+    )..where((b) => b.id.equals(batchId))).write(
+      ImportBatchesCompanion(
+        albumId: Value(albumId),
+        albumRole: Value(albumRole),
+        albumAck: const Value(null),
+      ),
+    );
+    for (final item in await items(batchId)) {
+      if (!item.albumAdded) await _replaceAddKey(item.id);
+    }
+  });
+
+  /// Gives [itemId] a new key for the create request of [body], after the
+  /// authorised recovery [reason]. A retry never calls this: the same body
+  /// keeps its key. Nothing else of the row changes. Returns the new key.
+  Future<String> replaceCreateKey(
+    String itemId, {
+    required CreateBody body,
+    required CreateKeyReplacement reason,
+  }) => _tx(() async {
+    await _requireItem(itemId);
+    final key = await _freshKey(const {});
+    final rename = body == CreateBody.rename;
+    await _update(
+      itemId,
+      ImportItemsCompanion(
+        createKey: rename ? const Value.absent() : Value(key),
+        createKeyRename: rename ? Value(key) : const Value.absent(),
+        keyReplaced: Value(
+          '${rename ? 'create_key_rename' : 'create_key'}:${reason.code}',
+        ),
+      ),
+    );
+    return key;
+  });
+
+  /// Saves the uploader's [key] (and [path] once known) for [itemId]'s hashed
+  /// content. Refused for other content, and for a key another request uses.
+  Future<void> saveUploadState(
+    String itemId, {
+    required String blake3,
+    required int size,
+    required String key,
+    String? path,
+  }) => _tx(() async {
+    final row = await _requireItem(itemId);
+    if (row.blake3 != blake3 || row.size != size) {
+      throw const ImportUploadStateMismatch();
+    }
+    if (key != row.uploadKey && await _keyInUse(key)) {
+      throw const ImportKeyReused();
+    }
+    await _update(
+      itemId,
+      ImportItemsCompanion(uploadKey: Value(key), uploadPath: Value(path)),
+    );
+  });
+
+  /// Forgets the upload key and path of [itemId].
+  Future<void> clearUploadState(String itemId) => _tx(() async {
+    await _requireItem(itemId);
+    await _update(
+      itemId,
+      const ImportItemsCompanion(
+        uploadKey: Value(null),
+        uploadPath: Value(null),
+      ),
+    );
+  });
+
+  /// Records [folderId] as [owner]'s landing folder in [householdId], replacing
+  /// the one recorded before; refuses another server or account.
+  Future<void> recordLandingFolder({
+    required AccountScope owner,
+    required String householdId,
+    required String folderId,
+    required String name,
+    required DateTime now,
+  }) async {
+    if (owner != scope) throw const ImportScopeMismatch();
+    final row = LandingFoldersCompanion.insert(
+      server: owner.server,
+      account: owner.account,
+      householdId: householdId,
+      folderId: folderId,
+      name: name,
+      createdAt: _ms(now),
+    );
+    await _guard(
+      () => _db
+          .into(_db.landingFolders)
+          .insert(
+            row,
+            onConflict: DoUpdate(
+              (_) => row,
+              target: [
+                _db.landingFolders.server,
+                _db.landingFolders.account,
+                _db.landingFolders.householdId,
+              ],
+            ),
+          ),
+    );
+  }
+
+  /// The landing folder of this account in [householdId], or null.
+  Future<LandingFolderRow?> landingFolder(String householdId) => _read(
+    () =>
+        (_db.select(_db.landingFolders)..where(
+              (f) =>
+                  f.server.equals(scope.server) &
+                  f.account.equals(scope.account) &
+                  f.householdId.equals(householdId),
+            ))
+            .getSingleOrNull(),
+  );
+
+  /// Closes the database.
+  Future<void> close() => _db.close();
+
+  static final RegExp _hex64 = RegExp(r'^[0-9a-f]{64}$');
+
+  static int _ms(DateTime time) => time.toUtc().millisecondsSinceEpoch;
+
+  static String _randomKey() {
+    final random = Random.secure();
+    return [
+      for (var i = 0; i < 16; i++)
+        random.nextInt(256).toRadixString(16).padLeft(2, '0'),
+    ].join();
+  }
+
+  // Every read and write of a row goes through these: a row counts only when
+  // its batch belongs to this queue's scope.
+  Expression<bool> _ownBatch($ImportBatchesTable b) =>
+      b.server.equals(scope.server) & b.account.equals(scope.account);
+
+  Expression<bool> _ownItem($ImportItemsTable i) => i.batchId.isInQuery(
+    _db.selectOnly(_db.importBatches)
+      ..addColumns([_db.importBatches.id])
+      ..where(_ownBatch(_db.importBatches)),
+  );
+
+  Future<void> _update(String id, ImportItemsCompanion values) => (_db.update(
+    _db.importItems,
+  )..where((i) => i.id.equals(id) & _ownItem(i))).write(values);
+
+  Future<ImportItemRow> _requireItem(String id) async =>
+      await (_db.select(
+        _db.importItems,
+      )..where((i) => i.id.equals(id) & _ownItem(i))).getSingleOrNull() ??
+      (throw const ImportUnknownItem());
+
+  // A key another request already uses is never drawn again: it would make two
+  // request bodies share one idempotency key.
+  Future<String> _freshKey(Set<String> alsoTaken) async {
+    for (var i = 0; i < _drawLimit; i++) {
+      final key = _newKey();
+      if (!alsoTaken.contains(key) && !await _keyInUse(key)) return key;
+    }
+    throw const ImportWriteFailed(causeType: 'KeyExhausted');
+  }
+
+  Future<bool> _keyInUse(String key) async =>
+      (await _db
+              .customSelect(
+                'SELECT 1 FROM import_item WHERE ?1 IN '
+                '(create_key, create_key_rename, add_key, upload_key) LIMIT 1',
+                variables: [Variable.withString(key)],
+              )
+              .get())
+          .isNotEmpty;
+
+  Future<T> _tx<T>(Future<T> Function() body) =>
+      _guard(() => _db.transaction(body));
+
+  Future<T> _guard<T>(Future<T> Function() write) =>
+      _mapDriverErrors(write, (type) => ImportWriteFailed(causeType: type));
+
+  Future<T> _read<T>(Future<T> Function() read) =>
+      _mapDriverErrors(read, (type) => ImportReadFailed(causeType: type));
+}
+
+// Whatever the driver throws can carry a statement and its values, so only a
+// fixed code and the cause's type leave; the stack trace stays.
+Future<T> _mapDriverErrors<T>(
+  Future<T> Function() body,
+  ImportQueueException Function(String causeType) failure,
+) async {
+  try {
+    return await body();
+  } on ImportQueueException {
+    rethrow;
+  } on Object catch (cause, stack) {
+    Error.throwWithStackTrace(failure(cause.runtimeType.toString()), stack);
+  }
+}
