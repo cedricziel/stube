@@ -1221,4 +1221,119 @@ void main() {
       expect(bare.toJson().containsKey('search'), isFalse, reason: '$search');
     }
   });
+
+  // A 200 whose JSON parses but has the wrong shape throws a TypeError out of the generated
+  // decoder. Only that decode is turned into a generic failure; the request failure around it,
+  // and any other error, keep their own handling.
+  final wrongShapes = <String, Object>{
+    'a list instead of an object': <Object?>[],
+    'items that is not a list': {'items': 'nope'},
+    'an item that is not an object': {
+      'items': [7],
+    },
+    'an item without its id': {
+      'items': [
+        {'title': 'Sunset'},
+      ],
+    },
+  };
+
+  test('search_a_wrong_shape_200_is_a_generic_retryable_failure_on_a_first_page_and_a_continuation', () async {
+    for (final MapEntry(:key, :value) in wrongShapes.entries) {
+      for (final cursor in <String?>[null, 'c1']) {
+        answer = (_) async => _json(value);
+        final failure = await failureOfSearch(cursor: cursor);
+        expect(
+          failure.kind,
+          PhotosSearchFailureKind.generic,
+          reason: '$key (cursor $cursor)',
+        );
+        expect(failure.retryable, isTrue, reason: key);
+        expect(failure.retryAfter, isNull, reason: key);
+      }
+    }
+  });
+
+  test('search_a_wrong_shape_probe_response_is_a_generic_probe_failure_retried_alone', () async {
+    var shape = 0;
+    final shapes = <Object>[
+      <Object?>[],
+      {'items': 'nope'},
+      {
+        'items': [3],
+      },
+    ];
+    final page = await probeFailedPage(() => _json(shapes[shape]));
+    expect(page.probeFailure!.kind, PhotosSearchFailureKind.generic);
+    expect(page.probeFailure!.retryable, isTrue);
+    expect(page.retryProbe, isNotNull);
+    expect((searches(), probes()), (1, 1));
+    for (shape = 1; shape < shapes.length; shape++) {
+      await expectLater(
+        page.retryProbe!(),
+        throwsA(
+          isA<PhotosSearchFailure>().having(
+            (f) => f.kind,
+            'kind',
+            PhotosSearchFailureKind.generic,
+          ),
+        ),
+      );
+    }
+    expect((searches(), probes()), (1, 3), reason: 'only the probe is re-sent');
+  });
+
+  test(
+    'search_a_decode_failure_never_hides_a_stale_call_or_a_typed_problem',
+    () async {
+      answer = (_) async => _json(<Object?>[]);
+      final stale = client().search(query: 'sunset');
+      generation++;
+      await expectLater(stale, throwsStateError);
+
+      generation = 1;
+      answer = (_) async => _problemResponse(403, _urn('forbidden'));
+      expect(
+        (await failureOfSearch()).kind,
+        PhotosSearchFailureKind.denied,
+        reason: 'a typed problem is still classified by its type',
+      );
+      answer = (_) async => _problemResponse(401, _urn('unauthenticated'));
+      expect(
+        (await failureOfSearch()).kind,
+        PhotosSearchFailureKind.reauthenticationRequired,
+      );
+
+      snapshot = confirmedSnapshot(account.identity, capabilities: const {});
+      seen.clear();
+      await expectLater(
+        client().search(query: 'sunset'),
+        throwsA(isA<PhotosSearchUnavailable>()),
+      );
+      expect(seen, isEmpty);
+    },
+  );
+
+  test('search_an_unrelated_programming_error_still_surfaces_and_is_not_masked_as_generic', () async {
+    for (final error in <Object>[
+      TypeError(),
+      ArgumentError('programming'),
+      UnsupportedError('programming'),
+    ]) {
+      final transport = MockClient((request) => throw error);
+      transports.add(transport);
+      final search = PhotosSearchClient(
+        session: account.session,
+        httpClient: transport,
+        isCurrent: () => current,
+        searchGeneration: () => generation,
+        snapshot: () => snapshot,
+      );
+      await expectLater(
+        search.search(query: 'sunset'),
+        throwsA(same(error)),
+        reason: '${error.runtimeType} from the transport',
+      );
+    }
+  });
 }

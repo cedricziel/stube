@@ -75,7 +75,7 @@ Photos ingested before this change have no documents, and core never reindexes o
 
 ## Client
 
-`PhotosSearchClient` wraps one `AccountSession`, `isCurrent` and the screen generation, like `PhotosLibraryClient`, and touches no Library state. It calls `CoreApi.search` with `type=photos/asset`, `mode=lexical`, a trimmed non-empty query (empty is core's browse mode and never sent) and the sealed cursor, converting each global id to the local UUID at the boundary. A non-account session makes no request.
+`PhotosSearchClient` wraps one `AccountSession`, `isCurrent` and the screen generation, like `PhotosLibraryClient`, and touches no Library state. It sends the generated `CoreApi.search` request (`GET /api/v1/search`, written out over the runtime client so that only the decode of a 200 body can be normalized: a body that parses as JSON but has the wrong shape is a generic, retryable failure of that one request, and no transport, auth or programming error is converted) with `type=photos/asset`, `mode=lexical`, a trimmed non-empty query (empty is core's browse mode and never sent) and the sealed cursor, converting each global id to the local UUID at the boundary. A non-account session makes no request.
 
 **Session safety.** `OwnerAlbumContentsClient` defaults to `endSessionOnAuthenticationFailure: true` (`owner_album_contents_client.dart:154-176`), which would sign the account out on a thumbnail or preview 401. Search builds every instance it uses, for thumbnails and for the preview, with `endSessionOnAuthenticationFailure: false` and an `onReauthenticationRequired` callback bound to the search generation, as `PhotosLibraryClient` does; the search request and probe use the same handler. A 401 never ends the session.
 

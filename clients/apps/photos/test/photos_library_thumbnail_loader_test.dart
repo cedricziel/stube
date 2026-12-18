@@ -8,6 +8,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:photos/photos_library_month_loader.dart';
 import 'package:photos/photos_library_thumbnail_loader.dart';
+import 'package:photos/photos_search_retry_after.dart';
 import 'package:stube_core/stube_core.dart';
 
 /// A 1x1 PNG, decodable by the engine.
@@ -158,7 +159,10 @@ class _World {
   late final PhotosLibraryClient client;
   late final PhotosLibraryThumbnailLoader loader;
 
-  static Future<_World> create({int maxInFlight = 6}) async {
+  static Future<_World> create({
+    int maxInFlight = 6,
+    Duration? retryAfterCap,
+  }) async {
     final world = _World();
     final temp = await Directory.systemTemp.createTemp('thumbnail-loader');
     addTearDown(() => temp.delete(recursive: true));
@@ -222,6 +226,7 @@ class _World {
       accountKey: 'account-a',
       fetch: world.fetch,
       maxInFlight: maxInFlight,
+      retryAfterCap: retryAfterCap,
       now: () => world.now,
     )..addListener(() => world.notifications++);
     addTearDown(world.dispose);
@@ -631,6 +636,54 @@ void main() {
     await w.settle();
     expect(_bytesOf(w.loader.imageFor(item)), [1, 2, 3]);
   });
+
+  test('thumbnail_library_retry_after_longer_than_ten_minutes_stays_intact_by_default', () async {
+    for (final seconds in [601, 3600, 86400]) {
+      final w = await _World.create();
+      final item = _item(1);
+      w.loader.demand(item);
+      await w.settle();
+      w.calls[0].problem(
+        429,
+        'urn:stube:problem:rate-limited',
+        headers: {'retry-after': '$seconds'},
+      );
+      await w.settle();
+      final failure = w.loader.failureFor(item)! as PhotosThumbnailRetryable;
+      expect(
+        failure.retryAt,
+        w.now.add(Duration(seconds: seconds)),
+        reason: 'the Library is not capped ($seconds s)',
+      );
+    }
+  });
+
+  test(
+    'thumbnail_search_retry_after_clamps_into_zero_through_ten_minutes',
+    () async {
+      const cases = <(int, Duration)>[
+        (0, Duration.zero),
+        (30, Duration(seconds: 30)),
+        (600, Duration(minutes: 10)),
+        (601, Duration(minutes: 10)),
+        (86400, Duration(minutes: 10)),
+      ];
+      for (final (seconds, expected) in cases) {
+        final w = await _World.create(retryAfterCap: photosSearchRetryAfterCap);
+        final item = _item(1);
+        w.loader.demand(item);
+        await w.settle();
+        w.calls[0].problem(
+          429,
+          'urn:stube:problem:rate-limited',
+          headers: {'retry-after': '$seconds'},
+        );
+        await w.settle();
+        final failure = w.loader.failureFor(item)! as PhotosThumbnailRetryable;
+        expect(failure.retryAt, w.now.add(expected), reason: '$seconds s');
+      }
+    },
+  );
 
   test(
     'thumbnail_derivative_unavailable_retries_the_same_version_once',

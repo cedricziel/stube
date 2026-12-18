@@ -5,11 +5,21 @@ const photosSearchRetryAfterCap = Duration(minutes: 10);
 /// A server's `Retry-After` as a wait this app will actually apply to one request.
 ///
 /// Null stays null (no wait asked). A zero, negative or otherwise unusable value is no wait, and
-/// anything above [photosSearchRetryAfterCap] is the cap, so the result is always within
-/// `[Duration.zero, photosSearchRetryAfterCap]` and adding it to a clock cannot overflow.
-Duration? clampRetryAfter(Duration? asked) {
+/// anything above [cap] (by default [photosSearchRetryAfterCap]) is the cap, so the result is
+/// always within `[Duration.zero, cap]` and adding it to a clock cannot overflow.
+///
+/// Only the search screen applies this. The Library's own thumbnails keep the server's wait as
+/// it is.
+///
+/// Known limit: `StubeProblem` reads the header with `Duration(seconds: n)`, which can wrap for
+/// an absurd `n` before it gets here. That parser belongs to the shared API runtime and is not
+/// changed by the search screen; hardening it is separate work.
+Duration? clampRetryAfter(
+  Duration? asked, {
+  Duration cap = photosSearchRetryAfterCap,
+}) {
   if (asked == null) return null;
   if (asked <= Duration.zero) return Duration.zero;
-  if (asked > photosSearchRetryAfterCap) return photosSearchRetryAfterCap;
+  if (asked > cap) return cap;
   return asked;
 }

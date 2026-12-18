@@ -255,6 +255,8 @@ class PhotosSearchClient {
   /// An empty or blank query is never sent. Throws [PhotosSearchUnavailable] without a request
   /// when [canSearch] is false, a [FormatException] for a hit whose id is not a Photos asset's,
   /// and a [StateError] when the session or generation went stale, for a failure as for a success.
+  /// A 200 whose JSON parses but has the wrong shape is a retryable [PhotosSearchFailureKind.generic]
+  /// failure of that request, probe included; no other error is converted.
   Future<PhotosSearchPage> search({
     required String query,
     String? cursor,
@@ -271,12 +273,7 @@ class PhotosSearchClient {
     final api = _api(session, isFresh);
     final SearchResponse response;
     try {
-      response = await api.search(
-        query: trimmed,
-        type: 'photos/asset',
-        mode: 'lexical',
-        cursor: cursor,
-      );
+      response = await api.search(query: trimmed, cursor: cursor);
     } on Object catch (error) {
       throw _failure(error, isFresh);
     }
@@ -312,13 +309,13 @@ class PhotosSearchClient {
   /// One `listHouseholdModules` call for an empty first page, never the Library bucket list: a
   /// member sees only enabled modules, so a missing or switched-off `photos` item is disabled.
   Future<PhotosSearchEmptiness> _probe(
-    CoreApi api,
+    _PhotosApi api,
     bool Function() isFresh,
   ) async {
     _checkCurrent(isFresh);
     final ModulesPage modules;
     try {
-      modules = await api.listHouseholdModules();
+      modules = await api.modules();
     } on Object catch (error) {
       throw _failure(error, isFresh);
     }
@@ -328,18 +325,19 @@ class PhotosSearchClient {
         : PhotosSearchEmptiness.disabled;
   }
 
-  CoreApi _api(AccountSession session, bool Function() isFresh) => CoreApi(
-    StubeClient(
-      baseUrl: session.server.origin,
-      httpClient: _SupportGuardedClient(_httpClient, () => canSearch),
-      auth: AccountSessionAuthHandler(
-        session,
-        isCurrent: _isCurrent,
-        isFresh: isFresh,
-        onAuthenticationFailure: _reauthenticate,
-      ),
-    ),
-  );
+  _PhotosApi _api(AccountSession session, bool Function() isFresh) =>
+      _PhotosApi(
+        StubeClient(
+          baseUrl: session.server.origin,
+          httpClient: _SupportGuardedClient(_httpClient, () => canSearch),
+          auth: AccountSessionAuthHandler(
+            session,
+            isCurrent: _isCurrent,
+            isFresh: isFresh,
+            onAuthenticationFailure: _reauthenticate,
+          ),
+        ),
+      );
 
   /// A stale session or generation wins over any failure; otherwise the classified failure, or
   /// the error itself when it is not a request failure.
@@ -415,6 +413,44 @@ class PhotosSearchClient {
       throw FormatException('Not a Photos asset id', id);
     }
     return local;
+  }
+}
+
+/// The two requests of a Photos search, over the generated runtime client.
+///
+/// They are the generated `CoreApi.search` and `listHouseholdModules` calls, written out so the
+/// decode of a 200 body can be told apart from everything else that can throw around it: a body
+/// that parses as JSON but has the wrong shape throws a [TypeError] out of the generated
+/// `fromJson`, and only that is turned into a generic [PhotosSearchFailure]. A transport, auth or
+/// programming error is never converted.
+final class _PhotosApi {
+  _PhotosApi(this._client);
+
+  final StubeClient _client;
+
+  Future<SearchResponse> search({required String query, String? cursor}) =>
+      _client.get<SearchResponse>(
+        '/api/v1/search',
+        query: {
+          'query': query,
+          'type': 'photos/asset',
+          'mode': 'lexical',
+          'cursor': cursor,
+        },
+        decode: (json) => _decoded(json, (map) => SearchResponse.fromJson(map)),
+      );
+
+  Future<ModulesPage> modules() => _client.get<ModulesPage>(
+    '/api/v1/household/modules',
+    decode: (json) => _decoded(json, (map) => ModulesPage.fromJson(map)),
+  );
+
+  static T _decoded<T>(Object? json, T Function(Map<String, dynamic>) decode) {
+    try {
+      return decode(json as Map<String, dynamic>);
+    } on TypeError catch (error) {
+      throw PhotosSearchFailure(PhotosSearchFailureKind.generic, error);
+    }
   }
 }
 

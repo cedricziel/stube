@@ -86,6 +86,7 @@ class _PhotosSearchScreenState extends State<PhotosSearchScreen> {
     controller = _controller = PhotosSearchController(client: client);
     _thumbnails = PhotosLibraryThumbnailLoader(
       accountKey: widget.accountKey,
+      retryAfterCap: photosSearchRetryAfterCap,
       fetch:
           ({
             required assetId,

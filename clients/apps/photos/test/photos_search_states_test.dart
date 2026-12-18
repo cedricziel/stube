@@ -447,6 +447,39 @@ void main() {
       expect(thumbsOf(0), hasLength(1));
     });
 
+    testWidgets(
+      'photos_search_tile_retry_after_beyond_ten_minutes_is_held_only_ten',
+      (tester) async {
+        await open(tester);
+        rig.thumbnail = (request) async =>
+            request.url.path.contains(searchAssetUuid(1))
+            ? searchProblem(
+                429,
+                'rate-limited',
+                headers: {'retry-after': '86400'},
+              )
+            : http.Response.bytes(searchPng, 200);
+        await rig.submit('sunset');
+        expect(thumbsOf(1), hasLength(1));
+
+        clock = clock.add(
+          photosSearchRetryAfterCap - const Duration(seconds: 1),
+        );
+        await tester.tap(tile(1));
+        await rig.settle();
+        expect(thumbsOf(1), hasLength(1), reason: 'still inside the held time');
+
+        clock = clock.add(const Duration(seconds: 2));
+        await tester.tap(tile(1));
+        await rig.settle();
+        expect(
+          thumbsOf(1),
+          hasLength(2),
+          reason: 'a day is read as ten minutes',
+        );
+      },
+    );
+
     testWidgets('photos_search_tile_503_and_transport_retry_only_that_tile', (
       tester,
     ) async {

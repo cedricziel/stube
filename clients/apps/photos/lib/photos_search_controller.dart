@@ -173,10 +173,13 @@ class PhotosSearchController extends ChangeNotifier {
     } on PhotosSearchFailure catch (failure) {
       if (_stale(generation)) return;
       _fail(failure);
-    } on Object {
-      // A stale call, or support lost before the send: nothing to show for it.
+    } on Object catch (error, stack) {
       if (_stale(generation)) return;
-      _phase = PhotosSearchPhase.idle;
+      if (_cannotSend(error)) {
+        _phase = PhotosSearchPhase.idle;
+      } else {
+        _fail(_unexpected(error, stack));
+      }
     }
     _settled();
   }
@@ -198,9 +201,13 @@ class PhotosSearchController extends ChangeNotifier {
     } on PhotosSearchFailure catch (failure) {
       if (_stale(generation)) return;
       _fail(failure);
-    } on Object {
+    } on Object catch (error, stack) {
       if (_stale(generation)) return;
-      _phase = PhotosSearchPhase.idle;
+      if (_cannotSend(error)) {
+        _phase = PhotosSearchPhase.idle;
+      } else {
+        _fail(_unexpected(error, stack));
+      }
     }
     _probeRetrying = false;
     _settled();
@@ -224,11 +231,34 @@ class PhotosSearchController extends ChangeNotifier {
       } else {
         _pageFailure = failure;
       }
-    } on Object {
+    } on Object catch (error, stack) {
       if (_stale(generation)) return;
+      // Never back to "eligible": a page that could not be asked for waits for the person's Retry.
+      _pageFailure = _cannotSend(error)
+          ? PhotosSearchFailure(PhotosSearchFailureKind.unavailable, error)
+          : _unexpected(error, stack);
     }
     _loadingMore = false;
     _settled();
+  }
+
+  /// A call that never left: support or the session was lost before the send.
+  bool _cannotSend(Object error) =>
+      error is PhotosSearchUnavailable || error is StateError;
+
+  /// An error that is not a request failure is a programming error: it is reported, never
+  /// swallowed, and the person gets a retry for the one request instead of a stuck screen or a
+  /// paging loop.
+  PhotosSearchFailure _unexpected(Object error, StackTrace stack) {
+    FlutterError.reportError(
+      FlutterErrorDetails(
+        exception: error,
+        stack: stack,
+        library: 'photos search',
+        context: ErrorDescription('while reading a search response'),
+      ),
+    );
+    return PhotosSearchFailure(PhotosSearchFailureKind.generic, error);
   }
 
   void _fail(PhotosSearchFailure failure) {
