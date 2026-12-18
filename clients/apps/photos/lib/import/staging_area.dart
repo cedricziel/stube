@@ -368,7 +368,7 @@ Future<void> _writeAtomic(File file, String content) async {
 }
 
 /// An account's running byte count, shared by every [StagingArea] of the
-/// account in this process so two shares staging at once cannot both spend the
+/// account in this isolate so two shares staging at once cannot both spend the
 /// same room. It is re-read from disk whenever no copy is in flight.
 final class _Budget {
   static final Map<String, _Budget> _all = {};
@@ -394,7 +394,9 @@ final class _Budget {
 }
 
 /// The free space of one staging root, shared by every [StagingArea] under it
-/// in this process.
+/// in this isolate. The ledger is a static of this isolate: another isolate, or
+/// another process, has its own and sees this one's writes only through the
+/// next idle reading of the disk.
 ///
 /// The free space is read once, when no copy is in flight, and every chunk
 /// written since is subtracted from that reading: [spent] is what the copies
@@ -733,9 +735,15 @@ final class StagingArea {
         batch.manifest._with(phase: StagingPhase.unconfirmed, items: staged),
       );
     } on Object {
-      budget.used -= mine;
-      _Volume.of(_volumeKey).spent -= mine;
-      await batch.directory.delete(recursive: true);
+      // The finished items' bytes go back only once the directory holding them
+      // is gone; if it cannot be deleted they stay charged.
+      try {
+        await batch.directory.delete(recursive: true);
+        budget.used -= mine;
+        _Volume.of(_volumeKey).spent -= mine;
+      } on Object {
+        // The original failure is the one to report.
+      }
       rethrow;
     }
     return ShareStaged(
@@ -752,6 +760,14 @@ final class StagingArea {
   // await in between, so concurrent copies cannot both claim the same bytes.
   // The flush after every few hundred KiB pauses the stream: memory stays
   // bounded whatever the stream's length.
+  //
+  // What a copy has charged goes back exactly once, and only after its bytes
+  // are gone: the stream cancelled and awaited, the sink closed, the partial
+  // file deleted. Until then another copy must not be able to spend the room
+  // the file still takes. When the deletion fails the charge stays: both
+  // ledgers are read again from disk the next time no copy is in flight, which
+  // counts the file for as long as it exists and not after the sweeper has
+  // removed it.
   Future<({int size, StagingRefusal? refusal})> _copy(
     StagingBatch batch,
     IncomingItem item,
@@ -764,17 +780,27 @@ final class StagingArea {
     var written = 0, pending = 0;
     var beat = now();
     StagingRefusal? refusal;
+
+    // Closes the sink, deletes the partial file and only then gives back what
+    // it was charged. A deletion that throws leaves the charge in place.
+    Future<void> discard() async {
+      try {
+        await sink.close();
+      } on Object {
+        // The failure being handled is the one to report.
+      }
+      if (temp.existsSync()) await temp.delete();
+      budget.used -= written;
+      volume.spent -= written;
+      written = 0;
+    }
+
     try {
       await for (final chunk in item.open()) {
         final noSpace =
             volume.spent + chunk.length > volume.free - bounds.freeSpaceFloor;
         if (noSpace || budget.used + chunk.length > bounds.maxBytes) {
           refusal = noSpace ? StagingRefusal.noSpace : StagingRefusal.cap;
-          // Give the room back at once: a copy running beside this one must
-          // not be refused for bytes that are about to be deleted.
-          budget.used -= written;
-          volume.spent -= written;
-          written = 0;
           break;
         }
         budget.used += chunk.length;
@@ -792,23 +818,20 @@ final class StagingArea {
         }
       }
       await sink.close();
-    } on Object {
-      budget.used -= written;
-      volume.spent -= written;
-      try {
-        await sink.close();
-      } on Object {
-        // The original failure is the one to report.
+      if (refusal == null) {
+        await batch.touchLease();
+        await temp.rename(target.path);
+        return (size: written, refusal: null);
       }
-      if (temp.existsSync()) await temp.delete();
+    } on Object {
+      try {
+        await discard();
+      } on Object {
+        // Still on disk: the charge stays, the original failure is reported.
+      }
       rethrow;
     }
-    if (refusal != null) {
-      await temp.delete();
-      return (size: 0, refusal: refusal);
-    }
-    await temp.rename(target.path);
-    await batch.touchLease();
-    return (size: written, refusal: null);
+    await discard();
+    return (size: 0, refusal: refusal);
   }
 }
