@@ -35,6 +35,7 @@ export default defineConfig({
       "web/shell/vitest.browser.config.ts",
       "server/crates/stube-photos/web/vitest.browser.config.ts",
       "clients/packages/stube_module/web/vitest.config.ts",
+      "clients/packages/stube_module/web/vitest.e2e.config.ts",
     ],
   },
 });
