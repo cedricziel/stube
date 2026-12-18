@@ -5,6 +5,7 @@
 import type {
   BaseContext,
   ModuleContext,
+  ProgressState,
   Route,
   Unsubscribe,
   WindowHandle,
@@ -15,8 +16,11 @@ import type { Windows } from "./windows.ts";
 /** What every window and background surface of one module shares. */
 export type ModuleServices = Omit<
   BaseContext,
-  "contractVersion" | "module" | "basePath" | "signal"
->;
+  "contractVersion" | "module" | "basePath" | "signal" | "progress"
+> & {
+  /** `ctx.progress` for the module that reports; the context supplies its id. */
+  progress(module: string, taskId: string, state: ProgressState | null): void;
+};
 
 export interface ContextOptions {
   readonly windows: Windows;
@@ -91,6 +95,9 @@ export function createModuleContext({
     // Spreading copied the session once; it changes after a re-authentication.
     get session() {
       return services.session;
+    },
+    progress: (taskId, state) => {
+      services.progress(module.id, taskId, state);
     },
     contractVersion: CONTRACT_VERSION,
     module: { id: module.id, version: module.version },

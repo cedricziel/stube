@@ -380,6 +380,13 @@ void main() {
 
       expect(find.bySemanticsLabel('Account, Alex'), findsOneWidget);
       expect(browser.opened, hasLength(2));
+      await settleOrFail(
+        tester,
+        done: () =>
+            stored()['account'] == alexKey.toString() &&
+            stored()['pendingServer'] == null,
+        what: 'the signed-in account to reach the selection file',
+      );
       expect(stored(), {'account': alexKey.toString(), 'pendingServer': null});
     });
 

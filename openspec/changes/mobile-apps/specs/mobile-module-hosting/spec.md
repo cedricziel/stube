@@ -64,6 +64,31 @@ For each module enabled for the household, the General app SHALL use a compiled-
 - **WHEN** the `POST /bff/handoff` response is lost and the app repeats it
 - **THEN** the app uses only the code from the response it received, and an unredeemed code expires within 60 seconds
 
+#### Scenario: Handoff code request needs sign-in
+
+- **WHEN** `POST /bff/handoff` answers 401 `urn:stube:problem:unauthenticated` after one token refresh
+- **THEN** the webview loads nothing, the app shows "Sign in again", and the account's session ends as it does for any API call the server rejects
+
+#### Scenario: Handoff refused for this account
+
+- **WHEN** `POST /bff/handoff` answers 403 `urn:stube:problem:forbidden`
+- **THEN** the webview holds no session cookie, no further code is requested, and the module is not mounted
+
+#### Scenario: Retries are bounded
+
+- **WHEN** three codes in a row end on the "Sign-in link expired" page, a native load error or no answer within 20 s
+- **THEN** the app requests no fourth code, the webview holds no session, and the module is not mounted
+
+#### Scenario: Handoff leaves the server
+
+- **WHEN** the handoff load redirects to another origin or to any page other than `/bff/handoff/done`
+- **THEN** the webview refuses the navigation and the app requests no further code for that start
+
+#### Scenario: Account switched while a code is in flight
+
+- **WHEN** the person signs out or switches household or account before the `POST /bff/handoff` reply arrives
+- **THEN** the reply is dropped without loading it, the webview's cookie store is cleared, and its page is blank
+
 ### Requirement: The host page carries the shell's CSP
 
 The host page SHALL carry a `Content-Security-Policy` meta element equal to the shell's `index.html` policy, except that `script-src` lists the hashes of the host page's own inline scripts instead of the shell's import-map hash and directives a meta policy ignores are left out. Same-origin API requests from the host page SHALL pass the gateway's CSRF rule on iOS and Android.
@@ -168,6 +193,31 @@ The webview SHALL load only same-origin content from the server's `public_url`, 
 
 - **WHEN** a module page navigates to `/oauth/authorize`
 - **THEN** the webview cancels the navigation and the app starts sign-in in the platform browser
+
+#### Scenario: Account page inside the webview
+
+- **WHEN** a module page navigates to `/account/security`, `/login` or `/bff/login`
+- **THEN** the webview cancels the navigation and the page opens in the platform browser
+
+#### Scenario: Frame cannot reach the browser
+
+- **WHEN** a frame other than the main frame requests another origin or one of the server's sign-in pages
+- **THEN** the navigation is refused and no browser opens
+
+#### Scenario: Unsupported scheme
+
+- **WHEN** a module page navigates to a `javascript:`, `data:`, `file:`, `intent:`, `tel:` or `mailto:` URL, or to a URL that carries credentials
+- **THEN** the webview refuses it and nothing else opens
+
+#### Scenario: Handoff URL stays in the webview's own request
+
+- **WHEN** any page navigates to `/bff/handoff` or `/bff/handoff/done`
+- **THEN** the navigation is refused and neither the platform browser nor any other app receives that URL
+
+#### Scenario: Session revoked while a module is open
+
+- **WHEN** the server answers the webview 401 from its own origin after the app's session family was revoked
+- **THEN** the webview's cookies are cleared, its page is blank and the app shows "Sign in again"; a 401 from another origin changes nothing
 
 ### Requirement: Background surfaces stay alive
 
