@@ -303,6 +303,65 @@ final class ImportQueue {
     });
   }
 
+  /// Marks a staged item as being hashed. Any other state is left alone.
+  Future<void> beginHashing(String itemId) =>
+      _moveItem(itemId, from: const ['staged'], to: 'hashing');
+
+  /// Takes an item whose hashing was stopped back to `staged`.
+  Future<void> abandonHashing(String itemId) =>
+      _moveItem(itemId, from: const ['hashing'], to: 'staged');
+
+  /// Records what the plan decided for an item that has not been decided yet
+  /// (`staged` or `hashing`); an item in any other state is left alone, so a
+  /// second run never decides twice.
+  ///
+  /// [state] is where the plan sends the item: `uploading` (bytes needed),
+  /// `linking` (the household already stores them), `adding_to_album` or `done`
+  /// (the library holds them, with [assetId]), `skipped` (the share holds the
+  /// same bytes twice) or `held`. [reason] is a fixed code, never error text.
+  Future<void> decide(
+    String itemId, {
+    required String state,
+    String? reason,
+    String? assetId,
+  }) {
+    const allowed = {
+      'uploading',
+      'linking',
+      'adding_to_album',
+      'done',
+      'skipped',
+      'held',
+    };
+    if (!allowed.contains(state)) throw ArgumentError('not a plan state');
+    return _moveItem(
+      itemId,
+      from: const ['staged', 'hashing'],
+      to: state,
+      reason: reason,
+      assetId: assetId,
+    );
+  }
+
+  Future<void> _moveItem(
+    String itemId, {
+    required List<String> from,
+    required String to,
+    String? reason,
+    String? assetId,
+  }) => _tx(() async {
+    final row = await _requireItem(itemId);
+    if (!from.contains(row.state)) return;
+    await _update(
+      itemId,
+      ImportItemsCompanion(
+        state: Value(to),
+        reason: Value(reason),
+        assetId: assetId == null ? const Value.absent() : Value(assetId),
+      ),
+    );
+  });
+
   /// Takes [itemId] back to a staged copy of [size] bytes that is not hashed.
   ///
   /// In one transaction it drops everything that came from the old bytes: hash,
