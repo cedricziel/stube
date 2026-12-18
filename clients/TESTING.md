@@ -8,14 +8,11 @@ throwaway server.
 
 Everything below needs a person with a device.
 
-**Prerequisite:** the checks under "Sign-in" need the sign-in entrypoint, which
-arrives with the onboarding screen (mobile-apps group 17). Until that lands,
-both apps open a placeholder and the browser flow cannot be started from the
-UI; the automated tests cover the client and the platform declarations.
+**Prerequisite:** the checks under "Sign-in" need a sign-in entrypoint: General's connect page (mobile-apps group 40) or Photos' onboarding (group 17). The automated tests cover the client and the platform declarations.
 
 ## App storage and backups (mobile-apps design D3)
 
-The Photos app keeps its server list and the accounts' records in the
+The Photos and General apps each keep their server list and the accounts' records in the
 application support directory's `stube/` folder. A record holds the issuer, the
 subject, the household and the identity session id: not secrets (refresh tokens
 are in the keystore), but private, so they must not leave the device. The
@@ -166,7 +163,7 @@ TalkBack, so what a person hears is manual and untested until someone does it:
 
 ## Sign-in (mobile-apps group 7)
 
-Blocked until the onboarding entrypoint (group 17) exists.
+The Photos app starts sign-in from its onboarding (group 17); the General app starts it from its connect page (mobile-apps group 40), so General can be checked now.
 
 - [ ] **passkey and federation sign-in on a device** — sign in to the Photos app
       on a physical iOS 17.4+ device and on a physical Android 10+ device:

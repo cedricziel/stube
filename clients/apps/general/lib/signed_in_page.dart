@@ -1,0 +1,151 @@
+import 'package:material_ui/material_ui.dart';
+import 'package:stube_core/stube_core.dart';
+import 'package:stube_ui/stube_ui.dart';
+
+/// What General shows once an account is signed in, until its destinations arrive: who is signed
+/// in to which server, and Sign out after a confirmation that can be cancelled.
+///
+/// It shows only what the session and the server returned: the saved display name, the server's
+/// name and its canonical origin, never an account or household id.
+class SignedInPage extends StatefulWidget {
+  /// Creates the page for [session]; [onSignedOut] runs once the account is signed out.
+  const SignedInPage({
+    required this.session,
+    required this.sessions,
+    required this.onSignedOut,
+    super.key,
+  });
+
+  /// The signed-in account.
+  final AccountSession session;
+
+  /// Signs the account out.
+  final AccountSessions sessions;
+
+  /// Called once the account's secret is gone, with a quiet [notice] when something stayed behind.
+  final void Function(Server server, String? notice) onSignedOut;
+
+  @override
+  State<SignedInPage> createState() => _SignedInPageState();
+}
+
+class _SignedInPageState extends State<SignedInPage> {
+  bool _busy = false;
+  String? _notice;
+
+  Future<void> _signOut() async {
+    if (_busy) return;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => _ConfirmSignOut(
+        origin: canonicalOrigin(widget.session.server.origin).toString(),
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    setState(() {
+      _busy = true;
+      _notice = null;
+    });
+    String? said;
+    var signedOut = false;
+    try {
+      switch (await widget.sessions.signOut(widget.session)) {
+        case AccountSignedOut():
+          signedOut = true;
+        case AccountSignOutBlocked():
+          said = "Signing out didn't happen because another task is using this account. You're still signed in. Try again.";
+        case AccountSignOutPartial(:final leftover):
+          switch (leftover) {
+            case SignOutLeftover.secret || SignOutLeftover.revokedSecret:
+              said = "Couldn't remove your sign-in from this phone. Try signing out again.";
+            case SignOutLeftover.record || SignOutLeftover.cache:
+              signedOut = true;
+              said = "You're signed out, but some saved data couldn't be removed from this phone.";
+          }
+      }
+    } on Object {
+      said =
+          "Signing out didn't finish. You may still be signed in. Try again.";
+    }
+    if (!mounted) return;
+    if (signedOut) {
+      widget.onSignedOut(widget.session.server, said);
+      return;
+    }
+    setState(() {
+      _busy = false;
+      _notice = said;
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = Theme.of(context).extension<StubeTokens>()!;
+    final text = Theme.of(context).textTheme;
+    final session = widget.session;
+    final name = session.record.name?.trim() ?? '';
+    final serverName = session.server.info.name.trim();
+    return Scaffold(
+      body: StubeActionPage(
+        body: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: <Widget>[
+            Semantics(
+              header: true,
+              child: Text(
+                name.isEmpty ? "You're signed in" : 'Signed in as $name',
+                style: text.titleLarge,
+              ),
+            ),
+            SizedBox(height: tokens.space2),
+            if (serverName.isNotEmpty) Text(serverName, style: text.bodyLarge),
+            Text(
+              canonicalOrigin(session.server.origin).toString(),
+              style: text.bodyMedium,
+            ),
+            if (_notice case final notice?) ...<Widget>[
+              SizedBox(height: tokens.space4),
+              Semantics(
+                liveRegion: true,
+                child: StubeMessageBlock.error(message: notice),
+              ),
+            ],
+          ],
+        ),
+        actions: <Widget>[
+          OutlinedButton(
+            onPressed: _busy ? null : _signOut,
+            child: Text(_busy ? 'Signing out…' : 'Sign out'),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _ConfirmSignOut extends StatelessWidget {
+  const _ConfirmSignOut({required this.origin});
+
+  final String origin;
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+    title: Text('Sign out of $origin?'),
+    scrollable: true,
+    content: const Text(
+      'General forgets your sign-in on this phone. Your data stays on the server.',
+    ),
+    actions: <Widget>[
+      TextButton(
+        onPressed: () => Navigator.of(context).pop(false),
+        style: touchTarget(),
+        child: const Text('Cancel'),
+      ),
+      FilledButton(
+        onPressed: () => Navigator.of(context).pop(true),
+        style: touchTarget(),
+        child: const Text('Sign out'),
+      ),
+    ],
+  );
+}

@@ -11,12 +11,15 @@ environment:
 dependencies:
   flutter:
     sdk: flutter
+  http: ^1.7.0
   material_ui: ^1.14.0
   stube_core: ^0.1.0
+  stube_ui: ^0.1.0
 
 dev_dependencies:
   flutter_test:
     sdk: flutter
+  jose_plus: ^1.0.1
   lints: ^6.0.0
 
 flutter:
