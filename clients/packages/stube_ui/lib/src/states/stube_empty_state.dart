@@ -33,7 +33,7 @@ class StubeEmptyState extends StatelessWidget {
     final scheme = Theme.of(context).colorScheme;
     final style = Theme.of(context).textTheme;
     final glyph = tokens?.space12 ?? 0;
-    return Center(
+    final content = Center(
       child: Padding(
         padding: EdgeInsets.all(tokens?.space6 ?? 0),
         child: Column(
@@ -71,6 +71,17 @@ class StubeEmptyState extends StatelessWidget {
           ],
         ),
       ),
+    );
+    // A short viewport or a large text scale scrolls the state instead of overflowing it.
+    return LayoutBuilder(
+      builder: (context, constraints) => constraints.hasBoundedHeight
+          ? SingleChildScrollView(
+              child: ConstrainedBox(
+                constraints: BoxConstraints(minHeight: constraints.maxHeight),
+                child: content,
+              ),
+            )
+          : content,
     );
   }
 }

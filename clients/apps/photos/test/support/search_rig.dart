@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:photos/photos_search_gate.dart';
 import 'package:photos/photos_search_screen.dart';
 import 'package:stube_core/stube_core.dart';
 import 'package:stube_ui/stube_ui.dart';
@@ -119,6 +120,9 @@ class SearchRig {
   final snapshots = StreamController<DiscoverySnapshot>.broadcast(sync: true);
   var retries = 0;
 
+  /// The app's availability gate, as the screen reads it.
+  final gate = PhotosSearchGate();
+
   /// A confirming foreground return, as the app announces it to the open screen.
   final foreground = StreamController<void>.broadcast(sync: true);
   var reauthentications = 0;
@@ -188,14 +192,24 @@ class SearchRig {
     VoidCallback? onReauthenticate,
     Future<void> Function()? onRetryAvailability,
     ThemeData? theme,
+    double textScale = 1,
+    bool use24Hour = false,
   }) => MaterialApp(
     theme: theme ?? StubeTheme.light(),
+    builder: (context, child) => MediaQuery(
+      data: MediaQuery.of(context).copyWith(
+        textScaler: TextScaler.linear(textScale),
+        alwaysUse24HourFormat: use24Hour,
+      ),
+      child: child!,
+    ),
     home: PhotosSearchScreen(
       accountKey: session.record.accountId,
       identity: identity,
       snapshot: () => snapshot,
       snapshots: snapshots.stream,
       foregroundConfirmed: foreground.stream,
+      gate: gate,
       now: now,
       createClient: (generation) => PhotosSearchClient(
         session: session,
@@ -220,12 +234,23 @@ class SearchRig {
     ThemeData? theme,
     DateTime Function()? now,
     VoidCallback? onReauthenticate,
+    Future<void> Function()? onRetryAvailability,
+    double textScale = 1,
+    bool use24Hour = false,
+    Size size = const Size(390, 844),
   }) async {
-    tester.view.physicalSize = const Size(390, 844);
+    tester.view.physicalSize = size;
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
     await tester.pumpWidget(
-      screen(theme: theme, now: now, onReauthenticate: onReauthenticate),
+      screen(
+        theme: theme,
+        now: now,
+        onReauthenticate: onReauthenticate,
+        onRetryAvailability: onRetryAvailability,
+        textScale: textScale,
+        use24Hour: use24Hour,
+      ),
     );
   }
 
@@ -253,6 +278,7 @@ class SearchRig {
   Future<void> dispose() async {
     unawaited(snapshots.close());
     unawaited(foreground.close());
+    gate.dispose();
     client.close();
     await locks.delete(recursive: true);
   }

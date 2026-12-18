@@ -14,6 +14,7 @@ import 'photos_library_month_loader.dart';
 import 'photos_library_read_signal.dart';
 import 'photos_library_screen.dart';
 import 'photos_library_thumbnail_loader.dart';
+import 'photos_search_gate.dart';
 import 'photos_search_offer.dart';
 import 'photos_search_screen.dart';
 import 'server_connect_screen.dart';
@@ -416,6 +417,8 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
     _services?.discovery.unbind(reason: DiscoveryUnbind.signOut);
     _searchScope?.dispose();
     _searchScope = null;
+    unawaited(_gateIdleWatch?.cancel());
+    _searchGate.dispose();
     unawaited(_foregroundConfirmed.close());
     _flow.dispose();
     super.dispose();
@@ -426,36 +429,54 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
     if (state == AppLifecycleState.resumed) unawaited(_foregroundReturn());
   }
 
-  /// The token of the latest foreground return: a bind, an unbind or a newer return makes an
-  /// older one's outcome stale. It compares no discovery generation.
-  var _foregroundToken = 0;
+  /// The app's search-availability gate: "cannot confirm", the time a hold ends and the trigger
+  /// sequence, keyed by the bound identity. A screen does not own it.
+  final _searchGate = PhotosSearchGate();
+  StreamSubscription<DiscoverySnapshot>? _gateIdleWatch;
   final _foregroundConfirmed = StreamController<void>.broadcast(sync: true);
 
-  /// Asks discovery again, and tells the open search screen only when this return's own round
-  /// confirmed the identity and the snapshot still lists `photos/asset`.
+  /// Asks discovery again on a return to the foreground, whether or not Search is open, and
+  /// applies the result to the gate; a recovering result also tells an open screen to rerun.
   Future<void> _foregroundReturn() async {
     final services = _services;
     if (services == null) return;
-    final token = ++_foregroundToken;
+    final trigger = _searchGate.begin();
     final result = await services.discovery.refresh(
       DiscoveryTrigger.foreground,
     );
-    final session = _searchRouteSession;
-    final view = discoveryView;
-    if (token != _foregroundToken ||
-        !result.confirms ||
-        session == null ||
-        view == null ||
-        !_isActiveSession(session)) {
-      return;
+    if (_applyToGate(trigger, result) == PhotosSearchGateOutcome.recovered) {
+      _foregroundConfirmed.add(null);
     }
+  }
+
+  /// A manual Retry of the availability check, from the open search screen.
+  Future<void> _retrySearchAvailability() async {
+    final services = _services;
+    if (services == null) return;
+    final trigger = _searchGate.begin();
+    final result = await services.discovery.refresh(
+      DiscoveryTrigger.manualRetry,
+    );
+    _applyToGate(trigger, result);
+  }
+
+  PhotosSearchGateOutcome? _applyToGate(
+    PhotosSearchTrigger trigger,
+    DiscoveryResult result,
+  ) {
+    final page = _page;
+    final view = discoveryView;
+    if (!mounted || page is! _SignedIn || view == null) return null;
+    final session = page.session;
     final identity = DiscoveryIdentity(
       origin: session.server.origin,
       accountKey: session.record.accountKey,
     );
-    if (photosSearchSupported(view.snapshot, identity)) {
-      _foregroundConfirmed.add(null);
-    }
+    return _searchGate.apply(
+      trigger,
+      result,
+      listed: photosSearchSupported(view.snapshot, identity),
+    );
   }
 
   /// Binds the coordinator to the account that was just opened; the coordinator starts its own
@@ -464,7 +485,7 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
     final services = _services;
     if (services == null || identical(_discoverySession, session)) return;
     _discoverySession = session;
-    _foregroundToken++;
+    _searchGate.reset();
     final identity = DiscoveryIdentity(
       origin: session.server.origin,
       accountKey: session.record.accountKey,
@@ -489,7 +510,7 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
     final discovery = _services?.discovery;
     _discoverySession = null;
     _discoveryBound = null;
-    _foregroundToken++;
+    _searchGate.reset();
     discovery?.unbind(reason: DiscoveryUnbind.signOut);
     discovery?.forgetAccount(session.record.accountKey);
   }
@@ -579,6 +600,16 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
             storage: FileServerStorage(storage.serversFile),
           );
     await registry.load();
+    final discovery = DiscoveryAvailability(
+      registry: registry,
+      clock: widget.now,
+    );
+    // The coordinator unbinds itself with no app call (a stored server that is missing or
+    // changed): the gate starts over on that idle event, never from a discarded result.
+    unawaited(_gateIdleWatch?.cancel());
+    _gateIdleWatch = discovery.snapshots.listen((snapshot) {
+      if (snapshot.status == DiscoveryStatus.idle) _searchGate.reset();
+    });
     return _Services(
       registry,
       _newSessions(base),
@@ -589,7 +620,7 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
         readFile: widget.selectionRead,
         afterWrite: widget.selectionAfterWrite,
       ),
-      DiscoveryAvailability(registry: registry, clock: widget.now),
+      discovery,
     );
   }
 
@@ -900,7 +931,7 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
     _discoverySession = null;
     _discoveryBound = null;
     _discoverySwitchedTo = null;
-    _foregroundToken++;
+    _searchGate.reset();
     _services!.discovery.unbind(reason: DiscoveryUnbind.confirmedSwitch);
     final AddServerResult switched;
     try {
@@ -1778,15 +1809,37 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
   Route<void>? _searchRoute;
   AccountSession? _searchRouteSession;
   NavigatorState? _searchNavigator;
+  ValueNotifier<({AccountSession session, bool rebound})>? _searchSession;
 
-  /// Removes the search route once the session it was opened for is no longer the active one: a
-  /// sign-out, a session replacement, an account or server switch, or a loss of access. The
-  /// screen goes with its query, results and requests, so nothing of it reaches the next
-  /// identity, and a new one always starts empty.
+  static bool _sameIdentity(AccountSession a, AccountSession b) =>
+      a.server.origin == b.server.origin &&
+      a.record.accountKey == b.record.accountKey;
+
+  /// Ends or rebinds the search route once the session it was opened for is no longer the active
+  /// one.
+  ///
+  /// A session replacement for the same identity (the scoped reauthentication of a 401: same
+  /// origin and account) keeps Search open on the new session: the screen starts over, with no
+  /// results, images, pages, in-flight work or query, and nothing is replayed across sessions.
+  /// Anything else, a sign-out, another account, a server switch or a loss of access, removes the
+  /// route, so nothing of it reaches the next identity and a new one always starts empty.
   void _closeSearchRouteIfSessionEnded() {
     final session = _searchRouteSession;
     if (_searchRoute == null ||
         (session != null && _isActiveSession(session))) {
+      return;
+    }
+    final page = _page;
+    if (session != null &&
+        page is _SignedIn &&
+        mounted &&
+        _sameIdentity(session, page.session)) {
+      final next = page.session;
+      _searchRouteSession = next;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!identical(_searchRouteSession, next)) return;
+        _searchSession?.value = (session: next, rebound: true);
+      });
       return;
     }
     final route = _searchRoute!;
@@ -1807,32 +1860,40 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
     final services = _services;
     if (view == null || services == null || !_isActiveSession(session)) return;
     if (_searchRoute != null) return;
-    final identity = DiscoveryIdentity(
-      origin: session.server.origin,
-      accountKey: session.record.accountKey,
-    );
     final navigator = Navigator.of(context);
+    final sessions = ValueNotifier((session: session, rebound: false));
+    _searchSession = sessions;
     late final Route<void> route;
     route = MaterialPageRoute<void>(
       settings: const RouteSettings(name: 'photos.search'),
-      builder: (_) => PhotosSearchScreen(
-        accountKey: session.record.accountId,
-        identity: identity,
-        snapshot: () => view.snapshot,
-        snapshots: view.snapshots,
-        now: widget.now,
-        foregroundConfirmed: _foregroundConfirmed.stream,
-        createClient: (generation) => PhotosSearchClient(
-          session: session,
-          httpClient: widget.httpClient,
-          isCurrent: () => _isActiveSession(session),
-          searchGeneration: generation,
-          snapshot: () => view.snapshot,
-        ),
-        onRetryAvailability: () async {
-          await services.discovery.refresh(DiscoveryTrigger.manualRetry);
+      builder: (_) => ValueListenableBuilder(
+        valueListenable: sessions,
+        builder: (_, current, _) {
+          final session = current.session;
+          return PhotosSearchScreen(
+            key: ObjectKey(session),
+            accountKey: session.record.accountId,
+            identity: DiscoveryIdentity(
+              origin: session.server.origin,
+              accountKey: session.record.accountKey,
+            ),
+            snapshot: () => view.snapshot,
+            snapshots: view.snapshots,
+            now: widget.now,
+            gate: _searchGate,
+            focusLoadingOnOpen: current.rebound,
+            foregroundConfirmed: _foregroundConfirmed.stream,
+            createClient: (generation) => PhotosSearchClient(
+              session: session,
+              httpClient: widget.httpClient,
+              isCurrent: () => _isActiveSession(session),
+              searchGeneration: generation,
+              snapshot: () => view.snapshot,
+            ),
+            onRetryAvailability: _retrySearchAvailability,
+            onReauthenticate: () => unawaited(_reauthenticateLibrary(session)),
+          );
         },
-        onReauthenticate: () => unawaited(_reauthenticateLibrary(session)),
       ),
     );
     _searchRoute = route;
@@ -1844,6 +1905,8 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
         _searchRoute = null;
         _searchRouteSession = null;
         _searchNavigator = null;
+        _searchSession = null;
+        sessions.dispose();
       }),
     );
   }

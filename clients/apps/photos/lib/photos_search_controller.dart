@@ -152,6 +152,24 @@ class PhotosSearchController extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// A result's image says the session must sign in again: every result goes at once, as for a
+  /// search that answers 401, and the account is not signed out.
+  void requireReauthentication() {
+    if (_disposed || _phase != PhotosSearchPhase.results) return;
+    _generation++;
+    _hits.clear();
+    _nextCursor = null;
+    _loadingMore = false;
+    _pageFailure = null;
+    _fail(
+      PhotosSearchFailure(
+        PhotosSearchFailureKind.reauthenticationRequired,
+        StateError('a thumbnail was refused as unauthenticated'),
+      ),
+    );
+    notifyListeners();
+  }
+
   /// Asks the retained query again from the first page, once.
   void rerun() {
     final retained = _retained;

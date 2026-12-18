@@ -1,0 +1,424 @@
+// The states a person reads and moves through on the search screen (photos-online-search group 7,
+// task 7.3): "cannot confirm" with the held time, the disabled states, one focus destination per
+// change, thumbnail failures, and text scale 2.0 in both themes.
+
+import 'dart:async';
+
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:material_ui/material_ui.dart';
+import 'package:stube_core/stube_core.dart';
+import 'package:stube_ui/stube_ui.dart';
+
+import 'support/search_rig.dart';
+
+const _cannotConfirm = "Can't check whether search is available";
+
+void main() {
+  late SearchRig rig;
+  late DateTime clock;
+
+  Future<void> open(
+    WidgetTester tester, {
+    double textScale = 1,
+    bool use24Hour = false,
+    ThemeData? theme,
+    Size size = const Size(390, 844),
+    Future<void> Function()? onRetryAvailability,
+  }) async {
+    rig = await SearchRig.open(tester);
+    addTearDown(() => tester.runAsync(rig.dispose));
+    clock = DateTime(2030, 1, 1, 15);
+    await rig.pump(
+      now: () => clock,
+      textScale: textScale,
+      use24Hour: use24Hour,
+      theme: theme,
+      size: size,
+      onRetryAvailability: onRetryAvailability,
+    );
+  }
+
+  DiscoverySnapshot snapshotOf(
+    DiscoveryStatus status, {
+    int generation = 2,
+    List<Object?> sources = const ['photos/asset'],
+    DateTime? retryAt,
+  }) {
+    final succeeded = status == DiscoveryStatus.succeeded;
+    return DiscoverySnapshot(
+      identity: rig.identity,
+      generation: generation,
+      status: status,
+      retryAt: retryAt,
+      confirmation: succeeded
+          ? DiscoveryConfirmation(rig.identity, generation)
+          : null,
+      capabilities: succeeded
+          ? {
+              'search': {'source_types': sources},
+            }
+          : null,
+    );
+  }
+
+  DiscoveryResult held(DateTime until) => DiscoveryResult(
+    snapshotOf(DiscoveryStatus.succeeded),
+    2,
+    heldUntil: until,
+  );
+
+  void hold(DateTime? until) => rig.gate.apply(
+    rig.gate.begin(),
+    until == null
+        ? DiscoveryResult(snapshotOf(DiscoveryStatus.failed), 2)
+        : held(until),
+    listed: true,
+  );
+
+  String? focused() => FocusManager.instance.primaryFocus?.debugLabel;
+
+  bool fieldEnabled(WidgetTester tester) =>
+      tester.widget<TextField>(find.byType(TextField)).enabled ?? true;
+
+  Future<void> focusWithin<T extends Widget>(WidgetTester tester) async {
+    for (var i = 0; i < 14; i++) {
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+      await tester.pump();
+      final context = FocusManager.instance.primaryFocus?.context;
+      if (context != null &&
+          (context.widget is T ||
+              context.findAncestorWidgetOfExactType<T>() != null)) {
+        return;
+      }
+    }
+    fail('focus never reached a $T');
+  }
+
+  Future<void> focusRetry(WidgetTester tester) =>
+      focusWithin<FilledButton>(tester);
+
+  group('cannot confirm and the disabled states', () {
+    for (final (use24, expected) in [
+      (false, 'Try again after 3:05 PM'),
+      (true, 'Try again after 15:05'),
+    ]) {
+      testWidgets(
+        'photos_search_disabled_submit_is_announced_and_held_until_is_shown_in_local_time_${use24 ? '24h' : '12h'}',
+        (tester) async {
+          await open(tester, use24Hour: use24);
+          hold(DateTime(2030, 1, 1, 15, 5));
+          await tester.pump();
+
+          expect(find.text(_cannotConfirm), findsOneWidget);
+          expect(find.text(expected), findsOneWidget);
+          expect(fieldEnabled(tester), isFalse);
+          expect(
+            find.text('Search is off until the server confirms it'),
+            findsOneWidget,
+            reason: 'a readable reason, not a silent no-op',
+          );
+          expect(
+            find.byWidgetPredicate(
+              (w) => w is Semantics && w.properties.liveRegion == true,
+            ),
+            findsOneWidget,
+            reason: 'announced through one live region',
+          );
+        },
+      );
+    }
+
+    testWidgets(
+      'photos_search_submit_on_the_cannot_confirm_screen_sends_nothing_even_if_the_guard_allows',
+      (tester) async {
+        await open(tester);
+        hold(DateTime(2030, 1, 1, 15, 5));
+        await tester.pump();
+
+        // The snapshot is a confirmed success, so the SDK's own guard would allow a send.
+        expect(rig.snapshot.status, DiscoveryStatus.succeeded);
+        expect(fieldEnabled(tester), isFalse);
+        tester.widget<TextField>(find.byType(TextField)).onSubmitted!('sunset');
+        await rig.settle();
+        expect(rig.searches, isEmpty);
+      },
+    );
+
+    testWidgets(
+      'photos_search_rate_limited_without_retry_after_shows_cannot_confirm_with_retry_and_no_time',
+      (tester) async {
+        await open(tester);
+        hold(null);
+        await tester.pump();
+
+        expect(find.text(_cannotConfirm), findsOneWidget);
+        expect(find.textContaining('Try again after'), findsNothing);
+        expect(find.text('Retry'), findsOneWidget);
+        expect(
+          find.text('Search sends nothing until the server confirms it.'),
+          findsOneWidget,
+        );
+      },
+    );
+
+    testWidgets('a_held_time_that_has_passed_or_is_absurd_shows_a_safe_time', (
+      tester,
+    ) async {
+      await open(tester);
+      hold(DateTime(2030, 1, 1, 14, 59));
+      await tester.pump();
+      expect(find.textContaining('Try again after'), findsNothing);
+
+      hold(DateTime.utc(9999));
+      await tester.pump();
+      expect(
+        find.text('Try again after 3:10 PM'),
+        findsOneWidget,
+        reason: 'clamped to the ten minute cap',
+      );
+    });
+
+    testWidgets(
+      'photos_search_repeated_retry_with_an_unchanged_held_or_failed_result_announces_once_per_retry',
+      (tester) async {
+        final gate = Completer<void>();
+        await open(tester, onRetryAvailability: () => gate.future);
+        hold(DateTime(2030, 1, 1, 15, 5));
+        await tester.pump();
+
+        Key? liveKey() => tester
+            .widget(
+              find.byWidgetPredicate(
+                (w) =>
+                    w.key is ValueKey &&
+                    (w.key! as ValueKey).value is (String, int),
+              ),
+            )
+            .key;
+        // The Retry's own run keeps the same state; each Retry renews the live region once.
+        final first = liveKey();
+        await tester.tap(find.text('Retry'));
+        await tester.pump();
+        final second = liveKey();
+        gate.complete();
+        await tester.pump();
+        await tester.pump();
+        expect(second, isNot(first));
+        await tester.tap(find.text('Retry'));
+        await tester.pump();
+        expect(liveKey(), isNot(second));
+        expect(
+          find.byWidgetPredicate(
+            (w) => w is Semantics && w.properties.liveRegion == true,
+          ),
+          findsOneWidget,
+        );
+      },
+    );
+
+    testWidgets(
+      'photos_search_pending_retry_shows_loading_with_submit_and_retry_disabled_and_the_library_offers_no_search_while_pending',
+      (tester) async {
+        await open(tester);
+        hold(DateTime(2030, 1, 1, 15, 5));
+        rig.publish(snapshotOf(DiscoveryStatus.pending));
+        await tester.pump();
+
+        expect(find.text('Checking search'), findsOneWidget);
+        expect(find.text('Retry'), findsNothing);
+        expect(fieldEnabled(tester), isFalse);
+        expect(rig.searches, isEmpty);
+      },
+    );
+
+    testWidgets(
+      'photos_search_confirmed_but_unlisted_clears_shows_disabled_and_sends_nothing',
+      (tester) async {
+        await open(tester);
+        rig.thumbnail = (_) async => http.Response('', 404);
+        await rig.submit('sunset');
+        expect(find.byType(StubeMediaGrid), findsOneWidget);
+
+        rig.publish(snapshotOf(DiscoveryStatus.succeeded, sources: const []));
+        await rig.settle();
+        expect(find.byType(StubeMediaGrid), findsNothing);
+        expect(
+          find.text("Search isn't available on this server right now"),
+          findsOneWidget,
+        );
+        expect(find.text('Photos is turned off'), findsNothing);
+        expect(find.text('Retry'), findsNothing);
+        expect(fieldEnabled(tester), isFalse);
+        expect(rig.searches, hasLength(1));
+      },
+    );
+  });
+
+  group('focus', () {
+    testWidgets(
+      'photos_search_focus_goes_to_the_cannot_confirm_heading_on_held_or_failed_including_when_the_focused_field_is_disabled',
+      (tester) async {
+        await open(tester);
+        await rig.submit('sunset');
+        await tester.tap(find.byType(TextField));
+        await tester.pump();
+
+        hold(DateTime(2030, 1, 1, 15, 5));
+        await tester.pump();
+        await tester.pump();
+        expect(focused(), 'photos-search-cannot-confirm-heading');
+      },
+    );
+
+    testWidgets(
+      'photos_search_focus_moves_once_to_the_loading_heading_when_a_pending_foreground_disables_the_focused_search_field',
+      (tester) async {
+        await open(tester);
+        await rig.submit('sunset');
+        await tester.tap(find.byType(TextField));
+        await tester.pump();
+
+        rig.publish(snapshotOf(DiscoveryStatus.pending));
+        await tester.pump();
+        await tester.pump();
+        expect(focused(), 'photos-search-loading-heading');
+
+        // Once: the person moves on, and a repeated pending event does not take focus back.
+        await tester.tap(find.byType(TextField), warnIfMissed: false);
+        FocusManager.instance.primaryFocus?.unfocus();
+        rig.publish(snapshotOf(DiscoveryStatus.pending, generation: 3));
+        await tester.pump();
+        await tester.pump();
+        expect(focused(), isNot('photos-search-loading-heading'));
+      },
+    );
+
+    testWidgets(
+      'photos_search_focus_moves_once_to_the_loading_heading_when_a_pending_foreground_disables_the_focused_retry',
+      (tester) async {
+        await open(tester);
+        rig.publish(snapshotOf(DiscoveryStatus.failed));
+        await tester.pump();
+        await tester.pump();
+        await focusRetry(tester);
+
+        rig.publish(snapshotOf(DiscoveryStatus.pending));
+        await tester.pump();
+        await tester.pump();
+        expect(focused(), 'photos-search-loading-heading');
+      },
+    );
+
+    testWidgets(
+      'photos_search_focus_moves_once_to_the_loading_heading_when_a_pending_retry_disables_the_focused_retry',
+      (tester) async {
+        await open(
+          tester,
+          onRetryAvailability: () async =>
+              rig.publish(snapshotOf(DiscoveryStatus.pending)),
+        );
+        rig.publish(snapshotOf(DiscoveryStatus.failed));
+        await tester.pump();
+        await tester.pump();
+        await focusRetry(tester);
+        await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+        await tester.pump();
+        await tester.pump();
+        await tester.pump();
+
+        expect(focused(), 'photos-search-loading-heading');
+      },
+    );
+
+    testWidgets(
+      'photos_search_focus_goes_to_the_disabled_heading_when_search_is_removed',
+      (tester) async {
+        await open(tester);
+        rig.publish(snapshotOf(DiscoveryStatus.succeeded, sources: const []));
+        await tester.pump();
+        await tester.pump();
+        expect(focused(), 'photos-search-disabled-heading');
+      },
+    );
+
+    testWidgets(
+      'photos_search_foreground_focus_moves_to_heading_but_not_over_a_covering_route',
+      (tester) async {
+        await open(tester);
+        rig.thumbnail = (_) async => http.Response('', 404);
+        await rig.submit('sunset');
+        rig.publish(snapshotOf(DiscoveryStatus.pending));
+        await rig.settle();
+        rig.publish(snapshotOf(DiscoveryStatus.succeeded, generation: 3));
+        await rig.settle();
+
+        rig.foreground.add(null);
+        await rig.settle();
+        expect(find.byType(StubeMediaGrid), findsOneWidget);
+        expect(
+          focused(),
+          'photos-search-results-heading',
+          reason: 'a foreground recovery with a retained query',
+        );
+      },
+    );
+
+    testWidgets(
+      'photos_search_focus_and_announcements_defer_while_the_reauthentication_route_covers_the_screen_and_never_apply_to_a_previous_instance',
+      (tester) async {
+        await open(tester);
+        rig.thumbnail = (_) async => http.Response('', 404);
+        await rig.submit('sunset');
+        rig.publish(snapshotOf(DiscoveryStatus.pending));
+        await rig.settle();
+        rig.publish(snapshotOf(DiscoveryStatus.succeeded, generation: 3));
+        await rig.settle();
+
+        // The reauthentication dialog covers the screen when the result lands.
+        final navigator = tester.state<NavigatorState>(find.byType(Navigator));
+        unawaited(
+          navigator.push<void>(
+            MaterialPageRoute<void>(
+              builder: (_) => const Scaffold(body: Text('Sign in dialog')),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        rig.foreground.add(null);
+        await rig.settle();
+        expect(focused(), isNot('photos-search-results-heading'));
+
+        navigator.pop();
+        await tester.pumpAndSettle();
+        await rig.settle();
+        expect(
+          focused(),
+          'photos-search-results-heading',
+          reason: 'applied once, to the visible instance, after the cover went',
+        );
+      },
+    );
+
+    testWidgets(
+      'photos_search_focus_after_a_manual_retry_recovery_goes_to_the_search_field',
+      (tester) async {
+        await open(
+          tester,
+          onRetryAvailability: () async {
+            rig.publish(snapshotOf(DiscoveryStatus.pending));
+            rig.publish(snapshotOf(DiscoveryStatus.succeeded, generation: 3));
+          },
+        );
+        rig.publish(snapshotOf(DiscoveryStatus.failed));
+        await tester.pump();
+        await tester.pump();
+        await tester.tap(find.text('Retry'));
+        await rig.settle();
+        expect(focused(), 'photos-search-field');
+        expect(rig.searches, isEmpty, reason: 'a Retry starts no search');
+      },
+    );
+  });
+}

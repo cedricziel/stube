@@ -7,6 +7,7 @@ import 'package:stube_ui/stube_ui.dart';
 
 import 'photos_library_thumbnail_loader.dart';
 import 'photos_search_controller.dart';
+import 'photos_search_gate.dart';
 import 'photos_search_retry_after.dart';
 
 /// Builds the account-bound client for one screen, reading [generation] as its search generation.
@@ -38,6 +39,8 @@ class PhotosSearchScreen extends StatefulWidget {
     required this.onReauthenticate,
     this.now,
     this.foregroundConfirmed,
+    this.gate,
+    this.focusLoadingOnOpen = false,
     super.key,
   });
 
@@ -69,6 +72,14 @@ class PhotosSearchScreen extends StatefulWidget {
   /// `photos/asset`; null when the app sends none. The retained query is asked again, once.
   final Stream<void>? foregroundConfirmed;
 
+  /// The app's availability gate: "cannot confirm" and the time a hold ends. Without one the
+  /// screen reads the snapshot alone.
+  final PhotosSearchGate? gate;
+
+  /// Whether the screen opens because a session replacement removed the control that had focus:
+  /// while the new bind is pending, focus goes once to the loading heading.
+  final bool focusLoadingOnOpen;
+
   @override
   State<PhotosSearchScreen> createState() => _PhotosSearchScreenState();
 }
@@ -80,6 +91,32 @@ class _PhotosSearchScreenState extends State<PhotosSearchScreen> {
   final _field = TextEditingController();
   final _fieldFocus = FocusNode(debugLabel: 'photos-search-field');
   var _retryingAvailability = false;
+  var _retrySequence = 0;
+  late final PhotosSearchGate _gate = widget.gate ?? PhotosSearchGate();
+  final _resultsHeading = FocusNode(
+    debugLabel: 'photos-search-results-heading',
+    skipTraversal: true,
+  );
+  final _loadingHeading = FocusNode(
+    debugLabel: 'photos-search-loading-heading',
+    skipTraversal: true,
+  );
+  final _cannotConfirmHeading = FocusNode(
+    debugLabel: 'photos-search-cannot-confirm-heading',
+    skipTraversal: true,
+  );
+  final _disabledHeading = FocusNode(
+    debugLabel: 'photos-search-disabled-heading',
+    skipTraversal: true,
+  );
+  final _bodyFocus = FocusNode(
+    debugLabel: 'photos-search-body',
+    canRequestFocus: false,
+    skipTraversal: true,
+  );
+  _StateKind? _lastKind;
+  var _focusResultsAfterRerun = false;
+  ({FocusNode node, _StateKind kind})? _deferredFocus;
 
   DateTime _now() => (widget.now ?? DateTime.now)();
 
@@ -107,6 +144,11 @@ class _PhotosSearchScreenState extends State<PhotosSearchScreen> {
     );
     _controller.addListener(_changed);
     _wasReady = _availabilityNow == _Availability.ready;
+    _lastKind = _kindNow;
+    if (widget.focusLoadingOnOpen && _lastKind == _StateKind.loading) {
+      _focusLater(_loadingHeading, _StateKind.loading);
+    }
+    _gate.addListener(_gateChanged);
     _availability = widget.snapshots.listen((_) => _availabilityChanged());
     _foreground = widget.foregroundConfirmed?.listen((_) => _rerun());
   }
@@ -126,12 +168,19 @@ class _PhotosSearchScreenState extends State<PhotosSearchScreen> {
     }
     _wasReady = ready;
     setState(() {});
+    _track();
+  }
+
+  void _gateChanged() {
+    if (!mounted) return;
+    _availabilityChanged();
   }
 
   /// The retained query again, from the first page, once, after a confirming foreground return.
   void _rerun() {
     if (!mounted || _availabilityNow != _Availability.ready) return;
     final before = _controller.generation;
+    _focusResultsAfterRerun = true;
     _controller.rerun();
     if (_controller.generation != before) _thumbnails.clear();
   }
@@ -140,6 +189,17 @@ class _PhotosSearchScreenState extends State<PhotosSearchScreen> {
   void dispose() {
     unawaited(_availability.cancel());
     unawaited(_foreground?.cancel());
+    _gate.removeListener(_gateChanged);
+    if (widget.gate == null) _gate.dispose();
+    for (final node in [
+      _resultsHeading,
+      _loadingHeading,
+      _cannotConfirmHeading,
+      _disabledHeading,
+      _bodyFocus,
+    ]) {
+      node.dispose();
+    }
     _controller
       ..removeListener(_changed)
       ..dispose();
@@ -161,6 +221,7 @@ class _PhotosSearchScreenState extends State<PhotosSearchScreen> {
       return;
     }
     setState(() {});
+    _track();
   }
 
   _Availability get _availabilityNow {
@@ -171,10 +232,93 @@ class _PhotosSearchScreenState extends State<PhotosSearchScreen> {
       DiscoveryStatus.failed => _Availability.cannotConfirm,
       DiscoveryStatus.idle => _Availability.unavailable,
       DiscoveryStatus.succeeded =>
-        photosSearchSupported(snapshot, widget.identity)
-            ? _Availability.ready
-            : _Availability.unlisted,
+        !photosSearchSupported(snapshot, widget.identity)
+            ? _Availability.unlisted
+            : _gate.cannotConfirm
+            ? _Availability.cannotConfirm
+            : _Availability.ready,
     };
+  }
+
+  /// When a hold, or a failed round's Retry-After, ends: the gate's stored time, else the
+  /// snapshot's `retryAt`; null for none.
+  DateTime? get _heldUntil =>
+      _gate.heldUntil ??
+      (widget.snapshot().status == DiscoveryStatus.failed
+          ? widget.snapshot().retryAt
+          : null);
+
+  /// What the body shows, for the focus rules.
+  _StateKind get _kindNow {
+    final availability = _availabilityNow;
+    if (availability != _Availability.ready) {
+      return switch (availability) {
+        _Availability.checking => _StateKind.loading,
+        _Availability.cannotConfirm => _StateKind.cannotConfirm,
+        _ => _StateKind.disabled,
+      };
+    }
+    return switch (_controller.phase) {
+      PhotosSearchPhase.loading => _StateKind.loading,
+      PhotosSearchPhase.results => _StateKind.results,
+      PhotosSearchPhase.disabled => _StateKind.disabled,
+      PhotosSearchPhase.idle => _StateKind.idle,
+      _ => _StateKind.other,
+    };
+  }
+
+  /// Moves focus once per change of state, to the one destination of that change.
+  ///
+  /// A pending round, a search or a bind that removes the control that had focus puts it on the
+  /// loading heading; "cannot confirm" and the disabled state take it to their headings; a
+  /// foreground recovery with a retained query takes it to the results heading.
+  void _track() {
+    final kind = _kindNow;
+    final previous = _lastKind;
+    if (kind == previous) return;
+    _lastKind = kind;
+    if (kind != _StateKind.loading && kind != _StateKind.results) {
+      _focusResultsAfterRerun = false;
+    }
+    switch (kind) {
+      case _StateKind.loading:
+        final fieldDisabled = _availabilityNow == _Availability.checking;
+        if (_bodyFocus.hasFocus || (fieldDisabled && _fieldFocus.hasFocus)) {
+          _focusLater(_loadingHeading, kind);
+        }
+      case _StateKind.cannotConfirm:
+        _focusLater(_cannotConfirmHeading, kind);
+      case _StateKind.disabled:
+        _focusLater(_disabledHeading, kind);
+      case _StateKind.results:
+        if (_focusResultsAfterRerun) {
+          _focusResultsAfterRerun = false;
+          _focusLater(_resultsHeading, kind);
+        }
+      case _StateKind.idle || _StateKind.other:
+        break;
+    }
+  }
+
+  /// Focuses [node] after this frame, only if this instance is still in [kind] and nothing
+  /// covers it; under a covering route (the reauthentication dialog) it waits for the route to
+  /// go and is dropped if the state changed by then. Nothing is ever applied to another instance.
+  void _focusLater(FocusNode node, _StateKind kind) {
+    _deferredFocus = (node: node, kind: kind);
+    SchedulerBinding.instance.addPostFrameCallback((_) => _applyFocus());
+    SchedulerBinding.instance.ensureVisualUpdate();
+  }
+
+  void _applyFocus() {
+    final pending = _deferredFocus;
+    if (pending == null || !mounted) return;
+    if (_kindNow != pending.kind) {
+      _deferredFocus = null;
+      return;
+    }
+    if (!(ModalRoute.of(context)?.isCurrent ?? true)) return;
+    _deferredFocus = null;
+    if (pending.node.context?.mounted ?? false) pending.node.requestFocus();
   }
 
   void _submit(String text) {
@@ -186,16 +330,30 @@ class _PhotosSearchScreenState extends State<PhotosSearchScreen> {
 
   Future<void> _retryAvailability() async {
     if (_retryingAvailability) return;
-    setState(() => _retryingAvailability = true);
+    setState(() {
+      _retryingAvailability = true;
+      _retrySequence++;
+    });
     try {
       await widget.onRetryAvailability();
     } finally {
-      if (mounted) setState(() => _retryingAvailability = false);
+      if (mounted) {
+        setState(() => _retryingAvailability = false);
+        // A Retry that recovers hands the person the field; it starts no search by itself.
+        if (_availabilityNow == _Availability.ready) {
+          _focusLater(_fieldFocus, _StateKind.idle);
+        }
+      }
     }
   }
 
   @override
   Widget build(BuildContext context) {
+    // A screen under a covering route (a reauthentication) waits; when the cover pops, this
+    // build runs again and the one deferred move lands.
+    if (_deferredFocus != null && (ModalRoute.isCurrentOf(context) ?? true)) {
+      SchedulerBinding.instance.addPostFrameCallback((_) => _applyFocus());
+    }
     final tokens = Theme.of(context).extension<StubeTokens>()!;
     final availability = _availabilityNow;
     final ready = availability == _Availability.ready;
@@ -212,16 +370,20 @@ class _PhotosSearchScreenState extends State<PhotosSearchScreen> {
                 enabled: ready,
                 textInputAction: TextInputAction.search,
                 onSubmitted: _submit,
-                decoration: const InputDecoration(
+                decoration: InputDecoration(
                   labelText: 'Search photos',
-                  prefixIcon: StubeIcon('search'),
+                  prefixIcon: const StubeIcon('search'),
+                  helperText: ready ? null : _whyDisabled(availability),
                 ),
               ),
             ),
             Expanded(
-              child: Semantics(
-                container: true,
-                child: ready ? _body(context) : _unavailable(availability),
+              child: Focus(
+                focusNode: _bodyFocus,
+                child: Semantics(
+                  container: true,
+                  child: ready ? _body(context) : _unavailable(availability),
+                ),
               ),
             ),
           ],
@@ -230,32 +392,71 @@ class _PhotosSearchScreenState extends State<PhotosSearchScreen> {
     );
   }
 
+  /// Why submit is off, in words, for the field's helper and its disabled semantics.
+  String _whyDisabled(_Availability availability) => switch (availability) {
+    _Availability.checking => 'Search is off while it checks',
+    _Availability.cannotConfirm => 'Search is off until the server confirms it',
+    _Availability.unlisted => 'Search is off on this server',
+    _ => 'Search is off for now',
+  };
+
+  /// "Try again after <time>", in the device's 12 or 24 hour preference, or null without a time.
+  String? _tryAgainAfter(BuildContext context) {
+    final until = photosSearchHeldUntilToShow(_heldUntil, _now());
+    if (until == null) return null;
+    final time = MaterialLocalizations.of(context).formatTimeOfDay(
+      TimeOfDay.fromDateTime(until.toLocal()),
+      alwaysUse24HourFormat: MediaQuery.alwaysUse24HourFormatOf(context),
+    );
+    return 'Try again after $time';
+  }
+
   Widget _unavailable(_Availability availability) => switch (availability) {
-    _Availability.checking => const _Live(
-      child: StubeLoading(label: 'Checking search'),
-    ),
-    _Availability.unlisted => const _Live(
-      child: StubeEmptyState(
-        icon: 'search',
-        title: "Search isn't available on this server right now",
+    _Availability.checking => _Live(
+      child: Focus(
+        focusNode: _loadingHeading,
+        skipTraversal: true,
+        child: const StubeLoading(label: 'Checking search'),
       ),
     ),
-    _Availability.unavailable => const _Live(
-      child: StubeEmptyState(
-        icon: 'search',
-        title: "Search isn't available right now",
+    _Availability.unlisted => _Live(
+      child: Focus(
+        focusNode: _disabledHeading,
+        skipTraversal: true,
+        child: const StubeEmptyState(
+          icon: 'search',
+          title: "Search isn't available on this server right now",
+        ),
       ),
     ),
-    _ => _Live(
-      child: StubeEmptyState(
-        icon: 'warning',
-        title: "Can't check whether search is available",
-        description: _retryingAvailability
-            ? 'Checking again.'
-            : 'Search sends nothing until the server confirms it.',
-        action: FilledButton.tonal(
-          onPressed: _retryingAvailability ? null : _retryAvailability,
-          child: const Text('Retry'),
+    _Availability.unavailable => _Live(
+      child: Focus(
+        focusNode: _disabledHeading,
+        skipTraversal: true,
+        child: const StubeEmptyState(
+          icon: 'search',
+          title: "Search isn't available right now",
+        ),
+      ),
+    ),
+    _ => Builder(
+      builder: (context) => _Live(
+        key: ValueKey(('cannot-confirm', _retrySequence)),
+        child: Focus(
+          focusNode: _cannotConfirmHeading,
+          skipTraversal: true,
+          child: StubeEmptyState(
+            icon: 'warning',
+            title: "Can't check whether search is available",
+            description: _retryingAvailability
+                ? 'Checking again.'
+                : _tryAgainAfter(context) ??
+                      'Search sends nothing until the server confirms it.',
+            action: FilledButton.tonal(
+              onPressed: _retryingAvailability ? null : _retryAvailability,
+              child: const Text('Retry'),
+            ),
+          ),
         ),
       ),
     ),
@@ -269,15 +470,23 @@ class _PhotosSearchScreenState extends State<PhotosSearchScreen> {
         title: 'Search your photos',
         description: 'Type a word and press Enter.',
       ),
-      PhotosSearchPhase.loading => const _Live(
-        child: StubeLoading(label: 'Searching'),
+      PhotosSearchPhase.loading => _Live(
+        child: Focus(
+          focusNode: _loadingHeading,
+          skipTraversal: true,
+          child: const StubeLoading(label: 'Searching'),
+        ),
       ),
       PhotosSearchPhase.noMatches => const _Live(child: _EmptyStatement()),
-      PhotosSearchPhase.disabled => const _Live(
-        child: StubeEmptyState(
-          title: 'Photos is turned off',
-          icon: 'lock',
-          description: 'Photos is turned off for this household.',
+      PhotosSearchPhase.disabled => _Live(
+        child: Focus(
+          focusNode: _disabledHeading,
+          skipTraversal: true,
+          child: const StubeEmptyState(
+            title: 'Photos is turned off',
+            icon: 'lock',
+            description: 'Photos is turned off for this household.',
+          ),
         ),
       ),
       PhotosSearchPhase.denied => _Live(
@@ -325,6 +534,12 @@ class _PhotosSearchScreenState extends State<PhotosSearchScreen> {
           final item = _bucketItem(hit);
           final failure = _thumbnails.failureFor(item);
           if (failure is PhotosThumbnailRemoved) continue;
+          if (failure is PhotosThumbnailReauthenticate) {
+            // Never while building; the person signs in again, nothing else is lost.
+            SchedulerBinding.instance.addPostFrameCallback((_) {
+              if (mounted) _controller.requireReauthentication();
+            });
+          }
           items.add(
             StubeMediaItem(
               id: hit.assetId,
@@ -337,6 +552,26 @@ class _PhotosSearchScreenState extends State<PhotosSearchScreen> {
         }
         return Column(
           children: <Widget>[
+            Padding(
+              padding: EdgeInsets.symmetric(
+                horizontal: Theme.of(context).extension<StubeTokens>()!.space4,
+                vertical: Theme.of(context).extension<StubeTokens>()!.space2,
+              ),
+              child: Align(
+                alignment: AlignmentDirectional.centerStart,
+                child: Focus(
+                  focusNode: _resultsHeading,
+                  skipTraversal: true,
+                  child: Semantics(
+                    header: true,
+                    child: Text(
+                      'Results for \u201c${controller.query}\u201d',
+                      style: Theme.of(context).textTheme.titleSmall,
+                    ),
+                  ),
+                ),
+              ),
+            ),
             Expanded(
               child: NotificationListener<ScrollMetricsNotification>(
                 onNotification: (notification) {
@@ -468,9 +703,12 @@ class _PhotosSearchScreenState extends State<PhotosSearchScreen> {
 
 enum _Availability { ready, checking, cannotConfirm, unlisted, unavailable }
 
+/// The kinds of state the body shows, for focus and announcements.
+enum _StateKind { idle, loading, results, cannotConfirm, disabled, other }
+
 /// Announces what it shows once it appears.
 class _Live extends StatelessWidget {
-  const _Live({required this.child});
+  const _Live({required this.child, super.key});
 
   final Widget child;
 

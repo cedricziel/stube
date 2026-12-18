@@ -740,7 +740,7 @@ void main() {
     );
 
     testWidgets(
-      'photos_search_session_replacement_removes_the_route_and_clears_query_and_pending_requests',
+      'photos_search_reauthentication_for_the_same_identity_keeps_search_open_and_starts_empty',
       (tester) async {
         await open(tester);
         await openSearch(tester);
@@ -765,30 +765,27 @@ void main() {
         await tester.tap(find.widgetWithText(FilledButton, 'Sign in'));
         await settle(
           tester,
-          done: () => find.byType(PhotosSearchScreen).evaluate().isEmpty,
-        );
-        await elapse(tester);
-
-        expect(find.byType(PhotosSearchScreen), findsNothing);
-        expect(find.text('sunset'), findsNothing);
-        expect(
-          net.searches,
-          hasLength(asked),
-          reason: 'no request is replayed',
+          done: () => find.text('Sign in again to search').evaluate().isEmpty,
         );
         await settle(
           tester,
-          done: () => find.byTooltip('Search').evaluate().isNotEmpty,
+          done: () => find.text('Search your photos').evaluate().isNotEmpty,
         );
-        await openSearch(tester);
+        await elapse(tester);
+
+        expect(find.byType(PhotosSearchScreen), findsOneWidget);
+        expect(fieldText(tester), isEmpty, reason: 'the old query is not kept');
+        expect(find.byType(StubeMediaGrid), findsNothing);
+        expect(net.searches, hasLength(asked), reason: 'nothing is replayed');
+
+        await search(tester, 'beach');
         expect(
-          tester
-              .widget<EditableText>(find.byType(EditableText))
-              .controller
-              .text,
-          isEmpty,
+          net.searches,
+          hasLength(asked + 1),
+          reason: 'a deliberate submit',
         );
-        expect(net.searches, hasLength(asked));
+        expect(net.searches.last.url.queryParameters['query'], 'beach');
+        expect(find.byType(StubeMediaGrid), findsOneWidget);
       },
     );
 
