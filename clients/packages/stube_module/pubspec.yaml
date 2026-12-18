@@ -12,9 +12,12 @@ dependencies:
   flutter:
     sdk: flutter
   stube_api: ^0.1.0
+  stube_core: ^0.1.0
+  webview_flutter: ^4.14.1
 
 dev_dependencies:
   flutter_test:
     sdk: flutter
   http: ^1.7.0
   lints: ^6.0.0
+  webview_flutter_platform_interface: ^2.15.1

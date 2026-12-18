@@ -89,6 +89,27 @@ class ClientBoundaryTests(unittest.TestCase):
         packages["stube_photos"] = photos
         self.assertTrue(CHECKER.dart_errors(packages))
 
+    def test_module_package_may_use_core_for_the_webview_handoff_but_not_ui(self):
+        module = self.root / "dart" / "module"
+        (module / "lib").mkdir(parents=True)
+        (module / "pubspec.yaml").write_text(
+            "name: stube_module\ndependencies:\n  stube_core: ^0.1.0\n"
+        )
+        (module / "lib" / "handoff.dart").write_text(
+            "import 'package:stube_core/core.dart';\n"
+        )
+        packages = {**self.dart_packages, "stube_module": module}
+        self.assertEqual(CHECKER.dart_errors(packages), [])
+
+        (module / "lib" / "handoff.dart").write_text(
+            "import 'package:stube_ui/ui.dart';\n"
+        )
+        ui = self.root / "dart" / "ui"
+        (ui / "lib").mkdir(parents=True)
+        (ui / "pubspec.yaml").write_text("name: stube_ui\n")
+        packages["stube_ui"] = ui
+        self.assertTrue(CHECKER.dart_errors(packages))
+
     def test_dart_test_import_does_not_apply_production_allowlist(self):
         (self.dart_core / "test" / "core_test.dart").write_text(
             "import 'package:photos/photos.dart';\n"
