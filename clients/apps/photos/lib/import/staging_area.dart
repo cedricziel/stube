@@ -393,6 +393,51 @@ final class _Budget {
   }
 }
 
+/// The free space of one staging root, shared by every [StagingArea] under it
+/// in this process.
+///
+/// The free space is read once, when no copy is in flight, and every chunk
+/// written since is subtracted from that reading: [spent] is what the copies
+/// running now (and the ones that finished while they ran) have taken. A copy
+/// that is refused or fails gives its bytes back. The reading is never retaken
+/// while a copy runs, so no byte is subtracted twice and no two copies can each
+/// spend the whole room. Other processes' writes are not seen until the next
+/// idle reading.
+final class _Volume {
+  static final Map<String, _Volume> _all = {};
+  static _Volume of(String key) => _all.putIfAbsent(key, _Volume.new);
+
+  int free = 0;
+  int spent = 0;
+  int inflight = 0;
+  Future<void> _tail = Future.value();
+
+  Future<T> _locked<T>(Future<T> Function() body) {
+    final done = Completer<T>();
+    final previous = _tail;
+    _tail = done.future.then((_) {}, onError: (_) {});
+    previous.then((_) async {
+      try {
+        done.complete(await body());
+      } on Object catch (error, stack) {
+        done.completeError(error, stack);
+      }
+    });
+    return done.future;
+  }
+
+  /// Starts a copy: takes a fresh reading when nothing else is copying.
+  Future<void> begin(Future<int> Function() reading) => _locked(() async {
+    if (inflight == 0) {
+      free = await reading();
+      spent = 0;
+    }
+    inflight++;
+  });
+
+  void end() => inflight--;
+}
+
 /// An account's staging area (design D12): a directory per batch under
 /// `<root>/<server-key>/<account-key>/`, bounded, leased and swept.
 ///
@@ -408,6 +453,7 @@ final class StagingArea {
     this.bounds = const StagingBounds(),
     DateTime Function()? now,
   }) : now = now ?? DateTime.now,
+       _volumeKey = root.path,
        _owner = '${_key(scope.server)}/${_key(scope.account)}',
        accountDirectory = Directory(
          '${root.path}/${_key(scope.server)}/${_key(scope.account)}',
@@ -426,6 +472,7 @@ final class StagingArea {
   final Directory accountDirectory;
   final Future<int> Function() _freeSpace;
   final String _owner;
+  final String _volumeKey;
 
   static String _key(String value) =>
       sha256.convert(utf8.encode(value)).toString().substring(0, 32);
@@ -448,6 +495,31 @@ final class StagingArea {
 
   String _path(String batchId) => '${accountDirectory.path}/$batchId';
 
+  /// Whether the server and account directories under the root are what they
+  /// should be: real directories, or not there yet.
+  ///
+  /// The root itself is trusted (the app chose it); only what lies below it is
+  /// checked, because a link or a file in either place would redirect every
+  /// create, read, size count and delete to somewhere else. The check is made
+  /// when an operation starts: a link planted between the check and the
+  /// operation by something with write access to the root is not defended
+  /// against.
+  bool get directoriesAreSafe {
+    for (final directory in [accountDirectory.parent, accountDirectory]) {
+      final type = FileSystemEntity.typeSync(
+        directory.path,
+        followLinks: false,
+      );
+      if (type == FileSystemEntityType.notFound) return true;
+      if (type != FileSystemEntityType.directory) return false;
+    }
+    return true;
+  }
+
+  void _requireSafeDirectories() {
+    if (!directoriesAreSafe) throw const StagingUnsafePath();
+  }
+
   /// Claims the new batch [batchId]: its directory and lease, atomically.
   ///
   /// A batch id is never reused: any entry already carrying that name (a
@@ -455,13 +527,11 @@ final class StagingArea {
   /// nothing of it is touched.
   Future<StagingBatch> beginBatch(String batchId) async {
     _checkId(batchId);
+    _requireSafeDirectories();
     final path = _path(batchId);
     if (FileSystemEntity.typeSync(path, followLinks: false) !=
         FileSystemEntityType.notFound) {
       throw const StagingBatchExists();
-    }
-    if (FileSystemEntity.isLinkSync(accountDirectory.path)) {
-      throw const StagingUnsafePath();
     }
     await Directory(path).create(recursive: true);
     try {
@@ -486,12 +556,15 @@ final class StagingArea {
     return batch;
   }
 
-  /// The batch [batchId], or null when no directory of that name exists. A
+  /// The batch [batchId], or null when no directory of that name exists (a link
+  /// of that name does not count). A link or a file in place of the server or
+  /// account directory throws [StagingUnsafePath]. A
   /// directory with no manifest (a crash after the copy) reads as `staging`; a
   /// manifest that does not describe its directory throws
   /// [StagingManifestInvalid].
   Future<StagingBatch?> batch(String batchId) async {
     _checkId(batchId);
+    _requireSafeDirectories();
     final path = _path(batchId);
     if (FileSystemEntity.typeSync(path, followLinks: false) !=
         FileSystemEntityType.directory) {
@@ -539,6 +612,7 @@ final class StagingArea {
   /// link, and nothing outside this account's directory.
   Future<void> deleteBatch(String batchId) async {
     _checkId(batchId);
+    _requireSafeDirectories();
     final path = _path(batchId);
     if (FileSystemEntity.typeSync(path, followLinks: false) ==
         FileSystemEntityType.directory) {
@@ -549,10 +623,7 @@ final class StagingArea {
   /// Bytes staged for this account, temporary files and waiting items
   /// included. Links are neither followed nor counted.
   Future<int> stagedBytes() async {
-    if (!accountDirectory.existsSync() ||
-        FileSystemEntity.isLinkSync(accountDirectory.path)) {
-      return 0;
-    }
+    if (!directoriesAreSafe || !accountDirectory.existsSync()) return 0;
     var total = 0;
     await for (final entity in accountDirectory.list(
       recursive: true,
@@ -623,18 +694,25 @@ final class StagingArea {
     var mine = 0;
     try {
       for (final item in taken) {
-        final freeLeft = await _freeSpace() - bounds.freeSpaceFloor;
-        if (item.size >= 0) {
-          if (item.size > freeLeft) {
-            refused[item.id] = StagingRefusal.noSpace;
-            continue;
+        final volume = _Volume.of(_volumeKey);
+        await volume.begin(_freeSpace);
+        final ({int size, StagingRefusal? refusal}) copy;
+        try {
+          final room = volume.free - bounds.freeSpaceFloor - volume.spent;
+          if (item.size >= 0) {
+            if (item.size > room) {
+              refused[item.id] = StagingRefusal.noSpace;
+              continue;
+            }
+            if (budget.used + item.size > bounds.maxBytes) {
+              refused[item.id] = StagingRefusal.cap;
+              continue;
+            }
           }
-          if (budget.used + item.size > bounds.maxBytes) {
-            refused[item.id] = StagingRefusal.cap;
-            continue;
-          }
+          copy = await _copy(batch, item, budget, volume);
+        } finally {
+          volume.end();
         }
-        final copy = await _copy(batch, item, budget, freeLeft);
         if (copy.refusal != null) {
           refused[item.id] = copy.refusal!;
           continue;
@@ -656,6 +734,7 @@ final class StagingArea {
       );
     } on Object {
       budget.used -= mine;
+      _Volume.of(_volumeKey).spent -= mine;
       await batch.directory.delete(recursive: true);
       rethrow;
     }
@@ -677,7 +756,7 @@ final class StagingArea {
     StagingBatch batch,
     IncomingItem item,
     _Budget budget,
-    int freeLeft,
+    _Volume volume,
   ) async {
     final target = File('${batch.directory.path}/${item.id}');
     final temp = File('${target.path}.tmp');
@@ -687,15 +766,19 @@ final class StagingArea {
     StagingRefusal? refusal;
     try {
       await for (final chunk in item.open()) {
-        if (written + chunk.length > freeLeft) {
-          refusal = StagingRefusal.noSpace;
-          break;
-        }
-        if (budget.used + chunk.length > bounds.maxBytes) {
-          refusal = StagingRefusal.cap;
+        final noSpace =
+            volume.spent + chunk.length > volume.free - bounds.freeSpaceFloor;
+        if (noSpace || budget.used + chunk.length > bounds.maxBytes) {
+          refusal = noSpace ? StagingRefusal.noSpace : StagingRefusal.cap;
+          // Give the room back at once: a copy running beside this one must
+          // not be refused for bytes that are about to be deleted.
+          budget.used -= written;
+          volume.spent -= written;
+          written = 0;
           break;
         }
         budget.used += chunk.length;
+        volume.spent += chunk.length;
         written += chunk.length;
         sink.add(chunk);
         pending += chunk.length;
@@ -711,6 +794,7 @@ final class StagingArea {
       await sink.close();
     } on Object {
       budget.used -= written;
+      volume.spent -= written;
       try {
         await sink.close();
       } on Object {
@@ -720,7 +804,6 @@ final class StagingArea {
       rethrow;
     }
     if (refusal != null) {
-      budget.used -= written;
       await temp.delete();
       return (size: 0, refusal: refusal);
     }
