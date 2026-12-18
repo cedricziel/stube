@@ -127,6 +127,30 @@ void main() {
     expect(handoff.state, ModuleWebViewHandoffState.ready);
   });
 
+  testWidgets('stalled_platform_load_cannot_block_or_fail_the_next_attempt', (
+    tester,
+  ) async {
+    final stalled = Completer<void>();
+    fake.onLoad = (_) async {
+      if (fake.requests.length == 1) await stalled.future;
+    };
+    final starting = make(maxAttempts: 2).start();
+    await tester.pump();
+    expect(fake.requests, hasLength(1));
+
+    await tester.pump(const Duration(seconds: 5));
+    expect(fake.requests, hasLength(2));
+    expect(codes.issued.toSet(), hasLength(2));
+
+    stalled.completeError(StateError('first request failed late'));
+    await tester.pump();
+    expect(handoff.state, ModuleWebViewHandoffState.establishing);
+    fake.delegate.onPageFinished!(doneUrl);
+    await tester.pump();
+    await starting;
+    expect(handoff.state, ModuleWebViewHandoffState.ready);
+  });
+
   test('a_silent_page_times_out_and_retries_with_a_new_code', () async {
     var requests = 0;
     fake.onLoad = (request) async {
@@ -194,15 +218,15 @@ void main() {
   });
 
   test('redirect_to_another_origin_is_refused_and_not_retried', () async {
-    NavigationDecision? decision;
+    final decision = Completer<NavigationDecision>();
     fake.onLoad = (request) async {
       await fake.delegate.navigate(request.uri.toString());
-      decision = await fake.delegate.navigate('https://evil.example/steal');
+      decision.complete(fake.delegate.navigate('https://evil.example/steal'));
     };
 
     await make().start();
 
-    expect(decision, NavigationDecision.prevent);
+    expect(await decision.future, NavigationDecision.prevent);
     expect(codes.issued, hasLength(1));
     expect(handoff.state, ModuleWebViewHandoffState.unavailable);
   });

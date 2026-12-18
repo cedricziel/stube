@@ -184,18 +184,24 @@ final class ModuleWebViewHandoff extends ChangeNotifier {
     final outcome = Completer<bool>();
     _pending = outcome;
     final timer = Timer(attemptTimeout, () => _settle(false));
+    // The platform call itself can stall. End, disposal and the timeout must
+    // still release this attempt, and a late error belongs only to this load.
+    unawaited(_load(code, outcome));
+    final signedIn = await outcome.future;
+    timer.cancel();
+    if (identical(_pending, outcome)) _pending = null;
+    return signedIn;
+  }
+
+  Future<void> _load(HandoffCode code, Completer<bool> outcome) async {
     try {
       await _controller.loadRequest(
         _handoffUri,
         headers: {handoffCodeHeader: code.reveal()},
       );
     } on Object {
-      _settle(false);
+      if (identical(_pending, outcome)) _settle(false);
     }
-    final signedIn = await outcome.future;
-    timer.cancel();
-    if (identical(_pending, outcome)) _pending = null;
-    return signedIn;
   }
 
   Future<void> _install() async {
