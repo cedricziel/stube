@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:http/http.dart' as http;
 import 'package:stube_api/stube_api.dart';
 
@@ -47,6 +49,92 @@ final class PhotosSearchPage {
   final String? nextCursor;
 }
 
+/// How a search request failed, per the design's failure matrix.
+enum PhotosSearchFailureKind {
+  /// A terminal 401: the account must sign in again; the session is not ended.
+  reauthenticationRequired,
+
+  /// A typed 403 `forbidden` or `household-required`: no access, no retry.
+  denied,
+
+  /// A typed 400 `search:invalid-cursor`: drop the cursor and offer a new search.
+  invalidCursor,
+
+  /// A typed 429: only this request waits for [PhotosSearchFailure.retryAfter].
+  rateLimited,
+
+  /// A typed 503 or a transport failure.
+  unavailable,
+
+  /// Anything else, including an untyped 403 or 404 and a body that is not JSON: never denied,
+  /// disabled or no matches.
+  generic,
+}
+
+/// A failed search request, classified; [cause] is the original error.
+final class PhotosSearchFailure implements Exception {
+  /// Creates a failure of [kind].
+  const PhotosSearchFailure(this.kind, this.cause, {this.retryAfter});
+
+  /// What kind of failure it was.
+  final PhotosSearchFailureKind kind;
+
+  /// The error the transport or the problem decoder raised.
+  final Object cause;
+
+  /// The wait the server asked for, for a rate limit that sent a usable `Retry-After`.
+  final Duration? retryAfter;
+
+  /// Whether the person may retry this one request (never automatically).
+  bool get retryable => switch (kind) {
+    PhotosSearchFailureKind.rateLimited ||
+    PhotosSearchFailureKind.unavailable ||
+    PhotosSearchFailureKind.generic => true,
+    _ => false,
+  };
+
+  @override
+  String toString() => 'PhotosSearchFailure($kind): $cause';
+}
+
+/// Classifies a failure of a search request, or null for an error that is not one
+/// (a programming error, a stale-session [StateError]): that is rethrown as it is.
+///
+/// Only a recognized problem `type` decides: access is never inferred from a bare status.
+PhotosSearchFailure? classifyPhotosSearchFailure(Object error) {
+  if (error is StubeProblem) {
+    final kind = switch ((error.status, error.type)) {
+      (401, _) => PhotosSearchFailureKind.reauthenticationRequired,
+      (403, 'urn:stube:problem:forbidden') ||
+      (
+        403,
+        'urn:stube:problem:household-required',
+      ) => PhotosSearchFailureKind.denied,
+      (400, 'urn:stube:problem:search:invalid-cursor') =>
+        PhotosSearchFailureKind.invalidCursor,
+      (429, 'urn:stube:problem:rate-limited') =>
+        PhotosSearchFailureKind.rateLimited,
+      (503, 'urn:stube:problem:unavailable') =>
+        PhotosSearchFailureKind.unavailable,
+      _ => PhotosSearchFailureKind.generic,
+    };
+    return PhotosSearchFailure(
+      kind,
+      error,
+      retryAfter: kind == PhotosSearchFailureKind.rateLimited
+          ? error.retryAfter
+          : null,
+    );
+  }
+  if (error is http.ClientException || error is TimeoutException) {
+    return PhotosSearchFailure(PhotosSearchFailureKind.unavailable, error);
+  }
+  if (error is FormatException) {
+    return PhotosSearchFailure(PhotosSearchFailureKind.generic, error);
+  }
+  return null;
+}
+
 /// Whether [snapshot] lets [identity] send a Photos search: the current round ended
 /// `succeeded`, confirmed this exact (origin, account), and its own `search.source_types` lists
 /// `photos/asset`.
@@ -75,7 +163,10 @@ bool photosSearchSupported(
 /// Like `PhotosLibraryClient`, each call is tied to the session and the screen generation at the
 /// time it starts, and it never signs the account out: a terminal 401 reaches
 /// [onReauthenticationRequired] and the caller. It sends only while [snapshot] confirms Photos
-/// search for this session's own (origin, account), reading nothing else about support.
+/// search for this session's own (origin, account), reading nothing else about support. That
+/// support is part of every call's freshness, so losing it after a 401 stops the token refresh
+/// and the replay, exactly as a changed generation does. Thumbnails and previews follow the same
+/// rule.
 class PhotosSearchClient {
   /// Creates a client for [session]; a null session, or one without an account, sends nothing.
   PhotosSearchClient({
@@ -97,7 +188,13 @@ class PhotosSearchClient {
   /// The availability coordinator's current snapshot.
   final DiscoverySnapshot Function() snapshot;
 
-  /// Called when this account needs to reauthenticate; the caller bumps its generation here.
+  /// Called once when a request ends in a terminal 401, before that call completes; the caller
+  /// bumps its generation here and shows the scoped reauthentication state. The account is never
+  /// signed out.
+  ///
+  /// A call whose generation the callback advanced is stale from then on and ends with a
+  /// [StateError] that the caller drops, rendering nothing. A callback that leaves the generation
+  /// alone makes the call end with [PhotosSearchFailureKind.reauthenticationRequired] instead.
   final Future<void> Function(AccountSession session)?
   onReauthenticationRequired;
 
@@ -124,31 +221,19 @@ class PhotosSearchClient {
     final session = _session;
     if (session == null || !canSearch) throw const PhotosSearchUnavailable();
     final generation = searchGeneration();
-    bool isFresh() => searchGeneration() == generation;
+    bool isFresh() => searchGeneration() == generation && canSearch;
     _checkCurrent(isFresh);
+    final api = _api(session, isFresh);
     final SearchResponse response;
     try {
-      response =
-          await CoreApi(
-            StubeClient(
-              baseUrl: session.server.origin,
-              httpClient: _httpClient,
-              auth: AccountSessionAuthHandler(
-                session,
-                isCurrent: _isCurrent,
-                isFresh: isFresh,
-                onAuthenticationFailure: _reauthenticate,
-              ),
-            ),
-          ).search(
-            query: trimmed,
-            type: 'photos/asset',
-            mode: 'lexical',
-            cursor: cursor,
-          );
-    } on Object {
-      _checkCurrent(isFresh);
-      rethrow;
+      response = await api.search(
+        query: trimmed,
+        type: 'photos/asset',
+        mode: 'lexical',
+        cursor: cursor,
+      );
+    } on Object catch (error) {
+      throw _failure(error, isFresh);
     }
     _checkCurrent(isFresh);
     return PhotosSearchPage(
@@ -162,6 +247,26 @@ class PhotosSearchClient {
       ],
       nextCursor: response.nextCursor,
     );
+  }
+
+  CoreApi _api(AccountSession session, bool Function() isFresh) => CoreApi(
+    StubeClient(
+      baseUrl: session.server.origin,
+      httpClient: _httpClient,
+      auth: AccountSessionAuthHandler(
+        session,
+        isCurrent: _isCurrent,
+        isFresh: isFresh,
+        onAuthenticationFailure: _reauthenticate,
+      ),
+    ),
+  );
+
+  /// A stale session or generation wins over any failure; otherwise the classified failure, or
+  /// the error itself when it is not a request failure.
+  Object _failure(Object error, bool Function() isFresh) {
+    _checkCurrent(isFresh);
+    return classifyPhotosSearchFailure(error) ?? error;
   }
 
   /// Opens the `thumb` stream of a hit through the shared account-bound thumbnail path: no
@@ -186,7 +291,7 @@ class PhotosSearchClient {
     bool Function()? canSendRequest,
   ) async {
     final session = _session;
-    if (session == null) throw const PhotosSearchUnavailable();
+    if (session == null || !canSearch) throw const PhotosSearchUnavailable();
     final generation = searchGeneration();
     return await OwnerAlbumContentsClient(
       session: session,
@@ -198,7 +303,7 @@ class PhotosSearchClient {
     ).getAssetThumbnail(
       assetId: assetId,
       variant: variant,
-      isFresh: () => searchGeneration() == generation,
+      isFresh: () => searchGeneration() == generation && canSearch,
       transfer: transfer,
       canSendRequest: canSendRequest,
     );

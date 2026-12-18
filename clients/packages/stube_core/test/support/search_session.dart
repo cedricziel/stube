@@ -25,12 +25,18 @@ class SearchSession {
     String origin = 'https://photos.example.test',
     String accountId = 'stube:identity:account:photos',
     http.Response Function() refresh = _refused,
+    List<String> storedSourceTypes = const [],
   }) async {
     final temp = await Directory.systemTemp.createTemp('photos-search');
     final token = MockClient((_) async => refresh());
     final server = Server(
       origin: Uri.parse(origin),
-      info: ServerInfo(name: 'Photos', version: '1', modules: const {}),
+      info: ServerInfo(
+        name: 'Photos',
+        version: '1',
+        modules: const {},
+        searchSourceTypes: storedSourceTypes,
+      ),
     );
     final tokens = TokenManager.forAccount(
       secrets: _Store(),

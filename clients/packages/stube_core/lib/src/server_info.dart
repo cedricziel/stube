@@ -13,6 +13,7 @@ class ServerInfo {
     required this.modules,
     this.publicUrl,
     this.links = const {},
+    this.searchSourceTypes = const [],
   });
 
   /// Builds the discovery from the generated model.
@@ -32,6 +33,11 @@ class ServerInfo {
             in (discovery.links ?? const <String, Object?>{}).entries)
           if (entry.value case final String url) entry.key: Uri.parse(url),
       },
+      searchSourceTypes: [
+        if (discovery.search?['source_types'] case final List<Object?> types)
+          for (final type in types)
+            if (type case final String name) name,
+      ],
     );
   }
 
@@ -54,6 +60,12 @@ class ServerInfo {
   /// Further metadata documents by name, e.g. `openid-configuration`.
   final Map<String, Uri> links;
 
+  /// The `search.source_types` the stored document listed, as parsed; empty when absent.
+  ///
+  /// This is stored metadata only. Whether Photos search may be used comes from the current
+  /// discovery round's snapshot, never from here.
+  final List<String> searchSourceTypes;
+
   /// Whether the module [id] is enabled on the server.
   bool hasModule(String id) => modules.containsKey(id);
 
@@ -67,6 +79,8 @@ class ServerInfo {
       'links': {
         for (final entry in links.entries) entry.key: entry.value.toString(),
       },
+    if (searchSourceTypes.isNotEmpty)
+      'search': {'source_types': searchSourceTypes},
   };
 }
 
