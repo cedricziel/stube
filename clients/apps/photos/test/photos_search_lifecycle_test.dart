@@ -124,9 +124,11 @@ class _Net extends http.BaseClient {
       final account = origin == _second
           ? 'stube:identity:account:bea'
           : subject;
+      final token = 'e30.${_claimsFor(account)}.sig.refresh${issued.length}';
+      issued.add(token);
       return _reply(
         searchJson({
-          'access_token': 'e30.${_claimsFor(account)}.sig',
+          'access_token': token,
           'refresh_token': refreshToken,
           'token_type': 'Bearer',
           'expires_in': 3600,
@@ -134,8 +136,21 @@ class _Net extends http.BaseClient {
         }),
       );
     }
-    return identity.client.send(request);
+    final response = await identity.client.send(request);
+    if (request is http.Request &&
+        path == '/oauth/token' &&
+        request.bodyFields['grant_type'] == 'authorization_code') {
+      // A sign-in's own token, told apart from every other one the app holds.
+      final body = jsonDecode(await response.stream.bytesToString());
+      final token = '${(body as Map)['access_token']}.signin${issued.length}';
+      issued.add(token);
+      return _reply(searchJson({...body, 'access_token': token}));
+    }
+    return response;
   }
+
+  /// The access tokens this server handed out, in order.
+  final issued = <String>[];
 
   Future<http.StreamedResponse> _reply(http.Response response) async =>
       http.StreamedResponse(
@@ -868,6 +883,17 @@ void main() {
         );
         expect(net.searches.last.url.queryParameters['query'], 'beach');
         expect(find.byType(StubeMediaGrid), findsOneWidget);
+        expect(
+          net.searches.last.headers['authorization'],
+          'Bearer ${net.issued.last}',
+          reason: 'the new session\'s credentials',
+        );
+        expect(net.issued.last, contains('.signin'));
+        expect(
+          net.searches.last.headers['authorization'],
+          isNot(net.searches.first.headers['authorization']),
+          reason: 'not the session that was replaced',
+        );
       },
     );
 

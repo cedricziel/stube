@@ -699,6 +699,9 @@ void main() {
       },
     );
 
+    Iterable<http.Request> modulesCalls() =>
+        rig.seen.where((r) => r.url.path == '/api/v1/household/modules');
+
     testWidgets(
       'photos_search_probe_and_search_waits_do_not_block_each_other',
       (tester) async {
@@ -710,11 +713,16 @@ void main() {
         controller.submit('zebra');
         await wait(tester);
         expect(controller.failure, isNotNull, reason: 'the probe failed');
-        final asked = rig.seen.length;
+        expect(modulesCalls(), hasLength(1));
 
         controller.retry();
         await wait(tester);
-        expect(rig.seen, hasLength(asked), reason: 'the probe waits its 60 s');
+        expect(
+          modulesCalls(),
+          hasLength(1),
+          reason: 'the probe waits its 60 s',
+        );
+        expect(rig.searches, hasLength(1));
 
         controller.submit('zebra');
         await wait(tester);
@@ -722,6 +730,104 @@ void main() {
           rig.searches,
           hasLength(2),
           reason: 'the probe wait does not hold the search itself',
+        );
+        expect(
+          modulesCalls(),
+          hasLength(1),
+          reason: 'but the empty page does not send the waiting probe again',
+        );
+      },
+    );
+
+    testWidgets(
+      'photos_search_a_held_probe_is_not_sent_by_a_second_empty_search_and_its_deadline_never_moves',
+      (tester) async {
+        await open(tester);
+        final controller = controllerOver(tester);
+        var probes = 0;
+        rig.answer = (request) async {
+          if (request.url.path == '/api/v1/search') return searchPage(0, 0);
+          probes++;
+          return probes == 1
+              ? searchProblem(
+                  503,
+                  'unavailable',
+                  headers: {'retry-after': '60'},
+                )
+              : searchModules(photosEnabled: true);
+        };
+        final start = clock;
+        controller.submit('zebra');
+        await wait(tester);
+        expect((rig.searches.length, modulesCalls().length), (1, 1));
+
+        clock = start.add(after(30));
+        controller.submit('zebra');
+        await wait(tester);
+        expect((rig.searches.length, modulesCalls().length), (2, 1));
+        expect(controller.phase, PhotosSearchPhase.failed);
+        expect(
+          controller.failure!.retryAfter,
+          after(30),
+          reason: 'what is left of the original 60 s',
+        );
+        controller.retry();
+        await wait(tester);
+        expect((rig.searches.length, modulesCalls().length), (2, 1));
+
+        clock = start.add(after(59));
+        controller.submit('zebra');
+        await wait(tester);
+        controller.retry();
+        await wait(tester);
+        expect((rig.searches.length, modulesCalls().length), (3, 1));
+        expect(
+          controller.failure!.retryAfter,
+          after(1),
+          reason: 'a suppressed attempt never moves the deadline',
+        );
+
+        clock = start.add(after(61));
+        controller.retry();
+        await wait(tester);
+        expect(
+          (rig.searches.length, modulesCalls().length),
+          (3, 2),
+          reason: 'after the wait only the probe is sent, never the search',
+        );
+        expect(controller.phase, PhotosSearchPhase.noMatches);
+      },
+    );
+
+    testWidgets(
+      'photos_search_a_held_probe_does_not_block_or_alter_a_search_with_hits',
+      (tester) async {
+        await open(tester);
+        final controller = controllerOver(tester);
+        rig.answer = (request) async {
+          if (request.url.path != '/api/v1/search') {
+            return searchProblem(
+              503,
+              'unavailable',
+              headers: {'retry-after': '60'},
+            );
+          }
+          return request.url.queryParameters['query'] == 'zebra'
+              ? searchPage(0, 0)
+              : searchPage(0, 3);
+        };
+        controller.submit('zebra');
+        await wait(tester);
+        expect(modulesCalls(), hasLength(1));
+
+        controller.submit('sunset');
+        await wait(tester);
+        expect(controller.phase, PhotosSearchPhase.results);
+        expect(controller.hits, hasLength(3));
+        expect(
+          modulesCalls(),
+          hasLength(1),
+          reason: 'a page with hits probes nothing',
         );
       },
     );

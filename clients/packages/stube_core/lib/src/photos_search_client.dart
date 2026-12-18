@@ -266,9 +266,17 @@ class PhotosSearchClient {
   /// and a [PhotosSearchStale] when the session or generation went stale, for a failure as for a success.
   /// A 200 whose JSON parses but has the wrong shape is a retryable [PhotosSearchFailureKind.generic]
   /// failure of that request, probe included; no other error is converted.
+  ///
+  /// [probeHeldFor] lets the caller say how much longer the probe of an empty first page has to
+  /// wait for its own `Retry-After` (null or zero: not at all). It is read right before the
+  /// automatic probe and again before a [PhotosSearchPage.retryProbe]; while the probe waits,
+  /// nothing is sent for it, an empty page ends with an unknown [PhotosSearchPage.emptiness] and a
+  /// retryable [PhotosSearchPage.probeFailure] that carries the remaining wait, and a page with
+  /// hits is unaffected.
   Future<PhotosSearchPage> search({
     required String query,
     String? cursor,
+    Duration? Function()? probeHeldFor,
   }) async {
     final trimmed = query.trim();
     if (trimmed.isEmpty) {
@@ -299,6 +307,7 @@ class PhotosSearchClient {
     PhotosSearchFailure? probeFailure;
     if (hits.isEmpty && cursor == null) {
       try {
+        _checkProbeNotHeld(probeHeldFor);
         emptiness = await _probe(api, isFresh);
       } on PhotosSearchFailure catch (failure) {
         probeFailure = failure;
@@ -310,8 +319,28 @@ class PhotosSearchClient {
       emptiness: emptiness,
       probeFailure: probeFailure,
       retryProbe: probeFailure?.retryable ?? false
-          ? () => _probe(api, isFresh)
+          ? () async {
+              _checkCurrent(isFresh);
+              _checkProbeNotHeld(probeHeldFor);
+              return await _probe(api, isFresh);
+            }
           : null,
+    );
+  }
+
+  /// Throws the retryable failure of a probe that still has to wait, before anything is sent.
+  static void _checkProbeNotHeld(Duration? Function()? probeHeldFor) {
+    final remaining = probeHeldFor?.call();
+    if (remaining == null || remaining <= Duration.zero) return;
+    throw PhotosSearchFailure(
+      PhotosSearchFailureKind.rateLimited,
+      StubeProblem(
+        type: 'urn:stube:problem:rate-limited',
+        title: 'Too many requests',
+        status: 429,
+        retryAfter: remaining,
+      ),
+      retryAfter: remaining,
     );
   }
 

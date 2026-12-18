@@ -219,6 +219,14 @@ class PhotosSearchController extends ChangeNotifier {
     );
   }
 
+  /// Holds the probe of [_query] for the wait its failure asked, unless it already waits: a
+  /// probe that was not sent because it waits has no new wait, and the old one never moves.
+  void _holdProbe(PhotosSearchFailure failure) {
+    final key = PhotosSearchHolds.probe(_query);
+    if (_isHeld(key)) return;
+    _holdFor(failure, key);
+  }
+
   void _reset() {
     _hits.clear();
     _nextCursor = null;
@@ -233,7 +241,12 @@ class PhotosSearchController extends ChangeNotifier {
   Future<void> _first() async {
     final generation = _generation;
     try {
-      final page = await client.search(query: _query);
+      final query = _query;
+      final page = await client.search(
+        query: query,
+        probeHeldFor: () =>
+            _holds.remaining(PhotosSearchHolds.probe(query), _now()),
+      );
       if (_stale(generation)) return;
       _hits.addAll(page.hits);
       _nextCursor = page.nextCursor;
@@ -241,7 +254,7 @@ class PhotosSearchController extends ChangeNotifier {
         _phase = PhotosSearchPhase.results;
       } else if (page.probeFailure case final probe?) {
         _probePage = page;
-        _holdFor(probe, PhotosSearchHolds.probe(_query));
+        _holdProbe(probe);
         _fail(probe);
       } else {
         _phase = page.emptiness == PhotosSearchEmptiness.disabled
@@ -279,7 +292,7 @@ class PhotosSearchController extends ChangeNotifier {
           : PhotosSearchPhase.noMatches;
     } on PhotosSearchFailure catch (failure) {
       if (_stale(generation)) return;
-      _holdFor(failure, PhotosSearchHolds.probe(_query));
+      _holdProbe(failure);
       _fail(failure);
     } on Object catch (error, stack) {
       if (_stale(generation)) return;

@@ -41,6 +41,13 @@ final class PhotosSearchHolds {
     return _until.containsKey(key);
   }
 
+  /// How much longer [key] has to wait at [now]; null when it does not.
+  Duration? remaining(PhotosSearchHoldKey key, DateTime now) {
+    _prune(now);
+    final until = _until[key];
+    return until?.difference(now);
+  }
+
   /// Holds [key] for [asked], clamped to `[0, photosSearchRetryAfterCap]`; no wait, a zero one or
   /// an unusable one holds nothing. A longer wait already there for the same key is kept.
   void hold(PhotosSearchHoldKey key, Duration? asked, DateTime now) {
