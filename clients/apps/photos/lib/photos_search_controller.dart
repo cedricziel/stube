@@ -3,7 +3,7 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:stube_core/stube_core.dart';
 
-import 'photos_search_retry_after.dart';
+import 'photos_search_holds.dart';
 
 /// Where one search stands, for the screen to draw.
 enum PhotosSearchPhase {
@@ -48,9 +48,11 @@ class PhotosSearchController extends ChangeNotifier {
 
   final DateTime Function() _now;
 
-  /// The one request a server told to wait: its trimmed query, whether it was a continuation, and
-  /// when it may be sent again. Only that request waits; any other query sends at once.
-  ({String query, bool continuation, DateTime until})? _hold;
+  final _holds = PhotosSearchHolds();
+
+  /// How many Retry-After waits are remembered, for the tests.
+  @visibleForTesting
+  int get holdCount => _holds.length;
 
   int _generation = 0;
   var _phase = PhotosSearchPhase.idle;
@@ -104,7 +106,7 @@ class PhotosSearchController extends ChangeNotifier {
   void submit(String raw) {
     final trimmed = raw.trim();
     if (_disposed || trimmed.isEmpty || busy) return;
-    if (_held(trimmed, continuation: false)) return;
+    if (_isHeld(PhotosSearchHolds.first(trimmed))) return;
     _generation++;
     _query = trimmed;
     _reset();
@@ -118,13 +120,13 @@ class PhotosSearchController extends ChangeNotifier {
   void retry() {
     if (_disposed || busy) return;
     if (_probePage?.retryProbe != null && _failure != null) {
-      if (_held(_query, continuation: false)) return;
+      if (_isHeld(PhotosSearchHolds.probe(_query))) return;
       unawaited(_retryProbe());
     } else if (_pageFailure?.retryable ?? false) {
-      if (_held(_query, continuation: true)) return;
+      if (_isHeld(PhotosSearchHolds.page(_query, _nextCursor!))) return;
       unawaited(_page());
     } else if (_phase == PhotosSearchPhase.failed && _failure!.retryable) {
-      if (_held(_query, continuation: false)) return;
+      if (_isHeld(PhotosSearchHolds.first(_query))) return;
       _phase = PhotosSearchPhase.loading;
       _failure = null;
       notifyListeners();
@@ -142,12 +144,14 @@ class PhotosSearchController extends ChangeNotifier {
         _invalidCursor) {
       return;
     }
+    if (_isHeld(PhotosSearchHolds.page(_query, _nextCursor!))) return;
     unawaited(_page());
   }
 
   /// Drops the results and the query, and everything in flight with them.
   void clear() {
     if (_disposed) return;
+    _holds.clear();
     _generation++;
     _query = '';
     _reset();
@@ -155,29 +159,16 @@ class PhotosSearchController extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// Whether the server told this request to wait and the wait is not over.
-  bool _held(String query, {required bool continuation}) {
-    final hold = _hold;
-    if (hold == null) return false;
-    if (!_now().isBefore(hold.until)) {
-      _hold = null;
-      return false;
-    }
-    return hold.query == query && hold.continuation == continuation;
-  }
+  bool _isHeld(PhotosSearchHoldKey key) => _holds.isHeld(key, _now());
 
-  /// Remembers a Retry-After of [failure] for the request that got it, clamped so no wait outlives
-  /// [photosSearchRetryAfterCap]; a failure without one (or with a zero one) holds nothing.
-  void _holdFor(PhotosSearchFailure failure, {required bool continuation}) {
+  /// Remembers a Retry-After of [failure] for the request [key] that got it, clamped so no wait
+  /// outlives [photosSearchRetryAfterCap]; a failure without one holds nothing.
+  void _holdFor(PhotosSearchFailure failure, PhotosSearchHoldKey key) {
     final cause = failure.cause;
-    final wait = clampRetryAfter(
+    _holds.hold(
+      key,
       failure.retryAfter ?? (cause is StubeProblem ? cause.retryAfter : null),
-    );
-    if (wait == null || wait <= Duration.zero) return;
-    _hold = (
-      query: _query,
-      continuation: continuation,
-      until: _now().add(wait),
+      _now(),
     );
   }
 
@@ -203,7 +194,7 @@ class PhotosSearchController extends ChangeNotifier {
         _phase = PhotosSearchPhase.results;
       } else if (page.probeFailure case final probe?) {
         _probePage = page;
-        _holdFor(probe, continuation: false);
+        _holdFor(probe, PhotosSearchHolds.probe(_query));
         _fail(probe);
       } else {
         _phase = page.emptiness == PhotosSearchEmptiness.disabled
@@ -212,7 +203,7 @@ class PhotosSearchController extends ChangeNotifier {
       }
     } on PhotosSearchFailure catch (failure) {
       if (_stale(generation)) return;
-      _holdFor(failure, continuation: false);
+      _holdFor(failure, PhotosSearchHolds.first(_query));
       _fail(failure);
     } on Object catch (error, stack) {
       if (_stale(generation)) return;
@@ -241,7 +232,7 @@ class PhotosSearchController extends ChangeNotifier {
           : PhotosSearchPhase.noMatches;
     } on PhotosSearchFailure catch (failure) {
       if (_stale(generation)) return;
-      _holdFor(failure, continuation: false);
+      _holdFor(failure, PhotosSearchHolds.probe(_query));
       _fail(failure);
     } on Object catch (error, stack) {
       if (_stale(generation)) return;
@@ -257,11 +248,12 @@ class PhotosSearchController extends ChangeNotifier {
 
   Future<void> _page() async {
     final generation = _generation;
+    final cursor = _nextCursor!;
     _loadingMore = true;
     _pageFailure = null;
     notifyListeners();
     try {
-      final page = await client.search(query: _query, cursor: _nextCursor);
+      final page = await client.search(query: _query, cursor: cursor);
       if (_stale(generation)) return;
       _hits.addAll(page.hits);
       _nextCursor = page.nextCursor;
@@ -278,7 +270,7 @@ class PhotosSearchController extends ChangeNotifier {
         _reset();
         _fail(failure);
       } else {
-        _holdFor(failure, continuation: true);
+        _holdFor(failure, PhotosSearchHolds.page(_query, cursor));
         _pageFailure = failure;
       }
     } on Object catch (error, stack) {
@@ -331,6 +323,7 @@ class PhotosSearchController extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    _holds.clear();
     _generation++;
     super.dispose();
   }

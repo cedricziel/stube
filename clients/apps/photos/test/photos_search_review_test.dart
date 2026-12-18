@@ -10,6 +10,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:material_ui/material_ui.dart';
 import 'package:photos/photos_search_controller.dart';
+import 'package:photos/photos_search_holds.dart';
 import 'package:photos/photos_search_retry_after.dart';
 import 'package:stube_core/stube_core.dart';
 import 'package:stube_ui/stube_ui.dart';
@@ -45,6 +46,24 @@ void main() {
     await tester.testTextInput.receiveAction(TextInputAction.search);
     await rig.settle();
   }
+
+  PhotosSearchController controllerOver(WidgetTester tester) {
+    late final PhotosSearchController controller;
+    final client = PhotosSearchClient(
+      session: rig.session,
+      httpClient: rig.client,
+      isCurrent: () => true,
+      searchGeneration: () => controller.generation,
+      snapshot: () => rig.snapshot,
+    );
+    controller = PhotosSearchController(client: client, now: () => clock);
+    addTearDown(controller.dispose);
+    return controller;
+  }
+
+  Future<void> wait(WidgetTester tester) => tester.runAsync(
+    () => Future<void>.delayed(const Duration(milliseconds: 60)),
+  );
 
   group('terminal access failures on a later page', () {
     for (final (status, name, expected) in [
@@ -425,6 +444,339 @@ void main() {
         );
         expect(rig.searches, hasLength(3));
         expect(controller.hits, hasLength(5));
+      },
+    );
+  });
+
+  group('waits are kept per exact request', () {
+    final now = DateTime(2030, 1, 1, 15);
+    Duration after(int seconds) => Duration(seconds: seconds);
+
+    test('photos_search_holds_one_wait_per_exact_request_and_never_replace_each_other', () {
+      final holds = PhotosSearchHolds();
+      final a = PhotosSearchHolds.first('sunset');
+      final b = PhotosSearchHolds.first('moon');
+      holds
+        ..hold(a, after(60), now)
+        ..hold(b, after(5), now);
+
+      expect(holds.isHeld(a, now), isTrue);
+      expect(holds.isHeld(b, now), isTrue);
+      expect(holds.isHeld(PhotosSearchHolds.first('beach'), now), isFalse);
+      final later = now.add(after(6));
+      expect(holds.isHeld(b, later), isFalse, reason: 'moon waited its 5 s');
+      expect(holds.isHeld(a, later), isTrue, reason: 'sunset still waits');
+      expect(holds.isHeld(a, now.add(after(61))), isFalse);
+    });
+
+    test(
+      'photos_search_holds_tell_first_page_continuation_cursor_and_probe_apart',
+      () {
+        final holds = PhotosSearchHolds();
+        holds.hold(PhotosSearchHolds.page('sunset', 'c1'), after(60), now);
+        expect(
+          holds.isHeld(PhotosSearchHolds.page('sunset', 'c1'), now),
+          isTrue,
+        );
+        expect(
+          holds.isHeld(PhotosSearchHolds.page('sunset', 'c2'), now),
+          isFalse,
+        );
+        expect(holds.isHeld(PhotosSearchHolds.first('sunset'), now), isFalse);
+        expect(holds.isHeld(PhotosSearchHolds.probe('sunset'), now), isFalse);
+
+        holds.hold(PhotosSearchHolds.probe('zebra'), after(60), now);
+        expect(holds.isHeld(PhotosSearchHolds.probe('zebra'), now), isTrue);
+        expect(holds.isHeld(PhotosSearchHolds.first('zebra'), now), isFalse);
+        holds.hold(PhotosSearchHolds.first('zebra'), after(30), now);
+        expect(
+          holds.isHeld(PhotosSearchHolds.probe('zebra'), now.add(after(31))),
+          isTrue,
+          reason: 'the search wait ending does not end the probe wait',
+        );
+      },
+    );
+
+    test('photos_search_holds_keep_the_longer_wait_of_one_key_and_clamp_every_value', () {
+      final holds = PhotosSearchHolds();
+      final key = PhotosSearchHolds.first('sunset');
+      holds
+        ..hold(key, after(60), now)
+        ..hold(key, after(5), now);
+      expect(
+        holds.isHeld(key, now.add(after(30))),
+        isTrue,
+        reason: 'longer kept',
+      );
+
+      for (final unusable in <Duration?>[
+        null,
+        Duration.zero,
+        const Duration(seconds: -5),
+      ]) {
+        final other = PhotosSearchHolds();
+        other.hold(key, unusable, now);
+        expect(other.length, 0, reason: '$unusable holds nothing');
+      }
+      final capped = PhotosSearchHolds()
+        ..hold(key, const Duration(days: 3650000), now);
+      expect(
+        capped.isHeld(
+          key,
+          now.add(photosSearchRetryAfterCap - const Duration(seconds: 1)),
+        ),
+        isTrue,
+      );
+      expect(
+        capped.isHeld(key, now.add(photosSearchRetryAfterCap)),
+        isFalse,
+        reason: 'ten minutes at most, and no overflow',
+      );
+    });
+
+    test('photos_search_holds_prune_what_ended_on_read_and_on_write_and_stay_bounded', () {
+      final holds = PhotosSearchHolds(maxEntries: 3);
+      for (var n = 0; n < 3; n++) {
+        holds.hold(PhotosSearchHolds.first('q$n'), after(5), now);
+      }
+      expect(holds.length, 3);
+
+      holds.isHeld(PhotosSearchHolds.first('other'), now.add(after(6)));
+      expect(holds.length, 0, reason: 'a read forgets what ended');
+
+      for (var n = 0; n < 3; n++) {
+        holds.hold(PhotosSearchHolds.first('q$n'), after(5), now);
+      }
+      holds.hold(PhotosSearchHolds.first('late'), after(60), now.add(after(6)));
+      expect(holds.length, 1, reason: 'a write forgets what ended');
+
+      for (var n = 0; n < 50; n++) {
+        holds.hold(PhotosSearchHolds.first('many$n'), after(60 + n), now);
+      }
+      expect(
+        holds.length,
+        lessThanOrEqualTo(3),
+        reason: 'never grows past its cap',
+      );
+      expect(
+        holds.isHeld(PhotosSearchHolds.first('many49'), now),
+        isTrue,
+        reason: 'the one ending last is kept',
+      );
+
+      holds.clear();
+      expect(holds.length, 0);
+    });
+
+    testWidgets(
+      'photos_search_a_second_query_wait_does_not_replace_the_first',
+      (tester) async {
+        await open(tester);
+        rig.answer = (request) async {
+          switch (request.url.queryParameters['query']) {
+            case 'sunset':
+              return searchProblem(
+                429,
+                'rate-limited',
+                headers: {'retry-after': '60'},
+              );
+            case 'moon':
+              return searchProblem(
+                429,
+                'rate-limited',
+                headers: {'retry-after': '5'},
+              );
+            default:
+              return searchPage(0, 3);
+          }
+        };
+        await rig.submit('sunset');
+        await rig.submit('moon');
+        expect(rig.searches, hasLength(2));
+
+        await rig.submit('beach');
+        expect(rig.searches, hasLength(3), reason: 'a new query is never held');
+
+        clock = clock.add(after(6));
+        await rig.submit('moon');
+        expect(rig.searches, hasLength(4), reason: 'moon waited its own 5 s');
+        await rig.submit('sunset');
+        expect(
+          rig.searches,
+          hasLength(4),
+          reason: 'sunset still waits its 60 s',
+        );
+        await rig.submit('beach');
+        expect(rig.searches, hasLength(5));
+
+        clock = clock.add(after(60));
+        await rig.submit('sunset');
+        expect(rig.searches, hasLength(6), reason: 'sunset waited all of it');
+      },
+    );
+
+    testWidgets(
+      'photos_search_load_more_of_a_held_continuation_waits_even_after_the_same_query_is_submitted_again',
+      (tester) async {
+        await open(tester);
+        var secondPages = 0;
+        rig.answer = (request) async {
+          final cursor = request.url.queryParameters['cursor'];
+          if (cursor == null) {
+            return searchPage(0, 90, next: 'sealed-1');
+          }
+          secondPages++;
+          return secondPages == 1
+              ? searchProblem(
+                  429,
+                  'rate-limited',
+                  headers: {'retry-after': '60'},
+                )
+              : searchPage(90, 95);
+        };
+        await rig.submit('sunset');
+        await scrollToEnd(tester);
+        expect(rig.searches, hasLength(2));
+
+        // The same query again: the first page is not held, its next page is.
+        await rig.submit('sunset');
+        expect(rig.searches, hasLength(3));
+        await scrollToEnd(tester);
+        await scrollToEnd(tester);
+        expect(
+          rig.searches.where((r) => r.url.queryParameters['cursor'] != null),
+          hasLength(1),
+          reason: 'the held cursor is not sent inside its wait',
+        );
+
+        clock = clock.add(after(61));
+        await scrollToEnd(tester);
+        expect(
+          rig.searches.where((r) => r.url.queryParameters['cursor'] != null),
+          hasLength(2),
+          reason: 'sent once the wait is over',
+        );
+      },
+    );
+
+    testWidgets(
+      'photos_search_a_different_cursor_of_the_same_query_is_not_held',
+      (tester) async {
+        await open(tester);
+        final controller = controllerOver(tester);
+        var run = 0;
+        rig.answer = (request) async {
+          final cursor = request.url.queryParameters['cursor'];
+          if (cursor == null) {
+            run++;
+            return searchPage(0, 3, next: run == 1 ? 'sealed-1' : 'sealed-2');
+          }
+          return cursor == 'sealed-1'
+              ? searchProblem(
+                  429,
+                  'rate-limited',
+                  headers: {'retry-after': '60'},
+                )
+              : searchPage(3, 5);
+        };
+        controller.submit('sunset');
+        await wait(tester);
+        controller.loadMore();
+        await wait(tester);
+        expect(controller.pageFailure, isNotNull);
+
+        controller.submit('sunset');
+        await wait(tester);
+        controller.loadMore();
+        await wait(tester);
+        expect(rig.searches.map((r) => r.url.queryParameters['cursor']), [
+          null,
+          'sealed-1',
+          null,
+          'sealed-2',
+        ], reason: 'sealed-2 is another request than the held sealed-1');
+        expect(controller.hits, hasLength(5));
+      },
+    );
+
+    testWidgets(
+      'photos_search_probe_and_search_waits_do_not_block_each_other',
+      (tester) async {
+        await open(tester);
+        final controller = controllerOver(tester);
+        rig.answer = (request) async => request.url.path == '/api/v1/search'
+            ? searchPage(0, 0)
+            : searchProblem(503, 'unavailable', headers: {'retry-after': '60'});
+        controller.submit('zebra');
+        await wait(tester);
+        expect(controller.failure, isNotNull, reason: 'the probe failed');
+        final asked = rig.seen.length;
+
+        controller.retry();
+        await wait(tester);
+        expect(rig.seen, hasLength(asked), reason: 'the probe waits its 60 s');
+
+        controller.submit('zebra');
+        await wait(tester);
+        expect(
+          rig.searches,
+          hasLength(2),
+          reason: 'the probe wait does not hold the search itself',
+        );
+      },
+    );
+
+    testWidgets('photos_search_clear_forgets_the_query_and_every_wait', (
+      tester,
+    ) async {
+      await open(tester);
+      final controller = controllerOver(tester);
+      rig.answer = (_) async =>
+          searchProblem(429, 'rate-limited', headers: {'retry-after': '60'});
+      controller.submit('sunset');
+      await wait(tester);
+      controller.submit('moon');
+      await wait(tester);
+      expect(controller.holdCount, 2);
+
+      controller.clear();
+      expect(controller.holdCount, 0);
+      expect(controller.query, isEmpty);
+      controller.submit('sunset');
+      await wait(tester);
+      expect(
+        rig.searches,
+        hasLength(3),
+        reason: 'a new session starts with no waits',
+      );
+    });
+
+    testWidgets(
+      'photos_search_a_new_screen_starts_with_no_waits_and_no_query',
+      (tester) async {
+        await open(tester);
+        rig.answer = (_) async =>
+            searchProblem(429, 'rate-limited', headers: {'retry-after': '60'});
+        await rig.submit('sunset');
+        expect(rig.searches, hasLength(1));
+
+        // The screen goes with a sign-out, a switch or a replaced session; a new one is another.
+        await tester.pumpWidget(const SizedBox());
+        await rig.pump(now: () => clock);
+        expect(find.byType(TextField), findsOneWidget);
+        expect(
+          tester
+              .widget<EditableText>(find.byType(EditableText))
+              .controller
+              .text,
+          isEmpty,
+        );
+        await rig.submit('sunset');
+        expect(
+          rig.searches,
+          hasLength(2),
+          reason: 'nothing of the old screen is kept',
+        );
       },
     );
   });
