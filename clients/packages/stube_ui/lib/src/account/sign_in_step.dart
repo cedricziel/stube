@@ -1,6 +1,9 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:stube_core/stube_core.dart';
-import 'package:stube_ui/stube_ui.dart';
+
+import '../layout/stube_action_page.dart';
+import '../states/stube_message_block.dart';
+import '../theme/tokens.dart';
 
 /// The step between knowing a server and being signed in to it: which server, why the person is
 /// here, and the button that opens its sign-in (mobile-apps group 17).

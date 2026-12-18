@@ -29,11 +29,17 @@ class StubeDestination {
   final Widget page;
 }
 
-/// The app's frame: a bottom bar on a phone and a rail on a wide screen (mobile-apps design D6).
+/// The app's frame: a bottom bar on a phone and a rail on a wide screen (mobile-apps design D6,
+/// D18).
 ///
 /// Up to four destinations fit the bottom bar; a fifth or later moves behind "More", which the
 /// bar shows as its fourth item and which opens the rest.
-class StubeScaffold extends StatelessWidget {
+///
+/// Crossing the breakpoint, as an iPad window does in Split View, only swaps the bar for the
+/// rail. The page keeps its state, so its route, back stack and focus stay put, and a focused
+/// destination stays focused: More gives way to the current destination in the rail, and the
+/// other way round.
+class StubeScaffold extends StatefulWidget {
   /// Creates the frame; [onSelected] reports the destination the person chose.
   const StubeScaffold({
     required this.destinations,
@@ -62,93 +68,252 @@ class StubeScaffold extends StatelessWidget {
   static const railBreakpoint = 600.0;
 
   @override
+  State<StubeScaffold> createState() => _StubeScaffoldState();
+}
+
+/// The slot of the "More" item, which no destination index can be.
+const _moreSlot = -1;
+
+class _StubeScaffoldState extends State<StubeScaffold> {
+  final _navigation = GlobalKey();
+  final _navigationFocus = FocusNode(
+    debugLabel: 'StubeScaffold navigation',
+    canRequestFocus: false,
+    skipTraversal: true,
+  );
+  bool? _wide;
+
+  /// The slot of the bar or rail item that last had focus, kept while focus is lost.
+  int? _focusedSlot;
+
+  bool get _more => widget.destinations.length > StubeScaffold.barSlots;
+
+  bool _isWide() {
+    final tokens = Theme.of(context).extension<StubeTokens>();
+    return MediaQuery.sizeOf(context).width >=
+        (tokens?.breakpointCompact ?? StubeScaffold.railBreakpoint);
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    FocusManager.instance.addListener(_trackFocus);
+  }
+
+  @override
+  void dispose() {
+    FocusManager.instance.removeListener(_trackFocus);
+    _navigationFocus.dispose();
+    super.dispose();
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final wide = _isWide();
+    if (_wide != null && wide != _wide && _focusedSlot != null) {
+      _focusSlotAfterBuild(_focusedSlot!, onlyIfLost: true);
+    }
+    _wide = wide;
+  }
+
+  /// Notes which item has focus. A focus that falls back to a scope, as it does when a resize
+  /// removes the item, keeps the last slot; focus on anything else forgets it.
+  void _trackFocus() {
+    final focus = FocusManager.instance.primaryFocus;
+    if (focus == null || focus is FocusScopeNode) return;
+    if (!_navigationFocus.hasFocus) {
+      _focusedSlot = null;
+      return;
+    }
+    int? found;
+    void visit(Element element) {
+      final widget = element.widget;
+      if (widget is _Slot && widget.owner == this) {
+        found = widget.slot;
+        return;
+      }
+      element.visitChildElements(visit);
+    }
+
+    (focus.context as Element?)?.visitChildElements(visit);
+    _focusedSlot = found;
+  }
+
+  /// The slot the current layout shows for [slot]: More is a rail destination only through the
+  /// current destination, and a destination behind More is reached through More.
+  int _slotFor(int slot, {required bool wide}) {
+    if (wide) {
+      return slot == _moreSlot
+          ? widget.current.clamp(0, widget.destinations.length - 1)
+          : slot;
+    }
+    return _more && slot >= StubeScaffold.barSlots - 1 ? _moreSlot : slot;
+  }
+
+  /// Focuses the item for [slot] in the layout that is up once this frame is built.
+  ///
+  /// With [onlyIfLost], an item that was not focused when the layout changed is left alone, and
+  /// so is focus that went anywhere else meanwhile, such as a sheet over the page.
+  void _focusSlotAfterBuild(int slot, {bool onlyIfLost = false}) {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      if (onlyIfLost) {
+        final focus = FocusManager.instance.primaryFocus;
+        final lost = focus == null || focus is FocusScopeNode;
+        if (!lost || ModalRoute.of(context)?.isCurrent == false) return;
+      }
+      final target = _slotFor(slot, wide: _isWide());
+      void visit(Element element) {
+        final widget = element.widget;
+        if (widget is _Slot && widget.owner == this && widget.slot == target) {
+          Focus.maybeOf(element)?.requestFocus();
+          return;
+        }
+        element.visitChildElements(visit);
+      }
+
+      (_navigation.currentContext as Element?)?.visitChildElements(visit);
+    });
+  }
+
+  @override
   Widget build(BuildContext context) {
     final tokens = Theme.of(context).extension<StubeTokens>();
-    final width = MediaQuery.sizeOf(context).width;
-    final wide = width >= (tokens?.breakpointCompact ?? railBreakpoint);
-    final more = destinations.length > barSlots;
-    final shown = more
-        ? destinations.take(barSlots - 1).toList()
+    final wide = _isWide();
+    final destinations = widget.destinations;
+    final shown = _more
+        ? destinations.take(StubeScaffold.barSlots - 1).toList()
         : destinations;
     final selected = destinations.isEmpty
         ? null
-        : destinations[current.clamp(0, destinations.length - 1)];
+        : destinations[widget.current.clamp(0, destinations.length - 1)];
     final page = selected?.page ?? const SizedBox.shrink();
     final title = selected?.title;
     final bar = AppBar(
       title: title == null ? null : Text(title),
       titleSpacing: title == null ? null : tokens?.space5,
-      actions: actions,
+      actions: widget.actions,
     );
 
-    if (wide) {
-      return Scaffold(
-        appBar: bar,
-        body: Row(
-          children: <Widget>[
-            NavigationRail(
-              selectedIndex: current,
-              onDestinationSelected: onSelected,
-              labelType: NavigationRailLabelType.all,
-              destinations: <NavigationRailDestination>[
-                for (final destination in destinations)
-                  NavigationRailDestination(
-                    icon: StubeIcon(destination.icon),
-                    label: Text(destination.label),
-                  ),
-              ],
-            ),
-            const VerticalDivider(width: 1),
-            Expanded(child: page),
-          ],
-        ),
-      );
-    }
+    // One tree for both layouts: only the rail and the bar come and go, so the page is never
+    // remounted when the window changes width.
     return Scaffold(
       appBar: bar,
-      body: page,
-      bottomNavigationBar: NavigationBar(
-        selectedIndex: more
-            ? (current < barSlots - 1 ? current : barSlots - 1)
-            : current,
-        onDestinationSelected: (index) {
-          if (more && index == barSlots - 1) {
-            _showMore(context);
-            return;
-          }
-          onSelected(index);
-        },
-        destinations: <Widget>[
-          for (final destination in shown)
-            NavigationDestination(
-              icon: StubeIcon(destination.icon),
-              label: destination.label,
+      body: Row(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          if (wide) ...<Widget>[
+            Focus(
+              key: _navigation,
+              focusNode: _navigationFocus,
+              child: LayoutBuilder(
+                builder: (context, constraints) => SingleChildScrollView(
+                  child: ConstrainedBox(
+                    constraints: BoxConstraints(
+                      minHeight: constraints.maxHeight,
+                    ),
+                    child: IntrinsicHeight(
+                      child: NavigationRail(
+                        selectedIndex: widget.current,
+                        onDestinationSelected: widget.onSelected,
+                        labelType: NavigationRailLabelType.all,
+                        destinations: <NavigationRailDestination>[
+                          for (final (index, destination)
+                              in destinations.indexed)
+                            NavigationRailDestination(
+                              icon: _Slot(
+                                this,
+                                index,
+                                StubeIcon(destination.icon),
+                              ),
+                              label: Text(destination.label),
+                            ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
             ),
-          if (more)
-            const NavigationDestination(icon: StubeIcon('menu'), label: 'More'),
+            const VerticalDivider(width: 1),
+          ],
+          Expanded(child: page),
         ],
       ),
+      bottomNavigationBar: wide
+          ? null
+          : Focus(
+              key: _navigation,
+              focusNode: _navigationFocus,
+              child: NavigationBar(
+                selectedIndex: _more
+                    ? (widget.current < StubeScaffold.barSlots - 1
+                          ? widget.current
+                          : StubeScaffold.barSlots - 1)
+                    : widget.current,
+                onDestinationSelected: (index) {
+                  if (_more && index == StubeScaffold.barSlots - 1) {
+                    _showMore();
+                    return;
+                  }
+                  widget.onSelected(index);
+                },
+                destinations: <Widget>[
+                  for (final (index, destination) in shown.indexed)
+                    NavigationDestination(
+                      icon: _Slot(this, index, StubeIcon(destination.icon)),
+                      label: destination.label,
+                    ),
+                  if (_more)
+                    NavigationDestination(
+                      icon: _Slot(this, _moreSlot, const StubeIcon('menu')),
+                      label: 'More',
+                    ),
+                ],
+              ),
+            ),
     );
   }
 
-  Future<void> _showMore(BuildContext context) => showModalBottomSheet<void>(
-    context: context,
-    builder: (context) => StubeSheet(
-      title: 'All apps',
-      children: <Widget>[
-        for (final (index, destination) in destinations.indexed)
-          ListTile(
-            leading: StubeIcon(destination.icon),
-            title: Text(destination.label),
-            selected: index == current,
-            onTap: () {
-              Navigator.of(context).pop();
-              onSelected(index);
-            },
-          ),
-      ],
-    ),
-  );
+  Future<void> _showMore() async {
+    final chosen = await showModalBottomSheet<int>(
+      context: context,
+      builder: (context) => StubeSheet(
+        title: 'All apps',
+        children: <Widget>[
+          for (final (index, destination) in widget.destinations.indexed)
+            ListTile(
+              leading: StubeIcon(destination.icon),
+              title: Text(destination.label),
+              selected: index == widget.current,
+              onTap: () => Navigator.of(context).pop(index),
+            ),
+        ],
+      ),
+    );
+    if (!mounted) return;
+    if (chosen != null) {
+      widget.onSelected(chosen);
+      return;
+    }
+    // Dismissed: focus goes back to where the sheet was opened from, which a resize may have
+    // replaced by the rail.
+    _focusSlotAfterBuild(_moreSlot);
+  }
+}
+
+/// Marks the icon of a bar or rail item with its slot, so the scaffold can tell which item has
+/// focus and find its counterpart in the other layout.
+class _Slot extends StatelessWidget {
+  const _Slot(this.owner, this.slot, this.child);
+
+  final State<StubeScaffold> owner;
+  final int slot;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => child;
 }
 
 /// The sheet a phone uses instead of a dialog or a menu: a title and a column of content.

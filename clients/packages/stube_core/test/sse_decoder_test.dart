@@ -76,6 +76,15 @@ void main() {
     expect(events.first.data, '{"@type":"StateChange"}');
   });
 
+  test('comments_are_reported_but_never_dispatched', () async {
+    var comments = 0;
+    final events = await SseDecoder(onComment: () => comments++)
+        .bind(_chunks([': hb\n\ndata: x\n\n: hb\n']))
+        .toList();
+    expect(comments, 2);
+    expect(events.map((e) => e.data), ['x']);
+  });
+
   test('events_split_across_chunks_and_multibyte_characters_decode', () async {
     final bytes = utf8.encode('event: state\ndata: grüße\n\n');
     final cut = bytes.indexOf(0xC3) + 1;

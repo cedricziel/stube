@@ -176,7 +176,7 @@ Policies (settings, per device, defaults in bold): network **Wi-Fi only** / Wi-F
 
 ### D9. Module hosting in the General app
 
-`NativeModule` (Dart, `stube_module`) is the Dart twin of the web contract (client-architecture D3, web contract `1.0.0`). A native module gets the same members with Dart types:
+`NativeModule` (Dart, `stube_module`) is the Dart twin of the web contract (client-architecture D3, web contract `1.1.0`, the version `@stube/sdk` and `stube-sdk` export). A native module gets the same members with Dart types; a test reads `web/packages/sdk/src/contract.ts` and fails when `BaseContext` or `ModuleContext` gains a member that `NativeModuleContext` lacks:
 
 ```dart
 abstract interface class NativeModule {
@@ -185,29 +185,32 @@ abstract interface class NativeModule {
   Widget build(BuildContext context, NativeModuleContext ctx);
 }
 abstract interface class NativeModuleContext {
-  String get contractVersion;               // "1.0.0", a string as on the web
+  String get contractVersion;               // "1.1.0", a string as on the web
   ModuleInfo get module;                    // id, version
   String get basePath;                      // "/app/photos"
-  SessionInfo get session;                  // accountId, householdId, role, displayName, locale, timeZone, scopes
-  StubeApi get api;                         // authenticated stube_api client for this household
-  ThemeState get theme;                     // scheme, contrast, reducedMotion, changes
-  EventAccess get events;                   // subscribe(collections) -> Stream<StateChange>
-  ObjectAccess get objects;                 // open(idOrRef, {mime}), resolve(ids)
-  DragAndDrop get dnd;                      // offer(payload) -> "Send to…"; draggable/dropTarget unsupported
-  BackgroundControl get background;         // start(surfaceId, input), stop(surfaceId), running(surfaceId)
+  SessionInfo get session;                  // kind (user|link), accountId, householdId, role, displayName, locale, timeZone, scopes
+  StubeClient get api;                      // authenticated stube_api client for this household
+  ThemeState get theme;                     // scheme, contrast, reducedMotion
+  Stream<ThemeState> get themeChanges;
+  EventAccess get events;                   // subscribe(collections) -> Stream<CollectionEvent> (changed | reset)
+  ObjectAccess get objects;                 // open(ObjectRef, {mime}) (ObjectRef.unresolved(id) for a bare id), resolve(ids)
+  DragAndDrop get dnd;                      // pointerDrag == false; offer(items) -> "Send to…"
+  BackgroundControl get background;         // start(surfaceId, {input}), stop(surfaceId), running(surfaceId)
   void progress(String taskId, TaskProgress? state); // {label, done, total?}; null ends the task
-  void toast(String message, {ToastOptions? opts});
+  void toast(String message, {ToastOptions? options});
   Future<void> openModule(String moduleId, {String? path});
   Future<void> get disposed;                // completes when this mount ends (the web `signal`)
-  WindowHandle get window;                  // id, presentation = fullscreen, setTitle, setBadge, close, onBeforeClose
+  WindowHandle get window;                  // id, presentation = "fullscreen", setTitle, setBadge, close, onBeforeClose
   ModuleRoute get route;                    // module-relative path and query
   Stream<ModuleRoute> get routeChanges;
   void navigate(String path, {bool replace = false});   // module-relative
-  Intent? get intent;                       // open {objects} | share {objects?, files?}
+  ModuleIntent? get intent;                 // OpenIntent {objects} | ShareIntent {objects, files} (not `Intent`: Flutter owns that name)
 }
 ```
 
-Selection: the General app compiles in `stube_photos` (and later other packages) through a static list `nativeModules`. For each enabled module: a compiled-in `NativeModule` whose `contract` admits the server's web contract version is used; else the web bundle from the UI manifest; else the module is listed as "Open in browser".
+Selection: the General app compiles in `stube_photos` (and later other packages) through a static list `nativeModules`, given to `ModuleHostRegistry`, which has one native module per id. For each enabled module in the UI manifest: a module the session may not read (`authorized: false`) is `ForbiddenHost`; else a compiled-in `NativeModule` whose `contract` caret range admits the manifest's `contract` (the server's web contract version) is `NativeHost`; else a bundle whose range admits the bridge version is `WebHost`; else the module is `BrowserHost`, listed as "Open in browser". A range that is not a caret range never matches. `GET /api/v1/ui/manifest` has no response schema in the OpenAPI document, so `stube_module` parses the few fields it needs by hand, as the web shell does, until the schema is published.
+
+`objects.open` follows the web shell (client-architecture D3, `openObject` resolution), with two Dart differences. `ObjectOpener` resolves an id through `POST /api/v1/objects/resolve` unless the `ObjectRef` already has its `deep_link`, then looks for the `open_with` handler of the most specific MIME type (exact, `type/*`, `*/*`; ties by manifest order) among modules hosted `NativeHost` or `WebHost`, only for `files/file` objects or when the caller passes `mime`; else the module owning the deep link shows it. It hands the app an `ObjectTarget` whose `appRoute` is `/app` + the module-qualified route. An object the household cannot see, or one owned by a module the session may not read, rejects with `ObjectNotFound`; an object whose owner the app can only open in the browser rejects with `NoModuleForObject`; the call opens nothing in both cases, and the caller decides whether to toast (the web shell toasts itself). Module-relative `navigate` paths map to `/app/<module><path>` and back (`appRoute`, `modulePath`); a path with an empty or dot segment is refused so a module cannot leave its own prefix.
 
 `ModuleWebView` (web bundle path):
 

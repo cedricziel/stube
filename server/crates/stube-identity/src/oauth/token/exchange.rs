@@ -21,10 +21,11 @@ use super::{
 };
 use crate::crypto::{OpaqueKind, OpaqueToken};
 use crate::oauth::clients::{Client, ClientKind, GRANT_TOKEN_EXCHANGE};
+use crate::oauth::consent::ConsentExtensions;
 use crate::tokens::jwt::TokenKind;
 use crate::tokens::verify::Resource;
 use stube_db::InstanceTx;
-use stube_sdk::AccountId;
+use stube_sdk::{AccountId, ClientId};
 
 /// An access token as subject or issued token (RFC 8693 §3).
 pub(crate) const ACCESS_TOKEN_TYPE: &str = "urn:ietf:params:oauth:token-type:access_token";
@@ -147,8 +148,14 @@ impl TokenEndpoint {
         };
         let now = self.0.clock.now();
         let mut tx = self.0.db.instance_tx().await?;
-        let (household, scopes, standing) =
-            decide(&mut tx, client, &held, &request, self.mcp_resource()).await?;
+        let (household, scopes, standing) = decide(
+            &mut tx,
+            (client, &self.0.consent),
+            &held,
+            &request,
+            self.mcp_resource(),
+        )
+        .await?;
         mark_used(&mut tx, &client.id, now).await?;
         let granted = self
             .sign_tokens(
@@ -204,8 +211,14 @@ impl TokenEndpoint {
             resource: family.resource.clone(),
             scopes: family.scopes.clone(),
         };
-        let (household, scopes, standing) =
-            decide(&mut tx, client, &held, &request, self.mcp_resource()).await?;
+        let (household, scopes, standing) = decide(
+            &mut tx,
+            (client, &self.0.consent),
+            &held,
+            &request,
+            self.mcp_resource(),
+        )
+        .await?;
         if !rotate(&mut tx, &token, now).await? {
             revoke_family(&mut tx, family.id, now).await?;
             tx.commit().await?;
@@ -249,7 +262,7 @@ impl TokenEndpoint {
 /// account's standing there.
 async fn decide(
     tx: &mut InstanceTx,
-    client: &Client,
+    (client, consent): (&Client, &ConsentExtensions),
     held: &Held,
     request: &Exchange<'_>,
     mcp: &str,
@@ -269,11 +282,27 @@ async fn decide(
         }
         None => held.scopes.clone(),
     };
+    let household = request.household.or(held.household);
+    // A token for `/mcp` needs the approval the consent step recorded for the
+    // household, for first-party clients too. Exchange only asks: the approval
+    // is written by the authorize consent transaction, never here.
+    if request.resource.unwrap_or(&held.resource) == mcp {
+        let needed = match household {
+            Some(household) => {
+                consent
+                    .mcp_needs_consent(held.account, &ClientId::new(client.id.clone()), household)
+                    .await
+            }
+            None => true,
+        };
+        if needed {
+            return Err(invalid_grant("consent_required"));
+        }
+    }
     // The audience changes only through the consent step.
     if request.resource.is_some_and(|r| r != held.resource) {
         return Err(invalid_grant("consent_required"));
     }
-    let household = request.household.or(held.household);
     if household.is_some() {
         // `instance:admin` tokens never name a household.
         scopes.retain(|s| s != INSTANCE_ADMIN_SCOPE);
@@ -295,13 +324,17 @@ async fn decide(
         let Some(household) = household else {
             return Err(oauth("invalid_target", "the client needs a household"));
         };
+        // The grant of the audience the token is issued for: an `/api` grant never
+        // covers an `/mcp` token or the reverse.
+        let audience = if held.resource == mcp { "mcp" } else { "api" };
         let granted: Option<Vec<String>> = sqlx::query_scalar(
             "SELECT scopes FROM core.consent_grants \
-             WHERE account_id = $1 AND client_id = $2 AND household_id = $3",
+             WHERE account_id = $1 AND client_id = $2 AND household_id = $3 AND resource = $4",
         )
         .bind(held.account)
         .bind(&client.id)
         .bind(household)
+        .bind(audience)
         .fetch_optional(tx.conn())
         .await?;
         if !granted.is_some_and(|granted| scopes.iter().all(|s| granted.contains(s))) {

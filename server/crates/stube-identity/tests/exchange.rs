@@ -6,6 +6,7 @@
 pub mod common;
 
 use common::Fixture;
+use common::consent::{Spy, approvals};
 use common::oauth::{
     Browser, ISSUER, TOOL, TOOL_REDIRECT, TokenAnswer, claims, code_for, dynamic_client, exchange,
     make_instance_admin, oauth_post, refresh, token_request, web_client,
@@ -493,4 +494,239 @@ async fn mcp_token_cannot_rebind_household_without_mcp_approval() {
     )
     .await;
     assert_eq!(answer.status, StatusCode::OK, "{:?}", answer.body);
+}
+
+/// Exchanges `subject` to the `/mcp` audience as `client`.
+async fn exchange_to_mcp(s: &Setup, client: &str, subject: &str, kind: &str) -> TokenAnswer {
+    let mcp = format!("{ISSUER}/mcp");
+    exchange_token(&s.router, client, subject, kind, &[("resource", &mcp)]).await
+}
+
+#[tokio::test]
+async fn mcp_audience_without_approval_is_consent_required() {
+    let s = setup().await;
+    let spy = Spy::attach(&s.fx).await;
+    let tool = s.tokens(TOOL, "files:read offline_access", s.a).await;
+
+    for (subject, kind) in [
+        (tool.str("access_token"), ACCESS),
+        (tool.str("refresh_token"), REFRESH),
+    ] {
+        let answer = exchange_to_mcp(&s, TOOL, &subject, kind).await;
+        assert_error(&answer, "invalid_grant");
+        assert_eq!(answer.str("error_description"), "consent_required");
+        assert!(answer.body.get("access_token").is_none());
+    }
+
+    // The token endpoint asked the extension and recorded nothing.
+    assert!(spy.needs_calls() >= 2);
+    assert_eq!(spy.granted_calls(), 0);
+    assert_eq!(approvals(&s.fx).await.len(), 0);
+}
+
+#[tokio::test]
+async fn first_party_mcp_exchange_needs_approval() {
+    let s = setup().await;
+    let spy = Spy::attach(&s.fx).await;
+    let app = s.tokens(APP_CLIENT_ID, "core:read", s.a).await;
+
+    for (subject, kind) in [
+        (app.str("access_token"), ACCESS),
+        (app.str("refresh_token"), REFRESH),
+    ] {
+        let answer = exchange_to_mcp(&s, APP_CLIENT_ID, &subject, kind).await;
+        assert_error(&answer, "invalid_grant");
+        assert_eq!(answer.str("error_description"), "consent_required");
+    }
+
+    // First-party clients are asked too, and exchange granted nothing.
+    assert!(spy.needs_calls() >= 2);
+    assert_eq!(spy.granted_calls(), 0);
+    assert_eq!(approvals(&s.fx).await.len(), 0);
+}
+
+#[tokio::test]
+async fn exchange_never_writes_mcp_approval() {
+    let s = setup().await;
+    let spy = Spy::attach(&s.fx).await;
+    let mcp = format!("{ISSUER}/mcp");
+    // The consent step records the approval with the grant.
+    let code = code_for(
+        &s.browser,
+        TOOL,
+        TOOL_REDIRECT,
+        "files:read offline_access",
+        s.a,
+        &[("resource", &mcp)],
+    )
+    .await;
+    let tool = exchange(&s.router, TOOL, TOOL_REDIRECT, &code).await;
+    assert_eq!(tool.status, StatusCode::OK, "{:?}", tool.body);
+    assert_eq!(spy.granted_calls(), 1);
+    let before = approvals(&s.fx).await;
+    assert_eq!(before.len(), 1);
+
+    // Narrowing and keeping the household succeed with the approval in place,
+    // by access and by refresh token, and write no second approval.
+    let a = s.a.to_string();
+    for (subject, kind) in [
+        (tool.str("access_token"), ACCESS),
+        (tool.str("refresh_token"), REFRESH),
+    ] {
+        let answer = exchange_token(&s.router, TOOL, &subject, kind, &[("household", &a)]).await;
+        assert_eq!(answer.status, StatusCode::OK, "{:?}", answer.body);
+        assert_eq!(s.claims(&answer.str("access_token")).await["aud"], mcp);
+    }
+    assert_eq!(spy.granted_calls(), 1);
+    assert_eq!(approvals(&s.fx).await, before);
+
+    // Once the approval is revoked the same exchange is refused, and still
+    // writes nothing.
+    let mut conn = <sqlx::PgConnection as sqlx::Connection>::connect(s.fx.test_db.admin_url())
+        .await
+        .unwrap();
+    sqlx::query("UPDATE core.mcp_approvals SET revoked_at = now()")
+        .execute(&mut conn)
+        .await
+        .unwrap();
+    let answer = exchange_token(
+        &s.router,
+        TOOL,
+        &tool.str("access_token"),
+        ACCESS,
+        &[("household", &a)],
+    )
+    .await;
+    assert_error(&answer, "invalid_grant");
+    assert_eq!(answer.str("error_description"), "consent_required");
+    assert_eq!(spy.granted_calls(), 1);
+    assert_eq!(approvals(&s.fx).await.len(), 0);
+}
+
+/// Gets an `/api` and an `/mcp` token set for `TOOL` in household A, each with its own grant.
+async fn api_and_mcp_tokens(s: &Setup) -> (TokenAnswer, TokenAnswer) {
+    let api = s.tokens(TOOL, "files:read offline_access", s.a).await;
+    let mcp = format!("{ISSUER}/mcp");
+    let code = code_for(
+        &s.browser,
+        TOOL,
+        TOOL_REDIRECT,
+        "files:read offline_access",
+        s.a,
+        &[("resource", &mcp)],
+    )
+    .await;
+    let mcp = exchange(&s.router, TOOL, TOOL_REDIRECT, &code).await;
+    assert_eq!(mcp.status, StatusCode::OK, "{:?}", mcp.body);
+    (api, mcp)
+}
+
+/// Moves the grants of `from` to `to`, as if only that one existed.
+async fn regrant(s: &Setup, drop_resource: &str, keep_as: Option<&str>) {
+    let mut conn = <sqlx::PgConnection as sqlx::Connection>::connect(s.fx.test_db.admin_url())
+        .await
+        .unwrap();
+    sqlx::query("DELETE FROM core.consent_grants WHERE resource = $1")
+        .bind(drop_resource)
+        .execute(&mut conn)
+        .await
+        .unwrap();
+    if let Some(keep_as) = keep_as {
+        sqlx::query("UPDATE core.consent_grants SET resource = $1")
+            .bind(keep_as)
+            .execute(&mut conn)
+            .await
+            .unwrap();
+    }
+}
+
+#[tokio::test]
+async fn api_grant_does_not_cover_an_mcp_exchange() {
+    let s = setup().await;
+    Spy::attach(&s.fx).await;
+    let (_, mcp) = api_and_mcp_tokens(&s).await;
+    let a = s.a.to_string();
+    // With both grants, narrowing the `/mcp` token works.
+    let ok = exchange_token(
+        &s.router,
+        TOOL,
+        &mcp.str("access_token"),
+        ACCESS,
+        &[("household", &a)],
+    )
+    .await;
+    assert_eq!(ok.status, StatusCode::OK, "{:?}", ok.body);
+
+    // Only the `/api` grant is left: it cannot stand in for the `/mcp` one.
+    regrant(&s, "mcp", None).await;
+    for (subject, kind) in [
+        (mcp.str("access_token"), ACCESS),
+        (mcp.str("refresh_token"), REFRESH),
+    ] {
+        let answer = exchange_token(&s.router, TOOL, &subject, kind, &[("household", &a)]).await;
+        assert_error(&answer, "invalid_grant");
+        assert_eq!(answer.str("error_description"), "consent_required");
+    }
+}
+
+#[tokio::test]
+async fn mcp_grant_does_not_cover_an_api_exchange() {
+    let s = setup().await;
+    Spy::attach(&s.fx).await;
+    let (api, _) = api_and_mcp_tokens(&s).await;
+    let a = s.a.to_string();
+    let ok = exchange_token(
+        &s.router,
+        TOOL,
+        &api.str("access_token"),
+        ACCESS,
+        &[("household", &a)],
+    )
+    .await;
+    assert_eq!(ok.status, StatusCode::OK, "{:?}", ok.body);
+
+    // Only the `/mcp` grant is left.
+    regrant(&s, "api", None).await;
+    for (subject, kind) in [
+        (api.str("access_token"), ACCESS),
+        (api.str("refresh_token"), REFRESH),
+    ] {
+        let answer = exchange_token(&s.router, TOOL, &subject, kind, &[("household", &a)]).await;
+        assert_error(&answer, "invalid_grant");
+        assert_eq!(answer.str("error_description"), "consent_required");
+    }
+}
+
+#[tokio::test]
+async fn legacy_grant_covers_no_exchange() {
+    let s = setup().await;
+    Spy::attach(&s.fx).await;
+    let (api, mcp) = api_and_mcp_tokens(&s).await;
+    let a = s.a.to_string();
+    // Both grants predate the recorded audience.
+    {
+        let mut conn = <sqlx::PgConnection as sqlx::Connection>::connect(s.fx.test_db.admin_url())
+            .await
+            .unwrap();
+        sqlx::query("UPDATE core.consent_grants SET resource = 'legacy' WHERE resource = 'api'")
+            .execute(&mut conn)
+            .await
+            .unwrap();
+        sqlx::query("DELETE FROM core.consent_grants WHERE resource = 'mcp'")
+            .execute(&mut conn)
+            .await
+            .unwrap();
+    }
+    for token in [api, mcp] {
+        let answer = exchange_token(
+            &s.router,
+            TOOL,
+            &token.str("access_token"),
+            ACCESS,
+            &[("household", &a)],
+        )
+        .await;
+        assert_error(&answer, "invalid_grant");
+        assert_eq!(answer.str("error_description"), "consent_required");
+    }
 }
