@@ -213,6 +213,14 @@ Initial, tunable bounds: 100 items per share; about 5 GiB staged in total; a fre
 
 **Layout and ownership.** Each batch has its own directory `<staging>/<server-key>/<account-key>/<batch-id>/` with a `manifest.json` and a `lease` file. The app and the extension create the directory and take the lease (a heartbeat timestamp rewritten at least once a minute while they copy or upload). A batch is in exactly one phase, recorded in `manifest.json`: `staging` (copy in progress, lease held), `unconfirmed` (copy done, waiting for the person), `confirmed` (the person confirmed; written by atomic rename), `adopted` (the app has a batch row). Every file is written to a temporary name and renamed.
 
+**Claiming, the budget and links.** These are the rules the code holds beyond the layout:
+
+- The directory's name, the manifest's `batch_id` and its `owner` marker (`<server-key>/<account-key>`, hashes of the server and the account, so no name appears in a path) must agree; item ids must be file-name safe and unique ignoring case, and `lease` and `manifest.json` are reserved in any case. A manifest that disagrees is reported and kept, never read as the batch and never deleted.
+- A batch is claimed exclusively: an id that already names anything in the account's directory (a batch of any phase, a file, a link) is refused with nothing touched, and a failed staging deletes only the directory that call created. The lease file is created exclusively as the claim, so two callers that race cannot both own the directory.
+- The byte budget is spent on the bytes actually read, a chunk at a time and before the chunk is written; a declared size is only a hint, used to refuse an item that obviously cannot fit without reading it. The room is the smaller of the account's remaining cap and the free space above the floor, read once per item, so free space is never subtracted twice. An item that goes over is refused alone, its partial file removed and its bytes released, and later items still stage. The count is shared by every share staging at the same time in the account, so two cannot spend the same room. The stream is flushed every few hundred KiB, so memory stays bounded for any length.
+- Nothing follows a link: size counting, listing and deletion skip links, and the account's directory itself must not be one.
+- `confirm` drops the lease: a confirmed batch is protected by its phase, not by a heartbeat. An item of unknown size is judged by its real bytes, like any other.
+
 **What the sweeper may delete.** Only these, and only inside the account scope it runs for:
 
 1. An `unconfirmed` or `staging` directory with no batch row, whose lease heartbeat is older than 24 hours. This is the only silent expiry.

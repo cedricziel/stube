@@ -1,0 +1,731 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:crypto/crypto.dart';
+
+import '../backup/account_scope.dart';
+
+/// Where a batch's staging directory is in its life (design D12).
+enum StagingPhase {
+  /// The copy is in progress and a lease is held.
+  staging,
+
+  /// The copy is done and the person has not confirmed yet.
+  unconfirmed,
+
+  /// The person confirmed; the batch waits to be adopted by the app.
+  confirmed,
+
+  /// The app has a batch row for it.
+  adopted,
+}
+
+/// Why one item of a share was not staged.
+enum StagingRefusal {
+  /// Copying it would leave less than the free-space floor.
+  noSpace,
+
+  /// Staging it would pass the staging byte cap.
+  cap,
+}
+
+/// A staging operation refused; `toString` is a fixed code and no exception
+/// names an account, server, batch or file.
+abstract class StagingException implements Exception {
+  /// Subtypes carry nothing a caller must not log.
+  const StagingException();
+}
+
+/// The batch id is taken in this account; staging never reuses a directory.
+final class StagingBatchExists extends StagingException {
+  /// A batch with that id already exists (in any phase).
+  const StagingBatchExists();
+
+  @override
+  String toString() => 'StagingBatchExists';
+}
+
+/// A manifest does not describe the directory it sits in.
+final class StagingManifestInvalid extends StagingException {
+  /// The manifest is unreadable, names another batch or owner, or lists unsafe
+  /// or duplicate item ids. The directory is reported and kept, never deleted.
+  const StagingManifestInvalid();
+
+  @override
+  String toString() => 'StagingManifestInvalid';
+}
+
+/// The account's staging directory is a link or otherwise not ours.
+final class StagingUnsafePath extends StagingException {
+  /// A link stands where the account's directory should be.
+  const StagingUnsafePath();
+
+  @override
+  String toString() => 'StagingUnsafePath';
+}
+
+const int _gib = 1024 * 1024 * 1024;
+
+/// The tunable bounds of staging (design D12).
+final class StagingBounds {
+  /// The initial bounds: 100 items per share, about 5 GiB staged, a 1 GiB floor.
+  const StagingBounds({
+    this.maxItems = 100,
+    this.maxBytes = 5 * _gib,
+    this.freeSpaceFloor = _gib,
+    this.ttl = const Duration(hours: 24),
+  });
+
+  /// Items taken from one share; the rest are reported, not staged.
+  final int maxItems;
+
+  /// Bytes staged for one account in total, waiting items included.
+  final int maxBytes;
+
+  /// Free bytes that must remain after staging an item.
+  final int freeSpaceFloor;
+
+  /// How long a lease or temporary file may be stale before it expires.
+  final Duration ttl;
+}
+
+/// One file the OS handed over, to be copied into staging.
+final class IncomingItem {
+  /// An item with [id] (a file-name-safe id, also the staged file's name) whose
+  /// bytes [open] streams. A negative [size] means the sender did not say; a
+  /// declared size is a hint that never replaces counting the real bytes.
+  const IncomingItem({
+    required this.id,
+    required this.displayName,
+    required this.mediaType,
+    required this.part,
+    required this.size,
+    required this.open,
+    this.groupId,
+  });
+
+  /// The item's id.
+  final String id;
+
+  /// The name shown to the person.
+  final String displayName;
+
+  /// The media type.
+  final String mediaType;
+
+  /// `single`, `still` or `motion`.
+  final String part;
+
+  /// Ties the parts of one Live Photo together.
+  final String? groupId;
+
+  /// Declared byte length, negative when unknown.
+  final int size;
+
+  /// Streams the bytes.
+  final Stream<List<int>> Function() open;
+}
+
+/// A staged file as the manifest records it.
+final class StagedItem {
+  /// A staged copy of an item.
+  const StagedItem({
+    required this.id,
+    required this.part,
+    required this.displayName,
+    required this.mediaType,
+    required this.size,
+    this.groupId,
+  });
+
+  factory StagedItem._fromJson(Map<String, Object?> json) => StagedItem(
+    id: json['id']! as String,
+    part: json['part']! as String,
+    groupId: json['group_id'] as String?,
+    displayName: json['display_name']! as String,
+    mediaType: json['media_type']! as String,
+    size: json['size']! as int,
+  );
+
+  /// The item id; the staged file has this name.
+  final String id;
+
+  /// `single`, `still` or `motion`.
+  final String part;
+
+  /// Ties the parts of one Live Photo together.
+  final String? groupId;
+
+  /// The name shown to the person.
+  final String displayName;
+
+  /// The media type.
+  final String mediaType;
+
+  /// Byte length of the staged copy.
+  final int size;
+
+  Map<String, Object?> _toJson() => {
+    'id': id,
+    'part': part,
+    'group_id': groupId,
+    'display_name': displayName,
+    'media_type': mediaType,
+    'size': size,
+  };
+}
+
+/// `manifest.json` of a batch: its owner and phase, who confirmed it for which
+/// household, and what was staged.
+final class StagingManifest {
+  /// A manifest at [phase].
+  const StagingManifest({
+    required this.batchId,
+    required this.owner,
+    required this.phase,
+    required this.createdAt,
+    this.confirmedAt,
+    this.householdId,
+    this.items = const [],
+  });
+
+  factory StagingManifest._fromJson(Map<String, Object?> json) =>
+      StagingManifest(
+        batchId: json['batch_id']! as String,
+        owner: json['owner']! as String,
+        phase: StagingPhase.values.byName(json['phase']! as String),
+        createdAt: _fromMs(json['created_at']! as int),
+        confirmedAt: json['confirmed_at'] == null
+            ? null
+            : _fromMs(json['confirmed_at']! as int),
+        householdId: json['household_id'] as String?,
+        items: [
+          for (final i in json['items']! as List<Object?>)
+            StagedItem._fromJson(i! as Map<String, Object?>),
+        ],
+      );
+
+  /// The batch's id; it must equal its directory's name.
+  final String batchId;
+
+  /// The owner marker, `<server-key>/<account-key>`.
+  final String owner;
+
+  /// The batch's phase.
+  final StagingPhase phase;
+
+  /// When staging began.
+  final DateTime createdAt;
+
+  /// When the person confirmed, once they did.
+  final DateTime? confirmedAt;
+
+  /// The household the batch was confirmed for.
+  final String? householdId;
+
+  /// What was staged.
+  final List<StagedItem> items;
+
+  StagingManifest _with({
+    StagingPhase? phase,
+    DateTime? confirmedAt,
+    String? householdId,
+    List<StagedItem>? items,
+  }) => StagingManifest(
+    batchId: batchId,
+    owner: owner,
+    phase: phase ?? this.phase,
+    createdAt: createdAt,
+    confirmedAt: confirmedAt ?? this.confirmedAt,
+    householdId: householdId ?? this.householdId,
+    items: items ?? this.items,
+  );
+
+  Map<String, Object?> _toJson() => {
+    'v': 1,
+    'batch_id': batchId,
+    'owner': owner,
+    'phase': phase.name,
+    'created_at': createdAt.millisecondsSinceEpoch,
+    'confirmed_at': confirmedAt?.millisecondsSinceEpoch,
+    'household_id': householdId,
+    'items': [for (final i in items) i._toJson()],
+  };
+}
+
+DateTime _fromMs(int ms) =>
+    DateTime.fromMillisecondsSinceEpoch(ms, isUtc: true);
+
+/// What [StagingArea.stageShare] answers.
+sealed class StagingResult {
+  const StagingResult();
+}
+
+/// The share was staged as an unconfirmed batch.
+final class ShareStaged extends StagingResult {
+  /// What was staged, what was refused item by item, and how many were left out.
+  const ShareStaged({
+    required this.batchId,
+    required this.staged,
+    required this.refused,
+    required this.leftOut,
+  });
+
+  /// The batch holding the staged files.
+  final String batchId;
+
+  /// The items that were staged, at the size actually written.
+  final List<StagedItem> staged;
+
+  /// The ids of items refused, with the reason.
+  final Map<String, StagingRefusal> refused;
+
+  /// Items past the per-share cap, not staged.
+  final int leftOut;
+}
+
+/// The staging cap is reached; nothing was staged or deleted.
+final class ShareRefused extends StagingResult {
+  /// Refused while [waiting] items (named for the person) hold the cap.
+  const ShareRefused({required this.waiting});
+
+  /// Display names of the waiting items, as the caller supplied them.
+  final List<String> waiting;
+}
+
+/// One batch's staging directory: `manifest.json`, `lease` and the files.
+final class StagingBatch {
+  StagingBatch._(this._area, this.directory, this._manifest);
+
+  final StagingArea _area;
+
+  /// The batch's directory.
+  final Directory directory;
+  StagingManifest _manifest;
+
+  /// The current manifest.
+  StagingManifest get manifest => _manifest;
+
+  File get _lease => File('${directory.path}/lease');
+
+  /// Rewrites the lease heartbeat; the app and the extension call it at least
+  /// once a minute while they copy or upload.
+  Future<void> touchLease() => _writeAtomic(
+    _lease,
+    _area.now().toUtc().millisecondsSinceEpoch.toString(),
+  );
+
+  /// When the lease was last refreshed. A directory with no readable lease
+  /// counts from its manifest's creation time (for one with no manifest either,
+  /// the directory's own modification time).
+  DateTime get leaseTime {
+    try {
+      return _fromMs(int.parse(_lease.readAsStringSync()));
+    } on Object {
+      return _manifest.createdAt;
+    }
+  }
+
+  /// Records the person's confirmation for [householdId] (an atomic rename)
+  /// and drops the lease: a confirmed batch is protected by its phase.
+  Future<void> confirm({required String householdId}) async {
+    if (_manifest.phase != StagingPhase.unconfirmed) {
+      throw StateError('only an unconfirmed batch can be confirmed');
+    }
+    await _setManifest(
+      _manifest._with(
+        phase: StagingPhase.confirmed,
+        confirmedAt: _area.now().toUtc(),
+        householdId: householdId,
+      ),
+    );
+    if (_lease.existsSync()) await _lease.delete();
+  }
+
+  /// Marks a confirmed batch as adopted by the app.
+  Future<void> markAdopted() async {
+    if (_manifest.phase == StagingPhase.adopted) return;
+    if (_manifest.phase != StagingPhase.confirmed) {
+      throw StateError('only a confirmed batch can be adopted');
+    }
+    await _setManifest(_manifest._with(phase: StagingPhase.adopted));
+  }
+
+  Future<void> _setManifest(StagingManifest manifest) async {
+    await _writeAtomic(
+      File('${directory.path}/manifest.json'),
+      jsonEncode(manifest._toJson()),
+    );
+    _manifest = manifest;
+  }
+}
+
+Future<void> _writeAtomic(File file, String content) async {
+  final temp = File('${file.path}.tmp');
+  await temp.writeAsString(content, flush: true);
+  await temp.rename(file.path);
+}
+
+/// An account's running byte count, shared by every [StagingArea] of the
+/// account in this process so two shares staging at once cannot both spend the
+/// same room. It is re-read from disk whenever no copy is in flight.
+final class _Budget {
+  static final Map<String, _Budget> _all = {};
+  static _Budget of(String key) => _all.putIfAbsent(key, _Budget.new);
+
+  int used = 0;
+  int inflight = 0;
+  Future<void> _tail = Future.value();
+
+  Future<T> locked<T>(Future<T> Function() body) {
+    final done = Completer<T>();
+    final previous = _tail;
+    _tail = done.future.then((_) {}, onError: (_) {});
+    previous.then((_) async {
+      try {
+        done.complete(await body());
+      } on Object catch (error, stack) {
+        done.completeError(error, stack);
+      }
+    });
+    return done.future;
+  }
+}
+
+/// An account's staging area (design D12): a directory per batch under
+/// `<root>/<server-key>/<account-key>/`, bounded, leased and swept.
+///
+/// Every operation stays inside the account's own directory and never follows a
+/// link. Platform copying (Kotlin, the iOS extension) writes the same layout;
+/// wiring the root and the free-space reading is the app's job.
+final class StagingArea {
+  /// The staging area of [scope] under [root].
+  StagingArea({
+    required Directory root,
+    required this.scope,
+    required this._freeSpace,
+    this.bounds = const StagingBounds(),
+    DateTime Function()? now,
+  }) : now = now ?? DateTime.now,
+       _owner = '${_key(scope.server)}/${_key(scope.account)}',
+       accountDirectory = Directory(
+         '${root.path}/${_key(scope.server)}/${_key(scope.account)}',
+       );
+
+  /// The server and account this area belongs to.
+  final AccountScope scope;
+
+  /// The bounds in force.
+  final StagingBounds bounds;
+
+  /// The clock; tests move it.
+  final DateTime Function() now;
+
+  /// `<root>/<server-key>/<account-key>`: the only place this area touches.
+  final Directory accountDirectory;
+  final Future<int> Function() _freeSpace;
+  final String _owner;
+
+  static String _key(String value) =>
+      sha256.convert(utf8.encode(value)).toString().substring(0, 32);
+
+  static final RegExp _safe = RegExp(r'^[A-Za-z0-9_-]{1,64}$');
+  static const Set<String> _reserved = {'lease', 'manifest.json'};
+
+  static void _checkId(String id) {
+    if (!_safe.hasMatch(id) || _reserved.contains(id.toLowerCase())) {
+      throw ArgumentError('not a safe staging id');
+    }
+  }
+
+  // Ids that differ only by case would share a file on a case-insensitive
+  // volume.
+  static bool _unique(Iterable<String> ids) {
+    final seen = <String>{};
+    return ids.every((id) => seen.add(id.toLowerCase()));
+  }
+
+  String _path(String batchId) => '${accountDirectory.path}/$batchId';
+
+  /// Claims the new batch [batchId]: its directory and lease, atomically.
+  ///
+  /// A batch id is never reused: any entry already carrying that name (a
+  /// directory of any phase, a file, a link) throws [StagingBatchExists] and
+  /// nothing of it is touched.
+  Future<StagingBatch> beginBatch(String batchId) async {
+    _checkId(batchId);
+    final path = _path(batchId);
+    if (FileSystemEntity.typeSync(path, followLinks: false) !=
+        FileSystemEntityType.notFound) {
+      throw const StagingBatchExists();
+    }
+    if (FileSystemEntity.isLinkSync(accountDirectory.path)) {
+      throw const StagingUnsafePath();
+    }
+    await Directory(path).create(recursive: true);
+    try {
+      // Exclusive creation is the claim: of two callers that got this far,
+      // one wins, and the loser removes nothing.
+      await File('$path/lease').create(exclusive: true);
+    } on FileSystemException {
+      throw const StagingBatchExists();
+    }
+    final batch = StagingBatch._(
+      this,
+      Directory(path),
+      StagingManifest(
+        batchId: batchId,
+        owner: _owner,
+        phase: StagingPhase.staging,
+        createdAt: now().toUtc(),
+      ),
+    );
+    await batch.touchLease();
+    await batch._setManifest(batch.manifest);
+    return batch;
+  }
+
+  /// The batch [batchId], or null when no directory of that name exists. A
+  /// directory with no manifest (a crash after the copy) reads as `staging`; a
+  /// manifest that does not describe its directory throws
+  /// [StagingManifestInvalid].
+  Future<StagingBatch?> batch(String batchId) async {
+    _checkId(batchId);
+    final path = _path(batchId);
+    if (FileSystemEntity.typeSync(path, followLinks: false) !=
+        FileSystemEntityType.directory) {
+      return null;
+    }
+    return _open(Directory(path), batchId);
+  }
+
+  StagingBatch _open(Directory directory, String batchId) {
+    final file = File('${directory.path}/manifest.json');
+    if (FileSystemEntity.typeSync(file.path, followLinks: false) ==
+        FileSystemEntityType.notFound) {
+      return StagingBatch._(
+        this,
+        directory,
+        StagingManifest(
+          batchId: batchId,
+          owner: _owner,
+          phase: StagingPhase.staging,
+          createdAt: directory.statSync().modified.toUtc(),
+        ),
+      );
+    }
+    final StagingManifest manifest;
+    try {
+      if (FileSystemEntity.isLinkSync(file.path)) throw const FormatException();
+      manifest = StagingManifest._fromJson(
+        jsonDecode(file.readAsStringSync()) as Map<String, Object?>,
+      );
+      if (manifest.batchId != batchId ||
+          manifest.owner != _owner ||
+          !_unique([for (final i in manifest.items) i.id])) {
+        throw const FormatException();
+      }
+      for (final i in manifest.items) {
+        _checkId(i.id);
+      }
+    } on Object {
+      throw const StagingManifestInvalid();
+    }
+    return StagingBatch._(this, directory, manifest);
+  }
+
+  /// Deletes the directory of batch [batchId] and everything in it; never a
+  /// link, and nothing outside this account's directory.
+  Future<void> deleteBatch(String batchId) async {
+    _checkId(batchId);
+    final path = _path(batchId);
+    if (FileSystemEntity.typeSync(path, followLinks: false) ==
+        FileSystemEntityType.directory) {
+      await Directory(path).delete(recursive: true);
+    }
+  }
+
+  /// Bytes staged for this account, temporary files and waiting items
+  /// included. Links are neither followed nor counted.
+  Future<int> stagedBytes() async {
+    if (!accountDirectory.existsSync() ||
+        FileSystemEntity.isLinkSync(accountDirectory.path)) {
+      return 0;
+    }
+    var total = 0;
+    await for (final entity in accountDirectory.list(
+      recursive: true,
+      followLinks: false,
+    )) {
+      if (entity is! File) continue;
+      final name = entity.uri.pathSegments.last;
+      if (name == 'manifest.json' || name == 'lease') continue;
+      total += await entity.length();
+    }
+    return total;
+  }
+
+  /// Stages [items] as the unconfirmed batch [batchId].
+  ///
+  /// At most [StagingBounds.maxItems] are taken, the rest counted in
+  /// [ShareStaged.leftOut]. The budget is spent on the bytes actually read, a
+  /// chunk at a time and before it is written: an item that would pass the byte
+  /// cap or leave less than the free-space floor is refused alone (its partial
+  /// file removed) and the others go on, whatever size it declared. Two shares
+  /// staging at once share one account budget. When the byte cap is already
+  /// reached nothing is staged: the answer is a [ShareRefused] naming
+  /// [waiting], and nothing is deleted to make room. An existing batch id
+  /// throws [StagingBatchExists] and leaves that batch as it was.
+  Future<StagingResult> stageShare(
+    String batchId,
+    List<IncomingItem> items, {
+    List<String> waiting = const [],
+  }) {
+    _checkId(batchId);
+    for (final item in items) {
+      _checkId(item.id);
+    }
+    if (!_unique([for (final i in items) i.id])) {
+      throw ArgumentError('duplicate staging ids');
+    }
+    return _stageShare(batchId, items, waiting);
+  }
+
+  Future<StagingResult> _stageShare(
+    String batchId,
+    List<IncomingItem> items,
+    List<String> waiting,
+  ) async {
+    final budget = _Budget.of(accountDirectory.path);
+    await budget.locked(() async {
+      if (budget.inflight == 0) budget.used = await stagedBytes();
+      budget.inflight++;
+    });
+    try {
+      if (budget.used >= bounds.maxBytes) return ShareRefused(waiting: waiting);
+      final batch = await beginBatch(batchId);
+      return await _fill(batch, items, budget);
+    } finally {
+      budget.inflight--;
+    }
+  }
+
+  // Runs only on a batch this call just claimed, so a failure may delete it.
+  Future<ShareStaged> _fill(
+    StagingBatch batch,
+    List<IncomingItem> items,
+    _Budget budget,
+  ) async {
+    final taken = items.take(bounds.maxItems).toList();
+    final staged = <StagedItem>[];
+    final refused = <String, StagingRefusal>{};
+    var mine = 0;
+    try {
+      for (final item in taken) {
+        final freeLeft = await _freeSpace() - bounds.freeSpaceFloor;
+        if (item.size >= 0) {
+          if (item.size > freeLeft) {
+            refused[item.id] = StagingRefusal.noSpace;
+            continue;
+          }
+          if (budget.used + item.size > bounds.maxBytes) {
+            refused[item.id] = StagingRefusal.cap;
+            continue;
+          }
+        }
+        final copy = await _copy(batch, item, budget, freeLeft);
+        if (copy.refusal != null) {
+          refused[item.id] = copy.refusal!;
+          continue;
+        }
+        mine += copy.size;
+        staged.add(
+          StagedItem(
+            id: item.id,
+            part: item.part,
+            groupId: item.groupId,
+            displayName: item.displayName,
+            mediaType: item.mediaType,
+            size: copy.size,
+          ),
+        );
+      }
+      await batch._setManifest(
+        batch.manifest._with(phase: StagingPhase.unconfirmed, items: staged),
+      );
+    } on Object {
+      budget.used -= mine;
+      await batch.directory.delete(recursive: true);
+      rethrow;
+    }
+    return ShareStaged(
+      batchId: batch.manifest.batchId,
+      staged: staged,
+      refused: refused,
+      leftOut: items.length - taken.length,
+    );
+  }
+
+  static const int _flushEvery = 512 * 1024;
+
+  // The budget is checked and spent before each chunk is written, with no
+  // await in between, so concurrent copies cannot both claim the same bytes.
+  // The flush after every few hundred KiB pauses the stream: memory stays
+  // bounded whatever the stream's length.
+  Future<({int size, StagingRefusal? refusal})> _copy(
+    StagingBatch batch,
+    IncomingItem item,
+    _Budget budget,
+    int freeLeft,
+  ) async {
+    final target = File('${batch.directory.path}/${item.id}');
+    final temp = File('${target.path}.tmp');
+    final sink = temp.openWrite();
+    var written = 0, pending = 0;
+    var beat = now();
+    StagingRefusal? refusal;
+    try {
+      await for (final chunk in item.open()) {
+        if (written + chunk.length > freeLeft) {
+          refusal = StagingRefusal.noSpace;
+          break;
+        }
+        if (budget.used + chunk.length > bounds.maxBytes) {
+          refusal = StagingRefusal.cap;
+          break;
+        }
+        budget.used += chunk.length;
+        written += chunk.length;
+        sink.add(chunk);
+        pending += chunk.length;
+        if (pending >= _flushEvery) {
+          await sink.flush();
+          pending = 0;
+        }
+        if (now().difference(beat) >= const Duration(seconds: 30)) {
+          beat = now();
+          await batch.touchLease();
+        }
+      }
+      await sink.close();
+    } on Object {
+      budget.used -= written;
+      try {
+        await sink.close();
+      } on Object {
+        // The original failure is the one to report.
+      }
+      if (temp.existsSync()) await temp.delete();
+      rethrow;
+    }
+    if (refusal != null) {
+      budget.used -= written;
+      await temp.delete();
+      return (size: 0, refusal: refusal);
+    }
+    await temp.rename(target.path);
+    await batch.touchLease();
+    return (size: written, refusal: null);
+  }
+}
