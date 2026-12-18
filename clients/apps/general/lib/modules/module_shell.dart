@@ -80,6 +80,7 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
 
   /// The household a switch is moving to; the page is covered until the exchange answers.
   MyHousehold? _switching;
+  bool _signingOut = false;
 
   @override
   void initState() {
@@ -155,7 +156,7 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
 
   Future<void> _refresh() async {
     _refreshPending = true;
-    if (_switching != null) return;
+    if (_switching != null || _signingOut) return;
     final generation = ++_generation;
     final client = HouseholdModulesClient(
       session: widget.session,
@@ -320,6 +321,16 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
       session: widget.session,
       sessions: widget.sessions,
       onSignedOut: widget.onSignedOut,
+      onSigningOutChanged: (busy) {
+        setState(() => _signingOut = busy);
+        if (busy) {
+          _generation++;
+        } else if (_refreshPending) {
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (mounted) unawaited(_refresh());
+          });
+        }
+      },
       household: HouseholdSwitcher(
         key: ValueKey(widget.session.record.accountKey),
         session: widget.session,
@@ -339,7 +350,7 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
       ),
     );
     // A bar needs two destinations; a household with no apps has only Settings to show.
-    if (modules.isEmpty) return _whileSwitching(settings);
+    if (modules.isEmpty) return _coverDuringAccountChange(settings);
     final byId = {for (final module in items) module.id: module};
     final destinations = <StubeDestination>[
       for (final module in modules)
@@ -363,7 +374,7 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
     ];
     final ids = [for (final module in modules) module.id, _settingsId];
     final current = ids.indexOf(_open).clamp(0, ids.length - 1);
-    return _whileSwitching(
+    return _coverDuringAccountChange(
       StubeScaffold(
         destinations: destinations,
         current: current,
@@ -372,24 +383,28 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
     );
   }
 
-  /// Covers [page] while a switch runs, so nothing of the old household can be read or acted on
-  /// (Sign out included) until the token has moved or the switch has failed.
-  Widget _whileSwitching(Widget page) {
+  /// Keep Settings mounted until sign-out or a household change finishes.
+  Widget _coverDuringAccountChange(Widget page) {
     final target = _switching;
+    final covered = _signingOut || target != null;
     return Stack(
       children: <Widget>[
         Positioned.fill(
           child: ExcludeFocus(
-            excluding: target != null,
-            child: ExcludeSemantics(excluding: target != null, child: page),
+            excluding: covered,
+            child: ExcludeSemantics(excluding: covered, child: page),
           ),
         ),
-        if (target != null)
+        if (covered)
           Positioned.fill(
             child: AbsorbPointer(
               child: Material(
                 color: Theme.of(context).colorScheme.surface,
-                child: StubeLoading(label: 'Switching to ${target.name}…'),
+                child: StubeLoading(
+                  label: target == null
+                      ? 'Signing out…'
+                      : 'Switching to ${target.name}…',
+                ),
               ),
             ),
           ),

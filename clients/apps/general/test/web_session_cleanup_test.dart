@@ -210,6 +210,29 @@ void main() {
     bool keepsSignIn() =>
         phone.secrets.values.keys.any((k) => k.startsWith('stube.refresh.'));
 
+    testWidgets('sign_out_blocks_module_navigation_until_cleanup_finishes', (
+      tester,
+    ) async {
+      await open(tester);
+      final gate = cookies.hold = Completer<void>();
+      final files = tester.getCenter(
+        find.descendant(
+          of: find.byType(NavigationBar),
+          matching: find.text('Files'),
+        ),
+      );
+      await tester.tap(find.widgetWithText(OutlinedButton, 'Sign out'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(FilledButton, 'Sign out'));
+      await settle(tester, done: () => cookies.clears == 1);
+      await tester.tapAt(files);
+      await tester.pump();
+      gate.complete();
+      await settle(tester, done: () => signedOut.isNotEmpty);
+      expect(signedOut, [null]);
+      expect(find.text('Open in browser'), findsNothing);
+    });
+
     testWidgets('actual_sign_out_clears_the_webview_cookies', (tester) async {
       await open(tester);
       expect(cookies.clears, 0, reason: 'opening the app wipes nothing');

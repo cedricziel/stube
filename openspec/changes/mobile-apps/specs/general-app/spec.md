@@ -78,6 +78,11 @@ The signed-in page SHALL offer Sign out. After a confirmation that can be cancel
 - **WHEN** another task holds the account's lock
 - **THEN** the app says the sign-out didn't happen, the session stays signed in, and the person can try again
 
+#### Scenario: Sign-out keeps navigation closed
+
+- **WHEN** a person confirms sign-out and clearing the web session takes time
+- **THEN** they cannot reopen a module during sign-out, and the app returns to sign-in when cleanup finishes
+
 #### Scenario: Sign-out clears the web session
 
 - **WHEN** the sign-out completes
