@@ -11,6 +11,7 @@ import 'account_labels.dart';
 import 'account_selection.dart';
 import 'app_storage.dart';
 import 'photos_library_month_loader.dart';
+import 'photos_library_read_signal.dart';
 import 'photos_library_screen.dart';
 import 'photos_library_thumbnail_loader.dart';
 import 'photos_search_offer.dart';
@@ -262,7 +263,7 @@ final class DiscoveryView {
 /// succeeded, and the offer made of that and the coordinator's current snapshot.
 final class _SearchScope {
   _SearchScope(this.session, DiscoveryView discovery)
-    : libraryRead = ValueNotifier(false) {
+    : libraryRead = PhotosLibraryReadSignal() {
     offer = PhotosSearchOffer(
       identity: DiscoveryIdentity(
         origin: session.server.origin,
@@ -275,7 +276,7 @@ final class _SearchScope {
   }
 
   final AccountSession session;
-  final ValueNotifier<bool> libraryRead;
+  final PhotosLibraryReadSignal libraryRead;
   late final PhotosSearchOffer offer;
 
   void dispose() {
@@ -415,14 +416,45 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
     _services?.discovery.unbind(reason: DiscoveryUnbind.signOut);
     _searchScope?.dispose();
     _searchScope = null;
+    unawaited(_foregroundConfirmed.close());
     _flow.dispose();
     super.dispose();
   }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed) {
-      unawaited(_services?.discovery.refresh(DiscoveryTrigger.foreground));
+    if (state == AppLifecycleState.resumed) unawaited(_foregroundReturn());
+  }
+
+  /// The token of the latest foreground return: a bind, an unbind or a newer return makes an
+  /// older one's outcome stale. It compares no discovery generation.
+  var _foregroundToken = 0;
+  final _foregroundConfirmed = StreamController<void>.broadcast(sync: true);
+
+  /// Asks discovery again, and tells the open search screen only when this return's own round
+  /// confirmed the identity and the snapshot still lists `photos/asset`.
+  Future<void> _foregroundReturn() async {
+    final services = _services;
+    if (services == null) return;
+    final token = ++_foregroundToken;
+    final result = await services.discovery.refresh(
+      DiscoveryTrigger.foreground,
+    );
+    final session = _searchRouteSession;
+    final view = discoveryView;
+    if (token != _foregroundToken ||
+        !result.confirms ||
+        session == null ||
+        view == null ||
+        !_isActiveSession(session)) {
+      return;
+    }
+    final identity = DiscoveryIdentity(
+      origin: session.server.origin,
+      accountKey: session.record.accountKey,
+    );
+    if (photosSearchSupported(view.snapshot, identity)) {
+      _foregroundConfirmed.add(null);
     }
   }
 
@@ -432,6 +464,7 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
     final services = _services;
     if (services == null || identical(_discoverySession, session)) return;
     _discoverySession = session;
+    _foregroundToken++;
     final identity = DiscoveryIdentity(
       origin: session.server.origin,
       accountKey: session.record.accountKey,
@@ -456,6 +489,7 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
     final discovery = _services?.discovery;
     _discoverySession = null;
     _discoveryBound = null;
+    _foregroundToken++;
     discovery?.unbind(reason: DiscoveryUnbind.signOut);
     discovery?.forgetAccount(session.record.accountKey);
   }
@@ -866,6 +900,7 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
     _discoverySession = null;
     _discoveryBound = null;
     _discoverySwitchedTo = null;
+    _foregroundToken++;
     _services!.discovery.unbind(reason: DiscoveryUnbind.confirmedSwitch);
     final AddServerResult switched;
     try {
@@ -1740,39 +1775,76 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
     }
   }
 
+  Route<void>? _searchRoute;
+  AccountSession? _searchRouteSession;
+  NavigatorState? _searchNavigator;
+
+  /// Removes the search route once the session it was opened for is no longer the active one: a
+  /// sign-out, a session replacement, an account or server switch, or a loss of access. The
+  /// screen goes with its query, results and requests, so nothing of it reaches the next
+  /// identity, and a new one always starts empty.
+  void _closeSearchRouteIfSessionEnded() {
+    final session = _searchRouteSession;
+    if (_searchRoute == null ||
+        (session != null && _isActiveSession(session))) {
+      return;
+    }
+    final route = _searchRoute!;
+    final navigator = _searchNavigator;
+    _searchRoute = null;
+    _searchRouteSession = null;
+    _searchNavigator = null;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (navigator != null && navigator.mounted && route.isActive) {
+        navigator.removeRoute(route);
+      }
+    });
+  }
+
   /// Pushes the search screen for the active [session]; it reads no more than the Library does.
   void _openSearch(AccountSession session) {
     final view = discoveryView;
     final services = _services;
     if (view == null || services == null || !_isActiveSession(session)) return;
+    if (_searchRoute != null) return;
     final identity = DiscoveryIdentity(
       origin: session.server.origin,
       accountKey: session.record.accountKey,
     );
-    unawaited(
-      Navigator.of(context).push<void>(
-        MaterialPageRoute<void>(
-          settings: const RouteSettings(name: 'photos.search'),
-          builder: (_) => PhotosSearchScreen(
-            accountKey: session.record.accountId,
-            identity: identity,
-            snapshot: () => view.snapshot,
-            snapshots: view.snapshots,
-            now: widget.now,
-            createClient: (generation) => PhotosSearchClient(
-              session: session,
-              httpClient: widget.httpClient,
-              isCurrent: () => _isActiveSession(session),
-              searchGeneration: generation,
-              snapshot: () => view.snapshot,
-            ),
-            onRetryAvailability: () async {
-              await services.discovery.refresh(DiscoveryTrigger.manualRetry);
-            },
-            onReauthenticate: () => unawaited(_reauthenticateLibrary(session)),
-          ),
+    final navigator = Navigator.of(context);
+    late final Route<void> route;
+    route = MaterialPageRoute<void>(
+      settings: const RouteSettings(name: 'photos.search'),
+      builder: (_) => PhotosSearchScreen(
+        accountKey: session.record.accountId,
+        identity: identity,
+        snapshot: () => view.snapshot,
+        snapshots: view.snapshots,
+        now: widget.now,
+        foregroundConfirmed: _foregroundConfirmed.stream,
+        createClient: (generation) => PhotosSearchClient(
+          session: session,
+          httpClient: widget.httpClient,
+          isCurrent: () => _isActiveSession(session),
+          searchGeneration: generation,
+          snapshot: () => view.snapshot,
         ),
+        onRetryAvailability: () async {
+          await services.discovery.refresh(DiscoveryTrigger.manualRetry);
+        },
+        onReauthenticate: () => unawaited(_reauthenticateLibrary(session)),
       ),
+    );
+    _searchRoute = route;
+    _searchRouteSession = session;
+    _searchNavigator = navigator;
+    unawaited(
+      navigator.push<void>(route).whenComplete(() {
+        if (!identical(_searchRoute, route)) return;
+        _searchRoute = null;
+        _searchRouteSession = null;
+        _searchNavigator = null;
+      }),
     );
   }
 
@@ -2191,6 +2263,7 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
     final services = _services;
     final page = _page;
     if (page is! _SignedIn) _dropSearchScope();
+    _closeSearchRouteIfSessionEnded();
     return switch (page) {
       _Opening() => const Scaffold(body: StubeLoading(label: 'Opening Photos')),
       _NotPrivate() => _Message(

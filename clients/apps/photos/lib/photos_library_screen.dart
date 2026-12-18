@@ -1,6 +1,6 @@
 import 'dart:async';
 
-import 'package:flutter/scheduler.dart' show SchedulerBinding, SchedulerPhase;
+import 'package:flutter/scheduler.dart' show SchedulerPhase;
 import 'package:flutter/semantics.dart' show SemanticsService;
 import 'package:material_ui/material_ui.dart';
 import 'package:stube_core/stube_core.dart';
@@ -10,6 +10,7 @@ import 'photos_library_failure.dart';
 import 'photos_library_month_grid.dart' show photosLibraryRenderedStills;
 import 'photos_library_month_loader.dart';
 import 'photos_library_month_thumbnails.dart';
+import 'photos_library_read_signal.dart';
 import 'photos_library_status.dart';
 import 'photos_library_still_preview.dart';
 import 'photos_library_thumbnail_loader.dart';
@@ -218,18 +219,13 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
 
   set _indexAccepted(bool accepted) {
     _indexAcceptedValue = accepted;
-    final sink = widget.readSucceeded;
-    if (sink == null || sink.value == accepted) return;
-    if (SchedulerBinding.instance.schedulerPhase ==
-        SchedulerPhase.persistentCallbacks) {
-      // Listeners may rebuild: not while the framework is building this very frame.
-      SchedulerBinding.instance.addPostFrameCallback((_) {
-        if (mounted) sink.value = _indexAcceptedValue;
-      });
-    } else {
-      sink.value = accepted;
-    }
+    _readPublisher.publish(accepted);
   }
+
+  late final _readPublisher = PhotosLibraryReadPublisher(
+    sink: () => widget.readSucceeded,
+    mounted: () => mounted,
+  );
 
   var _clearing = false;
   var _reauthenticationRequired = false;
