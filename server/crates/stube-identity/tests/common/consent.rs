@@ -125,3 +125,64 @@ pub async fn approvals(fx: &Fixture) -> Vec<(String, Vec<String>, Vec<String>, b
     .await
     .unwrap()
 }
+
+/// An extension that answers `needs_consent` as told and remembers what it was asked.
+#[derive(Debug)]
+pub struct Answering {
+    /// What `needs_consent` answers; `None` fails.
+    pub answer: Option<bool>,
+    /// What it was asked, as (account, client, household).
+    pub asked: std::sync::Mutex<Vec<(AccountId, String, HouseholdId)>>,
+}
+
+impl Answering {
+    /// An extension that answers `answer`.
+    #[must_use]
+    pub fn new(answer: Option<bool>) -> Arc<Self> {
+        Arc::new(Self {
+            answer,
+            asked: std::sync::Mutex::new(Vec::new()),
+        })
+    }
+
+    /// The households it was asked about, in order.
+    #[must_use]
+    pub fn households(&self) -> Vec<HouseholdId> {
+        self.asked.lock().unwrap().iter().map(|ask| ask.2).collect()
+    }
+}
+
+impl ConsentExtension for Answering {
+    fn applies_to(&self, resource: &str) -> bool {
+        resource == "/mcp"
+    }
+
+    fn needs_consent<'a>(
+        &'a self,
+        account: AccountId,
+        client: &'a ClientId,
+        household: HouseholdId,
+    ) -> BoxFuture<'a, Result<bool, Problem>> {
+        self.asked
+            .lock()
+            .unwrap()
+            .push((account, client.as_str().to_owned(), household));
+        let answer = self.answer;
+        Box::pin(
+            async move { answer.ok_or_else(|| Problem::core(stube_sdk::CoreProblem::Internal)) },
+        )
+    }
+
+    fn sections(&self, _: &ConsentRequest<'_>) -> Vec<ConsentSection> {
+        Vec::new()
+    }
+
+    fn on_granted<'a>(
+        &'a self,
+        _: &'a mut HouseholdTx,
+        _: &'a ConsentRequest<'a>,
+        _: &'a BTreeMap<String, bool>,
+    ) -> BoxFuture<'a, Result<(), Problem>> {
+        Box::pin(async { Ok(()) })
+    }
+}

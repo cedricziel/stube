@@ -209,6 +209,10 @@ async fn proceed(
             }
         }
     }
+    // For `/mcp` every extension is asked about each household the person may
+    // choose. The answer only says whether an approval is current: the page is
+    // shown either way, and a failing extension counts as needing consent.
+    let approved = mcp_approvals_current(authorizer, req, account.id, &memberships).await;
     if req.prompt.none {
         let error = if first_party || memberships.len() > 1 {
             "interaction_required"
@@ -235,7 +239,7 @@ async fn proceed(
         tracing::error!(%error, "could not keep the authorization request");
         return unavailable();
     }
-    let consent = consent_blocks(authorizer, req, &account, &memberships);
+    let consent = consent_blocks(authorizer, req, &account, &memberships, &approved);
     authorization_page(req, &account, &memberships, session, &id, consent)
 }
 
@@ -262,7 +266,34 @@ struct ChoiceView {
 /// The `/mcp` sections for one household the person may pick.
 struct ConsentBlock {
     household: String,
+    /// Whether an earlier approval is still current, so this renews it.
+    renewal: bool,
     sections: Vec<SectionView>,
+}
+
+/// The households among `memberships` where no extension of `/mcp` needs consent;
+/// empty for any other resource.
+async fn mcp_approvals_current(
+    authorizer: &Authorizer,
+    req: &AuthorizeRequest,
+    account: AccountId,
+    memberships: &[Membership],
+) -> std::collections::BTreeSet<HouseholdId> {
+    let mut current = std::collections::BTreeSet::new();
+    if req.resource != authorizer.mcp_resource() {
+        return current;
+    }
+    let client = ClientId::new(req.client.id.clone());
+    for membership in memberships {
+        if !authorizer
+            .consent()
+            .mcp_needs_consent(account, &client, membership.household)
+            .await
+        {
+            current.insert(membership.household);
+        }
+    }
+    current
 }
 
 /// The form field of the choice `id` offered for `household`.
@@ -278,6 +309,7 @@ fn consent_blocks(
     req: &AuthorizeRequest,
     account: &Account,
     memberships: &[Membership],
+    approved: &std::collections::BTreeSet<HouseholdId>,
 ) -> Vec<ConsentBlock> {
     if req.resource != authorizer.mcp_resource() {
         return Vec::new();
@@ -323,6 +355,7 @@ fn consent_blocks(
                 .collect();
             ConsentBlock {
                 household: membership.name.clone(),
+                renewal: approved.contains(&membership.household),
                 sections,
             }
         })

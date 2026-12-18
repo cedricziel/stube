@@ -46,25 +46,26 @@ impl ConsentExtensions {
     }
 
     /// Whether any extension of `/mcp` needs the person to consent for
-    /// (`account`, `client`, `household`). A failing extension counts as
-    /// needing it.
+    /// (`account`, `client`, `household`). Every applicable extension is asked,
+    /// even after one answered yes, so each sees the grant being decided; a
+    /// failing extension counts as needing it.
     pub(crate) async fn mcp_needs_consent(
         &self,
         account: AccountId,
         client: &ClientId,
         household: HouseholdId,
     ) -> bool {
+        let mut needed = false;
         for extension in self.applicable(MCP_RESOURCE) {
             match extension.needs_consent(account, client, household).await {
-                Ok(false) => {}
-                Ok(true) => return true,
+                Ok(answer) => needed |= answer,
                 Err(problem) => {
                     tracing::error!(?problem, "an MCP consent check failed; asking for consent");
-                    return true;
+                    needed = true;
                 }
             }
         }
-        false
+        needed
     }
 
     /// The sections every extension of `/mcp` renders for `request`.

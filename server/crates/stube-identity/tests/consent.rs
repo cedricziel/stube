@@ -8,7 +8,7 @@ use http::StatusCode;
 use stube_sdk::HouseholdId;
 
 use common::Fixture;
-use common::consent::{READ_TOOL, Spy, WRITE_TOOL, approvals};
+use common::consent::{Answering, READ_TOOL, Spy, WRITE_TOOL, approvals};
 use common::oauth::{Browser, TOOL, TOOL_REDIRECT, codes, dynamic_client, params, web_client};
 use stube_identity::oauth::clients::{APP_CLIENT_ID, APP_PRIVATE_USE_REDIRECT};
 
@@ -318,4 +318,134 @@ async fn api_consent_never_touches_the_mcp_extension() {
     assert!(answer.param("code").is_some());
     assert_eq!(spy.granted_calls(), 0);
     assert_eq!(approvals(&fx).await.len(), 0);
+}
+
+/// Alice, signed in, a member of "Home" and "Cabin".
+async fn member_of_two(fx: &Fixture) -> (Browser, HouseholdId, HouseholdId) {
+    dynamic_client(fx).await;
+    let home = fx.household("Home").await;
+    let cabin = fx.household("Cabin").await;
+    let account = fx.account("alice").await;
+    fx.member(home, account, "member").await;
+    fx.member(cabin, account, "member").await;
+    let mut browser = Browser::new(fx);
+    browser.sign_in(fx, account).await;
+    (browser, home, cabin)
+}
+
+#[tokio::test]
+async fn authorize_asks_every_mcp_extension_for_each_eligible_household() {
+    let fx = Fixture::new().await;
+    let (browser, home, cabin) = member_of_two(&fx).await;
+    // The first extension already says yes; the second must still be asked.
+    let first = Answering::new(Some(true));
+    let second = Answering::new(Some(false));
+    fx.consent.set(vec![first.clone(), second.clone()]);
+
+    let page = browser
+        .authorize(&mcp_params(TOOL, TOOL_REDIRECT, "files:read"))
+        .await;
+
+    assert_eq!(page.status, StatusCode::OK, "{:?}", page.location);
+    for extension in [&first, &second] {
+        let mut asked = extension.households();
+        asked.sort_by_key(stube_sdk::Id::uuid);
+        let mut expected = [home, cabin];
+        expected.sort_by_key(stube_sdk::Id::uuid);
+        assert_eq!(asked, expected);
+        assert!(
+            extension
+                .asked
+                .lock()
+                .unwrap()
+                .iter()
+                .all(|ask| ask.1 == TOOL)
+        );
+    }
+    // One extension needs consent, so nothing renews an earlier approval.
+    assert!(!page.body.contains("approved this agent here before"));
+}
+
+#[tokio::test]
+async fn current_approval_still_shows_the_page_and_says_it_renews() {
+    let fx = Fixture::new().await;
+    let (browser, _) = signed_in_member(&fx).await;
+    let only = Answering::new(Some(false));
+    fx.consent.set(vec![only.clone()]);
+    let request = mcp_params(TOOL, TOOL_REDIRECT, "files:read");
+
+    let page = browser.authorize(&request).await;
+
+    // No extension needs consent, and consent is still explicit.
+    assert_eq!(page.status, StatusCode::OK, "{:?}", page.location);
+    assert!(page.body.contains("approved this agent here before"));
+    assert!(page.param("code").is_none());
+    assert_eq!(only.households().len(), 1);
+    let mut silent = request.clone();
+    silent.push(("prompt", "none"));
+    let answer = browser.authorize(&silent).await;
+    assert_eq!(answer.param("error").as_deref(), Some("consent_required"));
+    assert_eq!(only.households().len(), 2);
+}
+
+#[tokio::test]
+async fn failing_mcp_extension_counts_as_needing_consent() {
+    let fx = Fixture::new().await;
+    let (browser, _) = signed_in_member(&fx).await;
+    let broken = Answering::new(None);
+    let fine = Answering::new(Some(false));
+    fx.consent.set(vec![broken.clone(), fine.clone()]);
+
+    let page = browser
+        .authorize(&mcp_params(TOOL, TOOL_REDIRECT, "files:read"))
+        .await;
+
+    assert_eq!(page.status, StatusCode::OK, "{:?}", page.location);
+    assert!(!page.body.contains("approved this agent here before"));
+    assert_eq!(fine.households().len(), 1);
+}
+
+#[tokio::test]
+async fn first_party_mcp_request_asks_the_extensions_too() {
+    let fx = Fixture::new().await;
+    web_client(&fx).await;
+    let household = fx.household("Home").await;
+    let account = fx.account("alice").await;
+    fx.member(household, account, "member").await;
+    let mut browser = Browser::new(&fx);
+    browser.sign_in(&fx, account).await;
+    let only = Answering::new(Some(true));
+    fx.consent.set(vec![only.clone()]);
+
+    let page = browser
+        .authorize(&mcp_params(
+            APP_CLIENT_ID,
+            APP_PRIVATE_USE_REDIRECT,
+            "files:read",
+        ))
+        .await;
+
+    assert_eq!(page.status, StatusCode::OK, "{:?}", page.location);
+    assert_eq!(only.households(), [household]);
+    assert_eq!(only.asked.lock().unwrap()[0].1, APP_CLIENT_ID);
+}
+
+#[tokio::test]
+async fn api_authorize_never_asks_the_mcp_extensions() {
+    let fx = Fixture::new().await;
+    let (browser, _) = signed_in_member(&fx).await;
+    let only = Answering::new(Some(true));
+    fx.consent.set(vec![only.clone()]);
+
+    let page = browser
+        .authorize(&params(TOOL, TOOL_REDIRECT, "files:read"))
+        .await;
+    browser.decide(&page, "allow", None).await;
+    // Within the grant, the fast path answers without a page.
+    let again = browser
+        .authorize(&params(TOOL, TOOL_REDIRECT, "files:read"))
+        .await;
+
+    assert!(again.param("code").is_some(), "{:?}", again.location);
+    assert_eq!(only.households().len(), 0);
 }

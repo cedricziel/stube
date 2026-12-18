@@ -17,6 +17,7 @@
 {% endif %}
 {% for block in consent %}<section class="consent">
 {% if households.len() > 1 %}<h2>In {{ block.household }}</h2>
+{% endif %}{% if block.renewal %}<p>You approved this agent here before. Confirm again to continue.</p>
 {% endif %}{% for section in block.sections %}<h3>{{ section.title }}</h3>
 <ul class="tools">
 {% for item in section.items %}<li{% if item.destructive %} class="warning"{% endif %}><strong>{{ item.label }}</strong>: {{ item.detail }}</li>
