@@ -376,7 +376,7 @@ final class ModuleWebViewHost extends ChangeNotifier {
     if (code == 'session-mismatch') {
       // Not this person's session: nothing of it may stay in the webview.
       _endedByHost = true;
-      unawaited(_handoff.end());
+      unawaited(_handoff.end().whenComplete(() => _endedByHost = false));
     } else if (_pageLoaded) {
       unawaited(_blank());
     }
