@@ -217,4 +217,61 @@ void main() {
       findsOneWidget,
     );
   });
+
+  testWidgets('grid_reports_each_built_tile_to_item_shown', (tester) async {
+    final shown = <String>[];
+    await tester.pumpWidget(
+      app(
+        StubeMediaGrid(
+          sections: months(6, 60),
+          onItemShown: (i) => shown.add(i.id),
+        ),
+      ),
+    );
+    await tester.pump();
+
+    expect(shown, contains('p0-0'));
+    expect(
+      shown.length,
+      greaterThanOrEqualTo(find.byType(StubeMediaTile).evaluate().length),
+    );
+    expect(
+      shown,
+      isNot(contains('p5-59')),
+      reason: 'a tile that was never built',
+    );
+  });
+
+  testWidgets('failed_item_shows_a_warning_and_says_it_could_not_load', (
+    tester,
+  ) async {
+    final handle = tester.ensureSemantics();
+    await tester.pumpWidget(
+      app(
+        StubeMediaGrid(
+          sections: <StubeMediaSection>[
+            StubeMediaSection(
+              title: '',
+              items: <StubeMediaItem>[
+                const StubeMediaItem(id: 'a', caption: 'Beach', failed: true),
+                const StubeMediaItem(id: 'b', caption: 'Hill'),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+
+    expect(
+      find.descendant(of: tileOf('a'), matching: find.byType(StubeIcon)),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(of: tileOf('b'), matching: find.byType(StubeIcon)),
+      findsNothing,
+    );
+    expect(find.bySemanticsLabel("Beach, couldn't load"), findsOneWidget);
+    expect(find.bySemanticsLabel('Hill'), findsOneWidget);
+    handle.dispose();
+  });
 }
