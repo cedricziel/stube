@@ -320,7 +320,17 @@ class CoreApi {
   );
 
   /// listMyHouseholds
-  Future<void> listMyHouseholds() => _client.get<void>('/api/v1/me/households');
+  Future<MyHouseholds> listMyHouseholds() => _client.get<MyHouseholds>(
+    '/api/v1/me/households',
+    decode: (json) => MyHouseholds.fromJson(json as Map<String, dynamic>),
+  );
+
+  /// listMyHouseholds, all pages.
+  Stream<MyHousehold> listMyHouseholdsAll() => _client.pages(
+    '/api/v1/me/households',
+
+    item: (json) => MyHousehold.fromJson(json as Map<String, dynamic>),
+  );
 
   /// listMyPasskeys
   Future<void> listMyPasskeys() => _client.get<void>('/api/v1/me/passkeys');
