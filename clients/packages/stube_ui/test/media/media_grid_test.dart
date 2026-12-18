@@ -136,6 +136,68 @@ void main() {
     expect(opened, ['still']);
   });
 
+  testWidgets(
+    'a_failed_item_that_cannot_open_has_its_own_retry_and_stays_non_button',
+    (tester) async {
+      final handle = tester.ensureSemantics();
+      final retried = <String>[];
+      final opened = <String>[];
+      await tester.pumpWidget(
+        app(
+          StubeMediaGrid(
+            sections: const <StubeMediaSection>[
+              StubeMediaSection(
+                title: '',
+                items: <StubeMediaItem>[
+                  StubeMediaItem(id: 'still', caption: 'Still', failed: true),
+                  StubeMediaItem(
+                    id: 'clip',
+                    caption: 'Clip',
+                    video: true,
+                    failed: true,
+                  ),
+                  StubeMediaItem(id: 'fine', caption: 'Fine', video: true),
+                ],
+              ),
+            ],
+            onOpen: (item) => opened.add(item.id),
+            onRetry: (item) => retried.add(item.id),
+            canOpen: (item) => !item.video,
+          ),
+        ),
+      );
+
+      final retry = find.bySemanticsLabel(RegExp('^Retry thumbnail'));
+      expect(
+        retry,
+        findsOneWidget,
+        reason: 'only the failed one that cannot open',
+      );
+      expect(
+        tester.getSemantics(tileOf('clip')).flagsCollection.isButton,
+        isFalse,
+      );
+      expect(
+        tester.getSemantics(retry),
+        isSemantics(
+          label: "Retry thumbnail, Clip, couldn't load, video",
+          isButton: true,
+          hasTapAction: true,
+        ),
+      );
+      expect(tester.getSize(retry).shortestSide, greaterThanOrEqualTo(44));
+
+      await tester.tap(retry);
+      expect(retried, ['clip']);
+      expect(opened, isEmpty, reason: 'the tile itself does not open');
+      await tester.tap(tileOf('still'));
+      expect(opened, [
+        'still',
+      ], reason: 'an item that opens retries by opening');
+      handle.dispose();
+    },
+  );
+
   testWidgets('open_eligibility_defaults_to_all_items', (tester) async {
     final opened = <String>[];
     await tester.pumpWidget(
