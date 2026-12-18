@@ -3,6 +3,8 @@ packages:
   - web/packages/*
   - web/tools/*
   - server/crates/*/web
+  # Browser tests of the host page the Flutter `stube_module` bundles.
+  - clients/packages/stube_module/web
   # Module fixtures, built with the documented `pnpm --filter <module> build`.
   - web/packages/vite-plugin/test/fixtures/*
 

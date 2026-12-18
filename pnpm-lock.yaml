@@ -230,6 +230,21 @@ importers:
         specifier: 5.1.2
         version: 5.1.2(@types/node@26.6.11)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(jsdom@31.0.1(@noble/hashes@2.0.1))(vite@8.4.1(@types/node@26.6.11))
 
+  clients/packages/stube_module/web:
+    devDependencies:
+      '@stube/sdk':
+        specifier: workspace:*
+        version: link:../../../../web/packages/sdk
+      '@vitest/browser-playwright':
+        specifier: 5.1.2
+        version: 5.1.2(playwright@1.65.1)(vite@8.4.1(@types/node@26.6.11))(vitest@5.1.2)
+      playwright:
+        specifier: 1.65.1
+        version: 1.65.1
+      vite:
+        specifier: 'catalog:'
+        version: 8.4.1(@types/node@26.6.11)
+
   server/crates/stube-files/web:
     dependencies:
       '@noble/hashes':
