@@ -59,11 +59,15 @@ class SearchNet extends http.BaseClient {
   /// Whether a `thumb` request is answered with a small picture, not by the identity server.
   var healthyThumbnails = false;
 
+  /// Told of every request the moment it is dispatched, before anything else happens to it.
+  void Function(http.BaseRequest request)? onDispatch;
+
   Iterable<http.BaseRequest> get searches =>
       asked.where((r) => r.url.path == '/api/v1/search');
 
   @override
   Future<http.StreamedResponse> send(http.BaseRequest request) async {
+    onDispatch?.call(request);
     asked.add(request);
     final path = request.url.path;
     final origin = request.url.origin;
@@ -275,7 +279,11 @@ class SignedInSearch {
   /// The app's availability gate.
   PhotosSearchGate gate(WidgetTester tester) => state(tester).searchGate;
 
-  Future<AppRootState> open(WidgetTester tester, {bool bea = false}) async {
+  Future<AppRootState> open(
+    WidgetTester tester, {
+    bool bea = false,
+    List<NavigatorObserver> observers = const [],
+  }) async {
     platform(TargetPlatform.android);
     tester.view.physicalSize = const Size(390, 844);
     tester.view.devicePixelRatio = 1;
@@ -301,6 +309,7 @@ class SignedInSearch {
         secrets: phone.secrets,
         lockTimeout: const Duration(milliseconds: 200),
         now: () => clock,
+        navigatorObservers: observers,
         storedServerGone: (_) => storedGone,
         createSessions: bea
             ? (base) => FixedSessions(base, phone.secrets, fixed)

@@ -40,6 +40,7 @@ class StubeApp extends StatefulWidget {
     this.now,
     this.libraryContentBuilder,
     this.themeMode = ThemeMode.system,
+    this.navigatorObservers = const <NavigatorObserver>[],
     super.key,
   });
 
@@ -60,6 +61,9 @@ class StubeApp extends StatefulWidget {
 
   /// Opens the server's sign-in page; the platform's authentication browser when null.
   final BrowserAuthenticator? browser;
+
+  /// Watches the app's routes; a test passes one to see when a route is removed.
+  final List<NavigatorObserver> navigatorObservers;
 
   /// Whether plain-http servers on loopback are allowed; true in debug builds when null.
   final bool? debugServers;
@@ -106,6 +110,7 @@ class _StubeAppState extends State<StubeApp> {
       theme: StubeTheme.light(),
       darkTheme: StubeTheme.dark(),
       themeMode: widget.themeMode,
+      navigatorObservers: widget.navigatorObservers,
       localizationsDelegates: GlobalMaterialLocalizations.delegates,
       supportedLocales: _photosSupportedLocales,
       localeResolutionCallback: (locale, supportedLocales) {

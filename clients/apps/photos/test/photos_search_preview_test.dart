@@ -1350,6 +1350,63 @@ void main() {
     );
 
     testWidgets(
+      'photos_search_foreground_dismisses_the_preview_route_before_the_refresh_is_dispatched',
+      (tester) async {
+        // One ordered log: the navigator's own report of the preview route leaving, and the
+        // transport's report of the refresh the moment it is dispatched.
+        final events = <String>[];
+        final observer = _RouteLog(events);
+        app.net
+          ..healthyThumbnails = true
+          ..onDispatch = (request) {
+            if (request.url.path == '/.well-known/stube') {
+              events.add('refresh dispatched');
+            }
+          };
+        await app.open(tester, observers: [observer]);
+        await app.openSearch(tester);
+        await app.search(tester, 'sunset');
+        final first = find.byType(StubeMediaTile).first;
+        Future<void> within(bool Function() done, String what) async {
+          for (var i = 0; i < 200 && !done(); i++) {
+            await tester.runAsync(
+              () => Future<void>.delayed(const Duration(milliseconds: 10)),
+            );
+            await tester.pump(const Duration(milliseconds: 20));
+          }
+          expect(done(), isTrue, reason: 'timed out waiting for $what');
+        }
+
+        await within(() => first.evaluate().isNotEmpty, 'the results');
+        await tester.tap(first);
+        await within(
+          () => find.byType(PhotosSearchStillPreview).evaluate().isNotEmpty,
+          'the preview',
+        );
+        observer.watched = ModalRoute.of(
+          tester.element(find.byType(PhotosSearchStillPreview)),
+        );
+        expect(observer.watched, isNotNull);
+        events.clear();
+        final asks = app.discoveryAsks;
+        final hold = Completer<void>();
+        app.net.discoveryHold = hold;
+
+        await app.foreground(tester);
+
+        expect(events, [
+          'preview route removed',
+          'refresh dispatched',
+        ], reason: 'the route leaves first; exactly one refresh follows');
+        expect(app.discoveryAsks, asks + 1);
+        expect(find.byType(PhotosSearchStillPreview), findsNothing);
+        expect(find.byType(StubeMediaTile), findsNothing);
+        app.net.discoveryHold = null;
+        hold.complete();
+      },
+    );
+
+    testWidgets(
       'photos_search_preview_sign_out_removes_the_open_preview_route',
       (tester) async {
         app.net.healthyThumbnails = true;
@@ -1395,4 +1452,22 @@ void main() {
       },
     );
   });
+}
+
+/// Logs, into a shared log, the moment the watched route leaves the navigator.
+class _RouteLog extends NavigatorObserver {
+  _RouteLog(this.events);
+
+  final List<String> events;
+  Route<dynamic>? watched;
+
+  @override
+  void didRemove(Route<dynamic> route, Route<dynamic>? previousRoute) {
+    if (identical(route, watched)) events.add('preview route removed');
+  }
+
+  @override
+  void didPop(Route<dynamic> route, Route<dynamic>? previousRoute) {
+    if (identical(route, watched)) events.add('preview route removed');
+  }
 }
