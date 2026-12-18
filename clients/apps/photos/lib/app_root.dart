@@ -196,6 +196,7 @@ class AppRoot extends StatefulWidget {
     this.selectionWrite,
     this.selectionRead,
     this.selectionAfterWrite,
+    this.storedServerGone,
     this.now,
     this.libraryContentBuilder,
     super.key,
@@ -235,6 +236,11 @@ class AppRoot extends StatefulWidget {
   /// Runs after a selection write has released its cross-instance transaction lock.
   @visibleForTesting
   final Future<void> Function(File file, String contents)? selectionAfterWrite;
+
+  /// Whether the saved server at an origin should read as gone, for a test; the registry's own
+  /// list when null.
+  @visibleForTesting
+  final bool Function(Uri origin)? storedServerGone;
 
   /// Clock used by session-scoped owner album retry deadlines.
   final DateTime Function()? now;
@@ -605,9 +611,19 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
             storage: FileServerStorage(storage.serversFile),
           );
     await registry.load();
+    final gone = widget.storedServerGone;
     final discovery = DiscoveryAvailability(
       registry: registry,
       clock: widget.now,
+      storedLookup: gone == null
+          ? null
+          : (key) => gone(key)
+                ? null
+                : registry.servers
+                      .where(
+                        (s) => ServerRegistry.normalizedOrigin(s.origin) == key,
+                      )
+                      .firstOrNull,
     );
     // The coordinator unbinds itself with no app call (a stored server that is missing or
     // changed): the gate starts over on that idle event, never from a discarded result.

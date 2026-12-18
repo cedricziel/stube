@@ -36,6 +36,7 @@ class StubeApp extends StatefulWidget {
     this.selectionWrite,
     this.selectionRead,
     this.selectionAfterWrite,
+    this.storedServerGone,
     this.now,
     this.libraryContentBuilder,
     this.themeMode = ThemeMode.system,
@@ -75,6 +76,11 @@ class StubeApp extends StatefulWidget {
   /// Runs after a selection write has released its cross-instance transaction lock.
   @visibleForTesting
   final Future<void> Function(File file, String contents)? selectionAfterWrite;
+
+  /// Whether the saved server at an origin should read as gone, for a test; the registry's own
+  /// list when null.
+  @visibleForTesting
+  final bool Function(Uri origin)? storedServerGone;
 
   /// Clock used by session-scoped owner album retry deadlines.
   final DateTime Function()? now;
@@ -127,6 +133,7 @@ class _StubeAppState extends State<StubeApp> {
         selectionWrite: widget.selectionWrite,
         selectionRead: widget.selectionRead,
         selectionAfterWrite: widget.selectionAfterWrite,
+        storedServerGone: widget.storedServerGone,
         now: widget.now,
         libraryContentBuilder: widget.libraryContentBuilder,
       ),

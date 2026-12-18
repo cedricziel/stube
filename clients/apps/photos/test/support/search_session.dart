@@ -184,6 +184,10 @@ class SignedInSearch {
   /// The clock the app reads; a foreground return moves it on.
   var clock = DateTime.now().toUtc();
 
+  /// Makes every saved server read as gone to the coordinator, as a stored server that changed
+  /// would.
+  var storedGone = false;
+
   static final JsonWebKey _key = JsonWebKey.generate(
     'RS256',
     keyBitLength: 2048,
@@ -211,7 +215,7 @@ class SignedInSearch {
       find.bySemanticsLabel('Account, $who').evaluate().isNotEmpty;
 
   AppRootState state(WidgetTester tester) =>
-      tester.state<AppRootState>(find.byType(AppRoot));
+      tester.state<AppRootState>(find.byType(AppRoot, skipOffstage: false));
 
   /// The app's availability gate.
   PhotosSearchGate gate(WidgetTester tester) => state(tester).searchGate;
@@ -242,6 +246,7 @@ class SignedInSearch {
         secrets: phone.secrets,
         lockTimeout: const Duration(milliseconds: 200),
         now: () => clock,
+        storedServerGone: (_) => storedGone,
         createSessions: bea
             ? (base) => FixedSessions(base, phone.secrets, fixed)
             : null,
@@ -321,4 +326,77 @@ class SignedInSearch {
 
   String fieldText(WidgetTester tester) =>
       tester.widget<EditableText>(find.byType(EditableText)).controller.text;
+
+  /// Back from the open Search screen to the Library.
+  Future<void> back(WidgetTester tester) async {
+    await tester.tap(find.byType(BackButton));
+    await frames(tester);
+  }
+
+  /// Whether the Library offers Search now.
+  bool get offered => find.byTooltip('Search').evaluate().isNotEmpty;
+
+  int get discoveryAsks =>
+      net.asked.where((r) => r.url.path == '/.well-known/stube').length;
+
+  DiscoverySnapshot snapshot(WidgetTester tester) =>
+      state(tester).discoveryView!.snapshot;
+
+  /// A foreground that is superseded by the next one learns of a Retry-After once it is too late
+  /// to matter to its round, but the origin is held from then on: the next trigger is held while
+  /// the snapshot stays the confirmed success of the foreground that superseded it.
+  Future<void> holdOrigin(WidgetTester tester, {int seconds = 600}) async {
+    final late = Completer<http.Response>();
+    net.nextDiscovery.add(() => late.future);
+    await foreground(tester);
+    await foreground(tester);
+    late.complete(
+      searchProblem(429, 'rate-limited', headers: {'retry-after': '$seconds'}),
+    );
+    await elapse(tester);
+    await frames(tester);
+  }
+
+  /// A search that is refused with a 401 whose refresh is refused too, until the screen asks the
+  /// person to sign in again.
+  Future<void> searchUntilSignInIsNeeded(
+    WidgetTester tester,
+    String text,
+  ) async {
+    net
+      ..searchUnauthorized = true
+      ..refuseRefresh = true;
+    await search(tester, text);
+    await settle(
+      tester,
+      done: () => find.text('Sign in again to search').evaluate().isNotEmpty,
+    );
+    expect(find.text('Sign in again to search'), findsOneWidget);
+    net
+      ..searchUnauthorized = false
+      ..refuseRefresh = false;
+  }
+
+  /// The person signs in again from the screen's own action, as the same account, and the app
+  /// binds the new session.
+  ///
+  /// [whileOpen] runs once the sign-in dialog is up, for something that happens meanwhile, such
+  /// as a return to the foreground.
+  Future<void> signInAgain(
+    WidgetTester tester, {
+    Future<void> Function()? whileOpen,
+  }) async {
+    browser.answer = FakeBrowser.approveOwn;
+    await tester.tap(find.text('Sign in again'));
+    await frames(tester);
+    await whileOpen?.call();
+    await tester.tap(find.widgetWithText(FilledButton, 'Sign in'));
+    await settle(
+      tester,
+      done: () =>
+          find.widgetWithText(FilledButton, 'Sign in').evaluate().isEmpty,
+    );
+    await elapse(tester);
+    await frames(tester);
+  }
 }
