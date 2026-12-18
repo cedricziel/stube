@@ -18,6 +18,15 @@ final class PhotosSearchUnavailable implements Exception {
   String toString() => 'PhotosSearchUnavailable: no search request was sent';
 }
 
+/// A call that went stale before or while it ran: the account session ended or the screen's
+/// search generation moved on. It is a [StateError], so callers that already drop a [StateError]
+/// keep working, and a caller that must tell it from any other [StateError] (a transport that
+/// threw one while everything was current) matches this type and nothing wider.
+final class PhotosSearchStale extends StateError {
+  /// Creates the signal with the reason it went stale.
+  PhotosSearchStale(super.message);
+}
+
 /// One result of a Photos search, as the media grid needs it.
 final class PhotosSearchHit {
   /// Creates a hit for the module-local [assetId].
@@ -65,7 +74,7 @@ final class PhotosSearchPage {
 
   /// Re-runs only the probe of this page, for a retryable [probeFailure]; null otherwise. The
   /// search is never sent again. It is bound to the generation and support the search had: it
-  /// throws a [StateError] without any request once the session or generation changed, a
+  /// throws a [PhotosSearchStale] without any request once the session or generation changed, a
   /// [PhotosSearchUnavailable] once support is lost, and the classified [PhotosSearchFailure]
   /// when it fails again.
   final Future<PhotosSearchEmptiness> Function()? retryProbe;
@@ -238,7 +247,7 @@ class PhotosSearchClient {
   /// signed out.
   ///
   /// A call whose generation the callback advanced is stale from then on and ends with a
-  /// [StateError] that the caller drops, rendering nothing. A callback that leaves the generation
+  /// [PhotosSearchStale] that the caller drops, rendering nothing. A callback that leaves the generation
   /// alone makes the call end with [PhotosSearchFailureKind.reauthenticationRequired] instead.
   final Future<void> Function(AccountSession session)?
   onReauthenticationRequired;
@@ -254,7 +263,7 @@ class PhotosSearchClient {
   ///
   /// An empty or blank query is never sent. Throws [PhotosSearchUnavailable] without a request
   /// when [canSearch] is false, a [FormatException] for a hit whose id is not a Photos asset's,
-  /// and a [StateError] when the session or generation went stale, for a failure as for a success.
+  /// and a [PhotosSearchStale] when the session or generation went stale, for a failure as for a success.
   /// A 200 whose JSON parses but has the wrong shape is a retryable [PhotosSearchFailureKind.generic]
   /// failure of that request, probe included; no other error is converted.
   Future<PhotosSearchPage> search({
@@ -390,9 +399,13 @@ class PhotosSearchClient {
       onReauthenticationRequired?.call(session) ?? Future<void>.value();
 
   void _checkCurrent(bool Function() isFresh) {
-    if (!_isCurrent()) throw StateError('account session is no longer active');
+    if (!_isCurrent()) {
+      throw PhotosSearchStale('account session is no longer active');
+    }
     if (!isFresh()) {
-      throw StateError('request refresh generation is no longer current');
+      throw PhotosSearchStale(
+        'request refresh generation is no longer current',
+      );
     }
   }
 

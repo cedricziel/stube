@@ -83,6 +83,7 @@ class StubeMediaGrid extends StatefulWidget {
     this.onOpen,
     this.canOpen,
     this.onItemShown,
+    this.onRetry,
     super.key,
   });
 
@@ -110,6 +111,11 @@ class StubeMediaGrid extends StatefulWidget {
   /// Reports an item once after each build of its tile, so a caller can load a thumbnail only for
   /// the tiles the grid actually builds. It repeats for a rebuilt tile: the caller deduplicates.
   final ValueChanged<StubeMediaItem>? onItemShown;
+
+  /// Reports a tap on the Retry action of a failed item that cannot be opened ([canOpen] is
+  /// false). That item keeps its non-button tile and gains this one separate action; an item that
+  /// can open retries through [onOpen], and a healthy item has no action.
+  final ValueChanged<StubeMediaItem>? onRetry;
 
   @override
   State<StubeMediaGrid> createState() => _StubeMediaGridState();
@@ -178,6 +184,9 @@ class _StubeMediaGridState extends State<StubeMediaGrid> {
                       onOpen: widget.onOpen == null || !canOpen
                           ? null
                           : () => widget.onOpen!(item),
+                      onRetry: widget.onRetry == null || canOpen || !item.failed
+                          ? null
+                          : () => widget.onRetry!(item),
                     );
                   },
                 ),
@@ -201,6 +210,7 @@ class StubeMediaTile extends StatelessWidget {
     this.canOpen = true,
     this.onTap,
     this.onOpen,
+    this.onRetry,
     super.key,
   });
 
@@ -218,6 +228,10 @@ class StubeMediaTile extends StatelessWidget {
 
   /// Receives a tap in selection mode.
   final VoidCallback? onTap;
+
+  /// Receives a tap on the separate Retry action of a failed picture that cannot open; without
+  /// it the failed mark is only a picture.
+  final VoidCallback? onRetry;
 
   /// Receives a tap that opens the picture.
   final VoidCallback? onOpen;
@@ -281,13 +295,39 @@ class StubeMediaTile extends StatelessWidget {
             fit: StackFit.expand,
             children: <Widget>[
               image,
-              if (item.failed)
+              if (item.failed && onRetry == null)
                 Center(
                   child: ExcludeSemantics(
                     child: StubeIcon(
                       'warning',
                       size: tokens?.iconMd,
                       color: scheme.onSurfaceVariant,
+                    ),
+                  ),
+                ),
+              if (item.failed && onRetry != null)
+                Center(
+                  child: Semantics(
+                    container: true,
+                    button: true,
+                    label: 'Retry thumbnail, ${item.label}',
+                    onTap: onRetry,
+                    child: GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onTap: onRetry,
+                      child: SizedBox(
+                        width: tokens?.touchTarget,
+                        height: tokens?.touchTarget,
+                        child: Center(
+                          child: ExcludeSemantics(
+                            child: StubeIcon(
+                              'warning',
+                              size: tokens?.iconMd,
+                              color: scheme.onSurfaceVariant,
+                            ),
+                          ),
+                        ),
+                      ),
                     ),
                   ),
                 ),
