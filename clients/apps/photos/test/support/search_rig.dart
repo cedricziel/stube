@@ -118,6 +118,9 @@ class SearchRig {
   DiscoverySnapshot? _snapshot;
   final snapshots = StreamController<DiscoverySnapshot>.broadcast(sync: true);
   var retries = 0;
+
+  /// Whether the account session is still the active one; false makes a call stale.
+  var current = true;
   var reauthentications = 0;
   var thumbsActive = 0;
   var thumbsMax = 0;
@@ -196,7 +199,7 @@ class SearchRig {
       createClient: (generation) => PhotosSearchClient(
         session: session,
         httpClient: client,
-        isCurrent: () => true,
+        isCurrent: () => current,
         searchGeneration: () {
           generationSeen = generation();
           return generationSeen!;

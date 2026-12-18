@@ -3,6 +3,8 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:stube_core/stube_core.dart';
 
+import 'photos_search_retry_after.dart';
+
 /// Where one search stands, for the screen to draw.
 enum PhotosSearchPhase {
   /// Nothing was submitted.
@@ -38,10 +40,17 @@ enum PhotosSearchPhase {
 /// the screen.
 class PhotosSearchController extends ChangeNotifier {
   /// Creates the controller over [client], which must read [generation] as its search generation.
-  PhotosSearchController({required this.client});
+  PhotosSearchController({required this.client, DateTime Function()? now})
+    : _now = now ?? DateTime.now;
 
   /// The account-bound client; its `searchGeneration` is [generation].
   final PhotosSearchClient client;
+
+  final DateTime Function() _now;
+
+  /// The one request a server told to wait: its trimmed query, whether it was a continuation, and
+  /// when it may be sent again. Only that request waits; any other query sends at once.
+  ({String query, bool continuation, DateTime until})? _hold;
 
   int _generation = 0;
   var _phase = PhotosSearchPhase.idle;
@@ -95,6 +104,7 @@ class PhotosSearchController extends ChangeNotifier {
   void submit(String raw) {
     final trimmed = raw.trim();
     if (_disposed || trimmed.isEmpty || busy) return;
+    if (_held(trimmed, continuation: false)) return;
     _generation++;
     _query = trimmed;
     _reset();
@@ -108,10 +118,13 @@ class PhotosSearchController extends ChangeNotifier {
   void retry() {
     if (_disposed || busy) return;
     if (_probePage?.retryProbe != null && _failure != null) {
+      if (_held(_query, continuation: false)) return;
       unawaited(_retryProbe());
     } else if (_pageFailure?.retryable ?? false) {
+      if (_held(_query, continuation: true)) return;
       unawaited(_page());
     } else if (_phase == PhotosSearchPhase.failed && _failure!.retryable) {
+      if (_held(_query, continuation: false)) return;
       _phase = PhotosSearchPhase.loading;
       _failure = null;
       notifyListeners();
@@ -142,6 +155,32 @@ class PhotosSearchController extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Whether the server told this request to wait and the wait is not over.
+  bool _held(String query, {required bool continuation}) {
+    final hold = _hold;
+    if (hold == null) return false;
+    if (!_now().isBefore(hold.until)) {
+      _hold = null;
+      return false;
+    }
+    return hold.query == query && hold.continuation == continuation;
+  }
+
+  /// Remembers a Retry-After of [failure] for the request that got it, clamped so no wait outlives
+  /// [photosSearchRetryAfterCap]; a failure without one (or with a zero one) holds nothing.
+  void _holdFor(PhotosSearchFailure failure, {required bool continuation}) {
+    final cause = failure.cause;
+    final wait = clampRetryAfter(
+      failure.retryAfter ?? (cause is StubeProblem ? cause.retryAfter : null),
+    );
+    if (wait == null || wait <= Duration.zero) return;
+    _hold = (
+      query: _query,
+      continuation: continuation,
+      until: _now().add(wait),
+    );
+  }
+
   void _reset() {
     _hits.clear();
     _nextCursor = null;
@@ -164,6 +203,7 @@ class PhotosSearchController extends ChangeNotifier {
         _phase = PhotosSearchPhase.results;
       } else if (page.probeFailure case final probe?) {
         _probePage = page;
+        _holdFor(probe, continuation: false);
         _fail(probe);
       } else {
         _phase = page.emptiness == PhotosSearchEmptiness.disabled
@@ -172,6 +212,7 @@ class PhotosSearchController extends ChangeNotifier {
       }
     } on PhotosSearchFailure catch (failure) {
       if (_stale(generation)) return;
+      _holdFor(failure, continuation: false);
       _fail(failure);
     } on Object catch (error, stack) {
       if (_stale(generation)) return;
@@ -200,6 +241,7 @@ class PhotosSearchController extends ChangeNotifier {
           : PhotosSearchPhase.noMatches;
     } on PhotosSearchFailure catch (failure) {
       if (_stale(generation)) return;
+      _holdFor(failure, continuation: false);
       _fail(failure);
     } on Object catch (error, stack) {
       if (_stale(generation)) return;
@@ -228,7 +270,15 @@ class PhotosSearchController extends ChangeNotifier {
       if (failure.kind == PhotosSearchFailureKind.invalidCursor) {
         _invalidCursor = true;
         _nextCursor = null;
+      } else if (failure.kind == PhotosSearchFailureKind.denied ||
+          failure.kind == PhotosSearchFailureKind.reauthenticationRequired) {
+        // Access is gone for the whole search, not for one page: nothing stays that the server may
+        // no longer show, and whatever is still in flight for it is dropped.
+        _generation++;
+        _reset();
+        _fail(failure);
       } else {
+        _holdFor(failure, continuation: true);
         _pageFailure = failure;
       }
     } on Object catch (error, stack) {
@@ -242,9 +292,10 @@ class PhotosSearchController extends ChangeNotifier {
     _settled();
   }
 
-  /// A call that never left: support or the session was lost before the send.
+  /// A call that never left, or went stale: support was lost, or the session or generation
+  /// changed. Any other error, a `StateError` of the transport included, is not this.
   bool _cannotSend(Object error) =>
-      error is PhotosSearchUnavailable || error is StateError;
+      error is PhotosSearchUnavailable || error is PhotosSearchStale;
 
   /// An error that is not a request failure is a programming error: it is reported, never
   /// swallowed, and the person gets a retry for the one request instead of a stuck screen or a
