@@ -8,7 +8,6 @@ import 'package:stube_ui/stube_ui.dart';
 
 import 'owner_albums_section.dart';
 import 'photos_library_navigation.dart';
-import 'touch_target.dart';
 
 /// A saved account offered by the signed-in account picker.
 typedef SignedInAccountChoice = ({

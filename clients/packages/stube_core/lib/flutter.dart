@@ -14,6 +14,7 @@ import 'package:path_provider/path_provider.dart';
 import 'src/oauth_client.dart';
 import 'src/secret_store.dart';
 
+export 'src/app_storage.dart';
 export 'src/oauth_client.dart' show BrowserAuthenticator;
 export 'src/secret_store.dart' show SecretStore;
 
