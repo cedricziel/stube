@@ -46,13 +46,150 @@ Uri? moduleAppUrl(Uri serverOrigin, String moduleId) {
   return canonicalOrigin(serverOrigin).replace(pathSegments: ['app', moduleId]);
 }
 
-/// Settings → Modules (mobile-apps design D10, guideline 4.7.4): every enabled module with its
-/// name, icon, version, how the app runs it and its link base, and an "Open in browser" action.
+/// One module's name, icon, version, mode, link base and "Open in browser" action: the row of the
+/// Modules index and the page of a destination the app cannot host yet (mobile-apps D10).
 ///
-/// [modules] is `ModulesPage.items` of `GET /household/modules`; a module that is not enabled
-/// is not listed. [hostModeOf] states what the app can actually do for each module, so the index
-/// never claims native or web support the app lacks. Needs the Stube theme above it.
-class ModulesIndex extends StatefulWidget {
+/// It owns the open attempt's state (opening, failed, try again) for [module] alone, so a module
+/// that leaves the list takes its failed-open message with it. Needs the Stube theme above it.
+class ModuleBrowserRow extends StatefulWidget {
+  /// Creates the row for [module] on the signed-in server at [serverOrigin].
+  const ModuleBrowserRow({
+    required this.module,
+    required this.serverOrigin,
+    required this.mode,
+    required this.openInBrowser,
+    super.key,
+  });
+
+  /// The module as the server returned it.
+  final ModuleItem module;
+
+  /// The signed-in server's origin; the link stays on it.
+  final Uri serverOrigin;
+
+  /// How the app runs the module.
+  final ModuleHostMode mode;
+
+  /// Opens the link in the platform browser.
+  final ModuleBrowserLauncher openInBrowser;
+
+  /// The name the module's navigation entry gives it, or its id.
+  static String nameOf(ModuleItem module) =>
+      moduleDestination(module)?.name ?? module.id;
+
+  @override
+  State<ModuleBrowserRow> createState() => _ModuleBrowserRowState();
+}
+
+class _ModuleBrowserRowState extends State<ModuleBrowserRow> {
+  bool _opening = false;
+  bool _failed = false;
+
+  Uri? get _link => moduleAppUrl(widget.serverOrigin, widget.module.id);
+
+  @override
+  void didUpdateWidget(ModuleBrowserRow old) {
+    super.didUpdateWidget(old);
+    if (moduleAppUrl(old.serverOrigin, old.module.id) != _link) _failed = false;
+  }
+
+  Future<void> _open(Uri url) async {
+    setState(() {
+      _opening = true;
+      _failed = false;
+    });
+    var opened = false;
+    try {
+      opened = await widget.openInBrowser(url);
+    } on Object {
+      opened = false;
+    }
+    if (!mounted) return;
+    setState(() {
+      _opening = false;
+      _failed = !opened;
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final tokens = theme.extension<StubeTokens>()!;
+    final quiet = theme.textTheme.bodySmall?.copyWith(
+      color: theme.colorScheme.onSurfaceVariant,
+    );
+    final name = ModuleBrowserRow.nameOf(widget.module);
+    final icon = moduleDestination(widget.module)?.icon ?? StubeIcon.fallback;
+    final url = _link;
+    return Padding(
+      padding: EdgeInsets.symmetric(
+        horizontal: tokens.space4,
+        vertical: tokens.space2,
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          MergeSemantics(
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                StubeIcon(icon),
+                SizedBox(width: tokens.space3),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: <Widget>[
+                      Text(name, style: theme.textTheme.titleMedium),
+                      Text(
+                        '${widget.mode.label} · Version ${widget.module.version}',
+                        style: quiet,
+                      ),
+                      if (url != null) Text(url.toString(), style: quiet),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+          if (url != null)
+            TextButton(
+              onPressed: _opening ? null : () => _open(url),
+              child: Semantics(
+                label: 'Open $name in browser',
+                excludeSemantics: true,
+                child: const Text('Open in browser'),
+              ),
+            ),
+          if (_failed)
+            Semantics(
+              liveRegion: true,
+              child: StubeMessageBlock.error(
+                message: "$name couldn't be opened in the browser.",
+              ),
+            ),
+          if (_failed && url != null)
+            TextButton(
+              onPressed: _opening ? null : () => _open(url),
+              child: Semantics(
+                label: 'Try again with $name',
+                excludeSemantics: true,
+                child: const Text('Try again'),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Settings → Modules (mobile-apps design D10, guideline 4.7.4): every enabled module, as a
+/// [ModuleBrowserRow].
+///
+/// [modules] is the household's module list from `GET /household/modules`; a module that is not
+/// enabled is not listed, one without a navigation entry is listed by its id. [hostModeOf] states
+/// what the app can actually do for each module, so the index never claims native or web support
+/// the app lacks. Needs the Stube theme above it.
+class ModulesIndex extends StatelessWidget {
   /// Creates the index for the signed-in server at [serverOrigin].
   const ModulesIndex({
     required this.modules,
@@ -75,39 +212,14 @@ class ModulesIndex extends StatefulWidget {
   final ModuleBrowserLauncher openInBrowser;
 
   @override
-  State<ModulesIndex> createState() => _ModulesIndexState();
-}
-
-class _ModulesIndexState extends State<ModulesIndex> {
-  final Set<String> _opening = <String>{};
-  final Set<String> _failed = <String>{};
-
-  Future<void> _open(String id, Uri url) async {
-    setState(() {
-      _opening.add(id);
-      _failed.remove(id);
-    });
-    var opened = false;
-    try {
-      opened = await widget.openInBrowser(url);
-    } on Object {
-      opened = false;
-    }
-    if (!mounted) return;
-    setState(() {
-      _opening.remove(id);
-      if (!opened) _failed.add(id);
-    });
-  }
-
-  @override
   Widget build(BuildContext context) {
-    final rows =
-        widget.modules
-            .where((module) => module.enabled)
-            .map(_Entry.new)
-            .toList()
-          ..sort();
+    final rows = modules.where((module) => module.enabled).toList()
+      ..sort((a, b) {
+        final byName = ModuleBrowserRow.nameOf(a)
+            .toLowerCase()
+            .compareTo(ModuleBrowserRow.nameOf(b).toLowerCase());
+        return byName != 0 ? byName : a.id.compareTo(b.id);
+      });
     if (rows.isEmpty) {
       return const StubeEmptyState(
         title: 'No modules are turned on',
@@ -117,135 +229,15 @@ class _ModulesIndexState extends State<ModulesIndex> {
     }
     return ListView(
       children: <Widget>[
-        for (final entry in rows)
-          _ModuleRow(
-            key: ValueKey<String>(entry.module.id),
-            name: entry.name,
-            icon: entry.icon,
-            version: entry.module.version,
-            mode: widget.hostModeOf(entry.module),
-            link: moduleAppUrl(widget.serverOrigin, entry.module.id),
-            failed: _failed.contains(entry.module.id),
-            opening: _opening.contains(entry.module.id),
-            onOpen: (url) => _open(entry.module.id, url),
+        for (final module in rows)
+          ModuleBrowserRow(
+            key: ValueKey<String>(module.id),
+            module: module,
+            serverOrigin: serverOrigin,
+            mode: hostModeOf(module),
+            openInBrowser: openInBrowser,
           ),
       ],
-    );
-  }
-}
-
-/// A listed module with the name and icon its navigation entry gives it.
-class _Entry implements Comparable<_Entry> {
-  _Entry(this.module);
-
-  final ModuleItem module;
-
-  Map<String, Object?>? get _nav {
-    final nav = module.surface?['nav'];
-    return nav is Map<String, Object?> ? nav : null;
-  }
-
-  String get name {
-    final name = _nav?['name'];
-    return name is String && name.isNotEmpty ? name : module.id;
-  }
-
-  String get icon {
-    final icon = _nav?['icon'];
-    return icon is String ? icon : StubeIcon.fallback;
-  }
-
-  @override
-  int compareTo(_Entry other) {
-    final byName = name.toLowerCase().compareTo(other.name.toLowerCase());
-    return byName != 0 ? byName : module.id.compareTo(other.module.id);
-  }
-}
-
-class _ModuleRow extends StatelessWidget {
-  const _ModuleRow({
-    required this.name,
-    required this.icon,
-    required this.version,
-    required this.mode,
-    required this.link,
-    required this.failed,
-    required this.opening,
-    required this.onOpen,
-    super.key,
-  });
-
-  final String name;
-  final String icon;
-  final String version;
-  final ModuleHostMode mode;
-  final Uri? link;
-  final bool failed;
-  final bool opening;
-  final void Function(Uri url) onOpen;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final tokens = theme.extension<StubeTokens>()!;
-    final quiet = theme.textTheme.bodySmall?.copyWith(
-      color: theme.colorScheme.onSurfaceVariant,
-    );
-    final url = link;
-    return Padding(
-      padding: EdgeInsets.symmetric(
-        horizontal: tokens.space4,
-        vertical: tokens.space2,
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: <Widget>[
-          MergeSemantics(
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: <Widget>[
-                StubeIcon(icon),
-                SizedBox(width: tokens.space3),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: <Widget>[
-                      Text(name, style: theme.textTheme.titleMedium),
-                      Text('${mode.label} · Version $version', style: quiet),
-                      if (url != null) Text(url.toString(), style: quiet),
-                    ],
-                  ),
-                ),
-              ],
-            ),
-          ),
-          if (url != null)
-            TextButton(
-              onPressed: opening ? null : () => onOpen(url),
-              child: Semantics(
-                label: 'Open $name in browser',
-                excludeSemantics: true,
-                child: const Text('Open in browser'),
-              ),
-            ),
-          if (failed)
-            Semantics(
-              liveRegion: true,
-              child: StubeMessageBlock.error(
-                message: "$name couldn't be opened in the browser.",
-              ),
-            ),
-          if (failed && url != null)
-            TextButton(
-              onPressed: opening ? null : () => onOpen(url),
-              child: Semantics(
-                label: 'Try again with $name',
-                excludeSemantics: true,
-                child: const Text('Try again'),
-              ),
-            ),
-        ],
-      ),
     );
   }
 }
