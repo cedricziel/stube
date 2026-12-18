@@ -34,3 +34,4 @@ export 'src/server_registry.dart';
 export 'src/server_storage.dart';
 export 'src/sign_out.dart';
 export 'src/token_manager.dart';
+export 'src/webview_handoff_client.dart';
