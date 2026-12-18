@@ -485,12 +485,14 @@ void main() {
           'the picture',
         );
 
-        // The thumbnail of the opened result is denied while its preview is open.
+        // The thumbnail of the opened result is denied while its preview is open: the asset is
+        // gone, so the preview closes at once and there is no tile to return to.
         thumb.complete(searchProblem(403, 'forbidden'));
         await rig.until(() => tile(1).evaluate().isEmpty, 'the tile to go');
-        expect(shown(), findsOneWidget, reason: 'the preview itself was fine');
-
-        await backFromPreview(tester);
+        await rig.until(
+          () => shown().evaluate().isEmpty,
+          'the preview to close',
+        );
         await rig.until(
           () => focusedLabel() == 'photos-search-results-heading',
           'focus on the results heading',
@@ -961,6 +963,293 @@ void main() {
       }
       expect(rig.searches, hasLength(1));
     });
+  });
+
+  group('a denial of either rendition', () {
+    final held = <int, Completer<http.Response>>{};
+
+    Iterable<http.Request> thumbsOf(int n) =>
+        rig.thumbs.where((r) => r.url.path.contains(searchAssetUuid(n)));
+
+    /// A picture of its own per asset, so no two assets share a cache entry.
+    http.Response pictureOf(http.Request request) {
+      final n = [
+        for (var n = 0; n < 10; n++)
+          if (request.url.path.contains(searchAssetUuid(n))) n,
+      ].single;
+      return http.Response.bytes([...searchPng, n], 200);
+    }
+
+    /// Holds the thumbnails of [numbers]; every other one is answered at once.
+    void holdThumbs(Iterable<int> numbers) {
+      held
+        ..clear()
+        ..addEntries([for (final n in numbers) MapEntry(n, Completer())]);
+      rig.thumbnail = (request) {
+        for (final entry in held.entries) {
+          if (request.url.path.contains(searchAssetUuid(entry.key))) {
+            return entry.value.future;
+          }
+        }
+        return Future.value(pictureOf(request));
+      };
+    }
+
+    /// Five results; the held thumbnails stay pending.
+    Future<void> found(WidgetTester tester) async {
+      rig.answer = (_) async => searchPage(0, 5);
+      await tester.enterText(find.byType(TextField), 'sunset');
+      await tester.testTextInput.receiveAction(TextInputAction.search);
+      await rig.until(() => tile(4).evaluate().isNotEmpty, 'the results');
+    }
+
+    Future<void> openWithPicture(WidgetTester tester, int n) async {
+      await openPreview(tester, n);
+      await rig.until(() => shownImage().evaluate().isNotEmpty, 'the picture');
+    }
+
+    Future<void> goneWithFocusOnHeading(WidgetTester tester, int n) async {
+      await rig.until(() => shown().evaluate().isEmpty, 'the preview to close');
+      await rig.until(() => tile(n).evaluate().isEmpty, 'the tile to go');
+      await rig.until(
+        () => focusedLabel() == 'photos-search-results-heading',
+        'focus on the results heading',
+      );
+    }
+
+    testWidgets(
+      'photos_search_thumbnail_denial_after_the_preview_opened_closes_that_preview_and_removes_only_that_asset',
+      (tester) async {
+        await open(tester);
+        holdThumbs([1, 2]);
+        rig.preview = (request) async => pictureOf(request);
+        await found(tester);
+
+        for (final (n, status, type) in [
+          (1, 403, 'forbidden'),
+          (2, 404, 'not-found'),
+        ]) {
+          await openWithPicture(tester, n);
+          final picture = shownProvider(tester);
+          final others = rig.thumbs.length;
+          final asked = rig.previews.length;
+
+          held[n]!.complete(searchProblem(status, type));
+          await goneWithFocusOnHeading(tester, n);
+
+          await rig.until(() => !cached(picture), 'the picture to be evicted');
+          expect(previewsOf(n), hasLength(1));
+          expect(rig.previews, hasLength(asked));
+          expect(rig.thumbs.length, others, reason: 'nothing else was asked');
+          expect(tile(0), findsOneWidget);
+          expect(tile(3), findsOneWidget);
+          expect(tile(4), findsOneWidget);
+          expect(rig.searches, hasLength(1));
+          expect(rig.reauthentications, 0);
+        }
+        expect(tile(1), findsNothing);
+        expect(tile(2), findsNothing);
+      },
+    );
+
+    testWidgets(
+      'photos_search_thumbnail_denial_while_the_preview_is_pending_means_it_never_shows_and_its_late_bytes_are_discarded',
+      (tester) async {
+        final semantics = tester.ensureSemantics();
+        await open(tester);
+        holdThumbs([1]);
+        await found(tester);
+        final body = Completer<http.Response>();
+        var delivered = false;
+        rig.preview = (_) async {
+          final response = await body.future;
+          delivered = true;
+          return response;
+        };
+
+        await openPreview(tester, 1);
+        await rig.until(() => previewsOf(1).isNotEmpty, 'the request');
+        held[1]!.complete(searchProblem(403, 'forbidden'));
+        await goneWithFocusOnHeading(tester, 1);
+
+        body.complete(http.Response.bytes(searchPng, 200));
+        await rig.until(() => delivered, 'the late bytes');
+        await tester.pump(const Duration(seconds: 1));
+        expect(shown(skipOffstage: false), findsNothing);
+        expect(
+          find.byType(Image).evaluate().where((e) {
+            final image = e.widget as Image;
+            return image.semanticLabel == 'Photo 1';
+          }),
+          isEmpty,
+        );
+        expect(find.bySemanticsLabel(RegExp(r'^Photo 1$')), findsNothing);
+        expect(tile(1), findsNothing);
+        expect(previewsOf(1), hasLength(1), reason: 'no second request');
+        expect(thumbsOf(1), hasLength(1));
+        semantics.dispose();
+      },
+    );
+
+    testWidgets(
+      'photos_search_preview_denial_evicts_the_thumbnail_and_discards_its_late_body',
+      (tester) async {
+        await open(tester);
+        holdThumbs([1]);
+        rig.preview = (request) async =>
+            request.url.path.contains(searchAssetUuid(1)) ||
+                request.url.path.contains(searchAssetUuid(2))
+            ? searchProblem(403, 'forbidden')
+            : pictureOf(request);
+        await found(tester);
+        await rig.until(
+          () => tester.widget<StubeMediaTile>(tile(2)).item.thumb != null,
+          'the thumbnail of photo 2',
+        );
+        final decoded = tester.widget<StubeMediaTile>(tile(2)).item.thumb!;
+        expect(cached(decoded), isTrue);
+
+        // Photo 1: its thumbnail is still in flight when its preview is denied.
+        await tester.tap(tile(1));
+        await goneWithFocusOnHeading(tester, 1);
+        held[1]!.complete(http.Response.bytes(searchPng, 200));
+        await tester.pump(const Duration(seconds: 1));
+        expect(
+          tile(1),
+          findsNothing,
+          reason: 'the late thumbnail is discarded',
+        );
+        expect(thumbsOf(1), hasLength(1));
+
+        // Photo 2: its thumbnail is complete and decoded; the denial evicts it.
+        await tester.tap(tile(2));
+        await goneWithFocusOnHeading(tester, 2);
+        await rig.until(() => !cached(decoded), 'the thumbnail to be evicted');
+        expect(tile(2), findsNothing);
+        expect(thumbsOf(2), hasLength(1));
+        expect(previewsOf(1), hasLength(1));
+        expect(previewsOf(2), hasLength(1));
+      },
+    );
+
+    testWidgets(
+      'photos_search_a_denied_asset_is_never_asked_for_again_and_a_stale_tile_action_does_nothing',
+      (tester) async {
+        await open(tester);
+        holdThumbs([1]);
+        await found(tester);
+        final stale = tester.widget<StubeMediaTile>(tile(1)).onOpen!;
+        await openPreview(tester, 1);
+        held[1]!.complete(searchProblem(404, 'not-found'));
+        await goneWithFocusOnHeading(tester, 1);
+        final thumbs = rig.thumbs.length;
+        final previews = rig.previews.length;
+
+        stale();
+        await tester.pump(const Duration(milliseconds: 500));
+        expect(shown(skipOffstage: false), findsNothing);
+        for (var i = 0; i < 3; i++) {
+          await tester.drag(find.byType(StubeMediaGrid), const Offset(0, -300));
+          await tester.pump(const Duration(milliseconds: 300));
+          await tester.drag(find.byType(StubeMediaGrid), const Offset(0, 300));
+          await tester.pump(const Duration(milliseconds: 300));
+        }
+        await rig.until(() => true, 'nothing');
+        expect(rig.thumbs.length, thumbs, reason: 'never asked for again');
+        expect(rig.previews.length, previews, reason: 'never asked for again');
+        expect(thumbsOf(1), hasLength(1));
+        expect(previewsOf(1), hasLength(1));
+        expect(tile(1), findsNothing);
+      },
+    );
+
+    testWidgets(
+      'photos_search_denying_another_asset_leaves_an_open_preview_open',
+      (tester) async {
+        await open(tester);
+        holdThumbs([3]);
+        await found(tester);
+        await openWithPicture(tester, 2);
+
+        held[3]!.complete(searchProblem(403, 'forbidden'));
+        await rig.until(() => tile(3).evaluate().isEmpty, 'the tile to go');
+        await tester.pump(const Duration(milliseconds: 500));
+        expect(shown(), findsOneWidget, reason: 'the open preview stays');
+        expect(shownImage(), findsOneWidget);
+        expect(previewsOf(2), hasLength(1));
+
+        await backFromPreview(tester);
+        await rig.until(
+          () => focusedTile()?.item.id == searchAssetUuid(2),
+          'focus on the opened tile',
+        );
+        expect(tile(3), findsNothing);
+        expect(tile(4), findsOneWidget);
+      },
+    );
+
+    testWidgets(
+      'photos_search_late_denials_and_bodies_after_back_or_disposal_are_discarded',
+      (tester) async {
+        await open(tester);
+        holdThumbs([1, 2]);
+        await found(tester);
+        final body = Completer<http.Response>();
+        rig.preview = (_) => body.future;
+
+        // After Back: the preview was closed, the thumbnail is then denied.
+        await openPreview(tester, 1);
+        await rig.until(() => previewsOf(1).isNotEmpty, 'the request');
+        await backFromPreview(tester);
+        held[1]!.complete(searchProblem(403, 'forbidden'));
+        await rig.until(() => tile(1).evaluate().isEmpty, 'the tile to go');
+        body.complete(http.Response.bytes(searchPng, 200));
+        await tester.pump(const Duration(seconds: 1));
+        expect(shown(skipOffstage: false), findsNothing);
+        expect(previewsOf(1), hasLength(1));
+        expect(thumbsOf(1), hasLength(1));
+
+        // After disposal: the screen is gone when the denial arrives.
+        await tester.pumpWidget(
+          MaterialApp(theme: StubeTheme.light(), home: const SizedBox()),
+        );
+        held[2]!.complete(searchProblem(404, 'not-found'));
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 50)),
+        );
+        await tester.pump(const Duration(seconds: 1));
+        expect(tester.takeException(), isNull);
+        expect(find.byType(StubeMediaTile), findsNothing);
+      },
+    );
+
+    testWidgets(
+      'photos_search_untyped_and_derivative_unavailable_thumbnail_failures_keep_the_item',
+      (tester) async {
+        await open(tester);
+        rig.thumbnail = (request) async =>
+            request.url.path.contains(searchAssetUuid(1))
+            ? http.Response('', 403)
+            : request.url.path.contains(searchAssetUuid(2))
+            ? http.Response('', 404)
+            : request.url.path.contains(searchAssetUuid(3))
+            ? searchProblem(404, 'derivative-unavailable')
+            : http.Response.bytes(searchPng, 200);
+        await found(tester);
+        for (final n in [1, 2, 3]) {
+          await rig.until(
+            () => tester.widget<StubeMediaTile>(tile(n)).item.failed,
+            'photo $n to show it failed',
+          );
+        }
+        await tester.pump(const Duration(seconds: 1));
+        for (final n in [1, 2, 3]) {
+          expect(tile(n), findsOneWidget, reason: 'photo $n stays');
+          expect(thumbsOf(n), hasLength(1));
+        }
+        expect(previewsOf(1), isEmpty);
+      },
+    );
   });
 
   group('foreground', () {
