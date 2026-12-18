@@ -90,7 +90,11 @@ No CloudEvents are produced or consumed by the client. The server already emits 
 
 ### D4: Hashing needs a streaming BLAKE3 that does not exist yet
 
-No BLAKE3 exists in the clients (`mobile-apps` 12.2 is unbuilt). Group 1 builds a streaming hasher behind an interface in `stube_core` (additive SDK piece; no break). Pure Dart or FFI is chosen by a benchmark on a mid-range Android device and a recent iPhone. The hasher runs in the app, not in the iOS extension. `mobile-apps` 12.2 later reuses it.
+No BLAKE3 exists in the clients (`mobile-apps` 12.2 is unbuilt). Group 1 builds a streaming hasher behind an interface in `stube_core` (additive SDK piece; no break): `Blake3Hasher` takes the input in pieces of any size and `finalizeHex()` returns the standard digest as **lowercase** hexadecimal, so tasks 2.1 and 2.3 can pass it straight to `blobs/check` and `assets/lookup`, which take lowercase hashes. It is pure Dart (`package:hashlib`) for now, chosen over `blake3_dart` (one-shot API only, no streaming) and over a native build (no existing native BLAKE3 dependency, and a toolchain cost nobody has asked for yet). The hasher runs in the app, not in the iOS extension. `mobile-apps` 12.2 later reuses it.
+
+Measured on a MacBook with an Apple M-series chip (single thread, 64 KiB reads of one reused buffer), not on a phone: compiled ahead of time 248 MiB/s (1 GiB) and 249 MiB/s (4 GiB), JIT 171 MiB/s, resident memory 13 to 16 MiB for both the 1 GiB and the 4 GiB input. For reference, the native Rust `blake3` crate on the same machine does 1683 MiB/s. Phone numbers are a release gate (task 8.2), not part of group 1, and a native implementation is revisited only if that measurement shows it is needed.
+
+The engine hashes between reads without blocking the UI and stops when cancelled: it hashes one piece, yields to the event loop, checks cancellation, and reads the next, so an interface this small (`update` per piece) is enough. Whether that needs a background isolate is an implementation choice, decided by the measured behaviour in task 2.1, not fixed here.
 
 ### D5: The landing folder, and the 409
 
