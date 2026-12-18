@@ -18,6 +18,7 @@ class StubeMediaItem {
     this.video = false,
     this.favourite = false,
     this.duration,
+    this.failed = false,
   });
 
   /// The object's global id.
@@ -42,10 +43,14 @@ class StubeMediaItem {
   /// when it is positive; see [formatMediaDuration].
   final Duration? duration;
 
-  /// What a screen reader announces for the item, once: the caption, "video", the spoken length
-  /// of a video that has one, and "favourite".
+  /// Whether the thumbnail could not be loaded; the tile then says so, in a warning and in words.
+  final bool failed;
+
+  /// What a screen reader announces for the item, once: the caption, "couldn't load" for a failed
+  /// thumbnail, "video", the spoken length of a video that has one, and "favourite".
   String get label => <String>[
     ?caption,
+    if (failed) "couldn't load",
     if (video) 'video',
     if (video) ?speakMediaDuration(duration),
     if (favourite) 'favourite',
@@ -77,6 +82,7 @@ class StubeMediaGrid extends StatefulWidget {
     this.onTap,
     this.onOpen,
     this.canOpen,
+    this.onItemShown,
     super.key,
   });
 
@@ -100,6 +106,10 @@ class StubeMediaGrid extends StatefulWidget {
 
   /// Whether this item can be opened outside selection mode; defaults to all items.
   final bool Function(StubeMediaItem item)? canOpen;
+
+  /// Reports an item once after each build of its tile, so a caller can load a thumbnail only for
+  /// the tiles the grid actually builds. It repeats for a rebuilt tile: the caller deduplicates.
+  final ValueChanged<StubeMediaItem>? onItemShown;
 
   @override
   State<StubeMediaGrid> createState() => _StubeMediaGridState();
@@ -152,6 +162,11 @@ class _StubeMediaGridState extends State<StubeMediaGrid> {
                   (context, index) {
                     final item = section.items[index];
                     final canOpen = widget.canOpen?.call(item) ?? true;
+                    if (widget.onItemShown case final shown?) {
+                      WidgetsBinding.instance.addPostFrameCallback(
+                        (_) => shown(item),
+                      );
+                    }
                     return StubeMediaTile(
                       item: item,
                       selected: widget.selected.contains(item.id),
@@ -266,6 +281,16 @@ class StubeMediaTile extends StatelessWidget {
             fit: StackFit.expand,
             children: <Widget>[
               image,
+              if (item.failed)
+                Center(
+                  child: ExcludeSemantics(
+                    child: StubeIcon(
+                      'warning',
+                      size: tokens?.iconMd,
+                      color: scheme.onSurfaceVariant,
+                    ),
+                  ),
+                ),
               if (item.favourite)
                 Align(
                   alignment: Alignment.topLeft,
