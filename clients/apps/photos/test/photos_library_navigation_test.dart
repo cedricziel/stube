@@ -264,10 +264,11 @@ void main() {
     await tester.pumpWidget(_app());
     await tester.drag(find.byType(ListView), const Offset(0, -1000));
     await tester.pumpAndSettle();
-    final before = tester
-        .state<ScrollableState>(find.byType(Scrollable))
-        .position
-        .pixels;
+    final libraryScroll = find.descendant(
+      of: find.byType(ListView),
+      matching: find.byType(Scrollable),
+    );
+    final before = tester.state<ScrollableState>(libraryScroll).position.pixels;
     expect(before, greaterThan(500));
 
     await tester.tap(find.text('Albums'));
@@ -275,10 +276,7 @@ void main() {
     await tester.tap(find.text('Library'));
     await tester.pumpAndSettle();
 
-    final after = tester
-        .state<ScrollableState>(find.byType(Scrollable))
-        .position
-        .pixels;
+    final after = tester.state<ScrollableState>(libraryScroll).position.pixels;
     expect(after, before);
     expect(find.text('Photo 0'), findsNothing);
   });

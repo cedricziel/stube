@@ -51,9 +51,10 @@ dart-check:
 check-dart-visuals:
 	python3 scripts/check-dart-visuals.py
 
+# `architecture` owns the full scripts/tests suite.
 spec-check:
 	openspec validate --all --strict
-	python3 -m unittest discover -s scripts/tests
+	python3 -m unittest discover -s scripts/tests -p test_check_requires.py
 	python3 scripts/check-requires.py
 
 # Web workspace (design D1, D26). Node and pnpm versions come from .nvmrc and package.json.

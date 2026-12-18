@@ -217,7 +217,7 @@ Requires: client-architecture group 21 ("Desktop persistence, deep links and upd
 Requires: mobile-apps group 4 ("stube_ui: layout and list components (scope `ui`)").
 
 - [x] 30.1 Keep the content and navigation state stable as `StubeScaffold` changes the bar or rail based on available width. Prove with `same_ipad_window_crossing_breakpoint_keeps_route_focus_and_back_stack` and `compact_iphone_keeps_more_navigation`.
-- [ ] 30.2 Use shared focus, keyboard, and pointer handling across layouts. Prove with `escape_restores_focus_after_resize`, `primary_actions_work_without_hover`, and `adaptive_layout_at_200_percent_text_keeps_visible_controls`.
+- [x] 30.2 Use shared focus, keyboard, and pointer handling across layouts. Prove with `escape_restores_focus_after_resize`, `primary_actions_work_without_hover`, and `adaptive_layout_at_200_percent_text_keeps_visible_controls`.
 
 ## 31. iPad Files browser and operations (scope `ui`)
 

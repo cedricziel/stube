@@ -125,6 +125,16 @@ An account SHALL be able to list the households it is a member of through `GET /
 - **WHEN** the request carries no valid token
 - **THEN** the response is 401 with problem type `urn:stube:problem:unauthenticated`
 
+#### Scenario: Token without `core:read`
+
+- **WHEN** a member calls `GET /api/v1/me/households` with a token that carries neither `core:read` nor `instance:admin`
+- **THEN** the response is 403 `insufficient_scope` naming `core:read` and lists no household
+
+#### Scenario: Generated client decodes the list
+
+- **WHEN** a client generated from the `OpenAPI` document decodes the body of `GET /api/v1/me/households`
+- **THEN** the `OpenAPI` response is `MyHouseholds` (`items`, `next_cursor`) of `MyHousehold` (`id`, `name`, `role`, `current`, all required), each item exposes those fields typed, and the documented names equal the names on the wire
+
 ### Requirement: Current session
 
 `GET /api/v1/me/session` SHALL return exactly `{account_id, household_id, role, client_id, scopes, kind}` for the presented token. The MCP tool `core_whoami` (served by `mcp-host`) returns the same object for the same principal.
