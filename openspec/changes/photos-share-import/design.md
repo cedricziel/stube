@@ -74,13 +74,21 @@ Alternative considered and rejected: add a "shared" device to the ledger. It wou
 
 A drift database per `(server, account)`, in the app's private storage, schema version 1. A newer schema is refused rather than migrated down.
 
-- `import_batch(id, created_at, confirmed_at, server, account, household_id, album_id NULL, album_role NULL, album_ack, landing_folder NULL, state, reason, attention_since NULL)`
-- `import_item(id, batch_id, group_id NULL, part ('single'|'still'|'motion'), staged_name, display_name, media_type, size, blake3 NULL, state, reason, upload_key NULL, create_key, create_key_rename NULL, add_key, file_id NULL, asset_id NULL, album_added, attempts, next_attempt_at)`
-- `landing_folder(id, folder_id, name, created_at, verified_at)`, one current row per account (D5)
+- `import_batch(id, created_at, confirmed_at, server, account, household_id, album_id NULL, album_role NULL, album_ack, landing_folder NULL, state, reason, attention_since NULL)`; `state` defaults to `'staged'` and has no `CHECK`, because groups 2 and 3 define the batch states
+- `import_item(id, batch_id, group_id NULL, part ('single'|'still'|'motion'), staged_name, display_name, media_type, size, blake3 NULL, state, reason, upload_key NULL, upload_path NULL, create_key, create_key_rename NULL, add_key, file_id NULL, asset_id NULL, album_added, attempts, next_attempt_at, key_replaced NULL)`; `upload_path` is the server path of the created upload (the uploader's resume state needs it next to `upload_key`); `key_replaced` is a fixed code naming the last deliberate key replacement or restage
+- `landing_folder(id, server, account, household_id, folder_id, name, created_at, verified_at)`, `UNIQUE(server, account, household_id)`: one current row per account and household (D5). The scope columns let opening a file that holds another account's folder be refused structurally
 
 States per item: `staged`, `hashing`, `waiting_network`, `uploading`, `linking`, `waiting_asset`, `adding_to_album`, `done`, plus `held` (needs the person's decision: see D5, D7, D12), `skipped`, `failed`, `cancelled`. `reason` carries the named cause for the UI. There is no silent terminal "expired" state (D12).
 
-An `UploadStateStore` adapter stores the uploader's state in the item row. `create_key`, `create_key_rename` and `add_key` are written before their request is sent, and a key is only ever used for one request body (D5).
+An `UploadStateStore` adapter stores the uploader's state in the item row. `create_key` and `add_key` are drawn when the item row is created, `create_key_rename` the first time the rename body is needed, and every key is stored before its request is sent.
+
+**A key is stable per request body, not forever per row.** The same body, restarted, retried or resumed, always uses the same key: no normal path rotates one. A key is never shared between two bodies (each key column is unique and a drawn key is checked against every key in the queue). Keys change only through deliberate, named calls that touch nothing else:
+
+- *Changed content.* After the first recorded hash, a different hash or size is refused (`ImportContentChanged`). `restage` is the one way to new bytes: in one transaction it clears the hash, the upload key and path, the rename key, `file_id`, `asset_id`, `album_added` and the attempts, and draws new `create_key` and `add_key`. No key of the old bytes survives next to the new ones.
+- *Changed destination.* `replaceAddKey` gives the album add a new key for a new album. It leaves the file, the upload and the create keys alone.
+- *Authorised recovery.* `replaceCreateKey(body, reason)` replaces the create key of one body, and only after the reconciliation of D5 (`reuseReconciled`, the 422 case) or the person's retry (`userRetry`).
+
+Each deliberate replacement is recorded in `key_replaced`. Replaced keys are not remembered: drawing is 128 random bits, so a retired key is not issued again in practice.
 
 Data portability: the queue is transient client state, not household data. Everything that matters lands in Files and Photos, which stay readable without Stube. No export format is needed.
 
