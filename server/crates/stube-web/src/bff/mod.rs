@@ -10,8 +10,10 @@ use axum::routing::{get, post};
 use http::header::{CACHE_CONTROL, CONTENT_SECURITY_POLICY, CONTENT_TYPE, REFERRER_POLICY};
 use http::{HeaderMap, HeaderValue, StatusCode};
 use stube_db::Db;
+use stube_identity::authn::throttle::Throttle;
 use stube_identity::clock::Clock;
 use stube_identity::web::WebTokenService;
+use stube_sdk::TokenVerifier;
 use stube_sdk::sealer::Sealer;
 use url::Url;
 
@@ -23,6 +25,7 @@ pub use sweeper::WebSessionSweeper;
 mod api;
 mod callback;
 mod flow;
+mod handoff;
 mod login;
 mod logout;
 mod return_to;
@@ -32,12 +35,14 @@ mod sweeper;
 mod switch;
 
 /// The paths the BFF serves.
-pub const PATHS: [&str; 5] = [
+pub const PATHS: [&str; 7] = [
     "/bff/session",
     "/bff/login",
     "/bff/callback",
     "/bff/logout",
     "/bff/household",
+    "/bff/handoff",
+    "/bff/handoff/done",
 ];
 
 const NO_STORE: HeaderValue = HeaderValue::from_static("no-store");
@@ -58,6 +63,10 @@ pub struct BffServices {
     pub modules: Vec<String>,
     /// The clock.
     pub clock: Arc<dyn Clock>,
+    /// Verifies the bearer tokens of the General app's handoff requests.
+    pub verifier: Arc<dyn TokenVerifier>,
+    /// Counts the handoff codes issued per account.
+    throttle: Throttle,
     /// The sessions' access tokens, shared by every clone.
     cache: Arc<api::TokenCache>,
 }
@@ -81,14 +90,17 @@ impl BffServices {
         public_url: Url,
         modules: Vec<String>,
         clock: Arc<dyn Clock>,
+        verifier: Arc<dyn TokenVerifier>,
     ) -> Self {
         Self {
+            throttle: Throttle::new(db.clone()),
             db,
             sealer,
             tokens,
             public_url,
             modules,
             clock,
+            verifier,
             cache: Arc::default(),
         }
     }
@@ -106,6 +118,8 @@ pub(crate) fn router(services: BffServices) -> Router {
         .route("/bff/callback", get(callback::callback))
         .route("/bff/logout", post(logout::logout))
         .route("/bff/household", post(switch::switch))
+        .route("/bff/handoff", post(handoff::create).get(handoff::redeem))
+        .route("/bff/handoff/done", get(handoff::done))
         .with_state(Arc::new(services))
 }
 
@@ -257,6 +271,22 @@ pub(crate) mod testing {
 
     pub(crate) const NOW: i64 = 1_800_000_000;
 
+    /// Knows no token.
+    struct Unauthenticated;
+
+    impl stube_sdk::TokenVerifier for Unauthenticated {
+        fn verify<'a>(
+            &'a self,
+            _: &'a str,
+        ) -> stube_sdk::BoxFuture<'a, Result<stube_sdk::Principal, stube_sdk::Problem>> {
+            Box::pin(async {
+                Err(stube_sdk::Problem::core(
+                    stube_sdk::problem::CoreProblem::Unauthenticated,
+                ))
+            })
+        }
+    }
+
     pub(crate) fn services() -> BffServices {
         services_with_clock().0
     }
@@ -289,6 +319,7 @@ pub(crate) mod testing {
             public_url,
             vec!["files".into(), "music".into()],
             clock.clone(),
+            Arc::new(Unauthenticated),
         );
         (services, clock)
     }

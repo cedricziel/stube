@@ -1,7 +1,7 @@
-//! Deletes expired web sessions (design D16): every hour, past their idle or
-//! absolute expiry, in batches of 1000, each in an `InstanceTx`. A request
-//! already refuses an expired session; the sweeper removes the ones nobody
-//! comes back with.
+//! Deletes expired web sessions (design D16) and expired handoff codes (D28):
+//! every hour, past their idle or absolute expiry, in batches of 1000, each in
+//! an `InstanceTx`. A request already refuses an expired session or code; the
+//! sweeper removes the ones nobody comes back with.
 
 use std::time::Duration;
 
@@ -49,6 +49,34 @@ pub(super) async fn sweep_expired(db: &Db, now: OffsetDateTime) -> Result<u64, D
     }
 }
 
+/// Deletes every handoff code past its expiry at `now`, in batches like
+/// [`sweep_expired`]; returns how many. A request already refuses an expired
+/// code; this removes the ones nobody redeemed.
+///
+/// # Errors
+///
+/// When the database fails; batches committed before stay deleted.
+pub(super) async fn sweep_handoffs(db: &Db, now: OffsetDateTime) -> Result<u64, DbError> {
+    let mut deleted = 0;
+    loop {
+        let mut tx = db.instance_tx().await?;
+        let batch = sqlx::query(
+            "DELETE FROM core.web_handoffs WHERE code_hash IN ( \
+               SELECT code_hash FROM core.web_handoffs WHERE expires_at <= $1 LIMIT $2)",
+        )
+        .bind(now)
+        .bind(i32::from(BATCH))
+        .execute(tx.conn())
+        .await?
+        .rows_affected();
+        tx.commit().await?;
+        deleted += batch;
+        if batch < u64::from(BATCH) {
+            return Ok(deleted);
+        }
+    }
+}
+
 /// The web session sweeper; it stops when dropped.
 #[derive(Debug)]
 pub struct WebSessionSweeper(tokio::task::AbortHandle);
@@ -66,6 +94,10 @@ impl WebSessionSweeper {
                 match sweep_expired(&db, clock.now()).await {
                     Ok(deleted) => tracing::debug!(deleted, "swept expired web sessions"),
                     Err(error) => tracing::warn!(%error, "could not sweep web sessions"),
+                }
+                match sweep_handoffs(&db, clock.now()).await {
+                    Ok(deleted) => tracing::debug!(deleted, "swept expired handoff codes"),
+                    Err(error) => tracing::warn!(%error, "could not sweep handoff codes"),
                 }
             }
         });
@@ -174,5 +206,65 @@ mod tests {
         .unwrap();
         tx.commit().await.unwrap();
         assert_eq!(sweep_expired(db, now).await.unwrap(), 2500);
+    }
+
+    #[tokio::test]
+    async fn sweeper_deletes_expired_codes() {
+        let test_db = TestDb::new().await.unwrap();
+        let db = test_db.db();
+        migrate(
+            db,
+            &[
+                stube_db::core_migrations(),
+                stube_identity::migrations(),
+                crate::migrations(),
+            ],
+        )
+        .await
+        .unwrap();
+        let account = Uuid::now_v7();
+        let mut tx = db.instance_tx().await.unwrap();
+        sqlx::query(
+            "INSERT INTO core.accounts (id, kind, username, display_name, created_at) \
+             VALUES ($1, 'person', 'alice', 'Alice', now())",
+        )
+        .bind(account)
+        .execute(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+
+        let now = OffsetDateTime::from_unix_timestamp(1_800_000_000).unwrap();
+        let insert = |at: OffsetDateTime, count: i32| async move {
+            let mut tx = db.instance_tx().await.unwrap();
+            sqlx::query(
+                "INSERT INTO core.web_handoffs \
+                   (code_hash, account_id, household_id, parent_sid, scopes, expires_at) \
+                 SELECT sha256((random() * i)::text::bytea || i::text::bytea), $1, \
+                   gen_random_uuid(), gen_random_uuid(), '{core:read}', $2 \
+                 FROM generate_series(1, $3) AS i",
+            )
+            .bind(account)
+            .bind(at)
+            .bind(count)
+            .execute(tx.conn())
+            .await
+            .unwrap();
+            tx.commit().await.unwrap();
+        };
+        insert(now + Duration::seconds(1), 2).await;
+        // Expired exactly now, and more than one batch of earlier ones.
+        insert(now, 1).await;
+        insert(now - Duration::minutes(5), 2500).await;
+
+        assert_eq!(sweep_handoffs(db, now).await.unwrap(), 2501);
+        let mut tx = db.instance_tx().await.unwrap();
+        let left: i64 = sqlx::query_scalar("SELECT count(*) FROM core.web_handoffs")
+            .fetch_one(tx.conn())
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+        assert_eq!(left, 2, "unexpired codes stay");
+        assert_eq!(sweep_handoffs(db, now).await.unwrap(), 0);
     }
 }

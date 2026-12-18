@@ -117,6 +117,12 @@ void main() {
     await openSettings(tester);
     expect(find.text('Cabin'), findsOneWidget);
     expect(find.text('Flat'), findsNothing);
+
+    await tester.tap(find.text('Modules'));
+    await tester.pumpAndSettle();
+    expect(find.text('https://home.example.org/app/music'), findsOneWidget);
+    expect(find.text('https://home.example.org/app/files'), findsNothing);
+    expect(server.modulesRequests(), 2);
   });
 
   testWidgets('settings_names_the_current_household_and_the_chooser_marks_it', (

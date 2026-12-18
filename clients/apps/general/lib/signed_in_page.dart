@@ -15,6 +15,7 @@ class SignedInPage extends StatefulWidget {
     required this.onSignedOut,
     this.intro,
     this.household,
+    this.extra,
     super.key,
   });
 
@@ -32,6 +33,9 @@ class SignedInPage extends StatefulWidget {
 
   /// The row that shows and changes the household, between the account and Sign out.
   final Widget? household;
+
+  /// A row below the account, such as the way to Settings → Modules.
+  final Widget? extra;
 
   @override
   State<SignedInPage> createState() => _SignedInPageState();
@@ -118,6 +122,10 @@ class _SignedInPageState extends State<SignedInPage> {
             if (widget.household case final household? when !_busy) ...<Widget>[
               SizedBox(height: tokens.space4),
               household,
+            ],
+            if (widget.extra case final extra? when !_busy) ...<Widget>[
+              SizedBox(height: tokens.space4),
+              extra,
             ],
             if (_notice case final notice?) ...<Widget>[
               SizedBox(height: tokens.space4),

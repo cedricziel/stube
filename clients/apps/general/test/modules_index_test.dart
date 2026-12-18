@@ -304,6 +304,182 @@ void main() {
     });
   }
 
+  group('the_landing_of_a_browser_only_module', () {
+    Future<void> pumpLanding(
+      WidgetTester tester, {
+      ModuleItem? module,
+      String serverName = 'Home',
+      Uri? origin,
+      ModuleBrowserLauncher? launch,
+      bool dark = false,
+      double textScale = 1,
+      Size size = const Size(390, 844),
+    }) {
+      tester.view.physicalSize = size;
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      return tester.pumpWidget(
+        MaterialApp(
+          theme: dark ? StubeTheme.dark() : StubeTheme.light(),
+          builder: (context, child) => MediaQuery(
+            data: MediaQuery.of(context)
+                .copyWith(textScaler: TextScaler.linear(textScale)),
+            child: child!,
+          ),
+          home: Scaffold(
+            body: ModuleBrowserLanding(
+              module: module ?? _module('files', name: 'Files'),
+              serverName: serverName,
+              serverOrigin: origin ?? _origin,
+              openInBrowser: launch ?? (url) async => true,
+            ),
+          ),
+        ),
+      );
+    }
+
+    testWidgets('landing_shows_module_server_and_primary_open', (tester) async {
+      await pumpLanding(
+        tester,
+        module: _module('music', name: 'Music', icon: 'music'),
+      );
+
+      expect(find.text('Music'), findsOneWidget);
+      expect(
+        find.byWidgetPredicate((w) => w is StubeIcon && w.name == 'music'),
+        findsOneWidget,
+      );
+      expect(find.text('Home'), findsOneWidget);
+      expect(find.text('home.example.org'), findsOneWidget);
+      expect(
+        find.widgetWithText(FilledButton, 'Open in browser'),
+        findsOneWidget,
+        reason: 'the primary action, not a text link',
+      );
+      expect(_openButton('Music'), findsOneWidget);
+    });
+
+    testWidgets('landing_says_browser_sign_in_and_household_can_differ', (
+      tester,
+    ) async {
+      await pumpLanding(tester);
+
+      expect(
+        find.textContaining('signs in on its own'),
+        findsOneWidget,
+        reason: 'the browser session is independent of Hub',
+      );
+      expect(find.textContaining('different household'), findsOneWidget);
+    });
+
+    testWidgets('landing_keeps_version_mode_and_address_in_settings', (
+      tester,
+    ) async {
+      await pumpLanding(
+        tester,
+        module: _module('files', name: 'Files', version: '7.8.9'),
+      );
+
+      expect(find.textContaining('7.8.9'), findsNothing);
+      expect(find.textContaining('Version'), findsNothing);
+      expect(find.textContaining('Browser ·'), findsNothing);
+      expect(find.text('https://home.example.org/app/files'), findsNothing);
+      expect(find.textContaining('/app/'), findsNothing);
+    });
+
+    testWidgets('landing_names_only_what_it_was_given', (tester) async {
+      await pumpLanding(tester, serverName: '');
+
+      expect(find.text('home.example.org'), findsOneWidget);
+      expect(find.textContaining('household'), findsOneWidget);
+      expect(find.textContaining('Grandparents'), findsNothing);
+    });
+
+    testWidgets('landing_open_uses_the_same_url_as_the_row', (tester) async {
+      final opened = <Uri>[];
+      await pumpLanding(
+        tester,
+        origin: Uri.parse('https://user:secret@home.example.org:8443/x?t=1#f'),
+        launch: (url) async {
+          opened.add(url);
+          return true;
+        },
+      );
+
+      expect(find.text('home.example.org:8443'), findsOneWidget);
+      await tester.tap(_openButton('Files'));
+      await tester.pump();
+
+      expect(opened, [Uri.parse('https://home.example.org:8443/app/files')]);
+    });
+
+    testWidgets('landing_open_failure_offers_try_again', (tester) async {
+      var attempts = 0;
+      await pumpLanding(tester, launch: (url) async => ++attempts > 1);
+
+      await tester.tap(_openButton('Files'));
+      await tester.pump();
+
+      expect(find.text("Files couldn't be opened in the browser."), findsOne);
+      await tester.tap(find.bySemanticsLabel('Try again with Files'));
+      await tester.pump();
+
+      expect(attempts, 2);
+      expect(find.textContaining("couldn't be opened"), findsNothing);
+    });
+
+    testWidgets('landing_offers_no_open_for_an_origin_it_cannot_link', (
+      tester,
+    ) async {
+      await pumpLanding(tester, origin: Uri.parse('ftp://home.example.org'));
+
+      expect(find.text('Files'), findsOneWidget);
+      expect(find.text('Open in browser'), findsNothing);
+    });
+
+    for (final dark in [false, true]) {
+      for (final (label, size, scale) in [
+        ('compact', const Size(320, 640), 1.0),
+        ('compact_2x_text', const Size(320, 640), 2.0),
+        ('wide', const Size(1100, 700), 1.0),
+        ('wide_2x_text', const Size(1100, 700), 2.0),
+      ]) {
+        testWidgets(
+          'landing_is_usable_wide_dark_and_at_large_text_${dark ? 'dark' : 'light'}_$label',
+          (tester) async {
+            final semantics = tester.ensureSemantics();
+            await pumpLanding(
+              tester,
+              dark: dark,
+              textScale: scale,
+              size: size,
+              serverName: 'The Family Server With A Long Name',
+              launch: (url) async => false,
+            );
+
+            final button = _openButton('Files');
+            await tester.ensureVisible(button);
+            await tester.pump();
+            final box = tester.getRect(
+              find.widgetWithText(FilledButton, 'Open in browser'),
+            );
+            expect(box.height, greaterThanOrEqualTo(48));
+            expect(box.width, greaterThanOrEqualTo(48));
+            if (size.width > 800) {
+              expect(box.width, lessThanOrEqualTo(480), reason: 'readable');
+            }
+            await tester.tap(button);
+            await tester.pump();
+            await tester.ensureVisible(find.text('Try again'));
+            expect(find.text('Try again'), findsOneWidget);
+            expect(tester.takeException(), isNull);
+            semantics.dispose();
+          },
+        );
+      }
+    }
+  });
+
   group('moduleAppUrl', () {
     test('keeps_only_the_origin_and_adds_the_app_path', () {
       expect(

@@ -44,6 +44,11 @@ For each module enabled for the household, the General app SHALL use a compiled-
 - **WHEN** a module bundle inspects `document.cookie`, `localStorage` and the bridge for tokens
 - **THEN** it finds no access token, refresh token or session cookie value
 
+#### Scenario: Handoff code stays out of the URL
+
+- **WHEN** the app loads the handoff in the webview
+- **THEN** the request URL is `<public_url>/bff/handoff?return_to=<path>` with no `code` parameter, the code is in `Stube-Handoff-Code`, and the code is not logged
+
 #### Scenario: Reused handoff code
 
 - **WHEN** the same handoff code is loaded a second time

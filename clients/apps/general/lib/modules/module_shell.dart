@@ -6,14 +6,18 @@ import 'package:stube_core/stube_core.dart';
 import 'package:stube_ui/stube_ui.dart';
 
 import '../household_switcher.dart';
+import '../modules_index.dart';
 import '../signed_in_page.dart';
 
 /// What General shows for a signed-in account: the household's modules as destinations, sorted
 /// by name, and Settings last (mobile-apps task 25.1).
 ///
-/// The list is read through [session] when the page opens, when the app returns to the
-/// foreground and when the person retries. Live module-state events are task 25.3. Module pages
-/// are hosted by groups 22 and 24; until they ship a module's page says so.
+/// One list of the household's modules, read through [session] when the page opens, when the app
+/// returns to the foreground and when the person retries, feeds the bar, each module's page and
+/// Settings → Modules, so they cannot disagree. Every refresh replaces it whole, so a module that
+/// is turned off, a denied list or another account leaves no page, row or link behind. Live
+/// module-state events are task 25.3. Module pages are hosted by groups 22 and 24; until they
+/// ship, a module's page offers Open in browser (mobile-apps amendment A5).
 class ModuleShell extends StatefulWidget {
   /// Creates the shell for [session].
   const ModuleShell({
@@ -22,6 +26,7 @@ class ModuleShell extends StatefulWidget {
     required this.httpClient,
     required this.onSignInAgain,
     required this.onSignedOut,
+    this.openInBrowser = openInPlatformBrowser,
     this.onAuthenticationFailure,
     super.key,
   });
@@ -41,6 +46,9 @@ class ModuleShell extends StatefulWidget {
   /// Called once the account is signed out, with a quiet notice when something stayed behind.
   final void Function(Server server, String? notice) onSignedOut;
 
+  /// Opens a module's link in the platform browser; a test passes a fake.
+  final ModuleBrowserLauncher openInBrowser;
+
   /// Ends the account's session once the server confirms its sign-in was revoked; by default the
   /// shell signs the account out.
   final Future<void> Function(AccountSession session)? onAuthenticationFailure;
@@ -51,8 +59,15 @@ class ModuleShell extends StatefulWidget {
 
 const _settingsId = 'settings';
 
+/// What the app can do for a module today: nothing native or web is hosted yet (groups 22, 24).
+ModuleHostMode _hostModeOf(ModuleItem module) => ModuleHostMode.browser;
+
 class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
-  List<ModuleDestination>? _modules;
+  /// The household's modules as last read, or null before the first read and after a list that
+  /// can no longer be used. The Modules screen follows it.
+  final ValueNotifier<List<ModuleItem>?> _modules = ValueNotifier(null);
+  Route<void>? _modulesRoute;
+  NavigatorState? _navigator;
   StubeProblem? _problem;
   String _open = _settingsId;
   int _generation = 0;
@@ -72,7 +87,47 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _generation++;
+    final route = _modulesRoute;
+    final navigator = _navigator;
+    if (route != null && navigator != null) {
+      // The tree is locked while this runs; take the screen off right after.
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (route.isActive) navigator.removeRoute(route);
+      });
+    }
+    _modules.dispose();
     super.dispose();
+  }
+
+  void _openModules() {
+    final navigator = _navigator = Navigator.of(context);
+    final route = MaterialPageRoute<void>(
+      builder: (context) => ValueListenableBuilder<List<ModuleItem>?>(
+        valueListenable: _modules,
+        builder: (context, modules, _) => Scaffold(
+          appBar: AppBar(title: const Text('Modules')),
+          body: modules == null
+              ? const StubeLoading()
+              : ModulesIndex(
+                  modules: modules,
+                  serverOrigin: widget.session.server.origin,
+                  hostModeOf: _hostModeOf,
+                  openInBrowser: widget.openInBrowser,
+                ),
+        ),
+      ),
+    );
+    _modulesRoute = route;
+    unawaited(
+      navigator.push(route).whenComplete(() {
+        if (_modulesRoute == route) _modulesRoute = null;
+      }),
+    );
+  }
+
+  void _closeModules() {
+    final route = _modulesRoute;
+    if (route != null && route.isActive) _navigator?.removeRoute(route);
   }
 
   @override
@@ -99,9 +154,9 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
       isCurrent: () => mounted && generation == _generation,
       onAuthenticationFailure: _endSession,
     );
-    List<ModuleDestination> found;
+    List<ModuleItem> found;
     try {
-      found = await client.listDestinations();
+      found = await client.listModules();
     } on StubeProblem catch (problem) {
       if (!mounted || generation != _generation) return;
       _failed(problem);
@@ -143,7 +198,7 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
       case HouseholdSwitch.switched:
         setState(() {
           _switching = null;
-          _modules = null;
+          _modules.value = null;
           _problem = null;
           _open = _settingsId;
         });
@@ -170,21 +225,23 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
       problem.status == 401 || problem.type == 'urn:stube:problem:forbidden';
 
   void _failed(StubeProblem problem) {
-    final keep = _modules != null && !_mustSignInAgain(problem);
+    final keep = _modules.value != null && !_mustSignInAgain(problem);
     if (keep) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text("Couldn't refresh your apps.")),
       );
       return;
     }
-    setState(() {
-      _modules = null;
-      _problem = problem;
-    });
+    _closeModules();
+    _modules.value = null;
+    setState(() => _problem = problem);
   }
 
-  void _loaded(List<ModuleDestination> found) {
-    final before = _modules;
+  void _loaded(List<ModuleItem> items) {
+    final found = moduleDestinations(items);
+    final before = _modules.value == null
+        ? null
+        : moduleDestinations(_modules.value!);
     var turnedOff = '';
     var open = _open;
     if (open != _settingsId && !found.any((m) => m.id == open)) {
@@ -194,8 +251,8 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
     } else if (before == null && found.isNotEmpty) {
       open = found.first.id;
     }
+    _modules.value = items;
     setState(() {
-      _modules = found;
       _problem = null;
       _open = open;
     });
@@ -236,8 +293,10 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
         ),
       );
     }
-    final modules = _modules;
-    if (modules == null) return const Scaffold(body: StubeLoading());
+    final items = _modules.value;
+    if (items == null) return const Scaffold(body: StubeLoading());
+    final modules = moduleDestinations(items);
+    final enabled = items.where((module) => module.enabled).length;
     final settings = SignedInPage(
       session: widget.session,
       sessions: widget.sessions,
@@ -253,18 +312,27 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
       intro: modules.isEmpty
           ? 'No apps are turned on for this household.'
           : null,
+      extra: StubeValueTile(
+        icon: 'grid',
+        title: 'Modules',
+        value: enabled == 1 ? '1 turned on' : '$enabled turned on',
+        onTap: _openModules,
+      ),
     );
     // A bar needs two destinations; a household with no apps has only Settings to show.
     if (modules.isEmpty) return _whileSwitching(settings);
+    final byId = {for (final module in items) module.id: module};
     final destinations = <StubeDestination>[
       for (final module in modules)
         StubeDestination(
           label: module.name,
           icon: module.icon,
-          page: StubeEmptyState(
-            title: module.name,
-            icon: module.icon,
-            description: 'This app opens here in a later release of Stube Hub.',
+          page: ModuleBrowserLanding(
+            key: ValueKey<String>(module.id),
+            module: byId[module.id]!,
+            serverName: widget.session.server.info.name,
+            serverOrigin: widget.session.server.origin,
+            openInBrowser: widget.openInBrowser,
           ),
         ),
       StubeDestination(

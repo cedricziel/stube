@@ -6,6 +6,7 @@ import 'package:stube_ui/stube_ui.dart';
 import 'app_root.dart';
 import 'general_browser.dart';
 import 'general_storage.dart';
+import 'modules_index.dart';
 
 /// The Stube General app (mobile-apps design D1): the shell that hosts every module, natively or as web content. Its destinations arrive with the groups that add them; it starts with an account.
 void main() {
@@ -14,12 +15,13 @@ void main() {
 
 /// The app's root, which owns the theme and the start.
 class StubeApp extends StatefulWidget {
-  /// Creates the app; a test passes its own [httpClient], [openStorage], [secrets] and [browser].
+  /// Creates the app; a test passes its own [httpClient], [openStorage], [secrets], [browser] and [openInBrowser].
   const StubeApp({
     this.httpClient,
     this.openStorage,
     this.secrets,
     this.browser,
+    this.openInBrowser,
     this.debugServers,
     this.themeMode = ThemeMode.system,
     super.key,
@@ -36,6 +38,9 @@ class StubeApp extends StatefulWidget {
 
   /// Opens the server's sign-in page; the platform's authentication browser when null.
   final BrowserAuthenticator? browser;
+
+  /// Opens a module's link in the platform browser; the external browser when null.
+  final ModuleBrowserLauncher? openInBrowser;
 
   /// Whether plain-http servers on loopback are allowed; true in debug builds when null.
   final bool? debugServers;
@@ -63,6 +68,7 @@ class _StubeAppState extends State<StubeApp> {
         openStorage: widget.openStorage ?? openGeneralStorage,
         secrets: _secrets,
         browser: widget.browser ?? defaultGeneralBrowserAuthenticator(),
+        openInBrowser: widget.openInBrowser ?? openInPlatformBrowser,
         debugServers: widget.debugServers,
       ),
     );
