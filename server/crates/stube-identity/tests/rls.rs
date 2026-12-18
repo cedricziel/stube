@@ -98,8 +98,8 @@ async fn household_tx_sees_only_own_consent_grants() {
     .unwrap();
     for household in [a, b] {
         sqlx::query(
-            "INSERT INTO core.consent_grants (account_id, client_id, household_id, scopes, \
-               updated_at) VALUES ($1, 'app', $2, '{files:read}', now())",
+            "INSERT INTO core.consent_grants (account_id, client_id, household_id, resource, \
+               scopes, updated_at) VALUES ($1, 'app', $2, 'api', '{files:read}', now())",
         )
         .bind(alice)
         .bind(household)

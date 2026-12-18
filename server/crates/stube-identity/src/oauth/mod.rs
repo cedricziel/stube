@@ -3,6 +3,7 @@
 pub mod authorize;
 pub mod cimd;
 pub mod clients;
+pub mod consent;
 pub mod metadata;
 pub mod redirect;
 pub mod register;
