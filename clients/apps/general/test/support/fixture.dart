@@ -231,6 +231,8 @@ class FakeServer {
         });
       case '/oauth/token':
         return _json(_tokens());
+      case '/api/v1/household/modules':
+        return _json({'items': <Object>[]});
     }
     return http.Response('', 404);
   });

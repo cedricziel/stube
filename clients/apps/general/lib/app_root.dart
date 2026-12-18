@@ -8,7 +8,7 @@ import 'package:stube_core/flutter.dart';
 import 'package:stube_core/stube_core.dart';
 import 'package:stube_ui/stube_ui.dart';
 
-import 'signed_in_page.dart';
+import 'modules/module_shell.dart';
 
 /// What General asks the server for when it signs in: its own claimed callback and the scopes of
 /// the modules it hosts.
@@ -263,10 +263,17 @@ class _AppRootState extends State<AppRoot> {
           () => _show(_Connect(back: server)),
         ),
       ),
-      _SignedIn(:final session) => SignedInPage(
+      _SignedIn(:final session) => ModuleShell(
         key: ValueKey(session.record.accountKey),
         session: session,
         sessions: _services!.sessions,
+        httpClient: widget.httpClient,
+        onSignInAgain: () => _show(
+          _SignIn(
+            session.server,
+            notice: 'Sign in again to let General read your apps.',
+          ),
+        ),
         onSignedOut: (server, notice) => _show(_SignIn(server, notice: notice)),
       ),
     };

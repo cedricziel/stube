@@ -97,6 +97,11 @@ The General app SHALL build its destinations from the `surface.nav` entries of t
 - **WHEN** the app receives the `dev.stube.core.module.*` state event for music
 - **THEN** the destination disappears without waiting for a foreground refresh
 
+#### Scenario: Household with no navigation modules
+
+- **WHEN** no enabled module has a nav entry
+- **THEN** General shows Settings alone, with the line "No apps are turned on for this household."
+
 #### Scenario: Module list not readable
 
 - **WHEN** `GET /api/v1/household/modules` answers 403 `urn:stube:problem:forbidden` because the token lacks `core:read`
