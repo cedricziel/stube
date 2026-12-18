@@ -208,7 +208,7 @@ abstract interface class NativeModuleContext {
 }
 ```
 
-Selection: the General app compiles in `stube_photos` (and later other packages) through a static list `nativeModules`. For each enabled module: a compiled-in `NativeModule` whose `contract` admits the server's web contract version is used; else the web bundle from the UI manifest; else the module is listed as "Open in browser".
+Selection: the General app compiles in `stube_photos` (and later other packages) through a static list `nativeModules`, given to `ModuleHostRegistry`, which has one native module per id. For each enabled module in the UI manifest: a module the session may not read (`authorized: false`) is `ForbiddenHost`; else a compiled-in `NativeModule` whose `contract` caret range admits the manifest's `contract` (the server's web contract version) is `NativeHost`; else the web bundle is `WebHost`; else the module is `BrowserHost`, listed as "Open in browser". A range that is not a caret range never matches. `GET /api/v1/ui/manifest` has no response schema in the OpenAPI document, so `stube_module` parses the few fields it needs by hand, as the web shell does, until the schema is published.
 
 `ModuleWebView` (web bundle path):
 
