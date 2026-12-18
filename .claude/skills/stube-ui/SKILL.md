@@ -66,7 +66,7 @@ Native audio and video use `ctx.api.mediaUrl(path)` for the existing same-origin
 
 ## Native module in the General app
 
-A module that ships a Flutter package (`stube_photos`) implements `NativeModule` from `clients/packages/stube_module` and is listed in the General app's `nativeModules`. Its `contract` is a caret range of the web contract (`^1`); the app hosts it natively only when that range admits the server's web contract version, else it falls back to the module's web bundle, else to "Open in browser". `NativeModuleContext` carries every member of the web `ModuleContext`; when `web/packages/sdk/src/contract.ts` gains a member, the Dart interface and its coverage test change in the same PR. The package depends on `stube_api` only; the boundary rules live in `scripts/check-client-boundaries.py`.
+A module that ships a Flutter package (`stube_photos`) implements `NativeModule` from `clients/packages/stube_module` and is listed in the General app's `nativeModules`. Its `contract` is a caret range of the web contract (`^1`); the app hosts it natively only when that range admits the server's web contract version, else it falls back to the module's web bundle, else to "Open in browser". `NativeModuleContext` carries every member of the web `ModuleContext`; when `web/packages/sdk/src/contract.ts` gains a member, the Dart interface and its coverage test change in the same PR. `ObjectOpener` implements `ctx.objects.open` (resolution, `open_with` matching, `/app` route mapping) so the app and every native module share one behaviour; do not reimplement it per module. The package depends on `stube_api` only; the boundary rules live in `scripts/check-client-boundaries.py`.
 
 ## Shared web components
 
