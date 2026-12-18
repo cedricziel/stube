@@ -1,4 +1,5 @@
 import 'package:stube_core/stube_core.dart';
+import 'package:stube_core/upload.dart';
 
 /// Which quota level a 507 says is exhausted.
 enum StorageScope {
@@ -107,23 +108,79 @@ ProblemOutcome? classifyBackupProblem(
   required BackupBackoff backoff,
   required double Function() jitter,
   int? uploadLimit,
+}) => _classify(
+  status: problem.status,
+  type: problem.type,
+  retryAfter: problem.retryAfter,
+  scope: _scopeOf(problem.extensions['scope']),
+  uploadLimit: uploadLimit,
+  attempt: attempt,
+  backoff: backoff,
+  jitter: jitter,
+);
+
+/// What to do about an upload that [failure] ended, or `null` when it is not a pace or size
+/// matter (a forbidden, a digest mismatch, a signed-out account and the like are handled where
+/// the uploader's caller sees them). The failure carries only what is needed: the server's
+/// `Retry-After`, the exhausted scope of a 507 and the size limit of a 413.
+ProblemOutcome? classifyUploadFailure(
+  UploadFailure failure, {
+  required int attempt,
+  required BackupBackoff backoff,
+  required double Function() jitter,
+}) {
+  switch (failure) {
+    case UploadServerFailure():
+      return _classify(
+        status: failure.status,
+        type: failure.problemType,
+        retryAfter: failure.retryAfter,
+        scope: _scopeOf(failure.scope),
+        attempt: attempt,
+        backoff: backoff,
+        jitter: jitter,
+      );
+    case UploadFailed(kind: UploadFailureKind.payloadTooLarge):
+      return SkipTooLarge(limit: failure.maxSize);
+    case UploadFailed(
+      kind: UploadFailureKind.busy ||
+          UploadFailureKind.network ||
+          UploadFailureKind.timedOut,
+    ):
+      return WaitFor(
+        backoff.delay(attempt, jitter: jitter),
+        askedByServer: false,
+      );
+    case _:
+      return null;
+  }
+}
+
+ProblemOutcome? _classify({
+  required int status,
+  required String type,
+  required Duration? retryAfter,
+  required StorageScope scope,
+  required int attempt,
+  required BackupBackoff backoff,
+  required double Function() jitter,
+  int? uploadLimit,
 }) {
   WaitFor backOff() =>
       WaitFor(backoff.delay(attempt, jitter: jitter), askedByServer: false);
 
-  switch (problem.status) {
+  switch (status) {
     case 507:
-      return PauseForStorage(_scopeOf(problem.extensions['scope']));
+      return PauseForStorage(scope);
     case 413:
       return SkipTooLarge(limit: uploadLimit);
     case 429 || 503:
       // The server's own wait is honoured whatever its length: only a missing, zero or
       // negative one (a header that did not parse) falls back to the backoff.
-      final asked = problem.retryAfter;
-      return asked == null || asked <= Duration.zero
+      return retryAfter == null || retryAfter <= Duration.zero
           ? backOff()
-          : WaitFor(asked, askedByServer: true);
-    case 409 when problem.type == 'urn:stube:problem:conflict':
+          : WaitFor(retryAfter, askedByServer: true);
+    case 409 when type == 'urn:stube:problem:conflict':
       return backOff();
     case >= 500:
       return backOff();
