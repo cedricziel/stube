@@ -40,7 +40,7 @@ Those in the proposal: outbound sharing, camera-roll backup, third-party integra
 
 Alternatives: a server "import" endpoint that takes a batch (rejected: the upload, link and album routes already compose, and a batch endpoint would need its own authorization, parity and MCP surface for no new capability); a module-side inbox (rejected: modules never see the phone).
 
-Pipeline per item, after the person confirms and the destination checks of D5 and D7 pass:
+Before anything is copied, the eligibility check of D14 passes. Pipeline per item, after the person confirms and the destination checks of D5 and D7 pass:
 
 1. Hash the staged file (BLAKE3, streaming).
 2. In-batch dedupe: equal hashes collapse to one item.
@@ -134,7 +134,9 @@ Rules:
 - At confirmation: an album with `shared: true`, a `role` that is not `owner`, or a missing or unparseable value, needs the second acknowledgement. The sheet says who can see it when it knows, and that the photos carry their location unless the album hides it.
 - The confirmation stores `album_snapshot` (album id, `role`, `shared`, `updated_at`, and the share and link counts read at that moment).
 - **At execution, not from the snapshot.** Before the first album add of every engine run and before every retry after a pause, the app re-reads `GET /albums` (the album must still be listed with a writable `role`) and the two share routes. It then `hold`s the batch, asks again and adds nothing when: the album is no longer listed or no longer writable; the album is `shared`, has a direct share or a link now and the person has not acknowledged sharing; the share routes cannot be read (unknown); or the album id differs from the confirmed one.
-- A held album step leaves the photos in the library; the person can add anyway, choose another album, or skip the album.
+- A held or failed album step leaves the photos in the library; the person can add anyway, choose another album, or skip the album.
+
+**Album-only recovery: "Choose another album".** When only the album step fails (the add answered 403 or 404, or the album is gone, not writable or held), the batch offers "Choose another album" next to "Skip the album". It keeps every library file: `file_id` and `asset_id` stay on the item rows, nothing is uploaded or linked again, and no second asset is created. Choosing runs the whole of D7 for the new destination: the album must be listed with a writable `role`, its sharing state is read afresh, a shared, linked or unknown album needs the second acknowledgement again (an acknowledgement given for the first album does not carry over), and a new `album_snapshot` replaces the old one. Only the album add is retried, under a new `add_key` stored before the request, because the destination changed (the old key stays tied to the old album's request body). Items already added to the first album stay there. If the new album is also refused (403, 404, not writable, over the limit, or unreadable sharing state), the batch stays where it is, nothing is added, the library files stay, and the person can try another album, skip the album, or leave the photos in the library.
 - The import never creates a share, a link or a permission and never changes an album's sharing.
 
 ### D8: Platform entry points
@@ -143,7 +145,7 @@ Rules:
 
 No new permission. `MediaStore.setRequireOriginal` is used only when the app already holds `ACCESS_MEDIA_LOCATION` (it does not today) and the URI is a MediaStore URI; the share flow never asks for it.
 
-The General app does not register for `image/*` or `video/*` (Amendment A2); it keeps its other share types.
+**Coexistence with the General app.** Nothing here narrows the General app or Files: Files declares `share_targets` `*/*` (`openspec/changes/files/design.md`), and the General app's own share handling and its future "Save to Files" stay as they are and mean something different (store the file in Files, with a folder choice) from importing into Stube Photos (an exactly-once library import with an optional album). With both apps installed the system sheet lists both. Only the app the person selects receives the intent; there is no cross-app handoff, no shared queue and no shared staging.
 
 **iOS.** A Share extension target `dev.stube.photos.share` in `clients/apps/photos/ios`, a native SwiftUI sheet, not Flutter: extensions run under tight, OS-controlled memory limits, and a Flutter engine inside one is an avoidable risk and a slow start. The extension therefore streams, never loads a whole file, and does no hashing, decoding or networking. This is a documented exception to "one UI" in `ui-components`: the extension uses system fonts and colours only, no literal brand colours, and mirrors the sheet's wording from one shared strings list that a test compares with the Flutter sheet.
 
@@ -202,7 +204,7 @@ Initial, tunable bounds: 100 items per share; about 5 GiB staged in total; a fre
 2. A temporary file older than 24 hours with no lease.
 3. A directory of an account that was signed out (done by the sign-out hook, not by the sweeper's age rule).
 
-It never deletes: another account's directory; a `confirmed` manifest that is not yet `adopted`; any directory whose lease is fresh (an extension or an app crash between "copy done" and "manifest written" leaves a stale lease, never a deleted file earlier than 24 hours); a directory with a batch row in a non-terminal state. Adoption writes the batch row in one transaction and only then flips the manifest to `adopted`, so a crash between the two re-adopts by batch id instead of losing or duplicating the batch.
+It never deletes: another account's directory; a `confirmed` manifest that is not yet `adopted`; any directory whose lease is fresh (an extension or an app crash between "copy done" and "manifest written" leaves a stale lease, never a deleted file earlier than 24 hours); a directory with a batch row in a non-terminal state. Adoption writes the batch row in one transaction and only then flips the manifest to `adopted`, so a crash between the two re-adopts by batch id instead of losing or duplicating the batch. A `confirmed` manifest older than 24 hours with no batch row is pending adoption, not an orphan: the sweeper keeps it, and the app surfaces it (the queue shows it as waiting to be adopted, with retry and discard) instead of deleting it. The regression test is `share_import_sweeper_keeps_a_confirmed_manifest_older_than_24h_without_a_batch_row`, with the controls `share_import_sweeper_deletes_an_unconfirmed_dir_older_than_the_ttl`, `share_import_sweeper_keeps_in_progress_staging_with_a_fresh_lease` and `share_import_sweeper_never_touches_another_accounts_staging`.
 
 **Confirmed work is never silently discarded.** After 7 days without finishing, a confirmed unfinished item becomes `held` with "This didn't finish. Retry or discard?" (the queue shows it, and a notification when notifications are allowed). Its staged file stays until the person retries or discards it. Discard deletes the staging for that item. Because held staging counts against the cap, a new share that would exceed the cap is refused with a message that names the waiting items.
 
@@ -212,10 +214,22 @@ Cancel by the person aborts in-flight uploads (`DELETE /api/v1/uploads/{id}`), d
 
 Mapping reuses `mobile-apps` D17; the rows that apply: 401 refresh then sign-in-required (batch waits, staging kept); 403 `access` pause with sign-in again; 404 on the album → items stay in library, album step ends; 409 `files:name-conflict` per D5; 413 `payload-too-large` skip the item; 422 `idempotency-key-reused` re-resolve per D5 and D6, never blind rotation; 429 wait `Retry-After`; 507 `insufficient-storage` pause naming the scope; 503 and network errors back off. Nothing is marked `done` unless the server confirmed the file (and the album add, when chosen).
 
+### D14: Eligibility is checked before any byte is copied
+
+Copying a shared file is the costly and sensitive step, so it comes last. On both platforms the app finds out first whether a share can be taken at all.
+
+- **Android.** `MainActivity` receives the intent and, before the Kotlin helper opens any URI, asks Dart for the eligible accounts: signed-in accounts whose session is restorable and bound to a household (`AccountSessions`, `AccountScope`). None: the sheet says to sign in to Stube Photos first, no URI is opened, nothing is staged and no request is sent.
+- **iOS.** The extension reads the App Group snapshot before it loads any `NSItemProvider` representation. The snapshot is eligible when it exists, parses at a schema version the extension knows, lists at least one account with a household, and is not older than the freshness limit (7 days, tunable). Missing, unreadable, newer-schema, empty or stale: the sheet shows "Open Stube Photos once, then share again" and stages zero bytes and sends zero requests. Staleness cannot be proven wrong the other way: the snapshot only changes when the app runs, so an account the server revoked is caught at execution, not here.
+- **Again at confirmation.** When the person taps confirm, the app (Android) or the extension (iOS, against the snapshot's `generation`, which the app bumps on every sign-in, sign-out, account switch and household change) checks the same things. If the chosen account is no longer signed in, the household changed, or the snapshot generation moved: nothing is adopted, the bytes staged so far are deleted at once, and the sheet says why and to share again. On iOS the extension does not write a `confirmed` manifest in that case.
+- **At adoption.** The app adopts a confirmed manifest only for an account that is still signed in and whose session household equals the manifest's. Account signed out: the batch is not adopted and its staging is deleted (as sign-out does, D11). Account signed in but bound to another household: the batch is adopted as parked (D11), never uploaded elsewhere, never deleted.
+- **Accounts that exist but cannot upload.** A restorable session that later answers 401 or 403 is handled by D13 (the batch waits or pauses with the access reason), not by this check.
+
 ## Failure states
 
 | State | What the person sees | Behaviour |
 | --- | --- | --- |
+| No eligible account, or stale or missing iOS snapshot | "Sign in to Stube Photos" or "Open Stube Photos once" | Nothing copied, nothing sent |
+| Account signed out or household changed before confirm | "Share again after signing in" | Staged bytes deleted, nothing adopted |
 | Extension killed before confirm | Nothing was sent | Unconfirmed staging deleted after 24 h without a lease |
 | Extension killed after confirm | Waiting to upload | App adopts the manifest once |
 | No network, or only mobile data | "Waiting for Wi-Fi" with the opt-in | Resumes when allowed |
@@ -223,6 +237,7 @@ Mapping reuses `mobile-apps` D17; the rows that apply: 401 refresh then sign-in-
 | Account switched | Unchanged | Batch keeps its own account; household mismatch parks it |
 | Landing folder shared or unreadable | "Your folder for shared photos has been shared or can't be checked" | `held` for the person's choice |
 | Album gone, not writable, newly shared or unreadable | "The album changed since you confirmed" | Album step `held`; photos stay in library |
+| Album add refused (403/404) | "Not added to the album" | Photos stay; "Choose another album" retries the add only, with a new key and the sharing check again |
 | Quota (507) | "Server is out of space (scope)" | Pause, retry later |
 | Too large (413) | "Too large for this server (limit)" | Item skipped |
 | Duplicate | "Already in your library" | No upload; album add if chosen |
@@ -271,10 +286,9 @@ Additive. Each group lands behind the app's normal release. Nothing needs a serv
 
 ## Spec amendments
 
-Both amendments are narrow and edit `mobile-apps`' own files in this PR (listed in the proposal):
+One amendment, narrow, edits `mobile-apps`' own file in this PR (listed in the proposal):
 
 - A1: `openspec/changes/mobile-apps/proposal.md` Non-Goals: the iOS share extension exclusion gains "other than the Photos app's for photos and videos (change `photos-share-import`)".
-- A2: `openspec/changes/mobile-apps/specs/general-app/spec.md`, requirement "Android share intents reach modules": the General app SHALL NOT register for `image/*` or `video/*`; the Photos app owns those.
 
 ## Open Questions
 
@@ -285,4 +299,4 @@ Decisions still for the owner, with the recommendation taken in this plan:
 3. The caps (100 items, about 5 GiB, 1 GiB floor, 24 h unconfirmed expiry, 7-day attention prompt) are tunable defaults.
 4. Whether to ship Android first as slice 1 and iOS after the Live Photo spike and the signing prerequisites (the plan says yes).
 
-Decided here and no longer open: native SwiftUI sheet fed by an App Group snapshot (with open-the-app as the fallback); Wi-Fi-only default with explicit per-share cellular opt-in; the General app does not handle images or videos; landing folder name `Shared to Stube` with collision-safe fresh creation; Live Photos keep both parts when both are supplied; BLAKE3 implementation by benchmark in group 1; name-conflict policy per D5; background continuation waits for `mobile-apps` 13.1, 15 and 16.
+Decided here and no longer open: native SwiftUI sheet fed by an App Group snapshot (with open-the-app as the fallback); Wi-Fi-only default with explicit per-share cellular opt-in; the General app and Files are not narrowed and coexist with Stube Photos on the share sheet; landing folder name `Shared to Stube` with collision-safe fresh creation; Live Photos keep both parts when both are supplied; BLAKE3 implementation by benchmark in group 1; name-conflict policy per D5; background continuation waits for `mobile-apps` 13.1, 15 and 16.

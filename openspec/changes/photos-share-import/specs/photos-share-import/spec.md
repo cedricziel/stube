@@ -28,7 +28,46 @@ On Android the Photos app SHALL accept `ACTION_SEND` and `ACTION_SEND_MULTIPLE` 
 #### Scenario: Not signed in
 
 - **WHEN** the person shares photos while no account is signed in
-- **THEN** the sheet says to sign in to Stube Photos first, stages nothing and sends nothing
+- **THEN** the sheet says to sign in to Stube Photos first, no shared file is opened or copied, and no request is sent
+
+#### Scenario: Both Stube apps installed
+
+- **WHEN** the General app and Stube Photos are both installed and the person shares a photo
+- **THEN** the system sheet lists both, only the one the person selects acts, neither passes the share to the other, and the General app's own share handling is unchanged
+
+### Requirement: Eligibility is checked before any file is copied
+
+Before opening or copying any shared file, the app SHALL check that an eligible signed-in account with a household exists and, on iOS, that a fresh App Group snapshot exists. It SHALL check again at confirmation and at adoption. A share that fails any check SHALL leave nothing staged and send nothing.
+
+#### Scenario: No account
+
+- **WHEN** a photo is shared and no account is signed in
+- **THEN** the sheet says to sign in, zero bytes are staged and zero requests are sent
+
+#### Scenario: Stale or missing iOS snapshot
+
+- **WHEN** the extension finds no snapshot, an unreadable or newer-schema one, an empty one, or one older than the freshness limit
+- **THEN** it shows "Open Stube Photos once, then share again", stages zero bytes and sends zero requests
+
+#### Scenario: Signed out after the pick
+
+- **WHEN** the chosen account is signed out between the pick and the confirmation
+- **THEN** nothing is adopted, the bytes staged so far are deleted, and the sheet says to share again
+
+#### Scenario: Household changed after the pick
+
+- **WHEN** the account's household or the snapshot generation changed between the pick and the confirmation
+- **THEN** the extension writes no confirmed manifest, the staged bytes are deleted, and the person is told to share again
+
+#### Scenario: Confirmed batch for an account that signed out
+
+- **WHEN** the app finds a confirmed manifest for an account that is no longer signed in
+- **THEN** the batch is not adopted and its staging is deleted
+
+#### Scenario: Confirmed batch for another household
+
+- **WHEN** the account is signed in but its session is bound to another household than the manifest's
+- **THEN** the batch is adopted as parked, nothing is uploaded, and nothing is deleted
 
 ### Requirement: The person confirms the destination before anything leaves the phone
 
@@ -304,12 +343,17 @@ Staged copies SHALL stay in app-private or App Group storage under an owner and 
 #### Scenario: Orphaned unconfirmed staging
 
 - **WHEN** a staging directory has no batch row, is not confirmed, and its lease is older than 24 hours
-- **THEN** the next start deletes it, and deletes nothing newer
+- **THEN** the next start deletes it (`share_import_sweeper_deletes_an_unconfirmed_dir_older_than_the_ttl`), and deletes nothing newer
 
-#### Scenario: Confirmed manifest not yet adopted
+#### Scenario: Confirmed manifest older than 24 hours without a batch row
 
-- **WHEN** the extension confirmed a batch and the app has not adopted it yet, however long ago
-- **THEN** the sweeper leaves its files alone and the app adopts it on its next run
+- **WHEN** a confirmed manifest is older than 24 hours and no batch row exists for it
+- **THEN** it is pending adoption, the sweeper keeps its files (`share_import_sweeper_keeps_a_confirmed_manifest_older_than_24h_without_a_batch_row`), the queue shows it as waiting to be adopted with retry and discard, and the app adopts it on its next run
+
+#### Scenario: In-progress staging
+
+- **WHEN** a staging directory's lease was refreshed within the last 24 hours
+- **THEN** the sweeper leaves it alone (`share_import_sweeper_keeps_in_progress_staging_with_a_fresh_lease`)
 
 #### Scenario: Crash between steps
 
@@ -319,7 +363,7 @@ Staged copies SHALL stay in app-private or App Group storage under an owner and 
 #### Scenario: Another account's staging
 
 - **WHEN** the sweeper runs for one account
-- **THEN** it never deletes, reads or counts another account's directories
+- **THEN** it never deletes, reads or counts another account's directories (`share_import_sweeper_never_touches_another_accounts_staging`)
 
 #### Scenario: Cap reached by waiting items
 
@@ -422,3 +466,19 @@ When an album was chosen, the app SHALL add a photo only after Photos has made i
 
 - **WHEN** the household has the Photos module off
 - **THEN** the sheet is not offered and nothing is staged
+
+#### Scenario: Choose another album after an album-only failure
+
+- **WHEN** only the album add failed with 403 `urn:stube:problem:forbidden` or 404 `urn:stube:problem:not-found`, the files are in the library, and the person picks another writable album
+- **THEN** only the album add is retried under a new `Idempotency-Key`, nothing is uploaded or linked again, and no second asset is created
+
+#### Scenario: The new album needs the sharing confirmation again
+
+- **WHEN** the newly chosen album is shared, linked or of unknown sharing state
+- **THEN** the sharing acknowledgement is asked again, an earlier acknowledgement does not carry over, and nothing is added until it is given
+
+#### Scenario: The replacement album is refused too
+
+- **WHEN** the new album also answers 403 or 404, is not writable, or its sharing state cannot be read
+- **THEN** nothing is added, the library files stay, the batch stays open, and the person can try another album, skip the album, or leave the photos in the library
+

@@ -21,10 +21,11 @@ This change adds that path for photos and videos, for one or several at a time, 
 
 ## Amends
 
-Two statements in the in-flight `mobile-apps` change are narrowed. Both edits are made in this change's PR, in `mobile-apps`' own files, and listed under "Spec amendments" in the PR; nothing else in `mobile-apps` changes.
+One statement in the in-flight `mobile-apps` change is narrowed. The edit is made in this change's PR, in `mobile-apps`' own file, and listed under "Spec amendments" in the PR; nothing else in `mobile-apps` changes.
 
 - **`mobile-apps/proposal.md`, Non-Goals: "An iOS share extension; Android share intents only."** becomes "An iOS share extension, other than the Photos app's for photos and videos (change `photos-share-import`); Android share intents only." Why: the user asked for iOS share-in for photos and videos, and the non-goal would otherwise contradict that. The General app and every other module still get no iOS extension.
-- **`mobile-apps/specs/general-app/spec.md`, requirement "Android share intents reach modules"** gains the sentence "The General app SHALL NOT register for `image/*` or `video/*`; the Photos app owns those (change `photos-share-import`)." Why: two Stube apps on one phone must not both claim photos and videos, because the system sheet would list Stube twice and the same files could be uploaded by either path. Every other MIME type, and the requirement's scenarios, are unchanged.
+
+The General app is not amended. It keeps declaring what Files declares (`share_targets` `*/*`, `files/design.md`), and its future "Save to Files" stays a separate action from importing into Stube Photos. If both apps are installed, the system share sheet lists both; only the app the person picks acts, and neither hands anything to the other.
 
 ## Non-Goals
 
@@ -34,7 +35,7 @@ Two statements in the in-flight `mobile-apps` change are narrowed. Both edits ar
 - Deleting or cleaning up the sender's original, or anything in the camera roll.
 - Similarity, near-duplicate or perceptual dedup of any kind; only the exact bytes (BLAKE3) count.
 - Editing, cropping, resizing, converting HEIC, compressing or stripping metadata.
-- Share-in of non-media types, of the General app, and of any other module.
+- Share-in of non-media types and of any other module, and any change to what the General app or Files already accept from the share sheet.
 - Share-in on the web desktop, and a compatibility layer for any other app's share protocol.
 - Creating or changing shares, share links, album permissions or households from the sheet.
 
@@ -45,7 +46,7 @@ Two statements in the in-flight `mobile-apps` change are narrowed. Both edits ar
 
 ### Modified Capabilities
 
-None. The two `mobile-apps` statements above are in-flight change text, not entries under `openspec/specs/`; they are narrowed in place and recorded under "Amends".
+None. The `mobile-apps` statement above is in-flight change text, not an entry under `openspec/specs/`; it is narrowed in place and recorded under "Amends".
 
 ## Impact
 
