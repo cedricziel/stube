@@ -1,26 +1,31 @@
 import 'dart:ui' show Tristate;
 
 import 'package:flutter/foundation.dart'
-    show debugDefaultTargetPlatformOverride;
+    show ValueListenable, ValueNotifier, debugDefaultTargetPlatformOverride;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:photos/photos_library_navigation.dart';
 import 'package:stube_ui/stube_ui.dart';
 
-Widget _app({VoidCallback? onAccount, String accountName = 'Alex'}) =>
-    MaterialApp(
-      theme: StubeTheme.light(),
-      home: PhotosLibraryNavigation(
-        library: ListView.builder(
-          itemCount: 100,
-          itemBuilder: (_, i) => SizedBox(height: 80, child: Text('Photo $i')),
-        ),
-        albums: const Center(child: Text('Albums slot')),
-        accountName: accountName,
-        onAccount: onAccount ?? () {},
-      ),
-    );
+Widget _app({
+  VoidCallback? onAccount,
+  String accountName = 'Alex',
+  ValueListenable<bool>? searchOffered,
+}) => MaterialApp(
+  theme: StubeTheme.light(),
+  home: PhotosLibraryNavigation(
+    library: ListView.builder(
+      itemCount: 100,
+      itemBuilder: (_, i) => SizedBox(height: 80, child: Text('Photo $i')),
+    ),
+    albums: const Center(child: Text('Albums slot')),
+    accountName: accountName,
+    onAccount: onAccount ?? () {},
+    searchOffered: searchOffered,
+    onSearch: () {},
+  ),
+);
 
 void _sizeView(
   WidgetTester tester,
@@ -61,14 +66,25 @@ void main() {
 
   testWidgets('photos_library_has_no_inactive_actions', (tester) async {
     _sizeView(tester, const Size(390, 844));
-    await tester.pumpWidget(_app());
+    final offered = ValueNotifier(false);
+    await tester.pumpWidget(_app(searchOffered: offered));
 
+    // Not offered: the account avatar alone, as before.
     expect(find.text('More'), findsNothing);
     expect(find.byType(NavigationDestination), findsNWidgets(2));
-    final appBar = tester.widget<AppBar>(find.byType(AppBar));
-    expect(appBar.actions, hasLength(1));
+    expect(tester.widget<AppBar>(find.byType(AppBar)).actions, hasLength(1));
     expect(find.bySubtype<ButtonStyleButton>(), findsOneWidget);
     expect(find.byType(IconButton), findsOneWidget);
+    expect(find.byTooltip('Search'), findsNothing);
+
+    // Offered: exactly one more, Search, and nothing else.
+    offered.value = true;
+    await tester.pump();
+    expect(tester.widget<AppBar>(find.byType(AppBar)).actions, hasLength(2));
+    expect(find.byType(IconButton), findsNWidgets(2));
+    expect(find.byTooltip('Search'), findsOneWidget);
+    expect(find.byTooltip('Account'), findsOneWidget);
+    expect(find.text('Retry'), findsNothing);
   });
 
   testWidgets('photos_library_account_avatar_has_accessible_name', (
