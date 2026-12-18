@@ -148,6 +148,14 @@ void main() {
       await go('https://home.example.test/bff/handoff/done'),
       NavigationDecision.prevent,
     );
+    expect(
+      await go('https://other.example.test/bff/handoff?code=unused'),
+      NavigationDecision.prevent,
+    );
+    expect(
+      await go('https://other.example.test/bff/%48andoff/done'),
+      NavigationDecision.prevent,
+    );
     expect(opened, isEmpty);
     // The opener takes a bare Uri: it has no way to carry a request header.
     expect(fake.requests, isEmpty);
@@ -181,6 +189,25 @@ void main() {
     httpError('https://home.example.test/api/v1/files', 401);
     await pumpEventQueue();
 
+    expect(unauthenticated, 1);
+  });
+
+  test('replaced_delegate_cannot_launch_or_end_the_new_session', () async {
+    await install();
+    final old = fake.delegate;
+    await navigation.install();
+    old.onHttpError!(
+      HttpResponseError(
+        response: WebResourceResponse(uri: origin, statusCode: 401),
+      ),
+    );
+    expect(
+      await old.navigate('https://example.com/help'),
+      NavigationDecision.prevent,
+    );
+    expect(opened, isEmpty);
+    expect(unauthenticated, 0);
+    httpError('https://home.example.test/api/v1/files', 401);
     expect(unauthenticated, 1);
   });
 

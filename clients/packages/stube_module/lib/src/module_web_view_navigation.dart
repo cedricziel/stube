@@ -43,15 +43,21 @@ final class ModuleWebViewNavigation {
 
   bool _disposed = false;
   bool _reported = false;
+  int _generation = 0;
 
   /// Takes over the controller's navigation. Safe to call again.
   Future<void> install() async {
     if (_disposed) return;
+    final generation = ++_generation;
     _reported = false;
     await _controller.setNavigationDelegate(
       NavigationDelegate(
-        onNavigationRequest: _onNavigationRequest,
-        onHttpError: _onHttpError,
+        onNavigationRequest: (request) => generation == _generation
+            ? _onNavigationRequest(request)
+            : NavigationDecision.prevent,
+        onHttpError: (error) {
+          if (generation == _generation) _onHttpError(error);
+        },
       ),
     );
   }

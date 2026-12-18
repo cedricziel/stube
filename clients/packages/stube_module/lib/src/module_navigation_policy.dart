@@ -49,8 +49,8 @@ final class ModuleNavigationPolicy {
     final toBrowser = isMainFrame
         ? ModuleNavigationVerdict.openInBrowser
         : ModuleNavigationVerdict.refuse;
-    if (!isSameOrigin(uri)) return toBrowser;
     if (_isHandoff(segments)) return ModuleNavigationVerdict.refuse;
+    if (!isSameOrigin(uri)) return toBrowser;
     if (_isSignIn(segments)) return toBrowser;
     return ModuleNavigationVerdict.allow;
   }
