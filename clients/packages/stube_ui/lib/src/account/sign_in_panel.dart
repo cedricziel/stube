@@ -4,13 +4,6 @@ import 'package:stube_core/stube_core.dart';
 
 import 'sign_in_step.dart';
 
-/// What Photos asks the server for when it signs in: its own claimed callback and the scopes of
-/// the modules it shows.
-const photosOAuthApp = OAuthApp(
-  callbackPath: '/oauth/app-callback/photos',
-  modules: ['photos', 'files'],
-);
-
 /// One browser sign-in, from the tap on Sign in to the account being kept or the attempt ending.
 class SignInAttempt {
   SignInAttempt._(this._flow, this._turn);
@@ -133,6 +126,7 @@ class SignInPanel extends StatefulWidget {
   const SignInPanel({
     required this.server,
     required this.title,
+    required this.app,
     required this.sessions,
     required this.browser,
     required this.httpClient,
@@ -154,6 +148,10 @@ class SignInPanel extends StatefulWidget {
 
   /// The heading of the step.
   final String title;
+
+  /// What the app asks the server for: its own claimed callback and the scopes of the modules it
+  /// shows.
+  final OAuthApp app;
 
   /// Why the person is here; replaced by the outcome of an attempt.
   final String? notice;
@@ -241,7 +239,7 @@ class _SignInPanelState extends State<SignInPanel> {
     setState(() => _outcome = null);
     final client = OAuthClient(
       server: server,
-      app: photosOAuthApp,
+      app: widget.app,
       browser: widget.browser,
       httpClient: widget.httpClient,
     );

@@ -5018,6 +5018,7 @@ dependencies = [
  "stube-authz",
  "stube-db",
  "stube-identity",
+ "stube-mcp",
  "stube-sdk",
  "subtle",
  "tempfile",

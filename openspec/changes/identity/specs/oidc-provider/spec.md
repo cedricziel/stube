@@ -231,7 +231,7 @@ Authorization and token requests SHALL accept an RFC 8707 `resource` of `<public
 
 ### Requirement: Consent
 
-For non-first-party clients the server SHALL show a consent page naming the client, its redirect host, whether it is unverified, the household and each requested scope, and record a grant per (account, client, household). Later requests within the granted scopes skip consent unless `prompt=consent`. Extension sections are rendered from each `ConsentExtension` that applies to the requested resource.
+For non-first-party clients the server SHALL show a consent page naming the client, its redirect host, whether it is unverified, the household and each requested scope, and record a grant per (account, client, household, resource). Later requests within the granted scopes skip consent unless `prompt=consent`. Extension sections are rendered from each `ConsentExtension` that applies to the requested resource.
 
 #### Scenario: Deny consent
 
@@ -247,6 +247,35 @@ For non-first-party clients the server SHALL show a consent page naming the clie
 
 - **WHEN** a person consents to an MCP client requesting `files:write`
 - **THEN** the issued access token carries no claim about unattended writes
+
+### Requirement: Consent grants are bound to their resource
+
+A consent grant SHALL record the resource it was given for (`api` or `mcp`) and SHALL authorize only that resource: authorize and token exchange read the grant of the audience being issued, and independent grants for the two resources coexist. A grant recorded before the resource was kept SHALL be retained, SHALL authorize neither resource and SHALL require fresh consent.
+
+#### Scenario: MCP approval does not authorize API
+
+- **WHEN** a person consented to a third-party client for `/mcp` and the client then requests `/api` with the same scopes
+- **THEN** the consent page is shown and no code is issued until the person approves
+
+#### Scenario: API grant does not authorize MCP
+
+- **WHEN** a person consented to a third-party client for `/api` and the client then requests `/mcp`
+- **THEN** the consent page is shown with the extension sections
+
+#### Scenario: Independent grants coexist
+
+- **WHEN** a person approves the same client for `/api` and for `/mcp`
+- **THEN** both grants are stored and each covers only its own resource
+
+#### Scenario: Legacy grant
+
+- **WHEN** a grant recorded before the resource was kept exists for the client and household
+- **THEN** it is retained, an `/api` or `/mcp` authorize request shows the consent page, and an exchange answers `consent_required`
+
+#### Scenario: Cross-resource exchange
+
+- **WHEN** a client holding only an `/api` grant exchanges an `/mcp` token, or holding only an `/mcp` grant exchanges an `/api` token
+- **THEN** the response is 400 with error `invalid_grant` and error_description `consent_required`
 
 ### Requirement: MCP consent extension
 
@@ -443,6 +472,11 @@ The exchanged token's `aud` SHALL equal the subject's resource (for a refresh to
 
 - **WHEN** a client whose authorization consent step already recorded an MCP approval for (account, client, household) exchanges an `/mcp` refresh token for a narrower scope
 - **THEN** the new access token has `aud` `<public_url>/mcp` and the narrowed scope
+
+#### Scenario: Exchange keeps the audience
+
+- **WHEN** an exchange names `<public_url>/mcp` for a subject issued for `/api`, or narrows an `/mcp` token after its approval was revoked
+- **THEN** the response is 400 with OAuth error `invalid_grant` and error_description `consent_required`; `/mcp` tokens come only from `/oauth/authorize`, where the consent step records the approval
 
 ### Requirement: Client credentials for service accounts
 
