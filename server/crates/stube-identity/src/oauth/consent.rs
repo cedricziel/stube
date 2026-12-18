@@ -45,6 +45,11 @@ impl ConsentExtensions {
             .collect()
     }
 
+    /// Whether any extension renders consent for `/mcp`.
+    pub(crate) fn has_mcp(&self) -> bool {
+        !self.applicable(MCP_RESOURCE).is_empty()
+    }
+
     /// Whether any extension of `/mcp` needs the person to consent for
     /// (`account`, `client`, `household`). Every applicable extension is asked,
     /// even after one answered yes, so each sees the grant being decided; a

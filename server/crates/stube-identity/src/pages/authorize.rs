@@ -22,8 +22,8 @@ use crate::accounts::Account;
 use crate::authn::session::{Pending, Session};
 use crate::crypto::fill_random;
 use crate::oauth::authorize::{
-    Approval, AuthorizeRequest, Authorizer, CORE_ADMIN, CodeGrant, ErrorRedirect, INSTANCE_ADMIN,
-    Membership, Rejection,
+    Approval, AuthorizeRequest, Authorizer, CORE_ADMIN, CodeGrant, ErrorRedirect, GrantResource,
+    INSTANCE_ADMIN, Membership, Rejection,
 };
 use crate::oauth::clients::ClientKind;
 
@@ -189,7 +189,12 @@ async fn proceed(
     {
         let scopes = req.scopes_for(Some(membership.role));
         match authorizer
-            .granted(account.id, &req.client.id, membership.household)
+            .granted(
+                account.id,
+                &req.client.id,
+                membership.household,
+                GrantResource::Api,
+            )
             .await
         {
             Ok(Some(granted)) if scopes.iter().all(|s| granted.contains(s)) => {
@@ -271,8 +276,10 @@ struct ConsentBlock {
     sections: Vec<SectionView>,
 }
 
-/// The households among `memberships` where no extension of `/mcp` needs consent;
-/// empty for any other resource.
+/// The households among `memberships` where the person's earlier `/mcp` consent still
+/// stands: an extension applies, none needs consent, and the grant they gave this client
+/// for `/mcp` covers the scopes now requested. Every extension is asked for every household
+/// either way; empty for any other resource.
 async fn mcp_approvals_current(
     authorizer: &Authorizer,
     req: &AuthorizeRequest,
@@ -285,11 +292,26 @@ async fn mcp_approvals_current(
     }
     let client = ClientId::new(req.client.id.clone());
     for membership in memberships {
-        if !authorizer
+        let needs = authorizer
             .consent()
             .mcp_needs_consent(account, &client, membership.household)
+            .await;
+        if needs || !authorizer.consent().has_mcp() {
+            continue;
+        }
+        let scopes = req.scopes_for(Some(membership.role));
+        let covered = authorizer
+            .granted(
+                account,
+                &req.client.id,
+                membership.household,
+                GrantResource::Mcp,
+            )
             .await
-        {
+            .ok()
+            .flatten()
+            .is_some_and(|granted| scopes.iter().all(|scope| granted.contains(scope)));
+        if covered {
             current.insert(membership.household);
         }
     }

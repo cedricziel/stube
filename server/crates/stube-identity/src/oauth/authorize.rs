@@ -266,6 +266,28 @@ impl<'a> CodeGrant<'a> {
     }
 }
 
+/// The audience a consent grant was given for. A grant for one never authorizes the
+/// other; rows from before the audience was recorded are neither.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum GrantResource {
+    /// `<public_url>/api`.
+    Api,
+    /// `<public_url>/mcp`.
+    Mcp,
+}
+
+impl GrantResource {
+    /// The value stored in `core.consent_grants.resource`.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Api => "api",
+            Self::Mcp => "mcp",
+        }
+    }
+}
+
 /// What the person approved on the page, to record in one transaction.
 #[derive(Debug, Clone, Copy)]
 #[non_exhaustive]
@@ -743,7 +765,7 @@ impl Authorizer {
             .collect())
     }
 
-    /// The scopes `account` granted `client` in `household`, if any.
+    /// The scopes `account` granted `client` in `household` for `resource`, if any.
     ///
     /// # Errors
     ///
@@ -753,23 +775,25 @@ impl Authorizer {
         account: AccountId,
         client: &str,
         household: HouseholdId,
+        resource: GrantResource,
     ) -> Result<Option<Vec<String>>, AuthorizeError> {
         let mut tx = self.db.instance_tx().await?;
         let scopes: Option<Vec<String>> = sqlx::query_scalar(
             "SELECT scopes FROM core.consent_grants \
-             WHERE account_id = $1 AND client_id = $2 AND household_id = $3",
+             WHERE account_id = $1 AND client_id = $2 AND household_id = $3 AND resource = $4",
         )
         .bind(account)
         .bind(client)
         .bind(household)
+        .bind(resource.as_str())
         .fetch_optional(tx.conn())
         .await?;
         tx.commit().await?;
         Ok(scopes)
     }
 
-    /// Records that `account` granted `client` `scopes` in `household`,
-    /// adding them to an existing grant, in a household transaction of that
+    /// Records that `account` granted `client` `scopes` in `household` for `resource`,
+    /// adding them to an existing grant for it, in a household transaction of that
     /// household.
     ///
     /// # Errors
@@ -780,10 +804,11 @@ impl Authorizer {
         account: AccountId,
         client: &str,
         household: HouseholdId,
+        resource: GrantResource,
         scopes: &[String],
     ) -> Result<(), AuthorizeError> {
         let mut tx = self.household_tx(account, household).await?;
-        self.upsert_grant(&mut tx, account, client, household, scopes)
+        self.upsert_grant(&mut tx, (account, client, household, resource), scopes)
             .await?;
         tx.commit()
             .await
@@ -803,11 +828,10 @@ impl Authorizer {
         let household = approval.household;
         let mut tx = self.household_tx(account, household).await?;
         if request.client.kind != ClientKind::FirstParty {
+            let resource = self.grant_resource(&request.resource);
             self.upsert_grant(
                 &mut tx,
-                account,
-                &request.client.id,
-                household,
+                (account, &request.client.id, household, resource),
                 approval.scopes,
             )
             .await?;
@@ -856,26 +880,35 @@ impl Authorizer {
     async fn upsert_grant(
         &self,
         tx: &mut HouseholdTx,
-        account: AccountId,
-        client: &str,
-        household: HouseholdId,
+        (account, client, household, resource): (AccountId, &str, HouseholdId, GrantResource),
         scopes: &[String],
     ) -> Result<(), AuthorizeError> {
         sqlx::query(
-            "INSERT INTO core.consent_grants (account_id, client_id, household_id, scopes, updated_at) \
-             VALUES ($1, $2, $3, $4, $5) \
-             ON CONFLICT (account_id, client_id, household_id) DO UPDATE SET \
+            "INSERT INTO core.consent_grants (account_id, client_id, household_id, resource, scopes, updated_at) \
+             VALUES ($1, $2, $3, $4, $5, $6) \
+             ON CONFLICT (account_id, client_id, household_id, resource) DO UPDATE SET \
                scopes = ARRAY(SELECT DISTINCT s FROM unnest(consent_grants.scopes || EXCLUDED.scopes) s ORDER BY s), \
                updated_at = EXCLUDED.updated_at",
         )
         .bind(account)
         .bind(client)
         .bind(household)
+        .bind(resource.as_str())
         .bind(scopes)
         .bind(self.clock.now())
         .execute(tx.conn())
         .await?;
         Ok(())
+    }
+
+    /// The grant audience of a request for `resource`.
+    #[must_use]
+    pub fn grant_resource(&self, resource: &str) -> GrantResource {
+        if resource == self.mcp_resource() {
+            GrantResource::Mcp
+        } else {
+            GrantResource::Api
+        }
     }
 
     /// The `/mcp` resource.

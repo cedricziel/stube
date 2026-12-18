@@ -602,3 +602,131 @@ async fn exchange_never_writes_mcp_approval() {
     assert_eq!(spy.granted_calls(), 1);
     assert_eq!(approvals(&s.fx).await.len(), 0);
 }
+
+/// Gets an `/api` and an `/mcp` token set for `TOOL` in household A, each with its own grant.
+async fn api_and_mcp_tokens(s: &Setup) -> (TokenAnswer, TokenAnswer) {
+    let api = s.tokens(TOOL, "files:read offline_access", s.a).await;
+    let mcp = format!("{ISSUER}/mcp");
+    let code = code_for(
+        &s.browser,
+        TOOL,
+        TOOL_REDIRECT,
+        "files:read offline_access",
+        s.a,
+        &[("resource", &mcp)],
+    )
+    .await;
+    let mcp = exchange(&s.router, TOOL, TOOL_REDIRECT, &code).await;
+    assert_eq!(mcp.status, StatusCode::OK, "{:?}", mcp.body);
+    (api, mcp)
+}
+
+/// Moves the grants of `from` to `to`, as if only that one existed.
+async fn regrant(s: &Setup, drop_resource: &str, keep_as: Option<&str>) {
+    let mut conn = <sqlx::PgConnection as sqlx::Connection>::connect(s.fx.test_db.admin_url())
+        .await
+        .unwrap();
+    sqlx::query("DELETE FROM core.consent_grants WHERE resource = $1")
+        .bind(drop_resource)
+        .execute(&mut conn)
+        .await
+        .unwrap();
+    if let Some(keep_as) = keep_as {
+        sqlx::query("UPDATE core.consent_grants SET resource = $1")
+            .bind(keep_as)
+            .execute(&mut conn)
+            .await
+            .unwrap();
+    }
+}
+
+#[tokio::test]
+async fn api_grant_does_not_cover_an_mcp_exchange() {
+    let s = setup().await;
+    Spy::attach(&s.fx).await;
+    let (_, mcp) = api_and_mcp_tokens(&s).await;
+    let a = s.a.to_string();
+    // With both grants, narrowing the `/mcp` token works.
+    let ok = exchange_token(
+        &s.router,
+        TOOL,
+        &mcp.str("access_token"),
+        ACCESS,
+        &[("household", &a)],
+    )
+    .await;
+    assert_eq!(ok.status, StatusCode::OK, "{:?}", ok.body);
+
+    // Only the `/api` grant is left: it cannot stand in for the `/mcp` one.
+    regrant(&s, "mcp", None).await;
+    for (subject, kind) in [
+        (mcp.str("access_token"), ACCESS),
+        (mcp.str("refresh_token"), REFRESH),
+    ] {
+        let answer = exchange_token(&s.router, TOOL, &subject, kind, &[("household", &a)]).await;
+        assert_error(&answer, "invalid_grant");
+        assert_eq!(answer.str("error_description"), "consent_required");
+    }
+}
+
+#[tokio::test]
+async fn mcp_grant_does_not_cover_an_api_exchange() {
+    let s = setup().await;
+    Spy::attach(&s.fx).await;
+    let (api, _) = api_and_mcp_tokens(&s).await;
+    let a = s.a.to_string();
+    let ok = exchange_token(
+        &s.router,
+        TOOL,
+        &api.str("access_token"),
+        ACCESS,
+        &[("household", &a)],
+    )
+    .await;
+    assert_eq!(ok.status, StatusCode::OK, "{:?}", ok.body);
+
+    // Only the `/mcp` grant is left.
+    regrant(&s, "api", None).await;
+    for (subject, kind) in [
+        (api.str("access_token"), ACCESS),
+        (api.str("refresh_token"), REFRESH),
+    ] {
+        let answer = exchange_token(&s.router, TOOL, &subject, kind, &[("household", &a)]).await;
+        assert_error(&answer, "invalid_grant");
+        assert_eq!(answer.str("error_description"), "consent_required");
+    }
+}
+
+#[tokio::test]
+async fn legacy_grant_covers_no_exchange() {
+    let s = setup().await;
+    Spy::attach(&s.fx).await;
+    let (api, mcp) = api_and_mcp_tokens(&s).await;
+    let a = s.a.to_string();
+    // Both grants predate the recorded audience.
+    {
+        let mut conn = <sqlx::PgConnection as sqlx::Connection>::connect(s.fx.test_db.admin_url())
+            .await
+            .unwrap();
+        sqlx::query("UPDATE core.consent_grants SET resource = 'legacy' WHERE resource = 'api'")
+            .execute(&mut conn)
+            .await
+            .unwrap();
+        sqlx::query("DELETE FROM core.consent_grants WHERE resource = 'mcp'")
+            .execute(&mut conn)
+            .await
+            .unwrap();
+    }
+    for token in [api, mcp] {
+        let answer = exchange_token(
+            &s.router,
+            TOOL,
+            &token.str("access_token"),
+            ACCESS,
+            &[("household", &a)],
+        )
+        .await;
+        assert_error(&answer, "invalid_grant");
+        assert_eq!(answer.str("error_description"), "consent_required");
+    }
+}

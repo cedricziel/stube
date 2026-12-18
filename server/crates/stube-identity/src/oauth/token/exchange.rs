@@ -318,13 +318,17 @@ async fn decide(
         let Some(household) = household else {
             return Err(oauth("invalid_target", "the client needs a household"));
         };
+        // The grant of the audience the token is issued for: an `/api` grant never
+        // covers an `/mcp` token or the reverse.
+        let audience = if held.resource == mcp { "mcp" } else { "api" };
         let granted: Option<Vec<String>> = sqlx::query_scalar(
             "SELECT scopes FROM core.consent_grants \
-             WHERE account_id = $1 AND client_id = $2 AND household_id = $3",
+             WHERE account_id = $1 AND client_id = $2 AND household_id = $3 AND resource = $4",
         )
         .bind(held.account)
         .bind(&client.id)
         .bind(household)
+        .bind(audience)
         .fetch_optional(tx.conn())
         .await?;
         if !granted.is_some_and(|granted| scopes.iter().all(|s| granted.contains(s))) {

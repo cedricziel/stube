@@ -369,23 +369,60 @@ async fn authorize_asks_every_mcp_extension_for_each_eligible_household() {
 #[tokio::test]
 async fn current_approval_still_shows_the_page_and_says_it_renews() {
     let fx = Fixture::new().await;
+    let spy = Spy::attach(&fx).await;
     let (browser, _) = signed_in_member(&fx).await;
-    let only = Answering::new(Some(false));
-    fx.consent.set(vec![only.clone()]);
     let request = mcp_params(TOOL, TOOL_REDIRECT, "files:read");
+    let first = browser.authorize(&request).await;
+    assert!(!first.body.contains("approved this agent here before"));
+    browser.decide(&first, "allow", None).await;
+    assert_eq!(spy.granted_calls(), 1);
 
+    // The approval is current and covers the scopes: consent is still explicit.
     let page = browser.authorize(&request).await;
-
-    // No extension needs consent, and consent is still explicit.
     assert_eq!(page.status, StatusCode::OK, "{:?}", page.location);
     assert!(page.body.contains("approved this agent here before"));
     assert!(page.param("code").is_none());
-    assert_eq!(only.households().len(), 1);
     let mut silent = request.clone();
     silent.push(("prompt", "none"));
     let answer = browser.authorize(&silent).await;
     assert_eq!(answer.param("error").as_deref(), Some("consent_required"));
-    assert_eq!(only.households().len(), 2);
+
+    // Scopes beyond the earlier grant are new consent, not a renewal.
+    let wider = browser
+        .authorize(&mcp_params(TOOL, TOOL_REDIRECT, "files:read files:write"))
+        .await;
+    assert_eq!(wider.status, StatusCode::OK);
+    assert!(!wider.body.contains("approved this agent here before"));
+}
+
+#[tokio::test]
+async fn no_renewal_is_claimed_without_an_extension() {
+    let fx = Fixture::new().await;
+    let (browser, _) = signed_in_member(&fx).await;
+    let request = mcp_params(TOOL, TOOL_REDIRECT, "files:read");
+    let page = browser.authorize(&request).await;
+    browser.decide(&page, "allow", None).await;
+
+    // An `/mcp` grant exists, but no extension applies: nothing is being renewed.
+    let again = browser.authorize(&request).await;
+
+    assert_eq!(again.status, StatusCode::OK);
+    assert!(!again.body.contains("approved this agent here before"));
+}
+
+#[tokio::test]
+async fn no_renewal_is_claimed_when_the_person_never_gave_an_mcp_grant() {
+    let fx = Fixture::new().await;
+    fx.consent.set(vec![Answering::new(Some(false))]);
+    let (browser, _) = signed_in_member(&fx).await;
+
+    // An extension that needs nothing is not a grant the person gave.
+    let page = browser
+        .authorize(&mcp_params(TOOL, TOOL_REDIRECT, "files:read"))
+        .await;
+
+    assert_eq!(page.status, StatusCode::OK);
+    assert!(!page.body.contains("approved this agent here before"));
 }
 
 #[tokio::test]
@@ -448,4 +485,169 @@ async fn api_authorize_never_asks_the_mcp_extensions() {
 
     assert!(again.param("code").is_some(), "{:?}", again.location);
     assert_eq!(only.households().len(), 0);
+}
+
+#[tokio::test]
+async fn mcp_approval_does_not_silently_authorize_api() {
+    let fx = Fixture::new().await;
+    Spy::attach(&fx).await;
+    let (browser, _) = signed_in_member(&fx).await;
+    let page = browser
+        .authorize(&mcp_params(TOOL, TOOL_REDIRECT, "files:read"))
+        .await;
+    assert!(
+        browser
+            .decide(&page, "allow", None)
+            .await
+            .param("code")
+            .is_some()
+    );
+
+    // The person agreed to the agent's tools, not to `/api` access for the same client.
+    let api = browser
+        .authorize(&params(TOOL, TOOL_REDIRECT, "files:read"))
+        .await;
+
+    assert_eq!(api.status, StatusCode::OK, "{:?}", api.location);
+    assert!(api.param("code").is_none());
+}
+
+/// The stored grants as `(client, resource, scopes)`, oldest first.
+async fn stored(fx: &Fixture) -> Vec<(String, String, Vec<String>)> {
+    let mut tx = fx.db().instance_tx().await.unwrap();
+    let rows = sqlx::query_as(
+        "SELECT client_id, resource, scopes FROM core.consent_grants ORDER BY resource, client_id",
+    )
+    .fetch_all(tx.conn())
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    rows
+}
+
+#[tokio::test]
+async fn api_grant_does_not_authorize_mcp() {
+    let fx = Fixture::new().await;
+    Spy::attach(&fx).await;
+    let (browser, _) = signed_in_member(&fx).await;
+    let page = browser
+        .authorize(&params(TOOL, TOOL_REDIRECT, "files:read"))
+        .await;
+    browser.decide(&page, "allow", None).await;
+
+    let mcp = browser
+        .authorize(&mcp_params(TOOL, TOOL_REDIRECT, "files:read"))
+        .await;
+
+    assert_eq!(mcp.status, StatusCode::OK, "{:?}", mcp.location);
+    assert!(mcp.param("code").is_none());
+    assert_eq!(
+        stored(&fx).await,
+        [(
+            TOOL.to_owned(),
+            "api".to_owned(),
+            vec!["files:read".to_owned()]
+        )]
+    );
+}
+
+#[tokio::test]
+async fn api_and_mcp_grants_coexist_and_each_covers_only_its_resource() {
+    let fx = Fixture::new().await;
+    Spy::attach(&fx).await;
+    let (browser, _) = signed_in_member(&fx).await;
+    let api = params(TOOL, TOOL_REDIRECT, "files:read");
+    let mcp = mcp_params(TOOL, TOOL_REDIRECT, "files:read files:write");
+    let page = browser.authorize(&mcp).await;
+    browser.decide(&page, "allow", None).await;
+    let page = browser.authorize(&api).await;
+    assert_eq!(
+        page.status,
+        StatusCode::OK,
+        "the /mcp grant must not cover /api"
+    );
+    browser.decide(&page, "allow", None).await;
+
+    // Two independent rows, each with the scopes agreed for its resource.
+    assert_eq!(
+        stored(&fx).await,
+        [
+            (
+                TOOL.to_owned(),
+                "api".to_owned(),
+                vec!["files:read".to_owned()]
+            ),
+            (
+                TOOL.to_owned(),
+                "mcp".to_owned(),
+                vec!["files:read".to_owned(), "files:write".to_owned()]
+            ),
+        ]
+    );
+    // `/api` is covered for what was agreed there, and only that.
+    let covered = browser.authorize(&api).await;
+    assert!(covered.param("code").is_some(), "{:?}", covered.location);
+    let wider = browser
+        .authorize(&params(TOOL, TOOL_REDIRECT, "files:read files:write"))
+        .await;
+    assert_eq!(
+        wider.status,
+        StatusCode::OK,
+        "files:write was agreed for /mcp only"
+    );
+}
+
+#[tokio::test]
+async fn legacy_grant_authorizes_neither_resource_and_is_kept() {
+    let fx = Fixture::new().await;
+    Spy::attach(&fx).await;
+    let (browser, household) = signed_in_member(&fx).await;
+    {
+        let mut tx = fx.db().instance_tx().await.unwrap();
+        let account: stube_sdk::AccountId =
+            sqlx::query_scalar("SELECT id FROM core.accounts WHERE username = 'alice'")
+                .fetch_one(tx.conn())
+                .await
+                .unwrap();
+        // A grant from before the audience was recorded, as the migration keeps it.
+        sqlx::query(
+            "INSERT INTO core.consent_grants (account_id, client_id, household_id, resource, \
+               scopes, updated_at) VALUES ($1, $2, $3, 'legacy', '{files:read}', now())",
+        )
+        .bind(account)
+        .bind(TOOL)
+        .bind(household)
+        .execute(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+    }
+
+    let api = browser
+        .authorize(&params(TOOL, TOOL_REDIRECT, "files:read"))
+        .await;
+    let mcp = browser
+        .authorize(&mcp_params(TOOL, TOOL_REDIRECT, "files:read"))
+        .await;
+
+    // Both ask again; the old row stays, and fresh consent adds a row beside it.
+    assert_eq!(api.status, StatusCode::OK, "{:?}", api.location);
+    assert_eq!(mcp.status, StatusCode::OK, "{:?}", mcp.location);
+    assert!(!mcp.body.contains("approved this agent here before"));
+    browser.decide(&api, "allow", None).await;
+    assert_eq!(
+        stored(&fx).await,
+        [
+            (
+                TOOL.to_owned(),
+                "api".to_owned(),
+                vec!["files:read".to_owned()]
+            ),
+            (
+                TOOL.to_owned(),
+                "legacy".to_owned(),
+                vec!["files:read".to_owned()]
+            ),
+        ]
+    );
 }
