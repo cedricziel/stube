@@ -2,3 +2,6 @@
 library;
 
 export 'src/contract.dart';
+export 'src/contract_range.dart';
+export 'src/module_host_registry.dart';
+export 'src/ui_manifest.dart';
