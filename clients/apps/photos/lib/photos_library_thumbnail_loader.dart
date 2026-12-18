@@ -8,6 +8,7 @@ import 'package:http/http.dart' as http;
 import 'package:stube_core/stube_core.dart';
 
 import 'photos_library_month_loader.dart';
+import 'photos_search_retry_after.dart';
 
 /// Opens a thumbnail byte stream; `PhotosLibraryClient.getAssetThumbnail`.
 ///
@@ -136,8 +137,15 @@ class PhotosLibraryThumbnailLoader extends ChangeNotifier {
     required this._accountKey,
     required this._fetch,
     this.maxInFlight = 6,
+    this.retryAfterCap,
     DateTime Function()? now,
   }) : _now = now ?? DateTime.now;
+
+  /// The longest a server's `Retry-After` holds a tile, or null for no cap.
+  ///
+  /// The Library keeps the server's word as it is; the search screen passes
+  /// [photosSearchRetryAfterCap].
+  final Duration? retryAfterCap;
 
   /// The most requests alive at once, counting those still draining a cancel.
   final int maxInFlight;
@@ -500,6 +508,10 @@ class PhotosLibraryThumbnailLoader extends ChangeNotifier {
     _notify();
   }
 
+  Duration? _retryAfter(Duration? asked) => retryAfterCap == null
+      ? asked
+      : clampRetryAfter(asked, cap: retryAfterCap!);
+
   PhotosThumbnailFailure _classify(Object error) {
     if (error is! StubeProblem) return const PhotosThumbnailRetryable(null);
     return switch (error.type) {
@@ -510,9 +522,10 @@ class PhotosLibraryThumbnailLoader extends ChangeNotifier {
       'urn:stube:problem:not-found' => PhotosThumbnailRemoved(error),
       _ => PhotosThumbnailRetryable(
         error,
-        retryAt: error.retryAfter == null
-            ? null
-            : _now().add(error.retryAfter!),
+        retryAt: switch (_retryAfter(error.retryAfter)) {
+          final wait? => _now().add(wait),
+          null => null,
+        },
       ),
     };
   }

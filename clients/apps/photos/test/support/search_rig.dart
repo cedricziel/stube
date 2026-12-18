@@ -1,0 +1,257 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:photos/photos_search_screen.dart';
+import 'package:stube_core/stube_core.dart';
+import 'package:stube_ui/stube_ui.dart';
+
+import 'library_session.dart';
+
+/// A 1x1 transparent PNG: a thumbnail body that decodes.
+final searchPng = base64Decode(
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
+);
+
+/// The module-local UUID of the [n]th synthetic asset.
+String searchAssetUuid(int n) =>
+    '018f0f3e-8b2a-7c11-9a4d-${n.toRadixString(16).padLeft(12, '0')}';
+
+/// One search item of the [n]th synthetic asset.
+Map<String, Object?> searchItem(int n, {String? mime = 'image/jpeg'}) => {
+  'deep_link': '/photos',
+  'icon': 'photo',
+  'id': 'stube:photos:asset:${searchAssetUuid(n)}',
+  'mime': ?mime,
+  'score': 1.0,
+  'snippet': '',
+  'title': 'Photo $n',
+  'type': 'photos/asset',
+  'updated_at': '2026-01-01T00:00:00Z',
+};
+
+http.Response searchJson(Object body, [int status = 200]) => http.Response(
+  jsonEncode(body),
+  status,
+  headers: {'content-type': 'application/json'},
+);
+
+/// A page of the synthetic assets [from] up to but not including [to].
+http.Response searchPage(int from, int to, {String? next, String? mime}) =>
+    searchJson({
+      'facets': <Object?>[],
+      'facets_exact': true,
+      'items': [
+        for (var n = from; n < to; n++)
+          searchItem(n, mime: mime ?? 'image/jpeg'),
+      ],
+      'next_cursor': ?next,
+    });
+
+http.Response searchProblem(
+  int status,
+  String name, {
+  Map<String, String> headers = const {},
+}) => http.Response(
+  jsonEncode({
+    'type': 'urn:stube:problem:$name',
+    'title': 'Synthetic $name',
+    'status': status,
+  }),
+  status,
+  headers: {'content-type': 'application/problem+json', ...headers},
+);
+
+/// The household's modules answered for the probe of an empty first page.
+http.Response searchModules({required bool photosEnabled}) => searchJson({
+  'items': [
+    {
+      'id': 'photos',
+      'enabled': photosEnabled,
+      'protocols': <String>[],
+      'version': '1',
+    },
+  ],
+});
+
+/// The confirmed snapshot of [identity] that lists `photos/asset`.
+DiscoverySnapshot searchConfirmed(
+  DiscoveryIdentity identity, {
+  List<Object?> sources = const ['photos/asset'],
+}) => DiscoverySnapshot(
+  identity: identity,
+  generation: 1,
+  status: DiscoveryStatus.succeeded,
+  confirmation: DiscoveryConfirmation(identity, 1),
+  capabilities: {
+    'search': {'source_types': sources},
+  },
+);
+
+/// A synthetic account, a transport that records and answers, and the screen over them.
+class SearchRig {
+  SearchRig._(this.tester, this.locks, this.session);
+
+  final WidgetTester tester;
+  final Directory locks;
+  final AccountSession session;
+
+  /// Every request the app made.
+  final seen = <http.Request>[];
+
+  /// How a non-thumbnail request is answered; thumbnails use [thumbnail].
+  Future<http.Response> Function(http.Request request) answer = (_) async =>
+      searchPage(0, 3);
+
+  /// How a thumbnail request is answered.
+  Future<http.Response> Function(http.Request request) thumbnail = (_) async =>
+      http.Response.bytes(
+        searchPng,
+        200,
+        headers: {'content-type': 'image/png'},
+      );
+
+  DiscoverySnapshot? _snapshot;
+  final snapshots = StreamController<DiscoverySnapshot>.broadcast(sync: true);
+  var retries = 0;
+
+  /// Whether the account session is still the active one; false makes a call stale.
+  var current = true;
+  var reauthentications = 0;
+  var thumbsActive = 0;
+  var thumbsMax = 0;
+
+  /// The client's generation as the screen read it last.
+  int? generationSeen;
+
+  DiscoveryIdentity get identity => DiscoveryIdentity(
+    origin: session.server.origin,
+    accountKey: session.record.accountKey,
+  );
+
+  DiscoverySnapshot get snapshot => _snapshot ??= searchConfirmed(identity);
+
+  /// Makes [next] the coordinator's answer and tells the screen.
+  void publish(DiscoverySnapshot next) {
+    _snapshot = next;
+    snapshots.add(next);
+  }
+
+  static Future<SearchRig> open(WidgetTester tester) async {
+    final locks = (await tester.runAsync(
+      () => Directory.systemTemp.createTemp('photos-search-rig'),
+    ))!;
+    final session = await librarySession(
+      tester,
+      locks,
+      tokenClient: MockClient(
+        (_) async => searchJson({
+          'access_token': 'refreshed-token',
+          'refresh_token': 'rotated-token',
+          'expires_in': 3600,
+        }),
+      ),
+    );
+    return SearchRig._(tester, locks, session);
+  }
+
+  Iterable<http.Request> get searches =>
+      seen.where((r) => r.url.path == '/api/v1/search');
+
+  Iterable<http.Request> get thumbs => seen.where(
+    (r) => r.url.path != '/api/v1/search' && r.url.path.contains('thumb'),
+  );
+
+  http.Client _client() => MockClient((request) async {
+    seen.add(request);
+    if (request.url.path.contains('thumb')) {
+      thumbsActive++;
+      if (thumbsActive > thumbsMax) thumbsMax = thumbsActive;
+      try {
+        return await thumbnail(request);
+      } finally {
+        thumbsActive--;
+      }
+    }
+    return answer(request);
+  });
+
+  late final http.Client client = _client();
+
+  Widget screen({
+    int? pushedGeneration,
+    DateTime Function()? now,
+    VoidCallback? onReauthenticate,
+    Future<void> Function()? onRetryAvailability,
+    ThemeData? theme,
+  }) => MaterialApp(
+    theme: theme ?? StubeTheme.light(),
+    home: PhotosSearchScreen(
+      accountKey: session.record.accountId,
+      identity: identity,
+      snapshot: () => snapshot,
+      snapshots: snapshots.stream,
+      now: now,
+      createClient: (generation) => PhotosSearchClient(
+        session: session,
+        httpClient: client,
+        isCurrent: () => current,
+        searchGeneration: () {
+          generationSeen = generation();
+          return generationSeen!;
+        },
+        snapshot: () => snapshot,
+      ),
+      onRetryAvailability:
+          onRetryAvailability ??
+          () async {
+            retries++;
+          },
+      onReauthenticate: onReauthenticate ?? () => reauthentications++,
+    ),
+  );
+
+  Future<void> pump({
+    ThemeData? theme,
+    DateTime Function()? now,
+    VoidCallback? onReauthenticate,
+  }) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(
+      screen(theme: theme, now: now, onReauthenticate: onReauthenticate),
+    );
+  }
+
+  /// Types [text] and presses Enter, then lets the answers arrive.
+  Future<void> submit(String text, {Finder? until}) async {
+    await tester.enterText(find.byType(TextField), text);
+    await tester.testTextInput.receiveAction(TextInputAction.search);
+    await settle(until: until);
+  }
+
+  /// Lets answered requests, decoded images and rebuilds complete.
+  ///
+  /// With [until], keeps waiting, in real time, for something that needs the token manager's file
+  /// locks, such as the refresh a 401 starts.
+  Future<void> settle({Finder? until}) async {
+    for (var i = 0; i < (until == null ? 6 : 80); i++) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 10)),
+      );
+      await tester.pump(const Duration(milliseconds: 50));
+      if (until != null && until.evaluate().isNotEmpty) return;
+    }
+  }
+
+  Future<void> dispose() async {
+    unawaited(snapshots.close());
+    client.close();
+    await locks.delete(recursive: true);
+  }
+}

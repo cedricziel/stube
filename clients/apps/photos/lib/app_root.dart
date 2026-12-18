@@ -1743,19 +1743,34 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
   /// Pushes the search screen for the active [session]; it reads no more than the Library does.
   void _openSearch(AccountSession session) {
     final view = discoveryView;
-    if (view == null || !_isActiveSession(session)) return;
-    final client = PhotosSearchClient(
-      session: session,
-      httpClient: widget.httpClient,
-      isCurrent: () => _isActiveSession(session),
-      searchGeneration: () => 0,
-      snapshot: () => view.snapshot,
+    final services = _services;
+    if (view == null || services == null || !_isActiveSession(session)) return;
+    final identity = DiscoveryIdentity(
+      origin: session.server.origin,
+      accountKey: session.record.accountKey,
     );
     unawaited(
       Navigator.of(context).push<void>(
         MaterialPageRoute<void>(
           settings: const RouteSettings(name: 'photos.search'),
-          builder: (_) => PhotosSearchScreen(client: client),
+          builder: (_) => PhotosSearchScreen(
+            accountKey: session.record.accountId,
+            identity: identity,
+            snapshot: () => view.snapshot,
+            snapshots: view.snapshots,
+            now: widget.now,
+            createClient: (generation) => PhotosSearchClient(
+              session: session,
+              httpClient: widget.httpClient,
+              isCurrent: () => _isActiveSession(session),
+              searchGeneration: generation,
+              snapshot: () => view.snapshot,
+            ),
+            onRetryAvailability: () async {
+              await services.discovery.refresh(DiscoveryTrigger.manualRetry);
+            },
+            onReauthenticate: () => unawaited(_reauthenticateLibrary(session)),
+          ),
         ),
       ),
     );
