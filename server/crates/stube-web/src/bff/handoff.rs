@@ -3,7 +3,11 @@
 //! stored, so the table never holds something that can be redeemed; a retry
 //! mints another code and the unused one expires. `GET /bff/handoff`: the
 //! app's webview redeems the code, once and within 60 seconds, for a web
-//! session on a family of its own, linked to the app's.
+//! session on a family of its own, linked to the app's. The code travels in
+//! the [`CODE_HEADER`] request header of that first load, never in the URL:
+//! a link, bookmark or address-bar navigation reaches the server like the
+//! app's load does (`Sec-Fetch-Site: none` or none at all) but cannot add a
+//! header, and without one anybody could sign a victim in as themselves.
 
 use std::sync::Arc;
 
@@ -14,7 +18,7 @@ use axum::response::{IntoResponse, Response};
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use http::header::{AUTHORIZATION, CACHE_CONTROL, SET_COOKIE};
-use http::{HeaderMap, StatusCode};
+use http::{HeaderMap, HeaderName, StatusCode};
 use serde::Deserialize;
 use serde_json::json;
 use sha2::{Digest as _, Sha256};
@@ -33,6 +37,8 @@ use crate::serve::base_headers;
 
 /// How long a code can be redeemed.
 pub(super) const CODE_LIFETIME: Duration = Duration::seconds(60);
+/// The request header that carries the code to `GET /bff/handoff`.
+const CODE_HEADER: HeaderName = HeaderName::from_static("stube-handoff-code");
 /// The only client whose tokens may ask for a handoff.
 const APP_CLIENT: &str = "stube-app";
 /// The scope that proves the token reads the account's household.
@@ -159,6 +165,8 @@ async fn issue(bff: &BffServices, headers: &HeaderMap) -> Result<String, Refused
 /// The query of `GET /bff/handoff`.
 #[derive(Debug, Deserialize)]
 pub(super) struct Redeem {
+    /// Never a way to redeem: only here so that a code in the URL is refused
+    /// instead of ignored, and unspent.
     code: Option<String>,
     return_to: Option<String>,
 }
@@ -168,7 +176,7 @@ const MAX_CODE_LEN: usize = 128;
 
 /// Why a code was not redeemed.
 enum Unredeemed {
-    /// Unknown, used, expired, or not asked for by the embedding app.
+    /// Unknown, used, expired, or refused by identity.
     Expired,
     /// The database, identity or the random source failed.
     Unavailable,
@@ -182,7 +190,10 @@ pub(super) async fn redeem(
     let Ok(Query(query)) = query else {
         return expired_page();
     };
-    match redeemed(&bff, &headers, query.code.as_deref()).await {
+    let Some(code) = app_code(&headers).filter(|_| query.code.is_none()) else {
+        return expired_page();
+    };
+    match redeemed(&bff, &headers, code).await {
         Ok(cookie) => {
             let mut answer = HeaderMap::new();
             if let Some(cookie) = set_cookie(
@@ -233,24 +244,38 @@ fn page(status: StatusCode, title: &str, text: &str) -> Response {
     html(status, HeaderMap::new(), body)
 }
 
-/// Redeems `code` for a web session and returns its cookie value. Nothing
-/// is consumed when the request is not the embedding app's own top-level
-/// load; a code that is consumed stays spent even if what follows fails.
+/// The code of a request that only the embedding app can have made: in
+/// [`CODE_HEADER`], exactly once, shaped like a code, and with no site as its
+/// initiator (`Sec-Fetch-Site` is `none` or absent, at most once). `None` for
+/// everything else, so that no code is spent and no session is touched.
+fn app_code(headers: &HeaderMap) -> Option<&str> {
+    let mut site = headers.get_all("sec-fetch-site").iter();
+    match (site.next(), site.next()) {
+        (None, _) => {}
+        (Some(only), None) if only.as_bytes() == b"none" => {}
+        _ => return None,
+    }
+    let mut codes = headers.get_all(CODE_HEADER).iter();
+    let (Some(code), None) = (codes.next(), codes.next()) else {
+        return None;
+    };
+    let code = code.to_str().ok()?;
+    ((1..=MAX_CODE_LEN).contains(&code.len())
+        && code
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_'))
+    .then_some(code)
+}
+
+/// Redeems `code`, which [`app_code`] vouched for, for a web session and
+/// returns its cookie value. A code that is consumed stays spent even if
+/// what follows fails; the webview's earlier session is replaced only once
+/// the new one is stored.
 async fn redeemed(
     bff: &BffServices,
     headers: &HeaderMap,
-    code: Option<&str>,
+    code: &str,
 ) -> Result<String, Unredeemed> {
-    // A top-level load by the embedding app, not a link from a page.
-    let site = headers
-        .get("sec-fetch-site")
-        .map(http::HeaderValue::as_bytes);
-    if site.is_some_and(|site| site != b"none") {
-        return Err(Unredeemed::Expired);
-    }
-    let code = code
-        .filter(|code| !code.is_empty() && code.len() <= MAX_CODE_LEN)
-        .ok_or(Unredeemed::Expired)?;
     let (account, household, parent, scopes) = consume(bff, code).await?;
     let grant = bff
         .tokens
@@ -266,12 +291,6 @@ async fn redeemed(
                 Unredeemed::Unavailable
             }
         })?;
-    // The webview's earlier session, if it has one, is replaced.
-    if let Some((_, previous)) = cookies(headers).find(|(name, _)| *name == store::COOKIE)
-        && let Err(error) = store::delete(bff, previous).await
-    {
-        tracing::warn!(%error, "could not delete the replaced web session");
-    }
     let user_agent = headers
         .get(http::header::USER_AGENT)
         .and_then(|value| value.to_str().ok());
@@ -279,6 +298,12 @@ async fn redeemed(
         Ok((id, cookie)) => {
             // The session's first API requests need no refresh.
             bff.cache_access_token((id, Family::Household), grant);
+            // The webview's earlier session, if it has one, is replaced.
+            if let Some((_, previous)) = cookies(headers).find(|(name, _)| *name == store::COOKIE)
+                && let Err(error) = store::delete(bff, previous).await
+            {
+                tracing::warn!(%error, "could not delete the replaced web session");
+            }
             Ok(cookie)
         }
         Err(error) => {
