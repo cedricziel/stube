@@ -166,6 +166,35 @@ The bridge SHALL implement `ctx.progress(taskId, state)` by showing one native p
 - **WHEN** a module reports a state with `total: null`
 - **THEN** the row shows an indeterminate bar
 
+### Requirement: Module toasts are shown in the app
+
+The bridge SHALL implement `ctx.toast(message, {kind})` by showing the message as a native notice in the app's theme, with the kind (`info`, `success` or `error`) shown by an icon and spoken to screen readers, and SHALL refuse a malformed toast.
+
+#### Scenario: Failure in Files reaches the person
+
+- **WHEN** the person opens a file in the files bundle and the app cannot open it, so the bundle calls `ctx.toast('report.pdf could not be opened.', {kind: 'error'})`
+- **THEN** the app shows "report.pdf could not be opened." with an error icon, a screen reader announces "Error: report.pdf could not be opened.", and the toast stays until dismissed or for eight seconds
+
+#### Scenario: Confirmation in Files
+
+- **WHEN** the person creates a folder named `.archive` in Files while hidden items are off
+- **THEN** the bundle's toast ".archive was created. Hidden items are not shown here." is shown
+
+#### Scenario: Toasts do not stack
+
+- **WHEN** a module calls `ctx.toast` twice within a second
+- **THEN** only the second message is shown, every toast has a dismiss button and is announced without taking focus, and an action passed to `ctx.toast` is not shown because it cannot cross the bridge
+
+#### Scenario: Malformed toast
+
+- **WHEN** a bundle posts a toast whose message is empty or longer than 500 characters, or whose kind is `fatal`
+- **THEN** the bridge answers `invalid-argument` and the app shows no toast
+
+#### Scenario: App without a toast surface
+
+- **WHEN** the owner of the host passes no toast callback
+- **THEN** the bridge answers `unavailable` and counts the call, so the missing service stays visible
+
 ### Requirement: Contract versions are checked before mounting
 
 The app SHALL compare the bundle's `contract` range from the UI manifest with the bridge's contract version before loading the bundle, and SHALL NOT mount a bundle whose range the bridge does not satisfy.
