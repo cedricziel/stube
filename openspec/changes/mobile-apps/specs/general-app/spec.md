@@ -78,6 +78,21 @@ The signed-in page SHALL offer Sign out. After a confirmation that can be cancel
 - **WHEN** another task holds the account's lock
 - **THEN** the app says the sign-out didn't happen, the session stays signed in, and the person can try again
 
+#### Scenario: Sign-out clears the web session
+
+- **WHEN** the sign-out completes
+- **THEN** the webview cookie store is cleared through `AccountSignOutHooks.clearWebviewCookies`, once, after the secret is deleted, and no other credential is touched
+
+#### Scenario: The web session cannot be cleared
+
+- **WHEN** the account is signed out but the cookie store could not be cleared (a failed or stalled platform call, retried once)
+- **THEN** the person is signed out, the sign-in step says web sign-in data couldn't be removed from this phone and that the app will try again, and the app retries when the shell next opens or returns to the foreground
+
+#### Scenario: Sign-out is blocked
+
+- **WHEN** the sign-out is blocked by the account lock or cannot delete the secret
+- **THEN** the session stays signed in and the cookie store is not touched
+
 ### Requirement: Navigation comes from ClientSurface
 
 The General app SHALL build its destinations from the `surface.nav` entries of the modules returned by `GET /api/v1/household/modules`, and SHALL refresh them when the app returns to the foreground or the person retries. Window width SHALL pick the layout: the bottom bar with the existing "More" overflow when compact, a navigation rail when wide. Resizing SHALL preserve the selected destination, module route, and back stack.
@@ -214,10 +229,20 @@ When the account belongs to more than one household, the General app SHALL show 
 - **WHEN** the person switches from "Home" to "Grandparents"
 - **THEN** the destinations show Grandparents' enabled modules and no cached content of Home
 
+#### Scenario: Switch clears the old web session
+
+- **WHEN** the token moved to the new household
+- **THEN** the webview cookie store is cleared before the old page is uncovered, and no web session of the old household can be used afterwards
+
+#### Scenario: Web session of the old household cannot be cleared
+
+- **WHEN** the token moved but the cookie store could not be cleared
+- **THEN** the switch stands, the app says the previous household's web sign-in data couldn't be removed yet, and it retries when the shell opens or returns to the foreground
+
 #### Scenario: Switch refused or failed
 
 - **WHEN** the switch fails, or the server refuses it because the account left the target household
-- **THEN** the app stays in the current household with its destinations unchanged, says why ("You are no longer a member of <name>" takes the household off the list), and offers to try again when trying again can work
+- **THEN** the app stays in the current household with its destinations unchanged, says why ("You are no longer a member of <name>" takes the household off the list), and offers to try again when trying again can work; the cookie store is not touched, so the current household's web session stays usable
 
 #### Scenario: Old household's answer arrives late
 

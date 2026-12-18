@@ -8,6 +8,7 @@ import 'package:stube_ui/stube_ui.dart';
 import '../household_switcher.dart';
 import '../modules_index.dart';
 import '../signed_in_page.dart';
+import '../web_session_cleanup.dart';
 
 /// What General shows for a signed-in account: the household's modules as destinations, sorted
 /// by name, and Settings last (mobile-apps task 25.1).
@@ -24,6 +25,7 @@ class ModuleShell extends StatefulWidget {
     required this.session,
     required this.sessions,
     required this.httpClient,
+    required this.webSession,
     required this.onSignInAgain,
     required this.onSignedOut,
     this.openInBrowser = openInPlatformBrowser,
@@ -39,6 +41,9 @@ class ModuleShell extends StatefulWidget {
 
   /// The client every request goes through.
   final http.Client httpClient;
+
+  /// Clears the webview session when the household changes, and retries a clear that failed.
+  final WebSessionCleanup webSession;
 
   /// Starts sign-in again on the account's server, when the token can no longer read the list.
   final VoidCallback onSignInAgain;
@@ -80,6 +85,7 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    unawaited(widget.webSession.settle());
     unawaited(_refresh());
   }
 
@@ -132,7 +138,10 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed) unawaited(_refresh());
+    if (state == AppLifecycleState.resumed) {
+      unawaited(widget.webSession.settle());
+      unawaited(_refresh());
+    }
   }
 
   Future<void> _endSession(AccountSession session) async {
@@ -193,6 +202,10 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
     } on Object {
       outcome = HouseholdSwitch.failed;
     }
+    // The old household's web session goes before its page is uncovered, and only once the token
+    // has moved: a refused or failed switch leaves the household, and its web session, as it was.
+    final webCleared =
+        outcome != HouseholdSwitch.switched || await widget.webSession.clear();
     if (!mounted) return outcome;
     switch (outcome) {
       case HouseholdSwitch.switched:
@@ -202,9 +215,15 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
           _problem = null;
           _open = _settingsId;
         });
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text('Switched to ${target.name}')));
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              webCleared
+                  ? 'Switched to ${target.name}'
+                  : "Switched to ${target.name}. Web sign-in data from the previous household couldn't be removed yet; Stube Hub will try again.",
+            ),
+          ),
+        );
       case HouseholdSwitch.notAMember:
         setState(() => _switching = null);
       case HouseholdSwitch.failed:
