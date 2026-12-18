@@ -109,12 +109,32 @@ The General app SHALL build its destinations from the `surface.nav` entries of t
 
 ### Requirement: Module index
 
-Settings SHALL contain a "Modules" screen listing every enabled module with its name, icon, version, whether it runs natively or as web content, and its link base (`<public_url>/app/<module>`).
+Settings SHALL contain a "Modules" screen listing every enabled module with its name, icon, version, whether it runs natively, as web content or only in the browser, and its link base (`<public_url>/app/<module>`). Each row SHALL offer "Open in browser", which opens the link base in the platform browser. The mode shown is the mode the app actually has for the module; the screen never claims native or web support the app lacks.
 
 #### Scenario: Index lists web modules
 
 - **WHEN** files runs as web content and photos natively
 - **THEN** the Modules screen lists Files as "Web" and Photos as "Native", each with its version
+
+#### Scenario: Module the app cannot host
+
+- **WHEN** files is enabled but the app has neither a native package nor a web host for it
+- **THEN** the Modules screen lists Files as "Browser", shows its link base, and "Open in browser" opens `<public_url>/app/files` in the platform browser
+
+#### Scenario: Open in browser carries no credentials
+
+- **WHEN** the person taps "Open in browser" on any module
+- **THEN** the platform browser receives only `<public_url>/app/<module>` on the signed-in server's own origin, with no token, query or fragment, and the web app asks the person to sign in there if needed
+
+#### Scenario: The browser cannot be opened
+
+- **WHEN** the platform refuses or fails to open the link
+- **THEN** the row says the module could not be opened and offers "Try again", which repeats the open
+
+#### Scenario: Module turned off
+
+- **WHEN** the household's module list marks a module as not enabled
+- **THEN** the Modules screen does not list it and offers no link for it
 
 ### Requirement: Links in the web URL scheme open in the app
 
