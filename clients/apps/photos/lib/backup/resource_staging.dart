@@ -105,10 +105,12 @@ final class StagingSourceChanged implements Exception {
 ///
 /// Before [open] is called, [freeBytes] must report [stagingSpaceNeeded] of [expectedSize], or
 /// at least [stagingReserveBytes] when the size is unknown; otherwise the result is
-/// [NotEnoughSpace] and nothing was read. While copying, free space is checked again every
-/// [stagingRecheckEvery] bytes against the reserve. Completing [cancel] stops the copy at the
-/// next chunk (or while waiting for one). Whatever ends the copy short of a [Staged] result,
-/// including an error from the source, removes the file; errors are rethrown.
+/// [NotEnoughSpace] and nothing was read. The bytes that may still be written are the free
+/// space less the reserve: a chunk larger than that is refused before it is written, and the
+/// figure is read again every [stagingRecheckEvery] bytes. Completing [cancel] ends the copy
+/// at once, also while the source is stalled or the file is being flushed. Whatever ends the
+/// copy short of a [Staged] result, including an error from the source or from [open] itself,
+/// removes the file and cancels the source; errors are rethrown as they were.
 ///
 /// A resource whose length differs from [expectedSize] throws [StagingSourceChanged]. The
 /// source is only read: its bytes are never modified. Hashing runs on the calling isolate, so
@@ -128,83 +130,112 @@ Future<StageResult> stageResource({
     return NotEnoughSpace(needed: needed, free: free);
   }
 
-  var cancelled = false;
-  final cancelSignal = Completer<void>();
+  final finished = Completer<StageResult>();
+  void finish(StageResult result) {
+    if (!finished.isCompleted) finished.complete(result);
+  }
+
+  void fail(Object error, StackTrace stack) {
+    if (!finished.isCompleted) finished.completeError(error, stack);
+  }
+
   if (cancel != null) {
-    unawaited(
-      cancel.then((_) {
-        cancelled = true;
-        if (!cancelSignal.isCompleted) cancelSignal.complete();
-      }),
-    );
+    unawaited(cancel.then((_) => finish(const StageCancelled())));
   }
   // A cancel that is already complete is seen only after a turn of the event loop.
   await Future<void>.delayed(Duration.zero);
-  if (cancelled) {
+  if (finished.isCompleted) {
     return const StageCancelled();
   }
 
-  await directory.create(recursive: true);
-  final file = File('${directory.path}/${_name()}.part');
-  final sink = file.openWrite();
-  final hasher = Blake3Hasher();
-  var written = 0;
-  var sinceCheck = 0;
-  var done = false;
-  final chunks = StreamIterator(open());
+  File? file;
+  IOSink? sink;
+  StreamSubscription<List<int>>? source;
+  var kept = false;
   try {
-    while (true) {
-      final more = await Future.any<bool?>([
-        chunks.moveNext(),
-        cancelSignal.future.then((_) => null),
-      ]);
-      if (more == null) {
-        return const StageCancelled();
-      }
-      if (!more) {
-        break;
-      }
-      final chunk = chunks.current;
-      if (cancelled) {
-        return const StageCancelled();
-      }
-      written += chunk.length;
-      if (expectedSize != null && written > expectedSize) {
+    await directory.create(recursive: true);
+    final copy = file = File('${directory.path}/${_name()}.part');
+    final out = sink = copy.openWrite();
+    final hasher = Blake3Hasher();
+    var written = 0;
+    var sinceCheck = 0;
+    var budget = free - stagingReserveBytes;
+
+    Future<void> take(List<int> chunk) async {
+      final next = written + chunk.length;
+      if (expectedSize != null && next > expectedSize) {
         throw const StagingSourceChanged();
       }
+      if (chunk.length > budget) {
+        finish(
+          NotEnoughSpace(
+            needed: stagingReserveBytes + next,
+            free: budget + stagingReserveBytes,
+          ),
+        );
+        return;
+      }
       hasher.update(chunk);
-      sink.add(chunk);
+      out.add(chunk);
+      written = next;
+      budget -= chunk.length;
       sinceCheck += chunk.length;
       if (sinceCheck >= stagingRecheckEvery) {
         sinceCheck = 0;
-        await sink.flush();
+        await out.flush();
         final left = await freeBytes();
-        if (left < stagingReserveBytes) {
-          return NotEnoughSpace(needed: stagingReserveBytes, free: left);
+        budget = left - stagingReserveBytes;
+        if (budget < 0) {
+          finish(NotEnoughSpace(needed: stagingReserveBytes, free: left));
         }
       }
     }
-    if (expectedSize != null && written != expectedSize) {
-      throw const StagingSourceChanged();
-    }
-    await sink.flush();
-    await sink.close();
-    done = true;
-    return Staged(StagedResource._(file, hasher.finalizeHex(), written));
+
+    // One subscription, paused while a chunk is taken, so the source is read no faster than
+    // it is written and nothing accumulates per chunk.
+    source = open().listen(null, cancelOnError: true);
+    source
+      ..onData((chunk) {
+        if (finished.isCompleted) return;
+        source?.pause();
+        take(chunk).then((_) {
+          if (!finished.isCompleted) source?.resume();
+        }, onError: fail);
+      })
+      ..onError(fail)
+      ..onDone(() async {
+        if (finished.isCompleted) return;
+        try {
+          if (expectedSize != null && written != expectedSize) {
+            throw const StagingSourceChanged();
+          }
+          await out.flush();
+          await out.close();
+          finish(Staged(StagedResource._(copy, hasher.finalizeHex(), written)));
+        } on Object catch (error, stack) {
+          fail(error, stack);
+        }
+      });
+
+    final result = await finished.future;
+    kept = result is Staged;
+    return result;
   } finally {
-    if (!done) {
-      await chunks.cancel();
-      try {
-        await sink.close();
-      } on Object {
-        // The write failed before; the file goes below.
-      }
-      try {
-        await file.delete();
-      } on PathNotFoundException {
-        // Never created, or already gone.
-      }
+    if (!kept) {
+      await _quietly(() => source?.cancel());
+      await _quietly(() => sink?.close());
+      await _quietly(() => file?.delete());
     }
+  }
+}
+
+/// Runs [action] and ignores what it throws, so one cleanup step never skips the next or
+/// replaces the failure that started the cleanup.
+Future<void> _quietly(Future<void>? Function() action) async {
+  try {
+    await action();
+  } on Object {
+    // Cleanup only.
   }
 }
 

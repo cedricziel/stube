@@ -19,6 +19,53 @@ const _abcHash =
 const _gib = 1 << 30;
 const _mib = 1 << 20;
 
+/// A future that counts how often anyone listens to it.
+class _CountingFuture implements Future<void> {
+  _CountingFuture(this._inner);
+
+  final Future<void> _inner;
+  var listens = 0;
+
+  @override
+  Future<R> then<R>(
+    FutureOr<R> Function(void value) onValue, {
+    Function? onError,
+  }) {
+    listens++;
+    return _inner.then(onValue, onError: onError);
+  }
+
+  @override
+  Future<void> catchError(
+    Function onError, {
+    bool Function(Object error)? test,
+  }) {
+    listens++;
+    return _inner.catchError(onError, test: test);
+  }
+
+  @override
+  Future<void> whenComplete(FutureOr<void> Function() action) {
+    listens++;
+    return _inner.whenComplete(action);
+  }
+
+  @override
+  Stream<void> asStream() {
+    listens++;
+    return _inner.asStream();
+  }
+
+  @override
+  Future<void> timeout(
+    Duration timeLimit, {
+    FutureOr<void> Function()? onTimeout,
+  }) {
+    listens++;
+    return _inner.timeout(timeLimit, onTimeout: onTimeout);
+  }
+}
+
 void main() {
   late Directory directory;
 
@@ -226,6 +273,156 @@ void main() {
       expect(opened, isFalse);
       expect(left(), isEmpty);
     });
+  });
+
+  group('unknown sizes are bounded by the space left', () {
+    test('reserve_plus_n_free_takes_n_bytes_and_refuses_one_more', () async {
+      const n = 100;
+      final fits = await stage(
+        () => Stream.value(List.filled(n, 1)),
+        freeBytes: free(_gib + n),
+      );
+      expect(fits, isA<Staged>());
+      await (fits as Staged).resource.discard();
+
+      final over = await stage(
+        () => Stream.value(List.filled(n + 1, 1)),
+        freeBytes: free(_gib + n),
+      );
+      expect(over, isA<NotEnoughSpace>());
+      expect(left(), isEmpty);
+    });
+
+    test(
+      'a_chunk_larger_than_the_space_left_is_refused_before_it_is_written',
+      () async {
+        final result = await stage(
+          () => Stream.value(Uint8List(17 * _mib)),
+          freeBytes: free(_gib + _mib),
+        );
+
+        expect(result, isA<NotEnoughSpace>());
+        expect(left(), isEmpty);
+      },
+    );
+
+    test(
+      'exactly_the_reserve_free_takes_no_byte_but_an_empty_resource',
+      () async {
+        expect(
+          await stage(() => Stream.value([1]), freeBytes: free(_gib)),
+          isA<NotEnoughSpace>(),
+        );
+        final empty = await stage(
+          () => const Stream.empty(),
+          freeBytes: free(_gib),
+        );
+        expect(empty, isA<Staged>());
+        await (empty as Staged).resource.discard();
+      },
+    );
+
+    test(
+      'chunks_that_add_up_past_the_space_stop_at_the_chunk_that_crosses_it',
+      () async {
+        final result = await stage(
+          () =>
+              Stream.fromIterable([for (var i = 0; i < 12; i++) Uint8List(10)]),
+          freeBytes: free(_gib + 100),
+        );
+        expect(result, isA<NotEnoughSpace>());
+        expect(left(), isEmpty);
+      },
+    );
+  });
+
+  group('failures keep their cause and clean up', () {
+    test('a_source_that_throws_when_opened_leaves_nothing', () async {
+      await expectLater(
+        stage(() => throw StateError('open')),
+        throwsA(isA<StateError>()),
+      );
+      expect(left(), isEmpty);
+    });
+
+    test(
+      'a_throwing_cancel_does_not_hide_the_failure_or_keep_the_copy',
+      () async {
+        final controller = StreamController<List<int>>(
+          onCancel: () => throw StateError('cancel'),
+        );
+        addTearDown(() => controller.close().catchError((Object _) {}));
+        controller.add(List.filled(11, 1));
+
+        await expectLater(
+          stage(() => controller.stream, expectedSize: 10),
+          throwsA(isA<StagingSourceChanged>()),
+        );
+        expect(left(), isEmpty);
+      },
+    );
+
+    test('a_throwing_cancel_still_returns_cancelled_and_cleans_up', () async {
+      final cancel = Completer<void>();
+      final controller = StreamController<List<int>>(
+        onCancel: () => throw StateError('cancel'),
+      );
+      addTearDown(() => controller.close().catchError((Object _) {}));
+      final pending = stage(() => controller.stream, cancel: cancel.future);
+      controller.add([1, 2, 3]);
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+
+      cancel.complete();
+      expect(await pending, isA<StageCancelled>());
+      expect(left(), isEmpty);
+    });
+  });
+
+  group('cancellation costs nothing per chunk', () {
+    test('many_tiny_chunks_listen_to_the_cancel_future_once', () async {
+      final cancel = _CountingFuture(Completer<void>().future);
+      const chunks = 5000;
+
+      final result = await stage(
+        () => Stream.fromIterable(List.generate(chunks, (i) => [i % 256])),
+        cancel: cancel,
+      );
+
+      expect((result as Staged).resource.size, chunks);
+      expect(cancel.listens, lessThanOrEqualTo(1));
+      await result.resource.discard();
+    });
+
+    test('a_stalled_source_is_cancelled_after_many_chunks', () async {
+      final cancel = Completer<void>();
+      final controller = StreamController<List<int>>();
+      addTearDown(controller.close);
+      final pending = stage(() => controller.stream, cancel: cancel.future);
+      for (var i = 0; i < 2000; i++) {
+        controller.add([i % 256]);
+      }
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+
+      cancel.complete();
+      expect(await pending, isA<StageCancelled>());
+      expect(left(), isEmpty);
+    });
+
+    test(
+      'a_cancel_that_arrives_as_the_source_ends_is_cancelled_and_clean',
+      () async {
+        final cancel = Completer<void>();
+        Stream<List<int>> endsWithCancel() async* {
+          yield [1, 2, 3];
+          cancel.complete();
+        }
+
+        final result = await stage(endsWithCancel, cancel: cancel.future);
+
+        expect(result, isA<StageCancelled>());
+        expect(left(), isEmpty);
+      },
+    );
   });
 
   group('the real uploader', () {
