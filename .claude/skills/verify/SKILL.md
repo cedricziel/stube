@@ -175,6 +175,12 @@ grep -qi "^content-security-policy:.*frame-ancestors 'none'" "$work/login-header
 test -n "$(find "$work/data/setup-token" -perm 600)"
 curl -sf -o /dev/null "http://127.0.0.1:$port/setup?token=$(cat "$work/data/setup-token")"
 curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:$port/setup?token=wrong" | grep -q '^404$'
+# The webview handoff needs the app's bearer token: without one it is a 401 problem,
+# stored nowhere, and never a page.
+curl -s -X POST -D "$work/handoff-headers" -o "$work/handoff" "http://127.0.0.1:$port/bff/handoff"
+head -n1 "$work/handoff-headers" | grep -q ' 401'
+grep -qi '^content-type: application/problem+json' "$work/handoff-headers"
+grep -q 'urn:stube:problem:unauthenticated' "$work/handoff"
 # OAuth discovery and the JWK Set (one EdDSA and one RS256 key).
 curl -sf "http://127.0.0.1:$port/.well-known/openid-configuration" | grep -q '"code_challenge_methods_supported":\["S256"\]'
 curl -sf "http://127.0.0.1:$port/oauth/jwks.json" | python3 -c '
