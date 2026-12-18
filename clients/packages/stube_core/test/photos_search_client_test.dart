@@ -30,6 +30,27 @@ Map<String, Object?> _item(String id) => {
   'updated_at': '2026-01-01T00:00:00Z',
 };
 
+http.Response _problemResponse(
+  int status,
+  String type, {
+  Map<String, String> headers = const {},
+}) => http.Response(
+  jsonEncode({'type': type, 'title': 'Problem', 'status': status}),
+  status,
+  headers: {'content-type': 'application/problem+json', ...headers},
+);
+
+String _urn(String name) => 'urn:stube:problem:$name';
+
+Future<PhotosSearchFailure> _failureOf(Future<Object?> call) async {
+  try {
+    await call;
+  } on PhotosSearchFailure catch (failure) {
+    return failure;
+  }
+  fail('expected a PhotosSearchFailure');
+}
+
 http.Response _page(List<String> ids, {String? next}) => _json({
   'facets': <Object?>[],
   'facets_exact': true,
@@ -180,7 +201,13 @@ void main() {
       }
     }
     // Stored server info is never consulted: it lists Photos here, the snapshot does not.
-    expect(account.session.server.info.modules, isEmpty);
+    final stored = await SearchSession.open(
+      storedSourceTypes: ['photos/asset'],
+    );
+    addTearDown(stored.dispose);
+    expect(stored.session.server.info.searchSourceTypes, ['photos/asset']);
+    snapshot = confirmedSnapshot(stored.identity, capabilities: const {});
+    await expectNotSent(client(session: stored.session));
     snapshot = confirmedSnapshot(account.identity, capabilities: const {});
     await expectNotSent(client());
   });
@@ -309,7 +336,15 @@ void main() {
     await expectLater(
       client(onReauthenticationRequired: (_) async => reauthentications++)
           .search(query: 'sunset'),
-      throwsA(isA<StubeProblem>().having((p) => p.status, 'status', 401)),
+      throwsA(
+        isA<PhotosSearchFailure>()
+            .having(
+              (f) => f.kind,
+              'kind',
+              PhotosSearchFailureKind.reauthenticationRequired,
+            )
+            .having((f) => (f.cause as StubeProblem).status, 'status', 401),
+      ),
     );
 
     expect(seen, hasLength(2), reason: 'the request and one replay');
@@ -422,6 +457,90 @@ void main() {
     );
   }
 
+  // Support lost while a search 401 is in flight (the generation unchanged): the replay is not
+  // sent. The during-refresh case is the 401-replay test above.
+  final supportLost = <String, void Function()>{
+    'failed round': () => snapshot = DiscoverySnapshot(
+      identity: account.identity,
+      generation: 8,
+      status: DiscoveryStatus.failed,
+      failure: DiscoveryFailureReason.unreachable,
+      lastKnown: {
+        'search': {
+          'source_types': ['photos/asset'],
+        },
+      },
+    ),
+    'pending round': () => snapshot = DiscoverySnapshot(
+      identity: account.identity,
+      generation: 8,
+      status: DiscoveryStatus.pending,
+    ),
+    'source removed': () =>
+        snapshot = confirmedSnapshot(account.identity, capabilities: const {}),
+  };
+
+  test(
+    'search_in_flight_401_replay_needs_the_snapshot_to_still_list_photos_asset',
+    () async {
+      for (final MapEntry(key: loss, value: lose) in supportLost.entries) {
+        seen.clear();
+        snapshot = confirmedSnapshot(account.identity);
+        var reauthentications = 0;
+        final reply = Completer<http.Response>();
+        answer = (_) => reply.future;
+        final pending = client(
+          onReauthenticationRequired: (_) async => reauthentications++,
+        ).search(query: 'sunset');
+        await pumpEventQueue();
+        lose();
+        reply.complete(unauthenticated());
+        await expectLater(
+          pending,
+          throwsA(isA<PhotosSearchUnavailable>()),
+          reason: loss,
+        );
+        expect(seen, hasLength(1), reason: '$loss: no replay');
+        expect(reauthentications, 0, reason: loss);
+      }
+    },
+  );
+
+  test('search_terminal_401_caller_sees_the_scoped_problem_or_a_dropped_stale_call', () async {
+    answer = (_) async => unauthenticated();
+
+    // The callback leaves the generation alone: the call ends with the scoped problem.
+    var reauthentications = 0;
+    await expectLater(
+      client(onReauthenticationRequired: (_) async => reauthentications++)
+          .search(query: 'sunset'),
+      throwsA(
+        isA<PhotosSearchFailure>()
+            .having(
+              (f) => f.kind,
+              'kind',
+              PhotosSearchFailureKind.reauthenticationRequired,
+            )
+            .having((f) => f.retryable, 'retryable', isFalse),
+      ),
+    );
+    expect(reauthentications, 1);
+
+    // The callback is how the screen learns, and it advances the generation: the in-flight call
+    // is then stale, so it ends as a dropped StateError that renders nothing.
+    await expectLater(
+      client(
+        onReauthenticationRequired: (_) async {
+          reauthentications++;
+          generation++;
+        },
+      ).search(query: 'sunset'),
+      throwsStateError,
+    );
+    expect(reauthentications, 2);
+    expect(current, isTrue, reason: 'the account is never signed out');
+  });
+
   // The replay after a token refresh is a new search send: it needs the current snapshot to
   // still confirm `photos/asset` for this account when the refresh has finished, with the
   // generation unchanged. Observed through the token endpoint and the recorded requests.
@@ -435,7 +554,7 @@ void main() {
       await expectLater(
         client(onReauthenticationRequired: (_) async => reauthentications++)
             .search(query: 'sunset'),
-        throwsA(isA<StubeProblem>()),
+        throwsA(isA<PhotosSearchFailure>()),
       );
       expect(refreshes, 1);
       expect(seen, hasLength(2), reason: 'the request and exactly one replay');
@@ -526,5 +645,268 @@ void main() {
     );
     expect(seen.last.url.queryParameters['cursor'], 'sealed-2');
     expect(last.nextCursor, isNull);
+  });
+
+  Future<PhotosSearchFailure> failureOfSearch({String? cursor}) =>
+      _failureOf(client().search(query: 'sunset', cursor: cursor));
+
+  test(
+    'search_429_delays_only_the_limited_request_until_retry_after',
+    () async {
+      answer = (request) async =>
+          request.url.path == '/api/photos/v1/assets/$_uuid/thumbnail/thumb'
+          ? http.Response.bytes([1], 200)
+          : request.url.queryParameters['cursor'] == 'c1'
+          ? _problemResponse(
+              429,
+              _urn('rate-limited'),
+              headers: {'retry-after': '7'},
+            )
+          : _page(['stube:photos:asset:$_uuid']);
+
+      final failure = await failureOfSearch(cursor: 'c1');
+      expect(failure.kind, PhotosSearchFailureKind.rateLimited);
+      expect(failure.retryAfter, const Duration(seconds: 7));
+      expect(failure.retryable, isTrue);
+      expect(seen, hasLength(1), reason: 'no automatic retry');
+
+      // Nothing else waits: a new query and a thumbnail are sent at once.
+      expect((await client().search(query: 'other')).hits, hasLength(1));
+      await (await client().getThumbnail(assetId: _uuid)).drain<void>();
+      expect(seen, hasLength(3));
+    },
+  );
+
+  test('search_429_without_a_usable_retry_after_has_no_delay', () async {
+    answer = (_) async => _problemResponse(
+      429,
+      _urn('rate-limited'),
+      headers: {'retry-after': 'soon'},
+    );
+    final failure = await failureOfSearch();
+    expect(failure.kind, PhotosSearchFailureKind.rateLimited);
+    expect(failure.retryAfter, isNull);
+  });
+
+  test('search_503_and_transport_failure_retry_only_that_request', () async {
+    for (final failing in <Future<http.Response> Function()>[
+      () async => _problemResponse(503, _urn('unavailable')),
+      () => throw http.ClientException('connection reset'),
+    ]) {
+      seen.clear();
+      var up = false;
+      answer = (_) =>
+          up ? Future.value(_page(['stube:photos:asset:$_uuid'])) : failing();
+      final failure = await failureOfSearch(cursor: 'c1');
+      expect(failure.kind, PhotosSearchFailureKind.unavailable);
+      expect(failure.retryable, isTrue);
+      expect(seen, hasLength(1), reason: 'no automatic retry');
+
+      up = true;
+      expect(
+        (await client().search(query: 'sunset', cursor: 'c1')).hits,
+        hasLength(1),
+      );
+      expect(seen, hasLength(2), reason: 'only that request was sent again');
+      expect(seen.map((r) => r.url.queryParameters['cursor']), ['c1', 'c1']);
+    }
+  });
+
+  test(
+    'search_page_failure_retries_only_that_page_with_the_same_cursor',
+    () async {
+      var secondPageUp = false;
+      answer = (request) async =>
+          switch (request.url.queryParameters['cursor']) {
+            null => _page(['stube:photos:asset:$_uuid'], next: 'c1'),
+            _ when !secondPageUp => _problemResponse(503, _urn('unavailable')),
+            _ => _page(['stube:photos:asset:$_uuid']),
+          };
+      final first = await client().search(query: 'sunset');
+      expect(
+        await failureOfSearch(cursor: first.nextCursor),
+        isA<PhotosSearchFailure>(),
+      );
+      secondPageUp = true;
+      final retried = await client().search(
+        query: 'sunset',
+        cursor: first.nextCursor,
+      );
+      expect(retried.hits, hasLength(1));
+      expect(seen.map((r) => r.url.queryParameters['cursor']), [
+        null,
+        'c1',
+        'c1',
+      ]);
+      expect(first.hits, hasLength(1), reason: 'the shown page is untouched');
+    },
+  );
+
+  test('search_maps_403_429_503_and_invalid_cursor_problems', () async {
+    final cases = <(int, String, PhotosSearchFailureKind, bool)>[
+      (403, 'forbidden', PhotosSearchFailureKind.denied, false),
+      (403, 'household-required', PhotosSearchFailureKind.denied, false),
+      (429, 'rate-limited', PhotosSearchFailureKind.rateLimited, true),
+      (503, 'unavailable', PhotosSearchFailureKind.unavailable, true),
+      (
+        400,
+        'search:invalid-cursor',
+        PhotosSearchFailureKind.invalidCursor,
+        false,
+      ),
+    ];
+    for (final (status, name, kind, retryable) in cases) {
+      seen.clear();
+      answer = (_) async => _problemResponse(status, _urn(name));
+      final failure = await failureOfSearch(cursor: 'c1');
+      expect(failure.kind, kind, reason: '$status $name');
+      expect(failure.retryable, retryable, reason: '$status $name');
+      expect(seen, hasLength(1), reason: 'no automatic retry');
+      expect(current, isTrue, reason: 'no sign-out');
+    }
+
+    // The same statuses without the recognized problem type decide nothing.
+    for (final status in [400, 403, 429, 503]) {
+      answer = (_) async => _problemResponse(status, 'about:blank');
+      final failure = await failureOfSearch(cursor: 'c1');
+      expect(failure.kind, PhotosSearchFailureKind.generic, reason: '$status');
+    }
+  });
+
+  // A status alone never decides: no recognized problem type, or no problem at all.
+  final untyped = <String, http.Response>{
+    '403 about:blank': _problemResponse(403, 'about:blank'),
+    '404 about:blank': _problemResponse(404, 'about:blank'),
+    '403 bare': http.Response('Forbidden', 403),
+    '404 bare': http.Response('Not found', 404),
+    '404 typed not-found': _problemResponse(404, _urn('not-found')),
+    '502 proxy page': http.Response(
+      '<html>bad gateway</html>',
+      502,
+      headers: {'content-type': 'text/html'},
+    ),
+    '200 proxy page': http.Response(
+      '<html>login</html>',
+      200,
+      headers: {'content-type': 'text/html'},
+    ),
+  };
+
+  test(
+    'search_untyped_403_and_404_are_generic_retryable_not_denied_or_disabled',
+    () async {
+      for (final MapEntry(:key, :value) in untyped.entries.take(4)) {
+        answer = (_) async => value;
+        final failure = await failureOfSearch();
+        expect(failure.kind, PhotosSearchFailureKind.generic, reason: key);
+        expect(failure.retryable, isTrue, reason: key);
+      }
+    },
+  );
+
+  test('search_401_without_the_unauthenticated_problem_is_generic_and_never_reauthenticates', () async {
+    final unrecognized = <String, http.Response>{
+      'untyped problem': _problemResponse(401, 'about:blank'),
+      'unrelated problem type': _problemResponse(401, _urn('forbidden')),
+      'bare text': http.Response('Unauthorized', 401),
+      'proxy page': http.Response(
+        '<html>sign in</html>',
+        401,
+        headers: {'content-type': 'text/html'},
+      ),
+    };
+    for (final MapEntry(:key, :value) in unrecognized.entries) {
+      seen.clear();
+      var reauthentications = 0;
+      answer = (_) async => value;
+      final failure = await _failureOf(
+        client(onReauthenticationRequired: (_) async => reauthentications++)
+            .search(query: 'sunset'),
+      );
+      expect(failure.kind, PhotosSearchFailureKind.generic, reason: key);
+      expect(failure.retryable, isTrue, reason: key);
+      expect(reauthentications, 0, reason: '$key: no reauthentication');
+      expect(current, isTrue, reason: '$key: no sign-out');
+    }
+  });
+
+  test('search_503_keeps_retry_after_on_the_failure', () async {
+    answer = (_) async => _problemResponse(
+      503,
+      _urn('unavailable'),
+      headers: {'retry-after': '11'},
+    );
+    final failure = await failureOfSearch();
+    expect(failure.kind, PhotosSearchFailureKind.unavailable);
+    expect(failure.retryAfter, const Duration(seconds: 11));
+
+    answer = (_) async => _problemResponse(503, _urn('unavailable'));
+    expect((await failureOfSearch()).retryAfter, isNull);
+  });
+
+  test('search_non_json_error_body_is_a_generic_retryable_error', () async {
+    for (final key in ['502 proxy page', '200 proxy page']) {
+      answer = (_) async => untyped[key]!;
+      final failure = await failureOfSearch();
+      expect(failure.kind, PhotosSearchFailureKind.generic, reason: key);
+      expect(failure.retryable, isTrue, reason: key);
+    }
+  });
+
+  // Media stays account-bound: a snapshot without the source does not stop images that results
+  // already on screen are loading, nor their 401 replay.
+  test('search_thumbnail_and_preview_stay_account_bound_when_the_snapshot_loses_the_source', () async {
+    snapshot = confirmedSnapshot(account.identity, capabilities: const {});
+    answer = (_) async => http.Response.bytes([1, 2, 3], 200);
+    for (final open in <Future<Stream<List<int>>> Function(PhotosSearchClient)>[
+      (c) => c.getThumbnail(assetId: _uuid),
+      (c) => c.getPreview(assetId: _uuid),
+    ]) {
+      expect(await (await open(client())).expand((b) => b).toList(), [1, 2, 3]);
+    }
+
+    var reauthentications = 0;
+    answer = (_) async => unauthenticated();
+    seen.clear();
+    await expectLater(
+      client(onReauthenticationRequired: (_) async => reauthentications++)
+          .getThumbnail(assetId: _uuid),
+      throwsA(anything),
+    );
+    expect(seen, hasLength(2), reason: 'the 401 was replayed');
+    expect(reauthentications, 1);
+  });
+
+  test('server_info_parses_source_types_and_ignores_unknown_members', () {
+    Map<String, Object?> doc(Object? search) => {
+      'name': 'stube',
+      'version': '0.1.0',
+      'modules': <Object?>[],
+      'search': ?search,
+    };
+
+    final info = ServerInfo.fromJson(
+      doc({
+        'full_text': true,
+        'source_types': ['photos/asset', 7, null, 'files/file'],
+        'future_member': {'a': 1},
+      }),
+    );
+    expect(info.searchSourceTypes, ['photos/asset', 'files/file']);
+    expect(
+      ServerInfo.fromJson(info.toJson()).searchSourceTypes,
+      info.searchSourceTypes,
+    );
+
+    for (final search in <Object?>[
+      null,
+      <String, Object?>{},
+      {'source_types': 'photos/asset'},
+      {'source_types': null},
+    ]) {
+      final bare = ServerInfo.fromJson(doc(search));
+      expect(bare.searchSourceTypes, isEmpty, reason: '$search');
+      expect(bare.toJson().containsKey('search'), isFalse, reason: '$search');
+    }
   });
 }
