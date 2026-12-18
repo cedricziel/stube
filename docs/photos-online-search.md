@@ -65,7 +65,7 @@ Each state below is a live region, so a screen reader announces it when it appea
 - After the app returns to the foreground and the same word runs again, focus goes to the results heading.
 - When you leave a preview with **Back**, focus goes to the tile you opened, or to the results heading if that photo is gone.
 
-A disabled field always says why it is off, in words, under the field.
+A disabled field always says why it is off, in words, under the field. That line is drawn dimmer, as Material draws disabled text, so the notice below the field (**Checking search**, **Can't check whether search is available** or **Search isn't available on this server right now**) says the same in full-contrast text, in the Day and the Evening theme.
 
 ## When there are no results or Search is off
 

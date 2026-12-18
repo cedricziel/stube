@@ -146,6 +146,7 @@ void main() {
 
       // Focus moves only in the cases the screen's tests prove.
       expect(text, contains('Focus does not move on every announcement.'));
+      expect(text, contains('says the same in full-contrast text'));
       expect(text, contains('Typing a word and pressing Enter leaves focus'));
       expect(text, contains('focus goes to the tile you opened'));
       expect(text, isNot(contains('focus moves once')));
