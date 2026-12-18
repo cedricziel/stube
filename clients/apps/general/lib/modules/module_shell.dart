@@ -56,6 +56,7 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
   StubeProblem? _problem;
   String _open = _settingsId;
   int _generation = 0;
+  bool _refreshPending = false;
 
   /// The household a switch is moving to; the page is covered until the exchange answers.
   MyHousehold? _switching;
@@ -89,6 +90,8 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
   }
 
   Future<void> _refresh() async {
+    _refreshPending = true;
+    if (_switching != null) return;
     final generation = ++_generation;
     final client = HouseholdModulesClient(
       session: widget.session,
@@ -113,6 +116,8 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
         ),
       );
       return;
+    } finally {
+      if (generation == _generation) _refreshPending = false;
     }
     if (!mounted || generation != _generation) return;
     _loaded(found);
@@ -121,10 +126,11 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
   /// Moves the account to [target] and, once the server moved the token, drops everything read
   /// for the old household and reads the new household's modules.
   ///
-  /// A list request still in flight for the old household is outdated from the moment the
-  /// token moves: bumping the generation makes its answer, its refresh and its replay no-ops.
+  /// Ignore old replies as soon as the switch starts. Even a denied list request must
+  /// leave the switching screen in place until the exchange settles.
   Future<HouseholdSwitch> _switchHousehold(MyHousehold target) async {
     if (_switching != null) return HouseholdSwitch.failed;
+    _generation++;
     setState(() => _switching = target);
     HouseholdSwitch outcome;
     try {
@@ -144,14 +150,18 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
         ScaffoldMessenger.of(
           context,
         ).showSnackBar(SnackBar(content: Text('Switched to ${target.name}')));
-        unawaited(_refresh());
       case HouseholdSwitch.notAMember:
         setState(() => _switching = null);
       case HouseholdSwitch.failed:
         setState(() => _switching = null);
         if (widget.session.tokens.serverConfirmedRevocation) {
           await _endSession(widget.session);
+          return outcome;
         }
+    }
+    // Resume any missed foreground refresh against the household that is active now.
+    if (outcome == HouseholdSwitch.switched || _refreshPending) {
+      unawaited(_refresh());
     }
     return outcome;
   }

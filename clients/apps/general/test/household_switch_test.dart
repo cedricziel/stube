@@ -151,17 +151,51 @@ void main() {
     expect(find.byType(StubeSheet), findsNothing);
   });
 
-  testWidgets('a_late_answer_for_the_old_household_is_dropped', (tester) async {
-    await open(tester);
-    await openSettings(tester);
-    // The app returns to the foreground: a list request for Flat is on its way and slow.
-    final slow = server.holdNextModules = Completer<void>();
+  void resume(WidgetTester tester) {
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+  }
+
+  testWidgets('old_household_denial_does_not_interrupt_a_switch', (
+    tester,
+  ) async {
+    await open(tester);
+    await openSettings(tester);
+    final slow = server.holdNextModules = Completer<void>();
+    resume(tester);
+    await tester.pump();
+    expect(server.modulesRequests(), 2);
+
+    final gate = server.holdExchange = Completer<void>();
+    await openChooser(tester);
+    await choose(tester, 'Cabin');
+    await settle(tester, done: () => server.holdExchange == null);
+    server.modulesStatus = 403;
+    slow.complete();
+    await tester.pump();
+    await tester.pump();
+    expect(find.text('Sign in again'), findsNothing);
+    expect(find.text('Switching to Cabin…'), findsOneWidget);
+
+    resume(tester);
+    await tester.pump();
+    expect(server.modulesRequests(), 2);
+    server.modulesStatus = null;
+    gate.complete();
+    await settle(tester, done: () => inBar('Music').evaluate().isNotEmpty);
+    expect(barLabels(tester), ['Music', 'Notes', 'Settings']);
+  });
+
+  testWidgets('a_late_answer_for_the_old_household_is_dropped', (tester) async {
+    await open(tester);
+    await openSettings(tester);
+    // The app returns to the foreground: a list request for Flat is on its way and slow.
+    final slow = server.holdNextModules = Completer<void>();
+    resume(tester);
     await tester.pump();
 
     await openChooser(tester);
