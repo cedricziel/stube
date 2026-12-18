@@ -127,6 +127,10 @@ class SearchRig {
   /// A confirming foreground return, as the app announces it to the open screen.
   final foreground = StreamController<void>.broadcast(sync: true);
 
+  /// A foreground return beginning, as the app announces it to the open screen before any
+  /// discovery result: the screen clears at once.
+  final foregroundStart = StreamController<void>.broadcast(sync: true);
+
   /// Whether the account session is still the active one; false makes a call stale.
   var current = true;
   var reauthentications = 0;
@@ -212,6 +216,7 @@ class SearchRig {
       identity: identity,
       snapshot: () => snapshot,
       snapshots: snapshots.stream,
+      foregroundStarted: foregroundStart.stream,
       foregroundConfirmed: foreground.stream,
       gate: gate,
       now: now,
@@ -297,6 +302,7 @@ class SearchRig {
   Future<void> dispose() async {
     unawaited(snapshots.close());
     unawaited(foreground.close());
+    unawaited(foregroundStart.close());
     gate.dispose();
     client.close();
     await locks.delete(recursive: true);
