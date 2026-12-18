@@ -170,7 +170,8 @@ abstract interface class EventAccess {
 abstract interface class ObjectAccess {
   /// Opens [ref] in the module that shows it.
   ///
-  /// Fails when the household cannot see the object, and shows nothing.
+  /// Fails, and shows nothing, when the household cannot see the object or no
+  /// module the app can run shows it.
   Future<void> open(ObjectRef ref, {String? mime});
 
   /// The summaries of the visible objects among [ids], in request order.

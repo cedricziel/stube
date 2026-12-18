@@ -44,4 +44,16 @@ per enabled module of the UI manifest, in manifest order:
 `UiManifest.fromJson` reads the few fields of `GET /api/v1/ui/manifest` that
 selection needs.
 
+## Opening objects and mapping routes
+
+`ObjectOpener.open(ref, {mime})` resolves the object (`resolveObjects` calls
+`POST /api/v1/objects/resolve`), picks the module that shows it (the best
+`open_with` match for a `files/file` object or an explicit `mime`, else the owner
+of the deep link) and calls `onOpen(ObjectTarget)`. It throws `ObjectNotFound`
+for an object the household cannot see, and `NoModuleForObject` when only the
+browser could show it; nothing opens then.
+
+`appRoute('photos', '/asset/x')` is `/app/photos/asset/x`, and `modulePath` maps
+it back. `appRoute` refuses paths with empty or dot segments.
+
 Run the workspace checks from the repository root: `make dart-check`.

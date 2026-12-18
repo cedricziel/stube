@@ -16,4 +16,5 @@ dependencies:
 dev_dependencies:
   flutter_test:
     sdk: flutter
+  http: ^1.7.0
   lints: ^6.0.0
