@@ -80,7 +80,7 @@ An account SHALL be able to delete itself through `DELETE /api/v1/me` after step
 
 ### Requirement: Account data export
 
-An account SHALL be able to export its own profile, memberships, linked upstream identities, consent grants and token metadata as one JSON document from `GET /api/v1/me/export`. The export never contains credential secrets, password hashes, TOTP seeds, recovery codes or token values.
+An account SHALL be able to export its own profile, memberships, linked upstream identities, consent grants (each with the resource it was given for) and token metadata as one JSON document from `GET /api/v1/me/export`. The export never contains credential secrets, password hashes, TOTP seeds, recovery codes or token values.
 
 #### Scenario: Export own data
 
@@ -124,6 +124,16 @@ An account SHALL be able to list the households it is a member of through `GET /
 
 - **WHEN** the request carries no valid token
 - **THEN** the response is 401 with problem type `urn:stube:problem:unauthenticated`
+
+#### Scenario: Token without `core:read`
+
+- **WHEN** a member calls `GET /api/v1/me/households` with a token that carries neither `core:read` nor `instance:admin`
+- **THEN** the response is 403 `insufficient_scope` naming `core:read` and lists no household
+
+#### Scenario: Generated client decodes the list
+
+- **WHEN** a client generated from the `OpenAPI` document decodes the body of `GET /api/v1/me/households`
+- **THEN** the `OpenAPI` response is `MyHouseholds` (`items`, `next_cursor`) of `MyHousehold` (`id`, `name`, `role`, `current`, all required), each item exposes those fields typed, and the documented names equal the names on the wire
 
 ### Requirement: Current session
 

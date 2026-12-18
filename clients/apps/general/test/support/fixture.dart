@@ -241,6 +241,17 @@ class FakeServer {
         });
       case '/oauth/token':
         return _json(_tokens());
+      case '/api/v1/me/households':
+        return _json({
+          'items': [
+            {
+              'id': 'stube:identity:household:h1',
+              'name': 'Flat',
+              'role': 'member',
+              'current': true,
+            },
+          ],
+        });
       case '/api/v1/household/modules':
         moduleAuthorizations.add(request.headers['authorization']);
         if (modulesStatus != 200) {

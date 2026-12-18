@@ -14,10 +14,11 @@ use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use stube_db::{Db, DbError};
 use stube_sdk::household_modules::HouseholdModules;
+use stube_sdk::mcp::ConsentRequest;
 use stube_sdk::principal::{Jti, PrincipalKind, Role, Scopes};
 use stube_sdk::scope::{TxScope, TxSource};
 use stube_sdk::sealer::Sealer;
-use stube_sdk::{AccountId, HouseholdId, Principal, SessionId};
+use stube_sdk::{AccountId, ClientId, HouseholdId, HouseholdTx, Principal, SessionId};
 use time::{Duration, OffsetDateTime};
 use url::Url;
 
@@ -29,6 +30,7 @@ use crate::oauth::cimd::{Cimd, CimdError};
 use crate::oauth::clients::{
     APP_CLIENT_ID, Client, ClientKind, Clients, GRANT_AUTHORIZATION_CODE, WEB_CLIENT_ID,
 };
+use crate::oauth::consent::{ConsentExtensions, MCP_RESOURCE};
 use crate::oauth::metadata::issuer;
 use crate::oauth::scopes;
 
@@ -264,6 +266,46 @@ impl<'a> CodeGrant<'a> {
     }
 }
 
+/// The audience a consent grant was given for. A grant for one never authorizes the
+/// other; rows from before the audience was recorded are neither.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum GrantResource {
+    /// `<public_url>/api`.
+    Api,
+    /// `<public_url>/mcp`.
+    Mcp,
+}
+
+impl GrantResource {
+    /// The value stored in `core.consent_grants.resource`.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Api => "api",
+            Self::Mcp => "mcp",
+        }
+    }
+}
+
+/// What the person approved on the page, to record in one transaction.
+#[derive(Debug, Clone, Copy)]
+#[non_exhaustive]
+pub struct Approval<'a> {
+    /// The request that was approved.
+    pub request: &'a AuthorizeRequest,
+    /// The person.
+    pub account: AccountId,
+    /// The household the grant binds.
+    pub household: HouseholdId,
+    /// The person's role there.
+    pub role: Role,
+    /// The scopes issued.
+    pub scopes: &'a [String],
+    /// The choices the extensions' sections offered, as answered.
+    pub choices: &'a std::collections::BTreeMap<String, bool>,
+}
+
 /// An authorization service operation failed.
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
@@ -280,6 +322,9 @@ pub enum AuthorizeError {
     /// The household's enabled modules could not be read.
     #[error("household modules could not be read: {0:?}")]
     Modules(stube_sdk::Problem),
+    /// A consent extension refused to record the grant.
+    #[error("a consent extension failed: {0:?}")]
+    Consent(stube_sdk::Problem),
 }
 
 impl From<sqlx::Error> for AuthorizeError {
@@ -315,6 +360,7 @@ pub struct Authorizer {
     household_modules: Option<std::sync::Arc<dyn HouseholdModules>>,
     sealer: std::sync::Arc<dyn Sealer>,
     clock: std::sync::Arc<dyn Clock>,
+    consent: ConsentExtensions,
 }
 
 impl std::fmt::Debug for Authorizer {
@@ -349,6 +395,8 @@ pub struct AuthorizerParts {
     pub sealer: std::sync::Arc<dyn Sealer>,
     /// The time source.
     pub clock: std::sync::Arc<dyn Clock>,
+    /// The consent extensions of `/mcp`, filled in by the binary.
+    pub consent: ConsentExtensions,
 }
 
 impl std::fmt::Debug for AuthorizerParts {
@@ -381,6 +429,7 @@ impl AuthorizerParts {
             household_modules: None,
             sealer,
             clock,
+            consent: ConsentExtensions::default(),
         }
     }
 }
@@ -440,7 +489,14 @@ impl Authorizer {
             household_modules: parts.household_modules,
             sealer: parts.sealer,
             clock: parts.clock,
+            consent: parts.consent,
         }
+    }
+
+    /// The consent extensions of `/mcp`.
+    #[must_use]
+    pub fn consent(&self) -> &ConsentExtensions {
+        &self.consent
     }
 
     /// The `/api` resource.
@@ -709,7 +765,7 @@ impl Authorizer {
             .collect())
     }
 
-    /// The scopes `account` granted `client` in `household`, if any.
+    /// The scopes `account` granted `client` in `household` for `resource`, if any.
     ///
     /// # Errors
     ///
@@ -719,23 +775,25 @@ impl Authorizer {
         account: AccountId,
         client: &str,
         household: HouseholdId,
+        resource: GrantResource,
     ) -> Result<Option<Vec<String>>, AuthorizeError> {
         let mut tx = self.db.instance_tx().await?;
         let scopes: Option<Vec<String>> = sqlx::query_scalar(
             "SELECT scopes FROM core.consent_grants \
-             WHERE account_id = $1 AND client_id = $2 AND household_id = $3",
+             WHERE account_id = $1 AND client_id = $2 AND household_id = $3 AND resource = $4",
         )
         .bind(account)
         .bind(client)
         .bind(household)
+        .bind(resource.as_str())
         .fetch_optional(tx.conn())
         .await?;
         tx.commit().await?;
         Ok(scopes)
     }
 
-    /// Records that `account` granted `client` `scopes` in `household`,
-    /// adding them to an existing grant, in a household transaction of that
+    /// Records that `account` granted `client` `scopes` in `household` for `resource`,
+    /// adding them to an existing grant for it, in a household transaction of that
     /// household.
     ///
     /// # Errors
@@ -746,8 +804,64 @@ impl Authorizer {
         account: AccountId,
         client: &str,
         household: HouseholdId,
+        resource: GrantResource,
         scopes: &[String],
     ) -> Result<(), AuthorizeError> {
+        let mut tx = self.household_tx(account, household).await?;
+        self.upsert_grant(&mut tx, (account, client, household, resource), scopes)
+            .await?;
+        tx.commit()
+            .await
+            .map_err(|p| AuthorizeError::Household(format!("{p:?}")))
+    }
+
+    /// Records what the person approved in one household transaction: the
+    /// consent grant (third-party clients only) and, for `/mcp`, every
+    /// extension's `on_granted`. Either all of it is stored or none.
+    ///
+    /// # Errors
+    ///
+    /// [`AuthorizeError`]; nothing was stored.
+    pub async fn record_consent(&self, approval: &Approval<'_>) -> Result<(), AuthorizeError> {
+        let request = approval.request;
+        let account = approval.account;
+        let household = approval.household;
+        let mut tx = self.household_tx(account, household).await?;
+        if request.client.kind != ClientKind::FirstParty {
+            let resource = self.grant_resource(&request.resource);
+            self.upsert_grant(
+                &mut tx,
+                (account, &request.client.id, household, resource),
+                approval.scopes,
+            )
+            .await?;
+        }
+        if request.resource == self.mcp_resource() {
+            let client = ClientId::new(request.client.id.clone());
+            let consent = ConsentRequest::new(
+                MCP_RESOURCE,
+                household,
+                account,
+                &client,
+                approval.scopes,
+                approval.role,
+            );
+            self.consent
+                .mcp_granted(&mut tx, &consent, approval.choices)
+                .await
+                .map_err(AuthorizeError::Consent)?;
+        }
+        tx.commit()
+            .await
+            .map_err(|p| AuthorizeError::Household(format!("{p:?}")))
+    }
+
+    /// A household transaction as `account` consenting in `household`.
+    async fn household_tx(
+        &self,
+        account: AccountId,
+        household: HouseholdId,
+    ) -> Result<HouseholdTx, AuthorizeError> {
         let principal = Principal::mint(
             PrincipalKind::User,
             Jti::new(format!("consent:{}", account.uuid())),
@@ -757,29 +871,50 @@ impl Authorizer {
         .with_household_id(household);
         let scope = TxScope::from_principal(&principal)
             .map_err(|p| AuthorizeError::Household(format!("{p:?}")))?;
-        let mut tx = self
-            .tx
+        self.tx
             .begin(&scope)
             .await
-            .map_err(|p| AuthorizeError::Household(format!("{p:?}")))?;
+            .map_err(|p| AuthorizeError::Household(format!("{p:?}")))
+    }
+
+    async fn upsert_grant(
+        &self,
+        tx: &mut HouseholdTx,
+        (account, client, household, resource): (AccountId, &str, HouseholdId, GrantResource),
+        scopes: &[String],
+    ) -> Result<(), AuthorizeError> {
         sqlx::query(
-            "INSERT INTO core.consent_grants (account_id, client_id, household_id, scopes, updated_at) \
-             VALUES ($1, $2, $3, $4, $5) \
-             ON CONFLICT (account_id, client_id, household_id) DO UPDATE SET \
+            "INSERT INTO core.consent_grants (account_id, client_id, household_id, resource, scopes, updated_at) \
+             VALUES ($1, $2, $3, $4, $5, $6) \
+             ON CONFLICT (account_id, client_id, household_id, resource) DO UPDATE SET \
                scopes = ARRAY(SELECT DISTINCT s FROM unnest(consent_grants.scopes || EXCLUDED.scopes) s ORDER BY s), \
                updated_at = EXCLUDED.updated_at",
         )
         .bind(account)
         .bind(client)
         .bind(household)
+        .bind(resource.as_str())
         .bind(scopes)
         .bind(self.clock.now())
         .execute(tx.conn())
         .await?;
-        tx.commit()
-            .await
-            .map_err(|p| AuthorizeError::Household(format!("{p:?}")))?;
         Ok(())
+    }
+
+    /// The grant audience of a request for `resource`.
+    #[must_use]
+    pub fn grant_resource(&self, resource: &str) -> GrantResource {
+        if resource == self.mcp_resource() {
+            GrantResource::Mcp
+        } else {
+            GrantResource::Api
+        }
+    }
+
+    /// The `/mcp` resource.
+    #[must_use]
+    pub fn mcp_resource(&self) -> String {
+        format!("{}/mcp", self.issuer)
     }
 
     /// Issues an authorization code and returns the redirect that delivers

@@ -12,8 +12,9 @@ use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Redirect, Response};
 use serde::Deserialize;
 use serde_json::json;
-use stube_sdk::HouseholdId;
+use stube_sdk::mcp::ConsentRequest;
 use stube_sdk::principal::Role;
+use stube_sdk::{AccountId, ClientId, HouseholdId};
 use url::Url;
 
 use super::{Pages, csrf, message, rate_limited, unavailable};
@@ -21,8 +22,8 @@ use crate::accounts::Account;
 use crate::authn::session::{Pending, Session};
 use crate::crypto::fill_random;
 use crate::oauth::authorize::{
-    AuthorizeRequest, Authorizer, CORE_ADMIN, CodeGrant, ErrorRedirect, INSTANCE_ADMIN, Membership,
-    Rejection,
+    Approval, AuthorizeRequest, Authorizer, CORE_ADMIN, CodeGrant, ErrorRedirect, GrantResource,
+    INSTANCE_ADMIN, Membership, Rejection,
 };
 use crate::oauth::clients::ClientKind;
 
@@ -188,7 +189,12 @@ async fn proceed(
     {
         let scopes = req.scopes_for(Some(membership.role));
         match authorizer
-            .granted(account.id, &req.client.id, membership.household)
+            .granted(
+                account.id,
+                &req.client.id,
+                membership.household,
+                GrantResource::Api,
+            )
             .await
         {
             Ok(Some(granted)) if scopes.iter().all(|s| granted.contains(s)) => {
@@ -208,6 +214,10 @@ async fn proceed(
             }
         }
     }
+    // For `/mcp` every extension is asked about each household the person may
+    // choose. The answer only says whether an approval is current: the page is
+    // shown either way, and a failing extension counts as needing consent.
+    let approved = mcp_approvals_current(authorizer, req, account.id, &memberships).await;
     if req.prompt.none {
         let error = if first_party || memberships.len() > 1 {
             "interaction_required"
@@ -234,7 +244,144 @@ async fn proceed(
         tracing::error!(%error, "could not keep the authorization request");
         return unavailable();
     }
-    authorization_page(req, &account, &memberships, session, &id)
+    let consent = consent_blocks(authorizer, req, &account, &memberships, &approved);
+    authorization_page(req, &account, &memberships, session, &id, consent)
+}
+
+/// What one consent extension section shows.
+struct SectionView {
+    title: String,
+    items: Vec<ItemView>,
+    choices: Vec<ChoiceView>,
+}
+
+struct ItemView {
+    label: String,
+    detail: String,
+    destructive: bool,
+}
+
+struct ChoiceView {
+    /// The form field the answer comes back in.
+    field: String,
+    label: String,
+    checked: bool,
+}
+
+/// The `/mcp` sections for one household the person may pick.
+struct ConsentBlock {
+    household: String,
+    /// Whether an earlier approval is still current, so this renews it.
+    renewal: bool,
+    sections: Vec<SectionView>,
+}
+
+/// The households among `memberships` where the person's earlier `/mcp` consent still
+/// stands: an extension applies, none needs consent, and the grant they gave this client
+/// for `/mcp` covers the scopes now requested. Every extension is asked for every household
+/// either way; empty for any other resource.
+async fn mcp_approvals_current(
+    authorizer: &Authorizer,
+    req: &AuthorizeRequest,
+    account: AccountId,
+    memberships: &[Membership],
+) -> std::collections::BTreeSet<HouseholdId> {
+    let mut current = std::collections::BTreeSet::new();
+    if req.resource != authorizer.mcp_resource() {
+        return current;
+    }
+    let client = ClientId::new(req.client.id.clone());
+    for membership in memberships {
+        let needs = authorizer
+            .consent()
+            .mcp_needs_consent(account, &client, membership.household)
+            .await;
+        if needs || !authorizer.consent().has_mcp() {
+            continue;
+        }
+        let scopes = req.scopes_for(Some(membership.role));
+        let covered = authorizer
+            .granted(
+                account,
+                &req.client.id,
+                membership.household,
+                GrantResource::Mcp,
+            )
+            .await
+            .ok()
+            .flatten()
+            .is_some_and(|granted| scopes.iter().all(|scope| granted.contains(scope)));
+        if covered {
+            current.insert(membership.household);
+        }
+    }
+    current
+}
+
+/// The form field of the choice `id` offered for `household`.
+fn choice_field(household: HouseholdId, id: &str) -> String {
+    format!("choice.{household}.{id}")
+}
+
+/// The sections of the consent extensions for a request to `/mcp`, one block
+/// per household the person may choose, so the page names every tool that the
+/// chosen household's scopes would expose. Empty for any other resource.
+fn consent_blocks(
+    authorizer: &Authorizer,
+    req: &AuthorizeRequest,
+    account: &Account,
+    memberships: &[Membership],
+    approved: &std::collections::BTreeSet<HouseholdId>,
+) -> Vec<ConsentBlock> {
+    if req.resource != authorizer.mcp_resource() {
+        return Vec::new();
+    }
+    let client = ClientId::new(req.client.id.clone());
+    memberships
+        .iter()
+        .map(|membership| {
+            let scopes = req.scopes_for(Some(membership.role));
+            let consent = ConsentRequest::new(
+                "/mcp",
+                membership.household,
+                account.id,
+                &client,
+                &scopes,
+                membership.role,
+            );
+            let sections = authorizer
+                .consent()
+                .mcp_sections(&consent)
+                .into_iter()
+                .map(|section| SectionView {
+                    title: section.title,
+                    items: section
+                        .items
+                        .into_iter()
+                        .map(|item| ItemView {
+                            label: item.label,
+                            detail: item.detail,
+                            destructive: item.destructive,
+                        })
+                        .collect(),
+                    choices: section
+                        .choices
+                        .into_iter()
+                        .map(|choice| ChoiceView {
+                            field: choice_field(membership.household, &choice.id),
+                            label: choice.label,
+                            checked: choice.default,
+                        })
+                        .collect(),
+                })
+                .collect();
+            ConsentBlock {
+                household: membership.name.clone(),
+                renewal: approved.contains(&membership.household),
+                sections,
+            }
+        })
+        .collect()
 }
 
 struct HouseholdChoice {
@@ -256,6 +403,7 @@ struct AuthorizePage {
     households: Vec<HouseholdChoice>,
     csrf: String,
     request: String,
+    consent: Vec<ConsentBlock>,
 }
 
 /// What the person is told a scope grants.
@@ -312,6 +460,7 @@ fn authorization_page(
     memberships: &[Membership],
     session: &Session,
     id: &str,
+    consent: Vec<ConsentBlock>,
 ) -> Response {
     let first_party = req.client.kind == ClientKind::FirstParty;
     let redirect = Url::parse(&req.redirect_uri).ok();
@@ -360,6 +509,7 @@ fn authorization_page(
             .collect(),
         csrf: csrf::token(session.csrf_secret(), FORM),
         request: id.to_owned(),
+        consent,
     };
     let mut response = super::render(&page, StatusCode::OK);
     // The form's answer redirects to the client; `form-action` must allow
@@ -396,6 +546,9 @@ struct DecisionForm {
     household: Option<String>,
     #[serde(default)]
     decision: String,
+    /// The choices the consent extensions offered, by `choice.<household>.<id>`.
+    #[serde(flatten)]
+    extra: std::collections::BTreeMap<String, String>,
 }
 
 /// `POST /oauth/authorize`: the person's answer on the page.
@@ -470,6 +623,7 @@ pub(super) async fn decide(State(pages): State<Pages>, request: Request) -> Resp
     let answer = Answer {
         query: &query,
         household: form.household.as_deref(),
+        posted: &form.extra,
         shown: &shown,
         resumed: pending
             .value
@@ -490,6 +644,8 @@ struct Answer<'a> {
     query: &'a str,
     /// The posted household, if any.
     household: Option<&'a str>,
+    /// Every other posted field: the consent extensions' checked choices.
+    posted: &'a std::collections::BTreeMap<String, String>,
     /// The scopes each offered household would get when the page was shown.
     shown: &'a std::collections::BTreeMap<String, Vec<String>>,
     /// Whether the session signed in for this request.
@@ -563,15 +719,27 @@ async fn approve(
     if !scopes.iter().all(|s| shown.contains(s)) {
         return restart();
     }
-    if req.client.kind != ClientKind::FirstParty
-        && let Err(error) = authorizer
-            .record_grant(
-                session.account,
-                &req.client.id,
-                membership.household,
-                &scopes,
-            )
-            .await
+    let choices = answered_choices(
+        authorizer,
+        req,
+        session.account,
+        membership,
+        &scopes,
+        answer.posted,
+    );
+    let approval = Approval {
+        request: req,
+        account: session.account,
+        household: membership.household,
+        role: membership.role,
+        scopes: &scopes,
+        choices: &choices,
+    };
+    // The grant and the extensions' approvals are stored together or not at
+    // all; a first-party client has no consent grant but `/mcp` still needs
+    // its approval.
+    if (req.client.kind != ClientKind::FirstParty || req.resource == authorizer.mcp_resource())
+        && let Err(error) = authorizer.record_consent(&approval).await
     {
         tracing::error!(%error, "could not record a consent grant");
         let error = req.error(
@@ -586,6 +754,40 @@ async fn approve(
         issue(authorizer, req, session, household, &scopes).await,
         false,
     )
+}
+
+/// The choices the person checked among those the consent extensions offered
+/// for `membership`'s household; an offered choice that was not posted is off.
+fn answered_choices(
+    authorizer: &Authorizer,
+    req: &AuthorizeRequest,
+    account: AccountId,
+    membership: &Membership,
+    scopes: &[String],
+    posted: &std::collections::BTreeMap<String, String>,
+) -> std::collections::BTreeMap<String, bool> {
+    if req.resource != authorizer.mcp_resource() {
+        return std::collections::BTreeMap::new();
+    }
+    let client = ClientId::new(req.client.id.clone());
+    let consent = ConsentRequest::new(
+        "/mcp",
+        membership.household,
+        account,
+        &client,
+        scopes,
+        membership.role,
+    );
+    authorizer
+        .consent()
+        .mcp_sections(&consent)
+        .into_iter()
+        .flat_map(|section| section.choices)
+        .map(|choice| {
+            let checked = posted.contains_key(&choice_field(membership.household, &choice.id));
+            (choice.id, checked)
+        })
+        .collect()
 }
 
 fn expired() -> Response {

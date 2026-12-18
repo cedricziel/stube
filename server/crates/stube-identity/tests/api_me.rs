@@ -225,6 +225,78 @@ async fn current_household_flagged() {
 }
 
 #[tokio::test]
+async fn households_openapi_matches_wire() {
+    let f = Fixture::new().await;
+    let api = f.api().await;
+    let carol = f.account("carol").await;
+    let home = f.household("Home").await;
+    f.member(home, carol, "member").await;
+    let me = f.principal(
+        carol,
+        Some((home, Role::Member)),
+        &["openid", "core:read", "core:write"],
+    );
+    let wire = api.get(&me, "/me/households").await;
+    assert_eq!(wire.status, StatusCode::OK, "{}", wire.text);
+
+    let handle = stube_identity::api::ApiHandle::default();
+    let route = stube_identity::api::routes(&handle)
+        .into_iter()
+        .find(|route| route.method == Method::GET && route.path == "/me/households")
+        .expect("GET /me/households is contributed");
+    let operation = serde_json::to_value(&route.op).unwrap();
+    let components = serde_json::to_value(&route.components).unwrap();
+    let schemas = &components["schemas"];
+
+    assert_eq!(
+        operation["responses"]["200"]["content"]["application/json"]["schema"]["$ref"],
+        "#/components/schemas/MyHouseholds"
+    );
+    let list = &schemas["MyHouseholds"];
+    let keys = |object: &serde_json::Value| -> Vec<String> {
+        let mut keys: Vec<String> = object.as_object().unwrap().keys().cloned().collect();
+        keys.sort();
+        keys
+    };
+    assert_eq!(keys(&list["properties"]), keys(&wire.body));
+    assert_eq!(
+        list["properties"]["items"]["items"]["$ref"],
+        "#/components/schemas/MyHousehold"
+    );
+    let household = &schemas["MyHousehold"];
+    let item = &wire.body["items"][0];
+    assert_eq!(keys(&household["properties"]), keys(item));
+    assert_eq!(household["properties"]["current"]["type"], "boolean");
+    let mut required: Vec<_> = household["required"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|name| name.as_str().unwrap().to_owned())
+        .collect();
+    required.sort();
+    assert_eq!(required, keys(item));
+}
+
+#[tokio::test]
+async fn households_listing_is_refused_without_core_read() {
+    let f = Fixture::new().await;
+    let api = f.api().await;
+    let bob = f.account("bob").await;
+    let home = f.household("Home").await;
+    f.member(home, bob, "member").await;
+    let files_only = f.principal(bob, Some((home, Role::Member)), &["files:read"]);
+
+    let refused = api.get(&files_only, "/me/households").await;
+
+    assert_eq!(refused.status, StatusCode::FORBIDDEN, "{}", refused.text);
+    assert_eq!(
+        refused.headers["www-authenticate"],
+        "Bearer error=\"insufficient_scope\", scope=\"core:read\""
+    );
+    assert!(refused.body.get("items").is_none(), "{}", refused.text);
+}
+
+#[tokio::test]
 async fn stale_auth_time_requires_step_up() {
     let f = Fixture::new().await;
     let api = f.api().await;
@@ -485,4 +557,48 @@ async fn sessions_list_and_sign_out() {
             .unwrap();
     tx.commit().await.unwrap();
     assert_eq!(revoked, 2);
+}
+
+#[tokio::test]
+async fn export_names_the_resource_of_each_consent_grant() {
+    let f = Fixture::new().await;
+    let api = f.api().await;
+    let alice = f.account("alice").await;
+    let bob = f.account("bob").await;
+    let home = f.household("Home").await;
+    f.member(home, alice, "owner").await;
+    f.member(home, bob, "member").await;
+    common::oauth::dynamic_client(&f).await;
+    let mut tx = f.db().instance_tx().await.unwrap();
+    for resource in ["api", "mcp", "legacy"] {
+        sqlx::query(
+            "INSERT INTO core.consent_grants (account_id, client_id, household_id, resource, \
+               scopes, updated_at) VALUES ($1, $2, $3, $4, '{files:read}', now())",
+        )
+        .bind(alice)
+        .bind(common::oauth::TOOL)
+        .bind(home)
+        .bind(resource)
+        .execute(tx.conn())
+        .await
+        .unwrap();
+    }
+    tx.commit().await.unwrap();
+    let me = f.principal(alice, Some((home, Role::Owner)), &["openid", "core:read"]);
+    let other = f.principal(bob, Some((home, Role::Member)), &["openid", "core:read"]);
+
+    let export = api.get(&me, "/me/export").await;
+
+    assert_eq!(export.status, StatusCode::OK, "{}", export.text);
+    let mut resources: Vec<&str> = export.body["consent_grants"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|grant| grant["resource"].as_str().unwrap())
+        .collect();
+    resources.sort_unstable();
+    assert_eq!(resources, ["api", "legacy", "mcp"]);
+    // Another account's export holds none of them.
+    let theirs = api.get(&other, "/me/export").await;
+    assert_eq!(theirs.body["consent_grants"].as_array().unwrap().len(), 0);
 }
