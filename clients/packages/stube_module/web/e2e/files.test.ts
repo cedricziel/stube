@@ -10,6 +10,16 @@ const id = (kind: string, n: number): string =>
 const HOME = id("folder", 1);
 const REPORTS = id("folder", 2);
 const REPORT = id("file", 3);
+const NOTES = id("file", 4);
+const PHOTO = id("file", 5);
+/** In the listing, but the household no longer sees it: the app's lookup does not find it. */
+const REMOVED = id("file", 6);
+
+const PIXEL = Buffer.from(
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
+  "base64",
+);
+const NOTES_TEXT = "Remember the milk.";
 
 /** Files' REST paths take a node's local UUID, not its global id. */
 const local = (globalId: string): string => globalId.split(":").at(-1)!;
@@ -41,11 +51,35 @@ const api: Api = ({ method, path, body }) => {
   if (pathname === `/api/files/v1/folders/${local(HOME)}/children`)
     return {
       body: {
-        items: [node(REPORTS, "Reports"), node(REPORT, "Quarterly report.pdf"), ...created],
+        items: [
+          node(REPORTS, "Reports"),
+          node(REPORT, "Quarterly report.pdf"),
+          node(REMOVED, "Removed.txt", { media_type: "text/plain" }),
+          ...created,
+        ],
         next_cursor: null,
         state: "s1",
       },
     };
+  if (pathname === `/api/files/v1/folders/${local(REPORTS)}/children`)
+    return {
+      body: {
+        items: [
+          node(NOTES, "notes.txt", { media_type: "text/plain", size: NOTES_TEXT.length }),
+          node(PHOTO, "photo.png", { media_type: "image/png", size: PIXEL.length }),
+        ],
+        next_cursor: null,
+        state: "s1",
+      },
+    };
+  if (pathname === `/api/files/v1/nodes/${local(REPORTS)}`) return { body: node(REPORTS, "Reports") };
+  if (pathname === `/api/files/v1/nodes/${local(NOTES)}`)
+    return { body: node(NOTES, "notes.txt", { media_type: "text/plain", size: NOTES_TEXT.length }) };
+  if (pathname === `/api/files/v1/nodes/${local(PHOTO)}`)
+    return { body: node(PHOTO, "photo.png", { media_type: "image/png", size: PIXEL.length }) };
+  if (pathname === `/api/files/v1/files/${local(NOTES)}/content`)
+    return { body: NOTES_TEXT, type: "text/plain; charset=utf-8" };
+  if (pathname === `/api/files/v1/files/${local(PHOTO)}/content`) return { body: PIXEL, type: "image/png" };
   if (method === "POST" && pathname === "/api/files/v1/folders") {
     const { name } = JSON.parse(body) as { name: string };
     const folder = node(id("folder", 10 + created.length), name);
@@ -89,8 +123,41 @@ function hostPage(): string {
   }).html;
 }
 
-// What the app still answers `unavailable` (24.3); `toast` is the app's since 24.3b.
-const UNAVAILABLE = new Set(["events.subscribe", "objects.open", "objects.resolve", "progress", "dnd.offer"]);
+// What the app still answers `unavailable` (24.3); `toast` and `objects.open` are the app's.
+const UNAVAILABLE = new Set(["events.subscribe", "objects.resolve", "progress", "dnd.offer"]);
+
+/**
+ * The objects the household sees, with what the app's lookup says about them
+ * (`POST /objects/resolve`); `REMOVED` is missing on purpose.
+ */
+const VISIBLE = new Set([REPORT, NOTES, PHOTO]);
+/** The app's route history (`/app/files/...`, module-relative here); back pops it. */
+const history: string[] = ["/"];
+
+type Answer = { result: null } | { error: { code: string; message: string } };
+
+/**
+ * `ModuleWebViewHost`'s answer to `objects.open` (Dart: `module_web_view_host_test.dart`, group
+ * `objects.open`): only the id counts, the object must be visible, Files' own `open_with` handler
+ * (`*` + `/*` to `/file/{id}`) shows it, and the step reaches the app's history and the page.
+ */
+function openObject(args: Record<string, unknown>): Answer {
+  const object = args["object"];
+  const objectId = typeof object === "string" ? object : (object as { id?: unknown } | null)?.id;
+  if (typeof objectId !== "string") return { error: { code: "invalid-argument", message: "no" } };
+  if (!VISIBLE.has(objectId)) return { error: { code: "not-found", message: "The object cannot be opened" } };
+  const path = `/file/${objectId}`;
+  history.push(path);
+  void page.evaluate((to) => (window as any).__stubeBridgePush("route", { path: to }), path);
+  return { result: null };
+}
+
+/** The system back gesture: the app pops its history and tells the module (`routeChanged`). */
+async function back(): Promise<void> {
+  history.pop();
+  const path = history.at(-1)!;
+  await page.evaluate((to) => (window as any).__stubeBridgePush("route", { path: to }), path);
+}
 
 beforeAll(async () => {
   if (!existsSync(join(SHELL_DIST, "importmap.json")) || !existsSync(join(FILES_DIST, "stube-bundle.json")))
@@ -110,13 +177,20 @@ beforeAll(async () => {
     // The app opened the module for the synthetic session's account and household.
     const verified =
       message.args["accountId"] === SESSION.account_id && message.args["householdId"] === SESSION.household_id;
-    const reply = UNAVAILABLE.has(message.method)
+    if (message.method === "navigate") {
+      const path = message.args["path"] as string;
+      if (message.args["replace"] === true) history[history.length - 1] = path;
+      else history.push(path);
+    }
+    const reply: Answer | { result: { verified: true } } = UNAVAILABLE.has(message.method)
       ? { error: { code: "unavailable", message: "no" } }
-      : message.method === "session.verify"
-        ? verified
-          ? { result: { verified: true } }
-          : { error: { code: "session-mismatch", message: "no" } }
-        : { result: null };
+      : message.method === "objects.open"
+        ? openObject(message.args)
+        : message.method === "session.verify"
+          ? verified
+            ? { result: { verified: true } }
+            : { error: { code: "session-mismatch", message: "no" } }
+          : { result: null };
     void page.evaluate(([reply_id, answer]) => (window as any).__stubeBridgeReply(reply_id, answer), [message.id, reply] as const);
   });
   await page.addInitScript(() => {
@@ -182,11 +256,15 @@ describe("the real Files bundle in the host page", () => {
   });
 
   it("a_files_failure_posts_an_error_toast", async () => {
-    // Opening a file needs `objects.open`, which the app does not provide yet: Files says so.
-    await page.getByText("Quarterly report.pdf").first().dblclick();
+    // The app refuses an object the household no longer sees: Files says so and stays in the folder.
+    const before = history.length;
+    await page.getByText("Removed.txt").first().dblclick();
     await expect
       .poll(() => posted.filter((m) => m.method === "toast").map((m) => m.args))
-      .toContainEqual({ message: "Quarterly report.pdf could not be opened.", kind: "error" });
+      .toContainEqual({ message: "Removed.txt could not be opened.", kind: "error" });
+    expect(posted.filter((m) => m.method === "objects.open").at(-1)!.args).toMatchObject({ object: REMOVED });
+    expect(history).toHaveLength(before);
+    expect(await page.getByText("Quarterly report.pdf").first().isVisible()).toBe(true);
   });
 
   it("a_files_confirmation_posts_a_toast", async () => {
@@ -210,6 +288,52 @@ describe("the real Files bundle in the host page", () => {
     await expect.poll(() => posted.filter((m) => m.method === "navigate").length).toBeGreaterThan(0);
     const path = posted.filter((m) => m.method === "navigate").at(-1)!.args["path"] as string;
     expect(path).toBe(`/folder/${REPORTS}`);
+  });
+
+  it("opens_a_text_file_in_the_viewer_and_back_returns_to_its_folder", async () => {
+    // The previous test left the page in Reports: the app's history is `/` then the folder.
+    expect(history).toEqual(["/", `/folder/${REPORTS}`]);
+    await page.getByText("notes.txt").first().dblclick();
+    await page.getByText(NOTES_TEXT).waitFor();
+
+    // The page asked with the id and the media type it holds; the app answered with a route.
+    expect(posted.filter((m) => m.method === "objects.open").at(-1)!.args).toEqual({
+      object: NOTES,
+      mime: "text/plain",
+      newWindow: false,
+    });
+    expect(history).toEqual(["/", `/folder/${REPORTS}`, `/file/${NOTES}`]);
+    expect(await page.locator(".viewer .name").textContent()).toBe("notes.txt");
+    expect(await page.getByText("photo.png").count()).toBe(0);
+    const content = backend.requests.filter((r) => r.path.includes(`/files/${local(NOTES)}/content`));
+    expect(content.map((r) => [r.method, r.status])).toEqual([["GET", 200]]);
+
+    await back();
+    await page.getByText("photo.png").first().waitFor();
+    expect(await page.getByText(NOTES_TEXT).count()).toBe(0);
+    expect(await page.getByText("notes.txt").first().isVisible()).toBe(true);
+    expect(history).toEqual(["/", `/folder/${REPORTS}`]);
+  });
+
+  it("opens_an_image_in_the_viewer_and_back_returns_to_its_folder", async () => {
+    await page.getByText("photo.png").first().dblclick();
+    const image = page.getByRole("img", { name: "photo.png" });
+    await image.waitFor();
+    await expect.poll(() => image.evaluate((el: HTMLImageElement) => el.complete && el.naturalWidth)).toBe(1);
+    expect(history.at(-1)).toBe(`/file/${PHOTO}`);
+
+    await back();
+    await page.getByText("notes.txt").first().waitFor();
+    expect(await page.getByRole("img", { name: "photo.png" }).count()).toBe(0);
+  });
+
+  it("the_viewer_reads_through_the_session_and_puts_no_token_in_a_url", async () => {
+    const reads = backend.requests.filter((r) => r.path.includes("/content"));
+    expect(reads.length).toBeGreaterThan(0);
+    for (const read of reads) {
+      expect(read.path).not.toContain(CSRF_TOKEN);
+      expect(read.headers["x-stube-csrf"]).toBeUndefined();
+    }
   });
 
   it("names the services the app does not provide, and does not fake them", () => {
