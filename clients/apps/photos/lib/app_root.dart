@@ -539,7 +539,8 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
     final discovery = _services?.discovery;
     _discoverySession = null;
     _discoveryBound = null;
-    _searchGate.reset();
+    // A sign-out that finishes after the app is gone has no gate left to start over.
+    if (mounted) _searchGate.reset();
     discovery?.unbind(reason: DiscoveryUnbind.signOut);
     discovery?.forgetAccount(session.record.accountKey);
   }
