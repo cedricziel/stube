@@ -6,9 +6,10 @@
 /// follows one.
 library;
 
-export 'src/contract.dart' show ToastKind;
+export 'src/contract.dart' show TaskProgress, ToastKind;
 export 'src/host_page.dart' show HostPageAssets, HostTheme;
 export 'src/module_bridge.dart' show bridgeChannelName;
+export 'src/module_progress.dart';
 export 'src/module_web_view.dart';
 export 'src/module_web_view_navigation.dart' show ExternalLinkOpener;
 export 'src/ui_manifest_client.dart';

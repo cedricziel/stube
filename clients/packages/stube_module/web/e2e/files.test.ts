@@ -40,9 +40,11 @@ const node = (nodeId: string, name: string, extra: Record<string, unknown> = {})
 });
 
 const created: ReturnType<typeof node>[] = [];
+/** The size of each chunk the server received of the current upload. */
+const uploaded: number[] = [];
 
 /** Synthetic household data in the shapes the Files spec describes. */
-const api: Api = ({ method, path, body }) => {
+const api: Api = ({ method, path, body, headers }) => {
   const { pathname } = new URL(path, "http://stube.test");
   if (pathname === "/api/files/v1/spaces")
     return { body: { items: [{ id: "sp_home", kind: "home", name: null, root: HOME, state: "s1" }] } };
@@ -86,6 +88,18 @@ const api: Api = ({ method, path, body }) => {
     created.push(folder);
     return { status: 201, body: folder };
   }
+  // Resumable uploads (spec `resumable-uploads`): each chunk is ASCII, so its length is its size.
+  if (method === "POST" && pathname === "/api/v1/uploads") {
+    uploaded.length = 0;
+    return { status: 201, headers: { location: "/api/v1/uploads/u1" } };
+  }
+  if (method === "PATCH" && pathname === "/api/v1/uploads/u1") {
+    const offset = Number(headers["upload-offset"]);
+    uploaded.push(body.length);
+    if (headers["upload-complete"] === "?1") return { status: 201, body: { blake3: "00".repeat(32) } };
+    return { status: 204, headers: { "upload-offset": String(offset + body.length) } };
+  }
+  if (method === "POST" && pathname === "/api/files/v1/files") return { status: 201, body: {} };
   if (pathname === "/api/v1/settings/files") return { body: { account: {} } };
   if (method === "GET" && pathname.startsWith("/api/")) return { body: { items: [], next_cursor: null } };
   return undefined;
@@ -123,8 +137,8 @@ function hostPage(): string {
   }).html;
 }
 
-// What the app still answers `unavailable` (24.3); `toast` and `objects.open` are the app's.
-const UNAVAILABLE = new Set(["events.subscribe", "objects.resolve", "progress", "dnd.offer"]);
+// What the app still answers `unavailable` (24.3); `toast`, `progress` and `objects.open` are the app's.
+const UNAVAILABLE = new Set(["events.subscribe", "objects.resolve", "dnd.offer"]);
 
 /**
  * The objects the household sees, with what the app's lookup says about them
@@ -276,6 +290,46 @@ describe("the real Files bundle in the host page", () => {
       .toContainEqual({ message: ".archive was created. Hidden items are not shown here.", kind: "info" });
     // The app accepted both: no toast was refused as unavailable.
     expect(warnings.filter((text) => text.startsWith("toast "))).toEqual([]);
+  });
+
+  it("a_files_upload_posts_progress_until_it_ends", async () => {
+    // Nine MiB of ASCII is two chunks of Files' queue (it sends 8 MiB at a time).
+    const size = 9 * 1024 * 1024;
+    // The person picks "Upload files" and the platform's file picker answers.
+    const chooser = page.waitForEvent("filechooser");
+    await page.getByRole("button", { name: "Upload" }).first().click();
+    await page.getByRole("menuitem", { name: "Upload files" }).click();
+    await (await chooser).setFiles({
+      name: "holiday.bin",
+      mimeType: "application/octet-stream",
+      buffer: Buffer.alloc(size, "a"),
+    });
+    await expect
+      .poll(() => posted.filter((m) => m.method === "progress").at(-1)?.args["state"], { timeout: 30_000 })
+      .toBeNull();
+
+    const reports = posted.filter((m) => m.method === "progress").map((m) => m.args);
+    const states = reports.slice(0, -1).map((args) => args["state"] as { label: string; done: number; total: number });
+    expect(reports.every((args) => args["taskId"] === "files-upload")).toBe(true);
+    expect(reports.at(-1)).toEqual({ taskId: "files-upload", state: null });
+    expect(states.length).toBeGreaterThan(1);
+    // Every state is what the app accepts: a label, whole byte counts, `done` within `total`.
+    for (const state of states) {
+      expect(state.label).toBe("Uploading 1 file");
+      expect(Number.isSafeInteger(state.done) && state.done >= 0).toBe(true);
+      expect(state).toMatchObject({ total: size });
+      expect(state.done).toBeLessThanOrEqual(state.total);
+    }
+    // The bar moves forward through the first chunk to the whole file, and never back.
+    const done = states.map((state) => state.done);
+    expect(done[0]).toBe(0);
+    expect(done).toContain(8 * 1024 * 1024);
+    expect(done.at(-1)).toBe(size);
+    expect(done).toEqual([...done].sort((a, b) => a - b));
+    expect(uploaded).toEqual([8 * 1024 * 1024, 1024 * 1024]);
+    // The app accepted every report: none came back as unavailable.
+    expect(warnings.filter((text) => text.startsWith("progress "))).toEqual([]);
+    expect(backend.requests.find((r) => r.method === "POST" && r.path === "/api/files/v1/files")?.status).toBe(201);
   });
 
   it("refuses a mutation without the CSRF token", async () => {

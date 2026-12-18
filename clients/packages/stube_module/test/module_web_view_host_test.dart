@@ -53,6 +53,7 @@ void main() {
     void Function(String)? onTitle,
     void Function(String, ToastKind)? onToast,
     Future<List<ObjectRef>> Function(List<String> ids)? resolve,
+    ModuleProgressSink? progress,
   }) => ModuleWebViewHost(
     moduleId: 'files',
     expectedAccountId: fixtureAccountId,
@@ -71,6 +72,7 @@ void main() {
     onTitle: onTitle,
     onToast: onToast,
     resolveObjects: resolve,
+    progress: progress,
     mountTimeout: mountTimeout,
     closeAnswerTimeout: closeAnswerTimeout,
   );
@@ -1017,6 +1019,256 @@ void main() {
     });
   });
 
+  test('bridge_progress_reaches_the_sink_with_a_valid_state', () async {
+    final sink = _Sink();
+    final host = make(progress: sink);
+    await mount(host);
+
+    // The bytes the real Files bundle posts (web/e2e/files.test.ts).
+    post({
+      'id': 3,
+      'method': 'progress',
+      'args': {
+        'taskId': 'files-upload',
+        'state': {
+          'label': 'Uploading 2 files',
+          'done': 2097152,
+          'total': 4194304,
+        },
+      },
+    });
+    post({
+      'id': 4,
+      'method': 'progress',
+      'args': {
+        'taskId': 'files-upload',
+        'state': {
+          'label': 'Uploading 2 files',
+          'done': 4194304,
+          'total': 4194304,
+        },
+      },
+    });
+    post({
+      'id': 5,
+      'method': 'progress',
+      'args': {'taskId': 'files-upload', 'state': null},
+    });
+    // A whole number a JSON number may carry as a double, and an unknown size.
+    post({
+      'id': 6,
+      'method': 'progress',
+      'args': {
+        'taskId': 'scan',
+        'state': {'label': 'Scanning', 'done': 3.0, 'total': null},
+      },
+    });
+    await settle();
+
+    expect(sink.calls, [
+      'files-upload Uploading 2 files 2097152/4194304',
+      'files-upload Uploading 2 files 4194304/4194304',
+      'files-upload null',
+      'scan Scanning 3/null',
+    ]);
+    for (var id = 3; id <= 6; id++) {
+      expect(reply('{"id":$id}'), contains('"result":null'), reason: '$id');
+    }
+    expect(host.unavailableServices, isEmpty);
+  });
+
+  test('malformed_progress_is_refused_and_reaches_no_row', () async {
+    final sink = _Sink();
+    final host = make(progress: sink);
+    await mount(host);
+
+    Map<String, Object?> state(Object? done, Object? total) => {
+      'taskId': 't',
+      'state': {'label': 'Uploading', 'done': done, 'total': total},
+    };
+    final bad = <Map<String, Object?>>[
+      {'taskId': '', 'state': null},
+      {'taskId': 'x' * 129, 'state': null},
+      {'taskId': 7, 'state': null},
+      {'state': null},
+      {'taskId': 't'},
+      {'taskId': 't', 'state': 'half'},
+      {'taskId': 't', 'state': <Object?>[]},
+      {
+        'taskId': 't',
+        'state': {'label': '', 'done': 1, 'total': 2},
+      },
+      {
+        'taskId': 't',
+        'state': {'label': '  ', 'done': 1, 'total': 2},
+      },
+      {
+        'taskId': 't',
+        'state': {'label': 'x' * 201, 'done': 1, 'total': 2},
+      },
+      {
+        'taskId': 't',
+        'state': {'done': 1, 'total': 2},
+      },
+      state(-1, 2),
+      state(0.5, 2),
+      state('1', 2),
+      state(null, 2),
+      state(1, -2),
+      state(1, 2.5),
+      state(1, '2'),
+      state(1e300, 2),
+    ];
+    for (var i = 0; i < bad.length; i++) {
+      post({'id': 100 + i, 'method': 'progress', 'args': bad[i]});
+    }
+    await settle();
+
+    expect(sink.calls, isEmpty);
+    for (var i = 0; i < bad.length; i++) {
+      expect(
+        reply('{"id":${100 + i}}'),
+        contains('"invalid-argument"'),
+        reason: '${bad[i]}',
+      );
+    }
+    expect(host.unavailableServices, isEmpty);
+  });
+
+  test('a_page_cannot_run_more_than_sixteen_tasks', () async {
+    final sink = _Sink();
+    final host = make(progress: sink);
+    await mount(host);
+
+    for (var i = 0; i < 17; i++) {
+      post({
+        'id': 100 + i,
+        'method': 'progress',
+        'args': {
+          'taskId': 'task-$i',
+          'state': {'label': 'Task $i', 'done': 1, 'total': 9},
+        },
+      });
+    }
+    // A running task still updates, and a task that ended makes room.
+    post({
+      'id': 200,
+      'method': 'progress',
+      'args': {
+        'taskId': 'task-3',
+        'state': {'label': 'Task 3', 'done': 2, 'total': 9},
+      },
+    });
+    post({
+      'id': 201,
+      'method': 'progress',
+      'args': {'taskId': 'task-4', 'state': null},
+    });
+    post({
+      'id': 202,
+      'method': 'progress',
+      'args': {
+        'taskId': 'task-16',
+        'state': {'label': 'Task 16', 'done': 1, 'total': 9},
+      },
+    });
+    await settle();
+
+    expect(reply('{"id":116}'), contains('"invalid-argument"'));
+    expect(reply('{"id":200}'), contains('"result":null'));
+    expect(reply('{"id":202}'), contains('"result":null'));
+    expect(sink.calls.where((c) => c.startsWith('task-16')), hasLength(1));
+    expect(sink.calls, hasLength(19));
+  });
+
+  test('progress_before_the_session_is_checked_is_out_of_order', () async {
+    final sink = _Sink();
+    final host = make(progress: sink);
+    await host.open();
+    await settle();
+
+    post({
+      'id': 1,
+      'method': 'progress',
+      'args': {
+        'taskId': 't',
+        'state': {'label': 'Uploading', 'done': 1, 'total': 2},
+      },
+    });
+    await settle();
+
+    expect(sink.calls, isEmpty);
+    expect(reply('{"id":1}'), contains('"out-of-order"'));
+  });
+
+  test('progress_without_a_sink_answers_unavailable', () async {
+    final host = make();
+    await mount(host);
+
+    post({
+      'id': 3,
+      'method': 'progress',
+      'args': {
+        'taskId': 'files-upload',
+        'state': {'label': 'Uploading', 'done': 1, 'total': 2},
+      },
+    });
+    await settle();
+
+    expect(reply('{"id":3}'), contains('"unavailable"'));
+    expect(host.unavailableServices, {'progress': 1});
+  });
+
+  test('a_page_that_ends_leaves_no_rows', () async {
+    final store = ModuleProgressStore(householdId: fixtureHouseholdId);
+    addTearDown(store.dispose);
+    final host = make(
+      mountTimeout: const Duration(milliseconds: 20),
+      progress: store.openSource(
+        moduleId: 'files',
+        householdId: fixtureHouseholdId,
+      ),
+    );
+    await host.open();
+    await settle();
+    await verifySession();
+    const upload = {
+      'taskId': 'files-upload',
+      'state': {'label': 'Uploading 1 file', 'done': 1, 'total': 4},
+    };
+    post({'id': 3, 'method': 'progress', 'args': upload});
+    await settle();
+    expect(store.entries.map((e) => e.label), ['Uploading 1 file']);
+
+    // The page never mounts: the host fails and its page's rows go.
+    await Future<void>.delayed(const Duration(milliseconds: 60));
+    expect(host.state, ModuleWebViewState.failed);
+    expect(store.entries, isEmpty);
+
+    // The new page reports again; starting yet another page ends that row too.
+    await host.retry();
+    await settle();
+    await verifySession();
+    post({'id': 3, 'method': 'progress', 'args': upload});
+    await settle();
+    expect(store.entries, hasLength(1));
+    await Future<void>.delayed(const Duration(milliseconds: 60));
+    expect(store.entries, isEmpty);
+
+    // A disposed host closes its sink: nothing arrives late.
+    await host.retry();
+    await settle();
+    await verifySession();
+    post({'id': 3, 'method': 'progress', 'args': upload});
+    await settle();
+    expect(store.entries, hasLength(1));
+    host.dispose();
+    expect(store.entries, isEmpty);
+    post({'id': 4, 'method': 'progress', 'args': upload});
+    await settle();
+    expect(store.entries, isEmpty);
+  });
+
   test('window_members_with_a_callback_reach_it', () async {
     final titles = <String>[];
     final host = make(onTitle: titles.add);
@@ -1193,4 +1445,21 @@ class _Cookies implements WebviewCookieStore {
 
   @override
   Future<void> clear() async => clears++;
+}
+
+final class _Sink implements ModuleProgressSink {
+  final calls = <String>[];
+
+  @override
+  void report(String taskId, TaskProgress? state) => calls.add(
+    state == null
+        ? '$taskId null'
+        : '$taskId ${state.label} ${state.done}/${state.total}',
+  );
+
+  @override
+  void clear() {}
+
+  @override
+  void close() {}
 }

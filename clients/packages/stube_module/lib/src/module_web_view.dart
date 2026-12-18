@@ -9,6 +9,7 @@ import 'host_page.dart';
 import 'module_bridge.dart';
 import 'module_host_registry.dart';
 import 'module_mount_plan.dart';
+import 'module_progress.dart';
 import 'module_routes.dart';
 import 'module_web_view_handoff.dart';
 import 'module_web_view_navigation.dart';
@@ -97,6 +98,7 @@ final class ModuleWebViewHost extends ChangeNotifier {
     this.onClose,
     this.onToast,
     this.resolveObjects,
+    this.progress,
     this.mountTimeout = const Duration(seconds: 30),
     this.closeAnswerTimeout = const Duration(seconds: 5),
   });
@@ -136,6 +138,13 @@ final class ModuleWebViewHost extends ChangeNotifier {
   /// step for the app's back stack. An object another module would show is
   /// refused as `unsupported`; the app's own router owns that (task 24.3).
   final Future<List<ObjectRef>> Function(List<String> ids)? resolveObjects;
+
+  /// Where `ctx.progress` reports go, for example
+  /// `ModuleProgressStore.openSource`; null answers it `unavailable`.
+  ///
+  /// The host owns the sink: every page it replaces clears it and
+  /// [dispose] closes it, so give each host its own.
+  final ModuleProgressSink? progress;
 
   /// How long the page may take to report `ready` or `failed`.
   final Duration mountTimeout;
@@ -227,6 +236,7 @@ final class ModuleWebViewHost extends ChangeNotifier {
     _run++;
     _handoff.removeListener(_onHandoff);
     _teardown();
+    progress?.close();
     _navigation?.dispose();
     super.dispose();
   }
@@ -343,6 +353,11 @@ final class ModuleWebViewHost extends ChangeNotifier {
         onOpenObject: resolveObjects == null
             ? null
             : (id) => _openObject(run, id),
+        onProgress: progress == null
+            ? null
+            : (taskId, state) {
+                if (_live(run)) progress!.report(taskId, state);
+              },
       ),
     );
     _bridge = bridge;
@@ -461,6 +476,7 @@ final class ModuleWebViewHost extends ChangeNotifier {
     _timeout = null;
     _bridge?.close();
     _bridge = null;
+    progress?.clear();
     _pageLoaded = false;
     _pageLoading = false;
   }
