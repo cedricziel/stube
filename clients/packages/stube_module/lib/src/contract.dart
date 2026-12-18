@@ -170,7 +170,9 @@ abstract interface class EventAccess {
 abstract interface class ObjectAccess {
   /// Opens [ref] in the module that shows it.
   ///
-  /// Fails when the household cannot see the object, and shows nothing.
+  /// Resolution fails for invisible objects. For a supplied deep link, the
+  /// destination checks visibility when it loads the object. If no eligible
+  /// module can display the object, nothing opens.
   Future<void> open(ObjectRef ref, {String? mime});
 
   /// The summaries of the visible objects among [ids], in request order.
