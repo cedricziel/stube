@@ -8,6 +8,18 @@ UiManifest _manifest(List<Map<String, Object?>> modules) =>
     UiManifest.fromJson(manifestJson(modules));
 
 void main() {
+  test('incompatible_bundle_offers_browser', () {
+    final registry = ModuleHostRegistry([]);
+    final module = manifestModule('photos', bundleContract: '^2');
+    final hosts = registry.select(_manifest([module]));
+    expect(hosts.single, isA<BrowserHost>());
+  });
+
+  test('malformed_module_rejects_the_manifest_with_a_format_error', () {
+    final module = manifestModule('photos')..remove('authorized');
+    expect(() => _manifest([module]), throwsFormatException);
+  });
+
   test('compatible_native_module_preferred', () {
     const photos = FakeNativeModule('photos');
     final registry = ModuleHostRegistry([photos]);

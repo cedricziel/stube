@@ -67,7 +67,7 @@ class ModuleHostRegistry {
   ///
   /// A module the session may not read is [ForbiddenHost]. Else a compiled-in
   /// module whose `contract` admits the server's web contract is
-  /// [NativeHost]; else a web bundle is [WebHost]; else [BrowserHost].
+  /// [NativeHost]; else a bridge-compatible web bundle is [WebHost]; else [BrowserHost].
   List<ModuleHost> select(UiManifest manifest) => [
     for (final module in manifest.modules) _hostFor(module, manifest.contract),
   ];
@@ -79,6 +79,10 @@ class ModuleHostRegistry {
       return NativeHost(module, native);
     }
     final bundle = module.bundle;
-    return bundle == null ? BrowserHost(module) : WebHost(module, bundle);
+    if (bundle == null ||
+        !satisfiesContract(bundle.contract, webContractVersion)) {
+      return BrowserHost(module);
+    }
+    return WebHost(module, bundle);
   }
 }

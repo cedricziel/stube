@@ -7,13 +7,19 @@ class UiManifest {
   const UiManifest({required this.contract, required this.modules});
 
   /// Reads the manifest body; throws [FormatException] when a field is wrong.
-  factory UiManifest.fromJson(Map<String, Object?> json) => UiManifest(
-    contract: json['contract'] as String,
-    modules: [
-      for (final module in json['modules'] as List<Object?>)
-        UiModule._fromJson(module as Map<String, Object?>),
-    ],
-  );
+  factory UiManifest.fromJson(Map<String, Object?> json) {
+    try {
+      return UiManifest(
+        contract: json['contract'] as String,
+        modules: [
+          for (final module in json['modules'] as List<Object?>)
+            UiModule._fromJson(module as Map<String, Object?>),
+        ],
+      );
+    } on TypeError {
+      throw const FormatException('Invalid UI manifest');
+    }
+  }
 
   /// The server's web contract version, such as `1.1.0`.
   final String contract;
