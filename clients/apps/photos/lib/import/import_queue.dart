@@ -535,6 +535,59 @@ final class ImportQueue {
     );
   }
 
+  /// Holds [batchId] for the person's decision with the named [reason]. The
+  /// time it first needed attention is kept across repeated holds.
+  Future<void> holdBatch(
+    String batchId, {
+    required String reason,
+    required DateTime now,
+  }) => _tx(() async {
+    final batch =
+        await this.batch(batchId) ?? (throw const ImportUnknownBatch());
+    await (_db.update(
+      _db.importBatches,
+    )..where((b) => b.id.equals(batchId))).write(
+      ImportBatchesCompanion(
+        state: const Value('held'),
+        reason: Value(reason),
+        attentionSince: Value(batch.attentionSince ?? _ms(now)),
+      ),
+    );
+  });
+
+  /// Points [batchId] at its checked landing folder and stamps the recorded
+  /// folder as verified at [verifiedAt]. A hold the folder check put on the
+  /// batch (`folder_shared`, `folder_unknown`, `access`) is lifted; a hold for
+  /// any other reason stays.
+  Future<void> useLandingFolder(
+    String batchId, {
+    required String folderId,
+    required DateTime verifiedAt,
+  }) => _tx(() async {
+    final batch =
+        await this.batch(batchId) ?? (throw const ImportUnknownBatch());
+    await (_db.update(_db.landingFolders)..where(
+          (f) =>
+              f.server.equals(scope.server) &
+              f.account.equals(scope.account) &
+              f.householdId.equals(batch.householdId) &
+              f.folderId.equals(folderId),
+        ))
+        .write(LandingFoldersCompanion(verifiedAt: Value(_ms(verifiedAt))));
+    const folderHolds = {'folder_shared', 'folder_unknown', 'access'};
+    final release = batch.state == 'held' && folderHolds.contains(batch.reason);
+    await (_db.update(
+      _db.importBatches,
+    )..where((b) => b.id.equals(batchId))).write(
+      ImportBatchesCompanion(
+        landingFolder: Value(folderId),
+        state: release ? const Value('staged') : const Value.absent(),
+        reason: release ? const Value(null) : const Value.absent(),
+        attentionSince: release ? const Value(null) : const Value.absent(),
+      ),
+    );
+  });
+
   /// The landing folder of this account in [householdId], or null.
   Future<LandingFolderRow?> landingFolder(String householdId) => _read(
     () =>
