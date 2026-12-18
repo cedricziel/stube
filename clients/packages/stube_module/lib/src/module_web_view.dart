@@ -1,6 +1,6 @@
 import 'dart:async';
 
-import 'package:flutter/foundation.dart';
+import 'package:flutter/widgets.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 
 import 'contract.dart';
@@ -9,6 +9,7 @@ import 'host_page.dart';
 import 'module_bridge.dart';
 import 'module_mount_plan.dart';
 import 'module_web_view_handoff.dart';
+import 'module_web_view_navigation.dart';
 import 'ui_manifest_client.dart';
 
 /// Where a [ModuleWebViewHost] stands.
@@ -53,25 +54,38 @@ enum ModuleWebViewState {
 /// with the app's bearer in Dart, and the page's configuration holds only paths,
 /// versions and the theme.
 ///
-/// The host owns the controller's navigation delegate from then on. It refuses
-/// every navigation except the page's own load and `about:blank`, so links,
-/// downloads and other origins do nothing until the app confines and routes them
-/// (mobile-apps task 24.3). The bridge answers the services 24.3 owns as
-/// `unavailable`; see [ModuleBridgeHandlers] and [unavailableServices].
+/// Nothing of the module runs in another person's session. The host is opened
+/// for one account and household: the manifest it reads must be for
+/// [expectedHouseholdId], and before the page imports the bundle it reports the
+/// account and household of the web session cookie, which must be
+/// [expectedAccountId] and [expectedHouseholdId]. A web session that is not
+/// theirs is ended and the host fails with `session-mismatch`.
 ///
-/// One host serves one handoff on one controller. After [ModuleWebViewState.ended]
-/// or a sign-in the owner builds a new controller, handoff and host: the
-/// handoff's own navigation delegate is gone once this one is installed.
+/// The host owns the controller's navigation delegate from then on, through a
+/// [ModuleWebViewNavigation]: the page's own load and `about:blank` load, a
+/// link to another origin or to the server's sign-in and account pages goes to
+/// [openExternal] as a bare URL, and everything else, same-origin pages
+/// included, is cancelled, so nothing replaces the module's page. The bridge
+/// answers the services 24.3b owns as `unavailable`; see [ModuleBridgeHandlers]
+/// and [unavailableServices].
+///
+/// One host serves one account and household on one controller. After
+/// [ModuleWebViewState.ended], or when the account or household changes, the
+/// owner builds a new controller, handoff and host. [retry] starts the same
+/// host over after a failure or a sign-in.
 final class ModuleWebViewHost extends ChangeNotifier {
   /// Creates the host of [moduleId] on [controller], which [handoff] signs in.
   ModuleWebViewHost({
     required this.moduleId,
+    required this.expectedAccountId,
+    required this.expectedHouseholdId,
     required this._origin,
     required this._controller,
     required this._handoff,
     required this._readManifest,
     required this._assets,
     required this._onNavigate,
+    required this._openExternal,
     this._theme = const HostTheme(),
     this._route = '/',
     this.onTitle,
@@ -83,6 +97,14 @@ final class ModuleWebViewHost extends ChangeNotifier {
 
   /// The module's id, such as `files`.
   final String moduleId;
+
+  /// The account's global ID (`stube:core:account:<uuid>`) the web session must
+  /// belong to.
+  final String expectedAccountId;
+
+  /// The household's global ID (`stube:core:household:<uuid>`) the manifest
+  /// and the web session must be bound to.
+  final String expectedHouseholdId;
 
   /// `ctx.window.setTitle`; null answers it `unavailable`.
   final void Function(String title)? onTitle;
@@ -105,6 +127,7 @@ final class ModuleWebViewHost extends ChangeNotifier {
   final UiManifestReader _readManifest;
   final HostPageAssets _assets;
   final void Function(String path, {required bool replace}) _onNavigate;
+  final ExternalLinkOpener _openExternal;
   HostTheme _theme;
   String _route;
 
@@ -112,9 +135,12 @@ final class ModuleWebViewHost extends ChangeNotifier {
   String? _failureCode;
   ModuleBridge? _bridge;
   Timer? _timeout;
+  ModuleWebViewNavigation? _navigation;
   int _run = 0;
-  bool _delegateInstalled = false;
+  bool _channelInstalled = false;
+  bool _pageLoaded = false;
   bool _pageLoading = false;
+  bool _endedByHost = false;
   bool _disposed = false;
 
   /// Where the host stands.
@@ -133,6 +159,22 @@ final class ModuleWebViewHost extends ChangeNotifier {
     if (_disposed || _state != ModuleWebViewState.idle) return;
     _set(ModuleWebViewState.loading);
     _handoff.addListener(_onHandoff);
+    await _handoff.start();
+  }
+
+  /// Starts again after [ModuleWebViewState.failed] or
+  /// [ModuleWebViewState.signInRequired]: a new handoff code, a new manifest and
+  /// a new page. Ignored in any other state, and by a host that was disposed.
+  Future<void> retry() async {
+    if (_disposed ||
+        (_state != ModuleWebViewState.failed &&
+            _state != ModuleWebViewState.signInRequired)) {
+      return;
+    }
+    _run++;
+    _teardown();
+    _failureCode = null;
+    _set(ModuleWebViewState.loading);
     await _handoff.start();
   }
 
@@ -162,6 +204,7 @@ final class ModuleWebViewHost extends ChangeNotifier {
     _run++;
     _handoff.removeListener(_onHandoff);
     _teardown();
+    _navigation?.dispose();
     super.dispose();
   }
 
@@ -176,7 +219,13 @@ final class ModuleWebViewHost extends ChangeNotifier {
       case ModuleWebViewHandoffState.unavailable:
         _fail('session-unavailable');
       case ModuleWebViewHandoffState.ended:
-        _finish(ModuleWebViewState.ended);
+        // The host ended a session that is not the person's own; it reports
+        // that, not an end the owner asked for.
+        if (_endedByHost) {
+          _endedByHost = false;
+        } else {
+          _finish(ModuleWebViewState.ended);
+        }
       case ModuleWebViewHandoffState.idle:
       case ModuleWebViewHandoffState.establishing:
         break;
@@ -210,6 +259,11 @@ final class ModuleWebViewHost extends ChangeNotifier {
       return _fail('manifest');
     }
     if (!_live(run)) return;
+    // A manifest for another household is a stale or foreign read: nothing of
+    // it is rendered, whatever the web session says.
+    if (plan.householdId != expectedHouseholdId) {
+      return _fail('session-mismatch');
+    }
     if (!satisfiesContract(plan.bundleContract, webContractVersion)) {
       return _finish(ModuleWebViewState.needsNewerApp);
     }
@@ -222,22 +276,33 @@ final class ModuleWebViewHost extends ChangeNotifier {
     } on FormatException {
       return _fail('manifest');
     }
-    await _install(page);
+    await _install(page, run);
   }
 
-  Future<void> _install(HostPage page) async {
+  Future<void> _install(HostPage page, int run) async {
     final bridge = ModuleBridge(
       moduleId: moduleId,
       run: _controller.runJavaScript,
       closeAnswerTimeout: closeAnswerTimeout,
       handlers: ModuleBridgeHandlers(
+        verifySession: (account, household) =>
+            _live(run) &&
+            account == expectedAccountId &&
+            household == expectedHouseholdId,
         onReady: (_) {
+          if (!_live(run)) return;
           _timeout?.cancel();
           _set(ModuleWebViewState.mounted);
         },
-        onFailed: (code, _) => _fail(code),
-        onUnauthenticated: () => unawaited(_handoff.reportUnauthenticated()),
-        onNavigate: _onNavigate,
+        onFailed: (code, _) {
+          if (_live(run)) _fail(code);
+        },
+        onUnauthenticated: () {
+          if (_live(run)) unawaited(_handoff.reportUnauthenticated());
+        },
+        onNavigate: (path, {required replace}) {
+          if (_live(run)) _onNavigate(path, replace: replace);
+        },
         onTitle: onTitle,
         onBadge: onBadge,
         onClose: onClose,
@@ -252,39 +317,44 @@ final class ModuleWebViewHost extends ChangeNotifier {
     );
     try {
       await _controller.setJavaScriptMode(JavaScriptMode.unrestricted);
-      await _controller.addJavaScriptChannel(
-        bridgeChannelName,
-        onMessageReceived: (message) => bridge.receive(message.message),
-      );
-      await _installDelegate(base);
+      if (!_channelInstalled) {
+        _channelInstalled = true;
+        // One channel for the host's life; it reaches whichever page is
+        // current, so a page from before a retry is never answered.
+        await _controller.addJavaScriptChannel(
+          bridgeChannelName,
+          onMessageReceived: (message) => _bridge?.receive(message.message),
+        );
+      }
+      if (!_live(run)) return;
+      await _installNavigation(base);
+      if (!_live(run)) return;
+      _pageLoaded = true;
       _pageLoading = true;
-      _timeout = Timer(mountTimeout, () => _fail('timeout'));
+      _timeout = Timer(mountTimeout, () {
+        if (_live(run)) _fail('timeout');
+      });
       await _controller.loadHtmlString(page.html, baseUrl: base.toString());
     } on Object {
-      _fail('load-failed');
+      if (_live(run)) _fail('load-failed');
     }
   }
 
-  Future<void> _installDelegate(Uri base) async {
-    if (_delegateInstalled) return;
-    _delegateInstalled = true;
-    await _controller.setNavigationDelegate(
-      NavigationDelegate(
-        onNavigationRequest: (request) {
-          final own =
-              _pageLoading &&
-              request.isMainFrame &&
-              _sameDocument(request.url, base);
-          return own || request.url == 'about:blank'
-              ? NavigationDecision.navigate
-              : NavigationDecision.prevent;
-        },
-        onPageFinished: (_) => _pageLoading = false,
-        onWebResourceError: (error) {
-          if (error.isForMainFrame ?? true) _fail('load-failed');
-        },
-      ),
+  Future<void> _installNavigation(Uri base) async {
+    _navigation?.dispose();
+    final navigation = _navigation = ModuleWebViewNavigation(
+      origin: _origin,
+      controller: _controller,
+      openExternal: _openExternal,
+      onUnauthenticated: _handoff.reportUnauthenticated,
+      ownPage: (request) =>
+          _pageLoading &&
+          request.isMainFrame &&
+          _sameDocument(request.url, base),
+      onPageFinished: (_) => _pageLoading = false,
+      onLoadFailed: () => _fail('load-failed'),
     );
+    await navigation.install();
   }
 
   bool _sameDocument(String url, Uri base) {
@@ -303,7 +373,23 @@ final class ModuleWebViewHost extends ChangeNotifier {
       return;
     }
     _failureCode = code;
+    if (code == 'session-mismatch') {
+      // Not this person's session: nothing of it may stay in the webview.
+      _endedByHost = true;
+      unawaited(_handoff.end());
+    } else if (_pageLoaded) {
+      unawaited(_blank());
+    }
     _finish(ModuleWebViewState.failed);
+  }
+
+  /// Replaces a page that never mounted, so its bundle stops running.
+  Future<void> _blank() async {
+    try {
+      await _controller.loadHtmlString(ModuleWebViewHandoff.blankPage);
+    } on Object {
+      // The page is gone with the controller.
+    }
   }
 
   void _finish(ModuleWebViewState next) {
@@ -317,6 +403,8 @@ final class ModuleWebViewHost extends ChangeNotifier {
     _timeout = null;
     _bridge?.close();
     _bridge = null;
+    _pageLoaded = false;
+    _pageLoading = false;
   }
 
   bool _live(int run) => !_disposed && run == _run;
@@ -326,4 +414,64 @@ final class ModuleWebViewHost extends ChangeNotifier {
     _state = next;
     notifyListeners();
   }
+}
+
+/// Draws what [ModuleWebViewHostView] shows instead of the module until it is
+/// [ModuleWebViewState.mounted]: a progress indicator while loading, or the
+/// message for [state] with [retry] where [ModuleWebViewHost.retry] helps.
+typedef ModuleWebViewStatusBuilder = Widget Function(
+  BuildContext context,
+  ModuleWebViewState state,
+  String? failureCode,
+  VoidCallback? retry,
+);
+
+/// A module's webview with the state of its [host] drawn over it until the
+/// bundle mounted.
+///
+/// The webview stays in the tree throughout, so the page loads while the status
+/// covers it. The status is the app's own, from its design system: this widget
+/// has no copy of its own. [retry] is given only in the states
+/// [ModuleWebViewHost.retry] acts on.
+final class ModuleWebViewHostView extends StatelessWidget {
+  /// Shows [controller]'s page, which [host] mounts a module in.
+  const ModuleWebViewHostView({
+    super.key,
+    required this.host,
+    required this.controller,
+    required this.statusBuilder,
+  });
+
+  /// The host that owns [controller]'s page.
+  final ModuleWebViewHost host;
+
+  /// The webview the host mounts the module in.
+  final WebViewController controller;
+
+  /// What covers the webview until the module mounted.
+  final ModuleWebViewStatusBuilder statusBuilder;
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: host,
+    builder: (context, _) {
+      final state = host.state;
+      final retryable =
+          state == ModuleWebViewState.failed ||
+          state == ModuleWebViewState.signInRequired;
+      return Stack(
+        fit: StackFit.expand,
+        children: [
+          WebViewWidget(controller: controller),
+          if (state != ModuleWebViewState.mounted)
+            statusBuilder(
+              context,
+              state,
+              host.failureCode,
+              retryable ? () => unawaited(host.retry()) : null,
+            ),
+        ],
+      );
+    },
+  );
 }

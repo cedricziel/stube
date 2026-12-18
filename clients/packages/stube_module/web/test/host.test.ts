@@ -29,7 +29,7 @@ const CONFIG = {
 };
 
 /** A channel that records what the page posts and answers it the way a test says. */
-function channel(unavailable: readonly string[] = []) {
+function channel(unavailable: readonly string[] = [], verify: unknown = { result: { verified: true } }) {
   const messages: Message[] = [];
   const transport = createTransport({
     postMessage(raw: string) {
@@ -40,7 +40,9 @@ function channel(unavailable: readonly string[] = []) {
           message.id,
           unavailable.includes(message.method)
             ? { error: { code: "unavailable", message: "no" } }
-            : { result: null },
+            : message.method === "session.verify"
+              ? (verify as object)
+              : { result: null },
         );
       });
     },
@@ -275,6 +277,68 @@ describe("host page", () => {
     expect(host).toBeNull();
     expect(importModule).not.toHaveBeenCalled();
     expect(bridge.sent("failed")[0]!.args).toMatchObject({ code: "needs-newer-app" });
+  });
+
+  it("session_is_verified_by_the_app_before_the_bundle_is_imported", async () => {
+    const bridge = channel();
+    const order: string[] = [];
+    const transport = {
+      ...bridge.transport,
+      send: (method: string, args?: Record<string, unknown>) => {
+        order.push(method);
+        return bridge.transport.send(method, args);
+      },
+    };
+    await startHost({
+      config: CONFIG,
+      transport: transport as typeof bridge.transport,
+      fetch: server().fetch,
+      origin: location.origin,
+      importModule: () => {
+        order.push("import");
+        return Promise.resolve({ mount: () => ({ unmount() {} }) });
+      },
+    });
+    expect(order.slice(0, 2)).toEqual(["session.verify", "import"]);
+    expect(bridge.sent("session.verify")[0]!.args).toEqual({
+      accountId: SESSION.account_id,
+      householdId: SESSION.household_id,
+    });
+  });
+
+  it("session_of_another_account_or_household_mounts_nothing", async () => {
+    const bridge = channel([], { error: { code: "session-mismatch", message: "no" } });
+    const importModule = vi.fn();
+    const host = await startHost({
+      config: CONFIG,
+      transport: bridge.transport,
+      fetch: server().fetch,
+      origin: location.origin,
+      importModule,
+    });
+    expect(host).toBeNull();
+    expect(importModule).not.toHaveBeenCalled();
+    expect(bridge.sent("failed")[0]!.args).toMatchObject({ code: "session-mismatch" });
+    expect(bridge.sent("ready")).toEqual([]);
+  });
+
+  it.each([
+    ["an app that does not answer", { error: { code: "unavailable", message: "no" } }],
+    ["an answer that is not a verdict", { result: null }],
+    ["an answer that denies without a code", { error: { message: "no" } }],
+  ])("session_is_not_trusted_on_%s", async (_name, answer) => {
+    const bridge = channel([], answer);
+    const importModule = vi.fn();
+    const host = await startHost({
+      config: CONFIG,
+      transport: bridge.transport,
+      fetch: server().fetch,
+      origin: location.origin,
+      importModule,
+    });
+    expect(host).toBeNull();
+    expect(importModule).not.toHaveBeenCalled();
+    expect(bridge.sent("failed")[0]!.args).toMatchObject({ code: "session-unverified" });
   });
 
   it("signed_out_session_is_reported_and_nothing_mounts", async () => {

@@ -2,7 +2,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { chromium, type Browser, type Page } from "playwright";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { type Api, type Backend, CSRF_TOKEN, FILES_DIST, SHELL_DIST, startBackend } from "./backend.ts";
+import { type Api, type Backend, CSRF_TOKEN, FILES_DIST, SESSION, SHELL_DIST, startBackend } from "./backend.ts";
 import { hostScript, renderHostPage } from "./render-host-page.ts";
 
 const id = (kind: string, n: number): string =>
@@ -106,9 +106,16 @@ beforeAll(async () => {
   await page.exposeFunction("__stubeOut", (raw: string) => {
     const message = JSON.parse(raw) as Posted;
     posted.push(message);
+    // The app opened the module for the synthetic session's account and household.
+    const verified =
+      message.args["accountId"] === SESSION.account_id && message.args["householdId"] === SESSION.household_id;
     const reply = UNAVAILABLE.has(message.method)
       ? { error: { code: "unavailable", message: "no" } }
-      : { result: null };
+      : message.method === "session.verify"
+        ? verified
+          ? { result: { verified: true } }
+          : { error: { code: "session-mismatch", message: "no" } }
+        : { result: null };
     void page.evaluate(([reply_id, answer]) => (window as any).__stubeBridgeReply(reply_id, answer), [message.id, reply] as const);
   });
   await page.addInitScript(() => {
@@ -209,5 +216,30 @@ describe("the real Files bundle in the host page", () => {
     }));
     expect(stored.cookie).toBe("");
     expect(stored.local + stored.session).not.toContain(CSRF_TOKEN);
+  });
+
+  it("never loads Files into a session the app did not open it for", async () => {
+    const other = await browser.newPage();
+    const importedBundles: string[] = [];
+    const answers: Posted[] = [];
+    other.on("request", (request) => {
+      if (request.url().includes("/ui/modules/files/")) importedBundles.push(request.url());
+    });
+    await other.exposeFunction("__stubeOut", (raw: string) => {
+      const message = JSON.parse(raw) as Posted;
+      answers.push(message);
+      const reply = { error: { code: "session-mismatch", message: "no" } };
+      void other.evaluate(([id, answer]) => (window as any).__stubeBridgeReply(id, answer), [message.id, reply] as const);
+    });
+    await other.addInitScript(() => {
+      (window as any).StubeBridge = { postMessage: (raw: string) => (window as any).__stubeOut(raw) };
+    });
+    await other.goto(`${backend.origin}/__host`);
+    await expect.poll(() => answers.map((m) => m.method)).toContain("failed");
+    expect(answers.find((m) => m.method === "failed")!.args).toMatchObject({ code: "session-mismatch" });
+    expect(answers.map((m) => m.method)).not.toContain("ready");
+    expect(importedBundles).toEqual([]);
+    expect(await other.getByText("Quarterly report.pdf").count()).toBe(0);
+    await other.close();
   });
 });

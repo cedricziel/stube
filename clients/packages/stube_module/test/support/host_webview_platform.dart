@@ -1,3 +1,4 @@
+import 'package:flutter/widgets.dart';
 import 'package:webview_flutter_platform_interface/webview_flutter_platform_interface.dart';
 
 import 'fake_webview_platform.dart';
@@ -13,6 +14,20 @@ class HostWebViewPlatform extends FakeWebViewPlatform {
     controllers.add(controller);
     return controller;
   }
+
+  @override
+  PlatformWebViewWidget createPlatformWebViewWidget(
+    PlatformWebViewWidgetCreationParams params,
+  ) => HostWebViewWidget(params);
+}
+
+/// The widget the fake platform draws for a webview.
+class HostWebViewWidget extends PlatformWebViewWidget {
+  HostWebViewWidget(super.params) : super.implementation();
+
+  @override
+  Widget build(BuildContext context) =>
+      const SizedBox.expand(key: ValueKey('fake-webview'));
 }
 
 class HostController extends FakeController {

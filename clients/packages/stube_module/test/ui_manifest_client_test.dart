@@ -132,7 +132,16 @@ void main() {
       expect(plan.importMap, {'svelte': '/assets/rt/svelte-1.js'});
       expect(plan.bundleEntry, '/ui/modules/files/index.js');
       expect(plan.bundleContract, '^1.1');
+      expect(plan.householdId, fixtureHouseholdId);
       expect(plan.config('files').toJson()['route'], '/');
+    });
+
+    test('a_manifest_without_its_household_is_unusable', () {
+      final json = withMap({})..remove('household');
+      expect(
+        () => ModuleMountPlan.fromManifest(json, 'files'),
+        throwsFormatException,
+      );
     });
 
     test('a_manifest_without_an_import_map_has_an_empty_one', () {
