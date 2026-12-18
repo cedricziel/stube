@@ -8,6 +8,7 @@ import 'contract_range.dart';
 import 'host_page.dart';
 import 'module_bridge.dart';
 import 'module_mount_plan.dart';
+import 'module_progress.dart';
 import 'module_web_view_handoff.dart';
 import 'module_web_view_navigation.dart';
 import 'ui_manifest_client.dart';
@@ -92,6 +93,7 @@ final class ModuleWebViewHost extends ChangeNotifier {
     this.onBadge,
     this.onClose,
     this.onToast,
+    this.progress,
     this.mountTimeout = const Duration(seconds: 30),
     this.closeAnswerTimeout = const Duration(seconds: 5),
   });
@@ -119,6 +121,13 @@ final class ModuleWebViewHost extends ChangeNotifier {
   /// `ctx.toast`: shows the message as a transient notice, for example with
   /// `showStubeToast`; null answers it `unavailable`, so nothing is hidden.
   final void Function(String message, ToastKind kind)? onToast;
+
+  /// Where `ctx.progress` reports go, for example
+  /// `ModuleProgressStore.openSource`; null answers it `unavailable`.
+  ///
+  /// The host owns the sink: every page it replaces clears it and
+  /// [dispose] closes it, so give each host its own.
+  final ModuleProgressSink? progress;
 
   /// How long the page may take to report `ready` or `failed`.
   final Duration mountTimeout;
@@ -209,6 +218,7 @@ final class ModuleWebViewHost extends ChangeNotifier {
     _run++;
     _handoff.removeListener(_onHandoff);
     _teardown();
+    progress?.close();
     _navigation?.dispose();
     super.dispose();
   }
@@ -312,6 +322,11 @@ final class ModuleWebViewHost extends ChangeNotifier {
         onBadge: onBadge,
         onClose: onClose,
         onToast: onToast,
+        onProgress: progress == null
+            ? null
+            : (taskId, state) {
+                if (_live(run)) progress!.report(taskId, state);
+              },
       ),
     );
     _bridge = bridge;
@@ -409,6 +424,7 @@ final class ModuleWebViewHost extends ChangeNotifier {
     _timeout = null;
     _bridge?.close();
     _bridge = null;
+    progress?.clear();
     _pageLoaded = false;
     _pageLoading = false;
   }
