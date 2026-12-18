@@ -14,6 +14,8 @@ void main() {
   late List<http.Response> answers;
   late List<bool> tokenAsks;
   var current = true;
+  var household = 'home';
+  void Function()? beforeReply;
 
   UiManifestClient client({
     Future<String?> Function({required bool refresh})? token,
@@ -27,9 +29,11 @@ void main() {
         },
     httpClient: MockClient((request) async {
       requests.add(request);
+      beforeReply?.call();
       return answers.removeAt(0);
     }),
     isCurrent: () => current,
+    household: () => household,
   );
 
   http.Response ok(Object body) => http.Response(jsonEncode(body), 200);
@@ -48,6 +52,8 @@ void main() {
     answers = [];
     tokenAsks = [];
     current = true;
+    household = 'home';
+    beforeReply = null;
   });
 
   test('manifest_is_read_with_the_bearer_from_the_server_origin', () async {
@@ -64,6 +70,38 @@ void main() {
     );
     expect(requests.single.headers['authorization'], 'Bearer old-token');
     expect(requests.single.headers.containsKey('cookie'), isFalse);
+  });
+
+  test('household_change_drops_manifest_reply', () async {
+    answers = [
+      ok(manifestJson([manifestModule('files')])),
+    ];
+    beforeReply = () => household = 'cabin';
+    expect(await failureOf(client()), UiManifestFailure.superseded);
+    expect(household, 'cabin');
+  });
+
+  test('stale_manifest_401_does_not_refresh', () async {
+    for (final change in [() => current = false, () => household = 'cabin']) {
+      current = true;
+      tokenAsks.clear();
+      answers = [http.Response('', 401), ok(manifestJson([]))];
+      beforeReply = change;
+      expect(await failureOf(client()), UiManifestFailure.superseded);
+      expect(tokenAsks, [false]);
+    }
+  });
+
+  test('household_change_during_refresh_prevents_retry', () async {
+    answers = [http.Response('', 401), ok(manifestJson([]))];
+    final reader = client(
+      token: ({required refresh}) async {
+        if (refresh) household = 'cabin';
+        return 'token';
+      },
+    );
+    expect(await failureOf(reader), UiManifestFailure.superseded);
+    expect(requests, hasLength(1));
   });
 
   test('refused_token_is_refreshed_once', () async {
