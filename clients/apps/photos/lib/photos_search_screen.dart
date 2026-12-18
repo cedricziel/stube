@@ -9,6 +9,7 @@ import 'photos_library_thumbnail_loader.dart';
 import 'photos_search_controller.dart';
 import 'photos_search_gate.dart';
 import 'photos_search_retry_after.dart';
+import 'photos_search_still_preview.dart';
 
 /// Builds the account-bound client for one screen, reading [generation] as its search generation.
 typedef PhotosSearchClientFactory = PhotosSearchClient Function(
@@ -91,6 +92,21 @@ class PhotosSearchScreen extends StatefulWidget {
 class _PhotosSearchScreenState extends State<PhotosSearchScreen> {
   late final PhotosSearchController _controller;
   late final PhotosLibraryThumbnailLoader _thumbnails;
+
+  /// The preview's own loader: one asset at a time, in memory, bound to this screen's search
+  /// generation, so its bytes, its decoded image and its 429 wait end with the generation and
+  /// are shared with nothing else, the Library included.
+  late final PhotosLibraryThumbnailLoader _previews;
+
+  /// The still preview that covers the results, if one is open.
+  ({
+    PhotosTimelineBucketItem item,
+    Route<void> route,
+    NavigatorState navigator,
+    int generation,
+  })?
+  _preview;
+
   late final StreamSubscription<DiscoverySnapshot> _availability;
   final _field = TextEditingController();
   final _fieldFocus = FocusNode(debugLabel: 'photos-search-field');
@@ -158,6 +174,23 @@ class _PhotosSearchScreenState extends State<PhotosSearchScreen> {
           ),
       now: widget.now,
     );
+    _previews = PhotosLibraryThumbnailLoader(
+      accountKey: widget.accountKey,
+      maxInFlight: 1,
+      retryAfterCap: photosSearchRetryAfterCap,
+      fetch:
+          ({
+            required assetId,
+            required thumbV,
+            required transfer,
+            required canSendRequest,
+          }) => client.getPreview(
+            assetId: assetId,
+            transfer: transfer,
+            canSendRequest: canSendRequest,
+          ),
+      now: widget.now,
+    );
     _controller.addListener(_changed);
     _wasReady = _availabilityNow == _Availability.ready;
     _lastKind = _kindNow;
@@ -180,10 +213,13 @@ class _PhotosSearchScreenState extends State<PhotosSearchScreen> {
   /// only the query text stays, so a round that discovery reuses cannot leave old results behind.
   void _foregroundStart() {
     if (!mounted) return;
-    final bodyHadFocus = _bodyFocus.hasFocus;
-    final origin = FocusManager.instance.primaryFocus;
+    // An open preview goes first, before this return's refresh request is made: the person was
+    // looking at a result, so the intent to land on the loading heading holds for it too.
+    final bodyHadFocus = _bodyFocus.hasFocus || _preview != null;
+    final origin = _preview == null ? FocusManager.instance.primaryFocus : null;
+    _endPreview();
     _controller.clearResults();
-    _thumbnails.clear();
+    _clearImages();
     setState(() {});
     _track();
     // Only now: the state change above is not this return's own loading.
@@ -236,7 +272,7 @@ class _PhotosSearchScreenState extends State<PhotosSearchScreen> {
     final ready = _availabilityNow == _Availability.ready;
     if (_wasReady && !ready) {
       _controller.clearResults();
-      _thumbnails.clear();
+      _clearImages();
     }
     _wasReady = ready;
     if (_availabilityNow != _Availability.checking) _dropLoadingFocus();
@@ -256,11 +292,12 @@ class _PhotosSearchScreenState extends State<PhotosSearchScreen> {
     final before = _controller.generation;
     _focusResultsAfterRerun = true;
     _controller.rerun();
-    if (_controller.generation != before) _thumbnails.clear();
+    if (_controller.generation != before) _clearImages();
   }
 
   @override
   void dispose() {
+    _endPreview(whenIdle: true);
     _dropLoadingFocus();
     unawaited(_availability.cancel());
     unawaited(_foreground?.cancel());
@@ -280,16 +317,107 @@ class _PhotosSearchScreenState extends State<PhotosSearchScreen> {
       ..removeListener(_changed)
       ..dispose();
     _thumbnails.dispose();
+    _previews.dispose();
     _field.dispose();
     _fieldFocus.dispose();
     super.dispose();
+  }
+
+  /// Drops every thumbnail and any preview with its wait: a new search generation starts with none.
+  void _clearImages() {
+    _thumbnails.clear();
+    _endPreview();
+    _previews.clear();
+  }
+
+  /// Opens one `image/*` result in the still preview, over the results this screen keeps.
+  void _openPreview(PhotosSearchHit hit) {
+    if (_preview != null ||
+        !_isImage(hit) ||
+        _availabilityNow != _Availability.ready ||
+        _controller.phase != PhotosSearchPhase.results) {
+      return;
+    }
+    final item = _bucketItem(hit);
+    final navigator = Navigator.of(context);
+    final route = MaterialPageRoute<void>(
+      builder: (_) => PhotosSearchStillPreview(
+        title: hit.title,
+        item: item,
+        loader: _previews,
+      ),
+    );
+    _preview = (
+      item: item,
+      route: route,
+      navigator: navigator,
+      generation: _controller.generation,
+    );
+    _previews.demand(item);
+    unawaited(route.popped.then((_) => _previewPopped(route)));
+    unawaited(navigator.push(route));
+  }
+
+  /// Back, or the system's back, closed the preview.
+  void _previewPopped(Route<void> route) {
+    if (_preview?.route == route) _endPreview(restoreFocus: true);
+  }
+
+  /// Closes the preview, if one is open, at once: its route leaves and its bytes and decoded image
+  /// go before the next frame. With [restoreFocus] the person lands on the opened tile, or on the
+  /// results heading if it is gone. With [whenIdle], used while this screen is being disposed, the
+  /// route leaves after the frame, and the loader's own disposal evicts what it holds.
+  void _endPreview({bool restoreFocus = false, bool whenIdle = false}) {
+    final open = _preview;
+    if (open == null) return;
+    _preview = null;
+    if (whenIdle) {
+      // The tree is being torn down, so the route leaves after this frame.
+      SchedulerBinding.instance.addPostFrameCallback((_) {
+        if (open.route.isActive) open.navigator.removeRoute(open.route);
+      });
+    } else {
+      if (open.route.isActive) open.navigator.removeRoute(open.route);
+      _previews.evict(open.item.id);
+    }
+    if (restoreFocus) {
+      SchedulerBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _focusOpenedTile(open.item.id);
+      });
+    }
+  }
+
+  /// Focus on the tile the preview was opened from, or on the results heading if it is gone.
+  void _focusOpenedTile(String id) {
+    if (!(ModalRoute.of(context)?.isCurrent ?? true)) return;
+    FocusNode? tile;
+    void visit(Element element) {
+      if (tile != null) return;
+      final widget = element.widget;
+      if (widget is StubeMediaTile && widget.item.id == id) {
+        late Element inner;
+        void descend(Element e) {
+          inner = e;
+          if (e.widget is Container) return;
+          e.visitChildren(descend);
+        }
+
+        element.visitChildren(descend);
+        tile = Focus.of(inner);
+        return;
+      }
+      element.visitChildren(visit);
+    }
+
+    (context as Element).visitChildren(visit);
+    (tile ?? _resultsHeading).requestFocus();
   }
 
   /// Rebuilds, and drops every image of results that are gone.
   void _changed() {
     if (_controller.phase != PhotosSearchPhase.results &&
         _controller.phase != PhotosSearchPhase.loading) {
-      _thumbnails.clear();
+      _clearImages();
     }
     if (!mounted) return;
     if (SchedulerBinding.instance.schedulerPhase ==
@@ -409,7 +537,7 @@ class _PhotosSearchScreenState extends State<PhotosSearchScreen> {
     _dropLoadingFocus();
     final before = _controller.generation;
     _controller.submit(text);
-    if (_controller.generation != before) _thumbnails.clear();
+    if (_controller.generation != before) _clearImages();
   }
 
   Future<void> _retryAvailability() async {
@@ -676,8 +804,13 @@ class _PhotosSearchScreenState extends State<PhotosSearchScreen> {
                     onOpen: (item) {
                       final hit = byId[item.id];
                       if (hit == null) return;
-                      // A failed tile asks again; opening a result is group 8's.
-                      _thumbnails.retry(_bucketItem(hit));
+                      // A tile whose thumbnail failed asks for it again; a healthy one opens.
+                      if (_thumbnails.failureFor(_bucketItem(hit))
+                          is PhotosThumbnailRetryable) {
+                        _thumbnails.retry(_bucketItem(hit));
+                      } else {
+                        _openPreview(hit);
+                      }
                     },
                     // A failed video or unknown-type tile cannot open, so its retry is its own
                     // action; only a failure that can pass has one.

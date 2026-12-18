@@ -53,6 +53,12 @@ class SearchNet extends http.BaseClient {
   Future<http.Response> Function(http.Request request)? searchAnswer;
   var bucketAsks = <String, int>{};
 
+  /// Answers a `preview` request instead of the default picture, when set.
+  Future<http.Response> Function(http.Request request)? previewAnswer;
+
+  /// Whether a `thumb` request is answered with a small picture, not by the identity server.
+  var healthyThumbnails = false;
+
   Iterable<http.BaseRequest> get searches =>
       asked.where((r) => r.url.path == '/api/v1/search');
 
@@ -127,6 +133,27 @@ class SearchNet extends http.BaseClient {
           'expires_in': 3600,
           'scope': 'openid offline_access core:read photos:read',
         }),
+      );
+    }
+    if (request is http.Request && path.endsWith('/thumbnail/preview')) {
+      return _reply(
+        await (previewAnswer?.call(request) ??
+            Future.value(
+              http.Response.bytes(
+                searchPng,
+                200,
+                headers: {'content-type': 'image/png'},
+              ),
+            )),
+      );
+    }
+    if (healthyThumbnails && path.endsWith('/thumbnail/thumb')) {
+      return _reply(
+        http.Response.bytes(
+          searchPng,
+          200,
+          headers: {'content-type': 'image/png'},
+        ),
       );
     }
     final response = await identity.client.send(request);

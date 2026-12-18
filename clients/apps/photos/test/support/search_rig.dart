@@ -117,6 +117,14 @@ class SearchRig {
         headers: {'content-type': 'image/png'},
       );
 
+  /// How a `preview` request is answered; the preview is its own route, apart from [thumbnail].
+  Future<http.Response> Function(http.Request request) preview = (_) async =>
+      http.Response.bytes(
+        searchPng,
+        200,
+        headers: {'content-type': 'image/png'},
+      );
+
   DiscoverySnapshot? _snapshot;
   final snapshots = StreamController<DiscoverySnapshot>.broadcast(sync: true);
   var retries = 0;
@@ -174,12 +182,18 @@ class SearchRig {
   Iterable<http.Request> get searches =>
       seen.where((r) => r.url.path == '/api/v1/search');
 
-  Iterable<http.Request> get thumbs => seen.where(
-    (r) => r.url.path != '/api/v1/search' && r.url.path.contains('thumb'),
-  );
+  Iterable<http.Request> get thumbs =>
+      seen.where((r) => r.url.path.endsWith('/thumbnail/thumb'));
+
+  /// Every `preview` request, whatever the asset.
+  Iterable<http.Request> get previews =>
+      seen.where((r) => r.url.path.endsWith('/thumbnail/preview'));
 
   http.Client _client() => MockClient((request) async {
     seen.add(request);
+    if (request.url.path.endsWith('/thumbnail/preview')) {
+      return preview(request);
+    }
     if (request.url.path.contains('thumb')) {
       thumbsActive++;
       if (thumbsActive > thumbsMax) thumbsMax = thumbsActive;
@@ -282,6 +296,19 @@ class SearchRig {
       await tester.pump(const Duration(milliseconds: 50));
       if (until != null && until.evaluate().isNotEmpty) return;
     }
+  }
+
+  /// Waits, in real time, for [done] and fails loudly if it never holds: a wait on a real signal,
+  /// not on a count of frames.
+  Future<void> until(bool Function() done, String what) async {
+    for (var i = 0; i < 200; i++) {
+      if (done()) return;
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 10)),
+      );
+      await tester.pump(const Duration(milliseconds: 20));
+    }
+    fail('timed out waiting for $what');
   }
 
   /// A controller over a client that reads its generation, with the rig's snapshot and transport.
