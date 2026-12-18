@@ -51,20 +51,17 @@ final class SseDecoder {
   var _line = StringBuffer();
   var _lineSize = 0;
   var _afterCr = false;
-  var _atStart = true;
 
   /// The events of [bytes], in order; it fails with [SseProtocolError] past the cap.
   Stream<SseEvent> bind(Stream<List<int>> bytes) async* {
-    await for (final text in bytes.cast<List<int>>().transform(utf8.decoder)) {
+    await for (final text in bytes.transform(
+      const Utf8Decoder(allowMalformed: true),
+    )) {
       yield* Stream.fromIterable(_feed(text));
     }
   }
 
   Iterable<SseEvent> _feed(String text) sync* {
-    if (_atStart && text.isNotEmpty) {
-      _atStart = false;
-      if (text.codeUnitAt(0) == 0xFEFF) text = text.substring(1);
-    }
     for (final unit in text.runes) {
       if (_afterCr) {
         _afterCr = false;
@@ -116,7 +113,12 @@ final class SseDecoder {
       case 'retry':
         if (value.isNotEmpty && RegExp(r'^\d+$').hasMatch(value)) {
           final millis = int.tryParse(value);
-          if (millis != null) onRetry?.call(Duration(milliseconds: millis));
+          // Duration stores microseconds in a signed 64-bit integer.
+          const maxMillis =
+              0x7fffffffffffffff ~/ Duration.microsecondsPerMillisecond;
+          if (millis != null && millis <= maxMillis) {
+            onRetry?.call(Duration(milliseconds: millis));
+          }
         }
     }
     return null;

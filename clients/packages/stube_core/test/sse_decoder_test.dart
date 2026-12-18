@@ -17,6 +17,32 @@ Future<List<SseEvent>> _decode(
 ).bind(_chunks(parts)).toList();
 
 void main() {
+  test('malformed_utf8_is_replaced_without_losing_events', () async {
+    final bytes = [
+      ...utf8.encode(': '),
+      0xff,
+      ...utf8.encode('\n\ndata: ok'),
+      0xff,
+      10,
+      10,
+    ];
+    final events = await SseDecoder().bind(Stream.value(bytes)).toList();
+    expect(events.single.data, 'ok\ufffd');
+  });
+
+  test('only_one_leading_bom_is_stripped', () async {
+    final events = await _decode(['\ufeff\ufeffdata: x\n\ndata: ok\n\n']);
+    expect(events.single.data, 'ok');
+  });
+
+  test('retry_hints_that_overflow_duration_are_ignored', () async {
+    final retries = <Duration>[];
+    await _decode([
+      'retry: 9223372036854776\nretry: 250\n\n',
+    ], onRetry: retries.add);
+    expect(retries, [const Duration(milliseconds: 250)]);
+  });
+
   test('line_and_event_caps_count_utf8_bytes', () async {
     expect(
       (await _decode(['data: 🙂\n\n'], maxEventBytes: 10)).single.data,
