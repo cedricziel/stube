@@ -232,7 +232,8 @@ void main() {
   });
 
   test('no_public_member_hands_out_an_ungated_directory', () {
-    final source = File('../../packages/stube_core/lib/src/app_storage.dart').readAsStringSync();
+    final source = File('../../packages/stube_core/lib/src/app_storage.dart')
+        .readAsStringSync();
     final start = source.indexOf('class AppStorage {');
     final body = source.substring(start, source.indexOf('\n}\n', start));
     final publicDirectory = RegExp(
@@ -252,7 +253,8 @@ void main() {
   });
 
   test('dart_excludes_before_anything_can_be_built_on_the_folder', () {
-    final source = File('../../packages/stube_core/lib/src/app_storage.dart').readAsStringSync();
+    final source = File('../../packages/stube_core/lib/src/app_storage.dart')
+        .readAsStringSync();
     final created = source.indexOf('create(recursive: true)');
     final excluded = source.indexOf('_exclude(channel, root)');
     final granted = source.indexOf('AccountFolderGranted(base)');

@@ -80,7 +80,10 @@ void main() {
       expect(text, isNot(contains('non-secret records')), reason: path);
       expect(text, isNot(contains('holds no secret, only')), reason: path);
     }
-    expect(_read('../../packages/stube_core/lib/src/app_storage.dart'), contains('session id'));
+    expect(
+      _read('../../packages/stube_core/lib/src/app_storage.dart'),
+      contains('session id'),
+    );
     expect(_read('../../TESTING.md'), contains('session id'));
   });
 }
