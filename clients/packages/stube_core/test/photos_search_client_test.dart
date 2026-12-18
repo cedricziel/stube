@@ -45,6 +45,7 @@ void main() {
   var generation = 1;
   var current = true;
   var refreshes = 0;
+  void Function()? duringRefresh;
   final transports = <http.Client>[];
 
   PhotosSearchClient client({
@@ -69,9 +70,11 @@ void main() {
 
   setUp(() async {
     refreshes = 0;
+    duringRefresh = null;
     account = await SearchSession.open(
       refresh: () {
         refreshes++;
+        duringRefresh?.call();
         return SearchSession.refreshed();
       },
     );
@@ -418,6 +421,67 @@ void main() {
       },
     );
   }
+
+  // The replay after a token refresh is a new search send: it needs the current snapshot to
+  // still confirm `photos/asset` for this account when the refresh has finished, with the
+  // generation unchanged. Observed through the token endpoint and the recorded requests.
+  test(
+    'search_401_replay_after_refresh_needs_support_at_the_moment_of_the_send',
+    () async {
+      answer = (_) async => unauthenticated();
+
+      // Support persists through the refresh: the replay is sent exactly once.
+      var reauthentications = 0;
+      await expectLater(
+        client(onReauthenticationRequired: (_) async => reauthentications++)
+            .search(query: 'sunset'),
+        throwsA(isA<StubeProblem>()),
+      );
+      expect(refreshes, 1);
+      expect(seen, hasLength(2), reason: 'the request and exactly one replay');
+
+      // Support is lost while the token is being refreshed; the generation never changes.
+      final losses = <String, void Function()>{
+        'source removed': () => snapshot = confirmedSnapshot(
+          account.identity,
+          capabilities: const {},
+        ),
+        'round pending': () => snapshot = DiscoverySnapshot(
+          identity: account.identity,
+          generation: 8,
+          status: DiscoveryStatus.pending,
+        ),
+        'round failed': () => snapshot = DiscoverySnapshot(
+          identity: account.identity,
+          generation: 8,
+          status: DiscoveryStatus.failed,
+          failure: DiscoveryFailureReason.unreachable,
+        ),
+        'unbound': () => snapshot = DiscoverySnapshot(),
+      };
+      for (final MapEntry(key: loss, value: lose) in losses.entries) {
+        seen.clear();
+        refreshes = 0;
+        reauthentications = 0;
+        snapshot = confirmedSnapshot(account.identity);
+        duringRefresh = lose;
+        await expectLater(
+          client(onReauthenticationRequired: (_) async => reauthentications++)
+              .search(query: 'sunset'),
+          throwsA(isA<PhotosSearchUnavailable>()),
+          reason: loss,
+        );
+        expect(refreshes, 1, reason: '$loss: the refresh ran');
+        expect(
+          seen,
+          hasLength(1),
+          reason: '$loss: no search send after the refresh',
+        );
+        expect(reauthentications, 0, reason: loss);
+        expect(generation, 1, reason: '$loss: the generation did not move');
+      }
+    },
+  );
 
   test(
     'search_thumbnail_and_preview_clients_never_end_the_session_on_401',
