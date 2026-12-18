@@ -2,7 +2,6 @@ import 'dart:io';
 
 import 'package:flutter/services.dart';
 import 'package:stube_core/flutter.dart';
-import 'package:stube_core/stube_core.dart';
 
 const _authenticationChannel = MethodChannel('dev.stube.photos/auth');
 
