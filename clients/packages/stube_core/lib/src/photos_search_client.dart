@@ -105,7 +105,8 @@ final class PhotosSearchFailure implements Exception {
 PhotosSearchFailure? classifyPhotosSearchFailure(Object error) {
   if (error is StubeProblem) {
     final kind = switch ((error.status, error.type)) {
-      (401, _) => PhotosSearchFailureKind.reauthenticationRequired,
+      (401, 'urn:stube:problem:unauthenticated') =>
+        PhotosSearchFailureKind.reauthenticationRequired,
       (403, 'urn:stube:problem:forbidden') ||
       (
         403,
@@ -122,7 +123,9 @@ PhotosSearchFailure? classifyPhotosSearchFailure(Object error) {
     return PhotosSearchFailure(
       kind,
       error,
-      retryAfter: kind == PhotosSearchFailureKind.rateLimited
+      retryAfter:
+          kind == PhotosSearchFailureKind.rateLimited ||
+              kind == PhotosSearchFailureKind.unavailable
           ? error.retryAfter
           : null,
     );

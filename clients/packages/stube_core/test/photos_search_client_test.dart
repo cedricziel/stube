@@ -804,6 +804,46 @@ void main() {
     },
   );
 
+  test('search_401_without_the_unauthenticated_problem_is_generic_and_never_reauthenticates', () async {
+    final unrecognized = <String, http.Response>{
+      'untyped problem': _problemResponse(401, 'about:blank'),
+      'unrelated problem type': _problemResponse(401, _urn('forbidden')),
+      'bare text': http.Response('Unauthorized', 401),
+      'proxy page': http.Response(
+        '<html>sign in</html>',
+        401,
+        headers: {'content-type': 'text/html'},
+      ),
+    };
+    for (final MapEntry(:key, :value) in unrecognized.entries) {
+      seen.clear();
+      var reauthentications = 0;
+      answer = (_) async => value;
+      final failure = await _failureOf(
+        client(onReauthenticationRequired: (_) async => reauthentications++)
+            .search(query: 'sunset'),
+      );
+      expect(failure.kind, PhotosSearchFailureKind.generic, reason: key);
+      expect(failure.retryable, isTrue, reason: key);
+      expect(reauthentications, 0, reason: '$key: no reauthentication');
+      expect(current, isTrue, reason: '$key: no sign-out');
+    }
+  });
+
+  test('search_503_keeps_retry_after_on_the_failure', () async {
+    answer = (_) async => _problemResponse(
+      503,
+      _urn('unavailable'),
+      headers: {'retry-after': '11'},
+    );
+    final failure = await failureOfSearch();
+    expect(failure.kind, PhotosSearchFailureKind.unavailable);
+    expect(failure.retryAfter, const Duration(seconds: 11));
+
+    answer = (_) async => _problemResponse(503, _urn('unavailable'));
+    expect((await failureOfSearch()).retryAfter, isNull);
+  });
+
   test('search_non_json_error_body_is_a_generic_retryable_error', () async {
     for (final key in ['502 proxy page', '200 proxy page']) {
       answer = (_) async => untyped[key]!;
