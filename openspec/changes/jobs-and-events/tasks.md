@@ -245,11 +245,13 @@ Requires: mcp-host group 5 ("Tool pipeline"); mcp-host group 6 ("Core tools and 
 
 ## 19. Dart client
 
-- [ ] 19.1 Regenerate `server/openapi.json` and the Dart client. Add `EventStream` to `clients/packages/stube_core`: it resumes with `Last-Event-ID`, triggers `/changes` on `state`, runs a full resync on `reset` (keeping the reset id) and reconnects with a fresh token on `reauth`. Prove with Dart tests:
+- [ ] 19.1 Add `EventStream` to `clients/packages/stube_core`, over the existing wire contract (D8) and the account session's authenticated transport. It is bound to one `HouseholdScope` and one session, sends no request once either is stale, never follows a redirect, and reconnects with a bounded backoff. It resumes with `Last-Event-ID`, hands each `state` collection to the consumer (who runs `/changes` for it), hands `reset` to the consumer for a full resync (keeping the reset id) and reconnects with a fresh token on `reauth`. It has no module-specific logic and no CloudEvent opt-in. Prove with Dart tests, over a fake streamed HTTP client:
   - `state_event_triggers_changes_for_collection`
   - `reset_triggers_full_resync_and_keeps_reset_id`
   - `reconnect_sends_last_event_id`
   - `reauth_refreshes_token_before_reconnect`
+  - `stale_session_sends_nothing_and_delivers_nothing`
+- [ ] 19.2 Regenerate `server/openapi.json` and the Dart client once `GET /api/v1/events` is served (16.1). It stays open until then; 19.1 does not wait for it.
 
 ## 20. Integration and verification
 
