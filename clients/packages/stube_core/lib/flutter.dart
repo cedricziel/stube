@@ -17,6 +17,7 @@ import 'src/secret_store.dart';
 export 'src/app_storage.dart';
 export 'src/oauth_client.dart' show BrowserAuthenticator;
 export 'src/secret_store.dart' show SecretStore;
+export 'src/system_session_browser_authenticator.dart';
 
 /// The platform keystore: the iOS Keychain and Android's Keystore-backed
 /// encrypted storage.
