@@ -225,6 +225,78 @@ async fn current_household_flagged() {
 }
 
 #[tokio::test]
+async fn households_openapi_matches_wire() {
+    let f = Fixture::new().await;
+    let api = f.api().await;
+    let carol = f.account("carol").await;
+    let home = f.household("Home").await;
+    f.member(home, carol, "member").await;
+    let me = f.principal(
+        carol,
+        Some((home, Role::Member)),
+        &["openid", "core:read", "core:write"],
+    );
+    let wire = api.get(&me, "/me/households").await;
+    assert_eq!(wire.status, StatusCode::OK, "{}", wire.text);
+
+    let handle = stube_identity::api::ApiHandle::default();
+    let route = stube_identity::api::routes(&handle)
+        .into_iter()
+        .find(|route| route.method == Method::GET && route.path == "/me/households")
+        .expect("GET /me/households is contributed");
+    let operation = serde_json::to_value(&route.op).unwrap();
+    let components = serde_json::to_value(&route.components).unwrap();
+    let schemas = &components["schemas"];
+
+    assert_eq!(
+        operation["responses"]["200"]["content"]["application/json"]["schema"]["$ref"],
+        "#/components/schemas/MyHouseholds"
+    );
+    let list = &schemas["MyHouseholds"];
+    let keys = |object: &serde_json::Value| -> Vec<String> {
+        let mut keys: Vec<String> = object.as_object().unwrap().keys().cloned().collect();
+        keys.sort();
+        keys
+    };
+    assert_eq!(keys(&list["properties"]), keys(&wire.body));
+    assert_eq!(
+        list["properties"]["items"]["items"]["$ref"],
+        "#/components/schemas/MyHousehold"
+    );
+    let household = &schemas["MyHousehold"];
+    let item = &wire.body["items"][0];
+    assert_eq!(keys(&household["properties"]), keys(item));
+    assert_eq!(household["properties"]["current"]["type"], "boolean");
+    let mut required: Vec<_> = household["required"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|name| name.as_str().unwrap().to_owned())
+        .collect();
+    required.sort();
+    assert_eq!(required, keys(item));
+}
+
+#[tokio::test]
+async fn households_listing_is_refused_without_core_read() {
+    let f = Fixture::new().await;
+    let api = f.api().await;
+    let bob = f.account("bob").await;
+    let home = f.household("Home").await;
+    f.member(home, bob, "member").await;
+    let files_only = f.principal(bob, Some((home, Role::Member)), &["files:read"]);
+
+    let refused = api.get(&files_only, "/me/households").await;
+
+    assert_eq!(refused.status, StatusCode::FORBIDDEN, "{}", refused.text);
+    assert_eq!(
+        refused.headers["www-authenticate"],
+        "Bearer error=\"insufficient_scope\", scope=\"core:read\""
+    );
+    assert!(refused.body.get("items").is_none(), "{}", refused.text);
+}
+
+#[tokio::test]
 async fn stale_auth_time_requires_step_up() {
     let f = Fixture::new().await;
     let api = f.api().await;

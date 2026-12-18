@@ -1,4 +1,5 @@
-//! The request and response shapes of identity's household-admin routes, as the `OpenAPI`
+//! The request and response shapes of identity's household-admin routes and
+//! `GET /me/households`, as the `OpenAPI`
 //! document (and so every generated client) must see them: without them a generated
 //! client types a list or a one-time secret as `void`.
 
@@ -11,9 +12,13 @@ use stube_sdk::openapi::openapi::schema::{
 };
 use stube_sdk::openapi::openapi::{Components, Ref, RefOr, Required};
 
-/// Adds the documented bodies and responses of the household-admin routes.
+/// Adds the documented bodies and responses of the routes `documents` lists.
 pub(super) fn describe(operation: OperationBuilder, method: &str, path: &str) -> OperationBuilder {
     match (method, path) {
+        ("GET", "/me/households") => operation.response(
+            "200",
+            json("The households the account belongs to", "MyHouseholds"),
+        ),
         ("GET", "/household/join-rules") => operation.response(
             "200",
             json("The household's rules and trusted providers", "JoinRules"),
@@ -53,7 +58,8 @@ pub(super) fn describe(operation: OperationBuilder, method: &str, path: &str) ->
 /// Whether the route documents bodies or responses of its own.
 #[must_use]
 pub(super) fn documents(method: &str, path: &str) -> bool {
-    const ROUTES: [(&str, &str); 7] = [
+    const ROUTES: [(&str, &str); 8] = [
+        ("GET", "/me/households"),
         ("GET", "/household/join-rules"),
         ("POST", "/household/join-rules"),
         ("DELETE", "/household/join-rules/{id}"),
@@ -80,6 +86,8 @@ pub(super) fn components() -> Components {
         ("RecoveryNamed", named()),
         ("RecoveryEntry", recovery()),
         ("RecoveryAudit", recovery_list()),
+        ("MyHousehold", my_household()),
+        ("MyHouseholds", my_households()),
     ] {
         components.schemas.insert(name.to_owned(), RefOr::T(schema));
     }
@@ -241,6 +249,35 @@ fn recovery_list() -> Schema {
     object(
         &[
             ("items", array_of("RecoveryEntry")),
+            ("next_cursor", inline(nullable_text())),
+        ],
+        &["items", "next_cursor"],
+    )
+}
+
+/// A boolean schema.
+fn flag() -> Schema {
+    Schema::Object(ObjectBuilder::new().schema_type(Type::Boolean).build())
+}
+
+/// One household of the caller, as `GET /me/households` lists it.
+fn my_household() -> Schema {
+    object(
+        &[
+            ("id", inline(text())),
+            ("name", inline(text())),
+            ("role", inline(text())),
+            ("current", inline(flag())),
+        ],
+        &["id", "name", "role", "current"],
+    )
+}
+
+/// The caller's households.
+fn my_households() -> Schema {
+    object(
+        &[
+            ("items", array_of("MyHousehold")),
             ("next_cursor", inline(nullable_text())),
         ],
         &["items", "next_cursor"],

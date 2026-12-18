@@ -1,0 +1,188 @@
+import 'dart:async';
+import 'dart:io';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:general/signed_in_page.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:stube_core/stube_core.dart';
+import 'package:stube_ui/stube_ui.dart';
+
+import 'support/fixture.dart';
+
+class _Sessions extends AccountSessions {
+  _Sessions(Directory base, this.outcome)
+    : super(
+        base: base,
+        secrets: FakeSecrets(),
+        hooks: const AccountSignOutHooks.none(),
+      );
+
+  final FutureOr<SignOutOutcome> outcome;
+  int signOuts = 0;
+
+  @override
+  Future<SignOutOutcome> signOut(AccountSession session) async {
+    signOuts++;
+    return outcome;
+  }
+}
+
+void main() {
+  late Phone phone;
+  late AccountSession session;
+
+  setUp(() async {
+    phone = await Phone.create();
+    session = (await phone.seed())!;
+  });
+
+  tearDown(() => phone.dispose());
+
+  Future<void> pump(
+    WidgetTester tester,
+    AccountSessions sessions,
+    void Function(Server, String?) onSignedOut,
+  ) => tester.pumpWidget(
+    MaterialApp(
+      theme: StubeTheme.light(),
+      home: SignedInPage(
+        session: session,
+        sessions: sessions,
+        onSignedOut: onSignedOut,
+      ),
+    ),
+  );
+
+  testWidgets('shows_account_and_server_without_ids', (tester) async {
+    await pump(tester, phone.sessions(), (_, _) {});
+
+    expect(find.text('Signed in as Alex'), findsOneWidget);
+    expect(find.text('Home'), findsOneWidget);
+    expect(find.text('https://home.example.org'), findsOneWidget);
+    expect(find.textContaining(subject), findsNothing);
+    expect(find.textContaining('household'), findsNothing);
+  });
+
+  testWidgets('sign_out_asks_first_and_cancel_changes_nothing', (tester) async {
+    final sessions = _Sessions(
+      phone.accounts,
+      const AccountSignedOut(revoked: true),
+    );
+    var signedOut = false;
+    await pump(tester, sessions, (_, _) => signedOut = true);
+
+    await tester.tap(find.text('Sign out'));
+    await tester.pumpAndSettle();
+    expect(find.text('Sign out of https://home.example.org?'), findsOneWidget);
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+
+    expect(sessions.signOuts, 0);
+    expect(signedOut, isFalse);
+    expect(find.text('Signed in as Alex'), findsOneWidget);
+  });
+
+  testWidgets('sign_out_returns_to_the_servers_sign_in', (tester) async {
+    Server? returned;
+    String? notice = 'unset';
+    await pump(tester, phone.sessions(), (server, said) {
+      returned = server;
+      notice = said;
+    });
+
+    await tester.tap(find.text('Sign out'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(FilledButton, 'Sign out'));
+    await settle(tester, done: () => returned != null);
+
+    expect(returned?.origin, Uri.parse(home));
+    expect(notice, isNull);
+    expect(phone.secrets.values, isEmpty, reason: 'the token is deleted');
+    expect(
+      phone.accountsFile.readAsStringSync(),
+      isNot(contains(subject)),
+      reason: 'the record is removed',
+    );
+  });
+
+  testWidgets('signing_out_hides_household_switch_until_blocked', (
+    tester,
+  ) async {
+    final gate = Completer<SignOutOutcome>();
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: StubeTheme.light(),
+        home: SignedInPage(
+          session: session,
+          sessions: _Sessions(phone.accounts, gate.future),
+          onSignedOut: (_, _) => fail('sign-out was blocked'),
+          household: TextButton(
+            onPressed: () {},
+            child: const Text('Household'),
+          ),
+        ),
+      ),
+    );
+    final household = find.text('Household');
+    expect(household.hitTestable(), findsOneWidget);
+    await tester.tap(find.text('Sign out'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(FilledButton, 'Sign out'));
+    await tester.pumpAndSettle();
+    expect(find.text('Signing out…'), findsOneWidget);
+    expect(household, findsNothing);
+    gate.complete(const AccountSignOutBlocked(SignOutBlock.accountLocked));
+    await tester.pumpAndSettle();
+    expect(household.hitTestable(), findsOneWidget);
+  });
+
+  testWidgets('a_blocked_sign_out_keeps_the_session_and_says_so', (
+    tester,
+  ) async {
+    final sessions = _Sessions(
+      phone.accounts,
+      const AccountSignOutBlocked(SignOutBlock.accountLocked),
+    );
+    var signedOut = false;
+    await pump(tester, sessions, (_, _) => signedOut = true);
+
+    await tester.tap(find.text('Sign out'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(FilledButton, 'Sign out'));
+    await tester.pumpAndSettle();
+
+    expect(signedOut, isFalse);
+    expect(find.textContaining("You're still signed in"), findsOneWidget);
+    expect(find.text('Sign out'), findsOneWidget, reason: 'can try again');
+  });
+
+  testWidgets('a_partial_sign_out_says_what_is_left', (tester) async {
+    Future<void> signOutWith(SignOutLeftover leftover) async {
+      final sessions = _Sessions(
+        phone.accounts,
+        AccountSignOutPartial(leftover),
+      );
+      String? notice;
+      var signedOut = false;
+      await pump(tester, sessions, (_, said) {
+        signedOut = true;
+        notice = said;
+      });
+      await tester.tap(find.text('Sign out'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(FilledButton, 'Sign out'));
+      await tester.pumpAndSettle();
+      switch (leftover) {
+        case SignOutLeftover.secret || SignOutLeftover.revokedSecret:
+          expect(signedOut, isFalse, reason: 'the token may still be live');
+          expect(find.textContaining("Couldn't remove"), findsOneWidget);
+        case SignOutLeftover.record || SignOutLeftover.cache:
+          expect(signedOut, isTrue);
+          expect(notice, contains("couldn't be removed"));
+      }
+    }
+
+    await signOutWith(SignOutLeftover.secret);
+    await signOutWith(SignOutLeftover.cache);
+  });
+}

@@ -10,6 +10,11 @@ Defines the General app's shell: its own sign-in and account, navigation built f
 
 The General app SHALL verify its private folder is excluded from device backups before it creates or reads any account file, restore accounts through `AccountSessions`, and route by the result: a live session opens the signed-in page, a signed-out account shows its server's sign-in, an unusable account or folder shows a retryable state, and no saved server shows the connect page. It SHALL delete nothing to resolve a state.
 
+#### Scenario: Find the installed app
+
+- **WHEN** a person looks for the General app on their phone
+- **THEN** its launcher label and app title read "Stube Hub" and its account messages use the same name
+
 #### Scenario: Launch with a live session
 
 - **WHEN** the person launches the app and one account restores as live
@@ -97,6 +102,31 @@ The General app SHALL build its destinations from the `surface.nav` entries of t
 - **WHEN** the app receives the `dev.stube.core.module.*` state event for music
 - **THEN** the destination disappears without waiting for a foreground refresh
 
+#### Scenario: A module the app cannot host yet
+
+- **WHEN** the person opens the Files destination and the app has neither a native package nor a web host for it
+- **THEN** the page shows Files' own icon and name, the server's name and host, and a prominent "Open in browser" that opens `<public_url>/app/files` in the platform browser, with no "later release" notice and no version, mode or full address on the page
+
+#### Scenario: Browser sign-in and household can differ
+
+- **WHEN** the person is on the page of a module the app opens in the browser
+- **THEN** one short sentence says the browser signs in on its own and may be in a different household than Hub, so they check the household there before they upload or change anything; the page shows no household name, account name or other value the app did not read
+
+#### Scenario: The details stay in Settings → Modules
+
+- **WHEN** the person wants the module's version, how the app runs it or its full address
+- **THEN** Settings → Modules shows them on that module's row, with the same "Open in browser", failed-open message and "Try again" as the destination page
+
+#### Scenario: Actions stay usable
+
+- **WHEN** the page is shown on a compact or wide window, in the dark theme, or at twice the normal text size
+- **THEN** "Open in browser" keeps a touch target of at least 48 dp and an accessible name that includes the module's name, the page scrolls instead of clipping, and its text stays within a readable width
+
+#### Scenario: Household with no navigation modules
+
+- **WHEN** no enabled module has a nav entry
+- **THEN** General shows Settings alone, with the line "No apps are turned on for this household."
+
 #### Scenario: Module list not readable
 
 - **WHEN** `GET /api/v1/household/modules` answers 403 `urn:stube:problem:forbidden` because the token lacks `core:read`
@@ -104,12 +134,47 @@ The General app SHALL build its destinations from the `surface.nav` entries of t
 
 ### Requirement: Module index
 
-Settings SHALL contain a "Modules" screen listing every enabled module with its name, icon, version, whether it runs natively or as web content, and its link base (`<public_url>/app/<module>`).
+Settings SHALL contain a "Modules" screen listing every enabled module with its name, icon, version, whether it runs natively, as web content or only in the browser, and its link base (`<public_url>/app/<module>`). Each row SHALL offer "Open in browser", which opens the link base in the platform browser. The mode shown is the mode the app actually has for the module; the screen never claims native or web support the app lacks.
 
 #### Scenario: Index lists web modules
 
 - **WHEN** files runs as web content and photos natively
 - **THEN** the Modules screen lists Files as "Web" and Photos as "Native", each with its version
+
+#### Scenario: Module the app cannot host
+
+- **WHEN** files is enabled but the app has neither a native package nor a web host for it
+- **THEN** the Modules screen lists Files as "Browser", shows its link base, and "Open in browser" opens `<public_url>/app/files` in the platform browser
+
+#### Scenario: Open in browser carries no credentials
+
+- **WHEN** the person taps "Open in browser" on any module
+- **THEN** the platform browser receives only `<public_url>/app/<module>` on the signed-in server's own origin, with no token, query or fragment, and the web app asks the person to sign in there if needed
+
+#### Scenario: The browser cannot be opened
+
+- **WHEN** the platform refuses or fails to open the link
+- **THEN** the row says the module could not be opened and offers "Try again", which repeats the open
+
+#### Scenario: Module turned off
+
+- **WHEN** the household's module list marks a module as not enabled
+- **THEN** the Modules screen does not list it and offers no link for it
+
+#### Scenario: Reached from Settings
+
+- **WHEN** the person opens Settings and taps "Modules"
+- **THEN** the screen lists every enabled module of the signed-in household, including one with no navigation entry, from the same module list as the navigation, and Back returns to Settings
+
+#### Scenario: Actions follow the list
+
+- **WHEN** a refresh no longer lists a module, answers 403 or 401, or the account changes
+- **THEN** that module's destination, row, link and any "could not be opened" message are gone, and no "Open in browser" action remains for it
+
+#### Scenario: A refresh fails but the list is still good
+
+- **WHEN** a refresh fails for another reason, such as the server being unreachable
+- **THEN** the destinations and rows from the last good list stay, with a quiet "Couldn't refresh your apps." message
 
 ### Requirement: Links in the web URL scheme open in the app
 
@@ -148,6 +213,21 @@ When the account belongs to more than one household, the General app SHALL show 
 
 - **WHEN** the person switches from "Home" to "Grandparents"
 - **THEN** the destinations show Grandparents' enabled modules and no cached content of Home
+
+#### Scenario: Switch refused or failed
+
+- **WHEN** the switch fails, or the server refuses it because the account left the target household
+- **THEN** the app stays in the current household with its destinations unchanged, says why ("You are no longer a member of <name>" takes the household off the list), and offers to try again when trying again can work
+
+#### Scenario: Old household's answer arrives late
+
+- **WHEN** a module list requested for Home answers after the account switched to Grandparents
+- **THEN** the destinations keep Grandparents' modules and nothing of the late answer is shown
+
+#### Scenario: Nothing to act on while switching
+
+- **WHEN** a switch is running
+- **THEN** the page of the old household is covered and out of reach of touch, keyboard and screen readers, so Sign out cannot start until the token moved or the switch failed
 
 ### Requirement: Android share intents reach modules
 

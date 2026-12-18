@@ -1874,6 +1874,53 @@ class ModulesPage {
   };
 }
 
+class MyHousehold {
+  const MyHousehold({
+    required this.current,
+    required this.id,
+    required this.name,
+    required this.role,
+  });
+
+  factory MyHousehold.fromJson(Map<String, dynamic> json) => MyHousehold(
+    current: json['current'] as bool,
+    id: json['id'] as String,
+    name: json['name'] as String,
+    role: json['role'] as String,
+  );
+
+  final bool current;
+  final String id;
+  final String name;
+  final String role;
+  Map<String, dynamic> toJson() => {
+    'current': current,
+    'id': id,
+    'name': name,
+    'role': role,
+  };
+}
+
+class MyHouseholds {
+  const MyHouseholds({required this.items, required this.nextCursor});
+
+  factory MyHouseholds.fromJson(Map<String, dynamic> json) => MyHouseholds(
+    items: (json['items'] as List<dynamic>)
+        .map((item) => MyHousehold.fromJson(item as Map<String, dynamic>))
+        .toList(),
+    nextCursor: json['next_cursor'] == null
+        ? null
+        : json['next_cursor'] as String,
+  );
+
+  final List<MyHousehold> items;
+  final String? nextCursor;
+  Map<String, dynamic> toJson() => {
+    'items': items.map((item) => item.toJson()).toList(),
+    'next_cursor': nextCursor == null ? null : nextCursor,
+  };
+}
+
 /// One resolved object, as listings show it.
 class ObjectDto {
   const ObjectDto({
