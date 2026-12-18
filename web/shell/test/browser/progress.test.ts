@@ -126,7 +126,7 @@ describe("progress tray", () => {
     expect(document.querySelector("[role=progressbar]")).toBeNull();
   });
 
-  it("button_is_a_touch_target_in_the_compact_bottom_bar", async () => {
+  it("button_is_a_touch_target_and_its_popover_fits_the_phone_in_the_bottom_bar", async () => {
     await page.viewport(390, 844);
     const progress = new Progress();
     progress.report("files", "files-upload", {
@@ -143,5 +143,12 @@ describe("progress tray", () => {
 
     const { width, height } = tray().getBoundingClientRect();
     expect(Math.min(width, height)).toBeGreaterThanOrEqual(44);
+
+    await userEvent.click(tray());
+    const popover = document.querySelector("[role=dialog]");
+    const box = popover?.getBoundingClientRect();
+    expect(box?.left).toBeGreaterThanOrEqual(0);
+    expect(box?.right).toBeLessThanOrEqual(window.innerWidth);
+    expect(box?.bottom).toBeLessThanOrEqual(window.innerHeight);
   });
 });
