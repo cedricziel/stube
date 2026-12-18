@@ -132,4 +132,33 @@ shell and the Files bundle first):
   keeps that renderer equal to `HostPage.render` (`UPDATE_GOLDEN=1 flutter test
   test/host_page_test.dart` rewrites it).
 
+## Confining a signed-in webview
+
+`ModuleWebViewNavigation` (`package:stube_module/webview_navigation.dart`, also
+outside the main barrel; mobile-apps task 24.3a) puts a navigation delegate on
+the controller once the handoff is `ready`:
+
+```dart
+await handoff.start();
+if (handoff.state == ModuleWebViewHandoffState.ready) {
+  final navigation = ModuleWebViewNavigation(
+    origin: publicUrl,
+    controller: controller,
+    openExternal: (uri) => launchUrl(uri, mode: LaunchMode.externalApplication),
+    onUnauthenticated: handoff.reportUnauthenticated,
+  );
+  await navigation.install(); // then load the host page (24.1)
+}
+```
+
+`start()` takes the delegate back, so call `install()` again after each start,
+and `dispose()` the object when the session ends. The webview follows
+same-origin pages only. For the main frame, other origins and the server's
+`/login`, `/oauth/`, `/account/` and `/bff/login` pages are cancelled and passed
+to `openExternal` as a bare URL; subframes, other schemes, URLs with
+credentials and `/bff/handoff*` are refused without opening anything. A 401 from
+the server's own origin (reported on Android only) calls `onUnauthenticated`
+once per `install()`. `ModuleNavigationPolicy.decide` is the same decision
+without a controller.
+
 Run the workspace checks from the repository root: `make dart-check`.
