@@ -235,3 +235,5 @@ export function createTestContext(
     intent: options.intent ?? null,
   };
 }
+
+export { assertHostConformance, checkHostConformance } from "./conformance.ts";

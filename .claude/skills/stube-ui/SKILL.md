@@ -60,7 +60,7 @@ export default defineConfig({
 - Imports of shell sources (`web/shell/`, `@stube/shell`) and of `/assets/` or `/ui/` URLs fail the build.
 - `budget` is the gzip limit in bytes for the entry and its static imports; the default is 60 KB. Load rarely used views with `import()` instead of raising it.
 - `vite dev` proxies `/api`, `/bff` and `/ui` to `STUBE_DEV_SERVER` (or the `devServer` option).
-- Unit-test `mount` with `createTestContext` from `@stube/sdk/testing`.
+- Unit-test `mount` with `createTestContext` from `@stube/sdk/testing`. A host (shell, share page, webview) proves its context with `assertHostConformance`: only `dnd.draggable` and `dnd.dropTarget` may be unsupported, and `contractVersion` is a version string.
 
 Native audio and video use `ctx.api.mediaUrl(path)` for the existing same-origin content route. The browser sends the session cookie and Range requests; the route checks access on every read. Keep image previews bounded and use `ctx.api.fetch` for downloads.
 
