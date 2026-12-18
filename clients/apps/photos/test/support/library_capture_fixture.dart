@@ -62,6 +62,13 @@ const _palette = [
   0xff2a9d8f,
 ];
 
+/// The colours of the generated pictures, for another capture fixture's synthetic photos.
+const syntheticPalette = _palette;
+
+/// A generated synthetic picture of [side] pixels: [colour] with two light shapes.
+Future<Uint8List> renderSyntheticPicture(int colour, int side) =>
+    _render(colour, side);
+
 http.Response _json(Object body) => http.Response(
   jsonEncode(body),
   200,
