@@ -107,6 +107,10 @@ class _PhotosSearchScreenState extends State<PhotosSearchScreen> {
   })?
   _preview;
 
+  /// Assets a typed denial of either their thumbnail or their preview removed from the results,
+  /// until the generation ends. Every later action on them is dropped.
+  final _previewRemoved = <String>{};
+
   late final StreamSubscription<DiscoverySnapshot> _availability;
   final _field = TextEditingController();
   final _fieldFocus = FocusNode(debugLabel: 'photos-search-field');
@@ -191,6 +195,8 @@ class _PhotosSearchScreenState extends State<PhotosSearchScreen> {
           ),
       now: widget.now,
     );
+    _thumbnails.addListener(_thumbnailsChanged);
+    _previews.addListener(_previewChanged);
     _controller.addListener(_changed);
     _wasReady = _availabilityNow == _Availability.ready;
     _lastKind = _kindNow;
@@ -316,8 +322,12 @@ class _PhotosSearchScreenState extends State<PhotosSearchScreen> {
     _controller
       ..removeListener(_changed)
       ..dispose();
-    _thumbnails.dispose();
-    _previews.dispose();
+    _thumbnails
+      ..removeListener(_thumbnailsChanged)
+      ..dispose();
+    _previews
+      ..removeListener(_previewChanged)
+      ..dispose();
     _field.dispose();
     _fieldFocus.dispose();
     super.dispose();
@@ -328,11 +338,13 @@ class _PhotosSearchScreenState extends State<PhotosSearchScreen> {
     _thumbnails.clear();
     _endPreview();
     _previews.clear();
+    _previewRemoved.clear();
   }
 
   /// Opens one `image/*` result in the still preview, over the results this screen keeps.
   void _openPreview(PhotosSearchHit hit) {
     if (_preview != null ||
+        _previewRemoved.contains(hit.assetId) ||
         !_isImage(hit) ||
         _availabilityNow != _Availability.ready ||
         _controller.phase != PhotosSearchPhase.results) {
@@ -345,6 +357,8 @@ class _PhotosSearchScreenState extends State<PhotosSearchScreen> {
         title: hit.title,
         item: item,
         loader: _previews,
+        onRetry: () => _previews.retry(item),
+        now: widget.now,
       ),
     );
     _preview = (
@@ -363,10 +377,50 @@ class _PhotosSearchScreenState extends State<PhotosSearchScreen> {
     if (_preview?.route == route) _endPreview(restoreFocus: true);
   }
 
+  /// A typed denial of a thumbnail: the asset goes, whichever result it is.
+  void _thumbnailsChanged() {
+    if (!mounted) return;
+    for (final outcome in _thumbnails.outcomes) {
+      if (outcome.failure is PhotosThumbnailRemoved &&
+          _thumbnails.markOutcomeHandled(outcome)) {
+        _deny(outcome.item.id);
+      }
+    }
+  }
+
+  /// Removes [id] from the results, once, whichever of its two renditions was denied: both
+  /// loaders forget it (bytes, decoded image, pending request, retry and 429 bookkeeping), and if
+  /// it is the open preview that preview closes and focus goes to the results heading. A preview
+  /// of another asset stays.
+  void _deny(String id) {
+    if (!_previewRemoved.add(id)) return;
+    final open = _preview;
+    _previews.evict(id);
+    _thumbnails.evict(id);
+    if (open != null && open.item.id == id) _endPreview(restoreFocus: true);
+    if (mounted) setState(() {});
+  }
+
+  /// A denial or a 401 on the open preview: the asset goes, or the session asks to sign in.
+  void _previewChanged() {
+    final open = _preview;
+    if (open == null || !mounted) return;
+    switch (_previews.failureFor(open.item)) {
+      case PhotosThumbnailRemoved():
+        _deny(open.item.id);
+      case PhotosThumbnailReauthenticate():
+        _endPreview();
+        _controller.requireReauthentication(open.generation);
+      case _:
+        break;
+    }
+  }
+
   /// Closes the preview, if one is open, at once: its route leaves and its bytes and decoded image
-  /// go before the next frame. With [restoreFocus] the person lands on the opened tile, or on the
-  /// results heading if it is gone. With [whenIdle], used while this screen is being disposed, the
-  /// route leaves after the frame, and the loader's own disposal evicts what it holds.
+  /// go before the next frame, apart from the wait of a retryable failure. With [restoreFocus] the
+  /// person lands on the opened tile, or on the results heading if it is gone. With [whenIdle],
+  /// used while this screen is being disposed, the route leaves after the frame, and the loader's
+  /// own disposal evicts what it holds.
   void _endPreview({bool restoreFocus = false, bool whenIdle = false}) {
     final open = _preview;
     if (open == null) return;
@@ -378,7 +432,10 @@ class _PhotosSearchScreenState extends State<PhotosSearchScreen> {
       });
     } else {
       if (open.route.isActive) open.navigator.removeRoute(open.route);
-      _previews.evict(open.item.id);
+      // Only a retryable failure's wait outlives the preview, and only until the generation ends.
+      if (_previews.failureFor(open.item) is! PhotosThumbnailRetryable) {
+        _previews.evict(open.item.id);
+      }
     }
     if (restoreFocus) {
       SchedulerBinding.instance.addPostFrameCallback((_) {
@@ -745,7 +802,10 @@ class _PhotosSearchScreenState extends State<PhotosSearchScreen> {
         for (final hit in hits) {
           final item = _bucketItem(hit);
           final failure = _thumbnails.failureFor(item);
-          if (failure is PhotosThumbnailRemoved) continue;
+          if (failure is PhotosThumbnailRemoved ||
+              _previewRemoved.contains(hit.assetId)) {
+            continue;
+          }
           if (failure is PhotosThumbnailReauthenticate) {
             // Never while building; the person signs in again, nothing else is lost.
             SchedulerBinding.instance.addPostFrameCallback((_) {
@@ -803,7 +863,10 @@ class _PhotosSearchScreenState extends State<PhotosSearchScreen> {
                     canOpen: (item) => _isImage(byId[item.id]),
                     onOpen: (item) {
                       final hit = byId[item.id];
-                      if (hit == null) return;
+                      if (hit == null ||
+                          _previewRemoved.contains(hit.assetId)) {
+                        return;
+                      }
                       // A tile whose thumbnail failed asks for it again; a healthy one opens.
                       if (_thumbnails.failureFor(_bucketItem(hit))
                           is PhotosThumbnailRetryable) {
@@ -816,7 +879,10 @@ class _PhotosSearchScreenState extends State<PhotosSearchScreen> {
                     // action; only a failure that can pass has one.
                     onRetry: (item) {
                       final hit = byId[item.id];
-                      if (hit == null) return;
+                      if (hit == null ||
+                          _previewRemoved.contains(hit.assetId)) {
+                        return;
+                      }
                       _thumbnails.retry(_bucketItem(hit));
                     },
                     onItemShown: (item) {
@@ -824,6 +890,7 @@ class _PhotosSearchScreenState extends State<PhotosSearchScreen> {
                       // asks for nothing.
                       final hit = byId[item.id];
                       if (hit == null ||
+                          _previewRemoved.contains(hit.assetId) ||
                           !mounted ||
                           generation != _controller.generation) {
                         return;
