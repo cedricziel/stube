@@ -122,6 +122,15 @@ class _PhotosSearchScreenState extends State<PhotosSearchScreen> {
   var _focusResultsAfterRerun = false;
   ({FocusNode node, _StateKind kind})? _deferredFocus;
 
+  /// Whether the body held focus when a foreground return cleared the results, so the loading
+  /// heading takes it even if a frame passed and the focused control is already gone. It is
+  /// consumed by the loading its own round brings and dropped by anything else that settles the
+  /// return, by a new search, or by the person moving focus elsewhere.
+  var _loadingFocusIntent = false;
+  FocusNode? _intentOrigin;
+  var _intentOriginGone = false;
+  FocusNode? _intentBaseline;
+
   DateTime _now() => (widget.now ?? DateTime.now)();
 
   @override
@@ -171,10 +180,52 @@ class _PhotosSearchScreenState extends State<PhotosSearchScreen> {
   /// only the query text stays, so a round that discovery reuses cannot leave old results behind.
   void _foregroundStart() {
     if (!mounted) return;
+    final bodyHadFocus = _bodyFocus.hasFocus;
+    final origin = FocusManager.instance.primaryFocus;
     _controller.clearResults();
     _thumbnails.clear();
     setState(() {});
     _track();
+    // Only now: the state change above is not this return's own loading.
+    if (bodyHadFocus) _holdLoadingFocus(origin);
+  }
+
+  void _holdLoadingFocus(FocusNode? origin) {
+    if (!_loadingFocusIntent) FocusManager.instance.addListener(_focusMoved);
+    _loadingFocusIntent = true;
+    _intentOrigin ??= origin;
+  }
+
+  void _dropLoadingFocus() {
+    if (_loadingFocusIntent) FocusManager.instance.removeListener(_focusMoved);
+    _loadingFocusIntent = false;
+    _intentOrigin = null;
+    _intentOriginGone = false;
+    _intentBaseline = null;
+  }
+
+  /// A person moving focus away ends the intent. While the focused control is still there, any
+  /// move out of the body is theirs; once it is gone, the first change is the framework's own
+  /// (focus falling back) and the next different one is theirs.
+  void _focusMoved() {
+    assert(mounted, 'a focus listener outlived its screen');
+    if (!_loadingFocusIntent) return;
+    final primary = FocusManager.instance.primaryFocus;
+    final origin = _intentOrigin;
+    if (origin != null && origin.context != null && !_intentOriginGone) {
+      if (!_bodyFocus.hasFocus &&
+          primary != null &&
+          primary is! FocusScopeNode) {
+        _dropLoadingFocus();
+      }
+      return;
+    }
+    if (!_intentOriginGone) {
+      _intentOriginGone = true;
+      _intentBaseline = primary;
+      return;
+    }
+    if (primary != _intentBaseline) _dropLoadingFocus();
   }
 
   /// Losing the server's confirmation (a foreground return asking again, a failed refresh, a
@@ -188,6 +239,7 @@ class _PhotosSearchScreenState extends State<PhotosSearchScreen> {
       _thumbnails.clear();
     }
     _wasReady = ready;
+    if (_availabilityNow != _Availability.checking) _dropLoadingFocus();
     setState(() {});
     _track();
   }
@@ -200,6 +252,7 @@ class _PhotosSearchScreenState extends State<PhotosSearchScreen> {
   /// The retained query again, from the first page, once, after a confirming foreground return.
   void _rerun() {
     if (!mounted || _availabilityNow != _Availability.ready) return;
+    _dropLoadingFocus();
     final before = _controller.generation;
     _focusResultsAfterRerun = true;
     _controller.rerun();
@@ -208,6 +261,7 @@ class _PhotosSearchScreenState extends State<PhotosSearchScreen> {
 
   @override
   void dispose() {
+    _dropLoadingFocus();
     unawaited(_availability.cancel());
     unawaited(_foreground?.cancel());
     unawaited(_foregroundBegan?.cancel());
@@ -302,10 +356,17 @@ class _PhotosSearchScreenState extends State<PhotosSearchScreen> {
     if (kind != _StateKind.loading && kind != _StateKind.results) {
       _focusResultsAfterRerun = false;
     }
+    if (kind != _StateKind.loading) _dropLoadingFocus();
     switch (kind) {
       case _StateKind.loading:
         final fieldDisabled = _availabilityNow == _Availability.checking;
-        if (_bodyFocus.hasFocus || (fieldDisabled && _fieldFocus.hasFocus)) {
+        // Only this return's own pending round consumes the intent; any other loading just
+        // ends it.
+        final intended = _loadingFocusIntent && fieldDisabled;
+        _dropLoadingFocus();
+        if (intended ||
+            _bodyFocus.hasFocus ||
+            (fieldDisabled && _fieldFocus.hasFocus)) {
           _focusLater(_loadingHeading, kind);
         }
       case _StateKind.cannotConfirm:
@@ -345,6 +406,7 @@ class _PhotosSearchScreenState extends State<PhotosSearchScreen> {
 
   void _submit(String text) {
     if (_availabilityNow != _Availability.ready) return;
+    _dropLoadingFocus();
     final before = _controller.generation;
     _controller.submit(text);
     if (_controller.generation != before) _thumbnails.clear();
@@ -609,6 +671,7 @@ class _PhotosSearchScreenState extends State<PhotosSearchScreen> {
                     sections: <StubeMediaSection>[
                       StubeMediaSection(title: '', items: items),
                     ],
+                    focusableTiles: true,
                     canOpen: (item) => _isImage(byId[item.id]),
                     onOpen: (item) {
                       final hit = byId[item.id];

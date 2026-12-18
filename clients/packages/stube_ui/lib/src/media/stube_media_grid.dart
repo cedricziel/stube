@@ -84,6 +84,7 @@ class StubeMediaGrid extends StatefulWidget {
     this.canOpen,
     this.onItemShown,
     this.onRetry,
+    this.focusableTiles = false,
     super.key,
   });
 
@@ -116,6 +117,11 @@ class StubeMediaGrid extends StatefulWidget {
   /// false). That item keeps its non-button tile and gains this one separate action; an item that
   /// can open retries through [onOpen], and a healthy item has no action.
   final ValueChanged<StubeMediaItem>? onRetry;
+
+  /// Whether each tile takes keyboard and switch focus, in reading order, with a visible focus
+  /// ring. Off by default, so no other caller changes. A focused tile keeps the one semantics node
+  /// it has and is a button only where it already was one; Enter and Space do what a tap does.
+  final bool focusableTiles;
 
   @override
   State<StubeMediaGrid> createState() => _StubeMediaGridState();
@@ -174,6 +180,8 @@ class _StubeMediaGridState extends State<StubeMediaGrid> {
                       );
                     }
                     return StubeMediaTile(
+                      key: widget.focusableTiles ? ValueKey(item.id) : null,
+                      focusable: widget.focusableTiles,
                       item: item,
                       selected: widget.selected.contains(item.id),
                       selectionMode: widget.selectionMode,
@@ -211,6 +219,7 @@ class StubeMediaTile extends StatelessWidget {
     this.onTap,
     this.onOpen,
     this.onRetry,
+    this.focusable = false,
     super.key,
   });
 
@@ -235,6 +244,9 @@ class StubeMediaTile extends StatelessWidget {
 
   /// Receives a tap that opens the picture.
   final VoidCallback? onOpen;
+
+  /// Whether the tile takes keyboard and switch focus; see [StubeMediaGrid.focusableTiles].
+  final bool focusable;
 
   /// The key of the heart badge of a favourite.
   static const favouriteBadgeKey = ValueKey<String>(
@@ -275,166 +287,214 @@ class StubeMediaTile extends StatelessWidget {
                 synchronous || frame != null ? child : placeholder,
             errorBuilder: (context, error, stack) => placeholder,
           );
+    // What Enter and Space do: what a tap does, or the failed picture's own retry.
+    final activate = selectionMode
+        ? onTap
+        : (canOpen ? onOpen : null) ?? (item.failed ? onRetry : null);
+    Widget picture(bool ring) => GestureDetector(
+      onTap: selectionMode ? onTap : onOpen,
+      child: Container(
+        constraints: BoxConstraints(
+          minWidth: tokens?.targetMin ?? 0,
+          minHeight: tokens?.targetMin ?? 0,
+        ),
+        clipBehavior: Clip.antiAlias,
+        decoration: BoxDecoration(
+          color: scheme.surfaceContainerHighest,
+          borderRadius: BorderRadius.circular(tokens?.radiusSm ?? 0),
+        ),
+        foregroundDecoration: ring
+            ? BoxDecoration(
+                borderRadius: BorderRadius.circular(tokens?.radiusSm ?? 0),
+                border: Border.all(
+                  color: Theme.of(context).focusColor,
+                  width: (tokens?.space1 ?? 0) / 2,
+                ),
+              )
+            : null,
+        child: Stack(
+          fit: StackFit.expand,
+          children: <Widget>[
+            image,
+            if (item.failed && onRetry == null)
+              Center(
+                child: ExcludeSemantics(
+                  child: StubeIcon(
+                    'warning',
+                    size: tokens?.iconMd,
+                    color: scheme.onSurfaceVariant,
+                  ),
+                ),
+              ),
+            if (item.failed && onRetry != null)
+              Center(
+                child: Semantics(
+                  container: true,
+                  button: true,
+                  label: 'Retry thumbnail, ${item.label}',
+                  onTap: onRetry,
+                  child: GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onTap: onRetry,
+                    child: SizedBox(
+                      width: tokens?.touchTarget,
+                      height: tokens?.touchTarget,
+                      child: Center(
+                        child: ExcludeSemantics(
+                          child: StubeIcon(
+                            'warning',
+                            size: tokens?.iconMd,
+                            color: scheme.onSurfaceVariant,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            if (item.favourite)
+              Align(
+                alignment: Alignment.topLeft,
+                child: Padding(
+                  padding: EdgeInsets.all(tokens?.space1 ?? 0),
+                  child: ExcludeSemantics(
+                    key: favouriteBadgeKey,
+                    child: _BadgeBacking(
+                      child: StubeIcon(
+                        'favourite',
+                        size: tokens?.iconSm,
+                        color: scheme.onInverseSurface,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            if (item.video && duration != null)
+              Align(
+                alignment: Alignment.bottomLeft,
+                child: Padding(
+                  padding: EdgeInsets.all(tokens?.space1 ?? 0),
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    alignment: Alignment.bottomLeft,
+                    child: ExcludeSemantics(
+                      key: durationBadgeKey,
+                      child: _BadgeBacking(
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: <Widget>[
+                            StubeIcon(
+                              'play',
+                              size: tokens?.iconSm,
+                              color: scheme.onInverseSurface,
+                            ),
+                            SizedBox(width: tokens?.space1 ?? 0),
+                            MediaQuery.withClampedTextScaling(
+                              maxScaleFactor: badgeTextScaleMax,
+                              child: Text(
+                                duration,
+                                maxLines: 1,
+                                softWrap: false,
+                                style: Theme.of(context).textTheme.bodySmall
+                                    ?.copyWith(color: scheme.onInverseSurface),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              )
+            else if (item.video)
+              Align(
+                alignment: Alignment.bottomLeft,
+                child: Padding(
+                  padding: EdgeInsets.all(tokens?.space1 ?? 0),
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      color: scheme.scrim,
+                      borderRadius: BorderRadius.circular(
+                        tokens?.radiusXs ?? 0,
+                      ),
+                    ),
+                    child: Padding(
+                      padding: EdgeInsets.all(tokens?.space1 ?? 0),
+                      child: StubeIcon(
+                        'play',
+                        size: tokens?.iconSm,
+                        color: scheme.onInverseSurface,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            if (selected)
+              Align(
+                alignment: Alignment.topRight,
+                child: Padding(
+                  padding: EdgeInsets.all(tokens?.space1 ?? 0),
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      color: scheme.primary,
+                      shape: BoxShape.circle,
+                    ),
+                    child: Padding(
+                      padding: EdgeInsets.all(tokens?.space1 ?? 0),
+                      child: StubeIcon(
+                        'check',
+                        size: tokens?.iconSm,
+                        color: scheme.onPrimary,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
     return Semantics(
       label: label,
       selected: selected,
       button: selectionMode || canOpen,
-      child: GestureDetector(
-        onTap: selectionMode ? onTap : onOpen,
-        child: Container(
-          constraints: BoxConstraints(
-            minWidth: tokens?.targetMin ?? 0,
-            minHeight: tokens?.targetMin ?? 0,
+      child: focusable
+          ? _TileFocus(onActivate: activate, builder: picture)
+          : picture(false),
+    );
+  }
+}
+
+/// Gives a tile keyboard and switch focus without a second semantics node: the focus flags join
+/// the tile's own node, and the ring is drawn on the tile itself, only for non-pointer focus.
+class _TileFocus extends StatefulWidget {
+  const _TileFocus({required this.onActivate, required this.builder});
+
+  final VoidCallback? onActivate;
+  final Widget Function(bool ring) builder;
+
+  @override
+  State<_TileFocus> createState() => _TileFocusState();
+}
+
+class _TileFocusState extends State<_TileFocus> {
+  bool _ring = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final activate = widget.onActivate;
+    return FocusableActionDetector(
+      onShowFocusHighlight: (value) => setState(() => _ring = value),
+      actions: <Type, Action<Intent>>{
+        if (activate != null)
+          ActivateIntent: CallbackAction<ActivateIntent>(
+            onInvoke: (_) {
+              activate();
+              return null;
+            },
           ),
-          clipBehavior: Clip.antiAlias,
-          decoration: BoxDecoration(
-            color: scheme.surfaceContainerHighest,
-            borderRadius: BorderRadius.circular(tokens?.radiusSm ?? 0),
-          ),
-          child: Stack(
-            fit: StackFit.expand,
-            children: <Widget>[
-              image,
-              if (item.failed && onRetry == null)
-                Center(
-                  child: ExcludeSemantics(
-                    child: StubeIcon(
-                      'warning',
-                      size: tokens?.iconMd,
-                      color: scheme.onSurfaceVariant,
-                    ),
-                  ),
-                ),
-              if (item.failed && onRetry != null)
-                Center(
-                  child: Semantics(
-                    container: true,
-                    button: true,
-                    label: 'Retry thumbnail, ${item.label}',
-                    onTap: onRetry,
-                    child: GestureDetector(
-                      behavior: HitTestBehavior.opaque,
-                      onTap: onRetry,
-                      child: SizedBox(
-                        width: tokens?.touchTarget,
-                        height: tokens?.touchTarget,
-                        child: Center(
-                          child: ExcludeSemantics(
-                            child: StubeIcon(
-                              'warning',
-                              size: tokens?.iconMd,
-                              color: scheme.onSurfaceVariant,
-                            ),
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-              if (item.favourite)
-                Align(
-                  alignment: Alignment.topLeft,
-                  child: Padding(
-                    padding: EdgeInsets.all(tokens?.space1 ?? 0),
-                    child: ExcludeSemantics(
-                      key: favouriteBadgeKey,
-                      child: _BadgeBacking(
-                        child: StubeIcon(
-                          'favourite',
-                          size: tokens?.iconSm,
-                          color: scheme.onInverseSurface,
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-              if (item.video && duration != null)
-                Align(
-                  alignment: Alignment.bottomLeft,
-                  child: Padding(
-                    padding: EdgeInsets.all(tokens?.space1 ?? 0),
-                    child: FittedBox(
-                      fit: BoxFit.scaleDown,
-                      alignment: Alignment.bottomLeft,
-                      child: ExcludeSemantics(
-                        key: durationBadgeKey,
-                        child: _BadgeBacking(
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: <Widget>[
-                              StubeIcon(
-                                'play',
-                                size: tokens?.iconSm,
-                                color: scheme.onInverseSurface,
-                              ),
-                              SizedBox(width: tokens?.space1 ?? 0),
-                              MediaQuery.withClampedTextScaling(
-                                maxScaleFactor: badgeTextScaleMax,
-                                child: Text(
-                                  duration,
-                                  maxLines: 1,
-                                  softWrap: false,
-                                  style: Theme.of(context).textTheme.bodySmall
-                                      ?.copyWith(
-                                        color: scheme.onInverseSurface,
-                                      ),
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                )
-              else if (item.video)
-                Align(
-                  alignment: Alignment.bottomLeft,
-                  child: Padding(
-                    padding: EdgeInsets.all(tokens?.space1 ?? 0),
-                    child: DecoratedBox(
-                      decoration: BoxDecoration(
-                        color: scheme.scrim,
-                        borderRadius: BorderRadius.circular(
-                          tokens?.radiusXs ?? 0,
-                        ),
-                      ),
-                      child: Padding(
-                        padding: EdgeInsets.all(tokens?.space1 ?? 0),
-                        child: StubeIcon(
-                          'play',
-                          size: tokens?.iconSm,
-                          color: scheme.onInverseSurface,
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-              if (selected)
-                Align(
-                  alignment: Alignment.topRight,
-                  child: Padding(
-                    padding: EdgeInsets.all(tokens?.space1 ?? 0),
-                    child: DecoratedBox(
-                      decoration: BoxDecoration(
-                        color: scheme.primary,
-                        shape: BoxShape.circle,
-                      ),
-                      child: Padding(
-                        padding: EdgeInsets.all(tokens?.space1 ?? 0),
-                        child: StubeIcon(
-                          'check',
-                          size: tokens?.iconSm,
-                          color: scheme.onPrimary,
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-            ],
-          ),
-        ),
-      ),
+      },
+      child: widget.builder(_ring),
     );
   }
 }
