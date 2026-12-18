@@ -348,7 +348,9 @@ void main() {
         findsOneWidget,
         reason: 'the next page failed',
       );
-      await focusRetry(tester);
+      // The tiles are focusable too, so the Retry is far down the tab order: focus it directly.
+      Focus.of(tester.element(find.text('Retry'))).requestFocus();
+      await tester.pump();
     }
 
     testWidgets(
@@ -382,6 +384,159 @@ void main() {
         expect(find.byType(StubeMediaGrid), findsNothing);
       },
     );
+
+    group('with a real focused results tile', () {
+      Finder tile(int n) => find.byWidgetPredicate(
+        (w) => w is StubeMediaTile && w.item.id == searchAssetUuid(n),
+      );
+
+      /// The tile that holds the primary focus, if any.
+      StubeMediaTile? focusedTile() => FocusManager
+          .instance
+          .primaryFocus
+          ?.context
+          ?.findAncestorWidgetOfExactType<StubeMediaTile>();
+
+      Future<void> resultsWithAFocusedTile(WidgetTester tester) async {
+        await open(tester);
+        await rig.submit('sunset');
+        expect(find.byType(StubeMediaTile), findsWidgets);
+        await focusWithin<StubeMediaTile>(tester);
+        expect(focusedTile(), isNotNull, reason: 'a tile holds the focus');
+      }
+
+      /// The labels focus visits while [act] runs, in order and without repeats.
+      Future<List<String>> visited(
+        WidgetTester tester,
+        Future<void> Function() act,
+      ) async {
+        final seen = <String>[];
+        void note() {
+          final label = FocusManager.instance.primaryFocus?.debugLabel;
+          if (label != null && (seen.isEmpty || seen.last != label)) {
+            seen.add(label);
+          }
+        }
+
+        FocusManager.instance.addListener(note);
+        await act();
+        await tester.pump();
+        await tester.pump();
+        FocusManager.instance.removeListener(note);
+        return seen;
+      }
+
+      testWidgets(
+        'photos_search_focus_moves_once_to_the_loading_heading_when_a_pending_foreground_removes_the_focused_results_tile',
+        (tester) async {
+          await resultsWithAFocusedTile(tester);
+
+          final seen = await visited(tester, () async {
+            rig.publish(snapshotOf(DiscoveryStatus.pending));
+          });
+
+          expect(seen, ['photos-search-loading-heading'], reason: 'once');
+          expect(find.byType(StubeMediaGrid), findsNothing);
+          expect(focusedTile(), isNull, reason: 'never on a removed tile');
+          await tester.pump(const Duration(seconds: 1));
+          expect(focused(), 'photos-search-loading-heading');
+        },
+      );
+
+      testWidgets(
+        'photos_search_focus_goes_to_the_cannot_confirm_heading_when_a_failed_foreground_removes_the_focused_results_tile',
+        (tester) async {
+          await resultsWithAFocusedTile(tester);
+
+          final seen = await visited(tester, () async {
+            rig.publish(snapshotOf(DiscoveryStatus.failed));
+          });
+
+          expect(seen, [
+            'photos-search-cannot-confirm-heading',
+          ], reason: 'once');
+          expect(find.byType(StubeMediaGrid), findsNothing);
+          expect(focusedTile(), isNull);
+        },
+      );
+
+      for (final held in [false, true]) {
+        testWidgets(
+          'photos_search_focus_goes_to_the_cannot_confirm_heading_on_held_or_failed_including_when_a_focused_tile_is_removed_${held ? 'held' : 'failed'}',
+          (tester) async {
+            await resultsWithAFocusedTile(tester);
+
+            final seen = await visited(tester, () async {
+              if (held) {
+                hold(DateTime(2030, 1, 1, 15, 5));
+              } else {
+                rig.publish(snapshotOf(DiscoveryStatus.failed));
+              }
+            });
+
+            expect(seen.last, 'photos-search-cannot-confirm-heading');
+            expect(seen.where((label) => label.startsWith('photos-search-')), [
+              'photos-search-cannot-confirm-heading',
+            ], reason: 'once, and never on a removed tile');
+            expect(find.byType(StubeMediaGrid), findsNothing);
+            expect(focusedTile(), isNull);
+          },
+        );
+      }
+
+      testWidgets(
+        'photos_search_a_foreground_that_removes_a_tile_nobody_focused_takes_no_focus',
+        (tester) async {
+          await open(tester);
+          await rig.submit('sunset');
+          FocusManager.instance.primaryFocus?.unfocus();
+          await tester.pump();
+          expect(focusedTile(), isNull);
+
+          final seen = await visited(tester, () async {
+            rig.publish(snapshotOf(DiscoveryStatus.pending));
+          });
+
+          expect(seen, isEmpty, reason: 'no focus theft');
+          expect(focused(), isNot('photos-search-loading-heading'));
+        },
+      );
+
+      testWidgets(
+        'photos_search_the_results_tiles_are_reached_by_keyboard_in_reading_order_with_one_semantics_node_each',
+        (tester) async {
+          final handle = tester.ensureSemantics();
+          await open(tester);
+          rig.answer = (_) async => searchJson({
+            'facets': <Object?>[],
+            'facets_exact': true,
+            'items': [
+              searchItem(0),
+              searchItem(1, mime: 'video/mp4'),
+              searchItem(2),
+            ],
+          });
+          await rig.submit('sunset');
+          final nodes = find.bySemanticsLabel(RegExp(r'^Photo \d'));
+          expect(nodes, findsNWidgets(3));
+
+          final order = <String>[];
+          while (order.length < 3) {
+            await focusWithin<StubeMediaTile>(tester);
+            order.add(focusedTile()!.item.id);
+          }
+          expect(order, [for (var n = 0; n < 3; n++) searchAssetUuid(n)]);
+          expect(nodes, findsNWidgets(3), reason: 'focus adds no second node');
+          expect(
+            tester.getSemantics(tile(1)).flagsCollection.isButton,
+            isFalse,
+            reason: 'a focused video tile still is not a button',
+          );
+          expect(tester.getSemantics(tile(0)).flagsCollection.isButton, isTrue);
+          handle.dispose();
+        },
+      );
+    });
 
     testWidgets(
       'photos_search_focus_goes_to_the_disabled_heading_when_search_is_removed',

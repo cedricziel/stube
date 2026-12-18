@@ -609,6 +609,7 @@ class _PhotosSearchScreenState extends State<PhotosSearchScreen> {
                     sections: <StubeMediaSection>[
                       StubeMediaSection(title: '', items: items),
                     ],
+                    focusableTiles: true,
                     canOpen: (item) => _isImage(byId[item.id]),
                     onOpen: (item) {
                       final hit = byId[item.id];
