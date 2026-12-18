@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:math';
 
 import 'package:http/http.dart' as http;
 import 'package:stube_core/stube_core.dart';
@@ -69,6 +70,7 @@ class _Rig {
       endpoint: endpoint,
       timing: timing,
       timer: rig.timers.call,
+      random: Random(1),
     );
     return rig;
   }
@@ -272,6 +274,36 @@ void main() {
     await rig.timers.advance(const Duration(minutes: 5));
     expect(rig.stream.status, EventStreamStatus.denied);
     expect(rig.client.requests, hasLength(1));
+  });
+
+  test('jitter_never_shortens_retry_after', () async {
+    rig = await _Rig.open(timing: const EventStreamTiming());
+    rig.client
+      ..queue(FakeReply.status(429, headers: {'retry-after': '10'}))
+      ..queue(FakeReply.stream());
+    rig.stream.start();
+    await rig.settle();
+    await rig.timers.advance(const Duration(milliseconds: 9999));
+    expect(rig.client.requests, hasLength(1));
+    await rig.timers.advance(const Duration(milliseconds: 1));
+    expect(rig.client.requests, hasLength(2));
+  });
+
+  test('large_retry_hint_stays_capped_across_reconnects', () async {
+    rig = await _Rig.open();
+    final first = rig.client.queue(FakeReply.stream());
+    rig.client
+      ..queue(FakeReply.status(500))
+      ..queue(FakeReply.stream());
+    rig.stream.start();
+    await rig.settle();
+    first.send('retry: 9223372036854775\n\n');
+    await first.close();
+    await rig.settle();
+    await rig.timers.advance(const Duration(seconds: 8));
+    expect(rig.client.requests, hasLength(2));
+    await rig.timers.advance(const Duration(seconds: 8));
+    expect(rig.client.requests, hasLength(3));
   });
 
   test('a_429_waits_for_retry_after_within_the_cap', () async {

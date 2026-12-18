@@ -266,15 +266,14 @@ final class EventStream {
     final base = hint != null && hint > _timing.initialBackoff
         ? hint
         : _timing.initialBackoff;
-    final doubled = base * pow(2, min(_failures, 16)).toInt();
+    final cap = _timing.maxBackoff;
+    final factor = 1 << min(_failures, 16);
     _failures++;
-    var delay = doubled < _timing.maxBackoff ? doubled : _timing.maxBackoff;
-    if (atLeast != null) {
-      final asked = atLeast < _timing.maxBackoff ? atLeast : _timing.maxBackoff;
-      if (asked > delay) delay = asked;
-    }
+    final delay = base > cap ~/ factor ? cap : base * factor;
     final cut = _timing.jitter * _random.nextDouble();
-    return delay * (1 - cut);
+    final jittered = delay * (1 - cut);
+    if (atLeast == null || atLeast <= jittered) return jittered;
+    return atLeast < cap ? atLeast : cap;
   }
 
   void _healthy() {
@@ -352,9 +351,11 @@ final class EventStream {
     return _Ended.terminal;
   }
 
-  static Duration? _parseRetryAfter(String? value) {
+  Duration? _parseRetryAfter(String? value) {
     final seconds = int.tryParse(value ?? '');
-    return seconds == null || seconds < 0 ? null : Duration(seconds: seconds);
+    if (seconds == null || seconds < 0) return null;
+    if (seconds > _timing.maxBackoff.inSeconds) return _timing.maxBackoff;
+    return Duration(seconds: seconds);
   }
 
   Future<void> _discard(http.StreamedResponse response) async {
