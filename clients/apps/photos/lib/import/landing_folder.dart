@@ -81,11 +81,18 @@ final class LandingOutcome {
         importAnywayOffered: importAnywayOffered,
       );
 
+  /// A check that was not applied: the batch is held for a reason of its own,
+  /// or the folder it checked is no longer the recorded one.
+  const LandingOutcome._notApplied(String reason)
+    : this._(folderId: null, reason: reason, importAnywayOffered: false);
+
   /// The checked folder, when the batch may import into it.
   final String? folderId;
 
-  /// The named cause when the batch is held: `folder_shared`, `folder_unknown`
-  /// or `access`.
+  /// The named cause when the batch may not import: `folder_shared`,
+  /// `folder_unknown` or `access` from this check; the batch's own hold reason
+  /// when something else holds it (the check then reads nothing and writes
+  /// nothing); `superseded` when the folder checked was replaced meanwhile.
   final String? reason;
 
   /// Whether the person may acknowledge the folder's audience and import
@@ -158,6 +165,10 @@ final class LandingFolders {
     ImportBatchRow batch,
     Future<LandingOutcome> Function() body,
   ) async {
+    // A hold for another reason is neither read past nor replaced: no Files
+    // call is made while it stands.
+    final own = await _otherHold(batch.id);
+    if (own != null) return own;
     LandingOutcome outcome;
     try {
       outcome = await body();
@@ -166,16 +177,28 @@ final class LandingFolders {
     } on RemoteFailure {
       outcome = const LandingOutcome._held('folder_unknown');
     }
-    if (outcome.isReady) {
-      await queue.useLandingFolder(
-        batch.id,
-        folderId: outcome.folderId!,
-        verifiedAt: _now(),
-      );
-    } else {
-      await queue.holdBatch(batch.id, reason: outcome.reason!, now: _now());
+    // The queue rechecks both conditions inside the write, because either may
+    // have changed while the check was reading.
+    final applied = outcome.isReady
+        ? await queue.useLandingFolder(
+            batch.id,
+            folderId: outcome.folderId!,
+            verifiedAt: _now(),
+          )
+        : await queue.holdBatch(batch.id, reason: outcome.reason!, now: _now());
+    if (applied) return outcome;
+    return await _otherHold(batch.id) ??
+        const LandingOutcome._notApplied('superseded');
+  }
+
+  Future<LandingOutcome?> _otherHold(String batchId) async {
+    final current =
+        await queue.batch(batchId) ?? (throw const ImportUnknownBatch());
+    if (current.state != 'held' ||
+        ImportQueue.landingFolderHolds.contains(current.reason)) {
+      return null;
     }
-    return outcome;
+    return LandingOutcome._notApplied(current.reason ?? 'held');
   }
 
   Future<LandingOutcome> _createAndCheck(

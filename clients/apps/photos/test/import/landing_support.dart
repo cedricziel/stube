@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:photos/import/landing_folder.dart';
 import 'package:photos/import/remote_access.dart';
 
@@ -28,6 +30,20 @@ final class FakeFiles implements LandingFiles {
   /// Every folder id read through [folder], [chain], [shareCount] or [linkCount].
   final List<String> reads = [];
 
+  /// Every call of any kind, reads and creates alike.
+  int calls = 0;
+
+  /// Folder ids whose [chain] read waits until the completer completes. The
+  /// matching [chainEntered] completer completes when the read has begun.
+  final Map<String, Completer<void>> chainGates = {};
+  final Map<String, Completer<void>> chainEntered = {};
+
+  /// Holds the next [chain] read of [id] open; returns what releases it.
+  Completer<void> gateChain(String id) {
+    chainEntered[id] = Completer<void>();
+    return chainGates[id] = Completer<void>();
+  }
+
   /// The requests [createFolder] got, as the wire bodies.
   final List<Map<String, Object?>> created = [];
 
@@ -47,10 +63,14 @@ final class FakeFiles implements LandingFiles {
   void cut(String id) => _nodes[id]!.parent = 'stube:files:folder:elsewhere';
 
   @override
-  Future<String> homeRoot() async => root;
+  Future<String> homeRoot() async {
+    calls++;
+    return root;
+  }
 
   @override
   Future<String> createFolder(NewFolderRequest request) async {
+    calls++;
     created.add(request.toJson());
     final taken = _nodes.values.any(
       (n) => !n.trashed && n.parent == request.parent && n.name == request.name,
@@ -61,6 +81,7 @@ final class FakeFiles implements LandingFiles {
 
   @override
   Future<LandingFolderInfo?> folder(String id) async {
+    calls++;
     reads.add(id);
     if (folderForbidden.contains(id)) throw const RemoteAccessDenied();
     if (folderFails.contains(id)) throw const RemoteFailure();
@@ -71,7 +92,11 @@ final class FakeFiles implements LandingFiles {
 
   @override
   Future<List<String>> chain(String id) async {
+    calls++;
     reads.add(id);
+    chainEntered[id]?.complete();
+    final gate = chainGates[id];
+    if (gate != null) await gate.future;
     final ids = <String>[];
     String? at = id;
     while (at != null) {
@@ -83,6 +108,7 @@ final class FakeFiles implements LandingFiles {
 
   @override
   Future<int> shareCount(String folderId) async {
+    calls++;
     reads.add(folderId);
     if (sharesForbidden.contains(folderId)) throw const RemoteAccessDenied();
     return shares[folderId] ?? 0;
@@ -90,6 +116,7 @@ final class FakeFiles implements LandingFiles {
 
   @override
   Future<int> linkCount(String folderId) async {
+    calls++;
     reads.add(folderId);
     if (linksFail.contains(folderId)) throw const RemoteFailure();
     return links[folderId] ?? 0;
