@@ -64,6 +64,7 @@ class _Net extends http.BaseClient {
   Completer<void>? discoveryHold;
   int? discoveryStatus;
   var searchUnauthorized = false;
+  var searchRateLimited = false;
   var bucketAsks = <String, int>{};
 
   Iterable<http.BaseRequest> get searches =>
@@ -103,6 +104,11 @@ class _Net extends http.BaseClient {
       );
     }
     if (path == '/api/v1/search') {
+      if (searchRateLimited) {
+        return _reply(
+          searchProblem(429, 'rate-limited', headers: {'retry-after': '600'}),
+        );
+      }
       return _reply(
         searchUnauthorized
             ? searchProblem(401, 'unauthenticated')
@@ -747,6 +753,35 @@ void main() {
           reason: 'never a rerun, never no matches',
         );
         expect(find.text(photosSearchEmptyTitle), findsNothing);
+      },
+    );
+
+    testWidgets(
+      'photos_search_a_retry_after_wait_does_not_survive_a_sign_out_and_the_next_sign_in',
+      (tester) async {
+        await open(tester);
+        await openSearch(tester);
+        net.searchRateLimited = true;
+        await search(tester, 'sunset');
+        await search(tester, 'sunset');
+        expect(net.searches, hasLength(1), reason: 'the same query waits');
+
+        await signOut(tester);
+        await tester.tap(find.widgetWithText(FilledButton, 'Sign in'));
+        await settle(tester, done: () => shows('Alex'));
+        await settle(
+          tester,
+          done: () => find.byTooltip('Search').evaluate().isNotEmpty,
+        );
+        await elapse(tester);
+        await openSearch(tester);
+        await search(tester, 'sunset');
+
+        expect(
+          net.searches,
+          hasLength(2),
+          reason: 'a new session starts with no waits',
+        );
       },
     );
 
