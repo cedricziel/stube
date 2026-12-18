@@ -144,7 +144,32 @@ void main() {
         isNot(contains('If a later page fails, the pages already loaded stay')),
       );
 
-      // Focus moves only in the cases the screen's tests prove.
+      // Focus moves in the cases the screen's tests prove.
+      expect(text, isNot(contains('It moves in these cases only')));
+      expect(text, contains('These are the places where the screen moves it:'));
+      expect(
+        text,
+        contains(
+          'When **Retry** brings search back, focus goes to the search field.',
+        ),
+        reason: 'a recovered Retry hands over the field (_retryAvailability)',
+      );
+      expect(
+        text,
+        contains('The word is not sent: nothing runs until you press Enter.'),
+        reason: 'the recovery starts no search',
+      );
+      expect(
+        text,
+        contains('the old word is selected and focus goes to the field'),
+        reason: 'Start a new search selects the word and focuses the field',
+      );
+      expect(
+        text,
+        contains('focus goes to the results heading if results come back.'),
+        reason: 'the foreground rerun applies the heading only to results',
+      );
+      expect(text, contains('focus stays where it was'));
       expect(text, contains('Focus does not move on every announcement.'));
       expect(text, contains('says the same in full-contrast text'));
       expect(text, contains('Typing a word and pressing Enter leaves focus'));
