@@ -115,7 +115,7 @@ class _SignedInPageState extends State<SignedInPage> {
               canonicalOrigin(session.server.origin).toString(),
               style: text.bodyMedium,
             ),
-            if (widget.household case final household?) ...<Widget>[
+            if (widget.household case final household? when !_busy) ...<Widget>[
               SizedBox(height: tokens.space4),
               household,
             ],
