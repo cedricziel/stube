@@ -3,6 +3,8 @@ library;
 
 export 'package:stube_api/stube_api.dart'
     show
+        ModuleItem,
+        ModulesPage,
         PhotosAlbumAssetPage,
         PhotosAlbumPage,
         PhotosAlbumSummary,
