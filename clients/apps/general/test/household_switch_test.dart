@@ -1,0 +1,404 @@
+import 'dart:async';
+import 'dart:ui' show Tristate;
+
+import 'package:flutter/semantics.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:general/modules/module_shell.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:stube_core/stube_core.dart';
+import 'package:stube_ui/stube_ui.dart';
+
+import 'support/fixture.dart';
+import 'support/household_server.dart';
+
+void main() {
+  late Phone phone;
+  late HouseholdServer server;
+  late AccountSession session;
+  late AccountSessions sessions;
+  var signInAgain = 0;
+  final signedOut = <String?>[];
+
+  setUp(() async {
+    phone = await Phone.create();
+    server = HouseholdServer();
+    final signedIn = await signInTo(phone, server.client);
+    session = signedIn.session;
+    sessions = signedIn.sessions;
+    signInAgain = 0;
+    signedOut.clear();
+  });
+
+  tearDown(() => phone.dispose());
+
+  Future<void> open(WidgetTester tester, {double textScale = 1}) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: StubeTheme.light(),
+        builder: (context, child) => MediaQuery(
+          data: MediaQuery.of(context)
+              .copyWith(textScaler: TextScaler.linear(textScale)),
+          child: child!,
+        ),
+        home: ModuleShell(
+          session: session,
+          sessions: sessions,
+          httpClient: server.client,
+          onSignInAgain: () => signInAgain++,
+          onSignedOut: (_, notice) => signedOut.add(notice),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+  }
+
+  Finder inBar(String label) => find.descendant(
+    of: find.byType(NavigationBar),
+    matching: find.text(label),
+  );
+
+  List<String> barLabels(WidgetTester tester) => tester
+      .widgetList<NavigationDestination>(find.byType(NavigationDestination))
+      .map((d) => d.label)
+      .toList();
+
+  Future<void> openSettings(WidgetTester tester) async {
+    await tester.tap(inBar('Settings'));
+    await settle(
+      tester,
+      done: () => find.text('Household').evaluate().isNotEmpty,
+    );
+    await tester.pumpAndSettle();
+  }
+
+  Future<void> openChooser(WidgetTester tester) async {
+    await tester.tap(find.text('Household'));
+    await tester.pumpAndSettle();
+  }
+
+  Future<void> choose(WidgetTester tester, String name) async {
+    await tester.tap(
+      find.descendant(of: find.byType(StubeSheet), matching: find.text(name)),
+    );
+    await tester.pump();
+  }
+
+  Finder row(String name) =>
+      find.descendant(of: find.byType(StubeSheet), matching: find.text(name));
+
+  testWidgets('switch_household_rebuilds_destinations_without_old_cache', (
+    tester,
+  ) async {
+    await open(tester);
+    expect(barLabels(tester), ['Files', 'Settings']);
+    expect(server.modulesRequests(), 1);
+
+    await openSettings(tester);
+    await openChooser(tester);
+    await choose(tester, 'Cabin');
+    await settle(tester, done: () => inBar('Music').evaluate().isNotEmpty);
+    await tester.pumpAndSettle();
+
+    expect(barLabels(tester), ['Music', 'Notes', 'Settings']);
+    expect(find.text('Files'), findsNothing);
+    expect(server.exchanges, [cabinId]);
+    final reads = server.requests.where((r) => r.path.endsWith('/modules'));
+    expect(
+      reads.map((r) => r.household),
+      [homeId, cabinId],
+      reason:
+          'the new list is read with the new household\'s token, never reused',
+    );
+    expect(find.text('Switched to Cabin'), findsOneWidget);
+
+    await openSettings(tester);
+    expect(find.text('Cabin'), findsOneWidget);
+    expect(find.text('Flat'), findsNothing);
+  });
+
+  testWidgets('settings_names_the_current_household_and_the_chooser_marks_it', (
+    tester,
+  ) async {
+    final semantics = tester.ensureSemantics();
+    await open(tester);
+    await openSettings(tester);
+
+    expect(find.text('Household'), findsOneWidget);
+    expect(find.text('Flat'), findsOneWidget);
+    await openChooser(tester);
+
+    expect(find.text('Switch household'), findsOneWidget);
+    final home = tester.getSemantics(row('Flat')).getSemanticsData();
+    final cabin = tester.getSemantics(row('Cabin')).getSemanticsData();
+    expect(home.flagsCollection.isSelected, Tristate.isTrue);
+    expect(cabin.flagsCollection.isSelected, isNot(Tristate.isTrue));
+    expect(cabin.hasAction(SemanticsAction.tap), isTrue);
+    semantics.dispose();
+  });
+
+  testWidgets('choosing_the_current_household_changes_nothing', (tester) async {
+    await open(tester);
+    await openSettings(tester);
+    await openChooser(tester);
+    await choose(tester, 'Flat');
+    await tester.pumpAndSettle();
+
+    expect(server.exchanges, isEmpty);
+    expect(server.modulesRequests(), 1);
+    expect(find.byType(StubeSheet), findsNothing);
+  });
+
+  testWidgets('a_late_answer_for_the_old_household_is_dropped', (tester) async {
+    await open(tester);
+    await openSettings(tester);
+    // The app returns to the foreground: a list request for Flat is on its way and slow.
+    final slow = server.holdNextModules = Completer<void>();
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pump();
+
+    await openChooser(tester);
+    await choose(tester, 'Cabin');
+    await settle(tester, done: () => inBar('Music').evaluate().isNotEmpty);
+    await tester.pumpAndSettle();
+    expect(barLabels(tester), ['Music', 'Notes', 'Settings']);
+
+    slow.complete();
+    await tester.pumpAndSettle();
+
+    expect(barLabels(tester), [
+      'Music',
+      'Notes',
+      'Settings',
+    ], reason: 'Flat\'s late answer must not put Files back');
+    expect(find.text('Files'), findsNothing);
+  });
+
+  testWidgets('the_old_household_is_hidden_while_the_switch_runs', (
+    tester,
+  ) async {
+    final semantics = tester.ensureSemantics();
+    await open(tester);
+    await openSettings(tester);
+    final gate = server.holdExchange = Completer<void>();
+    await openChooser(tester);
+    await choose(tester, 'Cabin');
+    await settle(
+      tester,
+      done: () => find.text('Switching to Cabin…').evaluate().isNotEmpty,
+    );
+
+    expect(find.text('Switching to Cabin…'), findsOneWidget);
+    expect(find.text('Sign out').hitTestable(), findsNothing);
+    expect(find.semantics.byLabel('Sign out'), findsNothing);
+
+    gate.complete();
+    await settle(tester, done: () => inBar('Music').evaluate().isNotEmpty);
+    await tester.pumpAndSettle();
+    expect(barLabels(tester), ['Music', 'Notes', 'Settings']);
+    semantics.dispose();
+  });
+
+  testWidgets(
+    'a_household_the_account_left_is_refused_and_the_current_one_stays',
+    (tester) async {
+      server.members['stube:core:household:lake'] = 'Lake';
+      await open(tester);
+      await openSettings(tester);
+      await openChooser(tester);
+      // Another admin removed the account from Cabin after the list was read.
+      server.members.remove(cabinId);
+      await choose(tester, 'Cabin');
+      await settle(
+        tester,
+        done: () =>
+            find.textContaining('no longer a member').evaluate().isNotEmpty,
+      );
+      await tester.pumpAndSettle();
+
+      expect(
+        find.text(
+          "You are no longer a member of Cabin. It was taken off your list.",
+        ),
+        findsOneWidget,
+      );
+      expect(find.text('Flat'), findsOneWidget);
+      expect(barLabels(tester), ['Files', 'Settings']);
+      expect(
+        server.modulesRequests(),
+        1,
+        reason: 'Flat\'s modules are still right',
+      );
+      expect(session.tokens.household, homeId);
+
+      await openChooser(tester);
+      expect(row('Cabin'), findsNothing);
+      expect(row('Flat'), findsOneWidget);
+      expect(row('Lake'), findsOneWidget);
+    },
+  );
+
+  testWidgets('a_failed_switch_keeps_the_household_and_try_again_switches', (
+    tester,
+  ) async {
+    await open(tester);
+    await openSettings(tester);
+    server.exchangeRefusal = (status: 503, error: 'temporarily_unavailable');
+    await openChooser(tester);
+    await choose(tester, 'Cabin');
+    await settle(
+      tester,
+      done: () => find.textContaining("Couldn't switch").evaluate().isNotEmpty,
+    );
+    await tester.pumpAndSettle();
+
+    expect(
+      find.text("Couldn't switch to Cabin. You're still in Flat."),
+      findsOneWidget,
+    );
+    expect(barLabels(tester), ['Files', 'Settings']);
+    expect(session.tokens.household, homeId);
+
+    server.exchangeRefusal = null;
+    await tester.tap(find.text('Try again'));
+    await settle(
+      tester,
+      done: () =>
+          inBar('Music').evaluate().isNotEmpty &&
+          barLabels(tester).contains('Music'),
+    );
+    await tester.pumpAndSettle();
+
+    expect(barLabels(tester), ['Music', 'Notes', 'Settings']);
+    expect(server.exchanges, [cabinId, cabinId]);
+  });
+
+  testWidgets('a_revoked_sign_in_during_a_switch_ends_the_session', (
+    tester,
+  ) async {
+    await open(tester);
+    await openSettings(tester);
+    server.exchangeRefusal = (status: 400, error: 'invalid_grant');
+    await openChooser(tester);
+    await choose(tester, 'Cabin');
+    await settle(tester, done: () => signedOut.isNotEmpty);
+
+    expect(signedOut, ['Sign in again to continue.']);
+  });
+
+  testWidgets('a_household_list_that_fails_says_so_and_try_again_reads_it', (
+    tester,
+  ) async {
+    server.householdsStatus = 503;
+    await open(tester);
+    await tester.tap(inBar('Settings'));
+    await settle(
+      tester,
+      done: () => find
+          .textContaining("Couldn't load your households")
+          .evaluate()
+          .isNotEmpty,
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text("Couldn't load your households."), findsOneWidget);
+    expect(find.text('Flat'), findsNothing);
+
+    server.householdsStatus = null;
+    await tester.tap(find.text('Try again'));
+    await settle(tester, done: () => find.text('Flat').evaluate().isNotEmpty);
+    await tester.pumpAndSettle();
+
+    expect(find.text('Flat'), findsOneWidget);
+    expect(find.text("Couldn't load your households."), findsNothing);
+  });
+
+  testWidgets('a_household_list_the_token_may_not_read_offers_sign_in_again', (
+    tester,
+  ) async {
+    server.householdsStatus = 403;
+    await open(tester);
+    await tester.tap(inBar('Settings'));
+    await settle(
+      tester,
+      done: () => find.text('Sign in again').evaluate().isNotEmpty,
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('Flat'), findsNothing);
+    await tester.tap(find.text('Sign in again'));
+    expect(signInAgain, 1);
+  });
+
+  testWidgets('one_household_shows_its_name_and_no_chooser', (tester) async {
+    server.members.remove(cabinId);
+    await open(tester);
+    await openSettings(tester);
+
+    expect(find.text('Flat'), findsOneWidget);
+    await tester.tap(find.text('Household'));
+    await tester.pumpAndSettle();
+    expect(find.byType(StubeSheet), findsNothing);
+  });
+
+  testWidgets('a_household_with_no_apps_still_offers_the_switch_back', (
+    tester,
+  ) async {
+    server.modules[cabinId] = [];
+    await open(tester);
+    await openSettings(tester);
+    await openChooser(tester);
+    await choose(tester, 'Cabin');
+    await settle(
+      tester,
+      done: () => find
+          .text('No apps are turned on for this household.')
+          .evaluate()
+          .isNotEmpty,
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.byType(NavigationBar), findsNothing);
+    expect(find.text('Cabin'), findsOneWidget);
+    await openChooser(tester);
+    expect(row('Flat'), findsOneWidget);
+  });
+
+  testWidgets('the_new_households_list_failing_retries_for_that_household', (
+    tester,
+  ) async {
+    await open(tester);
+    await openSettings(tester);
+    server.modulesStatus = 503;
+    await openChooser(tester);
+    await choose(tester, 'Cabin');
+    await settle(tester, done: () => find.text('Retry').evaluate().isNotEmpty);
+    await tester.pumpAndSettle();
+
+    expect(find.text('Files'), findsNothing);
+
+    server.modulesStatus = null;
+    await tester.tap(find.text('Retry'));
+    await tester.pumpAndSettle();
+
+    expect(barLabels(tester), ['Music', 'Notes', 'Settings']);
+    final reads = server.requests.where((r) => r.path.endsWith('/modules'));
+    expect(reads.map((r) => r.household), [homeId, cabinId, cabinId]);
+  });
+
+  testWidgets('the_chooser_fits_at_twice_the_text_size', (tester) async {
+    await open(tester, textScale: 2);
+    await openSettings(tester);
+    await openChooser(tester);
+
+    expect(tester.takeException(), isNull);
+    expect(row('Cabin'), findsOneWidget);
+  });
+}

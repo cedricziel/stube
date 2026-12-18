@@ -14,6 +14,7 @@ class SignedInPage extends StatefulWidget {
     required this.sessions,
     required this.onSignedOut,
     this.intro,
+    this.household,
     super.key,
   });
 
@@ -28,6 +29,9 @@ class SignedInPage extends StatefulWidget {
 
   /// A sentence above the account, such as why the app has nothing else to show yet.
   final String? intro;
+
+  /// The row that shows and changes the household, between the account and Sign out.
+  final Widget? household;
 
   @override
   State<SignedInPage> createState() => _SignedInPageState();
@@ -111,6 +115,10 @@ class _SignedInPageState extends State<SignedInPage> {
               canonicalOrigin(session.server.origin).toString(),
               style: text.bodyMedium,
             ),
+            if (widget.household case final household?) ...<Widget>[
+              SizedBox(height: tokens.space4),
+              household,
+            ],
             if (_notice case final notice?) ...<Widget>[
               SizedBox(height: tokens.space4),
               Semantics(
