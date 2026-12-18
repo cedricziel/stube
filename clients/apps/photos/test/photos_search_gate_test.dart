@@ -160,6 +160,69 @@ void main() {
     expect((gate.cannotConfirm, gate.heldUntil), (true, soon));
   });
 
+  test('photos_search_a_stale_callback_is_ignored_entirely_and_nothing_derives_from_it', () {
+    // Whatever its kind, an older trigger's result, and one from before a bind or unbind, is not
+    // read: the gate is as it was, nothing is notified and nothing recovers or sends.
+    final results = <String, DiscoveryResult>{
+      'confirming': _confirms(),
+      'unlisted': DiscoveryResult(
+        _snapshot(DiscoveryStatus.succeeded, listed: false),
+        1,
+      ),
+      'held': DiscoveryResult(
+        _snapshot(DiscoveryStatus.succeeded),
+        1,
+        heldUntil: soon,
+      ),
+      'failed': DiscoveryResult(
+        _snapshot(DiscoveryStatus.failed, retryAt: soon),
+        1,
+      ),
+      'discarded': DiscoveryResult(
+        _snapshot(DiscoveryStatus.pending),
+        1,
+        discardReason: DiscoveryDiscard.superseded,
+      ),
+    };
+    for (final MapEntry(:key, :value) in results.entries) {
+      final gate = PhotosSearchGate();
+      var notified = 0;
+      gate.addListener(() => notified++);
+      // The gate already says "cannot confirm" until a time, from the latest trigger.
+      final older = gate.begin();
+      final latest = gate.begin();
+      expect(
+        gate.apply(
+          latest,
+          DiscoveryResult(
+            _snapshot(DiscoveryStatus.succeeded),
+            1,
+            heldUntil: soon,
+          ),
+          listed: true,
+        ),
+        PhotosSearchGateOutcome.held,
+      );
+      final changes = notified;
+
+      expect(
+        gate.apply(older, value, listed: true),
+        PhotosSearchGateOutcome.ignored,
+        reason: '$key from an older trigger',
+      );
+      expect((gate.cannotConfirm, gate.heldUntil), (true, soon), reason: key);
+      expect(notified, changes, reason: '$key: nothing is notified');
+
+      gate.reset();
+      expect(
+        gate.apply(latest, value, listed: true),
+        PhotosSearchGateOutcome.ignored,
+        reason: '$key from before a bind or unbind',
+      );
+      expect((gate.cannotConfirm, gate.heldUntil), (false, null), reason: key);
+    }
+  });
+
   test('photos_search_gate_owns_the_trigger_sequence_across_back_and_closed_foregrounds_and_advances_before_the_refresh', () {
     final gate = PhotosSearchGate();
     expect(gate.sequence, 0);

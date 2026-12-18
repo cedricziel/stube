@@ -332,6 +332,57 @@ void main() {
       },
     );
 
+    /// Results with a failed next page, whose own Retry is the one focusable control in the body.
+    Future<void> resultsWithAFailedPage(WidgetTester tester) async {
+      await open(tester);
+      rig.thumbnail = (_) async => http.Response('', 404);
+      rig.answer = (request) async =>
+          request.url.queryParameters['cursor'] == null
+          ? searchPage(0, 90, next: 'sealed-1')
+          : searchProblem(503, 'unavailable');
+      await rig.submit('sunset');
+      await tester.drag(find.byType(StubeMediaGrid), const Offset(0, -4000));
+      await rig.settle();
+      expect(
+        find.text('Retry'),
+        findsOneWidget,
+        reason: 'the next page failed',
+      );
+      await focusRetry(tester);
+    }
+
+    testWidgets(
+      'photos_search_focus_moves_once_to_the_loading_heading_when_a_pending_foreground_removes_the_focused_results_control',
+      (tester) async {
+        await resultsWithAFailedPage(tester);
+
+        rig.publish(snapshotOf(DiscoveryStatus.pending));
+        await tester.pump();
+        await tester.pump();
+
+        expect(focused(), 'photos-search-loading-heading');
+        expect(
+          find.byType(StubeMediaGrid),
+          findsNothing,
+          reason: 'the control went with the results',
+        );
+      },
+    );
+
+    testWidgets(
+      'photos_search_focus_goes_to_the_cannot_confirm_heading_when_a_failed_foreground_removes_the_focused_results_control',
+      (tester) async {
+        await resultsWithAFailedPage(tester);
+
+        rig.publish(snapshotOf(DiscoveryStatus.failed));
+        await tester.pump();
+        await tester.pump();
+
+        expect(focused(), 'photos-search-cannot-confirm-heading');
+        expect(find.byType(StubeMediaGrid), findsNothing);
+      },
+    );
+
     testWidgets(
       'photos_search_focus_goes_to_the_disabled_heading_when_search_is_removed',
       (tester) async {

@@ -6,6 +6,7 @@
 import 'dart:async';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
 import 'package:photos/photos_search_screen.dart';
 import 'package:stube_core/stube_core.dart';
 import 'package:stube_ui/stube_ui.dart';
@@ -229,5 +230,107 @@ void main() {
         expect(find.byType(PhotosSearchScreen), findsNothing);
       },
     );
+  });
+
+  group('a round that is joined', () {
+    testWidgets(
+      'photos_search_foreground_joined_round_reruns_once_when_it_completes_and_confirms',
+      (tester) async {
+        final release = secondAnswerHeld();
+        await openWithResults(tester);
+        final hold = Completer<void>();
+        net.discoveryHold = hold;
+        await app.foreground(tester);
+        final asks = app.discoveryAsks;
+        expect(find.text('Checking search'), findsOneWidget);
+
+        await app.foreground(tester, after: const Duration(milliseconds: 300));
+        expect(
+          app.discoveryAsks,
+          asks,
+          reason: 'the second return joins: one request',
+        );
+        expect(
+          net.searches,
+          hasLength(1),
+          reason: 'nothing is sent while it is pending',
+        );
+
+        net.discoveryHold = null;
+        hold.complete();
+        await elapse(tester);
+        await app.frames(tester);
+
+        expect(
+          net.searches,
+          hasLength(2),
+          reason: 'one rerun, not one per return',
+        );
+        expect(net.searches.last.url.queryParameters['cursor'], isNull);
+        release.complete();
+        await app.frames(tester);
+        expect(newPhotos(), findsNWidgets(2));
+        expect(net.searches, hasLength(2));
+      },
+    );
+
+    for (final outcome in ['confirmed', 'failed']) {
+      testWidgets(
+        'photos_search_foreground_under_a_retry_after_hold_joins_an_in_flight_round_and_reruns_only_if_it_confirms_$outcome',
+        (tester) async {
+          final release = secondAnswerHeld();
+          await openWithResults(tester);
+          // F1 learns of a Retry-After after F2 superseded it: dropped, but the origin is held
+          // while F2 is still in flight.
+          final late = Completer<http.Response>();
+          net.nextDiscovery.add(() => late.future);
+          await app.foreground(tester);
+          final second = Completer<void>();
+          net.discoveryHold = second;
+          await app.foreground(tester);
+          late.complete(
+            searchProblem(429, 'rate-limited', headers: {'retry-after': '600'}),
+          );
+          await elapse(tester);
+          net.discoveryHold = null;
+          final asks = app.discoveryAsks;
+
+          await app.foreground(tester);
+          expect(
+            app.discoveryAsks,
+            asks,
+            reason: 'under a hold it joins the round in flight',
+          );
+          expect(net.searches, hasLength(1));
+
+          net.outcome(outcome);
+          second.complete();
+          await elapse(tester);
+          await app.frames(tester);
+
+          if (outcome == 'confirmed') {
+            expect(
+              net.searches,
+              hasLength(2),
+              reason: 'it confirmed: one rerun',
+            );
+            release.complete();
+            await app.frames(tester);
+            expect(newPhotos(), findsNWidgets(2));
+          } else {
+            expect(
+              net.searches,
+              hasLength(1),
+              reason: 'it did not confirm: no rerun',
+            );
+            expect(
+              find.text("Can't check whether search is available"),
+              findsOneWidget,
+            );
+            expect(find.text(photosSearchEmptyTitle), findsNothing);
+          }
+        },
+      );
+    }
   });
 }

@@ -5,6 +5,7 @@
 
 import 'dart:async';
 
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:material_ui/material_ui.dart';
@@ -682,7 +683,7 @@ void main() {
           expect(app.discoveryAsks, asks, reason: 'F2 joins S1: one request');
           expect(app.offered, isFalse);
 
-          _settleOutcome(net, outcome);
+          net.outcome(outcome);
           hold.complete();
           net.discoveryHold = null;
           await elapse(tester);
@@ -723,7 +724,7 @@ void main() {
           );
           expect(app.snapshot(tester).status, DiscoveryStatus.pending);
 
-          _settleOutcome(net, outcome);
+          net.outcome(outcome);
           second.complete();
           net.discoveryHold = null;
           await elapse(tester);
@@ -768,23 +769,307 @@ void main() {
       },
     );
   });
-}
 
-void _settleOutcome(SearchNet net, String outcome) {
-  switch (outcome) {
-    case 'failed':
-      net.discoveryStatus = 500;
-    case 'unlisted':
-      net.nextDiscovery.add(
-        () async => searchJson({
-          'name': 'Home',
-          'version': '0.1.0',
-          'modules': const <Object?>[],
-          'links': {
-            'openid-configuration': '$home/.well-known/openid-configuration',
-          },
-          'search': {'source_types': <Object?>[]},
-        }),
+  group('a binding that is gone', () {
+    testWidgets(
+      'photos_search_a_row_6_unbind_resets_the_gate_from_binding_state_while_the_discarded_result_itself_is_never_applied',
+      (tester) async {
+        await app.open(tester);
+        await app.openSearch(tester);
+        await app.holdOrigin(tester);
+        await app.foreground(tester);
+        final gate = app.gate(tester);
+        expect(gate.cannotConfirm, isTrue);
+        final trigger = app.state(tester).lastDiscoveryTrigger;
+        final asks = app.discoveryAsks;
+
+        app.storedGone = true;
+        await app.foreground(tester);
+        await app.frames(tester);
+
+        expect(app.discoveryAsks, asks, reason: 'row 6 sends nothing');
+        expect(app.snapshot(tester).status, DiscoveryStatus.idle);
+        expect(app.snapshot(tester).identity, isNull);
+        expect(
+          app.state(tester).lastDiscoveryTrigger,
+          trigger,
+          reason: 'the app made no bind or unbind call: the coordinator unbound itself',
+        );
+        expect(
+          gate.cannotConfirm,
+          isFalse,
+          reason: 'reset by the idle snapshot',
+        );
+        expect(gate.heldUntil, isNull);
+        expect(find.text(_disabledReason), findsWidgets);
+        expect(find.text('Retry'), findsNothing);
+        expect(find.text('Checking search'), findsNothing);
+        expect(net.searches, isEmpty);
+        await app.back(tester);
+        expect(app.offered, isFalse, reason: 'no Search action in the Library');
+      },
+    );
+
+    testWidgets(
+      'photos_search_loading_ends_when_actually_unbound_or_stored_server_changed_and_sends_nothing',
+      (tester) async {
+        await app.open(tester);
+        await app.openSearch(tester);
+        final hold = Completer<void>();
+        net.discoveryHold = hold;
+        await app.foreground(tester);
+        expect(find.text('Checking search'), findsOneWidget);
+        final searches = net.searches.length;
+
+        // The stored server changes while the request is out: the reply finds it gone.
+        app.storedGone = true;
+        net.discoveryHold = null;
+        hold.complete();
+        await elapse(tester);
+        await app.frames(tester);
+
+        expect(
+          find.text('Checking search'),
+          findsNothing,
+          reason: 'loading ends',
+        );
+        expect(
+          find.text(_disabledReason),
+          findsWidgets,
+          reason: 'the readable reason',
+        );
+        expect(find.text('Retry'), findsNothing);
+        expect(app.snapshot(tester).status, DiscoveryStatus.idle);
+        expect(net.searches, hasLength(searches));
+        await app.back(tester);
+        expect(app.offered, isFalse);
+      },
+    );
+
+    testWidgets(
+      'photos_search_stored_server_changed_ends_unbound_and_does_not_recover_from_an_earlier_stale_success',
+      (tester) async {
+        await app.open(tester);
+        await app.openSearch(tester);
+        await app.search(tester, 'sunset');
+        final searches = net.searches.length;
+        final first = Completer<void>();
+        net.discoveryHold = first;
+        await app.foreground(tester);
+        net.discoveryHold = null;
+
+        app.storedGone = true;
+        await app.foreground(tester);
+        expect(app.snapshot(tester).status, DiscoveryStatus.idle);
+
+        // The earlier round's success arrives now; it belongs to a binding that is gone.
+        first.complete();
+        await elapse(tester);
+        await app.frames(tester);
+
+        expect(
+          app.snapshot(tester).status,
+          DiscoveryStatus.idle,
+          reason: 'no recovery',
+        );
+        expect(find.text(_disabledReason), findsWidgets);
+        expect(find.byType(StubeMediaGrid), findsNothing);
+        expect(net.searches, hasLength(searches), reason: 'nothing is rerun');
+        await app.back(tester);
+        expect(app.offered, isFalse);
+      },
+    );
+
+    testWidgets(
+      'photos_search_sign_out_and_confirmed_switch_unbind_availability_until_sign_in_shows_no_previous_account',
+      (tester) async {
+        await app.open(tester);
+        await app.openSearch(tester);
+        await app.search(tester, 'sunset');
+        final before = app.snapshot(tester);
+        expect(before.identity, isNotNull);
+        final gate = app.gate(tester);
+
+        await app.signOut(tester);
+
+        final signedOut = app.snapshot(tester);
+        expect(signedOut.status, DiscoveryStatus.idle, reason: 'unbound');
+        expect(signedOut.identity, isNull, reason: 'no previous account');
+        expect(signedOut.capabilities, isNull);
+        expect(gate.cannotConfirm, isFalse);
+        expect(app.offered, isFalse);
+        expect(find.byType(PhotosSearchScreen), findsNothing);
+
+        await tester.tap(find.widgetWithText(FilledButton, 'Sign in'));
+        await settle(tester, done: () => app.shows('Alex'));
+        await settle(
+          tester,
+          done: () => find.byTooltip('Search').evaluate().isNotEmpty,
+        );
+        await elapse(tester);
+        final next = app.snapshot(tester);
+        expect(
+          next.generation,
+          greaterThan(before.generation),
+          reason: 'a fresh cycle',
+        );
+        expect(next.status, DiscoveryStatus.succeeded);
+        expect(next.confirmation!.generation, next.generation);
+      },
+    );
+  });
+
+  group('an account switch', () {
+    testWidgets(
+      'photos_search_account_switch_starts_a_fresh_pending_cycle_and_allows_submit_after_confirmation',
+      (tester) async {
+        await app.open(tester, bea: true);
+        await app.openSearch(tester);
+        await app.search(tester, 'sunset');
+        final alex = app.snapshot(tester);
+        final focusBefore = FocusManager.instance.primaryFocus;
+        expect(focusBefore, isNotNull);
+
+        final discovery = Completer<void>();
+        net.discoveryHold = discovery;
+        net.bucketHolds[secondOrigin] = Completer<void>();
+        await app.accountSheetUnderSearch(tester);
+        await tester.tap(find.text('Bea on $secondOrigin'));
+        await settle(tester, done: () => app.shows('Bea'));
+        await app.frames(tester);
+
+        final pending = app.snapshot(tester);
+        expect(pending.identity!.origin, Uri.parse(secondOrigin));
+        expect(
+          pending.status,
+          DiscoveryStatus.pending,
+          reason: 'a fresh pending cycle',
+        );
+        expect(pending.confirmation, isNull);
+        expect(pending.generation, isNot(alex.generation));
+        expect(find.byType(PhotosSearchScreen), findsNothing);
+        expect(
+          FocusManager.instance.primaryFocus?.debugLabel ?? '',
+          isNot(startsWith('photos-search')),
+          reason: 'no focus is carried into the new identity',
+        );
+
+        net.discoveryHold = null;
+        discovery.complete();
+        net.bucketHolds[secondOrigin]!.complete();
+        await elapse(tester);
+        await app.frames(tester);
+        final confirmed = app.snapshot(tester);
+        expect(confirmed.status, DiscoveryStatus.succeeded);
+        expect(confirmed.confirmation!.identity, confirmed.identity);
+        expect(app.offered, isTrue);
+
+        final asked = net.searches.length;
+        await app.openSearch(tester);
+        await app.search(tester, 'beach');
+        expect(
+          net.searches,
+          hasLength(asked + 1),
+          reason: 'submit is allowed after confirmation',
+        );
+        expect(net.searches.last.url.origin, secondOrigin);
+      },
+    );
+  });
+
+  group('the screen and the gate', () {
+    testWidgets('photos_search_the_screens_generation_never_resets_the_gate', (
+      tester,
+    ) async {
+      await app.open(tester);
+      final gate = app.gate(tester);
+      await app.openSearch(tester);
+      await app.search(tester, 'sunset');
+      await app.search(tester, 'beach');
+      expect(net.searches, hasLength(2));
+      expect(gate.cannotConfirm, isFalse);
+      final sequence = gate.sequence;
+      await app.back(tester);
+
+      await app.holdOrigin(tester);
+      await app.foreground(tester);
+      expect(gate.cannotConfirm, isTrue);
+      final held = gate.heldUntil;
+      final sequenceHeld = gate.sequence;
+      expect(sequenceHeld, greaterThan(sequence));
+
+      // Back and reopen make a new screen with a new generation; the gate is the app's.
+      await app.openSearch(tester);
+      await app.back(tester);
+      await app.openSearch(tester);
+      expect(gate.cannotConfirm, isTrue);
+      expect(gate.heldUntil, held);
+      expect(
+        gate.sequence,
+        sequenceHeld,
+        reason: 'the sequence carries across Back',
       );
-  }
+      expect(find.text(_cannotConfirm), findsOneWidget);
+    });
+  });
+
+  group('focus across a session replacement', () {
+    testWidgets(
+      'photos_search_focus_moves_once_to_the_loading_heading_when_a_pending_session_replacement_bind_removes_the_focused_reauthentication_action',
+      (tester) async {
+        await app.open(tester);
+        await app.openSearch(tester);
+        await app.searchUntilSignInIsNeeded(tester, 'sunset');
+
+        // The scoped reauthentication action has focus.
+        for (var i = 0; i < 14; i++) {
+          final context = FocusManager.instance.primaryFocus?.context;
+          if (context?.findAncestorWidgetOfExactType<FilledButton>() != null) {
+            break;
+          }
+          await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+          await tester.pump();
+        }
+        expect(
+          FocusManager.instance.primaryFocus?.context
+              ?.findAncestorWidgetOfExactType<FilledButton>(),
+          isNotNull,
+          reason: 'the precondition: the action has focus',
+        );
+
+        // The dialog is awaited and popped, and the bind that follows stays pending.
+        final bind = Completer<void>();
+        net.discoveryHold = bind;
+        await app.signInAgain(tester);
+
+        expect(find.text('Checking search'), findsOneWidget);
+        expect(
+          find.text('Sign in again to search'),
+          findsNothing,
+          reason: 'the action is gone',
+        );
+        expect(
+          FocusManager.instance.primaryFocus?.debugLabel,
+          'photos-search-loading-heading',
+        );
+        await app.frames(tester);
+        expect(
+          FocusManager.instance.primaryFocus?.debugLabel,
+          'photos-search-loading-heading',
+          reason: 'once: focus stays where it was put',
+        );
+
+        net.discoveryHold = null;
+        bind.complete();
+        await elapse(tester);
+        await app.frames(tester);
+        expect(find.text('Search your photos'), findsOneWidget);
+        expect(
+          FocusManager.instance.primaryFocus?.debugLabel,
+          isNot('photos-search-field'),
+          reason: 'a recovery after a bind does not take focus either',
+        );
+      },
+    );
+  });
 }

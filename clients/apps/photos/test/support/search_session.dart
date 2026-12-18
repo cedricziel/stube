@@ -142,6 +142,27 @@ class SearchNet extends http.BaseClient {
     return response;
   }
 
+  /// What the next discovery request answers: 'confirmed' (the default document), 'failed' (a 500)
+  /// or 'unlisted' (a success that lists no source).
+  void outcome(String name) {
+    switch (name) {
+      case 'failed':
+        discoveryStatus = 500;
+      case 'unlisted':
+        nextDiscovery.add(
+          () async => searchJson({
+            'name': 'Home',
+            'version': '0.1.0',
+            'modules': const <Object?>[],
+            'links': {
+              'openid-configuration': '$home/.well-known/openid-configuration',
+            },
+            'search': {'source_types': <Object?>[]},
+          }),
+        );
+    }
+  }
+
   /// The access tokens this server handed out, in order.
   final issued = <String>[];
 
