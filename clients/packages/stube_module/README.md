@@ -78,4 +78,24 @@ gives a `WebViewController` a web session without a token reaching JavaScript
    platform store). The host calls `reportUnauthenticated()` when the webview
    sees 401 `urn:stube:problem:unauthenticated`.
 
+## The host page
+
+`assets/host/host.html` and `host.js` are the page a web module mounts in
+(mobile-apps task 24.1, design D9.2 to D9.4). `HostPageAssets.load()` reads them
+and `render(importMap:, config:)` fills the template: the server's import map,
+the module's bundle paths and the bridge script go inline, and the page's
+`Content-Security-Policy` meta lists the SHA-256 of exactly those two scripts. A
+test fails when the policy differs from `stube-web`'s `content_security_policy`
+other than in `script-src` and `frame-ancestors`.
+
+`host.js` mounts the bundle in a shadow root with the web `ModuleContext`. It
+talks to the app through the `StubeBridge` JavaScript channel; a service the app
+does not provide answers `unavailable`, so its promise rejects with
+`BridgeUnavailableError` and calls that return nothing are logged once per
+method. `ctx.api` is same-origin only and adds the CSRF header and an
+`Idempotency-Key` to unsafe requests. No token is a member of `ctx`.
+
+Test it in headless Chromium from the repository root:
+`pnpm exec vitest run --project module-host-page`.
+
 Run the workspace checks from the repository root: `make dart-check`.
