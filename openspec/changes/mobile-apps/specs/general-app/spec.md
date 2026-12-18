@@ -2,13 +2,80 @@
 
 ## Purpose
 
-Defines the General app's shell: navigation built from the household's module surfaces, the module index required for hosted HTML5 software, household switching, links in the web URL scheme, and share intents.
+Defines the General app's shell: its own sign-in and account, navigation built from the household's module surfaces, the module index required for hosted HTML5 software, household switching, links in the web URL scheme, and share intents.
 
 ## ADDED Requirements
 
+### Requirement: General starts from a real account
+
+The General app SHALL verify its private folder is excluded from device backups before it creates or reads any account file, restore accounts through `AccountSessions`, and route by the result: a live session opens the signed-in page, a signed-out account shows its server's sign-in, an unusable account or folder shows a retryable state, and no saved server shows the connect page. It SHALL delete nothing to resolve a state.
+
+#### Scenario: Launch with a live session
+
+- **WHEN** the person launches the app and one account restores as live
+- **THEN** the signed-in page opens with the account's saved name and the server's name, and no sign-in is asked
+
+#### Scenario: Launch with a signed-out account
+
+- **WHEN** the account's refresh token is no longer in the keystore
+- **THEN** the sign-in step of that account's server shows, and the account's record and folder are untouched
+
+#### Scenario: The folder cannot be kept out of backups
+
+- **WHEN** the backup exclusion cannot be verified
+- **THEN** the app shows a retryable "can't use this phone's storage" state, creates no account file, and a retry checks the exclusion again
+
+#### Scenario: An account is locked by another task
+
+- **WHEN** another task holds the account's lock during restore
+- **THEN** the app shows a retryable state and deletes nothing
+
+#### Scenario: A first run
+
+- **WHEN** no server is saved
+- **THEN** the connect page shows, and nothing is stored until a server is validated
+
+### Requirement: General signs in through the server's own pages
+
+The General app SHALL ask for sign-in with its own claimed callback `/oauth/app-callback/general` and the scopes of the modules it hosts, through the platform browser, and SHALL keep the account only when the whole sign-in checks out. A sign-in that ends without an account SHALL say so in one plain line and change nothing that was saved.
+
+#### Scenario: Sign in
+
+- **WHEN** the person connects to `home.example.org` and signs in
+- **THEN** the refresh token is in the keystore, the account record is saved and the signed-in page opens
+
+#### Scenario: The browser is closed
+
+- **WHEN** the person closes the browser before finishing
+- **THEN** the step says the sign-in didn't complete, offers Sign in again, and nothing is saved
+
+#### Scenario: The sign-in cannot be kept
+
+- **WHEN** the server finishes the sign-in but the account cannot be stored on the phone
+- **THEN** the app says nothing was kept and the previous state, if any, is unchanged
+
+### Requirement: General signs out only after the person confirms
+
+The signed-in page SHALL offer Sign out. After a confirmation that can be cancelled, the app SHALL sign the account out through `AccountSessions.signOut` and return to that server's sign-in step. A blocked or partial sign-out SHALL be said plainly and keep the session when its secret may still be live.
+
+#### Scenario: Cancel
+
+- **WHEN** the person opens the confirmation and cancels
+- **THEN** the session, record and secret are unchanged
+
+#### Scenario: Sign out
+
+- **WHEN** the person confirms
+- **THEN** the refresh token is revoked best effort and deleted, the account's record is removed, and the server's sign-in step shows
+
+#### Scenario: Sign-out cannot take the account lock
+
+- **WHEN** another task holds the account's lock
+- **THEN** the app says the sign-out didn't happen, the session stays signed in, and the person can try again
+
 ### Requirement: Navigation comes from ClientSurface
 
-The General app SHALL build its destinations from the `surface.nav` entries of the modules returned by `GET /api/v1/household/modules`, and SHALL refresh them when the household's module list changes. The current window width SHALL determine the layout. Compact windows SHALL use the bottom bar with the existing "More" overflow. Wide windows SHALL show the destinations in a navigation rail. Resizing SHALL preserve the selected destination, module route, and back stack.
+The General app SHALL build its destinations from the `surface.nav` entries of the modules returned by `GET /api/v1/household/modules`, and SHALL refresh them when the app returns to the foreground or the person retries. Window width SHALL pick the layout: the bottom bar with the existing "More" overflow when compact, a navigation rail when wide. Resizing SHALL preserve the selected destination, module route, and back stack.
 
 #### Scenario: Household with three modules
 
@@ -22,8 +89,13 @@ The General app SHALL build its destinations from the `surface.nav` entries of t
 
 #### Scenario: Module disabled while the app is open
 
-- **WHEN** a household admin disables music and the app receives the state change
+- **WHEN** a household admin disables music and the app next refreshes the module list (it returns to the foreground or the person retries)
 - **THEN** the Music destination disappears; if it was open, the app moves to the first destination and shows "Music was turned off"
+
+#### Scenario: Module disabled and a live event arrives (open until the event stream ships)
+
+- **WHEN** the app receives the `dev.stube.core.module.*` state event for music
+- **THEN** the destination disappears without waiting for a foreground refresh
 
 #### Scenario: Module list not readable
 
