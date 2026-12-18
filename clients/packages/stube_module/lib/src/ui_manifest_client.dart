@@ -44,6 +44,7 @@ final class UiManifestClient {
     required this.token,
     required this.httpClient,
     required this.isCurrent,
+    required this.household,
     this.timeout = const Duration(seconds: 10),
   });
 
@@ -58,6 +59,7 @@ final class UiManifestClient {
         refresh ? session.tokens.refresh() : session.tokens.accessTokenFor(),
     httpClient: httpClient,
     isCurrent: isCurrent,
+    household: () => session.tokens.household,
   );
 
   /// The server's origin.
@@ -72,17 +74,27 @@ final class UiManifestClient {
   /// Whether the session that asked is still the active one.
   final bool Function() isCurrent;
 
+  /// The current token household, which can change without replacing the session.
+  final String? Function() household;
+
   /// How long one request may take.
   final Duration timeout;
 
   /// The manifest body; throws [UiManifestException].
   Future<Map<String, Object?>> read() async {
-    var response = await _get(await _bearer(refresh: false));
-    if (response.statusCode == 401) {
-      response = await _get(await _bearer(refresh: true));
+    final requestedHousehold = household();
+    void checkScope() {
+      if (!isCurrent() || household() != requestedHousehold) {
+        throw const UiManifestException(UiManifestFailure.superseded);
+      }
     }
-    if (!isCurrent()) {
-      throw const UiManifestException(UiManifestFailure.superseded);
+
+    checkScope();
+    var response = await _request(refresh: false, checkScope: checkScope);
+    checkScope();
+    if (response.statusCode == 401) {
+      response = await _request(refresh: true, checkScope: checkScope);
+      checkScope();
     }
     switch (response.statusCode) {
       case 200:
@@ -102,31 +114,29 @@ final class UiManifestClient {
     }
   }
 
-  Future<String> _bearer({required bool refresh}) async {
+  Future<http.Response> _request({
+    required bool refresh,
+    required void Function() checkScope,
+  }) async {
     String? value;
     try {
       value = await token(refresh: refresh);
     } on Object {
       value = null;
     }
-    if (!isCurrent()) {
-      throw const UiManifestException(UiManifestFailure.superseded);
-    }
+    checkScope();
     if (value == null) {
       throw UiManifestException(
         refresh ? UiManifestFailure.signInAgain : UiManifestFailure.unavailable,
       );
     }
-    return value;
-  }
 
-  Future<http.Response> _get(String bearer) async {
     try {
       return await httpClient
           .get(
             origin.resolve('/api/v1/ui/manifest'),
             headers: {
-              'authorization': 'Bearer $bearer',
+              'authorization': 'Bearer $value',
               'accept': 'application/json',
             },
           )
