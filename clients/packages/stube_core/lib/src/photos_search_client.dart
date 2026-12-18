@@ -63,7 +63,8 @@ enum PhotosSearchEmptiness {
 
 /// How a search or probe request failed, per the design's failure matrix.
 enum PhotosSearchFailureKind {
-  /// A terminal 401: the account must sign in again; the session is not ended.
+  /// A terminal 401 with the `unauthenticated` problem: the account must sign in again; the
+  /// session is not ended. A 401 without that problem is [generic].
   reauthenticationRequired,
 
   /// A typed 403 `forbidden` or `household-required`: no access, no retry.
@@ -94,7 +95,7 @@ final class PhotosSearchFailure implements Exception {
   /// The error the transport or the problem decoder raised.
   final Object cause;
 
-  /// The wait the server asked for, for a rate limit that sent a usable `Retry-After`.
+  /// The wait the server asked for, for a typed 429 or 503 that sent a usable `Retry-After`.
   final Duration? retryAfter;
 
   /// Whether the person may retry this one request (never automatically).
@@ -116,7 +117,8 @@ final class PhotosSearchFailure implements Exception {
 PhotosSearchFailure? classifyPhotosSearchFailure(Object error) {
   if (error is StubeProblem) {
     final kind = switch ((error.status, error.type)) {
-      (401, _) => PhotosSearchFailureKind.reauthenticationRequired,
+      (401, 'urn:stube:problem:unauthenticated') =>
+        PhotosSearchFailureKind.reauthenticationRequired,
       (403, 'urn:stube:problem:forbidden') ||
       (
         403,
@@ -133,7 +135,9 @@ PhotosSearchFailure? classifyPhotosSearchFailure(Object error) {
     return PhotosSearchFailure(
       kind,
       error,
-      retryAfter: kind == PhotosSearchFailureKind.rateLimited
+      retryAfter:
+          kind == PhotosSearchFailureKind.rateLimited ||
+              kind == PhotosSearchFailureKind.unavailable
           ? error.retryAfter
           : null,
     );
@@ -233,7 +237,7 @@ class PhotosSearchClient {
     final session = _session;
     if (session == null || !canSearch) throw const PhotosSearchUnavailable();
     final generation = searchGeneration();
-    bool isFresh() => searchGeneration() == generation && canSearch;
+    bool isFresh() => searchGeneration() == generation;
     _checkCurrent(isFresh);
     final api = _api(session, isFresh);
     final SearchResponse response;
@@ -286,7 +290,7 @@ class PhotosSearchClient {
   CoreApi _api(AccountSession session, bool Function() isFresh) => CoreApi(
     StubeClient(
       baseUrl: session.server.origin,
-      httpClient: _httpClient,
+      httpClient: _SupportGuardedClient(_httpClient, () => canSearch),
       auth: AccountSessionAuthHandler(
         session,
         isCurrent: _isCurrent,
@@ -325,7 +329,7 @@ class PhotosSearchClient {
     bool Function()? canSendRequest,
   ) async {
     final session = _session;
-    if (session == null || !canSearch) throw const PhotosSearchUnavailable();
+    if (session == null) throw const PhotosSearchUnavailable();
     final generation = searchGeneration();
     return await OwnerAlbumContentsClient(
       session: session,
@@ -337,7 +341,7 @@ class PhotosSearchClient {
     ).getAssetThumbnail(
       assetId: assetId,
       variant: variant,
-      isFresh: () => searchGeneration() == generation && canSearch,
+      isFresh: () => searchGeneration() == generation,
       transfer: transfer,
       canSendRequest: canSendRequest,
     );
@@ -370,5 +374,23 @@ class PhotosSearchClient {
       throw FormatException('Not a Photos asset id', id);
     }
     return local;
+  }
+}
+
+/// Sends a search request only while [allowed] still holds when the request is about to leave.
+///
+/// Every actual transport send of a search passes through here, the replay after a successful
+/// token refresh included, so support lost during the refresh sends nothing. Throws
+/// [PhotosSearchUnavailable] instead of sending.
+final class _SupportGuardedClient extends http.BaseClient {
+  _SupportGuardedClient(this._inner, this._allowed);
+
+  final http.Client _inner;
+  final bool Function() _allowed;
+
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) async {
+    if (!_allowed()) throw const PhotosSearchUnavailable();
+    return _inner.send(request);
   }
 }
