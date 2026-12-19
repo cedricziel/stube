@@ -102,6 +102,10 @@ final class LandingOutcome {
 
   /// Whether the batch may create files in [folderId].
   bool get isReady => folderId != null;
+
+  /// Whether the check found something but wrote nothing, because the folder
+  /// or the item it was run for was replaced meanwhile.
+  bool get isSuperseded => reason == 'superseded';
 }
 
 /// The private folder an account imports into (design D5).
@@ -135,10 +139,10 @@ final class LandingFolders {
   /// Uses the recorded folder only after it was read and its whole chain was
   /// checked now; a deleted one is replaced by a fresh folder, which is checked
   /// like any other.
-  Future<LandingOutcome> prepare(String batchId) async {
+  Future<LandingOutcome> prepare(String batchId, {ItemGuard? onlyFor}) async {
     final batch =
         await queue.batch(batchId) ?? (throw const ImportUnknownBatch());
-    return _guarded(batch, (checked) async {
+    return _guarded(batch, onlyFor: onlyFor, (checked) async {
       final root = await files.homeRoot();
       final recorded = checked.folderId;
       if (recorded != null) {
@@ -163,8 +167,9 @@ final class LandingFolders {
 
   Future<LandingOutcome> _guarded(
     ImportBatchRow batch,
-    Future<LandingOutcome> Function(_Checked checked) body,
-  ) async {
+    Future<LandingOutcome> Function(_Checked checked) body, {
+    ItemGuard? onlyFor,
+  }) async {
     // A hold for another reason is neither read past nor replaced: no Files
     // call is made while it stands.
     final own = await _otherHold(batch.id);
@@ -196,6 +201,7 @@ final class LandingFolders {
             checkedFolder: checked.folderId,
             reason: outcome.reason!,
             now: _now(),
+            onlyFor: onlyFor,
           );
     if (applied) return outcome;
     return await _otherHold(batch.id) ??

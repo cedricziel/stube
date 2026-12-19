@@ -129,6 +129,60 @@ abstract interface class FilesLinks {
   /// on 403 and `RemoteFailure` on anything it cannot tell from "unknown".
   Future<LinkedNode?> node(String id);
 
-  /// `GET /api/files/v1/folders/{id}/children`, with the same exceptions.
-  Future<List<LinkedNode>> children(String folderId);
+  /// One page of `GET /api/files/v1/folders/{id}/children`, from [cursor] (the
+  /// first page when null), with the same exceptions. Callers that need the
+  /// whole listing use [allChildren].
+  Future<ChildrenPage> children(String folderId, {String? cursor});
+}
+
+/// One page of a folder's children.
+final class ChildrenPage {
+  /// A page of [nodes]. [next] is the cursor of the following page, null on
+  /// the last. [truncated] says the server cut the listing short without a
+  /// cursor to go on from.
+  const ChildrenPage(this.nodes, {this.next, this.truncated = false});
+
+  /// The nodes of this page.
+  final List<LinkedNode> nodes;
+
+  /// The cursor of the next page; null when this is the last.
+  final String? next;
+
+  /// Whether the listing was cut short with no way to continue.
+  final bool truncated;
+}
+
+/// A folder listing that could not be read to its end: the last page was never
+/// reached (a truncated answer, or more pages than [maxChildrenPages]). What it
+/// does not show is unknown, never "not there".
+final class ListingIncomplete implements Exception {
+  /// An incomplete listing.
+  const ListingIncomplete();
+
+  @override
+  String toString() => 'ListingIncomplete';
+}
+
+/// The most pages [allChildren] follows.
+const int maxChildrenPages = 50;
+
+/// Every child of [folderId], following the cursor to the last page, at most
+/// [maxPages] pages. A page that fails throws what [FilesLinks.children]
+/// throws; a truncated listing or one longer than the bound throws
+/// [ListingIncomplete]. A partial list is never returned.
+Future<List<LinkedNode>> allChildren(
+  FilesLinks files,
+  String folderId, {
+  int maxPages = maxChildrenPages,
+}) async {
+  final all = <LinkedNode>[];
+  String? cursor;
+  for (var page = 0; page < maxPages; page++) {
+    final answer = await files.children(folderId, cursor: cursor);
+    if (answer.truncated) throw const ListingIncomplete();
+    all.addAll(answer.nodes);
+    cursor = answer.next;
+    if (cursor == null) return all;
+  }
+  throw const ListingIncomplete();
 }
