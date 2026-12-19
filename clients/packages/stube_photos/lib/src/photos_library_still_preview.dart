@@ -15,7 +15,7 @@ import 'package:flutter/rendering.dart'
 import 'package:flutter/scheduler.dart' show SchedulerPhase;
 import 'package:flutter/semantics.dart' show SemanticsService;
 import 'package:flutter/services.dart'
-    show HardwareKeyboard, LogicalKeyboardKey;
+    show HardwareKeyboard, KeyRepeatEvent, LogicalKeyboardKey;
 import 'package:material_ui/material_ui.dart';
 import 'package:stube_core/stube_core.dart';
 import 'package:stube_ui/stube_ui.dart';
@@ -1036,12 +1036,51 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
     );
   }
 
+  // Move the viewport by a quarter of its size. The same clamp as touch
+  // panning keeps the edge visible even when the key is held.
+  void _arrow(Offset direction) {
+    if (_zoomed) {
+      final size = _size!;
+      final delta =
+          Offset(direction.dx * size.width, direction.dy * size.height) / 4;
+      final start = _zoom.value;
+      _zoomAt(-delta, Offset.zero, start, start.getMaxScaleOnAxis());
+      return;
+    }
+    final order = _shownOrder(widget.order);
+    if (order == null) return;
+    if (direction.dx < 0 && order.hasPrevious) {
+      _move(PhotosLibraryStillDirection.previous);
+    } else if (direction.dx > 0 && order.hasNext) {
+      _move(PhotosLibraryStillDirection.next);
+    }
+  }
+
   /// The viewer's one stop between Back and the controls.
   Widget _imageStop(StubeTokens tokens, Widget child) => Focus(
     key: const ValueKey('photos-library-still-image'),
     focusNode: _imageFocus,
     onKeyEvent: (node, event) {
-      if (!node.hasPrimaryFocus || !_canZoom) return KeyEventResult.ignored;
+      if (!node.hasPrimaryFocus ||
+          !_canZoom ||
+          !_isCurrent(_generation) ||
+          (_sendCopy?.busy ?? false)) {
+        return KeyEventResult.ignored;
+      }
+      final key = event.logicalKey;
+      final direction = switch (key) {
+        LogicalKeyboardKey.arrowLeft => const Offset(-1, 0),
+        LogicalKeyboardKey.arrowRight => const Offset(1, 0),
+        LogicalKeyboardKey.arrowUp => const Offset(0, -1),
+        LogicalKeyboardKey.arrowDown => const Offset(0, 1),
+        _ => null,
+      };
+      if (direction != null &&
+          (_zoomed || direction.dx != 0) &&
+          SingleActivator(key).accepts(event, HardwareKeyboard.instance)) {
+        if (_zoomed || event is! KeyRepeatEvent) _arrow(direction);
+        return KeyEventResult.handled;
+      }
       if (const SingleActivator(
             LogicalKeyboardKey.enter,
             includeRepeats: false,

@@ -63,11 +63,13 @@ Duration? parseRetryAfter(String? value) {
 /// The largest size the client declares: what [parseUploadInt] reads back.
 const maxUploadSize = 999999999999999;
 
+/// Whether [blake3] is 64 lowercase hex digits.
+bool isValidBlake3Hex(String blake3) =>
+    RegExp(r'^[0-9a-f]{64}$').hasMatch(blake3);
+
 /// Whether [blake3] is 64 lowercase hex digits and [size] is within `0..maxUploadSize`.
 bool isValidUploadInput(String blake3, int size) =>
-    RegExp(r'^[0-9a-f]{64}$').hasMatch(blake3) &&
-    size >= 0 &&
-    size <= maxUploadSize;
+    isValidBlake3Hex(blake3) && size >= 0 && size <= maxUploadSize;
 
 /// Whether [value] is the route the server gives an upload: `/api/v1/uploads/` and a
 /// lowercase hyphenated UUID, nothing before, after or encoded in it.
