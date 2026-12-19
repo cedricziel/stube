@@ -161,6 +161,13 @@ verification remains **PENDING**.
   product decision. Confirm that and note any change.
 - **No writes.** The library's contents, favourites and albums are unchanged
   after a scan.
+- **Android free space and leftover copies.** `StagingSpacePlugin` reports the free
+  bytes of the volume holding the staging directory (inside the app's cache or files
+  folder; any other path is refused). Compare its figure with Settings > Storage on a
+  phone with little free space, with the folder missing, and on a device with an SD card
+  as the app's external cache. Kill the app during a copy, wait past the sweep's age (or
+  set it to a minute in a debug build), run `sweepStagingOrphans` and confirm that only
+  the orphaned `<16 hex>.part` file goes, and that a copy still queued for upload stays.
 
 ## Screen readers on the start screens (mobile-apps group 17)
 
@@ -212,6 +219,8 @@ The widget tests cover the host with a fake webview platform and a fake server (
 - [ ] **Sign-out and household switch** — with Files open, sign out, then sign in as another account: Files shows only that account's household. Repeat with a household switch.
 - [ ] **Links** — a link in Files that leaves the server opens the platform browser, not the webview.
 - [ ] **Upload files (Android, 25.7)** — tap "Upload files": the system document picker opens with no storage-permission prompt. Pick one file, then several (including one from a cloud provider): each reaches Files and uploads. Cancel: nothing uploads and the button works again. Open the picker, then sign out or switch households from another path and return: nothing uploads. `adb shell dumpsys package <package>` lists no storage or camera permission.
+- [ ] **Share a Files link (Android, 26.1b)** — in the browser or another app, share the address of a Files folder of your server to "Stube Hub" (text only; Hub does not appear for files or images). Cold (Hub not running) and warm (Hub open on another tab, then sent to the background): Hub shows "Open a link" with the address already in the field and opens nothing until you choose **Open**; then Files shows the folder. Share a link to another server, or text with extra words: the screen explains and nothing opens. Share while signed out: nothing happens and nothing opens after you sign in. After opening or closing the screen, press Home and bring Hub back from Recents: nothing reopens. Sign-in through the browser and the Files upload picker behave as before.
+- [ ] **Open a Files link from a shortcut (Android, 26.1c)** — build `dev.stube.general:/open?url=<percent-encoded address of a Files folder of your server>` and start it with a home-screen shortcut or `adb shell am start -a android.intent.action.VIEW -d '<link>' dev.stube.general`. Cold (Hub not running) and warm (Hub open on another tab, or in the background): Hub shows "Open a link" with the web address in the field and opens nothing until you choose **Open**; then Files shows the folder. Try `dev.stube.general://evil/open?url=…`, `…:/open?url=…&url=…`, an address that is not encoded, an address over 2048 characters and a link to another server: Hub shows nothing, or refuses it with the pasted-link message, and nothing opens. Send one while signed out: nothing happens, and nothing opens after you sign in. After opening or closing the screen, press Home and bring Hub back from Recents: nothing reopens. Confirm in the logs (`adb logcat`) that no address is printed, that Hub never shows a route error, and that sign-in through the browser still returns through the https callback. Sharing text (26.1b) behaves as before.
 
 ## Getting an internal Photos build
 

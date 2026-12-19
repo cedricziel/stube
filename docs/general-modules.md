@@ -20,6 +20,8 @@ Hub opens Files only for the account and household it is signed in to. If someth
 - **Sign in again**: your sign-in ended.
 - When the server has no Files page Hub can run, or one that needs a newer app, the tab offers **Open in browser** instead.
 
+To download a file, open it in Files and choose **Download**. Hub asks your phone where to save it, with the phone's own save sheet, and shows "Saved <name>." once the file is written. If you dismiss the sheet, nothing is saved and Hub shows no message. If the file can no longer be read, for example after you switch households, Hub shows "<name> could not be downloaded." and saves nothing. Hub reads the file with your own sign-in and keeps it only in its cache while the sheet is open.
+
 While Files uploads, Hub shows a row above the tab bar with what is uploading and how far it is, whichever tab you are on. The upload keeps running when you switch tabs, and the row goes when the upload ends. It also goes when you sign out, switch households, or someone turns Files off, so a row never carries over to another household. A file that your household can no longer see, or that another app would show, is not opened.
 
 ![Hub on another tab, with an upload row above the tab bar](images/general-modules/upload-progress.png)
@@ -36,9 +38,21 @@ Hub opens the link only when your account can see it in the household you are in
 - **You don't have access to Files in <household>**: ask a household admin.
 - A link that contains a sign-in or a password, or whose address Hub can't make sense of, is not opened.
 
-Hub never reads your clipboard by itself. It only uses what you paste into the field, and it sends your sign-in only to your own server, never to the address in the link.
+Hub never reads your clipboard by itself. It only uses what you paste or share into the field, and it sends your sign-in only to your own server, never to the address in the link.
 
 **Settings → Modules** lists Files as "Web" only while it is open in Hub, and as "Browser" otherwise. Signing out or switching households closes Files and clears its notices. If someone turns Files off, Hub closes the page the next time it refreshes the app list, including when you return to Hub.
+
+### Open a link shared from another app (Android)
+
+In your browser or any app that can share a link, choose **Share**, then **Stube Hub**. Hub appears for shared text only, not for files or pictures. It opens on the same **Open a link** screen with the shared text already in the field, and **nothing opens until you choose Open**. Every check above applies, and you can fix the text first: some apps add a title or a message to the link, and the field then says it isn't one whole link until you remove the extra words.
+
+A shared link is only used while you are signed in. If you share while signed out, Hub does not keep it for later, and a link you closed without opening does not come back when you return to Hub. Switching households or signing out drops it too. If Files isn't turned on or can't be shown in Hub, Hub says so and opens nothing.
+
+### Open a link from a shortcut or another tool (Android)
+
+A shortcut, an automation app or another tool can start Hub with `dev.stube.general:/open?url=<web address>`, where the web address of the Files folder or file is percent-encoded (every `:` becomes `%3A` and every `/` becomes `%2F`). Hub shows that address on the same **Open a link** screen and **nothing opens until you choose Open**. Every check above applies.
+
+Hub drops a link that isn't exactly in this form: another path or host, a second parameter, an address that isn't encoded, text around it, or an address over 2048 characters. It shows nothing for such a link. Any app on the phone can send a link like this, so Hub never signs you in with it and never opens it by itself. Signing in always goes through your server's own page. The same rules as for a shared link apply when you are signed out, switch households or sign out.
 
 ## Open an app in the browser
 
