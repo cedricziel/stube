@@ -346,6 +346,30 @@ The host SHALL be opened for one account and household and SHALL NOT let a bundl
 - **WHEN** a mount failed or the web session ended and the person retries
 - **THEN** the host asks for a new handoff code, reads the manifest again, loads a new page and answers only that page's messages
 
+### Requirement: A native module is built only for the session it was opened for
+
+The app SHALL build a compiled-in `NativeModule` for one account and household and SHALL NOT show it until the manifest the app read and `GET /api/v1/me/session` both name them. The module's `NativeModuleContext` SHALL carry the session `GET /api/v1/me/session` reported, and a member the app cannot honor SHALL refuse rather than do nothing.
+
+#### Scenario: Session of another household
+
+- **WHEN** `GET /api/v1/me/session` names another household than the one the app opened the module for
+- **THEN** the module is not built and the app shows that the module wasn't opened
+
+#### Scenario: Context of another account
+
+- **WHEN** a native module is asked to build with a context whose session names another account or household than the one it was made for
+- **THEN** it builds nothing that reads data
+
+#### Scenario: The mount ended
+
+- **WHEN** the context's `disposed` completed (sign-out, household switch, module turned off) while a request of the module was in flight
+- **THEN** the module's page is gone and that request's answer is dropped
+
+#### Scenario: A member the app cannot honor
+
+- **WHEN** a native module calls `background.start`, `dnd.offer`, `openModule` or `objects.open` and the app cannot honor it
+- **THEN** the call fails with an error that says so, and nothing opens or starts
+
 ### Requirement: The webview is confined to the server
 
 The webview SHALL load only same-origin content from the server's `public_url`, SHALL open other origins in the platform browser, SHALL open the server's `/login`, `/oauth/`, `/account/` and `/bff/login` pages in the platform browser, SHALL expose no native API beyond the bridge's `ModuleContext` members, and SHALL ask the person per module before granting camera, microphone or location access to web content.
