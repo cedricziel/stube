@@ -96,12 +96,17 @@ final class ImportGroups {
   /// The queue.
   final ImportQueue queue;
 
-  /// The status of group [groupId] in [batchId].
-  Future<GroupStatus> status(String batchId, String groupId) async =>
-      GroupStatus(
-        await queue.groupItems(batchId, groupId),
-        await queue.items(batchId),
-      );
+  /// The status of group [groupId] in [batchId], from one read of the batch:
+  /// the parts are filtered out of the very list that covers a copy, so a
+  /// restage between two reads can never show the parts of one moment and the
+  /// batch of another. The parts keep the order they were added in.
+  Future<GroupStatus> status(String batchId, String groupId) async {
+    final items = await queue.items(batchId);
+    return GroupStatus([
+      for (final i in items)
+        if (i.groupId == groupId) i,
+    ], items);
+  }
 
   /// The items of [batchId] whose asset the album add names: a single item and
   /// the still of a Live Photo, never a motion clip (it is not an album entry
