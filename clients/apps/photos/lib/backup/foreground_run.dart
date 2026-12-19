@@ -289,7 +289,8 @@ final class _Session {
   String? _reason;
   String? _stageReason;
   StorageFullStop? _storage;
-  DateTime? _retryNotBefore;
+  var _paused = false;
+  final _left = <(_Item, DateTime)>[];
   Object? _error;
   StackTrace? _errorStack;
 
@@ -319,11 +320,10 @@ final class _Session {
       // no signal has come: the conditions first, then the folder, each followed by a look at
       // the signals.
       if (!_halted) await _gate();
+      if (!_halted) await _storagePause();
       if (!_halted) await _verify();
       if (!_halted) {
-        for (final row in await run.ledger.uploadQueue(run.deviceId)) {
-          _queue.add(_Item(row));
-        }
+        await _loadLeftovers();
         producer = _produce();
         await _dispatch();
       }
@@ -334,6 +334,7 @@ final class _Session {
     await producer;
     await Future.wait(_active.toList());
     final reason = _reason ?? _stageReason;
+    final retryNotBefore = await _earliestLeft();
     await run.ledger.endRun(
       id,
       at: run.clock(),
@@ -354,7 +355,7 @@ final class _Session {
       bytes: _bytes,
       stopReason: reason,
       storageFull: reason == 'storage-full' ? _storage : null,
-      retryNotBefore: _retryNotBefore,
+      retryNotBefore: retryNotBefore,
     );
   }
 
@@ -374,6 +375,46 @@ final class _Session {
         _stopWith(reason);
       case DeviceFolderLater():
         _stopWith('files-unreachable');
+    }
+  }
+
+  // A full store the server reported earlier holds a scheduled run until its recheck time;
+  // a run the person asked for tries once more (and renews the pause if the answer is the same).
+  // A pause past its time is over: the store is looked at again.
+  Future<void> _storagePause() async {
+    final pause = await run.ledger.storagePause(run.deviceId);
+    if (_halted || pause == null) return;
+    final now = run.clock();
+    if (!now.isBefore(pause.recheckAt)) {
+      await run.ledger.clearStoragePause(run.deviceId);
+      return;
+    }
+    if (origin == RunOrigin.scheduled) {
+      _storage = StorageFullStop(pause.scope, pause.recheckAt.difference(now));
+      return _stopWith('storage-full');
+    }
+    _paused = true;
+  }
+
+  // The rows an earlier run left. One the server asked to wait for is not sent before its time,
+  // however many runs came between; the others go on. A wait too long to sit out is left for a
+  // later run and reported.
+  Future<void> _loadLeftovers() async {
+    final now = run.clock();
+    for (final row in await run.ledger.uploadQueue(run.deviceId)) {
+      final item = _Item(row);
+      final at = row.retryNotBefore;
+      final deadline = at == null
+          ? null
+          : DateTime.fromMillisecondsSinceEpoch(at, isUtc: true);
+      if (deadline != null && deadline.isAfter(now)) {
+        if (deadline.difference(now) > run.maxInRunWait) {
+          _leave(item, deadline);
+          continue;
+        }
+        item.notBefore = deadline;
+      }
+      _queue.add(item);
     }
   }
 
@@ -549,9 +590,22 @@ final class _Session {
     if (_held.remove(item)) _wake.wake();
   }
 
-  void _leaveFor(DateTime notBefore) {
-    final first = _retryNotBefore;
-    if (first == null || notBefore.isBefore(first)) _retryNotBefore = notBefore;
+  void _leave(_Item item, DateTime notBefore) => _left.add((item, notBefore));
+
+  // The earliest time a left item may be sent, for the items whose row still holds exactly that
+  // wait: one that was edited, finished or released meanwhile is not waiting for anything.
+  Future<DateTime?> _earliestLeft() async {
+    DateTime? first;
+    for (final (item, at) in _left) {
+      final row = await run.ledger.asset(item.key);
+      if (row == null ||
+          row.generation != item.row.generation ||
+          row.retryNotBefore != at.millisecondsSinceEpoch) {
+        continue;
+      }
+      if (first == null || at.isBefore(first)) first = at;
+    }
+    return first;
   }
 
   void _start(_Item item) {
@@ -575,16 +629,32 @@ final class _Session {
         case ItemBackedUp():
           _uploaded++;
           _bytes += item.row.size ?? 0;
+          if (_paused && _storage == null) {
+            // The store took a file: the pause is over.
+            _paused = false;
+            await run.ledger.clearStoragePause(run.deviceId);
+          }
         case ItemWaiting(:final wait):
           final at = run.clock().add(wait);
+          final generation = item.row.generation;
+          if (generation != null) {
+            // Kept in the ledger first: a run that ends or dies before the wait is over
+            // leaves it for the next one.
+            await run.ledger.deferItem(item.key, at, ifGeneration: generation);
+          }
           if (wait <= run.maxInRunWait && ++item.waits <= run.maxWaits) {
             item.notBefore = at;
             _queue.add(item);
           } else {
-            _leaveFor(at);
+            _leave(item, at);
           }
         case ItemStorageFull(:final scope, :final recheckAfter):
           _storage ??= StorageFullStop(scope, recheckAfter);
+          await run.ledger.pauseForStorage(
+            run.deviceId,
+            scope,
+            recheckAt: run.clock().add(recheckAfter),
+          );
           _stopWith('storage-full');
         case ItemSkipped():
           _skipped++;

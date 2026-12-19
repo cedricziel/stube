@@ -121,17 +121,19 @@ void main() {
   late BackupPolicy policy;
   late int folderChecks;
   void Function()? whenConditionsRead;
+  void Function()? onSleep;
   late Future<DeviceFolderResult> Function() verify;
   var keyCount = 0;
 
-  LibraryAsset photo(int n, {String? paired}) => LibraryAsset(
-    localId: 'p$n',
-    kind: LibraryKind.photo,
-    originalName: 'IMG_$n.jpg',
-    modifiedAt: _t0.add(Duration(days: n)),
-    takenAt: _t0.add(Duration(days: n)),
-    pairedVideoName: paired,
-  );
+  LibraryAsset photo(int n, {String? paired, DateTime? modified}) =>
+      LibraryAsset(
+        localId: 'p$n',
+        kind: LibraryKind.photo,
+        originalName: 'IMG_$n.jpg',
+        modifiedAt: modified ?? _t0.add(Duration(days: n)),
+        takenAt: _t0.add(Duration(days: n)),
+        pairedVideoName: paired,
+      );
 
   LibraryAsset video(int n) => LibraryAsset(
     localId: 'v$n',
@@ -186,6 +188,12 @@ void main() {
     clock: () => clock,
     sleep: (d) async {
       sleeps.add(d);
+      final hook = onSleep;
+      if (hook != null) {
+        // The run is stopped while it waits: the clock does not move and the wait never ends.
+        hook();
+        return Completer<void>().future;
+      }
       clock = clock.add(d);
     },
   );
@@ -210,6 +218,22 @@ void main() {
   List<String> linkedNames() => [for (final r in linker.requests) r.name];
 
   int stagedFiles() => staging.listSync().whereType<File>().length;
+
+  /// A restart: the ledger file is closed and opened again, as when the app was killed.
+  Future<void> restart() async {
+    await ledger.close();
+    ledger = await BackupLedger.open(
+      NativeDatabase(File('${dir.path}/ledger.sqlite')),
+      _scope,
+    );
+  }
+
+  Future<DateTime?> deadlineOf(String id) async {
+    final at = (await ledger.asset(key(id)))!.retryNotBefore;
+    return at == null
+        ? null
+        : DateTime.fromMillisecondsSinceEpoch(at, isUtc: true);
+  }
 
   Future<int> copiesHeld() async => [
     for (final row in await ledger.uploadQueue('dev-1'))
@@ -241,6 +265,7 @@ void main() {
     policy = const BackupPolicy();
     folderChecks = 0;
     whenConditionsRead = null;
+    onSleep = null;
     keyCount = 0;
     verify = () async {
       folderChecks++;
@@ -856,6 +881,238 @@ void main() {
 
       expect((ended.uploaded, ended.stopReason), (1, null));
       expect((await ledger.asset(key('p2')))!.attempts, 1);
+    });
+  });
+
+  group('across restarts', () {
+    late DateTime start;
+
+    setUp(() {
+      policy = const BackupPolicy(cellular: CellularUse.photos);
+      now = _cellular; // one transfer at a time keeps the order exact
+      start = clock;
+    });
+
+    test(
+      'a_short_wait_cut_off_by_a_cancel_is_kept_and_not_sent_early',
+      () async {
+        library.assetList = [photo(1)];
+        linker.answers.add(const LinkLater(wait: Duration(seconds: 30)));
+        final cancel = Completer<void>();
+        onSleep = cancel.complete;
+
+        final first = await runOnce(cancel: cancel.future);
+
+        final deadline = start.add(const Duration(seconds: 30));
+        expect(first.stopReason, 'cancelled');
+        expect(linker.requests, hasLength(1));
+        expect(await deadlineOf('p1'), deadline);
+
+        // Restarted one millisecond before the time: it waits for that millisecond and is
+        // stopped there, having sent nothing.
+        await restart();
+        clock = deadline.subtract(const Duration(milliseconds: 1));
+        sleeps.clear();
+        final stop = Completer<void>();
+        onSleep = stop.complete;
+        final second = await runOnce(cancel: stop.future);
+        expect(second.stopReason, 'cancelled');
+        expect(sleeps, [const Duration(milliseconds: 1)]);
+        expect(
+          linker.requests,
+          hasLength(1),
+          reason: 'nothing before the deadline',
+        );
+        expect(await deadlineOf('p1'), deadline, reason: 'kept as it was');
+
+        // Restarted at the time: sent at once, with no wait.
+        await restart();
+        clock = deadline;
+        sleeps.clear();
+        onSleep = null;
+        final third = await runOnce();
+        expect((third.uploaded, third.stopReason), (1, null));
+        expect(sleeps, isEmpty);
+        expect(linker.requests, hasLength(2));
+        expect(await deadlineOf('p1'), isNull);
+      },
+    );
+
+    test(
+      'a_long_wait_survives_a_restart_while_the_other_items_go_on',
+      () async {
+        library.assetList = [photo(2), photo(1)];
+        linker.answers.add(const LinkLater(wait: Duration(hours: 1)));
+        final first = await runOnce();
+        final deadline = start.add(const Duration(hours: 1));
+        expect((first.uploaded, first.retryNotBefore), (1, deadline));
+        expect(linkedNames(), ['IMG_2.jpg', 'IMG_1.jpg']);
+
+        await restart();
+        clock = start.add(const Duration(minutes: 10));
+        library.assetList = [photo(3), photo(2), photo(1)];
+        final second = await runOnce();
+
+        expect(second.uploaded, 1, reason: 'the new photo');
+        expect(linkedNames().skip(2), [
+          'IMG_3.jpg',
+        ], reason: 'the waiting one is not sent');
+        expect(second.retryNotBefore, deadline);
+        expect(await status('p2'), anyOf('uploading', 'linking'));
+        expect(await deadlineOf('p2'), deadline);
+
+        await restart();
+        clock = deadline.subtract(const Duration(milliseconds: 1));
+        // A millisecond early the run waits for it and is stopped there, having sent nothing.
+        final stop = Completer<void>();
+        onSleep = stop.complete;
+        sleeps.clear();
+        final before = await runOnce(cancel: stop.future);
+        expect(before.uploaded, 0);
+        expect(sleeps, [const Duration(milliseconds: 1)]);
+        expect(linker.requests, hasLength(3));
+        expect(await deadlineOf('p2'), deadline);
+        onSleep = null;
+
+        await restart();
+        clock = deadline;
+        final atTheTime = await runOnce();
+        expect(atTheTime.uploaded, 1);
+        expect(linkedNames().last, 'IMG_2.jpg');
+        expect(atTheTime.retryNotBefore, isNull);
+      },
+    );
+
+    test('an_edited_item_is_a_new_generation_and_does_not_wait', () async {
+      library.assetList = [photo(1)];
+      linker.answers.add(const LinkLater(wait: Duration(hours: 1)));
+      await runOnce();
+      expect(await deadlineOf('p1'), isNotNull);
+
+      await restart();
+      clock = start.add(const Duration(minutes: 1));
+      library.assetList = [
+        photo(1, modified: _t0.add(const Duration(days: 99))),
+      ];
+      final ended = await runOnce();
+
+      expect((ended.uploaded, ended.retryNotBefore), (1, null));
+      expect(linker.requests, hasLength(2));
+      expect(await deadlineOf('p1'), isNull);
+    });
+
+    test(
+      'a_wait_is_kept_when_the_run_is_cancelled_before_it_can_send_again',
+      () async {
+        library.assetList = [photo(1)];
+        linker.answers.add(const LinkLater(wait: Duration(hours: 1)));
+        await runOnce();
+        await restart();
+
+        final ended = await runOnce(cancel: Future<void>.value());
+
+        expect(ended.stopReason, 'cancelled');
+        expect(linker.requests, hasLength(1));
+        expect(await deadlineOf('p1'), start.add(const Duration(hours: 1)));
+      },
+    );
+
+    test('a_full_store_pauses_scheduled_runs_until_its_recheck_time', () async {
+      library.assetList = [photo(1)];
+      linker.answers.add(const LinkStorageFull(StorageScope.household));
+      final first = await runOnce(origin: RunOrigin.scheduled);
+      expect(first.stopReason, 'storage-full');
+      final recheck = start.add(const Duration(hours: 6));
+      final pause = (await ledger.storagePause('dev-1'))!;
+      expect((pause.scope, pause.recheckAt), (StorageScope.household, recheck));
+
+      await restart();
+      clock = recheck.subtract(const Duration(milliseconds: 1));
+      final checks = folderChecks;
+      final scans = library.enumerations;
+      final held = await runOnce(origin: RunOrigin.scheduled);
+
+      expect(held.stopReason, 'storage-full');
+      expect(held.storageFull!.scope, StorageScope.household);
+      expect(held.storageFull!.recheckAfter, const Duration(milliseconds: 1));
+      expect(folderChecks, checks, reason: 'Files is not asked');
+      expect(library.enumerations, scans);
+      expect(linker.requests, hasLength(1));
+      expect(await ledger.storagePause('dev-1'), isNotNull);
+
+      await restart();
+      clock = recheck;
+      final again = await runOnce(origin: RunOrigin.scheduled);
+      expect((again.uploaded, again.stopReason), (1, null));
+      expect(await ledger.storagePause('dev-1'), isNull);
+    });
+
+    test(
+      'a_run_the_person_asked_for_tries_again_and_ends_the_pause_when_it_works',
+      () async {
+        library.assetList = [photo(1)];
+        linker.answers.add(const LinkStorageFull(StorageScope.account));
+        await runOnce(origin: RunOrigin.scheduled);
+        await restart();
+        clock = start.add(const Duration(minutes: 5));
+
+        final asked = await runOnce();
+
+        expect((asked.uploaded, asked.stopReason), (1, null));
+        expect(await ledger.storagePause('dev-1'), isNull);
+      },
+    );
+
+    test('a_run_the_person_asked_for_renews_the_pause_when_the_store_is_still_full', () async {
+      library.assetList = [photo(1)];
+      linker.answers.addAll([
+        const LinkStorageFull(StorageScope.account),
+        const LinkStorageFull(StorageScope.instance),
+      ]);
+      await runOnce(origin: RunOrigin.scheduled);
+      await restart();
+      clock = start.add(const Duration(hours: 1));
+
+      final asked = await runOnce();
+
+      expect(asked.stopReason, 'storage-full');
+      expect(asked.storageFull!.scope, StorageScope.instance);
+      final pause = (await ledger.storagePause('dev-1'))!;
+      expect(pause.scope, StorageScope.instance);
+      expect(pause.recheckAt, clock.add(const Duration(hours: 6)));
+    });
+
+    test(
+      'a_pause_past_its_time_is_forgotten_at_the_start_of_the_next_run',
+      () async {
+        library.assetList = [photo(1)];
+        await ledger.pauseForStorage(
+          'dev-1',
+          StorageScope.account,
+          recheckAt: start.subtract(const Duration(minutes: 1)),
+        );
+
+        final ended = await runOnce(origin: RunOrigin.scheduled);
+
+        expect((ended.uploaded, ended.stopReason), (1, null));
+        expect(await ledger.storagePause('dev-1'), isNull);
+      },
+    );
+
+    test('a_paused_run_stops_on_a_cancel_before_it_reads_the_pause', () async {
+      await ledger.pauseForStorage(
+        'dev-1',
+        StorageScope.account,
+        recheckAt: start.add(const Duration(hours: 1)),
+      );
+
+      final ended = await runOnce(
+        origin: RunOrigin.scheduled,
+        cancel: Future<void>.value(),
+      );
+
+      expect(ended.stopReason, 'cancelled');
+      expect(ended.storageFull, isNull);
     });
   });
 

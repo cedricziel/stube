@@ -116,12 +116,13 @@ Schema migration: drift migrations, forward-only. A database whose `user_version
 
 Components (Photos app, `lib/backup/`): `LibrarySource` (platform asset enumeration via `photo_manager`), `BackupLedger` (drift, its own database), `BackupPlanner` (decides what to do next under the policy), `Uploader` (blob-storage's resumable client plus background transfer), `FilesTarget` (files module calls), `BackupScheduler` (per platform, D7, D8).
 
-Ledger (schema version 1):
+Ledger (schema version 2; version 1 files are upgraded in place, see below):
 
 ```sql
 CREATE TABLE device (id TEXT PRIMARY KEY, server TEXT NOT NULL, account TEXT NOT NULL, household TEXT NOT NULL,
   name TEXT NOT NULL, root_folder_id TEXT,             -- stube:files:folder:<uuid> of Photos/<device name>
-  created_at INTEGER NOT NULL);
+  created_at INTEGER NOT NULL,
+  storage_scope TEXT, storage_recheck_at INTEGER);     -- v2: a 507 pause: the scope and the first time a scheduled run may try again
 CREATE TABLE asset (local_id TEXT NOT NULL, resource TEXT NOT NULL,   -- 'photo' | 'video' | 'paired_video' | 'alternate'
   device_id TEXT NOT NULL, modified_at INTEGER NOT NULL, size INTEGER, blake3 TEXT,
   status TEXT NOT NULL CHECK (status IN ('pending','hashing','uploading','linking','done','skipped','failed')),
@@ -129,12 +130,16 @@ CREATE TABLE asset (local_id TEXT NOT NULL, resource TEXT NOT NULL,   -- 'photo'
   upload_blake3 TEXT, upload_size INTEGER,           -- the content upload_url/idem_key belong to; blake3/size are the latest fresh hash
   file_id TEXT, file_name TEXT,
   file_blake3 TEXT, file_size INTEGER,               -- the content the Files link holds: set at done, kept when a modification resets the row
-  taken_at INTEGER, PRIMARY KEY (device_id, local_id, resource));
+  taken_at INTEGER,
+  retry_not_before INTEGER,                          -- v2: the server asked not to be sent this before then (429/503, or the backoff)
+  PRIMARY KEY (device_id, local_id, resource));
 CREATE TABLE run (id INTEGER PRIMARY KEY, started_at INTEGER, ended_at INTEGER, trigger TEXT,
   uploaded INTEGER, skipped INTEGER, failed INTEGER, bytes INTEGER, stop_reason TEXT);
 ```
 
 `file_blake3` and `file_size` amend schema v1 in place (the ledger is unshipped, as with `upload_blake3`): content, not metadata, decides whether a changed asset needs a new upload, so the engine compares a fresh hash with `file_blake3` and keeps the existing Files link when they are equal.
+
+Schema 2 adds the three nullable columns above and nothing else: the upgrade is `ALTER TABLE ... ADD COLUMN` in the same transaction as the version change, so every row of a version 1 file stays as it was with no wait and no pause, and a file whose upgrade fails keeps its old version. `retry_not_before` belongs to the row's current state and content: any change of state (hashing, uploading, linking, done, skipped, a counted failure, a release, a claim that was lost) and any rescan that changes `modified_at` clears it, so a new generation never inherits a wait, and the write that sets it names the generation it was made for and is refused for another. A run reads it when it loads the rows an earlier run left: a row before its time is not sent (one more than the run is willing to sit out is left and reported, the others wait in the run), a row at or after its time goes at once. A 507 stores `storage_scope` and `storage_recheck_at` (six hours unless the Files side said otherwise): a scheduled run before that time ends at once with `storage-full` and asks neither Files nor the library; a run the person asked for tries once more, ends the pause when a file goes through and renews it when the answer is the same; a pause past its time is dropped at the start of the next run.
 
 Per asset resource, the pipeline is:
 

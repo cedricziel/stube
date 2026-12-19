@@ -135,6 +135,16 @@ A 507 `urn:stube:problem:insufficient-storage` SHALL pause backup and name the e
 - **WHEN** an upload creation answers 507 `urn:stube:problem:insufficient-storage` with `scope: "account"`
 - **THEN** backup pauses with "Your storage is full", lists the number of items waiting, and retries after 6 hours or on "Retry"
 
+#### Scenario: A wait the server asked for outlasts a restart
+
+- **WHEN** a 429 or 503 asked to wait before one item is sent again and the app is closed or killed before that time
+- **THEN** the next run does not send that item before the time (and does at the time), sends the other items it may, and an item whose content changed since waits for nothing
+
+#### Scenario: A full store stays paused across a restart
+
+- **WHEN** a 507 paused backup and the app restarts before the recheck time
+- **THEN** a scheduled run ends at once naming the scope, without reading the library or asking Files, a run the person asks for tries again, and the pause ends when a file goes through or its time has passed
+
 #### Scenario: File above the server limit
 
 - **WHEN** creating an upload for a 70 GiB video answers 413 `urn:stube:problem:payload-too-large`
