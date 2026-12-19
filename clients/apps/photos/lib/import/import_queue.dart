@@ -110,6 +110,23 @@ final class StepIdentity {
   );
 }
 
+/// The item and step a batch-level check is run for: a write the check makes
+/// because of what it found applies only while the item is still that one, in
+/// that step.
+final class ItemGuard {
+  /// A guard for [itemId] as [identity] names it, in [state].
+  const ItemGuard(this.itemId, this.identity, {this.state = 'linking'});
+
+  /// The item.
+  final String itemId;
+
+  /// What the step began with.
+  final StepIdentity identity;
+
+  /// The state the item must still be in.
+  final String state;
+}
+
 /// What stands between a step and its request.
 enum SendClaimKind {
   /// Send; [SendClaim.key] is the key of the body.
@@ -629,13 +646,15 @@ final class ImportQueue {
   /// were claimed for. Only then does a claim say [SendClaimKind.go], and for a
   /// create it records the folder the body is addressed to and draws the rename
   /// key when the body needs one. Every request of a step, follow-ups included,
-  /// is claimed again.
+  /// is claimed again. With [peek] it only says whether the request would go
+  /// and writes nothing.
   Future<SendClaim> claimStep(
     String itemId, {
     required StepIdentity identity,
     required String from,
     required DateTime now,
     CreateBody? body,
+    bool peek = false,
   }) => _tx(() async {
     final row = await _requireItem(itemId);
     final owner = await batch(row.batchId);
@@ -676,6 +695,8 @@ final class ImportQueue {
     if (claimed != null && claimed != identity.folder) {
       return SendClaim._(SendClaimKind.reconcile, oldParent: claimed);
     }
+    // A peek only asks whether a send would go, and writes nothing.
+    if (peek) return const SendClaim._(SendClaimKind.go);
     var key = body == CreateBody.fail ? row.createKey : row.createKeyRename;
     if (key == null) {
       key = await _freshKey(const {});
@@ -1146,17 +1167,29 @@ final class ImportQueue {
   /// none is now). A check that finished after the folder was replaced says
   /// nothing about the replacement, so it writes nothing, exactly as a late
   /// success is refused by [useLandingFolder]. A hold for another reason is
-  /// never replaced either. Returns whether the hold was written.
+  /// never replaced either. With [onlyFor] the hold is written only while that
+  /// item is still the one, in the step, that asked for the check: a check an
+  /// item began and that finished after the item was replaced says nothing about
+  /// the replacement. Returns whether the hold was written.
   Future<bool> holdForLandingFolder(
     String batchId, {
     required String? checkedFolder,
     required String reason,
     required DateTime now,
+    ItemGuard? onlyFor,
   }) => _tx(() async {
     final batch =
         await this.batch(batchId) ?? (throw const ImportUnknownBatch());
     final recorded = await landingFolder(batch.householdId);
     if (recorded?.folderId != checkedFolder) return false;
+    if (onlyFor != null) {
+      final row = await _requireItem(onlyFor.itemId);
+      if (row.batchId != batchId ||
+          !_sameItem(row, batch, onlyFor.identity) ||
+          row.state != onlyFor.state) {
+        return false;
+      }
+    }
     return _hold(batch, reason: reason, now: now);
   });
 

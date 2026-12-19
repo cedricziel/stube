@@ -163,13 +163,23 @@ final class FakeFilesLinks implements FilesLinks {
     );
   }
 
+  /// Children per page; null answers a folder in one page.
+  int? pageSize;
+
+  /// The 1-based page whose request fails, and the one answered as truncated.
+  int? failOnPage;
+  int? truncateOnPage;
+
+  /// Every page claims a page after it.
+  bool endlessPages = false;
+
   @override
-  Future<List<LinkedNode>> children(String folderId) async {
+  Future<ChildrenPage> children(String folderId, {String? cursor}) async {
     reads.add('children:$folderId');
     if (childrenForbidden) throw const RemoteAccessDenied();
     if (childrenFail) throw const RemoteFailure();
     await afterCall?.call('children');
-    return [
+    final all = [
       for (final e in nodes.entries)
         if (e.value.parent == folderId)
           LinkedNode(
@@ -179,5 +189,17 @@ final class FakeFilesLinks implements FilesLinks {
             blake3: e.value.blake3,
           ),
     ];
+    final page = cursor == null ? 1 : int.parse(cursor);
+    if (page == failOnPage) throw const RemoteFailure();
+    final size = pageSize;
+    final from = size == null ? 0 : (page - 1) * size;
+    final to = size == null ? all.length : (from + size).clamp(0, all.length);
+    final nodes0 = all.sublist(from.clamp(0, all.length), to);
+    final more = endlessPages || (size != null && to < all.length);
+    return ChildrenPage(
+      nodes0,
+      next: more ? '${page + 1}' : null,
+      truncated: page == truncateOnPage,
+    );
   }
 }
