@@ -176,6 +176,17 @@ void main() {
     expect(section, contains('Not hidden'));
     expect(section, contains('anything you can see in the picture'));
     expect(section, contains('It never sends the original in its place'));
+    for (final why in [
+      'Supported JPEG photos only',
+      'HEIC',
+      'motion clip',
+      'depth map',
+      'HDR gain map',
+      'colour profile the app does not know',
+      'optional ID field is dropped',
+    ]) {
+      expect(section, contains(why));
+    }
     expect(section, contains('deletes the downloaded original before'));
     expect(section, contains('Save to device'));
   });

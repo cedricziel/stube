@@ -43,8 +43,10 @@ String? photosSendCopyFailureMessage(
   return switch (status) {
     PhotosSendCopyStatus.metadataNotRemoved =>
       'Metadata could not be removed from this photo, so nothing was shared. '
-          'Only JPEG photos with a standard colour profile are supported. Turn '
-          'off "Remove metadata" to send the original instead.',
+          'This works for supported JPEG photos only: other formats, and photos '
+          'with a motion clip, a depth map, an HDR gain map or an unusual '
+          'colour profile, cannot be rewritten safely. Turn off "Remove '
+          'metadata" to send the original instead.',
     PhotosSendCopyStatus.tooLarge =>
       'This photo is too large to $what. $nothing',
     PhotosSendCopyStatus.unavailable =>
@@ -72,8 +74,11 @@ const photosRemoveMetadataQuestion =
     'camera and its settings, and any caption or rating. Kept: the picture '
     'itself, unchanged, and its orientation. Anything you can see in the '
     'picture, such as places, signs or people, stays visible. This works for '
-    'JPEG photos only; for any other kind nothing is sent. Nothing is sent '
-    'until you pick an app or a person in the next step.';
+    'supported JPEG photos only. Other formats, such as HEIC, are not '
+    'supported, and many phone photos carry a motion clip, a depth map or an '
+    'HDR gain map, or an unusual colour profile, which the app cannot rewrite '
+    'safely. For any of these nothing is sent. Nothing is sent until you pick '
+    'an app or a person in the next step.';
 
 /// The words for a copy that landed on the device.
 const photosSavedMessage = 'Saved to your Photos library, unchanged.';
@@ -327,7 +332,7 @@ class PhotosSendCopyPanel extends StatelessWidget {
         child: Material(
           key: const ValueKey('photos-send-copy-panel'),
           elevation: tokens.space1,
-          child: Padding(
+          child: SingleChildScrollView(
             padding: EdgeInsets.all(tokens.space4),
             child: content,
           ),
@@ -356,7 +361,9 @@ class PhotosSendCopyPanel extends StatelessWidget {
         StubeSwitchTile(
           key: const ValueKey('photos-send-copy-remove-metadata'),
           title: 'Remove metadata (JPEG only)',
-          subtitle: 'Off: the original is sent, unchanged.',
+          subtitle:
+              'Supported JPEG photos only. Off: the original is sent, '
+              'unchanged.',
           value: controller.removeMetadata,
           onChanged: controller.setRemoveMetadata,
         ),

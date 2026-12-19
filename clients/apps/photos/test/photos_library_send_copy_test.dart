@@ -515,6 +515,39 @@ void main() {
     );
 
     testWidgets(
+      'on a small screen at a large text size the explanation scrolls to the buttons',
+      (tester) async {
+        tester.view.physicalSize = const Size(320, 480);
+        tester.view.devicePixelRatio = 1;
+        tester.platformDispatcher.textScaleFactorTestValue = 2;
+        addTearDown(tester.view.reset);
+        addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+        await open(tester);
+        await ask(tester);
+
+        await tester.ensureVisible(remove);
+        // The row is taller than the screen at this size, so its centre is out of reach.
+        await tester.tapAt(tester.getTopLeft(remove) + const Offset(24, 24));
+        await tester.pump();
+        expect(tester.widget<StubeSwitchTile>(remove).value, isTrue);
+
+        final confirmButton = find.byKey(
+          const ValueKey('photos-send-copy-confirm'),
+        );
+        await tester.ensureVisible(confirmButton);
+        await tester.pump();
+        expect(confirmButton, findsOneWidget);
+        expect(
+          tester.getRect(confirmButton).bottom,
+          lessThanOrEqualTo(tester.view.physicalSize.height),
+          reason: 'the button can be scrolled into view',
+        );
+        expect(tester.takeException(), isNull, reason: 'nothing overflows');
+        expect(find.text(photosRemoveMetadataQuestion), findsOneWidget);
+      },
+    );
+
+    testWidgets(
       'turning it on says what is removed, what is kept and what stays visible',
       (tester) async {
         await open(tester);
@@ -531,7 +564,13 @@ void main() {
           'caption or rating',
           'orientation',
           'stays visible',
-          'JPEG photos only',
+          'supported JPEG photos only',
+          'HEIC',
+          'motion clip',
+          'depth map',
+          'HDR gain map',
+          'colour profile',
+          'nothing is sent',
         ]) {
           expect(photosRemoveMetadataQuestion, contains(word));
         }
@@ -612,6 +651,11 @@ void main() {
 
       expect(find.textContaining('nothing was shared'), findsOneWidget);
       expect(find.textContaining('Turn off "Remove metadata"'), findsOneWidget);
+      expect(
+        find.textContaining('supported JPEG photos only'),
+        findsOneWidget,
+        reason: 'the failure says why, not only that',
+      );
       expect(sharer.shared, isEmpty);
       expect(Directory('${root.path}/stube-send-copy').listSync(), isEmpty);
     });
