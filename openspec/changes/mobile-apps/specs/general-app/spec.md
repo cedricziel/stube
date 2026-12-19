@@ -325,7 +325,7 @@ On iOS, General SHALL accept `dev.stube.general:/open?url=<percent-encoded web U
 
 #### Scenario: Link that is not a Hub link
 
-- **WHEN** the link has a host, another path, no `url`, more than one `url`, a fragment or another parameter, or its `url` is not a web address
+- **WHEN** the link is not in the exact shape the Android review also requires (see "The app's own link is reviewed before it opens"): a host, another path, no `url`, more than one `url`, a fragment or another parameter, an address that is not percent-encoded once, malformed escapes or UTF-8, a space or control character, or more than 2048 decoded characters; or its `url` is not a web address
 - **THEN** Hub opens nothing, sends nothing anywhere and says the link is not one Hub can open, without repeating it
 
 #### Scenario: Link that the server side refuses
