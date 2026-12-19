@@ -19,8 +19,9 @@ import io.flutter.plugin.common.MethodChannel
  * phone is charging. It reads state, asks for no permission and changes nothing.
  *
  * Reading the network needs `ACCESS_NETWORK_STATE`, a normal permission granted at install
- * that this app's manifest does not declare yet; without it the network is unreadable, which
- * the policy takes as no network (nothing is sent) and never as Wi-Fi. A source that throws
+ * (no prompt) that the manifest declares for this reason only; if it is ever denied or the
+ * system throws, the network is unreadable, which the policy takes as no network (nothing is
+ * sent) and never as Wi-Fi (see [NetworkAccess.read]). A source that throws
  * ends the same way, and a failure of the whole call reaches Dart as a fixed code and the
  * exception's class name, never its message.
  */
@@ -64,35 +65,29 @@ class DeviceConditionsPlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
         }
     }
 
-    private fun networkOf(app: Context): NetworkReading {
-        if (app.checkSelfPermission(Manifest.permission.ACCESS_NETWORK_STATE) !=
-            PackageManager.PERMISSION_GRANTED
-        ) {
-            return NetworkReading.Unreadable
+    private fun networkOf(app: Context): NetworkReading = NetworkAccess.read(
+        permissionGranted = app.checkSelfPermission(Manifest.permission.ACCESS_NETWORK_STATE) ==
+            PackageManager.PERMISSION_GRANTED,
+    ) {
+        val manager = app.getSystemService(ConnectivityManager::class.java)
+            ?: return@read NetworkReading.Unreadable
+        val network = manager.activeNetwork ?: return@read NetworkReading.Disconnected
+        val capabilities = manager.getNetworkCapabilities(network)
+            ?: return@read NetworkReading.Disconnected
+        val transports = buildSet {
+            if (capabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) add(Transport.WIFI)
+            if (capabilities.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)) add(Transport.CELLULAR)
+            if (capabilities.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)) add(Transport.ETHERNET)
+            if (capabilities.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) add(Transport.VPN)
+            if (capabilities.hasTransport(NetworkCapabilities.TRANSPORT_BLUETOOTH)) add(Transport.BLUETOOTH)
         }
-        return try {
-            val manager = app.getSystemService(ConnectivityManager::class.java)
-                ?: return NetworkReading.Unreadable
-            val network = manager.activeNetwork ?: return NetworkReading.Disconnected
-            val capabilities = manager.getNetworkCapabilities(network)
-                ?: return NetworkReading.Disconnected
-            val transports = buildSet {
-                if (capabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) add(Transport.WIFI)
-                if (capabilities.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)) add(Transport.CELLULAR)
-                if (capabilities.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)) add(Transport.ETHERNET)
-                if (capabilities.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) add(Transport.VPN)
-                if (capabilities.hasTransport(NetworkCapabilities.TRANSPORT_BLUETOOTH)) add(Transport.BLUETOOTH)
-            }
-            NetworkReading.Connected(
-                hasInternet = capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET),
-                transports = transports,
-                notMetered = capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED),
-                notRoaming = capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_ROAMING),
-                dataSaver = dataSaverOf(manager),
-            )
-        } catch (e: RuntimeException) {
-            NetworkReading.Unreadable
-        }
+        NetworkReading.Connected(
+            hasInternet = capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET),
+            transports = transports,
+            notMetered = capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED),
+            notRoaming = capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_ROAMING),
+            dataSaver = dataSaverOf(manager),
+        )
     }
 
     private fun dataSaverOf(manager: ConnectivityManager): DataSaver = try {

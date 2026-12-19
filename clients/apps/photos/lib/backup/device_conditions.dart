@@ -12,8 +12,8 @@ abstract interface class DeviceConditionsBridge {
   /// `link` (`wifi`, `cellular` or `none`), `expensive`, `constrained` (booleans: the path is
   /// expensive, as a mobile link or a personal hotspot is, and Low Data Mode is on),
   /// `lowPowerMode` (boolean: Low Power Mode, Battery Saver) and `battery` (`charging`, `full`,
-  /// `unplugged` or `unknown`), and, on a platform that can say it (Android), `roaming`
-  /// (boolean: the mobile link roams).
+  /// `unplugged` or `unknown`), and, on Android, `platform` (`android`) and `roaming` (boolean:
+  /// the mobile link roams).
   Future<Object?> read();
 }
 
@@ -52,9 +52,10 @@ const unknownDeviceConditions = DeviceConditions(
 ///
 /// Roaming is only what the platform says. An answer without a `roaming` key comes from a
 /// platform with no signal for it (iOS): none is claimed and the policy's roaming guard does not
-/// apply there. Where the key is present (Android) a boolean is taken as it is, and anything
-/// else (the platform could not tell) as roaming. Only a mobile link roams, whatever the key
-/// says.
+/// apply there. An Android answer (`platform` is `android`) always has the signal, so one
+/// without the key is a broken answer and counts as roaming: it can never authorize mobile
+/// data. Where the key is present a boolean is taken as it is, and anything else (the platform
+/// could not tell) as roaming. Only a mobile link roams, whatever the key says.
 DeviceConditions conditionsFromPlatform(Object? answer) {
   if (answer is! Map) return unknownDeviceConditions;
   final link = switch (answer['link']) {
@@ -67,7 +68,9 @@ DeviceConditions conditionsFromPlatform(Object? answer) {
       link: link,
       metered: answer['expensive'] != false,
       constrained: answer['constrained'] != false,
-      roaming: answer.containsKey('roaming') && answer['roaming'] != false,
+      roaming:
+          (answer['platform'] == 'android' || answer.containsKey('roaming')) &&
+          answer['roaming'] != false,
     ),
     batterySaver: answer['lowPowerMode'] != false,
     charging: switch (answer['battery']) {

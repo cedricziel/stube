@@ -195,6 +195,62 @@ void main() {
         }
       });
 
+      test(
+        'an_android_answer_without_the_roaming_key_cannot_authorize_cellular',
+        () {
+          for (final policy in [
+            const BackupPolicy(cellular: CellularUse.photos),
+            allowed,
+          ]) {
+            final conditions = conditionsFromPlatform({
+              ..._payload(link: 'cellular', expensive: true),
+              'platform': 'android',
+            });
+
+            expect(conditions.network.isRoaming, isTrue);
+            expect(_decide(conditions, policy: policy), BackupDecision.roaming);
+            expect(
+              _decide(conditions, policy: policy, origin: RunOrigin.explicit),
+              BackupDecision.roaming,
+            );
+          }
+        },
+      );
+
+      test(
+        'an_android_answer_that_says_it_is_not_roaming_follows_the_policy',
+        () {
+          final conditions = conditionsFromPlatform({
+            ..._payload(link: 'cellular', expensive: true),
+            'platform': 'android',
+            'roaming': false,
+          });
+
+          expect(_decide(conditions, policy: allowed), BackupDecision.proceed);
+        },
+      );
+
+      test('an_android_wifi_without_the_roaming_key_is_still_wifi', () {
+        final conditions = conditionsFromPlatform({
+          ..._payload(),
+          'platform': 'android',
+        });
+
+        expect(_decide(conditions), BackupDecision.proceed);
+      });
+
+      test('an_ios_answer_without_the_key_keeps_its_meaning', () {
+        for (final platform in [null, 'ios']) {
+          final conditions = conditionsFromPlatform({
+            ..._payload(link: 'cellular', expensive: true),
+            'platform': ?platform,
+          });
+
+          expect(conditions.network.isRoaming, isFalse, reason: '$platform');
+          expect(_decide(conditions, policy: allowed), BackupDecision.proceed);
+        }
+      });
+
       test('wifi_does_not_roam_whatever_the_flag_says', () {
         final conditions = conditionsFromPlatform({
           ..._payload(),

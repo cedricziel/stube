@@ -17,6 +17,13 @@
     <uses-permission
         android:name="android.permission.READ_EXTERNAL_STORAGE"
         android:maxSdkVersion="32"/>
+    <!-- Backup only (mobile-apps D7): the policy needs to know whether the phone is
+         on Wi-Fi or mobile data, on a metered or roaming network or under Data Saver, and
+         Android tells an app that only through ConnectivityManager, which needs this
+         ordinary install-time permission (no runtime prompt, no location, no phone state,
+         no Wi-Fi details). Without it the app reads the network as unknown, which the
+         policy takes as no network: nothing is sent. -->
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
     <!-- Nothing of this app is backed up: the refresh token lives in
          Keystore-backed storage whose key never leaves the device (design D3).
          allowBackup is off, which on Android 11 and older already disables both

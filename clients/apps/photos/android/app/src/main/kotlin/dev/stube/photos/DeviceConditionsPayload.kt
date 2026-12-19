@@ -38,6 +38,23 @@ sealed interface NetworkReading {
     ) : NetworkReading
 }
 
+/** Where the network reading comes from, and what happens when it cannot be had. */
+object NetworkAccess {
+    /**
+     * Fails closed: without [permissionGranted] (`ACCESS_NETWORK_STATE`) the system is not asked
+     * and the network is [NetworkReading.Unreadable]; a [read] that throws (a revoked
+     * permission, a missing service) is the same. Neither is ever read as a link.
+     */
+    fun read(permissionGranted: Boolean, read: () -> NetworkReading): NetworkReading {
+        if (!permissionGranted) return NetworkReading.Unreadable
+        return try {
+            read()
+        } catch (e: RuntimeException) {
+            NetworkReading.Unreadable
+        }
+    }
+}
+
 /** The battery state in the words Dart's `conditionsFromPlatform` reads. */
 enum class BatteryReading(val wire: String) {
     CHARGING("charging"),
@@ -48,7 +65,8 @@ enum class BatteryReading(val wire: String) {
 
 /**
  * The answer of the `read` call, in the words Dart's `conditionsFromPlatform` reads (the same
- * channel and keys as iOS, plus `roaming`, which Android can say). Whatever the system did not
+ * channel and keys as iOS, plus `roaming`, which Android can say, and `platform`, which tells
+ * Dart that a missing `roaming` is a broken answer and not iOS's "no signal"). Whatever the system did not
  * say is taken the cautious way: nothing here reads as permission to send.
  */
 object DeviceConditionsPayload {
@@ -88,6 +106,7 @@ object DeviceConditionsPayload {
             roaming = link == "cellular" && !network.notRoaming
         }
         return mapOf(
+            "platform" to "android",
             "link" to link,
             "expensive" to expensive,
             "constrained" to constrained,

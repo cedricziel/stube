@@ -170,7 +170,7 @@ class DeviceConditionsPayloadTest {
     @Test
     fun the_answer_holds_exactly_the_keys_dart_reads() {
         assertEquals(
-            setOf("link", "expensive", "constrained", "roaming", "lowPowerMode", "battery"),
+            setOf("platform", "link", "expensive", "constrained", "roaming", "lowPowerMode", "battery"),
             make(connected(Transport.WIFI)).keys,
         )
     }
@@ -183,5 +183,64 @@ class DeviceConditionsPayloadTest {
         assertTrue(answer["constrained"] as Boolean)
         assertTrue(answer["lowPowerMode"] as Boolean)
         assertFalse(answer["battery"] == "charging" || answer["battery"] == "full")
+    }
+
+    @Test
+    fun the_answer_says_it_comes_from_android_so_a_missing_roaming_key_cannot_pass() {
+        for (network in listOf(
+            connected(Transport.WIFI),
+            connected(Transport.CELLULAR, notMetered = false),
+            NetworkReading.Disconnected,
+            NetworkReading.Unreadable,
+        )) {
+            val answer = make(network)
+            assertEquals("android", answer["platform"])
+            assertTrue("roaming is always said", answer.containsKey("roaming"))
+            assertTrue(answer["roaming"] is Boolean)
+        }
+    }
+
+    @Test
+    fun a_denied_permission_is_an_unreadable_network_and_the_source_is_not_asked() {
+        var asked = 0
+        val reading = NetworkAccess.read(permissionGranted = false) {
+            asked++
+            connected(Transport.WIFI)
+        }
+        assertEquals(NetworkReading.Unreadable, reading)
+        assertEquals(0, asked)
+    }
+
+    @Test
+    fun a_granted_permission_returns_what_the_source_says() {
+        val wifi = connected(Transport.WIFI)
+        assertEquals(wifi, NetworkAccess.read(permissionGranted = true) { wifi })
+        assertEquals(
+            NetworkReading.Disconnected,
+            NetworkAccess.read(permissionGranted = true) { NetworkReading.Disconnected },
+        )
+    }
+
+    @Test
+    fun a_source_that_throws_is_an_unreadable_network_not_a_crash_and_not_wifi() {
+        for (failure in listOf<RuntimeException>(
+            SecurityException("revoked"),
+            IllegalStateException(),
+            NullPointerException(),
+        )) {
+            assertEquals(
+                NetworkReading.Unreadable,
+                NetworkAccess.read(permissionGranted = true) { throw failure },
+            )
+        }
+    }
+
+    @Test
+    fun a_denied_network_never_reads_as_a_link_in_the_answer() {
+        val answer = make(NetworkAccess.read(permissionGranted = false) { connected(Transport.WIFI) })
+        assertEquals("none", answer["link"])
+        assertEquals(true, answer["expensive"])
+        assertEquals(true, answer["constrained"])
+        assertEquals(true, answer["roaming"])
     }
 }
