@@ -137,6 +137,15 @@ verification remains **PENDING**.
 - **Order.** Items come newest first. On Android the order is by when each item
   entered MediaStore, so it is approximate; check a photo taken long ago and
   saved today.
+- **Android permission flow (PENDING, never run on a device).** Nothing prompts
+  on launch or during a scan. From the explanation dialog, "Not now" raises no
+  system prompt; "Continue" raises the media prompt and then the location one.
+  Check: allow all plus location (photos back up with their GPS EXIF intact:
+  compare a backed-up file's bytes and BLAKE3 with the original); allow selected
+  items only on Android 14 or newer (only those are listed and the summary says
+  so); allow media but refuse location (videos back up, photos wait and the
+  summary says so); deny (nothing backs up and the summary says so); on Android
+  12 and older the storage prompt appears instead of the media prompts.
 - **Android volumes (PENDING, nothing here has been compiled or run on a
   device).** `MediaStoreBridgePlugin.kt` lists `getExternalVolumeNames` with
   `getVersion(volume)` and reads each volume's photos and videos. With an SD
