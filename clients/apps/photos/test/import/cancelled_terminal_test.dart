@@ -599,5 +599,136 @@ void main() {
       expect(r.plannerServer.lookups, isEmpty);
       expect(r.plannerServer.checks, isEmpty);
     });
+
+    group('restage and retry meet a held call and a cancel', () {
+      Future<void> stageForPlanner(String id, List<int> bytes) async {
+        r.plannerSource.files['$id.bin'] = bytes;
+        await q.addItem(
+          id: id,
+          batchId: 'b1',
+          part: 'single',
+          stagedName: '$id.bin',
+          displayName: 'IMG_$id.jpg',
+          mediaType: 'image/jpeg',
+          size: bytes.length,
+        );
+      }
+
+      Future<void> readHeld() async {
+        for (var i = 0; i < 400 && r.plannerSource.opened.isEmpty; i++) {
+          await Future<void>.delayed(const Duration(milliseconds: 5));
+        }
+        expect(r.plannerSource.opened, isNotEmpty, reason: 'the read is held');
+      }
+
+      test(
+        'a_restage_after_the_cancel_is_refused_while_the_create_is_held',
+        () async {
+          final server = MiniUploadServer();
+          final sources = BytesSources({'i1.bin': bytesOf(1)});
+          final release = server.hold(creation);
+          final pending = realUploader(
+            q,
+            server,
+            sources,
+            now: () => r.clock,
+          ).upload('i1');
+          await server.held!.future;
+          await cancel();
+          final afterCancel = await raw('i1');
+
+          // The person's retry arrives after the cancel, while the create is held.
+          await expectLater(
+            q.restage('i1', size: 1),
+            throwsA(isA<ImportBatchCancelled>()),
+          );
+          expect(await q.retryPart('i1'), isFalse);
+          release();
+          final outcome = await pending;
+
+          expect(outcome.step, isNot(UploadStep.uploaded));
+          expect(await raw('i1'), afterCancel, reason: 'nothing written after');
+          expect(server.seen.where((s) => s.method == 'PATCH'), isEmpty);
+        },
+      );
+
+      test(
+        'a_restage_before_the_cancel_leaves_nothing_for_the_late_save',
+        () async {
+          final server = MiniUploadServer();
+          final sources = BytesSources({'i1.bin': bytesOf(1)});
+          final release = server.hold(creation);
+          final pending = realUploader(
+            q,
+            server,
+            sources,
+            now: () => r.clock,
+          ).upload('i1');
+          await server.held!.future;
+
+          await q.restage('i1', size: 1);
+          await cancel();
+          final afterCancel = await raw('i1');
+          release();
+          final outcome = await pending;
+
+          expect(outcome.step, isNot(UploadStep.uploaded));
+          expect(
+            await raw('i1'),
+            afterCancel,
+            reason: 'the late save wrote nothing',
+          );
+          expect(afterCancel['state'], 'cancelled');
+          expect(afterCancel['upload_key'], isNull);
+          expect(afterCancel['blake3'], isNull);
+          expect(server.seen.where((s) => s.method == 'PATCH'), isEmpty);
+        },
+      );
+
+      test(
+        'a_restage_after_the_cancel_is_refused_while_a_hash_is_held',
+        () async {
+          await stageForPlanner('p1', bytesOf(5));
+          final gate = Completer<void>();
+          r.plannerSource.gates[1] = gate;
+          final pending = r.planner.plan('b1');
+          await readHeld();
+          await cancel();
+          final afterCancel = await raw('p1');
+
+          await expectLater(
+            q.restage('p1', size: 5),
+            throwsA(isA<ImportBatchCancelled>()),
+          );
+          expect(await q.retryPart('p1'), isFalse);
+          gate.complete();
+          await pending;
+
+          expect(await raw('p1'), afterCancel, reason: 'nothing written after');
+          expect(afterCancel['blake3'], isNull);
+          expect(r.plannerServer.lookups, isEmpty);
+          expect(r.plannerServer.checks, isEmpty);
+        },
+      );
+
+      test('a_restage_before_the_cancel_discards_the_held_hash', () async {
+        await stageForPlanner('p1', bytesOf(5));
+        final gate = Completer<void>();
+        r.plannerSource.gates[1] = gate;
+        final pending = r.planner.plan('b1');
+        await readHeld();
+
+        await q.restage('p1', size: 5);
+        await cancel();
+        final afterCancel = await raw('p1');
+        gate.complete();
+        await pending;
+
+        expect(await raw('p1'), afterCancel);
+        expect(afterCancel['state'], 'cancelled');
+        expect(afterCancel['blake3'], isNull);
+        expect(r.plannerServer.lookups, isEmpty);
+      });
+    });
   });
 }
