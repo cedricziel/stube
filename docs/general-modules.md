@@ -111,9 +111,17 @@ When files are shared to Files from another app, Files opens **Save to Files** w
 
 If a name is taken in the folder, or you shared two files with the same name, Files keeps both and numbers the new one, such as `scan (1).pdf`. It never replaces a file. Choosing **Save here** twice saves once.
 
-If the server refuses a file, that file shows the reason, and the files that were saved stay where they are. The upload keeps running if you close the screen, and the progress shows in the notification tray (Hub shows it above the tab bar).
+If the server refuses a file, that file shows the reason, **Try again** and, for all refused files, **Choose another folder**. The files that were saved stay where they are. **Try again** continues from what the server already holds and creates the file once, even when the answer to an earlier try was lost. The upload keeps running if you close the screen, and the progress shows in the notification tray (Hub shows it above the tab bar).
 
-Files saves what the share hands over as files. Handing the share from Android to Files is a separate step; until it ships, this screen opens only from a window that supplies shared files.
+### Files that Hub already uploaded
+
+When Hub on Android shares a file to Files, it uploads the file first and Files saves that upload. Nothing is sent a second time, so saving is fast and the tray shows no upload for it. Hub keeps the upload for a limited time.
+
+- If the time ran out before you chose **Save here**, Files leaves that file out of the list and says "1 shared file expired. Share it to Files again from the other app." If every file expired, the screen says "Nothing left to save" and offers **Open Files**.
+- If it runs out while you choose, or the server no longer knows the upload, the file shows "The shared file expired" or "The shared file is no longer available". It has no **Try again** and **Choose another folder** does not take it along. Share the file to Files again from the other app.
+- A file the server refuses for another reason, such as a folder you may not add to, is handled as described above: **Try again** or **Choose another folder**. Retrying after a lost answer still creates the file once.
+
+Files saves what the share hands over as files or as uploads Hub already made. Handing the share from Android to Files is a separate step; until it ships, this screen opens only from a window that supplies them.
 
 ## Open an app in the browser
 

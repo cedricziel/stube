@@ -300,6 +300,44 @@ When Files opens at its share target `/save` with `ctx.intent = {kind: "share", 
 - **WHEN** `/save` opens without a share intent, or with no files
 - **THEN** the window says there is nothing to save and offers "Open Files"
 
+### Requirement: Files declares the contract that reads upload claims
+
+Files SHALL declare the web contract range `^1.3` in its bundle manifest, because `/save` also reads `ctx.intent.uploads` (`UploadClaim[]`, `@stube/sdk` 1.3.0): files a host such as the mobile app already uploaded.
+
+#### Scenario: The manifest says what Files reads
+
+- **WHEN** the Files bundle is built
+- **THEN** its `stube-bundle.json` declares `contract: "^1.3"`, so a host can tell before it uploads anything that Files takes claims
+
+#### Scenario: An older host
+
+- **WHEN** a host that speaks web contract 1.2.0 or older opens Files
+- **THEN** it reports that the app needs an update and neither takes claims nor runs the bundle
+
+### Requirement: Save a share that was already uploaded
+
+Files SHALL save each valid claim in `ctx.intent.uploads` into the chosen folder by creating the file from its blob, with no upload request. A claim that has ended SHALL be left out with a line saying to share the file again, and a claim the server no longer knows SHALL fail for good with no "Try again".
+
+#### Scenario: Save a claim without sending bytes
+
+- **WHEN** the mobile host verified the page, handed over two claims once with `uploads.take`, and the member opens `Reports` and chooses "Save here"
+- **THEN** each file is created in `Reports` from its BLAKE3 with `on_conflict: "rename"` and an `Idempotency-Key`, no upload is started and no byte is sent
+
+#### Scenario: A claim ended before saving
+
+- **WHEN** one claim's `claimExpiresAt` has passed when `/save` opens
+- **THEN** it is not listed, the screen says to share it to Files again, the other claims are saved, and a screen with only ended claims says "Nothing left to save" and sends nothing
+
+#### Scenario: The server does not know the claim
+
+- **WHEN** the create answers 404
+- **THEN** the file shows "The shared file is no longer available. Share it to Files again." with no "Try again"
+
+#### Scenario: The host refuses the handoff
+
+- **WHEN** the app answers `uploads.take` as `denied` or `stale`, or a reloaded page asks again
+- **THEN** the page reports `uploads-denied` or `uploads-stale` and does not import the bundle, so Files sends no request
+
 ### Requirement: Save only into a folder that takes files
 
 "Save here" SHALL be unavailable until a folder is shown, and for a folder the person cannot add to (no `edit` permission), a folder on an external disk and a folder that cannot be opened, with the reason beside it. Right before queuing, Files SHALL read the folder again and check `edit` on it, and SHALL queue nothing when either fails. The server's answer to each create stays authoritative.
