@@ -186,11 +186,12 @@ class ShareCopy(
         var finished = false
 
         try {
-            try {
-                out = FileOutputStream(temp)
+            val sink = try {
+                FileOutputStream(temp)
             } catch (e: IOException) {
                 throw ShareWriteFailed(e)
             }
+            out = sink
             var sinceProgress = 0
             while (true) {
                 if (isCancelled() || !permit.isValid()) return ItemOutcome.Cancelled(index)
@@ -210,7 +211,7 @@ class ShareCopy(
                 budget.charge(read)?.let { return ItemOutcome.BudgetExceeded(index, it) }
                 written += read
                 try {
-                    out!!.write(buffer, 0, read)
+                    sink.write(buffer, 0, read)
                 } catch (e: IOException) {
                     throw ShareWriteFailed(e)
                 }
@@ -221,8 +222,8 @@ class ShareCopy(
                 }
             }
             try {
-                sync(out!!)
-                out!!.close()
+                sync(sink)
+                sink.close()
                 out = null
                 if (target.exists()) return ItemOutcome.Refused(index, CopyRefusal.NameTaken)
                 Files.move(temp.toPath(), target.toPath(), StandardCopyOption.ATOMIC_MOVE)
