@@ -17,17 +17,24 @@ const photosSendCopyMaxBytes = 256 * 1024 * 1024;
 /// still being sent.
 const photosSendCopySweepAge = Duration(hours: 1);
 
+/// How long a send waits for a body or a file to close once it is over.
+const photosSendCopyTeardownWait = Duration(seconds: 2);
+
 const _folder = 'stube-send-copy';
 const _sniffBytes = 32;
 const _flushAfterBytes = 1024 * 1024;
 
 /// How a send ended.
 enum PhotosSendCopyStatus {
-  /// The person chose a destination in the share sheet.
+  /// The platform confirmed that the person chose a destination in the share sheet.
   shared,
 
   /// The person closed the share sheet without choosing one.
   dismissed,
+
+  /// The share sheet opened but the platform does not say whether anything was sent. The app
+  /// does not claim it was.
+  unconfirmed,
 
   /// The person cancelled before the share sheet opened.
   cancelled,
@@ -138,6 +145,12 @@ class PhotosCopyKind {
   /// A file whose signature is not known.
   static const unknown = PhotosCopyKind._('application/octet-stream', '');
 
+  /// Every file name a send gives its copy: the only names of this feature's own files in
+  /// another folder, such as the share plugin's cache.
+  static Set<String> get fileNames => {
+    for (final kind in [unknown, ..._kinds.values]) 'Photo${kind.extension}',
+  };
+
   static const _kinds = {
     'jpeg': PhotosCopyKind._('image/jpeg', '.jpg'),
     'png': PhotosCopyKind._('image/png', '.png'),
@@ -192,6 +205,7 @@ class PhotosSendCopyService {
     this.now = DateTime.now,
     Random? random,
     bool? sweepsShareCache,
+    this.teardownWait = photosSendCopyTeardownWait,
   }) : _tempRoot = tempRoot ?? getTemporaryDirectory,
        _random = random ?? Random.secure(),
        _sweepsShareCache = sweepsShareCache ?? Platform.isAndroid;
@@ -205,6 +219,10 @@ class PhotosSendCopyService {
   /// The clock a sweep reads.
   final DateTime Function() now;
 
+  /// How long closing the body and the file may take once a send is over. A source whose
+  /// cancellation never completes is left behind after this, not waited for.
+  final Duration teardownWait;
+
   final Future<Directory> Function() _tempRoot;
   final Random _random;
 
@@ -213,25 +231,49 @@ class PhotosSendCopyService {
   final bool _sweepsShareCache;
 
   /// Removes copies an earlier run left behind, such as after the app was killed while the
-  /// share sheet was open. Only files older than [age] go, so a send in progress stays. A send
-  /// runs it first, so opening the viewer touches no storage.
+  /// share sheet was open. Only this feature's own files older than [age] go, so a send in
+  /// progress stays: everything in its own folder, and in the share plugin's cache only the
+  /// regular files named like a copy (`Photo.jpg`). A symbolic link is never followed; in its
+  /// own folder the link itself goes, in the plugin's cache it stays. A send runs this first,
+  /// so opening the viewer touches no storage.
   Future<void> sweep({Duration age = photosSendCopySweepAge}) async {
     try {
       final root = await _tempRoot();
       final cutoff = now().subtract(age);
-      for (final folder in [
-        Directory('${root.path}/$_folder'),
-        if (_sweepsShareCache) Directory('${root.path}/share_plus'),
-      ]) {
-        if (!folder.existsSync()) continue;
-        for (final entry in folder.listSync()) {
-          if (entry.statSync().modified.isBefore(cutoff)) {
-            await _delete(entry);
-          }
-        }
+      await _sweepFolder(Directory('${root.path}/$_folder'), cutoff);
+      if (_sweepsShareCache) {
+        await _sweepFolder(
+          Directory('${root.path}/share_plus'),
+          cutoff,
+          ownNames: PhotosCopyKind.fileNames,
+        );
       }
     } on Object {
       // A sweep that cannot run leaves the files for the next one.
+    }
+  }
+
+  Future<void> _sweepFolder(
+    Directory folder,
+    DateTime cutoff, {
+    Set<String>? ownNames,
+  }) async {
+    if (FileSystemEntity.typeSync(folder.path, followLinks: false) !=
+        FileSystemEntityType.directory) {
+      return;
+    }
+    for (final entry in folder.listSync(followLinks: false)) {
+      try {
+        if (ownNames != null) {
+          final name = entry.uri.pathSegments.lastWhere((s) => s.isNotEmpty);
+          if (entry is! File || !ownNames.contains(name)) continue;
+        }
+        if (entry is Link || entry.statSync().modified.isBefore(cutoff)) {
+          await _delete(entry);
+        }
+      } on Object {
+        // An entry that cannot be read stays for the next sweep.
+      }
     }
   }
 
@@ -246,12 +288,23 @@ class PhotosSendCopyService {
     required bool Function() isCurrent,
     Rect? origin,
   }) async {
+    PhotosSendCopyStatus? interrupted() => transfer.isCancelled
+        ? PhotosSendCopyStatus.cancelled
+        : isCurrent()
+        ? null
+        : PhotosSendCopyStatus.stale;
     Directory? folder;
     try {
+      var early = interrupted();
+      if (early != null) return PhotosSendCopyResult(early);
       await sweep();
       final root = await _tempRoot();
       folder = Directory('${root.path}/$_folder/${_uniqueName()}');
       await folder.create(recursive: true);
+      // Setting up the folder takes time: the person may have cancelled or the account
+      // changed meanwhile, and then no request is made.
+      early = interrupted();
+      if (early != null) return PhotosSendCopyResult(early);
       final file = await _fetch(
         client: client,
         assetId: assetId,
@@ -270,11 +323,11 @@ class PhotosSendCopyService {
         file as PhotosCopyFile,
         origin: origin,
       );
-      return PhotosSendCopyResult(
-        outcome == PhotosCopyShareOutcome.dismissed
-            ? PhotosSendCopyStatus.dismissed
-            : PhotosSendCopyStatus.shared,
-      );
+      return PhotosSendCopyResult(switch (outcome) {
+        PhotosCopyShareOutcome.completed => PhotosSendCopyStatus.shared,
+        PhotosCopyShareOutcome.dismissed => PhotosSendCopyStatus.dismissed,
+        PhotosCopyShareOutcome.unknown => PhotosSendCopyStatus.unconfirmed,
+      });
     } on StubeProblem catch (problem) {
       return PhotosSendCopyResult(_statusOf(problem));
     } on Object {
@@ -292,6 +345,9 @@ class PhotosSendCopyService {
 
   /// Writes the original into [folder] and returns its description, or the status that ended
   /// the fetch first.
+  ///
+  /// Waiting for the next chunk, a flush or the close also ends when the person cancels or the
+  /// file cannot be written, so a stalled body cannot hold a send open.
   Future<Object> _fetch({
     required OwnerAlbumContentsClient client,
     required String assetId,
@@ -299,17 +355,36 @@ class PhotosSendCopyService {
     required bool Function() isCurrent,
     required Directory folder,
   }) async {
+    final interrupt = Completer<PhotosSendCopyStatus>();
+    void interruptWith(PhotosSendCopyStatus status) {
+      if (!interrupt.isCompleted) interrupt.complete(status);
+    }
+
+    unawaited(
+      transfer.cancelled.then(
+        (_) => interruptWith(PhotosSendCopyStatus.cancelled),
+      ),
+    );
+    // Resolves to the status that ended the wait, or null when [work] finished first.
+    Future<PhotosSendCopyStatus?> unlessInterrupted(Future<void> work) async {
+      final first = await Future.any<Object?>([
+        work.then<Object?>((_) => null),
+        interrupt.future,
+      ]);
+      return first as PhotosSendCopyStatus?;
+    }
+
     final stream = await client.getAssetOriginal(
       assetId: assetId,
       transfer: transfer,
     );
     final iterator = StreamIterator<List<int>>(stream);
-    final head = BytesBuilder(copy: false);
+    final head = BytesBuilder();
     IOSink? sink;
     PhotosCopyFile? described;
     var total = 0;
     var pending = 0;
-    Future<void> open() async {
+    void open() {
       final kind = PhotosCopyKind.of(head.toBytes());
       final name = 'Photo${kind.extension}';
       described = PhotosCopyFile(
@@ -317,46 +392,70 @@ class PhotosSendCopyService {
         name: name,
         mimeType: kind.mimeType,
       );
-      sink = File(described!.path).openWrite();
+      sink = _openCopy(described!);
+      // A write that fails ends the send, also while the body has nothing more to say.
+      unawaited(
+        sink!.done.then<void>(
+          (_) {},
+          onError: (Object _) => interruptWith(PhotosSendCopyStatus.failed),
+        ),
+      );
       sink!.add(head.takeBytes());
     }
 
     try {
-      while (await iterator.moveNext()) {
+      while (true) {
+        final step = await Future.any<Object>([
+          iterator.moveNext(),
+          interrupt.future,
+        ]);
+        if (step is PhotosSendCopyStatus) return step;
+        if (interrupt.isCompleted) return await interrupt.future;
+        if (step != true) break;
         if (transfer.isCancelled) return PhotosSendCopyStatus.cancelled;
         if (!isCurrent()) return PhotosSendCopyStatus.stale;
-        final chunk = iterator.current;
+        // The source may reuse its buffer for the next chunk: keep our own copy.
+        final chunk = Uint8List.fromList(iterator.current);
         total += chunk.length;
         if (total > maxBytes) return PhotosSendCopyStatus.tooLarge;
-        if (sink == null) {
+        final writing = sink;
+        if (writing == null) {
           head.add(chunk);
-          if (head.length >= _sniffBytes) await open();
+          if (head.length >= _sniffBytes) open();
           continue;
         }
-        sink!.add(chunk);
+        writing.add(chunk);
         pending += chunk.length;
         if (pending >= _flushAfterBytes) {
-          await sink!.flush();
+          final ended = await unlessInterrupted(writing.flush());
+          if (ended != null) return ended;
           pending = 0;
         }
       }
       if (total == 0) return PhotosSendCopyStatus.failed;
-      if (sink == null) await open();
-      await sink!.flush();
-      await sink!.close();
+      if (sink == null) open();
+      final writing = sink!;
+      final ended = await unlessInterrupted(
+        writing.flush().then((_) => writing.close()),
+      );
+      if (ended != null) return ended;
       sink = null;
       return described!;
     } finally {
-      try {
-        await iterator.cancel();
-      } on Object {
-        // The body is gone either way.
-      }
-      try {
-        await sink?.close();
-      } on Object {
-        // The folder is deleted next.
-      }
+      await _bounded(iterator.cancel);
+      if (sink != null) await _bounded(() => sink!.close());
+    }
+  }
+
+  IOSink _openCopy(PhotosCopyFile copy) => File(copy.path).openWrite();
+
+  /// Runs [action] and waits at most [teardownWait] for it, ignoring how it ends.
+  Future<void> _bounded(Future<void> Function() action) async {
+    try {
+      final done = Future<void>.sync(action)..ignore();
+      await done.timeout(teardownWait);
+    } on Object {
+      // Closing is best effort: the folder is deleted next whatever is left open.
     }
   }
 

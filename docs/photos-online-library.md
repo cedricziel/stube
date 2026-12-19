@@ -62,7 +62,8 @@ If the photo you are looking at is no longer available to you, or your session o
 
 - The app makes no link and sends nothing to anyone itself. What happens next is up to the app or person you pick in the share sheet.
 - If the original is not available to you, or the download fails, nothing is shared and the app says so. It never sends the smaller preview instead.
-- The copy lives in a temporary file that the app deletes when the share sheet closes, when you cancel or leave the photo, or when your account changes. Android's share sheet keeps its own cached copy until the next share; the app removes copies older than an hour before the next send.
+- The app does not claim a copy was sent. On some phones the share sheet does not report whether you picked a destination, and then the app says nothing. It only says something when no copy could be prepared.
+- The copy lives in a temporary file that the app deletes when the share sheet closes, when you cancel or leave the photo, when your account changes, or when the download or the file write fails. Cancelling does not wait for a download that has stopped responding. Android's share sheet keeps its own cached copy until the next share; before the next send the app removes its own copies that are older than an hour, named like `Photo.jpg`, and leaves every other file in that cache alone. It never follows a shortcut (symbolic link) out of its own folders.
 - The file is named `Photo` with an ending that matches the photo's type, not its original file name.
 
 There is no share link, selection, video playback or next and previous photo across months. The preview is not stored; it is dropped when you go back, and the months you already loaded stay on screen without being requested again.

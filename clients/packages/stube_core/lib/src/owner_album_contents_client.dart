@@ -44,6 +44,10 @@ final class ThumbnailTransfer {
   /// Whether [cancel] was called.
   bool get isCancelled => _abort.isCompleted;
 
+  /// Completes when [cancel] is called, so a reader waiting on a stalled body can stop
+  /// waiting at once. Never errors.
+  Future<void> get cancelled => _abort.future;
+
   /// Completes once the call has settled and no HTTP request or response of
   /// this call is open at the transport: never sent, send failed or aborted,
   /// or the body done, errored, or cancelled at its source. Never errors.

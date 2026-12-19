@@ -148,6 +148,9 @@ void main() {
     expect(section, contains('unchanged'));
     expect(section, contains('never sends the smaller preview'));
     expect(section, contains('deletes when the share sheet closes'));
+    expect(section, contains('does not claim a copy was sent'));
+    expect(section, contains('leaves every other file in that cache alone'));
+    expect(section, contains('never follows a shortcut'));
   });
 
   test(

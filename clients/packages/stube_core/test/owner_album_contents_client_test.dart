@@ -922,6 +922,21 @@ void main() {
     });
   });
 
+  test(
+    'transfer_cancelled_future_completes_on_cancel_and_not_before',
+    () async {
+      final transfer = ThumbnailTransfer();
+      var woke = false;
+      unawaited(transfer.cancelled.then((_) => woke = true));
+      await Future<void>.delayed(Duration.zero);
+      expect(woke, isFalse);
+
+      transfer.cancel();
+      await transfer.cancelled;
+      expect(woke, isTrue);
+    },
+  );
+
   group('thumbnail transfer', () {
     const timeout = Duration(seconds: 1);
     http.StreamedResponse unauthenticated() => http.StreamedResponse(

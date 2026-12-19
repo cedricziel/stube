@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -178,14 +179,19 @@ void main() {
     expect(File(sharer.shared.single.file.path).existsSync(), isFalse);
   });
 
-  test('send_copy_unknown_sheet_result_is_not_claimed_as_dismissed', () async {
-    sharer.outcome = PhotosCopyShareOutcome.unknown;
+  test(
+    'send_copy_unknown_sheet_result_is_not_claimed_as_shared_or_dismissed',
+    () async {
+      sharer.outcome = PhotosCopyShareOutcome.unknown;
 
-    final result = await send(clientOver((_) async => ok(_jpegWithMetadata())));
+      final result = await send(
+        clientOver((_) async => ok(_jpegWithMetadata())),
+      );
 
-    expect(result.status, PhotosSendCopyStatus.shared);
-    expect(File(sharer.shared.single.file.path).existsSync(), isFalse);
-  });
+      expect(result.status, PhotosSendCopyStatus.unconfirmed);
+      expect(File(sharer.shared.single.file.path).existsSync(), isFalse);
+    },
+  );
 
   test(
     'send_copy_sheet_error_is_a_failure_and_deletes_the_temp_file',
@@ -418,4 +424,314 @@ void main() {
 
     expect(copy.existsSync(), isTrue);
   });
+
+  group('interruptions and stalls', () {
+    PhotosSendCopyService quick({
+      Future<Directory> Function()? tempRoot,
+      bool sweepsShareCache = false,
+      Random? random,
+    }) => PhotosSendCopyService(
+      sharer: sharer,
+      tempRoot: tempRoot ?? () async => root,
+      sweepsShareCache: sweepsShareCache,
+      teardownWait: const Duration(milliseconds: 100),
+      random: random,
+    );
+
+    OwnerAlbumContentsClient rawOver(Stream<List<int>> body) =>
+        _RawBodyClient(session, body);
+
+    Future<PhotosSendCopyResult> run(
+      OwnerAlbumContentsClient client, {
+      ThumbnailTransfer? transfer,
+      bool Function()? isCurrent,
+    }) => service.send(
+      client: client,
+      assetId: _assetId,
+      transfer: transfer ?? ThumbnailTransfer(),
+      isCurrent: isCurrent ?? () => true,
+    );
+
+    test(
+      'send_copy_account_changed_during_temp_setup_makes_no_request',
+      () async {
+        var current = true;
+        service = quick(
+          tempRoot: () async {
+            await Future<void>.delayed(const Duration(milliseconds: 20));
+            current = false;
+            return root;
+          },
+        );
+
+        final result = await run(
+          clientOver((_) async => ok(_jpegWithMetadata())),
+          isCurrent: () => current,
+        );
+
+        expect(result.status, PhotosSendCopyStatus.stale);
+        expect(requests, isEmpty);
+        expect(sharer.shared, isEmpty);
+        expect(Directory('${root.path}/stube-send-copy').listSync(), isEmpty);
+      },
+    );
+
+    test('send_copy_cancelled_during_temp_setup_makes_no_request', () async {
+      final transfer = ThumbnailTransfer();
+      service = quick(
+        tempRoot: () async {
+          await Future<void>.delayed(const Duration(milliseconds: 20));
+          transfer.cancel();
+          return root;
+        },
+      );
+
+      final result = await run(
+        clientOver((_) async => ok(_jpegWithMetadata())),
+        transfer: transfer,
+      );
+
+      expect(result.status, PhotosSendCopyStatus.cancelled);
+      expect(requests, isEmpty);
+      expect(sharer.shared, isEmpty);
+      expect(Directory('${root.path}/stube-send-copy').listSync(), isEmpty);
+    });
+
+    test(
+      'send_copy_stale_or_cancelled_before_it_starts_touches_nothing',
+      () async {
+        var touched = false;
+        service = quick(
+          tempRoot: () async {
+            touched = true;
+            return root;
+          },
+        );
+
+        final stale = await run(
+          clientOver((_) async => ok(_jpegWithMetadata())),
+          isCurrent: () => false,
+        );
+        final cancelled = await run(
+          clientOver((_) async => ok(_jpegWithMetadata())),
+          transfer: ThumbnailTransfer()..cancel(),
+        );
+
+        expect(stale.status, PhotosSendCopyStatus.stale);
+        expect(cancelled.status, PhotosSendCopyStatus.cancelled);
+        expect(touched, isFalse);
+        expect(requests, isEmpty);
+      },
+    );
+
+    test(
+      'send_copy_write_error_with_a_stalled_body_fails_promptly_and_cleans_up',
+      () async {
+        // The copy's own path is a directory, so the file cannot be opened for writing.
+        Directory('${root.path}/stube-send-copy/0000000000000000/Photo.jpg')
+            .createSync(recursive: true);
+        service = quick(random: _ZeroRandom());
+        final body = StreamController<List<int>>();
+        addTearDown(() => unawaited(body.close()));
+        body.add(_jpegWithMetadata());
+
+        final clock = Stopwatch()..start();
+        final result = await run(rawOver(body.stream))
+            .timeout(const Duration(seconds: 5));
+
+        expect(result.status, PhotosSendCopyStatus.failed);
+        expect(clock.elapsed, lessThan(const Duration(seconds: 3)));
+        expect(sharer.shared, isEmpty);
+        expect(Directory('${root.path}/stube-send-copy').listSync(), isEmpty);
+      },
+    );
+
+    test(
+      'send_copy_cancel_does_not_wait_for_a_body_whose_cancellation_never_ends',
+      () async {
+        service = quick();
+        final stuck = Completer<void>();
+        final body = StreamController<List<int>>(onCancel: () => stuck.future);
+        addTearDown(() => unawaited(body.close()));
+        final transfer = ThumbnailTransfer();
+        body.add(_jpegWithMetadata().sublist(0, 100));
+
+        final clock = Stopwatch()..start();
+        final pending = run(rawOver(body.stream), transfer: transfer);
+        await Future<void>.delayed(const Duration(milliseconds: 100));
+        transfer.cancel();
+        final result = await pending.timeout(const Duration(seconds: 5));
+
+        expect(result.status, PhotosSendCopyStatus.cancelled);
+        expect(clock.elapsed, lessThan(const Duration(seconds: 3)));
+        expect(sharer.shared, isEmpty);
+        expect(Directory('${root.path}/stube-send-copy').listSync(), isEmpty);
+        stuck.complete();
+      },
+    );
+
+    test(
+      'send_copy_keeps_its_own_copy_of_a_buffer_the_source_reuses',
+      () async {
+        // A source that overwrites one buffer as soon as the reader asks for the next chunk.
+        Stream<List<int>> reusing() async* {
+          final buffer = Uint8List(64);
+          for (var i = 0; i < 6; i++) {
+            buffer.fillRange(0, buffer.length, i + 1);
+            if (i == 0) buffer.setRange(0, 3, [0xFF, 0xD8, 0xFF]);
+            yield buffer;
+            buffer.fillRange(0, buffer.length, 0xEE);
+          }
+        }
+
+        final result = await run(rawOver(reusing()));
+
+        expect(result.status, PhotosSendCopyStatus.shared);
+        final bytes = sharer.shared.single.bytes;
+        expect(bytes, hasLength(6 * 64));
+        expect(bytes.sublist(0, 3), [0xFF, 0xD8, 0xFF]);
+        for (var i = 1; i < 6; i++) {
+          expect(
+            bytes.sublist(i * 64, (i + 1) * 64),
+            List<int>.filled(64, i + 1),
+            reason: 'chunk ${i + 1} is as the source sent it',
+          );
+        }
+      },
+    );
+
+    test(
+      'send_copy_keeps_its_own_copy_of_small_chunks_before_the_type_is_known',
+      () async {
+        Stream<List<int>> reusing() async* {
+          final buffer = Uint8List(10);
+          for (var i = 0; i < 5; i++) {
+            buffer.fillRange(0, buffer.length, i + 1);
+            if (i == 0) buffer.setRange(0, 3, [0xFF, 0xD8, 0xFF]);
+            yield buffer;
+            buffer.fillRange(0, buffer.length, 0xEE);
+          }
+        }
+
+        final result = await run(rawOver(reusing()));
+
+        expect(result.status, PhotosSendCopyStatus.shared);
+        final bytes = sharer.shared.single.bytes;
+        expect(bytes, hasLength(50));
+        for (var i = 1; i < 5; i++) {
+          expect(
+            bytes.sublist(i * 10, (i + 1) * 10),
+            List<int>.filled(10, i + 1),
+          );
+        }
+      },
+    );
+
+    test(
+      'send_copy_sweep_removes_only_this_features_files_from_the_share_cache',
+      () async {
+        final plugin = Directory('${root.path}/share_plus')..createSync();
+        final old = DateTime.now().subtract(const Duration(hours: 2));
+        File file(String name) => File('${plugin.path}/$name')
+          ..writeAsBytesSync([1])
+          ..setLastModifiedSync(old);
+        final ours = file('Photo.jpg');
+        final oursUnknown = file('Photo');
+        final foreign = file('report.pdf');
+        final lookalike = file('Photo.jpg.bak');
+        final fresh = File('${plugin.path}/Photo.png')..writeAsBytesSync([1]);
+        final folder = Directory('${plugin.path}/Photo.heic')..createSync();
+        File('${folder.path}/inside.bin').writeAsBytesSync([1]);
+        service = quick(sweepsShareCache: true);
+
+        await service.sweep();
+
+        expect(ours.existsSync(), isFalse);
+        expect(oursUnknown.existsSync(), isFalse);
+        expect(foreign.existsSync(), isTrue);
+        expect(lookalike.existsSync(), isTrue);
+        expect(fresh.existsSync(), isTrue);
+        expect(folder.existsSync(), isTrue);
+        expect(File('${folder.path}/inside.bin').existsSync(), isTrue);
+      },
+    );
+
+    test('send_copy_sweep_never_follows_a_symbolic_link', () async {
+      final outside = Directory('${work.path}/outside')..createSync();
+      final precious = File('${outside.path}/precious.jpg')
+        ..writeAsBytesSync([7]);
+      precious.setLastModifiedSync(
+        DateTime.now().subtract(const Duration(hours: 2)),
+      );
+      final plugin = Directory('${root.path}/share_plus')..createSync();
+      final cacheLink = Link('${plugin.path}/Photo.jpg')
+        ..createSync(precious.path);
+      final own = Directory('${root.path}/stube-send-copy')..createSync();
+      final folderLink = Link('${own.path}/left-behind')
+        ..createSync(outside.path);
+      service = quick(sweepsShareCache: true);
+
+      await service.sweep(age: Duration.zero);
+
+      expect(precious.existsSync(), isTrue);
+      expect(outside.existsSync(), isTrue);
+      expect(
+        cacheLink.existsSync(),
+        isTrue,
+        reason: 'the plugin cache is left alone',
+      );
+      expect(
+        FileSystemEntity.typeSync(folderLink.path, followLinks: false),
+        FileSystemEntityType.notFound,
+        reason: 'only the link itself is removed from this feature\'s folder',
+      );
+    });
+
+    test(
+      'send_copy_sweep_ignores_a_feature_folder_that_is_a_symbolic_link',
+      () async {
+        final outside = Directory('${work.path}/outside')..createSync();
+        final precious = File('${outside.path}/precious.jpg')
+          ..writeAsBytesSync([7]);
+        Link('${root.path}/stube-send-copy').createSync(outside.path);
+
+        await service.sweep(age: Duration.zero);
+
+        expect(precious.existsSync(), isTrue);
+      },
+    );
+  });
+}
+
+class _ZeroRandom implements Random {
+  @override
+  bool nextBool() => false;
+
+  @override
+  double nextDouble() => 0;
+
+  @override
+  int nextInt(int max) => 0;
+}
+
+/// A client whose original is the given body, whatever the transfer does to it.
+class _RawBodyClient extends OwnerAlbumContentsClient {
+  _RawBodyClient(AccountSession session, this.body)
+    : super(
+        session: session,
+        httpClient: MockClient((_) async => http.Response('', 500)),
+        isCurrent: () => true,
+        onAuthenticationFailure: (_) async {},
+        endSessionOnAuthenticationFailure: false,
+      );
+
+  final Stream<List<int>> body;
+
+  @override
+  Future<Stream<List<int>>> getAssetOriginal({
+    required String assetId,
+    bool Function()? canSendRequest,
+    bool Function()? isFresh,
+    ThumbnailTransfer? transfer,
+  }) async => body;
 }

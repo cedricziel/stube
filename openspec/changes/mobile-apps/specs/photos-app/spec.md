@@ -299,7 +299,12 @@ The app SHALL share an album, or a single photo or video through Photos' asset l
 #### Scenario: Copy interrupted
 
 - **WHEN** the person cancels, leaves the photo, or the signed-in account changes while the copy is prepared
-- **THEN** the download stops, no share sheet opens, and the partial temporary file is deleted; a copy left by an earlier run is deleted before the next one starts
+- **THEN** the download stops without waiting for a stalled body, no share sheet opens, no request is made if this happened before the download began, and the partial temporary file is deleted; only this feature's own copy files, never a link's target nor another plugin's cache entry, are deleted before the next send
+
+#### Scenario: Share sheet outcome unknown
+
+- **WHEN** the platform does not say whether the person picked a destination
+- **THEN** the app does not claim a copy was sent, and the temporary file is deleted
 
 ### Requirement: Backup state in the library
 
