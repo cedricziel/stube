@@ -16,6 +16,27 @@ import UIKit
     AuthenticationMethodHandler.shared.register(
       messenger: engineBridge.applicationRegistrar.messenger()
     )
+    registerPrivateLinks(messenger: engineBridge.applicationRegistrar.messenger())
+  }
+
+  /// Hands the `dev.stube.general:` link to Dart. Dart calls `ready` when it listens and gets the
+  /// link that arrived first; later links come as `link` calls. The link is a string and is never
+  /// logged here (mobile-apps task 26.1b).
+  private func registerPrivateLinks(messenger: FlutterBinaryMessenger) {
+    let channel = FlutterMethodChannel(
+      name: "dev.stube.general/private_link",
+      binaryMessenger: messenger
+    )
+    channel.setMethodCallHandler { call, result in
+      guard call.method == "ready" else {
+        result(FlutterMethodNotImplemented)
+        return
+      }
+      let waiting = PrivateLinkInbox.shared.attach { link in
+        channel.invokeMethod("link", arguments: link)
+      }
+      result(waiting)
+    }
   }
 
   @available(iOS, deprecated: 26.0)

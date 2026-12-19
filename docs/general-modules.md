@@ -38,6 +38,8 @@ Hub opens the link only when your account can see it in the household you are in
 
 Hub never reads your clipboard by itself. It only uses what you paste into the field, and it sends your sign-in only to your own server, never to the address in the link.
 
+On an iPhone, another app or a shortcut can build the link for you: see [Open a Files link from another app](general-links.md).
+
 **Settings → Modules** lists Files as "Web" only while it is open in Hub, and as "Browser" otherwise. Signing out or switching households closes Files and clears its notices. If someone turns Files off, Hub closes the page the next time it refreshes the app list, including when you return to Hub.
 
 ## Open an app in the browser

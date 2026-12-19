@@ -213,6 +213,17 @@ The widget tests cover the host with a fake webview platform and a fake server (
 - [ ] **Links** — a link in Files that leaves the server opens the platform browser, not the webview.
 - [ ] **Upload files (Android, 25.7)** — tap "Upload files": the system document picker opens with no storage-permission prompt. Pick one file, then several (including one from a cloud provider): each reaches Files and uploads. Cancel: nothing uploads and the button works again. Open the picker, then sign out or switch households from another path and return: nothing uploads. `adb shell dumpsys package <package>` lists no storage or camera permission.
 
+## General private-use link (iOS, mobile-apps 26.1b)
+
+The widget tests cover the shell with a fake server (`clients/apps/general/test/scheme_link_test.dart`), and `ios/RunnerTests/PrivateLinkTests.swift` covers the inbox; the Runner's `SceneDelegate` and `Info.plist` are only type-checked. These need a real iPhone, a server with the Files bundle and the example from `docs/general-links.md`:
+
+- [ ] **Cold link** — sign in, force-quit Hub, run a Shortcut with the **Open URLs** action on the link: Hub starts and shows the folder in the Files tab, once.
+- [ ] **Warm link** — with Hub on **Settings → Modules**, run it again: the Settings screen closes and Files shows the folder. Repeat with Hub in the background.
+- [ ] **Not Hub's** — a link to another server, to a folder in another household and a link with `//open` each show a notice and leave Files where it was.
+- [ ] **Sign-in is untouched** — sign out and sign in again through the browser sheet while a private link sits in the Shortcut: sign-in finishes, and no link opens a page by itself.
+- [ ] **Signed out** — run the link while signed out: nothing opens after sign-in if more than a minute went by.
+- [ ] **iOS prompt** — note whether iOS asks to open Hub from Shortcuts and from Safari, and update `docs/general-links.md` if it does.
+
 ## Getting an internal Photos build
 
 Open Actions, choose "iOS signed archives" and Run workflow on `main`. Set app
