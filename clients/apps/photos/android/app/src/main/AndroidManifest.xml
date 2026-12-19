@@ -3,14 +3,17 @@
          D7). READ_MEDIA_IMAGES and READ_MEDIA_VIDEO are the Android 13+ media
          permissions; READ_MEDIA_VISUAL_USER_SELECTED lets Android 14+ people
          share a selection instead of everything (partial access, listed as
-         limited); READ_EXTERNAL_STORAGE covers Android 12 and older. Not asked
-         for here: ACCESS_MEDIA_LOCATION (location, mobile-apps 12.2 and 15.2),
-         READ_MEDIA_AUDIO, MANAGE_MEDIA and any write access. Whether the
+         limited); READ_EXTERNAL_STORAGE covers Android 12 and older.
+         ACCESS_MEDIA_LOCATION keeps a photo's location in the bytes Android
+         hands out (without it the original is returned with it removed), and is
+         requested only after an explanation the person confirms. Not asked
+         for here: READ_MEDIA_AUDIO, MANAGE_MEDIA and any write access. Whether the
          prompts and partial access behave is a manual device check, pending in
          clients/TESTING.md under "Photos library access". -->
     <uses-permission android:name="android.permission.READ_MEDIA_IMAGES"/>
     <uses-permission android:name="android.permission.READ_MEDIA_VIDEO"/>
     <uses-permission android:name="android.permission.READ_MEDIA_VISUAL_USER_SELECTED"/>
+    <uses-permission android:name="android.permission.ACCESS_MEDIA_LOCATION"/>
     <uses-permission
         android:name="android.permission.READ_EXTERNAL_STORAGE"
         android:maxSdkVersion="32"/>

@@ -215,6 +215,21 @@ The General app SHALL show the Files destination as the real Files web bundle wh
 - **WHEN** a Files page links to another origin or to a sign-in page
 - **THEN** the platform browser opens the bare URL and the web session of the app stays unchanged
 
+#### Scenario: Choosing files to upload on Android
+
+- **WHEN** the person taps Files' "Upload files" on Android and the mounted Files page is still the verified page of the active account and household
+- **THEN** the system document picker opens for one file or several as the input asks, limited to the input's valid MIME types, and the chosen files reach the page for that one request
+
+#### Scenario: Cancelling or leaving the picker
+
+- **WHEN** the person cancels the picker, or the mount ended, the account signed out or the household changed before or while it was open
+- **THEN** no file reaches the page, and the app opens no picker for a page that is no longer the verified Files page
+
+#### Scenario: Selection stays narrow
+
+- **WHEN** a page asks for a camera or capture, to save a file, or for a file by a path
+- **THEN** the app selects nothing; the app reads only the files the person picked, through a read grant that ends with the app, asks for no storage permission, writes nothing and sends no file content over the bridge
+
 #### Scenario: Files cannot load
 
 - **WHEN** the handoff or the manifest fails
