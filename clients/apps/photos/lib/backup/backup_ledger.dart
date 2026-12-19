@@ -400,7 +400,8 @@ final class BackupLedger {
   ///
   /// The engine marks a resource `uploading` before it calls the uploader, so
   /// the row must be `uploading`, and [blake3] and [size] must equal its fresh
-  /// hash. Any other status, no fresh hash or a different one throws
+  /// hash; with [ifGeneration] it must also still be that generation ([LedgerRowReplaced]
+  /// otherwise), so a save made for replaced content, even identical bytes, is refused. Any other status, no fresh hash or a different one throws
   /// [LedgerUploadStateMismatch] and writes nothing: a late save never outlives
   /// the content or the step it was made for. [clearUploadState] is allowed in
   /// any status, and reading the state is status-agnostic (the content identity
@@ -411,8 +412,10 @@ final class BackupLedger {
     required int size,
     required String idemKey,
     String? uploadUrl,
+    AssetGeneration? ifGeneration,
   }) => _tx(() async {
     final row = await _require(key);
+    _requireGeneration(row, ifGeneration);
     if (row.status != 'uploading' || row.blake3 != blake3 || row.size != size) {
       throw const LedgerUploadStateMismatch();
     }
@@ -428,9 +431,17 @@ final class BackupLedger {
   });
 
   /// Forgets the stored upload of [key] (URL, key and content identity);
-  /// nothing else changes, and an unknown asset is a no-op.
-  Future<void> clearUploadState(AssetKey key) => _tx(() async {
+  /// nothing else changes, and an unknown asset is a no-op. With [ifGeneration], a row
+  /// that is no longer that generation keeps what it has: the state is not the caller's.
+  Future<void> clearUploadState(
+    AssetKey key, {
+    AssetGeneration? ifGeneration,
+  }) => _tx(() async {
     await _requireDevice(key.deviceId);
+    if (ifGeneration != null) {
+      final row = await _byKey(key).getSingleOrNull();
+      if (row == null || row.generation != ifGeneration) return;
+    }
     await _update(
       key,
       const AssetsCompanion(

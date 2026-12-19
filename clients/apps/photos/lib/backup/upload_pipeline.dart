@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:stube_core/upload.dart';
 
@@ -204,6 +205,9 @@ final class ItemNotReady extends ItemOutcome {
   final String reason;
 }
 
+/// Builds the SDK uploader over [store], the pipeline's generation-bound state store.
+typedef UploaderFor = ResumableUploader Function(UploadStateStore store);
+
 /// The uploader's turn on one item: from a staged copy the receiver holds to a `done` row
 /// (mobile-apps D6, steps 3 to 6).
 ///
@@ -228,12 +232,14 @@ final class ItemNotReady extends ItemOutcome {
 /// and a 413 through [classifyUploadFailure], a signed-out account, a refusal and the rest as
 /// their own outcomes.
 final class UploadPipeline {
-  /// A pipeline for [deviceId]'s rows in [ledger]. [uploader] must keep its state in
-  /// `LedgerUploadStateStore(ledger, deviceId)` and [copies] must be that device's.
+  /// A pipeline for [deviceId]'s rows in [ledger]. [uploaderFor] builds the SDK uploader over
+  /// the store it is given, which is bound to the scan of the row the turn works on, so a
+  /// late save or clear of a replaced row cannot touch its replacement; [copies] must be that
+  /// device's.
   UploadPipeline({
     required this.ledger,
     required this.deviceId,
-    required this.uploader,
+    required this.uploaderFor,
     required this.linker,
     required this.copies,
     this.backoff = const BackupBackoff(),
@@ -250,8 +256,8 @@ final class UploadPipeline {
   /// The device whose rows these are.
   final String deviceId;
 
-  /// The resumable uploader of the SDK.
-  final ResumableUploader uploader;
+  /// Builds the resumable uploader of the SDK over a state store.
+  final UploaderFor uploaderFor;
 
   /// The Files side.
   final BackupLinker linker;
@@ -298,8 +304,14 @@ final class UploadPipeline {
       return _link(key, row, copy, generation, attempt, signal, null);
     }
 
+    final uploader = uploaderFor(
+      LedgerUploadStateStore(ledger, deviceId, generation: generation),
+    );
     var mismatches = 0;
     while (true) {
+      // The ledger and the disk were asked first: a cancel that came meanwhile stops here,
+      // before any request, and again before each retry.
+      if (signal.cancelled) return const ItemCancelled();
       final result = await uploader.upload(
         itemKey: ItemKeyCodec.encode(key.localId, key.resource),
         blake3: generation.blake3,
@@ -347,6 +359,19 @@ final class UploadPipeline {
   Future<bool> _replaced(AssetKey key, AssetGeneration generation) async =>
       (await ledger.asset(key))?.generation != generation;
 
+  /// Removes the copy of a row whose outcome is already in the ledger. A copy that cannot be
+  /// removed is not an outcome: what was committed is reported as it is, and the copy is
+  /// left for a later cleanup.
+  Future<void> _dropCopy(AssetKey key, AssetGeneration generation) async {
+    try {
+      await copies.discard(key, generation.blake3);
+    } on FileSystemException {
+      // Committed already; the leftover copy is no outcome.
+    } on StagedCopiesUnsafe {
+      // Same.
+    }
+  }
+
   Future<ItemOutcome> _lostCopy(
     AssetKey key,
     AssetGeneration generation,
@@ -383,6 +408,9 @@ final class UploadPipeline {
     } on LedgerRowReplaced {
       return const ItemStale();
     }
+    // The ledger was written or read just now: a cancel that came meanwhile makes no link.
+    // The row stays `linking`, so the next turn goes straight to the link.
+    if (signal.cancelled) return const ItemCancelled();
     final result = await linker.link(
       LinkRequest(
         key: key,
@@ -408,14 +436,16 @@ final class UploadPipeline {
         } on LedgerRowReplaced {
           return const ItemStale();
         }
-        await copies.discard(key, generation.blake3);
+        await _dropCopy(key, generation);
         return ItemBackedUp(fileId);
       case LinkLater(:final wait):
+        if (await _replaced(key, generation)) return const ItemStale();
         return ItemWaiting(
           wait ?? backoff.delay(attempt, jitter: _jitter),
           askedByServer: wait != null,
         );
       case LinkPaused(:final reason):
+        if (await _replaced(key, generation)) return const ItemStale();
         return ItemPaused(reason);
     }
   }
@@ -445,7 +475,7 @@ final class UploadPipeline {
             problem: 'payload-too-large',
             ifGeneration: generation,
           );
-          await copies.discard(key, generation.blake3);
+          await _dropCopy(key, generation);
           return ItemSkipped(limit: limit);
         case WaitFor(:final wait, :final askedByServer):
           return ItemWaiting(wait, askedByServer: askedByServer);
@@ -479,7 +509,7 @@ final class UploadPipeline {
     String problem,
   ) async {
     await ledger.recordFailure(key, problem: problem, ifGeneration: generation);
-    await copies.discard(key, generation.blake3);
+    await _dropCopy(key, generation);
     return ItemFailed(problem, (await ledger.asset(key))!);
   }
 }

@@ -7,7 +7,8 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
-import 'package:drift/drift.dart' show driftRuntimeOptions;
+import 'package:drift/drift.dart'
+    show ApplyInterceptor, QueryExecutor, QueryInterceptor, driftRuntimeOptions;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -119,31 +120,40 @@ void main() {
   Future<BackupLedger> openLedger() =>
       BackupLedger.open(NativeDatabase(ledgerFile), _scope);
 
-  /// A pipeline over a new uploader, as a restarted run builds one.
+  /// The SDK uploader over [store], as a restarted run builds one.
+  ResumableUploader uploaderOver(
+    UploadStateStore store, {
+    int chunk = 4,
+    Future<UploadSession> Function()? session,
+  }) => ResumableUploader(
+    client: StubeClient(
+      baseUrl: Uri.parse('https://home.example.org'),
+      bearerToken: () => 'tok',
+      httpClient: server.client,
+    ),
+    store: store,
+    session: session,
+    chunkBytes: chunk,
+    newIdempotencyKey: () {
+      final key = 'key-${keys.length + 1}';
+      keys.add(key);
+      return key;
+    },
+  );
+
+  /// A pipeline over new uploaders, as a restarted run builds one.
   UploadPipeline pipeline({
     int chunk = 4,
     Future<UploadSession> Function()? session,
+    BackupLinker? linkWith,
+    StagedCopies? copiesOf,
   }) => UploadPipeline(
     ledger: ledger,
     deviceId: 'dev-1',
-    copies: copies,
-    linker: linker,
+    copies: copiesOf ?? copies,
+    linker: linkWith ?? linker,
     jitter: () => 0,
-    uploader: ResumableUploader(
-      client: StubeClient(
-        baseUrl: Uri.parse('https://home.example.org'),
-        bearerToken: () => 'tok',
-        httpClient: server.client,
-      ),
-      store: LedgerUploadStateStore(ledger, 'dev-1'),
-      session: session,
-      chunkBytes: chunk,
-      newIdempotencyKey: () {
-        final key = 'key-${keys.length + 1}';
-        keys.add(key);
-        return key;
-      },
-    ),
+    uploaderFor: (store) => uploaderOver(store, chunk: chunk, session: session),
   );
 
   /// A row `uploading` with its copy and name accepted, as `stageBackup` and
@@ -584,13 +594,7 @@ void main() {
 
   test('copies_of_another_device_cannot_back_a_pipeline', () {
     expect(
-      () => UploadPipeline(
-        ledger: ledger,
-        deviceId: 'dev-1',
-        copies: StagedCopies(staging, deviceId: 'dev-2'),
-        linker: linker,
-        uploader: pipeline().uploader,
-      ),
+      () => pipeline(copiesOf: StagedCopies(staging, deviceId: 'dev-2')),
       throwsArgumentError,
     );
   });
@@ -737,13 +741,8 @@ void main() {
         final gate = Completer<void>();
         final slow = _SlowLinker(gate.complete);
 
-        final outcome = await UploadPipeline(
-          ledger: ledger,
-          deviceId: 'dev-1',
-          copies: copies,
-          linker: slow,
-          uploader: pipeline().uploader,
-        ).upload(k, cancel: gate.future);
+        final outcome = await pipeline(linkWith: slow)
+            .upload(k, cancel: gate.future);
 
         expect(outcome, isA<ItemBackedUp>());
         expect((await row(k)).status, 'done');
@@ -821,13 +820,7 @@ void main() {
         );
       });
 
-      final outcome = await UploadPipeline(
-        ledger: ledger,
-        deviceId: 'dev-1',
-        copies: copies,
-        linker: linker,
-        uploader: pipeline().uploader,
-      ).upload(k);
+      final outcome = await pipeline(linkWith: linker).upload(k);
 
       expect(outcome, isA<ItemStale>());
       final now = await row(k);
@@ -863,6 +856,277 @@ void main() {
         expect(now.status, 'uploading');
       },
     );
+  });
+
+  group('the SDK state of a replaced row', () {
+    Future<AssetRow> replaceSameBytes(AssetKey k) async {
+      await seed(modified: DateTime.utc(2026, 3, 5));
+      return row(k);
+    }
+
+    test('a_store_bound_to_a_replaced_scan_loads_nothing_refuses_saves_and_ignores_clears', () async {
+      final k = await seed();
+      final old = (await row(k)).generation!;
+      final bound = LedgerUploadStateStore(ledger, 'dev-1', generation: old);
+      final itemKey = ItemKeyCodec.encode(k.localId, k.resource);
+      await bound.save(
+        itemKey,
+        UploadState(blake3: _hash, size: 10, idempotencyKey: 'old-key'),
+      );
+      expect((await bound.load(itemKey))?.idempotencyKey, 'old-key');
+
+      // The same bytes are scanned again under a new modified time and a new upload starts.
+      await replaceSameBytes(k);
+      final fresh = LedgerUploadStateStore(
+        ledger,
+        'dev-1',
+        generation: (await row(k)).generation,
+      );
+      await fresh.save(
+        itemKey,
+        UploadState(
+          blake3: _hash,
+          size: 10,
+          idempotencyKey: 'new-key',
+          uploadPath: '/api/v1/uploads/new',
+        ),
+      );
+
+      expect(await bound.load(itemKey), isNull);
+      await expectLater(
+        bound.save(
+          itemKey,
+          UploadState(
+            blake3: _hash,
+            size: 10,
+            idempotencyKey: 'old-key',
+            uploadPath: '/api/v1/uploads/old',
+          ),
+        ),
+        throwsA(isA<LedgerRowReplaced>()),
+      );
+      await bound.clear(itemKey);
+      final now = await row(k);
+      expect(now.idemKey, 'new-key');
+      expect(now.uploadUrl, '/api/v1/uploads/new');
+      expect((await fresh.load(itemKey))?.idempotencyKey, 'new-key');
+    });
+
+    test(
+      'a_late_clear_by_a_replaced_turn_leaves_the_replacements_upload_alone',
+      () async {
+        final k = await seed();
+        final gate = Completer<void>();
+        final held = Completer<void>();
+        var patches = 0;
+        server.intercept = (r) async {
+          if (r.method != 'PATCH') return null;
+          patches++;
+          if (patches == 1) {
+            held.complete();
+            await gate.future;
+            // The server has dropped that upload by now: the held append is refused, and
+            // the SDK clears the saved state before it starts another upload.
+            server.forget(uploadId(1));
+            return null;
+          }
+          return _problem(500, 'urn:stube:problem:internal');
+        };
+        final first = pipeline().upload(k);
+        await held.future;
+
+        // Another handle replaces the item (same bytes, new modified time) and starts a
+        // new upload, which stops half way and keeps its state.
+        await replaceSameBytes(k);
+        final second = await pipeline().upload(k);
+        expect(second, isA<ItemWaiting>());
+        final saved = await row(k);
+        expect(saved.idemKey, isNotNull);
+        expect(saved.uploadUrl, isNotNull);
+
+        gate.complete();
+        final outcome = await first;
+
+        expect(outcome, isA<ItemStale>());
+        final now = await row(k);
+        expect(
+          now.idemKey,
+          saved.idemKey,
+          reason: 'not wiped by the late clear',
+        );
+        expect(now.uploadUrl, saved.uploadUrl);
+        expect(now.status, 'uploading');
+        expect(linker.requests, isEmpty);
+      },
+    );
+
+    test('a_late_save_by_a_replaced_turn_does_not_overwrite_the_replacements_upload', () async {
+      final k = await seed();
+      final gate = Completer<void>();
+      final held = Completer<void>();
+      var creations = 0;
+      server.intercept = (r) async {
+        if (r.method == 'POST' && r.path != '/api/v1/blobs/check') {
+          creations++;
+          if (creations == 1) {
+            held.complete();
+            await gate.future;
+          }
+        }
+        if (r.method == 'PATCH') {
+          return _problem(500, 'urn:stube:problem:internal');
+        }
+        return null;
+      };
+      final first = pipeline().upload(k);
+      await held.future;
+
+      await replaceSameBytes(k);
+      final second = await pipeline().upload(k);
+      expect(second, isA<ItemWaiting>());
+      final saved = await row(k);
+      expect(
+        saved.idemKey,
+        'key-2',
+        reason: 'the replacement made its own key',
+      );
+      expect(saved.uploadUrl, isNotNull);
+
+      gate.complete();
+      final outcome = await first;
+
+      expect(outcome, isA<ItemStale>());
+      final now = await row(k);
+      expect(now.idemKey, saved.idemKey);
+      expect(now.uploadUrl, saved.uploadUrl);
+    });
+  });
+
+  group('cancel between a ledger step and the next', () {
+    Future<void> reopenWith(_LedgerHook hook) async {
+      await ledger.close();
+      ledger = await BackupLedger.open(
+        NativeDatabase(ledgerFile).interceptWith(hook),
+        _scope,
+      );
+    }
+
+    test(
+      'a_cancel_that_arrives_while_the_copy_is_looked_up_sends_nothing',
+      () async {
+        final k = await seed();
+        final gate = Completer<void>();
+        await reopenWith(_LedgerHook(onAssetRead: gate.complete));
+
+        final outcome = await pipeline().upload(k, cancel: gate.future);
+
+        expect(outcome, isA<ItemCancelled>());
+        expect(server.seen, isEmpty);
+        expect((await row(k)).status, 'uploading');
+      },
+    );
+
+    test(
+      'a_cancel_that_arrives_as_the_row_goes_linking_makes_no_link',
+      () async {
+        final k = await seed();
+        final gate = Completer<void>();
+        await reopenWith(_LedgerHook(onLinking: gate.complete));
+
+        final outcome = await pipeline().upload(k, cancel: gate.future);
+
+        expect(outcome, isA<ItemCancelled>());
+        expect(linker.requests, isEmpty);
+        final now = await row(k);
+        expect(
+          now.status,
+          'linking',
+          reason: 'the next turn goes straight to the link',
+        );
+        expect(copies.fileFor(k, _hash).existsSync(), isTrue);
+
+        final again = await pipeline().upload(k);
+        expect(again, isA<ItemBackedUp>());
+        expect(
+          server.requests('PATCH'),
+          hasLength(3),
+          reason: 'no byte was sent again',
+        );
+      },
+    );
+  });
+
+  group('a late answer from the linker for a replaced row', () {
+    for (final answer in <LinkResult>[
+      const LinkLater(wait: Duration(seconds: 30)),
+      const LinkPaused('files-unavailable'),
+    ]) {
+      test('${answer.runtimeType}_is_stale_not_a_wait_or_a_pause', () async {
+        final k = await seed();
+        final linker = _ReplacingLinker(
+          () => seed(modified: DateTime.utc(2026, 3, 5)),
+          answer: answer,
+        );
+
+        final outcome = await pipeline(linkWith: linker).upload(k);
+
+        expect(outcome, isA<ItemStale>());
+        expect((await row(k)).status, 'uploading');
+      });
+    }
+  });
+
+  group('a copy that cannot be removed after the outcome is committed', () {
+    Future<void> lockStaging() => Process.run('chmod', ['500', staging.path]);
+    Future<void> unlockStaging() => Process.run('chmod', ['700', staging.path]);
+    tearDown(unlockStaging);
+
+    test('a_done_row_is_reported_backed_up', () async {
+      final k = await seed();
+      final locking = _SlowLinker(() => lockStaging());
+
+      final outcome = await pipeline(linkWith: locking).upload(k);
+      await unlockStaging();
+
+      expect(outcome, isA<ItemBackedUp>());
+      expect((await row(k)).status, 'done');
+    });
+
+    test('a_skipped_row_is_reported_skipped', () async {
+      final k = await seed();
+      server.intercept = (r) async {
+        if (r.method == 'POST' && r.path != '/api/v1/blobs/check') {
+          await lockStaging();
+          return _problem(413, 'urn:stube:problem:payload-too-large');
+        }
+        return null;
+      };
+
+      final outcome = await pipeline().upload(k);
+      await unlockStaging();
+
+      expect(outcome, isA<ItemSkipped>());
+      expect((await row(k)).status, 'skipped');
+    });
+
+    test('a_counted_failure_is_reported_failed', () async {
+      final k = await seed();
+      server.intercept = (r) async {
+        if (r.method == 'PATCH' && r.headers['upload-complete'] == '?1') {
+          await lockStaging();
+          return _wrongCompletion(r);
+        }
+        return null;
+      };
+
+      final outcome = await pipeline().upload(k);
+      await unlockStaging();
+
+      expect(outcome, isA<ItemFailed>());
+      final now = await row(k);
+      expect(now.attempts, 1);
+      expect(now.lastProblem, 'digest-mismatch');
+    });
   });
 
   test(
@@ -937,13 +1201,50 @@ final class _SlowLinker implements BackupLinker {
 }
 
 final class _ReplacingLinker implements BackupLinker {
-  _ReplacingLinker(this.replace);
+  _ReplacingLinker(this.replace, {this.answer});
   final Future<void> Function() replace;
+  final LinkResult? answer;
 
   @override
   Future<LinkResult> link(LinkRequest request) async {
     await replace();
-    return Linked(fileId: 'stube:files:file:1', fileName: request.name);
+    return answer ??
+        Linked(fileId: 'stube:files:file:1', fileName: request.name);
+  }
+}
+
+/// Runs [onWrite] after a ledger statement that sets `linking`, and [onAssetRead] after the
+/// first read of the assets table, so a test can cancel exactly between a ledger await and
+/// the step after it.
+final class _LedgerHook extends QueryInterceptor {
+  _LedgerHook({this.onLinking, this.onAssetRead});
+  final void Function()? onLinking;
+  final void Function()? onAssetRead;
+  var _read = false;
+
+  @override
+  Future<int> runUpdate(
+    QueryExecutor executor,
+    String statement,
+    List<Object?> args,
+  ) async {
+    final n = await executor.runUpdate(statement, args);
+    if (args.contains('linking')) onLinking?.call();
+    return n;
+  }
+
+  @override
+  Future<List<Map<String, Object?>>> runSelect(
+    QueryExecutor executor,
+    String statement,
+    List<Object?> args,
+  ) async {
+    final rows = await executor.runSelect(statement, args);
+    if (!_read && statement.contains('FROM "asset"')) {
+      _read = true;
+      onAssetRead?.call();
+    }
+    return rows;
   }
 }
 
