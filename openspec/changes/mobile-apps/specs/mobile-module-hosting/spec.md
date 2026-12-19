@@ -391,7 +391,7 @@ The host SHALL be opened for one account and household and SHALL NOT let a bundl
 
 ### Requirement: A native module is built only for the session it was opened for
 
-The app SHALL build a compiled-in `NativeModule` for one account and household and SHALL NOT show it until the manifest the app read and `GET /api/v1/me/session` both name them. The module's `NativeModuleContext` SHALL carry the session `GET /api/v1/me/session` reported, and a member the app cannot honor SHALL refuse rather than do nothing.
+The app SHALL build a compiled-in `NativeModule` for one account and household and SHALL NOT show it until the manifest the app read and `GET /api/v1/me/session` both name them. The module's `NativeModuleContext` SHALL carry the session `GET /api/v1/me/session` reported, and a member the app cannot honor SHALL refuse rather than do nothing, except the window's title, badge and close, which are hints the app ignores.
 
 #### Scenario: Session of another household
 
@@ -410,7 +410,7 @@ The app SHALL build a compiled-in `NativeModule` for one account and household a
 
 #### Scenario: A member the app cannot honor
 
-- **WHEN** a native module calls `background.start`, `dnd.offer`, `openModule` or `objects.open` and the app cannot honor it
+- **WHEN** a native module calls `background.start`, `dnd.offer`, `openModule`, `navigate` or `objects.open` and the app cannot honor it
 - **THEN** the call fails with an error that says so, and nothing opens or starts
 
 ### Requirement: The webview is confined to the server

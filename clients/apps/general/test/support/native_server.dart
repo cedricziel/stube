@@ -1,0 +1,192 @@
+import 'dart:async';
+import 'dart:convert';
+
+import 'package:http/http.dart' as http;
+
+import 'fixture.dart';
+import 'household_server.dart';
+
+/// The Photos routes a household's library reads.
+const photosAsset = 'stube:photos:asset:018f0f3e-8b2a-7c11-9a4d-6d10a2b3c4d5';
+
+/// [HouseholdServer] plus what a native Photos destination reads: a Photos entry in the manifest,
+/// `GET /me/session` and the library routes, each answered for the household the token is bound
+/// to. Anything else goes to the wrapped server.
+class NativeServer extends http.BaseClient {
+  NativeServer(this.households);
+
+  final HouseholdServer households;
+
+  /// Whether the manifest lists Photos for a household, and whether it authorizes the session.
+  final photosEnabled = <String, bool>{homeId: true, cabinId: true};
+  final photosAuthorized = <String, bool>{homeId: true, cabinId: true};
+
+  /// The contract the server says it runs; Photos' package asks for `^1`.
+  String contract = '1.1.0';
+
+  /// Whether the server has ended the account's sign-in: reads answer 401 and a refresh is refused.
+  bool revoked = false;
+
+  /// A status for the manifest or the session, or null to answer.
+  int? manifestStatus;
+  int? sessionStatus;
+
+  /// What `GET /me/session` says, overriding the token's account or household when set.
+  String? sessionAccount;
+  String? sessionHousehold;
+  String sessionRole = 'member';
+
+  /// The household `GET /ui/manifest` names, overriding the token's when set.
+  String? manifestHousehold;
+
+  /// Answers the next manifest or session read only once this completes.
+  Completer<void>? holdNextManifest;
+  Completer<void>? holdNextSession;
+
+  /// Answers every month read of the library only once this completes.
+  Completer<void>? holdMonths;
+
+  /// Every request with the household its token was bound to.
+  final requests = <({String method, String path, String? household})>[];
+
+  /// The access tokens the library routes were read with.
+  final libraryTokens = <String?>[];
+
+  int count(String path) => requests.where((r) => r.path == path).length;
+
+  int libraryReads() =>
+      requests.where((r) => r.path.startsWith('/api/photos/')).length;
+
+  Map<String, Object?> _photosModule(String household) => {
+    'id': 'photos',
+    'version': '0.1.0',
+    'authorized': photosAuthorized[household] ?? true,
+    'surface': {
+      'nav': {'name': 'Photos', 'icon': 'image'},
+      'routes': ['/photos', '/photos/asset/{id}', '/photos/album/{id}'],
+      'open_with': <Object>[],
+      'share_targets': <Object>[],
+    },
+    'bundle': null,
+    'content_reads': <String>[],
+  };
+
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) async {
+    final bearer = request.headers['authorization']?.split(' ').last ?? '';
+    final household = _claim(bearer);
+    final path = request.url.path;
+    requests.add((method: request.method, path: path, household: household));
+    if (path == '/oauth/token' && revoked) {
+      return _reply(
+        400,
+        jsonEncode({'error': 'invalid_grant'}),
+        'application/json',
+        request,
+      );
+    }
+    switch (path) {
+      case '/api/v1/ui/manifest':
+        final gate = holdNextManifest;
+        holdNextManifest = null;
+        if (gate != null) await gate.future;
+        final status = revoked ? 401 : manifestStatus;
+        if (status != null) return _problem(status, request);
+        final manifest = Map<String, Object?>.of(
+          households.manifestFor(household),
+        );
+        manifest['contract'] = contract;
+        manifest['household'] = {
+          'id': manifestHousehold ?? household,
+          'name': 'Home',
+        };
+        if (photosEnabled[household] ?? false) {
+          manifest['modules'] = [
+            ...manifest['modules']! as List<Object?>,
+            _photosModule(household!),
+          ];
+        }
+        return _json(manifest, request);
+      case '/api/v1/me/session':
+        final gate = holdNextSession;
+        holdNextSession = null;
+        if (gate != null) await gate.future;
+        final status = revoked ? 401 : sessionStatus;
+        if (status != null) return _problem(status, request);
+        return _json({
+          'account_id': sessionAccount ?? subject,
+          'household_id': sessionHousehold ?? household,
+          'role': sessionRole,
+          'client_id': 'stube-app',
+          'scopes': ['core:read', 'photos:read'],
+          'kind': 'user',
+        }, request);
+      case '/api/photos/v1/timeline/buckets':
+        libraryTokens.add(bearer);
+        return _json({
+          'buckets': [
+            {'count': 1, 'etag': 'july-$household', 'key': '2026-07'},
+          ],
+        }, request);
+    }
+    if (path.startsWith('/api/photos/v1/timeline/buckets/')) {
+      libraryTokens.add(bearer);
+      final gate = holdMonths;
+      if (gate != null) await gate.future;
+      return _json({
+        'items': [
+          {
+            'archived': false,
+            'favourite': false,
+            'has_motion': false,
+            'id': photosAsset,
+            'kind': 'photo',
+            'taken_local': '2026-07-05T10:00:00',
+            'thumb_v': 'v1',
+          },
+        ],
+      }, request);
+    }
+    return households.client.send(request);
+  }
+
+  static String? _claim(String token) {
+    final parts = token.split('.');
+    if (parts.length != 3) return null;
+    final payload = jsonDecode(
+      utf8.decode(base64Url.decode(base64Url.normalize(parts[1]))),
+    ) as Map<String, dynamic>;
+    return payload['hh'] as String?;
+  }
+
+  static http.StreamedResponse _json(Object body, http.BaseRequest request) =>
+      _reply(200, jsonEncode(body), 'application/json', request);
+
+  static http.StreamedResponse _problem(int status, http.BaseRequest request) =>
+      _reply(
+        status,
+        jsonEncode({
+          'type': status == 403
+              ? 'urn:stube:problem:forbidden'
+              : status == 401
+              ? 'urn:stube:problem:unauthenticated'
+              : 'urn:stube:problem:unavailable',
+          'title': 'problem',
+          'status': status,
+        }),
+        'application/problem+json',
+        request,
+      );
+
+  static http.StreamedResponse _reply(
+    int status,
+    String body,
+    String type,
+    http.BaseRequest request,
+  ) => http.StreamedResponse(
+    Stream.value(utf8.encode(body)),
+    status,
+    headers: {'content-type': type},
+    request: request,
+  );
+}
