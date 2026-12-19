@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math';
 
 import 'package:stube_core/upload.dart';
@@ -9,7 +10,7 @@ import 'step_failure.dart';
 /// [ResumableUploader] satisfies it through [ResumableBlobUploads].
 abstract interface class BlobUploads {
   /// Uploads [size] bytes from [source] whose BLAKE3 is [blake3] under
-  /// [itemKey], continuing the upload saved for that key. Expected outcomes are
+  /// [itemKey] (the item's create key, see `ImportUploadStateStore`), continuing the upload saved for that key. Expected outcomes are
   /// returned, never thrown.
   Future<UploadResult> upload({
     required String itemKey,
@@ -165,13 +166,25 @@ final class ImportUploader {
       case SendClaimKind.notDue || SendClaimKind.reconcile:
         return const UploadOutcome(UploadStep.notDue);
     }
+    // The claim came first: a held batch or a parked item never opens its
+    // staged source. The uploader's state is addressed by the create key the
+    // step began with, so nothing it saves or clears late can reach a
+    // replacement of the item.
+    var cancelled = false;
+    unawaited(
+      cancel?.then((_) => cancelled = true, onError: (Object _) {}) ??
+          Future<void>.value(),
+    );
     final result = await uploads.upload(
-      itemKey: item.id,
+      itemKey: item.createKey,
       blake3: blake3,
       size: item.size,
       source: sources.of(item),
       cancel: cancel,
     );
+    // A reply that reaches a call the caller cancelled is discarded, whatever it
+    // says: nothing is written, and a stored blob is found again by the next run.
+    if (cancelled) return const UploadOutcome(UploadStep.cancelled);
     switch (result) {
       case UploadCompleted():
         return _done(item, identity, UploadStep.uploaded);
@@ -188,13 +201,7 @@ final class ImportUploader {
     UploadStep step,
   ) async {
     final write = await queue.recordUploaded(item.id, identity: identity);
-    return switch (write) {
-      PlanWrite.applied => UploadOutcome(step),
-      // Restaged, re-keyed or re-homed, or moved by something else while the
-      // bytes went up (a hold, say): the upload is not recorded over it.
-      PlanWrite.stale ||
-      PlanWrite.alreadyDecided => const UploadOutcome(UploadStep.stale),
-    };
+    return _written(write, UploadOutcome(step));
   }
 
   Future<UploadOutcome> _failed(
@@ -219,6 +226,7 @@ final class ImportUploader {
         final write = await queue.holdStep(
           item.id,
           identity: identity,
+          step: 'uploading',
           reason: reason,
         );
         return _written(write, UploadOutcome(UploadStep.held, reason: reason));
@@ -226,6 +234,7 @@ final class ImportUploader {
         final write = await queue.skipStep(
           item.id,
           identity: identity,
+          step: 'uploading',
           reason: reason,
         );
         return _written(
@@ -248,6 +257,7 @@ final class ImportUploader {
     final write = await queue.parkStep(
       item.id,
       identity: identity,
+      step: 'uploading',
       reason: reason,
       retryAt: retryAt,
     );
@@ -257,8 +267,14 @@ final class ImportUploader {
     );
   }
 
+  // Only a write that was applied reports what the step did. The item
+  // changed under the step (restaged, re-keyed, re-homed): stale. It is no
+  // longer uploading (held, linked, decided another way): not due. Either way
+  // nothing was written over it.
   UploadOutcome _written(PlanWrite write, UploadOutcome outcome) =>
-      write == PlanWrite.applied
-      ? outcome
-      : const UploadOutcome(UploadStep.stale);
+      switch (write) {
+        PlanWrite.applied => outcome,
+        PlanWrite.stale => const UploadOutcome(UploadStep.stale),
+        PlanWrite.alreadyDecided => const UploadOutcome(UploadStep.notDue),
+      };
 }

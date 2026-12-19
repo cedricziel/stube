@@ -313,6 +313,7 @@ final class _Run {
     final write = await queue.holdStep(
       item.id,
       identity: identity,
+      step: 'linking',
       reason: reason,
     );
     return write == PlanWrite.applied
@@ -331,6 +332,7 @@ final class _Run {
         final write = await queue.skipStep(
           item.id,
           identity: identity,
+          step: 'linking',
           reason: reason,
         );
         return write == PlanWrite.applied
@@ -347,6 +349,7 @@ final class _Run {
     final write = await queue.parkStep(
       item.id,
       identity: identity,
+      step: 'linking',
       reason: reason,
       retryAt: retryAt,
     );

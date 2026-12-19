@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:drift/native.dart';
@@ -367,15 +368,99 @@ void main() {
 
     test('a_hold_that_arrives_during_the_upload_is_not_overwritten', () async {
       final id = await queue.identity('i1');
-      uploads.during = () =>
-          queue.holdStep('i1', identity: id, reason: 'household_changed');
+      uploads.during = () => queue.holdStep(
+        'i1',
+        identity: id,
+        step: 'uploading',
+        reason: 'household_changed',
+      );
 
       final outcome = await uploader.upload('i1');
 
-      expect(outcome.step, UploadStep.stale, reason: 'not applied');
+      expect(outcome.step, UploadStep.notDue, reason: 'not applied');
       final r = await row();
       expect(r.state, 'held');
       expect(r.reason, 'household_changed');
+    });
+
+    test('a_late_upload_error_never_regresses_an_advanced_item', () async {
+      final id = await queue.identity('i1');
+      uploads.during = () => queue.recordUploaded('i1', identity: id);
+      uploads.script.add(const Fails(UploadFailed(UploadFailureKind.network)));
+
+      final outcome = await uploader.upload('i1');
+
+      expect(outcome.step, UploadStep.notDue, reason: 'not applied');
+      final r = await row();
+      expect(r.state, 'linking');
+      expect(r.reason, isNull);
+      expect(r.attempts, 0);
+    });
+
+    test('a_late_forbidden_never_holds_a_linked_item', () async {
+      final id = await queue.identity('i1');
+      uploads.during = () => queue.recordUploaded('i1', identity: id);
+      uploads.script.add(
+        const Fails(UploadFailed(UploadFailureKind.forbidden)),
+      );
+
+      final outcome = await uploader.upload('i1');
+
+      expect(outcome.step, UploadStep.notDue);
+      expect((await row()).state, 'linking');
+    });
+
+    test('a_late_too_large_never_skips_an_advanced_item', () async {
+      final id = await queue.identity('i1');
+      uploads.during = () => queue.recordUploaded('i1', identity: id);
+      uploads.script.add(
+        const Fails(UploadFailed(UploadFailureKind.payloadTooLarge)),
+      );
+
+      final outcome = await uploader.upload('i1');
+
+      expect(outcome.step, UploadStep.notDue);
+      expect((await row()).state, 'linking');
+    });
+
+    test('a_late_too_large_never_skips_a_held_item', () async {
+      final id = await queue.identity('i1');
+      uploads.during = () =>
+          queue.holdStep('i1', identity: id, step: 'uploading', reason: 'x');
+      uploads.script.add(
+        const Fails(UploadFailed(UploadFailureKind.payloadTooLarge)),
+      );
+
+      final outcome = await uploader.upload('i1');
+
+      expect(outcome.step, UploadStep.notDue);
+      final r = await row();
+      expect(r.state, 'held');
+      expect(r.reason, 'x');
+    });
+
+    test('a_failure_after_a_cancel_is_discarded', () async {
+      final cancel = Completer<void>();
+      uploads.during = () async => cancel.complete();
+      uploads.script.add(const Fails(UploadFailed(UploadFailureKind.network)));
+
+      final outcome = await uploader.upload('i1', cancel: cancel.future);
+
+      expect(outcome.step, UploadStep.cancelled);
+      final r = await row();
+      expect(r.attempts, 0, reason: 'nothing written for a late reply');
+      expect(r.reason, isNull);
+      expect(r.nextAttemptAt, isNull);
+    });
+
+    test('a_success_after_a_cancel_is_discarded', () async {
+      final cancel = Completer<void>();
+      uploads.during = () async => cancel.complete();
+
+      final outcome = await uploader.upload('i1', cancel: cancel.future);
+
+      expect(outcome.step, UploadStep.cancelled);
+      expect((await row()).state, 'uploading');
     });
 
     test('a_failure_after_a_restage_is_discarded_too', () async {
