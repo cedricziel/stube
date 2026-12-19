@@ -17,6 +17,7 @@ dependencies:
   material_ui: ^1.14.0
   path_provider: ^2.1.6
   photo_manager: ^3.12.0
+  stube_api: ^0.1.0
   stube_core: ^0.1.0
   stube_ui: ^0.1.0
   unorm_dart: ^0.3.4
@@ -31,7 +32,6 @@ dev_dependencies:
   jose_plus: ^1.0.1
   lints: ^6.0.0
   sqlite3: ^3.0.0
-  stube_api: ^0.1.0
 
 flutter:
   uses-material-design: true
