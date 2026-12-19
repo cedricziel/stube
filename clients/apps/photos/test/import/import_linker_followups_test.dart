@@ -97,6 +97,7 @@ void main() {
   Future<void> hold() async => queue.holdStep(
     'i1',
     identity: await queue.identity('i1'),
+    step: 'linking',
     reason: 'unfinished',
   );
 
