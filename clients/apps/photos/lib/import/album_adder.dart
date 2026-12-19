@@ -94,11 +94,12 @@ enum AlbumResult {
   notDue,
 }
 
-/// One engine run: the live album list is read once for all the adds of a
+/// One engine run: the live album list is read once for the first adds of a
 /// batch that show the same consent (design D7: before the first add of every
 /// run). A verdict is kept for exactly the consent it was made for: another
-/// album, role or acknowledgement of the batch reads the list again. It is
-/// never what lets an add go: that is the claim right before the request.
+/// server, account, album, role or acknowledgement reads the list again, and so
+/// does every retry of an item. It is never what lets an add go: that is the
+/// claim right before the request.
 final class AlbumRun {
   final Map<AlbumConsent, AlbumVerdict> _verdicts = {};
 }
@@ -231,6 +232,8 @@ final class AlbumAdder {
       return (
         outcome: const AlbumOutcome(AlbumResult.stale),
         consent: AlbumConsent(
+          server: '',
+          account: '',
           batchId: row.batchId,
           householdId: '',
           albumId: null,
@@ -240,8 +243,10 @@ final class AlbumAdder {
       );
     }
     final consent = AlbumConsent.of(owner);
-    final verdict =
-        run?._verdicts[consent] ?? await _guardOf.check(owner, now: _now());
+    // A retry of an item reads the list again: rights may have changed while
+    // it waited. Only first adds of a run share one verdict.
+    final kept = row.attempts == 0 ? run?._verdicts[consent] : null;
+    final verdict = kept ?? await _guardOf.check(owner, now: _now());
     // A list that could not be read is asked again, never kept.
     if (verdict != AlbumVerdict.unavailable) run?._verdicts[consent] = verdict;
     switch (verdict) {

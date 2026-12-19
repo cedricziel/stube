@@ -266,7 +266,8 @@ final class AudienceAck {
       if (album is! String ||
           role is! String ||
           shared is! bool ||
-          at is! int) {
+          at is! int ||
+          at < 0) {
         return null;
       }
       return AudienceAck(
@@ -275,7 +276,8 @@ final class AudienceAck {
         shared: shared,
         at: DateTime.fromMillisecondsSinceEpoch(at, isUtc: true),
       );
-    } on FormatException {
+    } on Object {
+      // Any unreadable value (a time out of range included) is asked again.
       return null;
     }
   }
@@ -288,6 +290,8 @@ final class AudienceAck {
 final class AlbumConsent {
   /// A consent of the given parts.
   const AlbumConsent({
+    required this.server,
+    required this.account,
     required this.batchId,
     required this.householdId,
     required this.albumId,
@@ -297,12 +301,20 @@ final class AlbumConsent {
 
   /// The consent [batch] shows now.
   factory AlbumConsent.of(ImportBatchRow batch) => AlbumConsent(
+    server: batch.server,
+    account: batch.account,
     batchId: batch.id,
     householdId: batch.householdId,
     albumId: batch.albumId,
     albumRole: batch.albumRole,
     ack: batch.albumAck,
   );
+
+  /// The server the batch belongs to.
+  final String server;
+
+  /// The account on that server.
+  final String account;
 
   /// The batch.
   final String batchId;
@@ -322,6 +334,8 @@ final class AlbumConsent {
   @override
   bool operator ==(Object other) =>
       other is AlbumConsent &&
+      other.server == server &&
+      other.account == account &&
       other.batchId == batchId &&
       other.householdId == householdId &&
       other.albumId == albumId &&
@@ -329,8 +343,15 @@ final class AlbumConsent {
       other.ack == ack;
 
   @override
-  int get hashCode =>
-      Object.hash(batchId, householdId, albumId, albumRole, ack);
+  int get hashCode => Object.hash(
+    server,
+    account,
+    batchId,
+    householdId,
+    albumId,
+    albumRole,
+    ack,
+  );
 }
 
 /// An item as an album step began: the add key belongs to one album's request

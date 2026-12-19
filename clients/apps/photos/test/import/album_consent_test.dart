@@ -3,8 +3,10 @@ import 'package:photos/import/album_adder.dart';
 import 'package:photos/import/album_guard.dart';
 import 'package:photos/import/import_planner.dart';
 import 'package:photos/import/import_queue.dart';
+import 'package:stube_core/upload.dart';
 
 import 'album_support.dart';
+import 'link_support.dart';
 import 'planner_support.dart';
 import 'support.dart';
 
@@ -151,6 +153,173 @@ void main() {
       expect(out.result, AlbumResult.added);
       expect(server.listReads, 2);
     });
+
+    // Two queues that show the very same consent fields: same batch id,
+    // household, album, role and acknowledgement, for another account or on
+    // another server. One run serves both.
+    for (final (name, scope) in <(String, AccountScope)>[
+      ('account', grace),
+      (
+        'server',
+        const AccountScope(server: 'https://other.example', account: 'ada'),
+      ),
+    ]) {
+      test('a_run_never_serves_another_${name}_from_its_cache', () async {
+        await linked('i1');
+        final otherQueue = await openQueue(
+          scope: scope,
+          newKey: countingKeys(),
+        );
+        addTearDown(otherQueue.close);
+        final otherServer = FakeAlbums();
+        await batch(otherQueue);
+        await otherQueue.changeAlbum(
+          'b1',
+          albumId: 'album-1',
+          albumRole: 'owner',
+        );
+        await otherQueue.acknowledgeAudience(
+          'b1',
+          albumId: 'album-1',
+          role: 'owner',
+          shared: false,
+          now: t0,
+        );
+        await otherQueue.addItem(
+          id: 'i1',
+          batchId: 'b1',
+          part: 'single',
+          stagedName: 'i1.bin',
+          displayName: 'IMG_i1.jpg',
+          mediaType: 'image/jpeg',
+          size: 64,
+        );
+        await otherQueue.recordHash('i1', blake3: hashOf('i1'), size: 64);
+        await otherQueue.decide(
+          'i1',
+          ifCreateKey: (await otherQueue.item('i1'))!.createKey,
+          state: 'linking',
+        );
+        await otherQueue.recordLinked(
+          'i1',
+          identity: await otherQueue.identity('i1'),
+          fileId: 'stube:files:file:i1',
+        );
+        otherServer.library[hashOf('i1')] = 'stube:photos:asset:i1';
+        final otherAdder = AlbumAdder(
+          queue: otherQueue,
+          library: otherServer,
+          albums: otherServer,
+          now: () => clock,
+          jitter: () => 1,
+        );
+        final run = AlbumRun();
+        expect((await adder.step('i1', run: run)).result, AlbumResult.added);
+        expect(server.listReads, 1);
+
+        final out = await otherAdder.step('i1', run: run);
+
+        expect(out.result, AlbumResult.added);
+        expect(otherServer.listReads, 1, reason: 'its own fresh list');
+        expect(otherServer.adds, hasLength(1));
+      });
+    }
+
+    test('a_retry_of_the_same_item_reads_the_list_again_in_the_run', () async {
+      final withdraw = <(String, Future<void> Function(), String)>[
+        (
+          'the_album_removed',
+          () async => server.listings.clear(),
+          'album_changed',
+        ),
+        (
+          'the_role_lowered',
+          () async => server.listings['album-1'] = const AlbumListing(
+            id: 'album-1',
+            role: 'viewer',
+          ),
+          'album_changed',
+        ),
+        (
+          'the_acknowledgement_withdrawn',
+          () => sql('UPDATE import_batch SET album_ack = NULL'),
+          'audience_unconfirmed',
+        ),
+      ];
+      for (final (name, change, reason) in withdraw) {
+        await queue.close();
+        queue = await openQueue(newKey: countingKeys());
+        server = FakeAlbums();
+        adder = adderOn(queue);
+        await linked('i1');
+        final run = AlbumRun();
+        server.script.add(
+          AlbumAddRejected(
+            UploadServerFailure(
+              status: 429,
+              problemType: '${problemPrefix}rate-limited',
+              retryAfter: const Duration(seconds: 60),
+            ),
+          ),
+        );
+        final first = await adder.step('i1', run: run);
+        expect(first.result, AlbumResult.retryLater, reason: name);
+        expect(server.listReads, 1);
+        clock = clock.add(const Duration(minutes: 2));
+        await change();
+
+        final retry = await adder.step('i1', run: run);
+
+        expect((retry.result, retry.reason), (AlbumResult.held, reason));
+        expect(server.listReads, 2, reason: '$name: a retry reads again');
+        expect(server.adds, hasLength(1), reason: '$name: no second POST');
+      }
+    });
+
+    test('first_adds_of_a_run_share_one_list', () async {
+      for (final id in ['i1', 'i2', 'i3']) {
+        await linked(id);
+      }
+      final run = AlbumRun();
+
+      for (final id in ['i1', 'i2', 'i3']) {
+        expect((await adder.step(id, run: run)).result, AlbumResult.added);
+      }
+
+      expect(server.listReads, 1);
+      expect(server.adds, hasLength(3));
+    });
+
+    for (final at in [
+      '9223372036854775807',
+      '8640000000000001',
+      '-1',
+      '-9223372036854775808',
+      '99999999999999999999',
+    ]) {
+      test(
+        'an_acknowledgement_time_of_${at}_asks_again_and_does_not_throw',
+        () async {
+          await linked('i1');
+          await sql(
+            'UPDATE import_batch SET album_ack = \'{"album":"album-1",'
+            '"role":"owner","shared":false,"at":$at}\'',
+          );
+
+          final out = await adder.step('i1');
+
+          expect(out.result, AlbumResult.held);
+          expect(out.reason, 'audience_unconfirmed');
+          expect(server.adds, isEmpty);
+          expect(
+            AudienceAck.parse(
+              '{"album":"a","role":"owner","shared":false,"at":$at}',
+            ),
+            isNull,
+          );
+        },
+      );
+    }
 
     final during = <(String, Future<void> Function())>[
       (

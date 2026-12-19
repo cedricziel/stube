@@ -127,22 +127,25 @@ void main() {
       expect(server.adds, isEmpty);
     });
 
-    test('the_list_is_read_before_every_retry_but_once_per_run', () async {
-      for (final id in ['i1', 'i2', 'i3', 'i4']) {
-        await linked(id);
-      }
+    test(
+      'every_step_reads_the_list_but_first_adds_of_a_run_share_one',
+      () async {
+        for (final id in ['i1', 'i2', 'i3', 'i4']) {
+          await linked(id);
+        }
 
-      await adder.step('i1');
-      expect(server.listReads, 1);
-      await adder.step('i2');
-      expect(server.listReads, 2, reason: 'every call re-checks');
+        await adder.step('i1');
+        expect(server.listReads, 1);
+        await adder.step('i2');
+        expect(server.listReads, 2, reason: 'a step without a run re-checks');
 
-      final run = AlbumRun();
-      await adder.step('i3', run: run);
-      await adder.step('i4', run: run);
-      expect(server.listReads, 3, reason: 'once for the run');
-      expect(server.adds, hasLength(4));
-    });
+        final run = AlbumRun();
+        await adder.step('i3', run: run);
+        await adder.step('i4', run: run);
+        expect(server.listReads, 3, reason: 'once for the run');
+        expect(server.adds, hasLength(4));
+      },
+    );
 
     test('a_role_other_than_the_one_acknowledged_holds_the_add', () async {
       await linked('i1');
