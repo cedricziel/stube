@@ -119,6 +119,16 @@ void main() {
     await tester.pump();
   }
 
+  // The sign-in state says what to do and makes no claim about local copies,
+  // their deletion or any request.
+  void expectSignInOnly() {
+    expect(find.text('Sign in to Stube Photos first.'), findsOneWidget);
+    expect(
+      find.textContaining(RegExp('copied|sent|deleted', caseSensitive: false)),
+      findsNothing,
+    );
+  }
+
   final confirm = find.byKey(const ValueKey('share-confirm'));
   final dismiss = find.byKey(const ValueKey('share-dismiss'));
   final ack = find.byKey(const ValueKey('share-ack'));
@@ -165,7 +175,7 @@ void main() {
     ) async {
       await show(tester, sheet(accounts: const [], items: const []));
 
-      expect(find.textContaining('Sign in to Stube Photos first'), findsOne);
+      expectSignInOnly();
       expect(confirm, findsNothing);
       expect(find.byType(StubeProgressRow), findsNothing);
       expect(albums[_anna.identity]!.calls + albums[_ben.identity]!.calls, 0);
@@ -616,11 +626,10 @@ void main() {
     ) async {
       await chosenAndAcknowledged(tester);
 
-      await tester.pumpWidget(
-        sheet(accounts: const [], items: const [], networkAllowed: false),
-      );
+      // The items are still staged when the account goes away.
+      await tester.pumpWidget(sheet(accounts: const [], networkAllowed: false));
       await tester.pump();
-      expect(find.textContaining('Sign in to Stube Photos first'), findsOne);
+      expectSignInOnly();
       expect(confirm, findsNothing);
       expect(album('a-trip'), findsNothing);
 

@@ -66,6 +66,16 @@ final class StagingUnsafePath extends StagingException {
   String toString() => 'StagingUnsafePath';
 }
 
+/// The caller's `mayCreate` check said no: staging stopped before it created the
+/// next file and removed what this call had created.
+final class StagingFenced extends StagingException {
+  /// The refusal carries no detail: a code is all a caller needs.
+  const StagingFenced();
+
+  @override
+  String toString() => 'StagingFenced';
+}
+
 const int _gib = 1024 * 1024 * 1024;
 
 /// The tunable bounds of staging (design D12).
@@ -766,6 +776,7 @@ final class StagingArea {
     String batchId,
     List<IncomingItem> items, {
     List<String> waiting = const [],
+    Future<bool> Function()? mayCreate,
   }) {
     _checkId(batchId);
     for (final item in items) {
@@ -774,13 +785,14 @@ final class StagingArea {
     if (!_unique([for (final i in items) i.id])) {
       throw ArgumentError('duplicate staging ids');
     }
-    return _stageShare(batchId, items, waiting);
+    return _stageShare(batchId, items, waiting, mayCreate);
   }
 
   Future<StagingResult> _stageShare(
     String batchId,
     List<IncomingItem> items,
     List<String> waiting,
+    Future<bool> Function()? mayCreate,
   ) async {
     final budget = _Budget.of(accountDirectory.path);
     await budget.locked(() async {
@@ -789,8 +801,9 @@ final class StagingArea {
     });
     try {
       if (budget.used >= bounds.maxBytes) return ShareRefused(waiting: waiting);
+      if (mayCreate != null && !await mayCreate()) throw const StagingFenced();
       final batch = await beginBatch(batchId);
-      return await _fill(batch, items, budget);
+      return await _fill(batch, items, budget, mayCreate);
     } finally {
       budget.inflight--;
     }
@@ -801,6 +814,7 @@ final class StagingArea {
     StagingBatch batch,
     List<IncomingItem> items,
     _Budget budget,
+    Future<bool> Function()? mayCreate,
   ) async {
     final taken = items.take(bounds.maxItems).toList();
     final staged = <StagedItem>[];
@@ -808,6 +822,9 @@ final class StagingArea {
     var mine = 0;
     try {
       for (final item in taken) {
+        if (mayCreate != null && !await mayCreate()) {
+          throw const StagingFenced();
+        }
         final volume = _Volume.of(_volumeKey);
         await volume.begin(_freeSpace);
         final ({int size, StagingRefusal? refusal}) copy;
@@ -843,6 +860,7 @@ final class StagingArea {
           ),
         );
       }
+      if (mayCreate != null && !await mayCreate()) throw const StagingFenced();
       await batch._setManifest(
         batch.manifest._with(phase: StagingPhase.unconfirmed, items: staged),
       );
