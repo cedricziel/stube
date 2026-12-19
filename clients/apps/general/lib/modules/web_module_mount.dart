@@ -199,6 +199,24 @@ final class WebModuleMount extends ChangeNotifier {
     await host.retry();
   }
 
+  /// Shows the module-relative [path] as a step after the route the person is on, so Back returns
+  /// to it.
+  ///
+  /// A mounted page is told as for any route change. A page still opening, or one that fails and
+  /// is retried, loads [path] first. Does nothing for a retired mount.
+  Future<void> openRoute(String path) async {
+    if (_retired) return;
+    if (_routes.last != path) _routes.add(path);
+    notifyListeners();
+    final host = _host;
+    if (host == null) return;
+    try {
+      await host.routeChanged(path);
+    } on Object {
+      // The page keeps its place; the recorded step is where a retry opens.
+    }
+  }
+
   /// Goes back to the module route before the current one; false when there is none.
   Future<bool> goBack() async {
     final host = _host;
