@@ -174,7 +174,12 @@ void main() {
     await tester.tap(find.widgetWithText(TextButton, 'Backup'));
     // The page reads files, which only a real clock completes; it shows a spinner meanwhile.
     await tester.pump(const Duration(milliseconds: 400));
-    await real_(tester, const Duration(milliseconds: 150));
+    // A slow machine takes longer to read the file: wait for the spinner, not for a guess.
+    for (var i = 0; i < 100; i++) {
+      await real_(tester, const Duration(milliseconds: 50));
+      await tester.pump(const Duration(milliseconds: 50));
+      if (find.byType(CircularProgressIndicator).evaluate().isEmpty) break;
+    }
     await tester.pump(const Duration(milliseconds: 400));
   }
 
