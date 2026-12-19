@@ -30,6 +30,33 @@ void main() {
     expect(links.take(), 'a');
   });
 
+  test(
+    'a_link_that_went_to_the_browser_is_not_accepted_when_it_comes_back',
+    () {
+      links.browsed('https://home.example.org/app/photos/1');
+
+      expect(links.offer('https://home.example.org/app/photos/1'), isFalse);
+      expect(links.take(), isNull);
+      expect(links.offer('https://home.example.org/app/photos/2'), isTrue);
+      expect(changes, 1);
+    },
+  );
+
+  test('a_link_that_went_to_the_browser_may_be_opened_again_later', () {
+    links.browsed('l');
+    clock = clock.add(const Duration(seconds: 11));
+
+    expect(links.offer('l'), isTrue);
+  });
+
+  test('clear_forgets_what_went_to_the_browser', () {
+    links
+      ..browsed('l')
+      ..clear();
+
+    expect(links.offer('l'), isTrue);
+  });
+
   test('a_newer_link_replaces_the_older', () {
     links
       ..offer('old')

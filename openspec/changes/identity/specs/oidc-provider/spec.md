@@ -521,16 +521,26 @@ The `/oauth/*` endpoints SHALL ignore `Idempotency-Key`; replays are handled by 
 
 ### Requirement: App-link association files
 
-The server SHALL serve `/.well-known/assetlinks.json` and `/.well-known/apple-app-site-association` built from `[identity.app_links]` so the first-party apps can claim their `https://stube.58lab.org/oauth/app-callback/<app>` redirects. Each `[[identity.app_links.app]]` entry SHALL name one app and its callback path. The Apple file SHALL list each app only for its own path, and SHALL also publish its ID under `webcredentials`. `assetlinks.json` SHALL list every configured package.
+The server SHALL serve `/.well-known/assetlinks.json` and `/.well-known/apple-app-site-association` from `[identity.app_links]`. Each `[[identity.app_links.app]]` entry SHALL name one app and its callback path. The Apple file SHALL list each app for its own callback path and publish its ID under `webcredentials`. Only when `deep_links = true` SHALL it also list `/app/*` for the General iOS app. `assetlinks.json` SHALL list every configured package.
+
+#### Scenario: A household opts into Hub links
+
+- **WHEN** `[identity.app_links]` sets `deep_links = true` and an iOS app claims `/oauth/app-callback/general`
+- **THEN** only that app gains `/app/*` in the Apple file and the Android file stays unchanged
+
+#### Scenario: No General iOS app to receive links
+
+- **WHEN** `deep_links = true` and no iOS app claims `/oauth/app-callback/general`
+- **THEN** configuration loading fails with the missing callback path
 
 #### Scenario: Configured app links
 
 - **WHEN** `[identity.app_links]` names the Android package with one signing fingerprint and the iOS team and bundle ids
 - **THEN** `GET /.well-known/assetlinks.json` returns that package and fingerprint with the `delegate_permission/common.handle_all_urls` relation, and `GET /.well-known/apple-app-site-association` lists the app id for the path `/oauth/app-callback`
 
-#### Scenario: Two apps with their own paths
+#### Scenario: Two apps with their own paths on `https://stube.58lab.org/oauth/app-callback/<app>`
 
-- **WHEN** `[identity.app_links]` names the Photos app on `/oauth/app-callback/photos` and the General app on `/oauth/app-callback/general`
+- **WHEN** `[identity.app_links]` names the Photos app on `/oauth/app-callback/photos` and the General app on `/oauth/app-callback/general` with `deep_links` absent or false
 - **THEN** `assetlinks.json` lists both packages, `apple-app-site-association` lists each app id only for its own path, and both app ids appear under `webcredentials` so `ASWebAuthenticationSession` hands the `https` callback back
 
 #### Scenario: Single-app section from the previous shape

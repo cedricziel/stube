@@ -997,4 +997,158 @@ void main() {
       expect(inbox.take(), isNull);
     });
   });
+  group('a Files link tapped on the app-link domain', () {
+    // Android hands the whole tapped address to the same inbox as a share (26.1e).
+    String fieldText(WidgetTester tester) =>
+        tester.widget<TextField>(find.byType(TextField)).controller!.text;
+
+    Finder reviewScreen() => find.byType(OpenLinkPage);
+
+    Future<SharedLinkInbox> tapped(
+      WidgetTester tester,
+      String link, {
+      bool mounts = true,
+    }) async {
+      final inbox = SharedLinkInbox();
+      await openShell(tester, shared: inbox);
+      if (mounts) await mountFiles(tester);
+      inbox.offer(link);
+      await idle(tester);
+      return inbox;
+    }
+
+    testWidgets(
+      'a_tapped_folder_and_file_link_open_only_when_the_person_says_so',
+      (tester) async {
+        for (final (link, route) in [
+          (folderLink, '/folder/$folderId'),
+          (fileLink, '/file/$fileId'),
+        ]) {
+          await tapped(tester, link);
+          final pushes = routePushes().length;
+
+          expect(reviewScreen(), findsOneWidget);
+          expect(fieldText(tester), link);
+          expect(
+            server.resolves,
+            isEmpty,
+            reason: 'nothing is checked on arrival',
+          );
+
+          await submit(tester);
+
+          expect(routePushes().skip(pushes).single, contains(route));
+          server.resolves.clear();
+          await tester.pumpWidget(const SizedBox());
+          platform.controllers.clear();
+        }
+      },
+    );
+
+    testWidgets(
+      'a_link_of_the_app_link_domain_for_another_server_opens_nothing',
+      (tester) async {
+        await tapped(
+          tester,
+          'https://stube.58lab.org/app/files/folder/$folderId',
+        );
+        final manifests = server.manifestReads.length;
+        final pushes = routePushes().length;
+
+        await submit(tester);
+
+        expect(refusal('another server'), findsOneWidget);
+        expect(server.manifestReads, hasLength(manifests));
+        expect(server.resolves, isEmpty, reason: 'not even to us');
+        expect(routePushes(), hasLength(pushes));
+      },
+    );
+
+    for (final (name, link, message) in [
+      (
+        'a_query',
+        '$folderLink?next=https://evil.example',
+        "isn't a Files folder",
+      ),
+      ('a_fragment', '$folderLink#x', "isn't a Files folder"),
+      (
+        'an_encoded_separator',
+        '$home/app/files/folder/$folderId%2F..%2F..',
+        "isn't a Files folder",
+      ),
+      (
+        'another_kind_of_id',
+        '$home/app/files/file/$folderId',
+        "isn't a Files folder",
+      ),
+      (
+        'a_sign_in_in_it',
+        'https://alex:hunter2@home.example.org/app/files/folder/$folderId',
+        'carries a sign-in',
+      ),
+    ]) {
+      testWidgets('a_malformed_link_with_${name}_opens_nothing', (
+        tester,
+      ) async {
+        await tapped(tester, link);
+        final manifests = server.manifestReads.length;
+        final pushes = routePushes().length;
+
+        await submit(tester);
+
+        expect(refusal(message), findsOneWidget);
+        expect(
+          find.byWidgetPredicate(
+            (w) => w is Text && (w.data ?? '').contains('hunter2'),
+          ),
+          findsNothing,
+        );
+        expect(server.manifestReads, hasLength(manifests));
+        expect(server.resolves, isEmpty);
+        expect(routePushes(), hasLength(pushes));
+      });
+    }
+
+    testWidgets('files_the_session_may_not_read_is_denied_before_any_lookup', (
+      tester,
+    ) async {
+      server.filesAuthorized = false;
+      await tapped(tester, folderLink, mounts: false);
+
+      await submit(tester);
+
+      expect(refusal("You don't have access to Files"), findsOneWidget);
+      expect(server.resolves, isEmpty);
+    });
+
+    testWidgets('a_folder_the_household_cannot_see_is_not_found', (
+      tester,
+    ) async {
+      server.objects[homeId] = {};
+      await tapped(tester, folderLink);
+      final pushes = routePushes().length;
+
+      await submit(tester);
+
+      expect(refusal("isn't available in Flat"), findsOneWidget);
+      expect(routePushes(), hasLength(pushes));
+    });
+
+    testWidgets('an_answer_after_the_review_closed_opens_nothing', (
+      tester,
+    ) async {
+      await tapped(tester, folderLink);
+      final before = routePushes().length;
+      final gate = server.holdNextResolve = Completer<void>();
+      await tester.tap(find.widgetWithText(FilledButton, 'Open'));
+      await settle(tester, done: () => server.resolves.isNotEmpty);
+
+      await tester.pageBack();
+      await idle(tester);
+      gate.complete();
+      await settle(tester);
+
+      expect(routePushes(), hasLength(before));
+    });
+  });
 }

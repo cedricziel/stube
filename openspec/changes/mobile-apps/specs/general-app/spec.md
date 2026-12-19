@@ -353,6 +353,50 @@ On iOS, General SHALL accept `dev.stube.general:/open?url=<percent-encoded web U
 - **WHEN** the link arrives before the shell exists and is not taken within 60 seconds, or the person signs out or switches household first
 - **THEN** it is dropped and opens nothing
 
+### Requirement: A tapped HTTPS link for the signed-in server opens in the app on iOS
+
+On iOS, in a build associated with the signed-in server's own domain, General SHALL open a tapped `https://<host>/app/…` link in Files when the active account's server, household manifest and lookup confirm it, as a pasted link is opened, and SHALL hand every other `/app/…` link to the platform browser unchanged. The link SHALL never be fetched, followed, logged or turned into a Flutter route, and SHALL share nothing with the sign-in callback, which is handled first.
+
+#### Scenario: Tap while the app is closed
+
+- **WHEN** the person is signed in, the app is not running, and they tap `https://home.example.org/app/files/folder/stube:files:folder:0190…` for the signed-in server
+- **THEN** the app starts, waits for the household's modules, and shows that folder in the Files tab once the manifest and lookup confirm it
+
+#### Scenario: Tap while the app is open
+
+- **WHEN** the same link is tapped while Hub is running, whichever screen it shows
+- **THEN** Hub closes Settings screens above the tabs and shows the folder or file in Files
+
+#### Scenario: Page that Hub does not handle
+
+- **WHEN** the link is `https://home.example.org/app/photos/…`, a Files place the server does not declare, a link with a query, or the server's Files has no page Hub can run
+- **THEN** Hub opens that exact URL in the platform browser, sends no request to the server first, and does not take the link back if the system returns it within ten seconds
+
+#### Scenario: Link on another server
+
+- **WHEN** the link's host is not the signed-in server
+- **THEN** Hub opens it in the platform browser and does not read Files, its manifest or its objects
+
+#### Scenario: Files link Hub may not open
+
+- **WHEN** the session may not read Files, the household cannot see the object, Files is off, the lookup fails or the sign-in ended
+- **THEN** Hub tells the person why, leaves Files where it was and does not open the browser, so a refusal is never hidden by sending the link elsewhere
+
+#### Scenario: Link that is not a plain app link
+
+- **WHEN** the link carries user information, a port other than 443, a scheme other than `https`, whitespace or a control character, is over-long, or its path is not `/app` or under `/app/`
+- **THEN** Hub opens nothing, sends nothing anywhere and says the link is not one Hub can open, without repeating it
+
+#### Scenario: Sign-in callback
+
+- **WHEN** the system delivers the claimed sign-in callback
+- **THEN** only the sign-in attempt receives it, and the link intake never sees it
+
+#### Scenario: Stale or superseded link
+
+- **WHEN** the link arrives while nobody is signed in, or waits longer than 60 seconds for session restoration, or the person signs out or switches household while it is checked
+- **THEN** it is dropped and opens nothing, in Files or in the browser
+
 ### Requirement: A pasted Files link opens in Files
 
 While the app hosts Files, Settings SHALL offer "Open a link", where the person pastes a canonical Files folder or file link of the signed-in server (`<public_url>/app/files/folder/<global id>` or `/file/<global id>`) and the app opens it in the Files page, but only after the manifest and the active household's lookup confirm it. The app SHALL read no clipboard and send the token to no address but its own server.
@@ -464,6 +508,55 @@ On Android the app SHALL show the address in a link `dev.stube.general:/open?url
 
 - **WHEN** the person shares plain text to Stube Hub
 - **THEN** it is reviewed as before
+
+### Requirement: A Files link tapped on the app-link domain is reviewed before it opens
+
+On Android, a canonical Files folder or file link on the build-time app-link domain SHALL reach the "Open a link" field as a shared text does, once Android has verified the domain. The app SHALL take only `https` links of that domain under `/app/files/file/` and `/app/files/folder/`, in the manifest and again in the intake, and nothing SHALL be checked or opened until the person chooses Open. The link SHALL NOT sign anyone in or be logged, replayed or routed by the framework.
+
+#### Scenario: A tapped folder link
+
+- **WHEN** the person taps `https://home.example.org/app/files/folder/stube:files:folder:0190…` in another app, and the app-link domain of this build is `home.example.org`
+- **THEN** the "Open a link" screen shows the address, no request is made, and choosing Open opens the folder exactly as a pasted link does
+
+#### Scenario: Cold and warm starts
+
+- **WHEN** the link starts the app, or arrives while the app is running or in the background
+- **THEN** the screen is shown once the household's modules are known, and a newer link or share replaces the screen of an older one
+
+#### Scenario: Unsupported links stay in the browser
+
+- **WHEN** the person taps a link of the app-link domain to another module, to `/app/files` itself, to a sign-in or well-known path, or to another host, or one that is not `https`
+- **THEN** the app does not appear for it and the browser opens it; an explicit intent that carries such an address to the app is not read, shown, kept or launched
+
+#### Scenario: A link for another server
+
+- **WHEN** the address is on the app-link domain but the signed-in server is another origin
+- **THEN** the screen refuses it with the message of a pasted link for another server, and nothing is sent to either address
+
+#### Scenario: Malformed or unsafe
+
+- **WHEN** the address has a query, a fragment, a segment that decodes to a separator or dot segment, an id of another kind, user information, a backslash
+- **THEN** it is never opened, and the screen explains the refusal or, when it is not even one link, shows nothing
+
+#### Scenario: An oversized link cannot open a partial link
+
+- **WHEN** the address is more than 2048 characters, even if its first part is a valid Files link
+- **THEN** Hub shows a length error and an empty field, as for an oversized share, and opens nothing
+
+#### Scenario: Access is missing or goes away
+
+- **WHEN** the session may not read Files, the active household cannot see the object, or the person closes the screen, signs out or switches household before the lookup answers
+- **THEN** the screen says so as for a pasted link, nothing opens, and nothing is shown to whoever signs in or switches next
+
+#### Scenario: No replay and sign-in stays separate
+
+- **WHEN** the person brings the app back from Recents after opening or closing the screen, or signs in
+- **THEN** the link does not reappear, Flutter does not route it to a page of the app, and the code returns through the claimed `https` callback activity alone, which this filter does not match
+
+#### Scenario: A build without the domain's verification
+
+- **WHEN** Android has not verified the domain for the app, the domain is not the one the build was made for, or the build declares no domain
+- **THEN** the browser opens the link as before, and Hub offers the same review through a shared or pasted link
 
 ### Requirement: Household switcher
 
