@@ -826,6 +826,102 @@ void main() {
     expect(requests, 2);
   });
 
+  group('original', () {
+    test('original_is_one_whole_authenticated_get_of_the_original', () async {
+      final requests = <http.Request>[];
+      final contents = client(
+        MockClient((request) async {
+          requests.add(request);
+          return http.Response.bytes([1, 2, 3, 4], 200);
+        }),
+      );
+
+      final original = await contents.getAssetOriginal(
+        assetId: 'stube:photos:asset:$localAssetUuid',
+      );
+
+      expect(
+        await original.fold<List<int>>([], (all, bytes) => all..addAll(bytes)),
+        [1, 2, 3, 4],
+      );
+      expect(requests, hasLength(1));
+      expect(
+        requests.single.url.path,
+        '/api/photos/v1/assets/$localAssetUuid/original',
+      );
+      expect(requests.single.url.queryParameters, isEmpty);
+      expect(requests.single.headers['authorization'], 'Bearer active-token');
+      expect(requests.single.headers, isNot(contains('range')));
+    });
+
+    test('original_bytes_are_discarded_after_session_replacement', () async {
+      var current = true;
+      final contents = client(
+        MockClient((_) async => http.Response.bytes([9, 8, 7], 200)),
+        isCurrent: () => current,
+      );
+      final stream = await contents.getAssetOriginal(assetId: localAssetUuid);
+      current = false;
+
+      await expectLater(stream.toList(), throwsStateError);
+    });
+
+    test('original_for_a_stale_session_is_never_sent', () async {
+      var requests = 0;
+      final contents = client(
+        MockClient((_) async {
+          requests++;
+          return http.Response.bytes([1], 200);
+        }),
+        isCurrent: () => false,
+      );
+
+      await expectLater(
+        contents.getAssetOriginal(assetId: localAssetUuid),
+        throwsStateError,
+      );
+      expect(requests, 0);
+    });
+
+    test('denied_original_is_a_problem_and_is_not_retried', () async {
+      var requests = 0;
+      final contents = client(
+        MockClient((_) async {
+          requests++;
+          return http.Response(
+            '{"type":"urn:stube:problem:not-found","title":"Not found","status":404}',
+            404,
+            headers: {'content-type': 'application/problem+json'},
+          );
+        }),
+      );
+
+      await expectLater(
+        contents.getAssetOriginal(assetId: localAssetUuid),
+        throwsA(isA<StubeProblem>()),
+      );
+      expect(requests, 1);
+    });
+
+    test('cancelled_original_transfer_sends_nothing_and_releases', () async {
+      var requests = 0;
+      final contents = client(
+        MockClient((_) async {
+          requests++;
+          return http.Response.bytes([1], 200);
+        }),
+      );
+      final transfer = ThumbnailTransfer()..cancel();
+
+      await expectLater(
+        contents.getAssetOriginal(assetId: localAssetUuid, transfer: transfer),
+        throwsStateError,
+      );
+      await transfer.released;
+      expect(requests, 0);
+    });
+  });
+
   group('thumbnail transfer', () {
     const timeout = Duration(seconds: 1);
     http.StreamedResponse unauthenticated() => http.StreamedResponse(
