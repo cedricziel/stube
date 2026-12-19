@@ -46,7 +46,7 @@ The app SHALL make the device folder itself and SHALL never adopt a folder that 
 
 #### Scenario: Sharing cannot be verified
 
-- **WHEN** the folder's path is cut above the home root, a sharing list is refused (no `share` permission) or missing, or an answer is not the documented shape
+- **WHEN** the folder's path does not start at the id of the account's home root (it is cut above it, or lies in another space, whatever the root is named), a sharing list is refused (no `share` permission) or missing, or an answer is not the documented shape
 - **THEN** backup pauses with reason `backup-folder-unverified` and links nothing
 
 ### Requirement: Every resource of an asset is backed up
