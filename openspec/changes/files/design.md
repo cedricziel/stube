@@ -448,6 +448,20 @@ Behaviour is specified in `files-web-ui`; implementation follows client-architec
 - **Open with:** Enter or double click opens a folder in place and a file through the shell's open-object, which chooses the module whose `open_with` matches the media type (Photos for images, Music for audio); Files' own viewer handles text, PDF, images, audio and video natively with the download endpoint, otherwise offers download.
 - **Link mode:** mounted by the shell's share page with a link principal: read-only, no sidebar, the linked node as root, download and folder ZIP.
 - **Phone collapse:** single pane with a back stack, long press to select, an action sheet instead of context menus.
+- **Save shared files:** the share target `/save` picks a folder with the folder browser shared with "Move to…" and queues the shared `File`s on the same upload queue (D28).
+
+### D28. Save shared files (`/files/save`)
+
+`Files` declares the share target `*/*` at `/files/save` (D17); this decision defines what the route does. It is a Files-only change: no endpoint, SDK member, authorization type or contract version changes.
+
+- **Input.** The route reads `ctx.intent` once at mount. A `share` intent carries `files: File[]` (`@stube/sdk` `Intent`), so a host that delivers an operating-system share must hand the bundle `File` objects. Files does not read `objects`.
+- **Screen.** `SaveToFiles` shows the shared names and sizes and a `FolderPicker` (the folder browser extracted from `MoveDialog`: spaces, folders, Up, destination line with a reason, the `edit` check per folder; `MoveDialog` and `SaveToFiles` are its two consumers). `SaveToFiles` adds its own refusals: an external disk is read-only, as for drops (`canReceive`).
+- **Saving.** "Save here" first reads the folder (`getNode`) and checks `edit` (`allowed`), then queues one `UploadRequest` per file with the folder as parent on the module-scope `UploadQueue`, which already uploads resumably and consumes the upload's claim with `POST /files {blob}`. The queue reports through `ctx.progress`, so the tray shows the upload and it keeps running when the window closes, as for any upload. `add` answers the ids of the items it queued so the screen can show only its own.
+- **Retry without duplicates.** `on_conflict` stays `rename`: a clash keeps both files and replaces nothing. Each queue item holds one `Idempotency-Key` for its create across manual retries, so a create whose answer was lost is answered again from the stored 201 instead of making `name (1)`. A double activation is ignored: the screen leaves its picking state at the first.
+- **Failures.** A refused or failed item stays in the list with the problem title, "Try again" (`UploadQueue.retry`, resuming at the server's offset) and, for the whole set of failed items, "Choose another folder" (cancel them, pick again, queue new requests for the same `File`s).
+- **Cancel.** Before saving, Cancel closes the window without a request. After saving started, each item can be cancelled, which releases its staged upload.
+
+**Contract gap (handed to the mobile intake, mobile-apps 26.2).** `mobile-apps` D10 says the app uploads shared files "before the module sees them as upload claims", but `Intent` has no claim shape (`ObjectRef` is an object, `File` is bytes) and Dart's `ShareIntent.files` is local paths (`SharedFile`), which the host page does not turn into `File`s today. This change implements the one shape the contract has, `File[]`, and re-uploads those bytes through the queue. A claim-carrying intent (`{blob: <blake3>, name, size, media_type?}` consumed by `createFile` without re-uploading) needs an additive `Intent` member and a `CONTRACT_VERSION` minor bump in `@stube/sdk`, owned by the intake change; Files will take it when it exists. Until then a pre-uploaded claim would be uploaded twice, so intake should not upload first.
 
 ### D22. Problem types
 

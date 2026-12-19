@@ -242,6 +242,14 @@ Requires: client-architecture group 38 ("Public share page")
 - [x] 30.4 Implement phone selection by long press and an action sheet for the selection; prove with `long_press_selects_and_opens_action_sheet`
 - [x] 30.5 List only authorized modules with built web bundles in "Open with"; prove with `hides_unbuilt_and_unauthorized_openers_but_keeps_files_preview`, `explicit_audio_preview_uses_the_files_content_route` and `falls_back_to_files_when_music_advertises_without_a_bundle`
 
+## 39. Web UI: save shared files
+
+Requires: files group 29 ("Web UI: upload, drag and drop, keyboard"), files group 30 ("Web UI: open-with, sharing, link mode, phone layout").
+
+- [ ] 39.1 Extract the folder browser of `MoveDialog` into `FolderPicker` with no change in behaviour; prove with the existing `move-to.test.ts` cases passing unchanged and `folder_picker_marks_a_folder_the_member_cannot_edit`
+- [ ] 39.2 Give each upload item one stable `Idempotency-Key` for its create across retries, and let `UploadQueue.add` answer the ids it queued; prove with `retried_create_repeats_the_same_idempotency_key` and `add_answers_item_ids_in_order`
+- [ ] 39.3 Implement `/save` (D28): list the shared files, pick a folder with `FolderPicker`, check the folder and `edit` again before queuing, save through the upload queue, and handle cancel, read-only and external folders, lost access, refused files, same names, retry and double activation; prove with `save_shared_pdf_creates_it_in_the_chosen_folder`, `cancel_sends_nothing`, `viewer_and_external_folders_cannot_be_saved_to`, `access_lost_after_choosing_uploads_nothing`, `refused_file_offers_try_again_and_another_folder`, `same_name_is_renamed_not_replaced`, `retry_after_lost_create_makes_one_file`, `second_save_activation_is_ignored`, `no_share_intent_offers_open_files` and an axe check without violations; add "Save shared files" to `docs/general-modules.md`
+
 ## 31. OpenAPI and Dart client
 
 Requires: api-gateway group 17 ("Client generation, stube_core switch, CI (scopes `sdk`, `ci`)").
