@@ -46,7 +46,8 @@ void main() {
       'next_attempt_at',
       'key_replaced',
       'create_parent',
-      'blob_misses', //
+      'blob_misses',
+      'asset_wait_since', //
     ]);
     expect(await _columns(q, 'import_scope'), ['id', 'server', 'account']);
     expect(await _columns(q, 'landing_folder'), [

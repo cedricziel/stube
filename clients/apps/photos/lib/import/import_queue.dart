@@ -209,6 +209,103 @@ final class SendClaim {
   final String? oldParent;
 }
 
+/// An item as an album step began: the add key belongs to one album's request
+/// body, so a write after the album was changed (a new key) or the item was
+/// replaced writes nothing.
+final class AlbumIdentity {
+  /// An identity of the given parts.
+  const AlbumIdentity({
+    required this.addKey,
+    required this.albumId,
+    required this.createKey,
+  });
+
+  /// `add_key` of the item.
+  final String addKey;
+
+  /// The album the batch pointed at.
+  final String? albumId;
+
+  /// `create_key` of the item (it changes with a restage).
+  final String createKey;
+
+  /// The identity of [row], an item of [batch].
+  factory AlbumIdentity.of(ImportItemRow row, ImportBatchRow? batch) =>
+      AlbumIdentity(
+        addKey: row.addKey,
+        albumId: batch?.albumId,
+        createKey: row.createKey,
+      );
+}
+
+/// What an album step saw of its item when it claimed it: the state and the
+/// wait it was in. A write of the step is applied only while the item still
+/// shows exactly this, so an older answer (a lookup that missed, an error that
+/// arrived late) never overwrites what a newer run advanced or a wait it set.
+final class AlbumSnapshot {
+  /// A snapshot of the given parts.
+  const AlbumSnapshot({
+    required this.state,
+    required this.reason,
+    required this.attempts,
+    required this.nextAttemptAt,
+  });
+
+  /// The snapshot of [row].
+  factory AlbumSnapshot.of(ImportItemRow row) => AlbumSnapshot(
+    state: row.state,
+    reason: row.reason,
+    attempts: row.attempts,
+    nextAttemptAt: row.nextAttemptAt,
+  );
+
+  /// `state` of the item.
+  final String state;
+
+  /// `reason` of the wait, if any.
+  final String? reason;
+
+  /// `attempts` of the step.
+  final int attempts;
+
+  /// `next_attempt_at`, milliseconds since the epoch.
+  final int? nextAttemptAt;
+
+  /// Whether [row] still shows what this snapshot saw.
+  bool matches(ImportItemRow row) =>
+      row.state == state &&
+      row.reason == reason &&
+      row.attempts == attempts &&
+      row.nextAttemptAt == nextAttemptAt;
+}
+
+/// The answer to [ImportQueue.claimAlbumStep].
+final class AlbumClaim {
+  const AlbumClaim._(
+    this.kind, {
+    this.reason,
+    this.retryAt,
+    this.item,
+    this.waitingSince,
+  });
+
+  /// What to do; [SendClaimKind.go] for a request, [SendClaimKind.reconcile]
+  /// is not used.
+  final SendClaimKind kind;
+
+  /// The named cause, when blocked or waiting.
+  final String? reason;
+
+  /// When a waiting step is due again.
+  final DateTime? retryAt;
+
+  /// The item as it was claimed, for [SendClaimKind.go].
+  final ImportItemRow? item;
+
+  /// When the wait for the asset began, for [SendClaimKind.go].
+  final DateTime? waitingSince;
+}
+
 /// What [ImportQueue.sendToUpload] did.
 enum UploadSend {
   /// The item is `uploading` again.
@@ -1111,7 +1208,11 @@ final class ImportQueue {
   /// exists.
   Future<void> retryUnconfirmed(String itemId) => _tx(() async {
     final row = await _requireItem(itemId);
-    if (row.state != 'held' || !_retryableByKey.contains(row.reason)) {
+    // A file that exists is never created again: an album hold (the item has
+    // its `file_id`) is not an unconfirmed create.
+    if (row.state != 'held' ||
+        !_retryableByKey.contains(row.reason) ||
+        row.fileId != null) {
       throw const ImportItemNotHeld();
     }
     await replaceCreateKey(
@@ -1184,6 +1285,7 @@ final class ImportQueue {
         addKey: Value(addKey),
         fileId: const Value(null),
         assetId: const Value(null),
+        assetWaitSince: const Value(null),
         albumAdded: const Value(false),
         attempts: const Value(0),
         nextAttemptAt: const Value(null),
@@ -1536,6 +1638,183 @@ final class ImportQueue {
             ))
             .getSingleOrNull(),
   );
+
+  static const _albumStates = ['waiting_asset', 'adding_to_album'];
+
+  /// The reason of an item whose asset did not appear within the foreground
+  /// wait: only [AlbumAdder.step] with `wake` looks again.
+  static const assetParked = 'asset_parked';
+
+  /// Claims a request of the album step of [itemId] (`waiting_asset` or
+  /// `adding_to_album`), in one transaction: the item is still the one the step
+  /// began with ([identity]), its batch is not held and still names the album,
+  /// and nothing it waits for is due. The first claim of a `waiting_asset` item
+  /// records [now] as the start of the wait for its asset. Every request of the
+  /// step, follow-ups included, is claimed again.
+  ///
+  /// An item that is parked for its asset ([assetParked]) has no time it is
+  /// due: it waits until the engine [wake]s it (the app opened, a background
+  /// run), never because a foreground loop came by again.
+  Future<AlbumClaim> claimAlbumStep(
+    String itemId, {
+    required AlbumIdentity identity,
+    required DateTime now,
+    bool wake = false,
+  }) => _tx(() async {
+    final row = await _requireItem(itemId);
+    final owner = await batch(row.batchId);
+    final current = AlbumIdentity.of(row, owner);
+    if (current.addKey != identity.addKey ||
+        current.albumId != identity.albumId ||
+        current.createKey != identity.createKey ||
+        identity.albumId == null) {
+      return const AlbumClaim._(SendClaimKind.stale);
+    }
+    if (!_albumStates.contains(row.state)) {
+      return const AlbumClaim._(SendClaimKind.notDue);
+    }
+    if (owner == null || owner.state == 'held') {
+      return AlbumClaim._(
+        SendClaimKind.blocked,
+        reason: owner?.reason ?? 'held',
+      );
+    }
+    if (row.reason == signInWait) {
+      return const AlbumClaim._(SendClaimKind.waiting, reason: signInWait);
+    }
+    if (row.reason == assetParked && !wake) {
+      return const AlbumClaim._(SendClaimKind.waiting, reason: assetParked);
+    }
+    final nowMs = _ms(now);
+    final due = row.nextAttemptAt;
+    if (due != null && nowMs < due) {
+      return AlbumClaim._(
+        SendClaimKind.waiting,
+        reason: row.reason,
+        retryAt: DateTime.fromMillisecondsSinceEpoch(due, isUtc: true),
+      );
+    }
+    var since = row.assetWaitSince;
+    if (since == null && row.state == 'waiting_asset') {
+      since = nowMs;
+      await _update(itemId, ImportItemsCompanion(assetWaitSince: Value(since)));
+    }
+    return AlbumClaim._(
+      SendClaimKind.go,
+      item: await _requireItem(itemId),
+      waitingSince: since == null
+          ? null
+          : DateTime.fromMillisecondsSinceEpoch(since, isUtc: true),
+    );
+  });
+
+  /// The asset of [itemId] exists: it is `adding_to_album` with [assetId].
+  Future<PlanWrite> recordAsset(
+    String itemId, {
+    required AlbumIdentity identity,
+    required AlbumSnapshot at,
+    required String assetId,
+  }) => _albumStep(
+    itemId,
+    identity: identity,
+    at: at,
+    from: const ['waiting_asset'],
+    change: (row) => ImportItemsCompanion(
+      state: const Value('adding_to_album'),
+      reason: const Value(null),
+      assetId: Value(assetId),
+      attempts: const Value(0),
+      nextAttemptAt: const Value(null),
+    ),
+  );
+
+  /// Makes the album step of [itemId] wait: it keeps its state, names the
+  /// [reason], counts the attempt and is due again at [retryAt] (never, for
+  /// the sign-in wait and for a parked item, until something runs it again).
+  Future<PlanWrite> parkAlbumStep(
+    String itemId, {
+    required AlbumIdentity identity,
+    required AlbumSnapshot at,
+    required String reason,
+    required DateTime? retryAt,
+  }) => _albumStep(
+    itemId,
+    identity: identity,
+    at: at,
+    from: _albumStates,
+    change: (row) => ImportItemsCompanion(
+      reason: Value(reason),
+      attempts: Value(row.attempts + 1),
+      nextAttemptAt: Value(retryAt == null ? null : _ms(retryAt)),
+    ),
+  );
+
+  /// The server holds [itemId] in the album (it added it, or it was there).
+  Future<PlanWrite> recordAlbumAdded(
+    String itemId, {
+    required AlbumIdentity identity,
+    required AlbumSnapshot at,
+  }) => _albumStep(
+    itemId,
+    identity: identity,
+    at: at,
+    from: const ['adding_to_album'],
+    change: (row) => const ImportItemsCompanion(
+      state: Value('done'),
+      reason: Value(null),
+      albumAdded: Value(true),
+      nextAttemptAt: Value(null),
+    ),
+  );
+
+  /// Ends the album step of [itemId] without an add, keeping the library file
+  /// (`file_id` and `asset_id` stay): `held` for the person's decision, or
+  /// `done` when nothing more can be tried. [reason] names why.
+  Future<PlanWrite> endAlbumStep(
+    String itemId, {
+    required AlbumIdentity identity,
+    required AlbumSnapshot at,
+    required String state,
+    required String reason,
+  }) => _albumStep(
+    itemId,
+    identity: identity,
+    at: at,
+    from: _albumStates,
+    change: (row) => ImportItemsCompanion(
+      state: Value(state),
+      reason: Value(reason),
+      nextAttemptAt: const Value(null),
+    ),
+  );
+
+  // A write of the album step is applied only for the item the step began
+  // with ([identity]), while it is still in a state of [from], still shows what
+  // the step claimed ([at]: an answer that arrives after a newer run moved the
+  // item or set a wait changes nothing) and its batch is not held (a hold that
+  // arrived during a request is not overwritten).
+  Future<PlanWrite> _albumStep(
+    String itemId, {
+    required AlbumIdentity identity,
+    required AlbumSnapshot at,
+    required List<String> from,
+    required ImportItemsCompanion Function(ImportItemRow row) change,
+  }) => _tx(() async {
+    final row = await _requireItem(itemId);
+    final owner = await batch(row.batchId);
+    final current = AlbumIdentity.of(row, owner);
+    if (current.addKey != identity.addKey ||
+        current.albumId != identity.albumId ||
+        current.createKey != identity.createKey) {
+      return PlanWrite.stale;
+    }
+    if (!from.contains(row.state) || !at.matches(row)) {
+      return PlanWrite.alreadyDecided;
+    }
+    if (owner == null || owner.state == 'held') return PlanWrite.alreadyDecided;
+    await _update(itemId, change(row));
+    return PlanWrite.applied;
+  });
 
   /// Closes the database.
   Future<void> close() => _db.close();

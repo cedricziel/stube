@@ -169,6 +169,10 @@ class ImportItems extends Table {
   /// believed it was uploaded (a `404` of the create, folder fine).
   IntColumn get blobMisses => integer().withDefault(const Constant(0))();
 
+  /// When the album step first looked for the item's asset (epoch ms); the wait
+  /// for the asset is bounded from here (design D6). Null until then.
+  IntColumn get assetWaitSince => integer().nullable()();
+
   @override
   Set<Column<Object>> get primaryKey => {id};
 }
