@@ -149,9 +149,9 @@ await host.open();
    other schemes and the handoff are refused, so nothing replaces the module.
 5. `ModuleBridge` answers the page's messages. `navigate` and the `window`
    members reach the callbacks you pass; `events.subscribe`, `objects.*`,
-   `openModule`, `dnd.offer`, `progress` and `background.*` answer
-   `unavailable` and are counted in `unavailableServices`, as does `toast` until
-   you pass `onToast` (below). Nothing pretends they worked.
+   `openModule`, `dnd.offer` and `background.*` answer
+   `unavailable` and are counted in `unavailableServices`, as do `toast` and
+   `progress` until you pass `onToast` and `progress` (below). Nothing pretends they worked.
 6. `retry()` after `failed` or `signInRequired` takes a new handoff code, reads
    the manifest again and loads a new page; late replies and messages of the
    page it replaces are dropped. `ModuleWebViewHostView` shows the webview with
@@ -175,6 +175,54 @@ ModuleWebViewHost(
 A toast's `action` cannot cross the bridge, so none is shown. A message that is
 empty or longer than 500 characters, or a kind other than `info`, `success` and
 `error`, is refused with `invalid-argument` and never reaches `onToast`.
+
+`ctx.progress` shows a running task, such as a Files upload, in the app, so the
+person sees it while using any other destination. Three parts, none of which
+belongs to one view:
+
+- `ModuleProgressStore(householdId:)` holds one household's rows. Create it with
+  the signed-in household, above every module page, and `dispose()` it when the
+  household changes and on sign-out. It refuses a source for another household.
+- `ModuleWebViewHost(progress: store.openSource(moduleId:, householdId:))` feeds
+  it. Give every host its own source. The host clears the source whenever its
+  page ends (failure, retry, `ended`) and closes it in `dispose()`, so a destroyed
+  webview leaves no row and a late message changes nothing.
+- `StubeProgressTray` (`stube_ui`) draws the rows with `StubeProgressRow`; a
+  screen reader reads each as its label and a percentage, or the label alone
+  while the size is unknown.
+
+```dart
+// In the signed-in shell's state, beside the hosts (not in a module's page):
+final store = ModuleProgressStore(householdId: household.id);
+// Per Files host:
+ModuleWebViewHost(
+  // ...
+  progress: store.openSource(moduleId: 'files', householdId: household.id),
+)
+// Above the navigation bar, outside the page that switches with the tabs:
+ListenableBuilder(
+  listenable: store,
+  builder: (context, _) => StubeProgressTray(
+    rows: [
+      for (final entry in store.entries)
+        StubeProgressRow(
+          key: ValueKey((entry.moduleId, entry.taskId)),
+          label: entry.label,
+          done: entry.done,
+          total: entry.total,
+        ),
+    ],
+  ),
+)
+```
+
+A row ends when the module reports `null`, when `total` is above zero and `done`
+reaches it, or when its page ends. The bridge answers `invalid-argument`, and
+shows nothing, for a task id that is empty or longer than 128 characters, a
+label that is empty or longer than 200, a `done` or `total` that is not a whole
+non-negative number, or a seventeenth task at once; a report before the session
+check is `out-of-order`; with no `progress` sink it answers `unavailable`.
+`test/module_progress_tray_test.dart` is this composition under test.
 
 One host serves one account and household: after `ended`, or when either
 changes, the app builds a new controller, handoff and host and calls
