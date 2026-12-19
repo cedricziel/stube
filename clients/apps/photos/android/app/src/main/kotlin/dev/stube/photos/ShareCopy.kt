@@ -2,7 +2,6 @@ package dev.stube.photos
 
 import java.io.File
 import java.io.FileNotFoundException
-import java.io.FileOutputStream
 import java.io.IOException
 import java.io.InputStream
 import java.nio.file.Files
@@ -19,7 +18,11 @@ import java.nio.file.StandardCopyOption
  * Dart has said it is eligible, so no URI is opened before that check.
  *
  * Each item is written straight into `<name>.tmp` in the batch directory (never copied twice),
- * synced, and renamed to `<name>`, as the staging area does. The real bytes are counted against
+ * synced, and renamed to `<name>`, as the staging area does. The temporary file is created
+ * exclusively, so an existing file or link at that name is never opened, truncated or followed, and
+ * only a file this call created is ever deleted. The URI of an item is never taken from the caller:
+ * a request names a share, an index and a staging name, and the URI is the one the intent gave for
+ * that item of the share the permit is for. The real bytes are counted against
  * the budget as they are read: a declared size is only a hint to refuse the obvious early, and a
  * source that lies about it stops at the budget and leaves nothing behind.
  */
@@ -37,7 +40,7 @@ interface ShareProvider {
 }
 
 /** One item to copy: [name] is the staging id the Dart side chose, never a sender's file name. */
-data class CopyRequest(val index: Int, val uri: String, val name: String, val declaredSize: Long = -1)
+data class CopyRequest(val shareId: Long, val index: Int, val name: String, val declaredSize: Long = -1)
 
 enum class Overrun(val code: String) {
     /** The account's staging cap (`StagingBounds.maxBytes`). */
@@ -86,6 +89,7 @@ enum class UnreadableCause(val code: String) {
 
 enum class CopyRefusal(val code: String) {
     BadName("bad_name"),
+    NotInShare("not_in_share"),
     NameTaken("name_taken"),
 }
 
@@ -101,7 +105,7 @@ sealed class ItemOutcome {
     /** The name is not one the staging area would take; nothing was opened. */
     data class Refused(override val index: Int, val reason: CopyRefusal) : ItemOutcome()
 
-    /** The real bytes did not fit: the partial file is gone and its bytes given back. */
+    /** The real bytes did not fit: the partial file is removed and, once it is gone, its bytes given back. */
     data class BudgetExceeded(override val index: Int, val which: Overrun) : ItemOutcome()
 
     /** Stopped by a cancel or a revoked permit; the item and every later one left nothing. */
@@ -109,12 +113,13 @@ sealed class ItemOutcome {
 }
 
 /** The device could not write or make durable what was read: the share is lost, as in Dart. */
-class ShareWriteFailed(cause: Throwable) : IOException("write_failed", cause)
+class ShareWriteFailed(val code: String = "write_failed", cause: Throwable? = null) : IOException(code, cause)
 
 class ShareCopy(
     private val provider: ShareProvider,
     private val mediaLocationGranted: Boolean,
-    private val sync: (FileOutputStream) -> Unit = { it.fd.sync() },
+    private val files: ShareFiles = RealShareFiles,
+    private val sync: (java.nio.channels.FileChannel) -> Unit = { it.force(true) },
 ) {
     /**
      * Copies [requests] in order into [directory], one outcome each. A failed item never stops the
@@ -133,9 +138,9 @@ class ShareCopy(
         isCancelled: () -> Boolean = { false },
         onProgress: (index: Int, bytes: Long) -> Unit = { _, _ -> },
     ): List<ItemOutcome> {
-        if (!directory.isDirectory) throw ShareWriteFailed(FileNotFoundException("batch directory"))
+        if (!files.isPlainDirectory(directory)) throw ShareWriteFailed("bad_directory")
         val taken = HashSet<String>()
-        directory.list()?.forEach { taken += it.lowercase() }
+        files.names(directory).forEach { taken += it.lowercase() }
         val buffer = ByteArray(CHUNK)
         val outcomes = ArrayList<ItemOutcome>(requests.size)
         var stopped = false
@@ -163,40 +168,44 @@ class ShareCopy(
         onProgress: (Int, Long) -> Unit,
     ): ItemOutcome {
         val index = request.index
+        // The URI is the one the intent gave for this item of this share; a request names none.
+        val uri = permit.uriFor(request.shareId, index) ?: return ItemOutcome.Refused(index, CopyRefusal.NotInShare)
         if (!isSafeName(request.name)) return ItemOutcome.Refused(index, CopyRefusal.BadName)
         if (!taken.add(request.name.lowercase())) return ItemOutcome.Refused(index, CopyRefusal.NameTaken)
         budget.roomFor(request.declaredSize)?.let { return ItemOutcome.BudgetExceeded(index, it) }
 
-        val input = try {
-            provider.open(request.uri, mediaLocationGranted && isMediaStoreUri(request.uri))
-        } catch (e: SecurityException) {
-            return ItemOutcome.Unreadable(index, UnreadableCause.Denied)
-        } catch (e: FileNotFoundException) {
-            return ItemOutcome.Unreadable(index, UnreadableCause.Missing)
-        } catch (e: IOException) {
-            return ItemOutcome.Unreadable(index, UnreadableCause.Io)
-        } catch (e: RuntimeException) {
-            return ItemOutcome.Unreadable(index, UnreadableCause.Io)
-        }
-
         val target = File(directory, request.name)
         val temp = File(directory, request.name + ".tmp")
+        // Exclusive creation: an existing entry at the name, a link included, is never opened,
+        // truncated or followed. From here the temporary file is ours, and only ours is ever deleted.
+        val sink = try {
+            files.createExclusive(temp)
+        } catch (e: java.nio.file.FileAlreadyExistsException) {
+            return ItemOutcome.Refused(index, CopyRefusal.NameTaken)
+        } catch (e: IOException) {
+            throw ShareWriteFailed("write_failed", e)
+        }
         var written = 0L
-        var out: FileOutputStream? = null
+        var input: InputStream? = null
         var finished = false
 
         try {
-            val sink = try {
-                FileOutputStream(temp)
+            val stream = try {
+                provider.open(uri, mediaLocationGranted && isMediaStoreUri(uri))
+            } catch (e: SecurityException) {
+                return ItemOutcome.Unreadable(index, UnreadableCause.Denied)
+            } catch (e: FileNotFoundException) {
+                return ItemOutcome.Unreadable(index, UnreadableCause.Missing)
             } catch (e: IOException) {
-                throw ShareWriteFailed(e)
+                return ItemOutcome.Unreadable(index, UnreadableCause.Io)
+            } catch (e: RuntimeException) {
+                return ItemOutcome.Unreadable(index, UnreadableCause.Io)
             }
-            out = sink
+            input = stream
             var sinceProgress = 0
             while (true) {
-                if (isCancelled() || !permit.isValid()) return ItemOutcome.Cancelled(index)
                 val read = try {
-                    input.read(buffer, 0, CHUNK)
+                    stream.read(buffer, 0, CHUNK)
                 } catch (e: SecurityException) {
                     return ItemOutcome.Unreadable(index, UnreadableCause.Denied)
                 } catch (e: FileNotFoundException) {
@@ -206,14 +215,18 @@ class ShareCopy(
                 } catch (e: RuntimeException) {
                     return ItemOutcome.Unreadable(index, UnreadableCause.Io)
                 }
+                // A read can block for long: a cancel or a finish that came meanwhile is seen now,
+                // also on the read that returns the end of the stream.
+                if (isCancelled() || !permit.isValid()) return ItemOutcome.Cancelled(index)
                 if (read < 0) break
                 if (read == 0) continue
                 budget.charge(read)?.let { return ItemOutcome.BudgetExceeded(index, it) }
                 written += read
                 try {
-                    sink.write(buffer, 0, read)
+                    val bytes = java.nio.ByteBuffer.wrap(buffer, 0, read)
+                    while (bytes.hasRemaining()) sink.write(bytes)
                 } catch (e: IOException) {
-                    throw ShareWriteFailed(e)
+                    throw ShareWriteFailed("write_failed", e)
                 }
                 sinceProgress += read
                 if (sinceProgress >= PROGRESS_EVERY) {
@@ -224,31 +237,36 @@ class ShareCopy(
             try {
                 sync(sink)
                 sink.close()
-                out = null
-                if (target.exists()) return ItemOutcome.Refused(index, CopyRefusal.NameTaken)
-                Files.move(temp.toPath(), target.toPath(), StandardCopyOption.ATOMIC_MOVE)
             } catch (e: IOException) {
-                throw ShareWriteFailed(e)
+                throw ShareWriteFailed("write_failed", e)
+            }
+            // The sync can block too: nothing is published for a share that ended or was cancelled.
+            if (isCancelled() || !permit.isValid()) return ItemOutcome.Cancelled(index)
+            if (files.exists(target)) return ItemOutcome.Refused(index, CopyRefusal.NameTaken)
+            try {
+                files.moveAtomic(temp, target)
+            } catch (e: IOException) {
+                throw ShareWriteFailed("write_failed", e)
             }
             finished = true
             onProgress(index, written)
             return ItemOutcome.Copied(index, written)
         } finally {
             try {
-                input.close()
+                input?.close()
             } catch (_: IOException) {
                 // Nothing left to read.
             }
             if (!finished) {
-                // Every way out but a finished copy ends here: the partial file goes, and what it
-                // had spent is given back.
+                // Every way out but a finished copy ends here. The partial file is ours: it goes, and
+                // its bytes are given back only once it is gone. A file that could not be removed may
+                // still occupy the room, so its bytes stay charged (the batch's cleanup removes it).
                 try {
-                    out?.close()
+                    sink.close()
                 } catch (_: IOException) {
                     // The failure being handled is the one to report.
                 }
-                temp.delete()
-                budget.release(written)
+                if (files.delete(temp)) budget.release(written)
             }
         }
     }
@@ -268,5 +286,52 @@ class ShareCopy(
 
         /** The staging area's id rule (`_safe` and `_reserved` in `staging_area.dart`). */
         fun isSafeName(name: String): Boolean = SAFE_NAME.matches(name) && name.lowercase() != "lease"
+    }
+}
+
+/** The file system calls the copy makes, so tests can make one of them fail. */
+interface ShareFiles {
+    /** A real directory: not a link, not a file, not missing. */
+    fun isPlainDirectory(dir: File): Boolean
+
+    /** The names in [dir], links included. */
+    fun names(dir: File): List<String>
+
+    /** Creates [file], which must not exist (not even as a link), for writing; throws [java.nio.file.FileAlreadyExistsException]. */
+    @Throws(IOException::class)
+    fun createExclusive(file: File): java.nio.channels.FileChannel
+
+    /** Whether anything is at [file], a dangling link included, without following it. */
+    fun exists(file: File): Boolean
+
+    /** Removes the entry at [file] itself (never what a link points to); whether it is gone. */
+    fun delete(file: File): Boolean
+
+    @Throws(IOException::class)
+    fun moveAtomic(from: File, to: File)
+}
+
+object RealShareFiles : ShareFiles {
+    override fun isPlainDirectory(dir: File) = Files.isDirectory(dir.toPath(), java.nio.file.LinkOption.NOFOLLOW_LINKS)
+
+    override fun names(dir: File): List<String> = dir.list()?.toList() ?: emptyList()
+
+    override fun createExclusive(file: File): java.nio.channels.FileChannel = java.nio.channels.FileChannel.open(
+        file.toPath(),
+        java.nio.file.StandardOpenOption.CREATE_NEW,
+        java.nio.file.StandardOpenOption.WRITE,
+    )
+
+    override fun exists(file: File) = Files.exists(file.toPath(), java.nio.file.LinkOption.NOFOLLOW_LINKS)
+
+    override fun delete(file: File): Boolean = try {
+        Files.deleteIfExists(file.toPath())
+        true
+    } catch (e: IOException) {
+        false
+    }
+
+    override fun moveAtomic(from: File, to: File) {
+        Files.move(from.toPath(), to.toPath(), StandardCopyOption.ATOMIC_MOVE)
     }
 }

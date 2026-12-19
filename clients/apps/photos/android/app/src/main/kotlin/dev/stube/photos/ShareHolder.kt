@@ -12,7 +12,15 @@ package dev.stube.photos
  */
 
 /** The right to open the active share's URIs, given only once Dart says the share is eligible. */
-class EligibilityPermit internal constructor(val shareId: Long) {
+class EligibilityPermit internal constructor(val shareId: Long, items: List<IncomingMedia> = emptyList()) {
+    private val uris: Map<Int, String> = items.associate { it.index to it.uri }
+
+    /** The accepted URI of item [index] of share [forShare]; none for anything else. */
+    fun uriFor(forShare: Long, index: Int): String? = if (forShare == shareId) uris[index] else null
+
+    /** The number of items this permit may open. */
+    val size: Int get() = uris.size
+
     @Volatile
     private var open = true
     fun isValid(): Boolean = open
@@ -68,7 +76,7 @@ class ShareHolder(val maxPending: Int = 1, val maxItems: Int = 200) {
     @Synchronized
     fun markEligible(shareId: Long): EligibilityPermit? {
         if (current?.id != shareId) return null
-        return permit ?: EligibilityPermit(shareId).also { permit = it }
+        return permit ?: EligibilityPermit(shareId, current!!.parsed.items).also { permit = it }
     }
 
     /**

@@ -76,12 +76,28 @@ class ShareCopyTest {
     }
 
     private val provider = Fake()
-    private val permit = EligibilityPermit(1)
-    private fun copier(granted: Boolean = false, sync: (java.io.FileOutputStream) -> Unit = { it.fd.sync() }) =
-        ShareCopy(provider, granted, sync)
+    private val holder = ShareHolder()
+    private fun permitOf(vararg uris: String): EligibilityPermit {
+        val parsed = ParsedShare(
+            uris.mapIndexed { i, u -> IncomingMedia(i, u, "image/jpeg") },
+            emptyList(),
+            0,
+            null,
+        )
+        val share = (holder.offer(parsed) as Offer.Active).share
+        return holder.markEligible(share.id)!!
+    }
+
+    /** The active share: items 0..19 are `content://p/<index>`. */
+    private val permit: EligibilityPermit by lazy { permitOf(*(0..19).map { "content://p/$it" }.toTypedArray()) }
+    private fun copier(
+        granted: Boolean = false,
+        sync: (java.nio.channels.FileChannel) -> Unit = { it.force(true) },
+        files: ShareFiles = RealShareFiles,
+    ) = ShareCopy(provider, granted, files, sync)
 
     private fun req(i: Int, name: String = "item$i", declared: Long = -1) =
-        CopyRequest(i, "content://p/$i", name, declared)
+        CopyRequest(permit.shareId, i, name, declared)
 
     private fun big() = ShareBudget(capRoom = Long.MAX_VALUE / 4, spaceRoom = Long.MAX_VALUE / 4)
 
@@ -297,8 +313,8 @@ class ShareCopyTest {
         provider.serve("content://p/1", 10)
         provider.serve("content://p/2", 10)
 
-        // True once, at the start of the second item, and false again afterwards.
-        val out = copier().copy(permit, dir, (0..2).map { req(it) }, big(), isCancelled = { ++asked == 4 })
+        // True once, at the start of the second item (the 5th question), and false again afterwards.
+        val out = copier().copy(permit, dir, (0..2).map { req(it) }, big(), isCancelled = { ++asked == 5 })
 
         assertEquals(listOf(ItemOutcome.Copied(0, 10), ItemOutcome.Cancelled(1), ItemOutcome.Cancelled(2)), out)
     }
@@ -323,7 +339,7 @@ class ShareCopyTest {
         val budget = big()
 
         val out = copier(sync = {
-            it.fd.sync()
+            it.force(true)
             File(dir, "item0").writeText("theirs")
         }).copy(permit, dir, listOf(req(0)), budget)
 
@@ -396,10 +412,8 @@ class ShareCopyTest {
     fun a_revoked_permit_stops_the_copy_like_a_cancel() {
         provider.serve("content://p/0", 10)
         provider.serve("content://p/1", 10)
-        val holder = ShareHolder()
-        val share = (holder.offer(ParsedShare(listOf(IncomingMedia(0, "content://p/0", "image/jpeg")), emptyList(), 0, null)) as Offer.Active).share
-        val live = holder.markEligible(share.id)!!
-        holder.finish(share.id)
+        val live = permit
+        holder.finish(live.shareId)
 
         val out = copier().copy(live, dir, listOf(req(0), req(1)), big())
 
@@ -414,7 +428,7 @@ class ShareCopyTest {
         val synced = mutableListOf<Long>()
 
         copier(sync = {
-            it.fd.sync()
+            it.force(true)
             seen += dir.list()!!.sorted()
             synced += dir.listFiles()!!.single().length()
         }).copy(permit, dir, listOf(req(0)), big())
@@ -456,7 +470,7 @@ class ShareCopyTest {
     fun a_name_that_is_not_a_safe_staging_id_is_refused_without_opening() {
         provider.serve("content://p/0", 10)
         val bad = listOf("../x", "a/b", "", "lease", "LEASE", "manifest.json", "a.b", "x".repeat(65), "a b", "a\u0000", "é")
-        val out = copier().copy(permit, dir, bad.mapIndexed { i, n -> CopyRequest(i, "content://p/0", n) }, big())
+        val out = copier().copy(permit, dir, bad.mapIndexed { i, n -> CopyRequest(permit.shareId, i, n) }, big())
 
         assertEquals(bad.indices.map { ItemOutcome.Refused(it, CopyRefusal.BadName) }, out)
         assertTrue(provider.opened.isEmpty())
@@ -503,13 +517,18 @@ class ShareCopyTest {
         provider.serve("content://media/external/images/media/1", 10)
         provider.serve("content://media/external/video/media/2", 10)
         provider.serve("content://com.example.files/doc/3", 10)
+        val own = permitOf(
+            "content://media/external/images/media/1",
+            "content://media/external/video/media/2",
+            "content://com.example.files/doc/3",
+        )
         val requests = listOf(
-            CopyRequest(0, "content://media/external/images/media/1", "a"),
-            CopyRequest(1, "content://media/external/video/media/2", "b"),
-            CopyRequest(2, "content://com.example.files/doc/3", "c"),
+            CopyRequest(own.shareId, 0, "a"),
+            CopyRequest(own.shareId, 1, "b"),
+            CopyRequest(own.shareId, 2, "c"),
         )
 
-        copier(granted = false).copy(permit, dir, requests, big())
+        copier(granted = false).copy(own, dir, requests, big())
         assertEquals(listOf(false, false, false), provider.flags)
     }
 
@@ -518,13 +537,18 @@ class ShareCopyTest {
         provider.serve("content://media/external/images/media/1", 10)
         provider.serve("content://com.example.files/doc/3", 10)
         provider.serve("content://media.evil/external/images/media/4", 10)
+        val own = permitOf(
+            "content://media/external/images/media/1",
+            "content://com.example.files/doc/3",
+            "content://media.evil/external/images/media/4",
+        )
         val requests = listOf(
-            CopyRequest(0, "content://media/external/images/media/1", "a"),
-            CopyRequest(1, "content://com.example.files/doc/3", "c"),
-            CopyRequest(2, "content://media.evil/external/images/media/4", "d"),
+            CopyRequest(own.shareId, 0, "a"),
+            CopyRequest(own.shareId, 1, "c"),
+            CopyRequest(own.shareId, 2, "d"),
         )
 
-        copier(granted = true).copy(permit, dir, requests, big())
+        copier(granted = true).copy(own, dir, requests, big())
 
         assertEquals(listOf(true, false, false), provider.flags)
     }
@@ -560,8 +584,436 @@ class ShareCopyTest {
         assertTrue("parse, hold and queue asked the provider nothing", provider.opened.isEmpty())
 
         provider.serve("content://p/0", 5)
-        val permit = holder.markEligible(share.id)!!
-        copier().copy(permit, dir, listOf(req(0)), big())
+        val granted = holder.markEligible(share.id)!!
+        copier().copy(granted, dir, listOf(CopyRequest(granted.shareId, 0, "item0")), big())
         assertEquals(listOf("content://p/0"), provider.opened)
+    }
+
+    // ---- a cancel or a finish seen late: after every blocking read, and before the move ----
+
+    @Test
+    fun a_cancel_during_the_read_that_returns_eof_publishes_nothing() {
+        var cancelled = false
+        provider.make["content://p/0"] = { Generated(1_000, onRead = { if (it >= 1_000) cancelled = true }) }
+        val budget = big()
+
+        var synced = 0
+        val out = copier(sync = { synced++ }).copy(permit, dir, listOf(req(0)), budget, isCancelled = { cancelled })
+
+        assertEquals(listOf<ItemOutcome>(ItemOutcome.Cancelled(0)), out)
+        assertTrue("no final file and no partial one", dir.list()!!.isEmpty())
+        assertEquals(0L, budget.spent)
+        assertEquals("a cancelled item is not even synced", 0, synced)
+    }
+
+    @Test
+    fun a_finish_during_the_read_that_returns_eof_publishes_nothing() {
+        provider.make["content://p/0"] = { Generated(1_000, onRead = { if (it >= 1_000) holder.finish(permit.shareId) }) }
+        provider.serve("content://p/1", 10)
+
+        var synced = 0
+        val out = copier(sync = { synced++ }).copy(permit, dir, listOf(req(0), req(1)), big())
+
+        assertEquals(listOf(ItemOutcome.Cancelled(0), ItemOutcome.Cancelled(1)), out)
+        assertTrue(dir.list()!!.isEmpty())
+        assertEquals(listOf("content://p/0"), provider.opened)
+        assertEquals(0, synced)
+    }
+
+    @Test
+    fun a_finish_during_a_read_that_returns_bytes_stops_the_copy_there() {
+        provider.make["content://p/0"] = {
+            Generated(5_000_000, onRead = { if (it >= 100_000) holder.finish(permit.shareId) })
+        }
+
+        val out = copier().copy(permit, dir, listOf(req(0)), big())
+
+        assertEquals(listOf<ItemOutcome>(ItemOutcome.Cancelled(0)), out)
+        assertTrue(dir.list()!!.isEmpty())
+        val position = provider.streams.getValue("content://p/0").position
+        assertTrue("stopped near the finish, not at the end: $position", position <= 100_000 + 2 * ShareCopy.CHUNK)
+    }
+
+    @Test
+    fun a_cancel_during_a_read_that_returns_bytes_is_seen_before_the_next_write() {
+        var cancelled = false
+        provider.make["content://p/0"] = { Generated(1_000_000, onRead = { if (it >= 100_000) cancelled = true }) }
+
+        val out = copier().copy(permit, dir, listOf(req(0)), big(), isCancelled = { cancelled })
+
+        assertEquals(listOf<ItemOutcome>(ItemOutcome.Cancelled(0)), out)
+        assertTrue(dir.list()!!.isEmpty())
+        // The chunk that was in flight when the cancel arrived is not written: the file never grows past it.
+        assertTrue(provider.streams.getValue("content://p/0").position <= 100_000 + ShareCopy.CHUNK + ShareCopy.CHUNK)
+    }
+
+    @Test
+    fun a_cancel_while_the_file_is_being_synced_publishes_nothing() {
+        var cancelled = false
+        provider.serve("content://p/0", 5_000)
+        val budget = big()
+
+        val out = copier(sync = {
+            it.force(true)
+            cancelled = true
+        }).copy(permit, dir, listOf(req(0)), budget, isCancelled = { cancelled })
+
+        assertEquals(listOf<ItemOutcome>(ItemOutcome.Cancelled(0)), out)
+        assertTrue("no final file, no temporary one", dir.list()!!.isEmpty())
+        assertEquals(0L, budget.spent)
+    }
+
+    @Test
+    fun a_finish_while_the_file_is_being_synced_publishes_nothing() {
+        provider.serve("content://p/0", 5_000)
+        provider.serve("content://p/1", 5_000)
+        val budget = big()
+
+        val out = copier(sync = {
+            it.force(true)
+            holder.finish(permit.shareId)
+        }).copy(permit, dir, listOf(req(0), req(1)), budget)
+
+        assertEquals(listOf(ItemOutcome.Cancelled(0), ItemOutcome.Cancelled(1)), out)
+        assertTrue(dir.list()!!.isEmpty())
+        assertEquals(0L, budget.spent)
+        assertEquals(listOf("content://p/0"), provider.opened)
+    }
+
+    // ---- the partial file's bytes are refunded only once the file is gone ----
+
+    private class FailingDelete(val real: ShareFiles = RealShareFiles) : ShareFiles by RealShareFiles {
+        var deletes = 0
+        override fun delete(file: File): Boolean {
+            deletes++
+            return false
+        }
+    }
+
+    @Test
+    fun a_partial_file_that_cannot_be_deleted_keeps_its_bytes_charged_after_a_cancel() {
+        var cancelled = false
+        provider.make["content://p/0"] = { Generated(5_000_000, onRead = { if (it >= 300_000) cancelled = true }) }
+        val budget = big()
+        val files = FailingDelete()
+
+        val out = copier(files = files).copy(permit, dir, listOf(req(0)), budget, isCancelled = { cancelled })
+
+        assertEquals(listOf<ItemOutcome>(ItemOutcome.Cancelled(0)), out)
+        assertEquals(1, files.deletes)
+        val leftover = File(dir, "item0.tmp")
+        assertTrue("the partial file is still there", leftover.exists())
+        assertEquals("what it still occupies stays charged", leftover.length(), budget.spent)
+        assertTrue(budget.spent > 0)
+    }
+
+    @Test
+    fun a_partial_file_that_cannot_be_deleted_keeps_its_bytes_charged_after_a_read_failure() {
+        provider.make["content://p/0"] = { Generated(500_000, failAt = 70_000) }
+        val budget = big()
+
+        val out = copier(files = FailingDelete()).copy(permit, dir, listOf(req(0)), budget)
+
+        assertEquals(listOf<ItemOutcome>(ItemOutcome.Unreadable(0, UnreadableCause.Io)), out)
+        assertTrue("the partial file is still there", File(dir, "item0.tmp").exists())
+        assertEquals(File(dir, "item0.tmp").length(), budget.spent)
+        assertTrue(budget.spent > 0)
+    }
+
+    @Test
+    fun a_partial_file_that_cannot_be_deleted_keeps_its_bytes_charged_after_a_budget_stop() {
+        provider.make["content://p/0"] = { Generated(5_000_000) }
+        val budget = ShareBudget(capRoom = 200_000, spaceRoom = 10_000_000)
+
+        val out = copier(files = FailingDelete()).copy(permit, dir, listOf(req(0)), budget)
+
+        assertEquals(listOf<ItemOutcome>(ItemOutcome.BudgetExceeded(0, Overrun.Cap)), out)
+        assertTrue("the partial file is still there", File(dir, "item0.tmp").exists())
+        assertEquals(File(dir, "item0.tmp").length(), budget.spent)
+        assertTrue(budget.spent > 0)
+    }
+
+    @Test
+    fun a_deleted_partial_file_gives_its_bytes_back() {
+        var cancelled = false
+        provider.make["content://p/0"] = { Generated(5_000_000, onRead = { if (it >= 300_000) cancelled = true }) }
+        val budget = big()
+        copier().copy(permit, dir, listOf(req(0)), budget, isCancelled = { cancelled })
+        assertEquals(0L, budget.spent)
+    }
+
+    // ---- exclusive creation: nothing existing is opened, truncated, followed or deleted ----
+
+    private fun sentinel(name: String = "sentinel"): File =
+        File(folder.root, name).also { it.writeText("do not touch") }
+
+    private fun link(at: File, to: File) = java.nio.file.Files.createSymbolicLink(at.toPath(), to.toPath())
+
+    @Test
+    fun an_existing_temporary_file_is_neither_truncated_nor_deleted() {
+        val theirs = File(dir, "item0.tmp").also { it.writeText("sentinel bytes") }
+        provider.serve("content://p/0", 1_000)
+        provider.serve("content://p/1", 10)
+
+        val out = copier().copy(permit, dir, listOf(req(0), req(1)), big())
+
+        assertEquals(listOf(ItemOutcome.Refused(0, CopyRefusal.NameTaken), ItemOutcome.Copied(1, 10)), out)
+        assertEquals("sentinel bytes", theirs.readText())
+        assertFalse("no final file for it", File(dir, "item0").exists())
+        assertEquals(listOf("item0.tmp", "item1"), names())
+    }
+
+    @Test
+    fun a_link_at_the_temporary_name_is_not_written_through() {
+        val outside = sentinel()
+        link(File(dir, "item0.tmp"), outside)
+        provider.serve("content://p/0", 1_000)
+
+        val out = copier().copy(permit, dir, listOf(req(0)), big())
+
+        assertEquals(listOf<ItemOutcome>(ItemOutcome.Refused(0, CopyRefusal.NameTaken)), out)
+        assertEquals("do not touch", outside.readText())
+        assertTrue("the link is still theirs", java.nio.file.Files.isSymbolicLink(File(dir, "item0.tmp").toPath()))
+        assertFalse(File(dir, "item0").exists())
+    }
+
+    @Test
+    fun a_dangling_link_at_the_temporary_name_is_not_created_through() {
+        val outside = File(folder.root, "not-there")
+        link(File(dir, "item0.tmp"), outside)
+        provider.serve("content://p/0", 1_000)
+
+        val out = copier().copy(permit, dir, listOf(req(0)), big())
+
+        assertEquals(listOf<ItemOutcome>(ItemOutcome.Refused(0, CopyRefusal.NameTaken)), out)
+        assertFalse("nothing was created where the link points", outside.exists())
+    }
+
+    @Test
+    fun a_link_or_file_at_the_final_name_is_never_overwritten_or_followed() {
+        val outside = sentinel()
+        link(File(dir, "item0"), outside)
+        File(dir, "item1").writeText("theirs")
+        link(File(dir, "item2"), File(folder.root, "not-there"))
+        (0..2).forEach { provider.serve("content://p/$it", 100) }
+
+        val out = copier().copy(permit, dir, (0..2).map { req(it) }, big())
+
+        assertEquals((0..2).map { ItemOutcome.Refused(it, CopyRefusal.NameTaken) }, out)
+        assertEquals("do not touch", outside.readText())
+        assertEquals("theirs", File(dir, "item1").readText())
+        assertTrue(provider.opened.isEmpty())
+    }
+
+    @Test
+    fun a_link_that_appears_at_the_final_name_while_copying_is_not_overwritten() {
+        val outside = sentinel()
+        provider.serve("content://p/0", 1_000)
+        val budget = big()
+
+        val out = copier(sync = {
+            it.force(true)
+            link(File(dir, "item0"), outside)
+        }).copy(permit, dir, listOf(req(0)), budget)
+
+        assertEquals(listOf<ItemOutcome>(ItemOutcome.Refused(0, CopyRefusal.NameTaken)), out)
+        assertEquals("do not touch", outside.readText())
+        assertTrue(java.nio.file.Files.isSymbolicLink(File(dir, "item0").toPath()))
+        assertFalse("our own partial file is gone", File(dir, "item0.tmp").exists())
+        assertEquals(0L, budget.spent)
+    }
+
+    @Test
+    fun a_dangling_link_that_appears_at_the_final_name_while_copying_is_not_replaced() {
+        provider.serve("content://p/0", 1_000)
+
+        val out = copier(sync = {
+            it.force(true)
+            link(File(dir, "item0"), File(folder.root, "not-there"))
+        }).copy(permit, dir, listOf(req(0)), big())
+
+        assertEquals(listOf<ItemOutcome>(ItemOutcome.Refused(0, CopyRefusal.NameTaken)), out)
+        assertTrue(java.nio.file.Files.isSymbolicLink(File(dir, "item0").toPath()))
+        assertFalse(File(dir, "item0.tmp").exists())
+    }
+
+    @Test
+    fun a_link_as_the_directory_is_refused_before_anything_is_opened_or_written() {
+        val real = folder.newFolder("real")
+        val linked = File(folder.root, "linked")
+        link(linked, real)
+        provider.serve("content://p/0", 10)
+
+        try {
+            copier().copy(permit, linked, listOf(req(0)), big())
+            fail("a link is not a batch directory")
+        } catch (e: ShareWriteFailed) {
+            assertEquals("bad_directory", e.code)
+        }
+        assertTrue(provider.opened.isEmpty())
+        assertTrue("nothing was written through the link", real.list()!!.isEmpty())
+    }
+
+    @Test
+    fun a_file_as_the_directory_is_refused() {
+        val notDir = sentinel("plain-file")
+        provider.serve("content://p/0", 10)
+        try {
+            copier().copy(permit, notDir, listOf(req(0)), big())
+            fail("a file is not a batch directory")
+        } catch (e: ShareWriteFailed) {
+            assertEquals("bad_directory", e.code)
+        }
+        assertEquals("do not touch", notDir.readText())
+        assertTrue(provider.opened.isEmpty())
+    }
+
+    @Test
+    fun a_temporary_file_that_is_ours_is_created_before_anything_is_opened() {
+        // A source that cannot be opened leaves no file, and one that can be opened is opened only
+        // once the temporary file is ours.
+        File(dir, "item0.tmp").writeText("theirs")
+        provider.serve("content://p/0", 10)
+        copier().copy(permit, dir, listOf(req(0)), big())
+        assertTrue(provider.opened.isEmpty())
+    }
+
+    // ---- the permit is for the active share's accepted items and nothing else ----
+
+    @Test
+    fun a_queued_shares_items_cannot_be_opened_with_the_active_permit() {
+        val active = permit
+        val queued = (holder.offer(
+            ParsedShare(listOf(IncomingMedia(0, "content://queued/0", "image/jpeg")), emptyList(), 0, null),
+        ) as Offer.Queued).share
+        provider.serve("content://queued/0", 10)
+        provider.serve("content://p/0", 10)
+
+        val out = copier().copy(active, dir, listOf(CopyRequest(queued.id, 0, "stolen")), big())
+
+        assertEquals(listOf<ItemOutcome>(ItemOutcome.Refused(0, CopyRefusal.NotInShare)), out)
+        assertTrue("zero provider calls", provider.opened.isEmpty())
+        assertTrue(dir.list()!!.isEmpty())
+    }
+
+    @Test
+    fun an_item_of_a_queued_share_with_the_same_index_opens_the_active_shares_uri_only() {
+        val active = (holder.offer(
+            ParsedShare(listOf(IncomingMedia(0, "content://active/0", "image/jpeg")), emptyList(), 0, null),
+        ) as Offer.Active).share
+        holder.offer(
+            ParsedShare(listOf(IncomingMedia(0, "content://queued/0", "image/jpeg")), emptyList(), 0, null),
+        )
+        val own = holder.markEligible(active.id)!!
+        provider.serve("content://active/0", 10)
+        provider.serve("content://queued/0", 10)
+
+        copier().copy(own, dir, listOf(CopyRequest(active.id, 0, "a")), big())
+
+        assertEquals(listOf("content://active/0"), provider.opened)
+    }
+
+    @Test
+    fun an_index_that_is_not_in_the_share_is_refused_without_a_provider_call() {
+        provider.serve("content://p/0", 10)
+        val shareId = permit.shareId
+        val out = copier().copy(
+            permit,
+            dir,
+            listOf(
+                CopyRequest(shareId, 20, "a"),
+                CopyRequest(shareId, 1000, "b"),
+                CopyRequest(shareId, -1, "c"),
+                CopyRequest(shareId + 1, 0, "d"),
+                CopyRequest(0, 0, "e"),
+            ),
+            big(),
+        )
+
+        assertEquals(
+            listOf(20, 1000, -1, 0, 0).map { ItemOutcome.Refused(it, CopyRefusal.NotInShare) },
+            out,
+        )
+        assertTrue(provider.opened.isEmpty())
+        assertTrue(dir.list()!!.isEmpty())
+    }
+
+    @Test
+    fun an_item_refused_at_parse_cannot_be_copied() {
+        val parsed = ShareIntake.parse(
+            IntentSnapshot(
+                ShareIntake.ACTION_SEND_MULTIPLE,
+                null,
+                listOf(
+                    IntentStream("file:///sdcard/secret.jpg", "image/jpeg"),
+                    IntentStream("content://p/1", "application/pdf"),
+                    IntentStream("content://p/2", "image/jpeg"),
+                ),
+                emptyList(),
+            ),
+        )
+        val share = (holder.offer(parsed) as Offer.Active).share
+        val own = holder.markEligible(share.id)!!
+        provider.serve("content://p/2", 10)
+        provider.make["file:///sdcard/secret.jpg"] = { Generated(10) }
+        provider.make["content://p/1"] = { Generated(10) }
+
+        val out = copier().copy(own, dir, (0..2).map { CopyRequest(share.id, it, "n$it") }, big())
+
+        assertEquals(
+            listOf(
+                ItemOutcome.Refused(0, CopyRefusal.NotInShare),
+                ItemOutcome.Refused(1, CopyRefusal.NotInShare),
+                ItemOutcome.Copied(2, 10),
+            ),
+            out,
+        )
+        assertEquals(listOf("content://p/2"), provider.opened)
+    }
+
+    @Test
+    fun the_uri_is_the_one_the_intent_gave_never_one_the_caller_supplies() {
+        // A request carries a share id, an index and a staging name, and no URI at all.
+        assertEquals(
+            listOf("shareId", "index", "name", "declaredSize"),
+            CopyRequest::class.java.declaredFields.map { it.name },
+        )
+    }
+
+    @Test
+    fun after_finish_the_permit_opens_nothing() {
+        provider.serve("content://p/0", 10)
+        val finished = permit
+        holder.finish(finished.shareId)
+
+        val out = copier().copy(finished, dir, listOf(req(0)), big())
+
+        assertEquals(listOf<ItemOutcome>(ItemOutcome.Cancelled(0)), out)
+        assertTrue(provider.opened.isEmpty())
+    }
+
+    @Test
+    fun a_permit_for_the_next_share_does_not_open_the_one_before() {
+        val first = permit
+        val second = (holder.offer(
+            ParsedShare(listOf(IncomingMedia(0, "content://next/0", "image/jpeg")), emptyList(), 0, null),
+        ) as Offer.Queued).share
+        holder.finish(first.shareId)
+        val nextPermit = holder.markEligible(second.id)!!
+        provider.serve("content://next/0", 10)
+        provider.serve("content://p/0", 10)
+
+        val out = copier().copy(
+            nextPermit,
+            dir,
+            listOf(CopyRequest(first.shareId, 0, "old"), CopyRequest(second.id, 0, "new")),
+            big(),
+        )
+
+        assertEquals(
+            listOf(ItemOutcome.Refused(0, CopyRefusal.NotInShare), ItemOutcome.Copied(0, 10)),
+            out,
+        )
+        assertEquals(listOf("content://next/0"), provider.opened)
     }
 }
