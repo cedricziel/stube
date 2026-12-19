@@ -227,7 +227,8 @@ ModuleWebViewHost(
   // ...
   progress: store.openSource(moduleId: 'files', householdId: household.id),
 )
-// Above the navigation bar, outside the page that switches with the tabs:
+// Above the navigation bar, outside the page that switches with the tabs
+// (`StubeScaffold(aboveNavigation: …)` is that place):
 ListenableBuilder(
   listenable: store,
   builder: (context, _) => StubeProgressTray(
@@ -250,7 +251,7 @@ shows nothing, for a task id that is empty or longer than 128 characters, a
 label that is empty or longer than 200, a `done` or `total` that is not a whole
 non-negative number, or a seventeenth task at once; a report before the session
 check is `out-of-order`; with no `progress` sink it answers `unavailable`.
-`test/module_progress_tray_test.dart` is this composition under test.
+`test/module_progress_tray_test.dart` is this composition under test, and General's `ModuleShell` is it in the app (`apps/general/test/files_tab_test.dart`).
 
 One host serves one account and household: after `ended`, or when either
 changes, the app builds a new controller, handoff and host and calls

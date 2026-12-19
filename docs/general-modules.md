@@ -20,6 +20,10 @@ Hub opens Files only for the account and household it is signed in to. If someth
 - **Sign in again**: your sign-in ended.
 - When the server has no Files page Hub can run, or one that needs a newer app, the tab offers **Open in browser** instead.
 
+While Files uploads, Hub shows a row above the tab bar with what is uploading and how far it is, whichever tab you are on. The upload keeps running when you switch tabs, and the row goes when the upload ends. It also goes when you sign out, switch households, or someone turns Files off, so a row never carries over to another household.
+
+![Hub on another tab, with an upload row above the tab bar](images/general-modules/upload-progress.png)
+
 **Settings → Modules** lists Files as "Web" only while it is open in Hub, and as "Browser" otherwise. Signing out or switching households closes Files and clears its notices. If someone turns Files off, Hub closes the page the next time it refreshes the app list, including when you return to Hub.
 
 ## Open an app in the browser
@@ -45,7 +49,7 @@ The lists follow your server. When an app is turned off, its tab and row disappe
 From `clients/` on a Mac with Arial installed (set `GENERAL_SCREEN_EXPORT_FONT` to another TrueType font elsewhere). Run `flutter precache --material` if the Material Icons font is missing. The images are 393 × 852 logical pixels at 3×, light theme, 1× text scale. The app page and the list use the real Hub widgets with a synthetic server named “Home”.
 
 ```sh
-for screen in files-page modules; do
+for screen in files-page modules upload-progress; do
   GENERAL_SCREEN_EXPORT_DIR=../docs/images/general-modules \
     flutter test apps/general/test/screen_export_test.dart --dart-define=GENERAL_SCREEN=$screen
 done
