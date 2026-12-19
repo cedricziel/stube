@@ -1,6 +1,7 @@
 // The app declares exactly its own claimed sign-in callback, on the one
 // build-time app-link domain, and no private-use scheme (mobile-apps design
-// D2, amendment A1).
+// D2, amendment A1). The private-use link of 26.1c only fills the review screen and
+// is proved in open_link_scheme_test.dart.
 
 import 'dart:io';
 
@@ -44,13 +45,14 @@ void main() {
     );
     expect(
       _activity(manifest, '.MainActivity'),
-      isNot(contains('android.intent.action.VIEW')),
+      isNot(contains('android:scheme="https"')),
       reason: 'the OAuth callback does not land on MainActivity',
     );
     expect(
-      manifest,
+      filter,
       isNot(contains('dev.stube.general')),
-      reason: 'no private-use scheme: any app could register it',
+      reason:
+          'no private-use scheme on the callback: any app could register it',
     );
 
     final entitlements = File('ios/Runner/Runner.entitlements')

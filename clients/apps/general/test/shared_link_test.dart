@@ -78,21 +78,6 @@ void main() {
       expect(sends.single, isNot(contains('BROWSABLE')));
     });
 
-    test('the_main_activity_opens_no_new_link_scheme_for_a_share', () {
-      expect(main, isNot(contains('android.intent.action.VIEW')));
-      expect(main, isNot(contains('android:scheme')));
-      expect(
-        manifest,
-        contains('/oauth/app-callback/general'),
-        reason: 'the sign-in callback is untouched',
-      );
-      expect(
-        RegExp(r'<activity\b').allMatches(manifest),
-        hasLength(2),
-        reason: 'no activity was added for a share',
-      );
-    });
-
     test('the_native_intake_reads_text_only_and_logs_and_launches_nothing', () {
       final source = _read(
         'android/app/src/main/kotlin/dev/stube/general/SharedText.kt',
@@ -106,7 +91,6 @@ void main() {
         'startActivity',
         'Log.',
         'println',
-        'Intent.ACTION_VIEW',
         'SharedPreferences',
         'File(',
       ]) {

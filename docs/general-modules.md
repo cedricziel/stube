@@ -48,6 +48,12 @@ In your browser or any app that can share a link, choose **Share**, then **Stube
 
 A shared link is only used while you are signed in. If you share while signed out, Hub does not keep it for later, and a link you closed without opening does not come back when you return to Hub. Switching households or signing out drops it too. If Files isn't turned on or can't be shown in Hub, Hub says so and opens nothing.
 
+### Open a link from a shortcut or another tool (Android)
+
+A shortcut, an automation app or another tool can start Hub with `dev.stube.general:/open?url=<web address>`, where the web address of the Files folder or file is percent-encoded (every `:` becomes `%3A` and every `/` becomes `%2F`). Hub shows that address on the same **Open a link** screen and **nothing opens until you choose Open**. Every check above applies.
+
+Hub drops a link that isn't exactly in this form: another path or host, a second parameter, an address that isn't encoded, text around it, or an address over 2048 characters. It shows nothing for such a link. Any app on the phone can send a link like this, so Hub never signs you in with it and never opens it by itself. Signing in always goes through your server's own page. The same rules as for a shared link apply when you are signed out, switch households or sign out.
+
 ## Open an app in the browser
 
 Choose the app's tab at the bottom of the screen. The page shows the app's icon and name and the server it is on (its name and address), under a large **Open in browser** button. Choose it to open the app in your browser at `https://<your server>/app/<app>`. Hub never puts a sign-in token in that address.
