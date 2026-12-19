@@ -67,6 +67,9 @@
   let cancelled = $state.raw<ReadonlySet<string>>(new Set());
   let savedTo = $state.raw<FileNode | undefined>();
   let rows = $state.raw<readonly SaveRow[]>([]);
+  /** What earlier attempts saved, kept in view after "Choose another folder". */
+  let earlier = $state.raw<readonly string[]>([]);
+
   const destination = $derived(path?.at(-1));
   const labelOf = (node: FileNode): string =>
     node.name || (spaces.find((s) => s.root === node.id)?.name ?? "Home");
@@ -187,6 +190,20 @@
     for (const row of ids) uploads.cancel(row.id);
   }
 
+  /** Back to the picker with the files the server refused; the others stay saved. */
+  function another(): void {
+    if (savedTo && saved.length > 0)
+      earlier = [
+        ...earlier,
+        `${plural(saved.length)} saved to ${labelOf(savedTo)}.`,
+      ];
+    remaining = failed.map((row) => row.file);
+    cancelRemaining();
+    rows = [];
+    queued = new Map();
+    phase = "choose";
+  }
+
   const status = $derived.by((): string => {
     const where = savedTo ? labelOf(savedTo) : "";
     if (inFlight.length > 0)
@@ -221,6 +238,9 @@
     <p class="what">
       {plural(remaining.length)}: {formats.list(remaining.map((f) => f.name))}
     </p>
+    {#each earlier as line (line)}
+      <p class="note">{line}</p>
+    {/each}
     {#if spacesRead === "loading"}
       <div class="center"><Spinner label="Loading" /></div>
     {:else if typeof spacesRead === "object"}
@@ -277,6 +297,16 @@
           <span class="size">{formats.size(row.file.size)}</span>
           {#if row.state === "failed"}
             <span class="failure">{row.error}</span>
+            <Button
+              variant="quiet"
+              size="sm"
+              aria-label={`Try ${row.file.name} again`}
+              onclick={() => {
+                uploads.retry(row.id);
+              }}
+            >
+              Try again
+            </Button>
           {:else if row.state === "done"}
             <span class="note">Saved</span>
           {:else if row.state === "cancelled"}
@@ -294,6 +324,9 @@
       {#if inFlight.length > 0}
         <Button variant="quiet" onclick={cancelRemaining}>Cancel remaining</Button>
       {:else}
+        {#if failed.length > 0}
+          <Button variant="quiet" onclick={another}>Choose another folder</Button>
+        {/if}
         <Button
           variant="quiet"
           onclick={() => {
