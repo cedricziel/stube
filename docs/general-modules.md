@@ -40,6 +40,8 @@ Hub opens the link only when your account can see it in the household you are in
 
 Hub never reads your clipboard by itself. It only uses what you paste or share into the field, and it sends your sign-in only to your own server, never to the address in the link.
 
+On an iPhone or an Android phone, another app or a shortcut can build the link for you: see [Open a Files link in Hub from another app](general-links.md).
+
 **Settings → Modules** lists Files as "Web" only while it is open in Hub, and as "Browser" otherwise. Signing out or switching households closes Files and clears its notices. If someone turns Files off, Hub closes the page the next time it refreshes the app list, including when you return to Hub.
 
 ### Open a link shared from another app (Android)
@@ -50,9 +52,21 @@ Share while signed in. Hub discards the link if you’re signed out, switch hous
 
 ### Open a link from a shortcut or another tool (Android)
 
-A shortcut, an automation app or another tool can start Hub with `dev.stube.general:/open?url=<web address>`, where the web address of the Files folder or file is percent-encoded (every `:` becomes `%3A` and every `/` becomes `%2F`). Hub shows that address on the same **Open a link** screen and **nothing opens until you choose Open**. Every check above applies.
+A shortcut, an automation app or another tool can start Hub with `dev.stube.general:/open?url=<web address>`. [Open a Files link in Hub from another app](general-links.md) gives the exact form, with an example. Hub shows that address on the same **Open a link** screen and **nothing opens until you choose Open**. Every check above applies.
 
-Hub drops a link that isn't exactly in this form: another path or host, a second parameter, an address that isn't encoded, text around it, or an address over 2048 characters. It shows nothing for such a link. Any app on the phone can send a link like this, so Hub never signs you in with it and never opens it by itself. Signing in always goes through your server's own page. The same rules as for a shared link apply when you are signed out, switch households or sign out.
+Hub drops a link that isn't exactly in that form and shows nothing for it. Any app on the phone can send a link like this, so Hub never signs you in with it and never opens it by itself. Signing in always goes through your server's own page. The same rules as for a shared link apply when you are signed out, switch households or sign out.
+
+### Open a Files link you tap (Android)
+
+When you tap a link to a Files folder or file in another app, for example `https://home.example.org/app/files/folder/…`, Android can offer it to Hub instead of the browser. Hub shows the address on the same **Open a link** screen and **nothing opens until you choose Open**. Every check above applies, so a link for another server, another household or something you can't see is refused.
+
+This works only for links to Files folders and files on one domain, and only in some builds:
+
+- **The domain is fixed when the app is built.** The default build uses `stube.58lab.org`. For a self-built app, set `manifestPlaceholders["filesLinkDomain"]` in `clients/apps/general/android/app/build.gradle.kts` to your server’s host name. Keep `appLinkDomain` unchanged for sign-in. If your Stube is on another domain, a link to it opens in the browser, and you share or paste it into Hub instead.
+- **Android has to verify the domain.** Your server must publish the app's `assetlinks.json` (the server's `[identity.app_links]` setting, the same one sign-in uses). Until Android has verified it, links open in the browser. On Android 12 and later, **Settings → Apps → Stube Hub → Open by default** shows whether Hub may open the domain's links.
+- **Everything else stays in the browser.** Links to Photos, Music, settings, sign-in pages and any other path of the domain, and links to other sites, never go to Hub.
+
+Like a shared link, a tapped link is discarded when you are signed out, switch households or close the review screen, and it never signs you in.
 
 ## Move and copy items in Files
 
@@ -84,6 +98,31 @@ These keys work only on the items you selected in Files, and only for your own a
 
 Text fields keep their normal keys: Ctrl+C, X and V in the rename or new folder field copy, cut and paste text. Files you copy outside Stube, such as screenshots or files from your computer, still upload when you press Ctrl+V in Files.
 
+## Save shared files in Files
+
+When files are shared to Files from another app, Files opens **Save to Files** with the names and sizes of what you shared. Open the share screen by hand (without sharing anything) and it says "Nothing to save" and offers **Open Files**.
+
+1. Files starts in **Home**. Open folders, choose **Up** or pick another space until the folder you want is shown under **Destination**.
+2. Choose **Save here**. Each file uploads, then appears in that folder, and the screen says, for example, "2 files saved to Documents." **Open folder** shows the folder; **Done** closes the screen.
+
+**Cancel** before **Save here** closes the screen and uploads nothing.
+
+**Save here** is unavailable, with the reason beside the destination, for a folder you may only view, for a folder on an external disk (read-only in Files) and for a folder that cannot be opened. Files checks the folder and your permission again when you choose **Save here**. If the folder was deleted or your access ended in the meantime, nothing is uploaded and the screen says so; choose another folder.
+
+If a name is taken in the folder, or you shared two files with the same name, Files keeps both and numbers the new one, such as `scan (1).pdf`. It never replaces a file. Choosing **Save here** twice saves once.
+
+If the server refuses a file, that file shows the reason, **Try again** and, for all refused files, **Choose another folder**. The files that were saved stay where they are. **Try again** continues from what the server already holds and creates the file once, even when the answer to an earlier try was lost. The upload keeps running if you close the screen, and the progress shows in the notification tray (Hub shows it above the tab bar).
+
+### Files that Hub already uploaded
+
+When Hub on Android shares a file to Files, it uploads the file first and Files saves that upload. Nothing is sent a second time, so saving is fast and the tray shows no upload for it. Hub keeps the upload for a limited time.
+
+- If the time ran out before you chose **Save here**, Files leaves that file out of the list and says "1 shared file expired. Share it to Files again from the other app." If every file expired, the screen says "Nothing left to save" and offers **Open Files**.
+- If it runs out while you choose, or the server no longer knows the upload, the file shows "The shared file expired" or "The shared file is no longer available". It has no **Try again** and **Choose another folder** does not take it along. Share the file to Files again from the other app.
+- A file the server refuses for another reason, such as a folder you may not add to, is handled as described above: **Try again** or **Choose another folder**. Retrying after a lost answer still creates the file once.
+
+Files saves what the share hands over as files or as uploads Hub already made. Handing the share from Android to Files is a separate step; until it ships, this screen opens only from a window that supplies them.
+
 ## Open an app in the browser
 
 Choose the app's tab at the bottom of the screen. The page shows the app's icon and name and the server it is on (its name and address), under a large **Open in browser** button. Choose it to open the app in your browser at `https://<your server>/app/<app>`. Hub never puts a sign-in token in that address.
@@ -101,6 +140,34 @@ Choose **Settings**, then **Modules**. The list shows every app your household h
 ![Settings → Modules with an Open in browser action on each row](images/general-modules/modules.png)
 
 The lists follow your server. When an app is turned off, its tab and row disappear the next time Hub refreshes (when you return to the app). If your sign-in can no longer read the list, Hub asks you to sign in again and shows no app until you do.
+
+## Publish iPhone app links for a self-built Hub
+
+Keep this setting off until your build can handle incoming HTTPS links. Publishing the association file alone does not open Files in Hub. You can already paste a Files link in **Settings → Open a link**.
+
+1. Use a signed build that can sign in to your server. In `clients/apps/general/ios/Runner/Runner.entitlements`, add your server as a separate entry such as `<string>applinks:home.example.org</string>` in the associated domains array. Keep both existing `$(APP_LINK_DOMAIN)` entries. The app and server still use `stube.58lab.org` for the registered sign-in callback.
+2. Serve the association file over HTTPS on your server's domain without a redirect. Use the team and bundle IDs of your signed build.
+3. Set `deep_links = true` in the existing `[identity.app_links]` section. Keep existing entries for other apps. This example shows just the Hub entry.
+
+```toml
+[identity.app_links]
+deep_links = true
+
+[[identity.app_links.app]]
+callback_path = "/oauth/app-callback/general"
+
+[identity.app_links.app.ios]
+team_id = "ABCDE12345"
+bundle_id = "dev.stube.general"
+```
+
+Restart the server and check the file using your own domain.
+
+```sh
+curl -fsS https://home.example.org/.well-known/apple-app-site-association
+```
+
+Look for both `/oauth/app-callback/general` and `/app/*` under Hub’s entry in `applinks`. The server rejects the opt-in if no iOS entry claims the General callback. Omit `deep_links` or set it to `false` to publish only the callback paths. Photos and Android associations stay unchanged.
 
 ## Regenerate the sample renders
 

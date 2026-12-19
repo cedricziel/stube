@@ -40,15 +40,25 @@ final class FilesLinkOpener {
   /// when Files can no longer be shown.
   final Future<bool> Function(String path) showRoute;
 
-  /// Opens [text] and returns null, or the words that say why it was not opened.
-  Future<String?> open(String text) async {
+  /// Opens [text] and returns null, or the words that say why it was not opened. [pasted] is
+  /// false when another app handed the link over, which only changes how a refusal is worded.
+  /// [onRefusal] hears why before the words are returned, for a caller that sends some refusals
+  /// elsewhere.
+  Future<String?> open(
+    String text, {
+    bool pasted = true,
+    void Function(FilesLinkRefusal refusal)? onRefusal,
+  }) async {
     final host = session.server.origin.host;
-    String message(FilesLinkRefusal refusal, [String? household]) =>
-        filesLinkMessage(
-          refusal,
-          host: host,
-          household: household ?? 'this household',
-        );
+    String message(FilesLinkRefusal refusal, [String? household]) {
+      onRefusal?.call(refusal);
+      return filesLinkMessage(
+        refusal,
+        host: host,
+        household: household ?? 'this household',
+        pasted: pasted,
+      );
+    }
 
     final (link, refused) = FilesLink.parse(text, session.server.origin);
     if (link == null) return message(refused!);

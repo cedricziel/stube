@@ -353,8 +353,16 @@ export async function createFile(
     readonly modified_at?: string;
   },
   signal: AbortSignal,
+  key?: string,
 ): Promise<void> {
-  await post(api, `${BASE}/files`, body, signal);
+  await post(
+    api,
+    `${BASE}/files`,
+    body,
+    signal,
+    "POST",
+    key ? { "Idempotency-Key": key } : {},
+  );
 }
 
 const NAME_CONFLICT = "urn:stube:problem:files:name-conflict";
