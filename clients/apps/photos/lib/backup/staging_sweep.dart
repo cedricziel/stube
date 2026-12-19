@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'plain_directory.dart';
 import 'resource_staging.dart';
 
 /// How old, by its last write, a copy must be before a sweep takes it for an orphan. A copy
@@ -33,7 +34,7 @@ final class StagingSweep {
 ///
 /// Only [directory]'s own entries are looked at, never its subdirectories. A symbolic link,
 /// a directory, any other kind of entry and any file not named as a copy is left alone, and a
-/// [directory] that is itself a link or missing is not entered. Nothing is followed: a link
+/// [directory] that is itself a link (however its path ends: `link/`, `link//`, `link/.`) or missing is not entered. Nothing is followed: a link
 /// that took an owned name is neither deleted nor read through. A file that cannot be removed
 /// is counted in [StagingSweep.failed] and the sweep goes on. It reads no content and sends
 /// nothing.
@@ -43,15 +44,13 @@ Future<StagingSweep> sweepStagingOrphans(
   Duration olderThan = stagingOrphanAge,
   Set<String> inUse = const {},
 }) async {
-  if (await FileSystemEntity.type(directory.path, followLinks: false) !=
-      FileSystemEntityType.directory) {
-    return const StagingSweep();
-  }
+  final plain = await plainDirectory(directory.path);
+  if (plain == null) return const StagingSweep();
   final held = {for (final path in inUse) _basename(path)};
   var removed = 0, failed = 0;
   final names = <String>[];
   try {
-    await for (final entry in directory.list(followLinks: false)) {
+    await for (final entry in plain.list(followLinks: false)) {
       final name = _basename(entry.path);
       if (_ownedName.hasMatch(name)) names.add(name);
     }
@@ -59,7 +58,7 @@ Future<StagingSweep> sweepStagingOrphans(
     return const StagingSweep();
   }
   for (final name in names) {
-    final path = '${directory.path}/$name';
+    final path = '${plain.path}/$name';
     try {
       if (await FileSystemEntity.type(path, followLinks: false) !=
           FileSystemEntityType.file) {

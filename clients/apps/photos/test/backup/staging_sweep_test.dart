@@ -132,6 +132,41 @@ void main() {
     expect(result.removed, 0);
   });
 
+  for (final suffix in ['/', '//', '/.', '/./', '/././']) {
+    test(
+      'a_staging_directory_link_spelled_with_${suffix.replaceAll('/', 's').replaceAll('.', 'dot')}_is_not_entered',
+      () async {
+        final victim = File('${outside.path}/$_owned')..writeAsStringSync('x');
+        victim.setLastModifiedSync(_now.subtract(const Duration(days: 9)));
+        final linked = Link('${dir.path}/staging')..createSync(outside.path);
+
+        final result = await sweepStagingOrphans(
+          Directory('${linked.path}$suffix'),
+          now: _now,
+        );
+
+        expect(victim.existsSync(), isTrue);
+        expect(result.removed, 0);
+        expect(result.failed, 0);
+      },
+    );
+
+    test(
+      'a_real_staging_directory_spelled_with_${suffix.replaceAll('/', 's').replaceAll('.', 'dot')}_is_still_swept',
+      () async {
+        final old = made(_owned);
+
+        final result = await sweepStagingOrphans(
+          Directory('${dir.path}$suffix'),
+          now: _now,
+        );
+
+        expect(old.existsSync(), isFalse);
+        expect(result.removed, 1);
+      },
+    );
+  }
+
   test('a_missing_directory_is_nothing_to_do', () async {
     final result = await sweepStagingOrphans(
       Directory('${dir.path}/never'),
