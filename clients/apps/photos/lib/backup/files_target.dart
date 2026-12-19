@@ -440,8 +440,9 @@ final class FilesTarget implements BackupLinker {
     return Linked(fileId: item.id, fileName: item.name);
   }
 
-  /// A 404 on the link is the folder gone, or the account's claim on the content gone;
-  /// the folder tells which.
+  /// A 404 on the link is the folder gone ([LinkPaused]), or the account's claim on the content
+  /// gone ([LinkClaimLost]: the pipeline sends the content again from its staged copy, a
+  /// bounded number of times); the folder tells which.
   Future<LinkResult> _notFound(String folder) async {
     try {
       await files.getNode(folder);
@@ -451,7 +452,7 @@ final class FilesTarget implements BackupLinker {
       }
       rethrow;
     }
-    return const LinkPaused('upload-claim-lost');
+    return const LinkClaimLost();
   }
 
   /// What a refusal means for the backup: who is signed in, what is allowed, and for the

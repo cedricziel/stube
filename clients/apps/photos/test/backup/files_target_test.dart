@@ -1295,16 +1295,22 @@ void main() {
 
         final result = await target().link(request());
 
-        expect(
-          result,
-          isA<LinkPaused>().having(
-            (p) => p.reason,
-            'reason',
-            'upload-claim-lost',
-          ),
-        );
+        expect(result, isA<LinkClaimLost>());
       },
     );
+
+    test('a_claim_lost_at_the_rename_request_is_the_same_lost_claim', () async {
+      final folder = await _ensure(server, ledger);
+      server.addFile('IMG_1.jpg', _other, parent: folder.id);
+      server.intercept = (r) {
+        if (r.body?['on_conflict'] == 'rename') server.claimed.remove(_hash);
+        return null;
+      };
+
+      final result = await target().link(request());
+
+      expect(result, isA<LinkClaimLost>());
+    });
 
     test('forbidden_link_pauses_with_access_reason', () async {
       await target().link(request());
