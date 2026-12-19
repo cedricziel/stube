@@ -56,6 +56,7 @@
   let path = $state.raw<readonly FileNode[] | null>(null);
   let listingFailed = $state(false);
   let canAdd = $state<boolean | undefined>();
+  let closed = false;
   let busy = $state(false);
   let notice = $state<string | undefined>();
 
@@ -158,6 +159,7 @@
     } finally {
       busy = false;
     }
+    if (closed || ctx.signal.aborted) return;
     if (refused !== undefined) {
       notice = refused;
       return;
@@ -252,6 +254,7 @@
       <Button
         variant="quiet"
         onclick={() => {
+          closed = true;
           ctx.window.close();
         }}
       >
