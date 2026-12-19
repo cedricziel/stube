@@ -1,6 +1,6 @@
 import type { ApiAccess } from "@stube/sdk";
 import { fireEvent, waitFor } from "@testing-library/dom";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { mount } from "../src/index.ts";
 import { uploads } from "../src/upload.ts";
 import { axeViolations } from "./axe.ts";
@@ -146,6 +146,25 @@ describe("Files saves shared files", () => {
     expect(ctx.calls.navigate).toEqual([
       { path: `/folder/${DOCS.id}`, replace: false },
     ]);
+  });
+
+  it("cancel_during_folder_check_starts_no_upload", async () => {
+    const { el, server } = open([PDF()]);
+    await enter(el, "Docs");
+    await waitFor(() => {
+      expect(saveHere(el).disabled).toBe(false);
+    });
+    const add = vi.spyOn(uploads, "add");
+    try {
+      fireEvent.click(saveHere(el));
+      fireEvent.click(button(el, "Cancel"));
+      // Let both folder checks finish, even if closing the window takes longer.
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(add).not.toHaveBeenCalled();
+      expect(server.log).toEqual([]);
+    } finally {
+      add.mockRestore();
+    }
   });
 
   it("cancel_sends_nothing", async () => {
