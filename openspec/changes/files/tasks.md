@@ -228,6 +228,7 @@ Requires: client-architecture group 4 ("`@stube/sdk`: contract and helpers"), cl
 - [x] 29.2 Implement drag between windows with `application/x-stube-object`; prove with `drag_between_windows_moves_files` and `ctrl_drop_of_files_id_from_other_module_copies`
 - [x] 29.3 Implement the keyboard model and accessible names; prove with `f2_renames_and_keeps_focus`, `type_ahead_focuses_match`, `f6_cycles_regions` and an axe accessibility check without violations
 - [ ] 29.4 Implement the clipboard keys (Ctrl or Cmd+C, X and V between windows) and Space to toggle the preview; prove with `cut_and_paste_moves_between_folders` and `space_toggles_preview`
+- [ ] 29.5 Implement a visible "Move to…" action with a destination browser for windows that cannot drag; prove with `move_to_moves_selection_into_chosen_folder`, `move_to_refuses_invalid_destinations`, `move_to_retry_sends_the_same_keys_for_unmoved_items`, `move_to_denied_keeps_item_selected_and_in_place` and `move_to_drops_items_that_left_the_folder`
 
 ## 30. Web UI: open-with, sharing, link mode, phone layout
 
