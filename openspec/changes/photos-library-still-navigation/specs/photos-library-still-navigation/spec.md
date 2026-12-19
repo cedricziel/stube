@@ -151,6 +151,20 @@ Previous and Next SHALL be buttons with accessible names. The viewer SHALL annou
 - **WHEN** the person swipes horizontally at 1x zoom
 - **THEN** the viewer moves to the adjacent still, and while zoomed the same drag pans the image and does not navigate
 
+### Requirement: Inspect a focused photo with arrow keys
+
+While a loaded photo has keyboard focus, the shared viewer SHALL use plain Left and Right at 1x to move once per press to the previous or next available still in the same month. Above 1x the four arrow keys SHALL pan toward the indicated edge within the same bounds as a drag. Neither action may operate on a retired photo or interrupt a copy.
+
+#### Scenario: Browse within the month
+
+- **WHEN** a person presses Right at 1x on the penultimate still, holds the key and then presses Right again
+- **THEN** the last still is loaded once, focus stays on the photo and no month boundary is crossed
+
+#### Scenario: Reach a corner while zoomed
+
+- **WHEN** a person zooms a photo and presses Right and Down past the edges
+- **THEN** the bottom right corner stays in view, with no new request or change of photo
+
 ### Requirement: Zoom without a pointer
 
 The shared Library viewer in Hub and Photos SHALL let a person activate a loaded photo with Enter or Space while it has keyboard focus, or with the screen reader tap action. Activation SHALL zoom to 2x around the centre at 1x and reset any zoom to 1x, without fetching another rendition or changing focus. A held key SHALL NOT toggle repeatedly.
