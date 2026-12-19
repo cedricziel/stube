@@ -9,6 +9,7 @@ import 'package:stube_ui/stube_ui.dart';
 import 'photos_library_month_loader.dart';
 import 'photos_library_screen.dart';
 import 'photos_library_thumbnail_loader.dart';
+import 'photos_send_copy.dart';
 
 /// The Photos module as a native module for the General app (mobile-apps task 21.2a).
 ///
@@ -24,6 +25,7 @@ final class PhotosNativeModule implements NativeModule {
     required this.session,
     required this.httpClient,
     this.onSignInAgain,
+    this.sendCopy,
   }) : householdId = session.tokens.household;
 
   /// The account whose library is shown.
@@ -38,6 +40,9 @@ final class PhotosNativeModule implements NativeModule {
 
   /// Asked for when the person has to sign in again to read the library.
   final VoidCallback? onSignInAgain;
+
+  /// Enables the shared viewer's copy actions when supplied by the app.
+  final PhotosSendCopyService? sendCopy;
 
   @override
   String get id => 'photos';
@@ -123,6 +128,7 @@ class _PhotosLibraryHostState extends State<_PhotosLibraryHost> {
       refreshGeneration: () => _generation,
     );
     return PhotosLibraryScreen(
+      sendCopy: _module.sendCopy,
       session: session,
       createLoader: (active) => PhotosLibraryMonthLoader(
         readBuckets: client.listTimelineBuckets,

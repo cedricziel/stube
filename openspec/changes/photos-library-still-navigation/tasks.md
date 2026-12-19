@@ -56,3 +56,7 @@ Requires: photos-library-still-navigation group 4
 ## 6. Zoom without a pointer in Hub and Photos
 
 - [x] 6.1 Activate a focused Library still with Enter, Space or a screen reader. Prove with `focused_photo_toggles_zoom_without_refetching` and `photo_zoom_action_disappears_on_revocation`.
+
+## 7. Browse and pan with the keyboard
+
+- [x] 7.1 Let keyboard users inspect the whole preview and move between stills in Hub and Photos. Prove with `arrow_keys_pan_to_the_edges_without_changing_photos`, `arrow_keys_browse_once_per_press_within_the_month` and `arrow_keys_ignore_a_revoked_photo`.

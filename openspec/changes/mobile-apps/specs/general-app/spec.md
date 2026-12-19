@@ -280,6 +280,25 @@ The General app SHALL show the Files destination as the real Files web bundle wh
 - **WHEN** the person has opened a folder inside Files and presses Back
 - **THEN** Files returns to the previous folder, and only when there is none does Back leave Hub
 
+### Requirement: Send a photo copy from Hub
+
+Hub SHALL offer the Photos viewer's Send copy action for a loaded still. It SHALL show the metadata warning and optional JPEG metadata removal before downloading the original. Only confirmation may start the account-bound read. A refusal or a session that ends before handoff SHALL open no share sheet. Hub SHALL use the shared temporary-file cleanup and SHALL NOT request device library access.
+
+#### Scenario: Confirm before sending
+
+- **WHEN** a member opens Send copy and goes back
+- **THEN** no original is requested and no share sheet opens
+
+#### Scenario: Send one file
+
+- **WHEN** a member confirms Send copy for a photo they can read
+- **THEN** the system sheet receives one temporary file and the app removes its copy after the sheet closes
+
+#### Scenario: Original is denied
+
+- **WHEN** the server refuses the original after showing a preview
+- **THEN** Hub says nothing was shared and opens no share sheet
+
 ### Requirement: Photos runs natively in the signed-in session
 
 The General app SHALL show the Photos destination as the household's real Photos library when the server authorizes the session for Photos and the app's compiled-in Photos package satisfies the server's web contract, mounted only for the account and household the app holds, with the same Library views as the Photos app. Browsing SHALL read only the household's library: it SHALL NOT read the device's photo library, start or schedule a backup, or ask for a device permission.
