@@ -201,6 +201,88 @@ void main() {
     });
   });
 
+  // `recoverAfterSignIn` moves the handle's own epoch on, so a call that began
+  // before it must carry the epoch it was bound to into its transaction.
+  group('a call that crosses a recovery of the same handle', () {
+    late Rig fresh;
+
+    setUp(() async {
+      expect((await a.cancellation.signOut()).clean, isTrue);
+      fresh = await another();
+      await fresh.shareBatch('n1');
+      await fresh.openUpload('ni1', 'n1');
+    });
+
+    test('an_adoption_paused_after_its_entry_check_is_refused', () async {
+      await staging.stage(a.area, 'c1', ['c1-file']);
+      await (await a.area.batch('c1'))!.confirm(householdId: 'h1');
+      final gate = Completer<void>();
+      var reached = false;
+      a.area.onStep = (step) {
+        if (step != 'adopt') return Future<void>.value();
+        reached = true;
+        return gate.future;
+      };
+      final pending = a.area.adopt('c1', a.queue);
+      final refused = expectLater(
+        pending,
+        throwsA(isA<ImportStaleGeneration>()),
+      );
+      for (var i = 0; i < 300 && !reached; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 5));
+      }
+      expect(reached, isTrue);
+
+      await a.queue.recoverAfterSignIn();
+      expect(a.queue.epoch, 1);
+      gate.complete();
+      await refused;
+
+      expect(await a.queue.batch('c1'), isNull);
+      expect(staged(a, 'c1', 'c1-file'), isTrue);
+      expect(
+        (await a.area.batch('c1'))!.manifest.phase,
+        StagingPhase.confirmed,
+      );
+    });
+
+    test(
+      'a_cancel_queued_behind_the_recovery_is_refused_before_any_row',
+      () async {
+        final before = (await fresh.queue.batch('n1'))!;
+        final abortsBefore = a.aborts.paths.length;
+
+        final recovery = a.queue.recoverAfterSignIn();
+        final report = await a.cancellation.cancelBatch('n1');
+        await recovery;
+
+        expect(report.refused, TeardownRefusal.stale);
+        expect(await fresh.queue.batch('n1'), before);
+        expect((await fresh.queue.item('ni1'))!.state, isNot('cancelled'));
+        expect(a.aborts.paths, hasLength(abortsBefore));
+        expect(staged(fresh, 'n1', 'n1-file'), isTrue);
+      },
+    );
+
+    test('a_sign_out_queued_behind_the_recovery_takes_no_teardown', () async {
+      final before = (await fresh.queue.batch('n1'))!;
+
+      final recovery = a.queue.recoverAfterSignIn();
+      final report = await a.cancellation.signOut();
+      await recovery;
+
+      expect(report.refused, TeardownRefusal.stale);
+      expect(await fresh.queue.batch('n1'), before);
+      expect(await fresh.queue.landingFolder('h1'), isNotNull);
+      expect(staged(fresh, 'n1', 'n1-file'), isTrue);
+      final row = await a.queue.database
+          .customSelect('SELECT signing_out, teardown_owner FROM import_scope')
+          .getSingle();
+      expect(row.read<int>('signing_out'), 0);
+      expect(row.read<String?>('teardown_owner'), isNull);
+    });
+  });
+
   group('a cancel held while the account signed out and in again', () {
     test(
       'deletes_nothing_once_its_handle_works_in_a_newer_generation',

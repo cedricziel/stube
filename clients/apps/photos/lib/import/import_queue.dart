@@ -773,7 +773,8 @@ final class ImportQueue {
   );
 
   /// Runs [body] as one transaction: a failure leaves none of its writes.
-  Future<T> atomically<T>(Future<T> Function() body) => _tx(body);
+  Future<T> atomically<T>(Future<T> Function() body, {int? epoch}) =>
+      _tx(body, epoch: epoch);
 
   /// Every batch of this queue's scope, oldest first.
   Future<List<ImportBatchRow>> batches() => _read(
@@ -1019,42 +1020,42 @@ final class ImportQueue {
   /// nothing. Returns how many items were stopped and the server paths of the
   /// uploads they had open, or null when there is no such batch. A second call
   /// stops nothing more.
-  Future<({int items, List<String> uploadPaths})?> cancelBatch(String id) =>
-      _tx(() async {
-        final owner = await batch(id);
-        if (owner == null) return null;
-        final open = [
-          for (final i in await items(id))
-            if (!_settled.contains(i.state)) i,
-        ];
-        for (final i in open) {
-          await _update(
-            i.id,
-            const ImportItemsCompanion(
-              state: Value('cancelled'),
-              reason: Value('cancelled'),
-              uploadKey: Value(null),
-              uploadPath: Value(null),
-              nextAttemptAt: Value(null),
-            ),
-          );
-        }
-        await (_db.update(
-          _db.importBatches,
-        )..where((b) => b.id.equals(id))).write(
-          const ImportBatchesCompanion(
-            state: Value('cancelled'),
-            reason: Value('cancelled'),
-          ),
-        );
-        return (
-          items: open.length,
-          uploadPaths: [
-            for (final i in open)
-              if (i.uploadPath != null) i.uploadPath!,
-          ],
-        );
-      });
+  Future<({int items, List<String> uploadPaths})?> cancelBatch(
+    String id, {
+    int? epoch,
+  }) => _tx(epoch: epoch, () async {
+    final owner = await batch(id);
+    if (owner == null) return null;
+    final open = [
+      for (final i in await items(id))
+        if (!_settled.contains(i.state)) i,
+    ];
+    for (final i in open) {
+      await _update(
+        i.id,
+        const ImportItemsCompanion(
+          state: Value('cancelled'),
+          reason: Value('cancelled'),
+          uploadKey: Value(null),
+          uploadPath: Value(null),
+          nextAttemptAt: Value(null),
+        ),
+      );
+    }
+    await (_db.update(_db.importBatches)..where((b) => b.id.equals(id))).write(
+      const ImportBatchesCompanion(
+        state: Value('cancelled'),
+        reason: Value('cancelled'),
+      ),
+    );
+    return (
+      items: open.length,
+      uploadPaths: [
+        for (final i in open)
+          if (i.uploadPath != null) i.uploadPath!,
+      ],
+    );
+  });
 
   /// Takes the teardown of this account and stops every batch of it, in ONE
   /// transaction ([cancelBatch] for each), so that no batch can still claim or
@@ -1073,13 +1074,15 @@ final class ImportQueue {
   Future<({Teardown? teardown, TeardownRefusal? refusal})> beginTeardown({
     required DateTime now,
     required Duration lease,
+    int? epoch,
   }) => _txOwn(() async {
     final row = await _db
         .customSelect(
           'SELECT epoch, teardown_owner, teardown_lease_at FROM import_scope',
         )
         .getSingle();
-    if (row.read<int>('epoch') != _epoch) {
+    final current = row.read<int>('epoch');
+    if (current != _epoch || (epoch != null && current != epoch)) {
       return (teardown: null, refusal: TeardownRefusal.stale);
     }
     final owner = row.read<String?>('teardown_owner');
@@ -2604,9 +2607,15 @@ final class ImportQueue {
   // Every write of the queue is one of these: it reads the scope row first and
   // refuses, before it touches a row, a handle of another generation of the
   // account (a batch or item id may be the new session's by now).
-  Future<T> _tx<T>(Future<T> Function() body) => _guard(
+  //
+  // [epoch] is the generation the CALLER was bound to (a staging area, a
+  // cancellation): the row must be on it too, in this same transaction. The
+  // handle's own epoch is not enough for that, because
+  // [recoverAfterSignIn] moves it on the same handle, so a call queued before
+  // a recovery would run after it under the new epoch.
+  Future<T> _tx<T>(Future<T> Function() body, {int? epoch}) => _guard(
     () => _db.transaction(() async {
-      await _requireGeneration();
+      await _requireGeneration(epoch);
       return body();
     }),
   );
@@ -2617,11 +2626,14 @@ final class ImportQueue {
   Future<T> _txOwn<T>(Future<T> Function() body) =>
       _guard(() => _db.transaction(body));
 
-  Future<void> _requireGeneration() async {
+  Future<void> _requireGeneration([int? bound]) async {
     final row = await _db
         .customSelect('SELECT epoch FROM import_scope')
         .getSingle();
-    if (row.read<int>('epoch') != _epoch) throw const ImportStaleGeneration();
+    final current = row.read<int>('epoch');
+    if (current != _epoch || (bound != null && current != bound)) {
+      throw const ImportStaleGeneration();
+    }
   }
 
   Future<T> _guard<T>(Future<T> Function() write) =>

@@ -486,6 +486,10 @@ final class StagingArea {
   @visibleForTesting
   Future<void> Function(String step)? onStep;
 
+  /// Where the operations of this library (and its extensions) pause for
+  /// [onStep].
+  Future<void> atStep(String step) async => onStep?.call(step);
+
   /// The server and account this area belongs to.
   final AccountScope scope;
 

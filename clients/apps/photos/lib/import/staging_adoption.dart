@@ -131,7 +131,8 @@ extension StagingAdoption on StagingArea {
       );
       if (type != FileSystemEntityType.file) throw const StagingUnsafePath();
     }
-    final created = await queue.atomically(() async {
+    await atStep('adopt');
+    final created = await queue.atomically(epoch: epoch, () async {
       if (await queue.batch(batchId) != null) return false;
       await queue.createBatch(
         id: batchId,

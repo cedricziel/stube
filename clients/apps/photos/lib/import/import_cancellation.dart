@@ -202,7 +202,7 @@ final class ImportCancellation {
     _fire(batchId);
     final ({int items, List<String> uploadPaths})? stopped;
     try {
-      stopped = await queue.cancelBatch(batchId);
+      stopped = await queue.cancelBatch(batchId, epoch: _epoch);
     } on ImportStaleGeneration {
       return _refused(TeardownRefusal.stale);
     }
@@ -241,7 +241,11 @@ final class ImportCancellation {
   Future<CancelReport> signOut() async {
     if (!_bound) return _refused(TeardownRefusal.stale);
     queue.closeForSignOut();
-    final start = await queue.beginTeardown(now: _now(), lease: lease);
+    final start = await queue.beginTeardown(
+      now: _now(),
+      lease: lease,
+      epoch: _epoch,
+    );
     final teardown = start.teardown;
     if (teardown == null) return _refused(start.refusal!);
     try {
