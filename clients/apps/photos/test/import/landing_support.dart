@@ -44,6 +44,12 @@ final class FakeFiles implements LandingFiles {
     return chainGates[id] = Completer<void>();
   }
 
+  /// Runs after a call was answered and before the answer is handed back,
+  /// with the call's name (`homeRoot`, `createFolder`, `folder`, `chain`,
+  /// `shareCount`, `linkCount`): a test holds the answer here while the world
+  /// moves on.
+  Future<void> Function(String call)? afterCall;
+
   /// The requests [createFolder] got, as the wire bodies.
   final List<Map<String, Object?>> created = [];
 
@@ -68,6 +74,7 @@ final class FakeFiles implements LandingFiles {
   @override
   Future<String> homeRoot() async {
     calls++;
+    await afterCall?.call('homeRoot');
     return root;
   }
 
@@ -78,8 +85,10 @@ final class FakeFiles implements LandingFiles {
     final taken = _nodes.values.any(
       (n) => !n.trashed && n.parent == request.parent && n.name == request.name,
     );
-    if (taken) throw const FolderNameTaken();
-    return addFolder(request.name, parent: request.parent);
+    final id = taken ? null : addFolder(request.name, parent: request.parent);
+    await afterCall?.call('createFolder');
+    if (id == null) throw const FolderNameTaken();
+    return id;
   }
 
   @override
@@ -89,6 +98,7 @@ final class FakeFiles implements LandingFiles {
     if (folderForbidden.contains(id)) throw const RemoteAccessDenied();
     if (folderFails.contains(id)) throw const RemoteFailure();
     final node = _nodes[id];
+    await afterCall?.call('folder');
     if (node == null || node.trashed) return null;
     return LandingFolderInfo(name: node.name);
   }
@@ -106,6 +116,7 @@ final class FakeFiles implements LandingFiles {
       ids.insert(0, at);
       at = _nodes[at]?.parent;
     }
+    await afterCall?.call('chain');
     return ids;
   }
 
@@ -114,6 +125,7 @@ final class FakeFiles implements LandingFiles {
     calls++;
     reads.add(folderId);
     if (sharesForbidden.contains(folderId)) throw const RemoteAccessDenied();
+    await afterCall?.call('shareCount');
     return shares[folderId] ?? 0;
   }
 
@@ -122,6 +134,7 @@ final class FakeFiles implements LandingFiles {
     calls++;
     reads.add(folderId);
     if (linksFail.contains(folderId)) throw const RemoteFailure();
+    await afterCall?.call('linkCount');
     return links[folderId] ?? 0;
   }
 }

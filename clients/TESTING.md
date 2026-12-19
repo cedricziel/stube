@@ -234,6 +234,7 @@ The widget tests cover the shell with a fake server (`clients/apps/general/test/
 - [ ] **Sign-out and household switch** — with Photos open, switch household: the old months are gone at once and the new household's appear when you open the tab again. Sign out and in as another account: only that account's photos.
 - [ ] **No access** — remove the account's `photos:read` (or its access to the household's Photos): "No access to Photos" and no photo requests.
 - [ ] **Older server** — against a server whose web contract is newer than `^1`: the tab is the "Open in browser" page.
+- [ ] **Send copy from Hub (25.8c)** — on Android and iOS, open a photo and cancel Send copy before confirming. Check no original was fetched. Confirm and dismiss the system sheet, then share a synthetic JPEG with Remove metadata enabled. Check the recipient gets one file without location data and Hub never requests photo library access.
 - [ ] **Photos app** — the standalone Photos app's library, preview, Send copy and Save to device behave as before.
 
 ## General private-use link (iOS, mobile-apps 26.1d)

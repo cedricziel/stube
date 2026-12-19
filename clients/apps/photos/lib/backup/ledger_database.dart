@@ -16,8 +16,9 @@ const List<String> ledgerStatuses = <String>[
   'failed',
 ];
 
-/// Schema version this build writes and the only one it reads.
-const int ledgerSchemaVersion = 1;
+/// Schema version this build writes. It also reads version 1 and upgrades it in place: the
+/// rows stay, the new columns start empty (no wait, no pause).
+const int ledgerSchemaVersion = 2;
 
 /// A device the account backs up from. Times are Unix milliseconds (UTC).
 @DataClassName('DeviceRow')
@@ -45,6 +46,14 @@ class Devices extends Table {
 
   /// When the device was registered.
   IntColumn get createdAt => integer()();
+
+  /// Which storage the server said is full (a `StorageScope` name) while a pause for it holds;
+  /// empty otherwise. Added in schema 2.
+  TextColumn get storageScope => text().nullable()();
+
+  /// When the pause for a full store is looked at again, Unix milliseconds. Empty when there
+  /// is no pause. Added in schema 2.
+  IntColumn get storageRecheckAt => integer().nullable()();
 
   @override
   Set<Column<Object>> get primaryKey => {id};
@@ -119,6 +128,11 @@ class Assets extends Table {
   /// When the media was taken.
   IntColumn get takenAt => integer().nullable()();
 
+  /// Before this time (Unix milliseconds) the server asked not to be sent this resource again
+  /// (`Retry-After`, or the backoff). Any change of the row's state or content clears it, so a
+  /// new generation never inherits it. Added in schema 2.
+  IntColumn get retryNotBefore => integer().nullable()();
+
   @override
   Set<Column<Object>> get primaryKey => {deviceId, localId, resource};
 }
@@ -169,12 +183,37 @@ class LedgerDatabase extends _$LedgerDatabase {
   @override
   int get schemaVersion => ledgerSchemaVersion;
 
+  Future<void> _addColumnOnce(
+    Migrator m,
+    TableInfo<Table, Object?> table,
+    GeneratedColumn<Object> column,
+  ) async {
+    final present = await customSelect(
+      'SELECT 1 FROM pragma_table_info(?) WHERE name = ?',
+      variables: [
+        Variable.withString(table.actualTableName),
+        Variable.withString(column.name),
+      ],
+    ).get();
+    if (present.isEmpty) await m.addColumn(table, column);
+  }
+
   @override
   MigrationStrategy get migration => MigrationStrategy(
     onCreate: (m) => m.createAll(),
     // Drift routes every version change here, downgrades included.
     onUpgrade: (m, from, to) async {
       if (from > to) throw LedgerSchemaTooNew(found: from, supported: to);
+      if (from == 1 && to == 2) {
+        // Nullable columns only: every row is kept as it is, with no wait and no pause. All
+        // or nothing, and a column an earlier attempt already made is not made twice.
+        await transaction(() async {
+          await _addColumnOnce(m, devices, devices.storageScope);
+          await _addColumnOnce(m, devices, devices.storageRecheckAt);
+          await _addColumnOnce(m, assets, assets.retryNotBefore);
+        });
+        return;
+      }
       throw StateError('no ledger migration from $from to $to');
     },
   );

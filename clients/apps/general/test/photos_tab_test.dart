@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -188,8 +189,7 @@ void main() {
     );
   });
 
-  testWidgets('a_tapped_photo_opens_the_same_preview', (tester) async {
-    await open(tester);
+  Future<void> previewPhoto(WidgetTester tester) async {
     await openPhotos(tester);
 
     final tile = find.byKey(const ValueKey('photos-library-item-$photosAsset'));
@@ -206,7 +206,102 @@ void main() {
 
     expect(find.byType(PhotosLibraryStillPreview), findsOneWidget);
     expect(find.text('Still preview'), findsOneWidget);
+  }
+
+  testWidgets('a_tapped_photo_opens_the_same_preview', (tester) async {
+    await open(tester);
+    await previewPhoto(tester);
   });
+
+  Future<void> chooseCopy(
+    WidgetTester tester, {
+    PhotosSendCopyService? service,
+  }) async {
+    server.preview = base64Decode(
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA'
+      '60e6kgAAAABJRU5ErkJggg==',
+    );
+    await open(
+      tester,
+      nativeModules: service == null
+          ? hubNativeModules
+          : {
+              'photos':
+                  ({required session, required httpClient, onSignInAgain}) =>
+                      PhotosNativeModule(
+                        session: session,
+                        httpClient: httpClient,
+                        onSignInAgain: onSignInAgain,
+                        sendCopy: service,
+                      ),
+            },
+    );
+    await previewPhoto(tester);
+    await settle(
+      tester,
+      done: () => find.byTooltip('Send copy').evaluate().isNotEmpty,
+    );
+    expect(find.byTooltip('Save to device'), findsNothing);
+    await tester.tap(find.byTooltip('Send copy'));
+    await idle(tester);
+    expect(
+      find.textContaining('where and when the photo was taken'),
+      findsOneWidget,
+    );
+    expect(find.text('Remove metadata (JPEG only)'), findsOneWidget);
+    expect(server.requests.where((r) => r.path.endsWith('/original')), isEmpty);
+  }
+
+  testWidgets('hub_photo_copy_waits_for_confirmation', (tester) async {
+    await chooseCopy(tester);
+    await tester.tap(find.byKey(const ValueKey('photos-send-copy-back')));
+    await idle(tester);
+    expect(server.requests.where((r) => r.path.endsWith('/original')), isEmpty);
+    expect(find.byTooltip('Send copy'), findsOneWidget);
+  });
+
+  for (final denied in [false, true]) {
+    testWidgets(
+      denied
+          ? 'hub_photo_copy_denied_opens_no_sheet'
+          : 'hub_photo_copy_shares_one_file_then_cleans_up',
+      (tester) async {
+        final root = Directory.systemTemp.createTempSync('hub-copy');
+        addTearDown(() => root.deleteSync(recursive: true));
+        final sheet = _Sheet();
+        if (denied) server.originalStatus = 403;
+        await chooseCopy(
+          tester,
+          service: PhotosSendCopyService(
+            sharer: sheet,
+            tempRoot: () async => root,
+          ),
+        );
+        await tester.tap(
+          find.byKey(const ValueKey('photos-send-copy-confirm')),
+        );
+        await settle(
+          tester,
+          done: () => denied
+              ? find.textContaining('Nothing was shared.').evaluate().isNotEmpty
+              : sheet.paths.isNotEmpty &&
+                    !File(sheet.paths.single).existsSync(),
+        );
+        final request = server.requests
+            .where((r) => r.path.endsWith('/original'))
+            .single;
+        expect(request.household, homeId);
+        expect(request.method, 'GET');
+        if (denied) {
+          expect(find.textContaining('Nothing was shared.'), findsOneWidget);
+          expect(sheet.paths, isEmpty);
+        } else {
+          expect(sheet.bytes, server.preview);
+          expect(File(sheet.paths.single).existsSync(), isFalse);
+        }
+      },
+    );
+  }
 
   testWidgets('photos_tab_denied_loads_no_photo_and_offers_no_browser', (
     tester,
@@ -417,4 +512,19 @@ void main() {
     expect(labels['Photos'], 'Native · Version 0.1.0');
     expect(labels['Files'], 'Browser · Version 0.1.0');
   });
+}
+
+class _Sheet implements PhotosCopySharer {
+  final paths = <String>[];
+  List<int>? bytes;
+
+  @override
+  Future<PhotosCopyShareOutcome> share(
+    PhotosCopyFile file, {
+    Rect? origin,
+  }) async {
+    paths.add(file.path);
+    bytes = File(file.path).readAsBytesSync();
+    return PhotosCopyShareOutcome.completed;
+  }
 }
