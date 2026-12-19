@@ -503,6 +503,74 @@ void main() {
     await idle(tester);
   }
 
+  Future<void> openAlbums(WidgetTester tester) async {
+    server.preview = preview;
+    await open(tester, nativeModules: hubModulesFor(registry));
+    await openPhotos(tester);
+    expect(server.albumFilter, isNull);
+    await tester.tap(find.text('Albums'));
+    await tester.pump();
+    await idle(tester);
+    await tester.pump();
+    expect(server.albumFilter, 'owned');
+    expect(server.requests.where((r) => r.path.endsWith('/assets')), isEmpty);
+  }
+
+  testWidgets('hub_browses_owned_album_and_previews_still', (tester) async {
+    await openAlbums(tester);
+    await tester.tap(find.text('Hillside'));
+    await idle(tester);
+    expect(
+      server.requests
+          .singleWhere(
+            (r) => r.path == '/api/photos/v1/albums/$albumUuid/assets',
+          )
+          .household,
+      homeId,
+    );
+    await tester.tap(find.byType(StubeMediaTile));
+    await idle(tester);
+    expect(find.text('Still preview'), findsOneWidget);
+    await tester.tap(find.text('Back to album contents'));
+    await idle(tester);
+    await tester.tap(find.text('Back to Albums'));
+    await idle(tester);
+    expect(find.text('Hillside'), findsOneWidget);
+    await tester.pageBack();
+    await idle(tester);
+    expect(find.byType(PhotosLibraryScreen), findsOneWidget);
+    expect(
+      server.requests.where((r) => r.path.endsWith('/albums')),
+      hasLength(1),
+    );
+  });
+
+  testWidgets('hub_denied_albums_show_no_contents', (tester) async {
+    server.denyAlbums = true;
+    await openAlbums(tester);
+    expect(find.byType(StubeProblemView), findsOneWidget);
+    expect(find.text('Hillside'), findsNothing);
+    expect(
+      find.descendant(
+        of: find.byType(OwnerAlbumsSection),
+        matching: find.byType(StubeMediaTile),
+      ),
+      findsNothing,
+    );
+    expect(find.byType(StubeMediaTile).hitTestable(), findsNothing);
+  });
+
+  testWidgets('retiring_photos_discards_late_albums', (tester) async {
+    server.holdAlbums = Completer<void>();
+    await openAlbums(tester);
+    await turnOffPhotos(tester);
+    server.holdAlbums!.complete();
+    await idle(tester);
+    expect(find.text('Hillside'), findsNothing);
+    expect(find.text('Albums'), findsNothing);
+    expect(inBar('Photos'), findsNothing);
+  });
+
   testWidgets('retiring_photos_clears_search', (tester) async {
     await startSearch(tester);
     await tester.tap(find.byType(StubeMediaTile));

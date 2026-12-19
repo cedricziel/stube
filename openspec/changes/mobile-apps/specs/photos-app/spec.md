@@ -81,6 +81,11 @@ The timeline SHALL adjust the number of tiles that fit the content area. Compact
 
 The app SHALL list albums, create, rename and delete albums, and add and remove assets through the photos module API, sending an `Idempotency-Key` with every mutation.
 
+#### Scenario: Use the module-local album identifier
+- **WHEN** a member opens an album returned with a `stube:photos:album:<uuid>` ID
+- **THEN** every contents page uses only the UUID in the album REST path
+- **AND** a malformed ID or another object type sends no request
+
 #### Scenario: Owner album list uses the signed-in account
 
 - **WHEN** a signed-in account opens Albums

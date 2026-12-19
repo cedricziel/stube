@@ -4,4 +4,6 @@
 
 Hub passes a dedicated `DiscoveryAvailability` to each `PhotosNativeModule`. The library offers Search once its bucket list loads and discovery confirms `photos/asset`. Both apps use `PhotosSearchScreen` for queries and previews. Keep query text, results and images in memory only. The standalone search suite also checks the shared sources for persistence APIs.
 
+Use `OwnerAlbumsSection` for the album list, contents and still preview. Hub sets `loadOnOpen` on its dedicated route. Standalone Photos keeps the explicit Load albums button because it builds both destinations together. Scope the session check and retry deadline to the account that opened the list.
+
 Run the workspace checks from the repository root: `make dart-check`.
