@@ -149,7 +149,7 @@ The host page SHALL mount a module bundle with a `ctx` implementing every member
 
 ### Requirement: Module progress is shown in the app
 
-The bridge SHALL implement `ctx.progress(taskId, state)` by showing one native progress row per module and task id with the state's label and a progress bar, indeterminate when `total` is null, SHALL keep the row while the person uses other destinations, and SHALL remove it on `progress(taskId, null)`.
+The bridge SHALL implement `ctx.progress(taskId, state)` as one native row per module and task id (label and bar, indeterminate when `total` is null) that stays while the person uses other destinations and goes on `null`, on completion and when its webview is destroyed; rows SHALL belong to one household, read as label and percentage to assistive technology, and a malformed report SHALL be refused.
 
 #### Scenario: Upload from Files
 
@@ -166,6 +166,109 @@ The bridge SHALL implement `ctx.progress(taskId, state)` by showing one native p
 - **WHEN** a module reports a state with `total: null`
 - **THEN** the row shows an indeterminate bar
 
+#### Scenario: Real Files upload
+
+- **WHEN** the person starts an upload in the real files bundle and the bundle reports `ctx.progress('files-upload', {label: 'Uploading 1 file', done, total})` with byte counts
+- **THEN** a row "Uploading 1 file" shows the share of bytes sent, a screen reader says the label and the percentage, and the row is gone once the bundle reports `null`
+
+#### Scenario: Task completes
+
+- **WHEN** a module reports a state whose `total` is above zero and whose `done` reached it
+- **THEN** the row is removed, as it is for `null`, so a module that stops before it can report `null` leaves no full bar behind
+
+#### Scenario: Webview destroyed
+
+- **WHEN** the host of a module is disposed, ends, fails or starts its page again while the module has rows
+- **THEN** every row of that page is removed and a late `progress` message of the old page changes nothing
+
+#### Scenario: Another household
+
+- **WHEN** the household changes, or a host of another household offers a row to the store
+- **THEN** the old household's rows are gone, and the store refuses a source for a household other than its own
+
+#### Scenario: Malformed progress
+
+- **WHEN** a bundle posts `progress` with an empty or oversized task id, a label that is empty or longer than 200 characters, a negative, fractional or non-numeric `done` or `total`, a `state` that is not an object or `null`, or a new task id past the limit of 16 live rows for the module
+- **THEN** the bridge answers `invalid-argument` and no row appears or changes
+
+#### Scenario: App without a progress surface
+
+- **WHEN** the owner of the host passes no progress sink
+- **THEN** the bridge answers `unavailable` and counts the call, so the missing service stays visible
+
+### Requirement: Module toasts are shown in the app
+
+The bridge SHALL implement `ctx.toast(message, {kind})` by showing the message as a native notice in the app's theme, with the kind (`info`, `success` or `error`) shown by an icon and spoken to screen readers, and SHALL refuse a malformed toast.
+
+#### Scenario: Failure in Files reaches the person
+
+- **WHEN** the person opens a file in the files bundle and the app cannot open it, so the bundle calls `ctx.toast('report.pdf could not be opened.', {kind: 'error'})`
+- **THEN** the app shows "report.pdf could not be opened." with an error icon, a screen reader announces "Error: report.pdf could not be opened.", and the toast stays until dismissed or for eight seconds
+
+#### Scenario: Confirmation in Files
+
+- **WHEN** the person creates a folder named `.archive` in Files while hidden items are off
+- **THEN** the bundle's toast ".archive was created. Hidden items are not shown here." is shown
+
+#### Scenario: Toasts do not stack
+
+- **WHEN** a module calls `ctx.toast` twice within a second
+- **THEN** only the second message is shown, every toast has a dismiss button and is announced without taking focus, and an action passed to `ctx.toast` is not shown because it cannot cross the bridge
+
+#### Scenario: Malformed toast
+
+- **WHEN** a bundle posts a toast whose message is empty or longer than 500 characters, or whose kind is `fatal`
+- **THEN** the bridge answers `invalid-argument` and the app shows no toast
+
+#### Scenario: App without a toast surface
+
+- **WHEN** the owner of the host passes no toast callback
+- **THEN** the bridge answers `unavailable` and counts the call, so the missing service stays visible
+
+### Requirement: A module opens its own objects in the app
+
+The bridge SHALL implement `ctx.objects.open` for an object the module itself shows: it SHALL look the object up by its global id alone, choose among that module's own manifest handlers, push the route to the page and record the step in the app's back stack. It SHALL ignore anything else the page supplies, refuse an object the household cannot see or another module shows, and open nothing once the session it asked in has ended.
+
+#### Scenario: Open a file and return to its folder
+
+- **WHEN** the person is in a folder of the files bundle and opens `notes.txt`, and object resolution reports `notes.txt` as a visible `files/file` of type `text/plain`
+- **THEN** the page shows the file in Files' own viewer with its text, the app's back stack holds the folder and then the file, and the system back gesture shows the same folder again
+
+#### Scenario: Open an image
+
+- **WHEN** the person opens `photo.png` from a folder of the files bundle
+- **THEN** the page shows the image in Files' own viewer and the back gesture returns to the folder, even when another enabled module handles `image/*`
+
+#### Scenario: The page names an object the person cannot see
+
+- **WHEN** a bundle calls `ctx.objects.open` with an id that object resolution does not report, or that it rejects as invalid
+- **THEN** the call rejects with `not-found`, the route and the back stack do not change, no detail of the lookup reaches the page, and the files bundle toasts "<name> could not be opened."
+
+#### Scenario: The page supplies its own reference
+
+- **WHEN** a bundle passes a reference whose `type`, `mime` or `deepLink` differ from what object resolution reports
+- **THEN** only its `id` is used and the object opens where the manifest says it opens
+
+#### Scenario: Another module shows the object
+
+- **WHEN** a bundle calls `ctx.objects.open` for a visible object whose deep link belongs to another module
+- **THEN** the call rejects with `unsupported` and nothing opens, until the app's own router opens other modules (task 24.3)
+
+#### Scenario: A route outside the module
+
+- **WHEN** a handler or deep link of the manifest would route outside the module's own paths
+- **THEN** the call fails and nothing opens
+
+#### Scenario: The session ends during the lookup
+
+- **WHEN** the web session ends, the household changes or the host is disposed before the lookup answers
+- **THEN** nothing opens and nothing is pushed to the page
+
+#### Scenario: Not mounted or no lookup
+
+- **WHEN** a bundle calls `ctx.objects.open` before it reported `ready`, or the owner of the host passes no lookup
+- **THEN** the bridge answers `out-of-order`, or `unavailable` and counts the call
+
 ### Requirement: Contract versions are checked before mounting
 
 The app SHALL compare the bundle's `contract` range from the UI manifest with the bridge's contract version before loading the bundle, and SHALL NOT mount a bundle whose range the bridge does not satisfy.
@@ -175,6 +278,30 @@ The app SHALL compare the bundle's `contract` range from the UI manifest with th
 - **WHEN** the server's files bundle declares `^2` and the bridge implements `1.0.0`
 - **THEN** the app shows "This module needs a newer app" with "Open in browser"
 
+### Requirement: A module mounts only in the session it was opened for
+
+The host SHALL be opened for one account and household and SHALL NOT let a bundle load until the manifest it read and the web session cookie, as `GET /bff/session` reports it, both belong to them. A web session that is not theirs SHALL end with its cookies cleared.
+
+#### Scenario: Webview holds another household's session
+
+- **WHEN** the web session cookie in the webview belongs to another household than the one the host was opened for
+- **THEN** the page reports `session-mismatch`, no bundle is requested, the webview's cookies are cleared and its page is blank
+
+#### Scenario: Manifest for another household
+
+- **WHEN** the manifest the app reads names another household than the host was opened for
+- **THEN** nothing of it is rendered, the web session ends and the host fails with `session-mismatch`
+
+#### Scenario: Module signals ready without a verdict
+
+- **WHEN** the page posts `ready` before the app confirmed the web session
+- **THEN** the app refuses it and the module does not count as mounted, and a second verdict request from the same page is refused too
+
+#### Scenario: Retry after a failure
+
+- **WHEN** a mount failed or the web session ended and the person retries
+- **THEN** the host asks for a new handoff code, reads the manifest again, loads a new page and answers only that page's messages
+
 ### Requirement: The webview is confined to the server
 
 The webview SHALL load only same-origin content from the server's `public_url`, SHALL open other origins in the platform browser, SHALL open the server's `/login`, `/oauth/`, `/account/` and `/bff/login` pages in the platform browser, SHALL expose no native API beyond the bridge's `ModuleContext` members, and SHALL ask the person per module before granting camera, microphone or location access to web content.
@@ -183,6 +310,11 @@ The webview SHALL load only same-origin content from the server's `public_url`, 
 
 - **WHEN** a module page links to `https://example.com/help`
 - **THEN** the link opens in the platform browser and the webview stays on the module
+
+#### Scenario: Link to another page of the server
+
+- **WHEN** the module's page follows a link to a same-origin page, or to the host page itself
+- **THEN** the webview stays on the host page and nothing replaces the mounted module
 
 #### Scenario: Camera request
 
@@ -246,10 +378,16 @@ Both layouts SHALL expose the same authorized Files operations and use the exist
 - **WHEN** a person who has permission to manage files opens a folder or selects an item in either layout
 - **THEN** they can create folders, upload, download, rename, move, or trash as applicable, and can preview or open supported files from their details
 
+#### Scenario: Move without a pointer drag
+
+- **WHEN** the hosted page runs with `ctx.dnd.pointerDrag` false and a person selects a file at a compact or wide width
+- **THEN** a visible "Move to…" action is offered, opens Files' destination browser, and moving through it changes only the file's parent
+- **AND** it needs no new endpoint, bridge member or per-app copy of the action
+
 #### Scenario: File operation retried across resize
 
 - **WHEN** the response to a move is lost and the app retries with the same `Idempotency-Key` after resizing
-- **THEN** Files shows one completed move and the request has one effect
+- **THEN** Files shows one completed move and the request has one effect, because the dialog kept the selection and the attempt's key through the resize
 
 #### Scenario: Selected file cannot be moved
 

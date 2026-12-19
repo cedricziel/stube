@@ -1,4 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:stube_ui/stube_ui.dart';
 
 import 'host_app.dart';
@@ -24,5 +25,37 @@ void main() {
     // The visible text is decoration; the announcement above already carries it.
     expect(find.text('IMG_0042.HEIC'), findsOneWidget);
     semantics.dispose();
+  });
+
+  testWidgets('progress_row_without_total_is_indeterminate', (tester) async {
+    final semantics = tester.ensureSemantics();
+    for (final total in <int?>[null, 0]) {
+      await tester.pumpWidget(
+        app(StubeProgressRow(label: 'Scanning', done: 3, total: total)),
+      );
+
+      final bar = tester.widget<LinearProgressIndicator>(
+        find.byType(LinearProgressIndicator),
+      );
+      expect(bar.value, isNull, reason: 'total $total');
+      expect(find.textContaining('%'), findsNothing);
+      // No percentage to read: the label alone, never "0%".
+      final node = tester.getSemantics(find.byType(StubeProgressRow));
+      expect(node.label, 'Scanning');
+      expect(node.value, '');
+    }
+    semantics.dispose();
+  });
+
+  testWidgets('progress_row_shows_the_share_and_clamps_it', (tester) async {
+    await tester.pumpWidget(
+      app(const StubeProgressRow(label: 'Uploading', done: 12, total: 10)),
+    );
+
+    expect(find.text('100%'), findsOneWidget);
+    final bar = tester.widget<LinearProgressIndicator>(
+      find.byType(LinearProgressIndicator),
+    );
+    expect(bar.value, 1);
   });
 }

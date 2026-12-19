@@ -1,0 +1,1200 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:general/modules/module_shell.dart';
+import 'package:general/modules/web_module_mount.dart';
+import 'package:general/modules_index.dart';
+import 'package:general/web_session_cleanup.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:stube_core/stube_core.dart';
+import 'package:stube_module/module_web_view.dart';
+import 'package:stube_ui/stube_ui.dart';
+import 'package:webview_flutter/webview_flutter.dart';
+
+import 'support/cookie_store.dart';
+import 'support/fixture.dart';
+import 'support/household_server.dart';
+import 'support/webview_platform.dart';
+
+/// The person's path into hosted Files, from the real shell with a fake server and a fake
+/// webview platform. The fakes stand where the network and the platform web view are: the
+/// handoff, the manifest, the host and its bridge, the page's messages and the app's reaction to
+/// them are the real code.
+void main() {
+  late Phone phone;
+  late HouseholdServer server;
+  late HostWebViewPlatform platform;
+  late FakeCookieStore cookies;
+  late WebSessionCleanup cleanup;
+  late AccountSession session;
+  late AccountSessions sessions;
+  late List<Uri> launched;
+  late HostPageAssets assets;
+  final signedOut = <String?>[];
+  var signInAgain = 0;
+
+  setUp(() async {
+    platform = HostWebViewPlatform();
+    WebViewPlatform.instance = platform;
+    phone = await Phone.create();
+    server = HouseholdServer();
+    server.modules[homeId] = [
+      navModule('files', 'Files', icon: 'folder'),
+      navModule('notes', 'Notes', icon: 'file-text'),
+    ];
+    server.modules[cabinId] = [navModule('files', 'Files', icon: 'folder')];
+    cookies = FakeCookieStore();
+    cleanup = WebSessionCleanup(cookies);
+    final signedIn = await signInTo(
+      phone,
+      server.client,
+      hooks: cleanup.hooks,
+      signOutLockTimeout: const Duration(milliseconds: 150),
+    );
+    session = signedIn.session;
+    sessions = signedIn.sessions;
+    launched = [];
+    signedOut.clear();
+    signInAgain = 0;
+    const folder = '../../packages/stube_module/assets/host';
+    assets = HostPageAssets(
+      template: File('$folder/host.html').readAsStringSync(),
+      bridge: File('$folder/host.js').readAsStringSync(),
+    );
+  });
+
+  tearDown(() => phone.dispose());
+
+  Future<void> open(
+    WidgetTester tester, {
+    bool dark = false,
+    Future<HostPageAssets> Function()? loadHostPage,
+  }) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: StubeTheme.light(),
+        darkTheme: StubeTheme.dark(),
+        themeMode: dark ? ThemeMode.dark : ThemeMode.light,
+        home: ModuleShell(
+          session: session,
+          sessions: sessions,
+          httpClient: server.client,
+          webSession: cleanup,
+          loadHostPage: loadHostPage ?? () async => assets,
+          openInBrowser: (url) async {
+            launched.add(url);
+            return true;
+          },
+          onSignInAgain: () => signInAgain++,
+          onSignedOut: (_, notice) => signedOut.add(notice),
+        ),
+      ),
+    );
+    await settle(
+      tester,
+      done: () => find.byType(NavigationBar).evaluate().isNotEmpty,
+    );
+  }
+
+  /// Lets short animations run. Not `pumpAndSettle`: a loading spinner would run the clock past
+  /// the host's mount timeout.
+  Future<void> idle(WidgetTester tester) async {
+    for (var i = 0; i < 4; i++) {
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+  }
+
+  HostController page() => platform.page;
+
+  /// What a page that is no longer the app's still posts reaches nobody.
+  Future<void> lateMessageShowsNothing(
+    WidgetTester tester,
+    HostController gone,
+  ) async {
+    gone.post(
+      bridgeChannelName,
+      jsonEncode({
+        'id': 9,
+        'method': 'toast',
+        'args': {'message': 'Late message', 'kind': 'info'},
+      }),
+    );
+    await tester.pump();
+    expect(find.text('Late message'), findsNothing);
+  }
+
+  bool pageLoaded() =>
+      platform.controllers.isNotEmpty &&
+      page().pages.any((p) => p.baseUrl != null);
+
+  Future<void> waitForPage(WidgetTester tester) =>
+      settle(tester, done: pageLoaded);
+
+  void post(String method, Map<String, Object?> args, {int id = 1}) =>
+      page().post(
+        bridgeChannelName,
+        jsonEncode({'id': id, 'method': method, 'args': args}),
+      );
+
+  /// The page confirms the web session and mounts the bundle, as `host.js` does.
+  Future<void> mountFiles(
+    WidgetTester tester, {
+    String? household,
+    String? account,
+  }) async {
+    await waitForPage(tester);
+    post('session.verify', {
+      'accountId': account ?? subject,
+      'householdId': household ?? homeId,
+    });
+    post('ready', {'route': '/'}, id: 2);
+    await settle(
+      tester,
+      done: () => find.textContaining('Opening Files').evaluate().isEmpty,
+    );
+    await idle(tester);
+  }
+
+  Finder inBar(String label) => find.descendant(
+    of: find.byType(NavigationBar),
+    matching: find.text(label),
+  );
+
+  Future<void> openSettings(WidgetTester tester) async {
+    await tester.tap(inBar('Settings'));
+    await settle(
+      tester,
+      done: () => find.text('Household').evaluate().isNotEmpty,
+    );
+    await idle(tester);
+  }
+
+  Future<void> openFiles(WidgetTester tester) async {
+    await tester.tap(inBar('Files'));
+    await idle(tester);
+  }
+
+  String nameOfRow(WidgetTester tester, Element line) {
+    final row = find.ancestor(
+      of: find.byWidget(line.widget),
+      matching: find.byType(ModuleBrowserRow),
+    );
+    return ModuleBrowserRow.nameOf(
+      tester.widget<ModuleBrowserRow>(row.first).module,
+    );
+  }
+
+  /// Settings → Modules: each module's "Mode · Version" line, by the module's name.
+  Future<Map<String, String>> modes(WidgetTester tester) async {
+    await openSettings(tester);
+    await tester.tap(find.text('Modules'));
+    await idle(tester);
+    return {
+      for (final element in find.textContaining(' · Version').evaluate())
+        nameOfRow(tester, element): (element.widget as Text).data!,
+    };
+  }
+
+  Future<void> closeModules(WidgetTester tester) async {
+    await tester.pageBack();
+    await idle(tester);
+  }
+
+  bool opened() =>
+      find.byKey(const ValueKey('fake-webview')).evaluate().isNotEmpty;
+
+  testWidgets('files_tab_mounts_the_real_bundle_for_the_verified_session', (
+    tester,
+  ) async {
+    await open(tester);
+    await waitForPage(tester);
+
+    expect(find.textContaining('Opening Files'), findsOneWidget);
+    expect(server.handoffs, [
+      homeId,
+    ], reason: 'one code, for the active household');
+    expect(server.manifestReads, [homeId]);
+    expect(page().pages.last.baseUrl, '$home/');
+
+    await mountFiles(tester);
+
+    expect(opened(), isTrue);
+    expect(find.textContaining('Opening Files'), findsNothing);
+    expect(page().pages.last.html, contains('"scheme":"light"'));
+    expect(page().pages.last.html, contains('"route":"/"'));
+    expect(cookies.clears, 0, reason: 'opening Files wipes nothing');
+  });
+
+  testWidgets('files_webview_stays_mounted_across_tab_changes', (tester) async {
+    await open(tester);
+    await mountFiles(tester);
+
+    await tester.tap(inBar('Notes'));
+    await idle(tester);
+    expect(opened(), isFalse, reason: 'Files is hidden while Notes is open');
+    await openFiles(tester);
+
+    expect(opened(), isTrue);
+    expect(find.textContaining('Opening Files'), findsNothing);
+    expect(platform.controllers, hasLength(1), reason: 'no second webview');
+    expect(server.handoffs, [homeId], reason: 'no second web session');
+    expect(page().pages.where((p) => p.baseUrl != null), hasLength(1));
+  });
+
+  testWidgets('files_tab_follows_the_apps_theme', (tester) async {
+    await open(tester, dark: true);
+    await waitForPage(tester);
+
+    expect(page().pages.last.html, contains('"scheme":"dark"'));
+  });
+
+  testWidgets('files_tab_shows_a_toast_from_files', (tester) async {
+    await open(tester);
+    await mountFiles(tester);
+
+    post('toast', {
+      'message': 'report.pdf could not be opened.',
+      'kind': 'error',
+    });
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 200));
+
+    expect(find.text('report.pdf could not be opened.'), findsOneWidget);
+    expect(
+      find.bySemanticsLabel('Error: report.pdf could not be opened.'),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('files_tab_opens_links_in_the_platform_browser', (tester) async {
+    await open(tester);
+    await mountFiles(tester);
+
+    final stays = await page().delegate.navigate(
+      'https://elsewhere.example.net/docs',
+    );
+    await tester.pump();
+
+    expect(stays, NavigationDecision.prevent);
+    expect(launched, [Uri.parse('https://elsewhere.example.net/docs')]);
+  });
+
+  testWidgets('files_tab_retries_after_a_failed_handoff', (tester) async {
+    server.handoffStatus = 503;
+    await open(tester);
+    await settle(
+      tester,
+      done: () => find.text("Files couldn't be opened").evaluate().isNotEmpty,
+    );
+
+    expect(find.text('Try again'), findsOneWidget);
+    expect(find.text('Open in browser'), findsOneWidget);
+    expect(
+      pageLoaded(),
+      isFalse,
+      reason: 'nothing loaded without a web session',
+    );
+
+    server.handoffStatus = null;
+    await tester.tap(find.text('Try again'));
+    await tester.pump();
+    await mountFiles(tester);
+
+    expect(opened(), isTrue);
+    expect(server.handoffs, [homeId]);
+  });
+
+  testWidgets('files_tab_denied_loads_nothing_and_offers_no_browser', (
+    tester,
+  ) async {
+    server.filesAuthorized = false;
+    await open(tester);
+    await settle(
+      tester,
+      done: () => find.text('No access to Files').evaluate().isNotEmpty,
+    );
+
+    expect(find.textContaining("don't have access to Files"), findsOneWidget);
+    expect(find.text('Open in browser'), findsNothing);
+    expect(pageLoaded(), isFalse);
+    expect(page().pages.where((p) => p.baseUrl != null), isEmpty);
+  });
+
+  testWidgets('files_tab_session_of_another_household_loads_nothing', (
+    tester,
+  ) async {
+    await open(tester);
+    await waitForPage(tester);
+
+    post('session.verify', {'accountId': subject, 'householdId': cabinId});
+    post('failed', {'code': 'session-mismatch', 'message': 'not yours'}, id: 2);
+    await settle(
+      tester,
+      done: () => find.text("Files wasn't opened").evaluate().isNotEmpty,
+    );
+
+    expect(find.textContaining('another account or household'), findsOneWidget);
+    expect(find.text('Open in browser'), findsNothing);
+    expect(cookies.clears, 1, reason: 'the foreign web session is ended');
+    expect(page().html.last, ModuleWebViewHandoff.blankPage);
+
+    // A page that skips the verdict cannot mount either.
+    post('ready', {'route': '/'}, id: 2);
+    await tester.pump();
+    expect(opened(), isTrue);
+    expect(find.text("Files wasn't opened"), findsOneWidget);
+  });
+
+  testWidgets(
+    'unsupported_files_bundle_offers_open_in_browser_and_settings_says_browser',
+    (tester) async {
+      server.filesBundleContract = null;
+      await open(tester);
+      await settle(
+        tester,
+        done: () =>
+            find.textContaining("isn't available").evaluate().isNotEmpty,
+      );
+
+      expect(pageLoaded(), isFalse);
+      expect(find.text('Open in browser'), findsOneWidget);
+      await tester.tap(find.text('Open in browser'));
+      await tester.pump();
+      expect(launched, [Uri.parse('$home/app/files')]);
+
+      final labels = await modes(tester);
+      expect(labels['Files'], 'Browser · Version 0.1.0');
+    },
+  );
+
+  testWidgets('a_bundle_that_needs_a_newer_app_is_not_loaded', (tester) async {
+    server.filesBundleContract = '^2';
+    await open(tester);
+    await settle(
+      tester,
+      done: () =>
+          find.textContaining('needs a newer app').evaluate().isNotEmpty,
+    );
+
+    expect(find.text('Open in browser'), findsOneWidget);
+    expect(pageLoaded(), isFalse);
+  });
+
+  testWidgets('settings_says_web_only_while_files_is_mounted', (tester) async {
+    await open(tester);
+    await waitForPage(tester);
+
+    var labels = await modes(tester);
+    expect(
+      labels['Files'],
+      'Browser · Version 0.1.0',
+      reason: 'not mounted yet',
+    );
+    expect(labels['Notes'], 'Browser · Version 0.1.0');
+    await closeModules(tester);
+
+    await openFiles(tester);
+    await mountFiles(tester);
+    labels = await modes(tester);
+    expect(labels['Files'], 'Web · Version 0.1.0');
+    expect(labels['Notes'], 'Browser · Version 0.1.0');
+  });
+
+  testWidgets('cleanup_that_cannot_finish_loads_nothing_until_it_does', (
+    tester,
+  ) async {
+    cookies.failures = 2;
+    await tester.runAsync(cleanup.clear);
+    expect(cleanup.pending, isTrue);
+
+    // Two clears are asked for: the shell's own settle on opening and the mount's.
+    cookies.failures = 4;
+    await open(tester);
+    await settle(
+      tester,
+      done: () => find.text("Files wasn't opened").evaluate().isNotEmpty,
+    );
+
+    expect(find.textContaining("couldn't be removed"), findsOneWidget);
+    expect(server.handoffs, isEmpty, reason: 'no web session opens first');
+    expect(platform.controllers, isEmpty);
+
+    cookies.failures = 0;
+    await tester.tap(find.text('Try again'));
+    await tester.pump();
+    await mountFiles(tester);
+
+    expect(opened(), isTrue);
+    expect(cleanup.pending, isFalse);
+    expect(server.handoffs, [homeId]);
+  });
+
+  testWidgets('a_token_without_a_household_mounts_nothing', (tester) async {
+    final bare = (await tester.runAsync(() async {
+      final claims = base64Url
+          .encode(utf8.encode(jsonEncode({'sub': subject})))
+          .replaceAll('=', '');
+      final result = await sessions.adopt(
+        serverAt(home),
+        SignInSucceeded(
+          tokens: TokenSet(
+            accessToken: 'e30.$claims.sig',
+            refreshToken: refreshToken,
+            expiresAt: DateTime.now().add(const Duration(hours: 1)),
+            scopes: const ['openid', 'core:read'],
+          ),
+          account: SignedInAccount(
+            subject: subject,
+            sessionId: 'session-1',
+            name: 'Alex',
+          ),
+        ),
+      );
+      return (result as SessionAdopted).session;
+    }))!;
+    expect(bare.tokens.household, isNull);
+    final mount = WebModuleMount(
+      moduleId: 'files',
+      session: bare,
+      httpClient: server.client,
+      webSession: cleanup,
+      loadHostPage: () async => assets,
+      openLink: (_) async => true,
+      onToast: (_, _) {},
+      onAuthenticationFailure: (_) async {},
+    );
+
+    await tester.runAsync(mount.start);
+
+    expect(mount.phase, WebMountPhase.unavailable);
+    expect(platform.controllers, isEmpty);
+    expect(server.handoffs, isEmpty);
+  });
+
+  testWidgets('sign_out_ends_and_blanks_files_and_clears_the_store_once', (
+    tester,
+  ) async {
+    await open(tester);
+    await mountFiles(tester);
+    final files = page();
+    expect(
+      files.html.where((h) => h == ModuleWebViewHandoff.blankPage),
+      isEmpty,
+    );
+
+    await openSettings(tester);
+    await tester.tap(find.widgetWithText(OutlinedButton, 'Sign out'));
+    await idle(tester);
+    const message = 'Private home report.pdf could not be opened.';
+    post('toast', {'message': message, 'kind': 'error'});
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.text(message), findsOneWidget);
+
+    await tester.tap(find.widgetWithText(FilledButton, 'Sign out'));
+    await settle(tester, done: () => signedOut.isNotEmpty);
+    await idle(tester);
+
+    expect(find.text(message), findsNothing);
+    expect(signedOut, [null]);
+    expect(files.html.last, ModuleWebViewHandoff.blankPage);
+    files.post(
+      bridgeChannelName,
+      jsonEncode({
+        'id': 9,
+        'method': 'toast',
+        'args': {'message': 'Late message', 'kind': 'info'},
+      }),
+    );
+    await tester.pump();
+    expect(find.text('Late message'), findsNothing);
+    expect(
+      cookies.clears,
+      1,
+      reason: 'the sign-out hook clears, the mount does not',
+    );
+  });
+
+  testWidgets(
+    'a_blocked_sign_out_blanks_files_and_the_next_visit_opens_a_new_session',
+    (tester) async {
+      await open(tester);
+      await mountFiles(tester);
+      final first = page();
+      phone.secrets.failDeletes = true;
+
+      await openSettings(tester);
+      await tester.tap(find.widgetWithText(OutlinedButton, 'Sign out'));
+      await idle(tester);
+      await tester.tap(find.widgetWithText(FilledButton, 'Sign out'));
+      await settle(
+        tester,
+        done: () => find.textContaining('Try again').evaluate().isNotEmpty,
+      );
+      await idle(tester);
+
+      expect(signedOut, isEmpty);
+      expect(
+        cookies.clears,
+        0,
+        reason: 'a blocked sign-out leaves the web session',
+      );
+      expect(first.html.last, ModuleWebViewHandoff.blankPage);
+
+      await openFiles(tester);
+      await mountFiles(tester);
+      expect(platform.controllers, hasLength(2));
+      expect(server.handoffs, [homeId, homeId]);
+    },
+  );
+
+  testWidgets(
+    'household_switch_ends_files_and_the_next_mount_uses_the_new_household',
+    (tester) async {
+      await open(tester);
+      await mountFiles(tester);
+      final old = page();
+
+      const message = 'Private home report.pdf could not be opened.';
+      post('toast', {'message': message, 'kind': 'error'});
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.text(message), findsOneWidget);
+
+      await openSettings(tester);
+      await tester.tap(find.text('Household'));
+      await idle(tester);
+      await tester.tap(
+        find.descendant(
+          of: find.byType(StubeSheet),
+          matching: find.text('Cabin'),
+        ),
+      );
+      await tester.pump();
+      await settle(
+        tester,
+        done: () =>
+            find.textContaining('Switching to').evaluate().isEmpty &&
+            find.byType(StubeLoading).evaluate().isEmpty,
+      );
+      await idle(tester);
+
+      expect(find.text(message), findsNothing);
+      expect(old.html.last, ModuleWebViewHandoff.blankPage);
+      await lateMessageShowsNothing(tester, old);
+      expect(cookies.clears, 1, reason: 'the switch clears the store once');
+
+      await openFiles(tester);
+      await waitForPage(tester);
+      expect(platform.controllers, hasLength(2));
+      expect(server.handoffs.last, cabinId);
+      expect(server.manifestReads.last, cabinId);
+
+      // The old household's page cannot be verified into the new session.
+      post('session.verify', {'accountId': subject, 'householdId': homeId});
+      post('failed', {
+        'code': 'session-mismatch',
+        'message': 'not yours',
+      }, id: 2);
+      await settle(
+        tester,
+        done: () => find.text("Files wasn't opened").evaluate().isNotEmpty,
+      );
+      expect(find.text("Files wasn't opened"), findsOneWidget);
+    },
+  );
+
+  testWidgets('disabled_files_ends_the_mount', (tester) async {
+    await open(tester);
+    await mountFiles(tester);
+    final files = page();
+    server.modules[homeId] = [navModule('notes', 'Notes', icon: 'file-text')];
+
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await settle(
+      tester,
+      done: () => find.text('Files was turned off').evaluate().isNotEmpty,
+    );
+    await idle(tester);
+
+    expect(inBar('Files'), findsNothing);
+    expect(files.html.last, ModuleWebViewHandoff.blankPage);
+    await lateMessageShowsNothing(tester, files);
+    expect(cookies.clears, 0, reason: 'the household did not change');
+  });
+
+  testWidgets('other_modules_stay_browser_only', (tester) async {
+    await open(tester);
+    await mountFiles(tester);
+
+    await tester.tap(inBar('Notes'));
+    await idle(tester);
+
+    expect(find.text('Open in browser'), findsOneWidget);
+    expect(
+      platform.controllers,
+      hasLength(1),
+      reason: 'only Files has a webview',
+    );
+    expect(server.manifestReads, [homeId]);
+  });
+
+  /// What Files' queue posts for a running upload; a null [done] ends the task.
+  void filesProgress(
+    HostController from,
+    int? done, {
+    int total = 4194304,
+    String label = 'Uploading 2 files',
+    int id = 20,
+  }) => from.post(
+    bridgeChannelName,
+    jsonEncode({
+      'id': id,
+      'method': 'progress',
+      'args': {
+        'taskId': 'files-upload',
+        'state': done == null
+            ? null
+            : {'label': label, 'done': done, 'total': total},
+      },
+    }),
+  );
+
+  Finder tray() => find.byType(StubeProgressTray);
+  Finder trayRows() => find.descendant(
+    of: find.byType(StubeProgressTray),
+    matching: find.byType(StubeProgressRow),
+  );
+
+  testWidgets(
+    'files_upload_progress_survives_switching_tabs_and_clears_on_household_switch',
+    (tester) async {
+      await open(tester);
+      await mountFiles(tester);
+      final old = page();
+
+      filesProgress(old, 1048576);
+      await tester.pump();
+
+      expect(find.text('Uploading 2 files'), findsOneWidget);
+      expect(trayRows(), findsOneWidget);
+      expect(
+        tester.getBottomLeft(tray()).dy,
+        lessThanOrEqualTo(tester.getTopLeft(find.byType(NavigationBar)).dy),
+        reason: 'the tray sits above the navigation',
+      );
+
+      // The upload keeps running, and stays on screen, in every other tab.
+      await tester.tap(inBar('Notes'));
+      await idle(tester);
+      expect(opened(), isFalse, reason: 'Files is hidden');
+      expect(find.text('Uploading 2 files'), findsOneWidget);
+      filesProgress(old, 2097152);
+      await tester.pump();
+      expect(
+        tester
+            .widget<LinearProgressIndicator>(
+              find.byType(LinearProgressIndicator),
+            )
+            .value,
+        0.5,
+        reason: 'a hidden Files page still reports',
+      );
+      await openSettings(tester);
+      expect(find.text('Uploading 2 files'), findsOneWidget);
+      await openFiles(tester);
+      expect(find.text('Uploading 2 files'), findsOneWidget);
+      expect(platform.controllers, hasLength(1), reason: 'no second webview');
+
+      // Another household starts with an empty tray; the old page's late reports show nothing.
+      await openSettings(tester);
+      await tester.tap(find.text('Household'));
+      await idle(tester);
+      await tester.tap(
+        find.descendant(
+          of: find.byType(StubeSheet),
+          matching: find.text('Cabin'),
+        ),
+      );
+      await tester.pump();
+      await settle(
+        tester,
+        done: () =>
+            find.textContaining('Switching to').evaluate().isEmpty &&
+            find.byType(StubeLoading).evaluate().isEmpty,
+      );
+      await idle(tester);
+
+      expect(find.text('Uploading 2 files'), findsNothing);
+      expect(trayRows(), findsNothing);
+      filesProgress(old, 3145728, id: 21);
+      await tester.pump();
+      expect(find.text('Uploading 2 files'), findsNothing);
+
+      await openFiles(tester);
+      await mountFiles(tester, household: cabinId);
+      expect(trayRows(), findsNothing, reason: 'nothing carried over');
+      filesProgress(old, 3145728, id: 22);
+      await tester.pump();
+      expect(
+        find.text('Uploading 2 files'),
+        findsNothing,
+        reason: 'the old page still cannot report into the new household',
+      );
+      filesProgress(page(), 1024, label: 'Uploading 1 file');
+      await tester.pump();
+      expect(find.text('Uploading 1 file'), findsOneWidget);
+      expect(trayRows(), findsOneWidget);
+    },
+  );
+
+  testWidgets('a_finished_upload_leaves_the_tray', (tester) async {
+    await open(tester);
+    await mountFiles(tester);
+
+    filesProgress(page(), 100, total: 400);
+    await tester.pump();
+    expect(trayRows(), findsOneWidget);
+
+    filesProgress(page(), 400, total: 400, id: 21);
+    await tester.pump();
+    expect(trayRows(), findsNothing);
+
+    filesProgress(page(), 10, total: 400, id: 22);
+    await tester.pump();
+    filesProgress(page(), null, id: 23);
+    await tester.pump();
+    expect(trayRows(), findsNothing);
+  });
+
+  testWidgets('progress_before_the_session_is_verified_shows_nothing', (
+    tester,
+  ) async {
+    await open(tester);
+    await waitForPage(tester);
+
+    filesProgress(page(), 1024);
+    await tester.pump();
+    expect(trayRows(), findsNothing);
+
+    // A page of another household is never verified, so it cannot report either.
+    post('session.verify', {'accountId': subject, 'householdId': cabinId});
+    post('failed', {'code': 'session-mismatch', 'message': 'not yours'}, id: 2);
+    await settle(
+      tester,
+      done: () => find.text("Files wasn't opened").evaluate().isNotEmpty,
+    );
+    filesProgress(page(), 1024, id: 21);
+    await tester.pump();
+    expect(trayRows(), findsNothing);
+  });
+
+  testWidgets('a_malformed_progress_report_shows_no_row', (tester) async {
+    await open(tester);
+    await mountFiles(tester);
+
+    filesProgress(page(), 1024, label: '');
+    filesProgress(page(), -1, id: 21);
+    filesProgress(page(), 5, total: -2, id: 22);
+    await tester.pump();
+
+    expect(trayRows(), findsNothing);
+  });
+
+  testWidgets('sign_out_removes_the_progress_rows', (tester) async {
+    await open(tester);
+    await mountFiles(tester);
+    final files = page();
+    filesProgress(files, 1024);
+    await tester.pump();
+    expect(trayRows(), findsOneWidget);
+
+    await openSettings(tester);
+    await tester.tap(find.widgetWithText(OutlinedButton, 'Sign out'));
+    await idle(tester);
+    await tester.tap(find.widgetWithText(FilledButton, 'Sign out'));
+    await settle(tester, done: () => signedOut.isNotEmpty);
+    await idle(tester);
+
+    expect(trayRows(), findsNothing);
+    filesProgress(files, 2048, id: 21);
+    await tester.pump();
+    expect(trayRows(), findsNothing);
+  });
+
+  testWidgets('a_blocked_sign_out_leaves_no_upload_row_behind', (tester) async {
+    await open(tester);
+    await mountFiles(tester);
+    filesProgress(page(), 1024);
+    await tester.pump();
+    phone.secrets.failDeletes = true;
+
+    await openSettings(tester);
+    await tester.tap(find.widgetWithText(OutlinedButton, 'Sign out'));
+    await idle(tester);
+    await tester.tap(find.widgetWithText(FilledButton, 'Sign out'));
+    await settle(
+      tester,
+      done: () => find.textContaining('Try again').evaluate().isNotEmpty,
+    );
+    await idle(tester);
+
+    expect(signedOut, isEmpty);
+    expect(trayRows(), findsNothing, reason: 'its page is blank');
+  });
+
+  testWidgets('disabled_files_removes_its_progress_rows', (tester) async {
+    await open(tester);
+    await mountFiles(tester);
+    final files = page();
+    filesProgress(files, 1024);
+    await tester.pump();
+    expect(trayRows(), findsOneWidget);
+    server.modules[homeId] = [navModule('notes', 'Notes', icon: 'file-text')];
+
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await settle(
+      tester,
+      done: () => find.text('Files was turned off').evaluate().isNotEmpty,
+    );
+    await idle(tester);
+
+    expect(trayRows(), findsNothing);
+    filesProgress(files, 2048, id: 21);
+    await tester.pump();
+    expect(trayRows(), findsNothing);
+  });
+
+  testWidgets('closing_the_shell_disposes_the_progress_store', (tester) async {
+    await open(tester);
+    await mountFiles(tester);
+    final files = page();
+    filesProgress(files, 1024);
+    await tester.pump();
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    filesProgress(files, 2048, id: 21);
+    await tester.pump();
+
+    expect(tester.takeException(), isNull);
+    expect(trayRows(), findsNothing);
+  });
+
+  testWidgets('files_back_returns_to_the_previous_folder_before_leaving_hub', (
+    tester,
+  ) async {
+    var leftHub = 0;
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      SystemChannels.platform,
+      (call) async {
+        if (call.method == 'SystemNavigator.pop') leftHub++;
+        return null;
+      },
+    );
+    addTearDown(
+      () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        SystemChannels.platform,
+        null,
+      ),
+    );
+    await open(tester);
+    await mountFiles(tester);
+    post('navigate', {'path': '/docs', 'replace': false}, id: 3);
+    post('navigate', {'path': '/docs/2024', 'replace': false}, id: 4);
+    post('navigate', {'path': '/docs/2025', 'replace': true}, id: 5);
+    await tester.pump();
+
+    await tester.binding.handlePopRoute();
+    await tester.pump();
+    expect(page().scripts.last, contains('/docs'));
+    expect(page().scripts.last, isNot(contains('/docs/2025')));
+    expect(leftHub, 0);
+
+    await tester.binding.handlePopRoute();
+    await tester.pump();
+    expect(page().scripts.last, contains('"path":"/"'));
+    expect(leftHub, 0);
+
+    await tester.binding.handlePopRoute();
+    await tester.pump();
+    expect(leftHub, 1, reason: 'with no earlier folder Back leaves Hub');
+  });
+
+  const fileId = 'stube:files:file:0190aa00-0000-7000-8000-000000000003';
+
+  void openObject(HostController from, Object? id, {int callId = 30}) =>
+      from.post(
+        bridgeChannelName,
+        jsonEncode({
+          'id': callId,
+          'method': 'objects.open',
+          'args': {'object': id, 'mime': null, 'newWindow': false},
+        }),
+      );
+
+  String replyTo(HostController from, int id) => from.scripts.lastWhere(
+    (script) => script.startsWith('window.__stubeBridgeReply($id,'),
+  );
+
+  Iterable<String> routePushes(HostController from) => from.scripts.where(
+    (script) => script.contains('__stubeBridgePush("route"'),
+  );
+
+  Future<void> switchToCabin(WidgetTester tester) async {
+    await openSettings(tester);
+    await tester.tap(find.text('Household'));
+    await idle(tester);
+    await tester.tap(
+      find.descendant(
+        of: find.byType(StubeSheet),
+        matching: find.text('Cabin'),
+      ),
+    );
+    await tester.pump();
+    await settle(
+      tester,
+      done: () =>
+          find.textContaining('Switching to').evaluate().isEmpty &&
+          find.byType(StubeLoading).evaluate().isEmpty,
+    );
+    await idle(tester);
+  }
+
+  testWidgets(
+    'files_opens_an_object_in_the_viewer_and_back_returns_to_the_folder',
+    (tester) async {
+      server.objects[homeId] = {fileId: objectSummary(fileId)};
+      await open(tester);
+      await mountFiles(tester);
+      post('navigate', {'path': '/docs', 'replace': false}, id: 3);
+      await tester.pump();
+
+      openObject(page(), fileId);
+      await settle(
+        tester,
+        done: () => page().scripts.any((s) => s.contains('"path":"/file/')),
+      );
+
+      expect(server.resolves.single.ids, [fileId]);
+      expect(
+        server.resolves.single.household,
+        homeId,
+        reason: 'the lookup is the active household\'s',
+      );
+      expect(replyTo(page(), 30), contains('"result":null'));
+      expect(routePushes(page()).last, contains('/file/$fileId'));
+
+      await tester.binding.handlePopRoute();
+      await tester.pump();
+      expect(page().scripts.last, contains('"path":"/docs"'));
+    },
+  );
+
+  testWidgets('an_object_the_household_cannot_see_opens_nothing', (
+    tester,
+  ) async {
+    server.objects[cabinId] = {fileId: objectSummary(fileId)};
+    await open(tester);
+    await mountFiles(tester);
+    final before = routePushes(page()).length;
+
+    openObject(page(), fileId);
+    await settle(
+      tester,
+      done: () =>
+          page().scripts.any((s) => s.contains('__stubeBridgeReply(30,')),
+    );
+
+    expect(server.resolves.single.household, homeId);
+    expect(replyTo(page(), 30), contains('"not-found"'));
+    expect(routePushes(page()), hasLength(before));
+  });
+
+  testWidgets('a_refused_lookup_answers_failed_without_detail', (tester) async {
+    server.objects[homeId] = {fileId: objectSummary(fileId)};
+    server.resolveStatus = 403;
+    await open(tester);
+    await mountFiles(tester);
+    final before = routePushes(page()).length;
+
+    openObject(page(), fileId);
+    await settle(
+      tester,
+      done: () =>
+          page().scripts.any((s) => s.contains('__stubeBridgeReply(30,')),
+    );
+
+    expect(replyTo(page(), 30), contains('"failed"'));
+    expect(replyTo(page(), 30), isNot(contains('problem')));
+    expect(routePushes(page()), hasLength(before));
+  });
+
+  testWidgets('an_object_another_module_shows_is_not_opened_in_files', (
+    tester,
+  ) async {
+    const photoId = 'stube:photos:asset:0190bb00-0000-7000-8000-000000000004';
+    server.objects[homeId] = {
+      photoId: objectSummary(
+        photoId,
+        type: 'photos/asset',
+        mime: 'image/png',
+        deepLink: '/photos/asset/$photoId',
+      ),
+    };
+    await open(tester);
+    await mountFiles(tester);
+    final before = routePushes(page()).length;
+
+    openObject(page(), photoId);
+    await settle(
+      tester,
+      done: () =>
+          page().scripts.any((s) => s.contains('__stubeBridgeReply(30,')),
+    );
+
+    expect(replyTo(page(), 30), contains('"unsupported"'));
+    expect(routePushes(page()), hasLength(before));
+  });
+
+  testWidgets('a_lookup_that_ends_after_a_household_switch_opens_nothing', (
+    tester,
+  ) async {
+    server.objects[homeId] = {fileId: objectSummary(fileId)};
+    await open(tester);
+    await mountFiles(tester);
+    final old = page();
+    final gate = Completer<void>();
+    server.holdNextResolve = gate;
+
+    openObject(old, fileId);
+    await settle(tester, done: () => server.resolves.isNotEmpty);
+    await switchToCabin(tester);
+    gate.complete();
+    await settle(tester, done: () => false);
+
+    expect(
+      old.scripts.any((s) => s.contains('"path":"/file/')),
+      isFalse,
+      reason: 'the old household\'s page is not told to open anything',
+    );
+    // A late request of the old page asks the server nothing.
+    final asked = server.resolves.length;
+    openObject(old, fileId, callId: 31);
+    await tester.pump();
+    expect(server.resolves, hasLength(asked));
+  });
+
+  testWidgets('a_lookup_that_ends_after_sign_out_opens_nothing', (
+    tester,
+  ) async {
+    server.objects[homeId] = {fileId: objectSummary(fileId)};
+    await open(tester);
+    await mountFiles(tester);
+    final files = page();
+    final gate = Completer<void>();
+    server.holdNextResolve = gate;
+
+    openObject(files, fileId);
+    await settle(tester, done: () => server.resolves.isNotEmpty);
+    await openSettings(tester);
+    await tester.tap(find.widgetWithText(OutlinedButton, 'Sign out'));
+    await idle(tester);
+    await tester.tap(find.widgetWithText(FilledButton, 'Sign out'));
+    await settle(tester, done: () => signedOut.isNotEmpty);
+    gate.complete();
+    await settle(tester, done: () => false);
+
+    expect(files.scripts.any((s) => s.contains('"path":"/file/')), isFalse);
+    expect(files.html.last, ModuleWebViewHandoff.blankPage);
+  });
+
+  testWidgets('stale_mount_cannot_clear_the_next_sign_in', (tester) async {
+    await tester.runAsync(() async {
+      WebModuleMount mountFor() => WebModuleMount(
+        moduleId: 'files',
+        session: session,
+        httpClient: server.client,
+        webSession: cleanup,
+        loadHostPage: () async => assets,
+        openLink: (_) async => true,
+        onToast: (_, _) {},
+        onAuthenticationFailure: (_) async {},
+      );
+      final events = <String>[];
+      final gate = cookies.hold = Completer<void>();
+      final stale = mountFor();
+      await stale.start();
+      await _until(() => _loaded(platform));
+      // The old session's page is not this account's: the host ends it and clears the store.
+      platform.page.post(
+        bridgeChannelName,
+        jsonEncode({
+          'id': 1,
+          'method': 'session.verify',
+          'args': {'accountId': subject, 'householdId': cabinId},
+        }),
+      );
+      platform.page.post(
+        bridgeChannelName,
+        jsonEncode({
+          'id': 2,
+          'method': 'failed',
+          'args': {'code': 'session-mismatch', 'message': 'not yours'},
+        }),
+      );
+      await _until(() => cookies.clears == 1);
+
+      // The account signs in again while that clear is still running.
+      stale.retire();
+      final next = mountFor();
+      unawaited(next.start().then((_) => events.add('next mount started')));
+      final handoffsBefore = server.handoffs.length;
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      expect(
+        server.handoffs.length,
+        handoffsBefore,
+        reason:
+            'the next sign-in waits for the stale clear instead of racing it',
+      );
+
+      gate.complete();
+      await _until(() => server.handoffs.length > handoffsBefore);
+
+      expect(
+        cookies.clears,
+        1,
+        reason: 'the stale mount cleared once and no more',
+      );
+      expect(next.phase, WebMountPhase.hosted);
+      expect(events, isNotEmpty);
+      next.retire();
+    });
+  });
+}
+
+bool _loaded(HostWebViewPlatform platform) =>
+    platform.controllers.isNotEmpty &&
+    platform.page.pages.any((p) => p.baseUrl != null);
+
+Future<void> _until(bool Function() done) async {
+  for (var i = 0; i < 200 && !done(); i++) {
+    await Future<void>.delayed(const Duration(milliseconds: 10));
+  }
+  if (!done()) throw StateError('condition never held');
+}

@@ -6,7 +6,7 @@ import io.flutter.embedding.engine.FlutterEngine
 class MainActivity : FlutterActivity() {
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
-        PhotoSaveChannel(applicationContext.contentResolver)
-            .register(flutterEngine.dartExecutor.binaryMessenger)
+        flutterEngine.plugins.add(MediaStoreBridgePlugin())
+        flutterEngine.plugins.add(PhotoSavePlugin())
     }
 }

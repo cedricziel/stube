@@ -54,6 +54,7 @@
   import { ACCEPT, canReceive, dropInto, refOf } from "./moves.ts";
   import { openersFor } from "./open.ts";
   import MountBanner from "./MountBanner.svelte";
+  import MoveDialog from "./MoveDialog.svelte";
   import NameDialog from "./NameDialog.svelte";
   import PlaceList from "./PlaceList.svelte";
   import {
@@ -226,6 +227,8 @@
     ctx.signal.addEventListener("abort", stop, { once: true });
     view = { kind: "loading" };
     selected = [];
+    moving = [];
+    moveOpen = false;
     (at.kind === "folder"
       ? load(at.id, signal)
       : loadPlace(ctx, at.place, formats, signal)
@@ -629,6 +632,69 @@
       );
   }
 
+  /** The ids "Move to…" is moving, fixed when it opens; the dialog is open while `moveOpen`. */
+  let moving = $state<readonly string[]>([]);
+  let moveOpen = $state(false);
+  let filesEl: HTMLElement | undefined = $state();
+
+  /** What "Move to…" would move: the selected items this window may move, as the server lists them. */
+  const movable = $derived(
+    view.kind === "folder"
+      ? view.items.filter(
+          (item) => selected.includes(item.id) && item.origin === "managed",
+        )
+      : [],
+  );
+  /** The moving items that are still in the shown folder. */
+  const moveSources = $derived(
+    view.kind === "folder"
+      ? view.items.filter((item) => moving.includes(item.id))
+      : [],
+  );
+
+  function startMove(items: readonly FileNode[]): void {
+    if (items.length === 0) return;
+    moving = items.map((item) => item.id);
+    moveOpen = true;
+  }
+
+  // Items trashed or moved away elsewhere leave the dialog; with none left there is nothing to move.
+  $effect(() => {
+    if (!moveOpen || moving.length === 0 || moveSources.length > 0) return;
+    moveOpen = false;
+    moving = [];
+    ctx.toast("The selected items are no longer in this folder.", {
+      kind: "error",
+    });
+  });
+
+  /** Drops what moved from the list and the selection, and says where it went. */
+  function moved(ids: readonly string[], destination: FileNode): void {
+    const gone = new Set(ids);
+    const first = moveSources.find((item) => gone.has(item.id));
+    if (view.kind === "folder")
+      view = { ...view, items: view.items.filter((node) => !gone.has(node.id)) };
+    selected = selected.filter((id) => !gone.has(id));
+    moving = moving.filter((id) => !gone.has(id));
+    ctx.toast(
+      gone.size === 1
+        ? `${first?.name ?? "1 item"} moved to ${labelOf(destination)}.`
+        : `${String(gone.size)} items moved to ${labelOf(destination)}.`,
+    );
+  }
+
+  /** The button that opened the dialog may be gone with the selection; focus stays in the window. */
+  function movedFocus(): void {
+    // The window may live in a shadow root, where `document.activeElement` is its host.
+    const root = filesEl?.getRootNode();
+    const active =
+      root instanceof Document || root instanceof ShadowRoot
+        ? root.activeElement
+        : null;
+    if (active && filesEl?.contains(active)) return;
+    filesEl?.querySelector<HTMLElement>("[role=listbox]")?.focus();
+  }
+
   /** The window's regions in F6 order; a closed one is skipped. */
   const REGIONS = [
     "nav[aria-label=Places]",
@@ -743,6 +809,13 @@
       ...(managed
         ? [
             {
+              id: "move",
+              label: "Move to…",
+              onselect: () => {
+                startMove([item]);
+              },
+            },
+            {
               id: "rename",
               label: "Rename",
               onselect: () => {
@@ -768,6 +841,7 @@
 <div
   class="files"
   role="presentation"
+  bind:this={filesEl}
   {onkeydown}
   onpaste={(event: ClipboardEvent) => {
     const data = event.clipboardData;
@@ -810,41 +884,43 @@
   />
   <section class="main">
     <header class="bar">
-      {#if canGoBack}
-        <span class="back">
-          <IconButton label="Back" icon="chevron-left" onclick={back} />
-        </span>
-      {/if}
-      <div class="trail">
-        {#if crumbs.length > 0}
-          <Breadcrumbs
-            items={crumbs}
-            attach={(el: HTMLElement, item: BreadcrumbItem) => {
-              const node = trail[crumbs.indexOf(item)];
-              return node && canReceive(node)
-                ? folderTarget(el, node.id, item.label)
-                : undefined;
-            }}
-            onnavigate={(item: BreadcrumbItem) => {
-              const node = trail[crumbs.indexOf(item)];
-              if (node) go(node.id);
-            }}
-          />
+      <div class="location">
+        {#if canGoBack}
+          <span class="back">
+            <IconButton label="Back" icon="chevron-left" onclick={back} />
+          </span>
         {/if}
-      </div>
-      <div class="spaces">
-        <MenuButton
-          label="Places"
-          icon="files"
-          items={places.map((place) => ({
-            id: place.key,
-            label: place.label,
-            icon: place.key === currentPlace ? "check" : place.icon,
-            onselect: () => {
-              ctx.navigate(place.path);
-            },
-          }))}
-        />
+        <div class="trail">
+          {#if crumbs.length > 0}
+            <Breadcrumbs
+              items={crumbs}
+              attach={(el: HTMLElement, item: BreadcrumbItem) => {
+                const node = trail[crumbs.indexOf(item)];
+                return node && canReceive(node)
+                  ? folderTarget(el, node.id, item.label)
+                  : undefined;
+              }}
+              onnavigate={(item: BreadcrumbItem) => {
+                const node = trail[crumbs.indexOf(item)];
+                if (node) go(node.id);
+              }}
+            />
+          {/if}
+        </div>
+        <div class="spaces">
+          <MenuButton
+            label="Places"
+            icon="files"
+            items={places.map((place) => ({
+              id: place.key,
+              label: place.label,
+              icon: place.key === currentPlace ? "check" : place.icon,
+              onselect: () => {
+                ctx.navigate(place.path);
+              },
+            }))}
+          />
+        </div>
       </div>
       {#if view.kind === "folder"}
         <IconButton
@@ -879,6 +955,16 @@
             },
           ]}
         />
+        {#if movable.length > 0}
+          <Button
+            variant="quiet"
+            onclick={() => {
+              startMove(movable);
+            }}
+          >
+            Move to…
+          </Button>
+        {/if}
         <input bind:this={filePicker} type="file" multiple hidden onchange={picked} />
         <input bind:this={folderPicker} type="file" webkitdirectory hidden onchange={picked} />
       {/if}
@@ -976,6 +1062,21 @@
       initial={renaming?.name ?? ""}
       submit={rename}
     />
+    {#if view.kind === "folder"}
+      <MoveDialog
+        bind:open={moveOpen}
+        api={ctx.api}
+        signal={ctx.signal}
+        items={moveSources}
+        from={view.folder}
+        trail={[...view.ancestors, view.folder]}
+        {spaces}
+        {labelOf}
+        showHidden={settings.show_hidden}
+        onmoved={moved}
+        onclose={movedFocus}
+      />
+    {/if}
     {#if acting}
       <ActionSheet
         bind:open={sheetOpen}
@@ -1020,6 +1121,8 @@
   .layout {
     display: grid;
     grid-template-columns: 13rem minmax(0, 1fr);
+    /* One row the window's height: the list scrolls inside it instead of growing the page. */
+    grid-template-rows: minmax(0, 1fr);
     block-size: 100%;
   }
 
@@ -1039,6 +1142,10 @@
     gap: var(--space-1);
     padding: var(--space-2) var(--space-3);
     border-block-end: 1px solid var(--line);
+  }
+
+  .location {
+    display: contents;
   }
 
   .trail {
@@ -1078,6 +1185,18 @@
     .layout > :global(.sidebar),
     .layout.details > .main {
       display: none;
+    }
+
+    .bar {
+      flex-wrap: wrap;
+    }
+
+    .location {
+      display: flex;
+      flex: 1 0 100%;
+      min-inline-size: 0;
+      align-items: center;
+      gap: var(--space-1);
     }
 
     .spaces,

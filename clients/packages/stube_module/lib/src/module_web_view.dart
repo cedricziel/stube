@@ -1,0 +1,551 @@
+import 'dart:async';
+
+import 'package:flutter/widgets.dart';
+import 'package:webview_flutter/webview_flutter.dart';
+
+import 'contract.dart';
+import 'contract_range.dart';
+import 'host_page.dart';
+import 'module_bridge.dart';
+import 'module_host_registry.dart';
+import 'module_mount_plan.dart';
+import 'module_progress.dart';
+import 'module_routes.dart';
+import 'module_web_view_handoff.dart';
+import 'module_web_view_navigation.dart';
+import 'object_opener.dart';
+import 'ui_manifest.dart';
+import 'ui_manifest_client.dart';
+
+/// Where a [ModuleWebViewHost] stands.
+enum ModuleWebViewState {
+  /// Nothing started.
+  idle,
+
+  /// Waiting for the web session, reading the manifest or loading the page.
+  loading,
+
+  /// The bundle mounted and runs.
+  mounted,
+
+  /// The bundle's contract range is newer than the app's bridge: nothing is
+  /// loaded and the module shows "This module needs a newer app".
+  needsNewerApp,
+
+  /// The session may not read the module.
+  forbidden,
+
+  /// The module has no web interface, or the household has not enabled it.
+  noBundle,
+
+  /// The account has to sign in again.
+  signInRequired,
+
+  /// No web session, an unreadable manifest, or the page did not mount.
+  failed,
+
+  /// The owner ended the web session.
+  ended,
+}
+
+/// Mounts one module's web bundle in the app-bundled host page of a
+/// [WebViewController] (mobile-apps design D9.2 to D9.4, task 24.1).
+///
+/// It follows a [ModuleWebViewHandoff]: once the handoff is `ready`, it reads
+/// the manifest, checks the bundle's contract range against
+/// [webContractVersion], renders the page and loads it with the server's origin
+/// as base URL, so the page is same-origin with the API and the webview's
+/// session cookie applies. No token is given to the page: the manifest is read
+/// with the app's bearer in Dart, and the page's configuration holds only paths,
+/// versions and the theme.
+///
+/// Nothing of the module runs in another person's session. The host is opened
+/// for one account and household: the manifest it reads must be for
+/// [expectedHouseholdId], and before the page imports the bundle it reports the
+/// account and household of the web session cookie, which must be
+/// [expectedAccountId] and [expectedHouseholdId]. A web session that is not
+/// theirs is ended and the host fails with `session-mismatch`.
+///
+/// The host owns the controller's navigation delegate from then on, through a
+/// [ModuleWebViewNavigation]: the page's own load and `about:blank` load, a
+/// link to another origin or to the server's sign-in and account pages goes to
+/// [openExternal] as a bare URL, and everything else, same-origin pages
+/// included, is cancelled, so nothing replaces the module's page. The bridge
+/// answers the services 24.3b owns as `unavailable`; see [ModuleBridgeHandlers]
+/// and [unavailableServices].
+///
+/// One host serves one account and household on one controller. After
+/// [ModuleWebViewState.ended], or when the account or household changes, the
+/// owner builds a new controller, handoff and host. [retry] starts the same
+/// host over after a failure or a sign-in.
+final class ModuleWebViewHost extends ChangeNotifier {
+  /// Creates the host of [moduleId] on [controller], which [handoff] signs in.
+  ModuleWebViewHost({
+    required this.moduleId,
+    required this.expectedAccountId,
+    required this.expectedHouseholdId,
+    required this._origin,
+    required this._controller,
+    required this._handoff,
+    required this._readManifest,
+    required this._assets,
+    required this._onNavigate,
+    required this._openExternal,
+    this._theme = const HostTheme(),
+    this._route = '/',
+    this.onTitle,
+    this.onBadge,
+    this.onClose,
+    this.onToast,
+    this.resolveObjects,
+    this.progress,
+    this.mountTimeout = const Duration(seconds: 30),
+    this.closeAnswerTimeout = const Duration(seconds: 5),
+  });
+
+  /// The module's id, such as `files`.
+  final String moduleId;
+
+  /// The account's global ID (`stube:core:account:<uuid>`) the web session must
+  /// belong to.
+  final String expectedAccountId;
+
+  /// The household's global ID (`stube:core:household:<uuid>`) the manifest
+  /// and the web session must be bound to.
+  final String expectedHouseholdId;
+
+  /// `ctx.window.setTitle`; null answers it `unavailable`.
+  final void Function(String title)? onTitle;
+
+  /// `ctx.window.setBadge`; null answers it `unavailable`.
+  final void Function(int? count)? onBadge;
+
+  /// `ctx.window.close`; null answers it `unavailable`.
+  final void Function()? onClose;
+
+  /// `ctx.toast`: shows the message as a transient notice, for example with
+  /// `showStubeToast`; null answers it `unavailable`, so nothing is hidden.
+  final void Function(String message, ToastKind kind)? onToast;
+
+  /// Looks up the objects among the ids that the household can see, as
+  /// `POST /objects/resolve` does (`resolveObjects`); null answers
+  /// `ctx.objects.open` `unavailable`.
+  ///
+  /// `ctx.objects.open` shows an object in this module's own viewer through the
+  /// manifest's `open_with` handlers and deep links: the object is looked up by
+  /// its id alone, only this module's handlers are considered, and the route is
+  /// pushed to the page as [routeChanged] does while `onNavigate` records the
+  /// step for the app's back stack. An object another module would show is
+  /// refused as `unsupported`; the app's own router owns that (task 24.3).
+  final Future<List<ObjectRef>> Function(List<String> ids)? resolveObjects;
+
+  /// Where `ctx.progress` reports go, for example
+  /// `ModuleProgressStore.openSource`; null answers it `unavailable`.
+  ///
+  /// The host owns the sink: every page it replaces clears it and
+  /// [dispose] closes it, so give each host its own.
+  final ModuleProgressSink? progress;
+
+  /// How long the page may take to report `ready` or `failed`.
+  final Duration mountTimeout;
+
+  /// How long the page's `onBeforeClose` guards may take to answer.
+  final Duration closeAnswerTimeout;
+
+  final Uri _origin;
+  final WebViewController _controller;
+  final ModuleWebViewHandoff _handoff;
+  final UiManifestReader _readManifest;
+  final HostPageAssets _assets;
+  final void Function(String path, {required bool replace}) _onNavigate;
+  final ExternalLinkOpener _openExternal;
+  HostTheme _theme;
+  String _route;
+  List<ModuleHost> _hosts = const [];
+
+  ModuleWebViewState _state = ModuleWebViewState.idle;
+  String? _failureCode;
+  ModuleBridge? _bridge;
+  Timer? _timeout;
+  ModuleWebViewNavigation? _navigation;
+  int _run = 0;
+  bool _channelInstalled = false;
+  bool _pageLoaded = false;
+  bool _pageLoading = false;
+  bool _endedByHost = false;
+  bool _disposed = false;
+
+  /// Where the host stands.
+  ModuleWebViewState get state => _state;
+
+  /// For [ModuleWebViewState.failed]: `session-unavailable`, `mount-failed`,
+  /// `manifest`, `timeout` or `load-failed`. Never holds a token.
+  String? get failureCode => _failureCode;
+
+  /// Calls the module made to services the app does not provide yet, by method.
+  Map<String, int> get unavailableServices =>
+      _bridge?.unavailable ?? const <String, int>{};
+
+  /// Starts the handoff and mounts the module once it is `ready`.
+  Future<void> open() async {
+    if (_disposed || _state != ModuleWebViewState.idle) return;
+    _set(ModuleWebViewState.loading);
+    _handoff.addListener(_onHandoff);
+    await _handoff.start();
+  }
+
+  /// Starts again after [ModuleWebViewState.failed] or
+  /// [ModuleWebViewState.signInRequired]: a new handoff code, a new manifest and
+  /// a new page. Ignored in any other state, and by a host that was disposed.
+  Future<void> retry() async {
+    if (_disposed ||
+        (_state != ModuleWebViewState.failed &&
+            _state != ModuleWebViewState.signInRequired)) {
+      return;
+    }
+    _run++;
+    _teardown();
+    _failureCode = null;
+    _set(ModuleWebViewState.loading);
+    await _handoff.start();
+  }
+
+  /// The app's theme changed.
+  Future<void> updateTheme(HostTheme theme) async {
+    _theme = theme;
+    await _bridge?.pushTheme(
+      scheme: theme.scheme,
+      contrast: theme.contrast,
+      reducedMotion: theme.reducedMotion,
+    );
+  }
+
+  /// The route moved outside the module (the system back gesture); [path] is
+  /// module-relative.
+  Future<void> routeChanged(String path) async {
+    _route = path;
+    await _bridge?.pushRoute(path);
+  }
+
+  /// Asks the module's `onBeforeClose` guards; false keeps the person here.
+  Future<bool> requestClose() async => await _bridge?.requestClose() ?? true;
+
+  @override
+  void dispose() {
+    _disposed = true;
+    _run++;
+    _handoff.removeListener(_onHandoff);
+    _teardown();
+    progress?.close();
+    _navigation?.dispose();
+    super.dispose();
+  }
+
+  void _onHandoff() {
+    switch (_handoff.state) {
+      case ModuleWebViewHandoffState.ready:
+        if (_state == ModuleWebViewState.loading) unawaited(_load());
+      case ModuleWebViewHandoffState.signInRequired:
+        _finish(ModuleWebViewState.signInRequired);
+      case ModuleWebViewHandoffState.forbidden:
+        _finish(ModuleWebViewState.forbidden);
+      case ModuleWebViewHandoffState.unavailable:
+        _fail('session-unavailable');
+      case ModuleWebViewHandoffState.ended:
+        // The host ended a session that is not the person's own; it reports
+        // that, not an end the owner asked for.
+        if (_endedByHost) {
+          _endedByHost = false;
+        } else {
+          _finish(ModuleWebViewState.ended);
+        }
+      case ModuleWebViewHandoffState.idle:
+      case ModuleWebViewHandoffState.establishing:
+        break;
+    }
+  }
+
+  Future<void> _load() async {
+    final run = ++_run;
+    final ModuleMountPlan plan;
+    final List<ModuleHost> hosts;
+    try {
+      final json = await _readManifest();
+      plan = ModuleMountPlan.fromManifest(json, moduleId);
+      // Only this module's own entry: the page can open what it shows itself.
+      hosts = [
+        for (final host in ModuleHostRegistry(
+          const [],
+        ).select(UiManifest.fromJson(json)))
+          if (host.module.id == moduleId) host,
+      ];
+    } on ModuleMountRefused catch (refused) {
+      if (!_live(run)) return;
+      return _finish(switch (refused.refusal) {
+        ModuleMountRefusal.forbidden => ModuleWebViewState.forbidden,
+        ModuleMountRefusal.notEnabled ||
+        ModuleMountRefusal.noBundle => ModuleWebViewState.noBundle,
+      });
+    } on UiManifestException catch (e) {
+      if (!_live(run)) return;
+      return switch (e.failure) {
+        UiManifestFailure.signInAgain => unawaited(
+          _handoff.reportUnauthenticated(),
+        ),
+        UiManifestFailure.forbidden => _finish(ModuleWebViewState.forbidden),
+        UiManifestFailure.unavailable ||
+        UiManifestFailure.superseded => _fail('manifest'),
+      };
+    } on FormatException {
+      if (!_live(run)) return;
+      return _fail('manifest');
+    }
+    if (!_live(run)) return;
+    // A manifest for another household is a stale or foreign read: nothing of
+    // it is rendered, whatever the web session says.
+    if (plan.householdId != expectedHouseholdId) {
+      return _fail('session-mismatch');
+    }
+    if (!satisfiesContract(plan.bundleContract, webContractVersion)) {
+      return _finish(ModuleWebViewState.needsNewerApp);
+    }
+    final HostPage page;
+    try {
+      page = _assets.render(
+        importMap: plan.importMap,
+        config: plan.config(moduleId, route: _route, theme: _theme),
+      );
+    } on FormatException {
+      return _fail('manifest');
+    }
+    _hosts = hosts;
+    await _install(page, run);
+  }
+
+  Future<void> _install(HostPage page, int run) async {
+    final bridge = ModuleBridge(
+      moduleId: moduleId,
+      run: _controller.runJavaScript,
+      closeAnswerTimeout: closeAnswerTimeout,
+      handlers: ModuleBridgeHandlers(
+        verifySession: (account, household) =>
+            _live(run) &&
+            account == expectedAccountId &&
+            household == expectedHouseholdId,
+        onReady: (_) {
+          if (!_live(run)) return;
+          _timeout?.cancel();
+          _set(ModuleWebViewState.mounted);
+        },
+        onFailed: (code, _) {
+          if (_live(run)) _fail(code);
+        },
+        onUnauthenticated: () {
+          if (_live(run)) unawaited(_handoff.reportUnauthenticated());
+        },
+        onNavigate: (path, {required replace}) {
+          if (_live(run)) _onNavigate(path, replace: replace);
+        },
+        onTitle: onTitle,
+        onBadge: onBadge,
+        onClose: onClose,
+        onToast: onToast,
+        onOpenObject: resolveObjects == null
+            ? null
+            : (id) => _openObject(run, id),
+        onProgress: progress == null
+            ? null
+            : (taskId, state) {
+                if (_live(run)) progress!.report(taskId, state);
+              },
+      ),
+    );
+    _bridge = bridge;
+    final base = Uri(
+      scheme: _origin.scheme,
+      host: _origin.host,
+      port: _origin.hasPort ? _origin.port : null,
+      path: '/',
+    );
+    try {
+      await _controller.setJavaScriptMode(JavaScriptMode.unrestricted);
+      if (!_channelInstalled) {
+        _channelInstalled = true;
+        // One channel for the host's life; it reaches whichever page is
+        // current, so a page from before a retry is never answered.
+        await _controller.addJavaScriptChannel(
+          bridgeChannelName,
+          onMessageReceived: (message) => _bridge?.receive(message.message),
+        );
+      }
+      if (!_live(run)) return;
+      await _installNavigation(base);
+      if (!_live(run)) return;
+      _pageLoaded = true;
+      _pageLoading = true;
+      _timeout = Timer(mountTimeout, () {
+        if (_live(run)) _fail('timeout');
+      });
+      await _controller.loadHtmlString(page.html, baseUrl: base.toString());
+    } on Object {
+      if (_live(run)) _fail('load-failed');
+    }
+  }
+
+  /// `ctx.objects.open` for [id], in the session of [run].
+  Future<void> _openObject(int run, String id) => ObjectOpener(
+    hosts: () => _hosts,
+    resolve: resolveObjects!,
+    onOpen: (target) => _show(run, target),
+  ).open(ObjectRef.unresolved(id));
+
+  /// Shows [target] in this module: the page is told as for any route change,
+  /// and the app records the step as it does for the module's own navigation.
+  void _show(int run, ObjectTarget target) {
+    // The lookup took time: the session, household or page it was asked in may
+    // be gone, and then nothing is shown.
+    if (!_live(run)) throw StateError('The module was closed');
+    final path = target.moduleId == moduleId
+        ? modulePath(moduleId, target.appRoute)
+        : null;
+    if (path == null) throw NoModuleForObject(target.route);
+    _onNavigate(path, replace: false);
+    unawaited(routeChanged(path).catchError((Object _) {}));
+  }
+
+  Future<void> _installNavigation(Uri base) async {
+    _navigation?.dispose();
+    final navigation = _navigation = ModuleWebViewNavigation(
+      origin: _origin,
+      controller: _controller,
+      openExternal: _openExternal,
+      onUnauthenticated: _handoff.reportUnauthenticated,
+      ownPage: (request) =>
+          _pageLoading &&
+          request.isMainFrame &&
+          _sameDocument(request.url, base),
+      onPageFinished: (_) => _pageLoading = false,
+      onLoadFailed: () => _fail('load-failed'),
+    );
+    await navigation.install();
+  }
+
+  bool _sameDocument(String url, Uri base) {
+    final uri = Uri.tryParse(url);
+    return uri != null &&
+        uri.scheme == base.scheme &&
+        uri.host.toLowerCase() == base.host.toLowerCase() &&
+        uri.port == base.port &&
+        (uri.path.isEmpty || uri.path == '/') &&
+        !uri.hasQuery;
+  }
+
+  void _fail(String code) {
+    if (_state == ModuleWebViewState.ended ||
+        _state == ModuleWebViewState.signInRequired) {
+      return;
+    }
+    _failureCode = code;
+    if (code == 'session-mismatch') {
+      // Not this person's session: nothing of it may stay in the webview.
+      _endedByHost = true;
+      unawaited(_handoff.end().whenComplete(() => _endedByHost = false));
+    } else if (_pageLoaded) {
+      unawaited(_blank());
+    }
+    _finish(ModuleWebViewState.failed);
+  }
+
+  /// Replaces a page that never mounted, so its bundle stops running.
+  Future<void> _blank() async {
+    try {
+      await _controller.loadHtmlString(ModuleWebViewHandoff.blankPage);
+    } on Object {
+      // The page is gone with the controller.
+    }
+  }
+
+  void _finish(ModuleWebViewState next) {
+    _run++;
+    _teardown();
+    _set(next);
+  }
+
+  void _teardown() {
+    _timeout?.cancel();
+    _timeout = null;
+    _bridge?.close();
+    _bridge = null;
+    progress?.clear();
+    _pageLoaded = false;
+    _pageLoading = false;
+  }
+
+  bool _live(int run) => !_disposed && run == _run;
+
+  void _set(ModuleWebViewState next) {
+    if (_disposed || _state == next) return;
+    _state = next;
+    notifyListeners();
+  }
+}
+
+/// Draws what [ModuleWebViewHostView] shows instead of the module until it is
+/// [ModuleWebViewState.mounted]: a progress indicator while loading, or the
+/// message for [state] with [retry] where [ModuleWebViewHost.retry] helps.
+typedef ModuleWebViewStatusBuilder = Widget Function(
+  BuildContext context,
+  ModuleWebViewState state,
+  String? failureCode,
+  VoidCallback? retry,
+);
+
+/// A module's webview with the state of its [host] drawn over it until the
+/// bundle mounted.
+///
+/// The webview stays in the tree throughout, so the page loads while the status
+/// covers it. The status is the app's own, from its design system: this widget
+/// has no copy of its own. [retry] is given only in the states
+/// [ModuleWebViewHost.retry] acts on.
+final class ModuleWebViewHostView extends StatelessWidget {
+  /// Shows [controller]'s page, which [host] mounts a module in.
+  const ModuleWebViewHostView({
+    super.key,
+    required this.host,
+    required this.controller,
+    required this.statusBuilder,
+  });
+
+  /// The host that owns [controller]'s page.
+  final ModuleWebViewHost host;
+
+  /// The webview the host mounts the module in.
+  final WebViewController controller;
+
+  /// What covers the webview until the module mounted.
+  final ModuleWebViewStatusBuilder statusBuilder;
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: host,
+    builder: (context, _) {
+      final state = host.state;
+      final retryable =
+          state == ModuleWebViewState.failed ||
+          state == ModuleWebViewState.signInRequired;
+      return Stack(
+        fit: StackFit.expand,
+        children: [
+          WebViewWidget(controller: controller),
+          if (state != ModuleWebViewState.mounted)
+            statusBuilder(
+              context,
+              state,
+              host.failureCode,
+              retryable ? () => unawaited(host.retry()) : null,
+            ),
+        ],
+      );
+    },
+  );
+}

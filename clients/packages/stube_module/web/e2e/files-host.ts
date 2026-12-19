@@ -1,0 +1,71 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import type { Browser, Page } from "playwright";
+import { FILES_DIST, SESSION, SHELL_DIST, type Backend } from "./backend.ts";
+import { hostScript, renderHostPage } from "./render-host-page.ts";
+
+export type Posted = { id: number; method: string; args: Record<string, unknown> };
+
+/** The page `HostPage.render` builds for the real shell import map and the real Files bundle. */
+export function filesHostPage(): string {
+  const importMap = (JSON.parse(readFileSync(join(SHELL_DIST, "importmap.json"), "utf8")) as { imports: Record<string, string> }).imports;
+  const bundle = JSON.parse(readFileSync(join(FILES_DIST, "stube-bundle.json"), "utf8")) as {
+    contract: string;
+    entry: string;
+    css: string[];
+  };
+  const at = (file: string): string => `/ui/modules/files/${file}`;
+  return renderHostPage({
+    bridge: hostScript(),
+    importMap,
+    config: {
+      contractVersion: "1.1.0",
+      module: { id: "files", version: "0.1.0" },
+      bundle: { entry: at(bundle.entry), css: bundle.css.map(at), contract: bundle.contract },
+      route: "/",
+      theme: { scheme: "light", contrast: "normal", reducedMotion: false },
+    },
+  }).html;
+}
+
+const UNAVAILABLE = new Set(["events.subscribe", "objects.open", "objects.resolve", "progress", "dnd.offer"]);
+
+/**
+ * Opens the host page the way the app does: a `StubeBridge` channel that verifies the synthetic
+ * session and answers a service the app lacks as `unavailable`. Returns the page and what it posted.
+ */
+export async function openFilesHost(
+  browser: Browser,
+  backend: Backend,
+  size: { width: number; height: number; hasTouch?: boolean },
+): Promise<{ page: Page; posted: Posted[]; errors: string[] }> {
+  const page = await browser.newPage({ viewport: { width: size.width, height: size.height }, hasTouch: size.hasTouch ?? false });
+  const posted: Posted[] = [];
+  const errors: string[] = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  await page.exposeFunction("__stubeOut", (raw: string) => {
+    const message = JSON.parse(raw) as Posted;
+    posted.push(message);
+    const verified =
+      message.args["accountId"] === SESSION.account_id && message.args["householdId"] === SESSION.household_id;
+    const reply = UNAVAILABLE.has(message.method)
+      ? { error: { code: "unavailable", message: "no" } }
+      : message.method === "session.verify"
+        ? verified
+          ? { result: { verified: true } }
+          : { error: { code: "session-mismatch", message: "no" } }
+        : { result: null };
+    return { id: message.id, reply };
+  });
+  await page.addInitScript(() => {
+    // Keep delivery in the document that sent the request. Closing it also drops any late reply.
+    (window as any).StubeBridge = {
+      async postMessage(raw: string) {
+        const { id, reply } = await (window as any).__stubeOut(raw);
+        (window as any).__stubeBridgeReply(id, reply);
+      },
+    };
+  });
+  await page.goto(`${backend.origin}/__host`);
+  return { page, posted, errors };
+}

@@ -10,6 +10,8 @@ import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.io.IOException
+import java.io.OutputStream
+import java.io.SyncFailedException
 import java.nio.file.Files
 
 /** Why the photo library refused a copy. The codes are the ones Dart reads. */
@@ -51,25 +53,51 @@ object PhotoSaver {
             throw PhotoSaveException(failureOf(error), error)
         }
         val uri = inserted ?: throw PhotoSaveException(PhotoSaveFailure.Other)
+        copyThenPublish(
+            source = source,
+            open = { resolver.openOutputStream(uri, "w") },
+            publish = {
+                val published = ContentValues().apply {
+                    put(MediaStore.MediaColumns.IS_PENDING, 0)
+                }
+                resolver.update(uri, published, null, null) >= 1
+            },
+            discard = { resolver.delete(uri, null, null) },
+        )
+    }
+
+    /**
+     * Writes [source] into the pending item, forces it to disk, closes it and only then publishes.
+     * A failure at any step, a delayed ENOSPC or EIO from [sync] included, discards the item and
+     * never publishes it. A stream that cannot be synced fails the save too: the pending item
+     * MediaStore hands out is a plain file, so a descriptor that refuses `fsync` is not one to
+     * trust with a user's photo.
+     */
+    internal fun copyThenPublish(
+        source: File,
+        open: () -> OutputStream?,
+        publish: () -> Boolean,
+        discard: () -> Unit,
+        sync: (OutputStream) -> Unit = ::syncToDisk,
+    ) {
         try {
-            val output = resolver.openOutputStream(uri, "w")
-                ?: throw PhotoSaveException(PhotoSaveFailure.Other)
+            val output = open() ?: throw PhotoSaveException(PhotoSaveFailure.Other)
             output.use { out ->
                 FileInputStream(source).use { input -> input.copyTo(out) }
                 out.flush()
-                (out as? FileOutputStream)?.let { runCatching { it.fd.sync() } }
+                sync(out)
             }
-            val published = ContentValues().apply {
-                put(MediaStore.MediaColumns.IS_PENDING, 0)
-            }
-            if (resolver.update(uri, published, null, null) < 1) {
-                throw PhotoSaveException(PhotoSaveFailure.Other)
-            }
+            if (!publish()) throw PhotoSaveException(PhotoSaveFailure.Other)
         } catch (error: Throwable) {
-            runCatching { resolver.delete(uri, null, null) }
+            runCatching { discard() }
             if (error is PhotoSaveException) throw error
             throw PhotoSaveException(failureOf(error), error)
         }
+    }
+
+    private fun syncToDisk(out: OutputStream) {
+        val file = out as? FileOutputStream ?: throw SyncFailedException("not a file stream")
+        file.fd.sync()
     }
 
     internal fun failureOf(error: Throwable): PhotoSaveFailure {
