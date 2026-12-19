@@ -8,7 +8,7 @@ The screens below are synthetic real-widget renders of the Hub UI. They use a fa
 
 ## Use Files in Hub
 
-Choose the **Files** tab. Hub signs the page in for you, shows "Opening Files…" and then your household's files. Files uses Hub's colors, shows its messages as Hub notices and opens links to other sites in your browser. The Back button goes to the folder you came from before it leaves Hub, and switching to another tab keeps your place in Files.
+Choose the **Files** tab. Hub signs the page in for you, shows "Opening Files…" and then your household's files. Files uses Hub's colors, shows its messages as Hub notices and opens links to other sites in your browser. Opening a file from a folder shows it in Files, and Back returns to that folder. The Back button goes to the folder you came from before it leaves Hub, and switching to another tab keeps your place in Files.
 
 Hub opens Files only for the account and household it is signed in to. If something is wrong, the tab says so and loads nothing:
 
@@ -18,7 +18,7 @@ Hub opens Files only for the account and household it is signed in to. If someth
 - **Sign in again**: your sign-in ended.
 - When the server has no Files page Hub can run, or one that needs a newer app, the tab offers **Open in browser** instead.
 
-While Files uploads, Hub shows a row above the tab bar with what is uploading and how far it is, whichever tab you are on. The upload keeps running when you switch tabs, and the row goes when the upload ends. It also goes when you sign out, switch households, or someone turns Files off, so a row never carries over to another household.
+While Files uploads, Hub shows a row above the tab bar with what is uploading and how far it is, whichever tab you are on. The upload keeps running when you switch tabs, and the row goes when the upload ends. It also goes when you sign out, switch households, or someone turns Files off, so a row never carries over to another household. A file that your household can no longer see, or that another app would show, is not opened.
 
 ![Hub on another tab, with an upload row above the tab bar](images/general-modules/upload-progress.png)
 
