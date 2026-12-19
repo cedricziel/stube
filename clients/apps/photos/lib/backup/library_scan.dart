@@ -38,6 +38,16 @@ final class ScanCompleted extends ScanOutcome {
   int? get selectedItems => access == LibraryAccess.limited ? assets : null;
 }
 
+/// A scan that was cancelled while it read the library. What earlier batches recorded stays
+/// recorded; the batch in hand was dropped, so the next scan sees those assets again.
+final class ScanCancelled extends ScanOutcome {
+  /// A scan stopped after reading [assets] assets.
+  const ScanCancelled({required this.assets});
+
+  /// How many assets the source had returned.
+  final int assets;
+}
+
 /// The library source failed. Carries no id, name or path, only the cause's
 /// runtime type.
 final class LibraryScanFailed implements Exception {
@@ -64,12 +74,18 @@ const int _batchSize = 200;
 /// once the content is hashed again. Batches commit as they go, so a failure
 /// mid-stream leaves the earlier batches recorded and a retry is safe.
 ///
+/// [cancelled] is asked before the library is touched and after each asset; once it answers
+/// true the enumeration stops (the source's stream is cancelled), the unwritten batch is
+/// dropped and the result is [ScanCancelled].
+///
 /// Source failures become [LibraryScanFailed]; ledger refusals pass through.
 Future<ScanOutcome> scanLibrary(
   LibrarySource source,
   BackupLedger ledger,
-  String deviceId,
-) async {
+  String deviceId, {
+  bool Function()? cancelled,
+}) async {
+  if (cancelled?.call() ?? false) return const ScanCancelled(assets: 0);
   try {
     final access = await source.access();
     if (access != LibraryAccess.full && access != LibraryAccess.limited) {
@@ -104,6 +120,7 @@ Future<ScanOutcome> scanLibrary(
       assets++;
       batch.add(asset);
       if (batch.length >= _batchSize) await flush();
+      if (cancelled?.call() ?? false) return ScanCancelled(assets: assets);
     }
     await flush();
     return ScanCompleted(

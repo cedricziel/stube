@@ -12,6 +12,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:photos/backup/backup_ledger.dart';
 import 'package:photos/backup/backup_stage.dart';
 import 'package:photos/backup/library_identity.dart';
+import 'package:photos/backup/library_scan.dart';
+import 'package:photos/backup/library_source.dart';
 import 'package:photos/backup/media_store_bridge.dart';
 import 'package:photos/backup/media_store_content.dart';
 import 'package:photos/backup/media_store_platform.dart';
@@ -19,6 +21,7 @@ import 'package:photos/backup/photo_library_platform.dart';
 import 'package:photos/backup/photo_manager_library_source.dart';
 import 'package:stube_core/hashing.dart';
 
+import 'support/fake_library_source.dart';
 import 'support/fake_media_store.dart';
 import 'support/fake_photo_library_platform.dart';
 
@@ -130,7 +133,11 @@ void main() {
         key(card, 1): bytes(3, 20),
       }.entries) {
         final r = await row(entry.key);
-        expect(r.status, 'hashing', reason: 'nothing was uploaded or linked');
+        expect(
+          r.status,
+          'uploading',
+          reason: 'handed to the uploader; nothing was sent or linked',
+        );
         expect(r.blake3, hashOf(entry.value));
         expect(r.size, entry.value.length);
         expect(r.fileId, isNull);
@@ -172,7 +179,6 @@ void main() {
     await pass();
     for (final item in handed) {
       final k = item.key;
-      await ledger.markUploading(k);
       await ledger.markLinking(k);
       await ledger.markDone(
         k,
@@ -193,7 +199,6 @@ void main() {
     () async {
       await pass();
       final k = key(primary, 1);
-      await ledger.markUploading(k);
       await ledger.markLinking(k);
       await ledger.markDone(
         k,
@@ -231,7 +236,6 @@ void main() {
     () async {
       await pass();
       final k = key(primary, 1);
-      await ledger.markUploading(k);
       await ledger.markLinking(k);
       await ledger.markDone(
         k,
@@ -446,12 +450,202 @@ void main() {
     expect(leftovers(), isEmpty);
   });
 
+  group('handover and recovery', () {
+    test(
+      'a_throwing_handover_releases_the_row_and_the_retry_hands_it_over',
+      () async {
+        var calls = 0;
+        await expectLater(
+          stageBackup(
+            source: source,
+            ledger: ledger,
+            deviceId: 'dev-1',
+            directory: staging,
+            freeBytes: free,
+            onStaged: (item) async {
+              calls++;
+              throw StateError('upload step');
+            },
+          ),
+          throwsA(isA<StateError>()),
+        );
+
+        expect(calls, 1);
+        expect(leftovers(), isEmpty);
+        final released = await row(key(primary, 1));
+        expect(released.status, 'pending');
+        expect(released.blake3, isNull);
+        expect(released.size, isNull);
+        expect(
+          released.attempts,
+          0,
+          reason: 'a failed handover is not a read failure',
+        );
+
+        final retry = await pass();
+
+        expect((retry as StageFinished).counts.staged, 3);
+        expect(handed.map((i) => i.key), contains(key(primary, 1)));
+        expect((await row(key(primary, 1))).status, 'uploading');
+      },
+    );
+
+    test('a_row_left_hashed_by_a_dead_run_is_staged_again_after_a_reopen', () async {
+      final dir = Directory.systemTemp.createTempSync('stage_reopen');
+      addTearDown(() => dir.deleteSync(recursive: true));
+      final file = File('${dir.path}/ledger.sqlite');
+      Future<BackupLedger> openLedger() async {
+        final l = await BackupLedger.open(NativeDatabase(file), _scope);
+        return l;
+      }
+
+      await ledger.close();
+      ledger = await openLedger();
+      await ledger.registerDevice(
+        id: 'dev-1',
+        owner: _scope,
+        household: 'h1',
+        name: 'Pixel',
+        createdAt: DateTime.utc(2026, 3, 1),
+      );
+      await scanLibrary(source, ledger, 'dev-1');
+      final k = key(primary, 1);
+      await ledger.markHashing(k);
+      await ledger.recordHash(k, blake3: hashOf(bytes(1, 30)), size: 30);
+      // The run dies here: the copy was never handed over and nobody holds it.
+      await ledger.close();
+      ledger = await openLedger();
+      expect((await row(k)).status, 'hashing');
+      expect((await row(k)).blake3, isNotNull);
+
+      final outcome = await pass();
+
+      expect((outcome as StageFinished).counts.staged, 3);
+      expect(handed.where((i) => i.key == k), hasLength(1));
+      expect((await row(k)).status, 'uploading');
+      expect((await row(k)).blake3, hashOf(bytes(1, 30)));
+    });
+
+    test('work_the_uploader_accepted_is_a_no_op_after_a_reopen', () async {
+      final dir = Directory.systemTemp.createTempSync('stage_accepted');
+      addTearDown(() => dir.deleteSync(recursive: true));
+      final file = File('${dir.path}/ledger.sqlite');
+      await ledger.close();
+      ledger = await BackupLedger.open(NativeDatabase(file), _scope);
+      await ledger.registerDevice(
+        id: 'dev-1',
+        owner: _scope,
+        household: 'h1',
+        name: 'Pixel',
+        createdAt: DateTime.utc(2026, 3, 1),
+      );
+      await pass();
+      expect(handed, hasLength(3));
+      await ledger.close();
+      ledger = await BackupLedger.open(NativeDatabase(file), _scope);
+      handed.clear();
+      store.opens.clear();
+
+      final outcome = await pass();
+
+      expect((outcome as StageFinished).counts.staged, 0);
+      expect(handed, isEmpty);
+      expect(store.opens, isEmpty);
+      expect((await row(key(primary, 1))).status, 'uploading');
+    });
+
+    test('a_ledger_that_refuses_the_last_step_does_not_take_the_copy_from_the_receiver', () async {
+      final k = key(primary, 1);
+      await expectLater(
+        stageBackup(
+          source: source,
+          ledger: ledger,
+          deviceId: 'dev-1',
+          directory: staging,
+          freeBytes: free,
+          onStaged: (item) async {
+            handed.add(item);
+            // A receiver that moved the row on itself makes the pass's own step invalid.
+            await ledger.markUploading(item.key);
+          },
+        ),
+        throwsA(isA<LedgerInvalidTransition>()),
+      );
+
+      expect(handed.single.key, k);
+      expect(handed.single.staged.file.existsSync(), isTrue);
+    });
+  });
+
+  group('cancellation', () {
+    test('a_cancel_that_is_already_complete_reads_nothing', () async {
+      cancel = Future<void>.value();
+
+      final outcome = await pass();
+
+      expect((outcome as StageStopped).reason, StageStopReason.cancelled);
+      expect(store.calls, isEmpty);
+      expect(handed, isEmpty);
+      expect(await ledger.asset(key(primary, 1)), isNull);
+    });
+
+    test(
+      'cancelling_during_the_scan_stops_the_enumeration_and_opens_nothing',
+      () async {
+        final gate = Completer<void>();
+        final many =
+            FakeLibrarySource([
+                for (var i = 0; i < 50; i++)
+                  LibraryAsset(
+                    localId: idOf(primary, 100 + i),
+                    kind: LibraryKind.photo,
+                    originalName: 'IMG_$i.jpg',
+                    modifiedAt: DateTime.utc(2026, 3, 1),
+                  ),
+              ])
+              ..onYield = (n) {
+                if (n == 3) gate.complete();
+              };
+
+        final outcome = await stageBackup(
+          source: many,
+          ledger: ledger,
+          deviceId: 'dev-1',
+          directory: staging,
+          freeBytes: free,
+          cancel: gate.future,
+          onStaged: (item) async => handed.add(item),
+        );
+
+        expect((outcome as StageStopped).reason, StageStopReason.cancelled);
+        expect(
+          many.yielded,
+          lessThan(5),
+          reason: 'the other assets were not enumerated',
+        );
+        expect(many.opens, 0);
+        expect(handed, isEmpty);
+      },
+    );
+
+    test('one_listener_serves_a_whole_pass', () async {
+      final gate = Completer<void>();
+      final watched = _CountingFuture(gate.future);
+      cancel = watched;
+
+      final outcome = await pass();
+
+      expect((outcome as StageFinished).counts.staged, 3);
+      expect(watched.listeners, 1);
+    });
+  });
+
   test('nothing_is_uploaded_linked_or_marked_done', () async {
     await pass();
 
     for (final k in [key(primary, 1), key(primary, 2, 'video'), key(card, 1)]) {
       final r = await row(k);
-      expect(r.status, 'hashing');
+      expect(r.status, 'uploading');
       expect(r.fileId, isNull);
       expect(r.uploadUrl, isNull);
     }
@@ -465,3 +659,44 @@ MediaStoreRow row0(
   bool video = false,
   int modified = 1772409600,
 }) => row(id, name, added: added, video: video, modified: modified);
+
+/// A future that counts how many times something is chained to it.
+final class _CountingFuture implements Future<void> {
+  _CountingFuture(this._inner);
+
+  final Future<void> _inner;
+  int listeners = 0;
+
+  @override
+  Future<R> then<R>(
+    FutureOr<R> Function(void value) onValue, {
+    Function? onError,
+  }) {
+    listeners++;
+    return _inner.then(onValue, onError: onError);
+  }
+
+  @override
+  Future<void> catchError(
+    Function onError, {
+    bool Function(Object error)? test,
+  }) {
+    listeners++;
+    return _inner.catchError(onError, test: test);
+  }
+
+  @override
+  Future<void> whenComplete(FutureOr<void> Function() action) {
+    listeners++;
+    return _inner.whenComplete(action);
+  }
+
+  @override
+  Stream<void> asStream() => _inner.asStream();
+
+  @override
+  Future<void> timeout(
+    Duration timeLimit, {
+    FutureOr<void> Function()? onTimeout,
+  }) => _inner.timeout(timeLimit, onTimeout: onTimeout);
+}
