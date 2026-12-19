@@ -70,7 +70,7 @@ class StubeScaffold extends StatefulWidget {
 
   /// What sits across the bottom of every destination, directly above the bar on a phone and at
   /// the foot of the window beside the rail on a wide screen, such as a [StubeProgressTray]. It
-  /// stays while the person changes destination and takes no space while it is empty.
+  /// stays across destinations, scrolls within a third of the body and takes no space when empty.
   final Widget? aboveNavigation;
 
   /// How many destinations the bottom bar shows before "More".
@@ -247,12 +247,18 @@ class _StubeScaffoldState extends State<StubeScaffold> {
     // remounted when the window changes width.
     return Scaffold(
       appBar: bar,
-      body: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: <Widget>[
-          Expanded(child: _frame(wide, destinations, page)),
-          if (widget.aboveNavigation != null) widget.aboveNavigation!,
-        ],
+      body: LayoutBuilder(
+        builder: (context, bounds) => Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: <Widget>[
+            Expanded(child: _frame(wide, destinations, page)),
+            if (widget.aboveNavigation case final tray?)
+              ConstrainedBox(
+                constraints: BoxConstraints(maxHeight: bounds.maxHeight / 3),
+                child: SingleChildScrollView(primary: false, child: tray),
+              ),
+          ],
+        ),
       ),
       bottomNavigationBar: wide
           ? null
