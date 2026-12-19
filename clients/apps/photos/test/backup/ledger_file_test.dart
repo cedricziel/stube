@@ -1,0 +1,377 @@
+// The production ledger opener (mobile-apps 18.1c): it opens only a ledger that already exists,
+// never creates, refuses links and foreign files before writing, and still lets the status
+// screen's Retry failed write.
+
+import 'dart:io';
+import 'dart:typed_data';
+
+import 'package:drift/drift.dart' show driftRuntimeOptions;
+import 'package:drift/native.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:photos/backup/backup_enrollment.dart';
+import 'package:photos/backup/backup_ledger.dart';
+import 'package:photos/backup/backup_status_reader.dart';
+import 'package:photos/backup/ledger_file.dart';
+import 'package:sqlite3/sqlite3.dart';
+
+const _scope = AccountScope(server: 'https://home.example', account: 'ada');
+const _other = AccountScope(server: 'https://home.example', account: 'grace');
+final _t0 = DateTime.utc(2026, 3, 1, 10);
+
+/// A file whose path is the existing [first] for the first look and [then] afterwards: the
+/// ledger vanishing between the check and the open.
+class _Vanishing implements File {
+  _Vanishing(this.first, this.then);
+  final String first;
+  final String then;
+  var _asked = 0;
+
+  @override
+  String get path => _asked++ == 0 ? first : then;
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+void main() {
+  driftRuntimeOptions.dontWarnAboutMultipleDatabases = true;
+  late Directory dir;
+  late File file;
+
+  setUp(() {
+    dir = Directory.systemTemp.createTempSync('ledger_file');
+    file = File('${dir.path}/ledger.sqlite');
+  });
+  tearDown(() => dir.deleteSync(recursive: true));
+
+  Future<void> seed(
+    File f, {
+    AccountScope scope = _scope,
+    int failed = 0,
+  }) async {
+    final ledger = await BackupLedger.open(NativeDatabase(f), scope);
+    await ledger.registerDevice(
+      id: 'dev-1',
+      owner: scope,
+      household: 'h1',
+      name: 'Phone',
+      createdAt: _t0,
+    );
+    await ledger.recordScan('dev-1', [
+      for (var i = 0; i < failed; i++)
+        ScannedResource(localId: 'IMG_$i', resource: 'photo', modifiedAt: _t0),
+    ]);
+    for (var i = 0; i < failed; i++) {
+      final key = AssetKey(
+        deviceId: 'dev-1',
+        localId: 'IMG_$i',
+        resource: 'photo',
+      );
+      for (var n = 0; n < BackupLedger.maxAttempts; n++) {
+        await ledger.markHashing(key);
+        await ledger.recordFailure(key, problem: 'read-failed');
+      }
+    }
+    await ledger.close();
+  }
+
+  List<String> names() => [
+    for (final e in dir.listSync(followLinks: false))
+      e.path.split(Platform.pathSeparator).last,
+  ]..sort();
+
+  Future<Object?> refusal(Future<BackupLedger> Function() open) async {
+    try {
+      (await open()).close();
+    } on Object catch (e) {
+      return e;
+    }
+    return null;
+  }
+
+  test('opens_an_existing_ledger_and_reads_its_one_device', () async {
+    await seed(file);
+
+    final ledger = await openExistingBackupLedger(file, _scope);
+    final devices = await ledger.devices();
+    await ledger.close();
+
+    expect(devices.single.id, 'dev-1');
+  });
+
+  test('retry_failed_writes_through_the_opened_ledger_and_persists', () async {
+    await seed(file, failed: 2);
+
+    final ledger = await openExistingBackupLedger(file, _scope);
+    expect(await ledger.retryFailed('dev-1'), 2);
+    await ledger.close();
+
+    final again = await openExistingBackupLedger(file, _scope);
+    final status = await again.readStatus('dev-1', listLimit: 10);
+    await again.close();
+    expect(status.failed, 0);
+    expect(status.queued, 2);
+  });
+
+  test('a_missing_file_is_absent_and_nothing_is_created', () async {
+    final missing = File('${dir.path}/account/ledger.sqlite');
+
+    expect(
+      await refusal(() => openExistingBackupLedger(missing, _scope)),
+      isA<BackupLedgerAbsent>(),
+    );
+
+    expect(names(), isEmpty);
+  });
+
+  test(
+    'a_file_that_vanishes_while_opening_is_absent_and_not_recreated',
+    () async {
+      await seed(file);
+      final gone = '${dir.path}/gone.sqlite';
+
+      final result = await refusal(
+        () => openExistingBackupLedger(_Vanishing(file.path, gone), _scope),
+      );
+
+      expect(result, isA<BackupLedgerAbsent>());
+      expect(File(gone).existsSync(), isFalse);
+      expect(names(), ['ledger.sqlite']);
+    },
+  );
+
+  group('refuses', () {
+    test('a_link_to_a_valid_ledger', () async {
+      final real = File('${dir.path}/real.sqlite');
+      await seed(real);
+      Link(file.path).createSync(real.path);
+      final before = real.readAsBytesSync();
+
+      expect(
+        await refusal(() => openExistingBackupLedger(file, _scope)),
+        isA<BackupLedgerRefused>().having(
+          (e) => e.reason,
+          'reason',
+          BackupLedgerRefusal.notRegularFile,
+        ),
+      );
+
+      expect(real.readAsBytesSync(), before);
+    });
+
+    test('a_dangling_link_without_creating_its_target', () async {
+      final target = '${dir.path}/nowhere.sqlite';
+      Link(file.path).createSync(target);
+
+      expect(
+        await refusal(() => openExistingBackupLedger(file, _scope)),
+        isA<BackupLedgerRefused>().having(
+          (e) => e.reason,
+          'reason',
+          BackupLedgerRefusal.notRegularFile,
+        ),
+      );
+
+      expect(File(target).existsSync(), isFalse);
+    });
+
+    test('a_folder_in_the_ledgers_place', () async {
+      Directory(file.path).createSync();
+
+      expect(
+        await refusal(() => openExistingBackupLedger(file, _scope)),
+        isA<BackupLedgerRefused>().having(
+          (e) => e.reason,
+          'reason',
+          BackupLedgerRefusal.notRegularFile,
+        ),
+      );
+    });
+
+    test('bytes_that_are_not_a_database_and_leaves_them_alone', () async {
+      final junk = Uint8List.fromList(List.generate(4096, (i) => i % 251));
+      file.writeAsBytesSync(junk);
+
+      expect(
+        await refusal(() => openExistingBackupLedger(file, _scope)),
+        isA<BackupLedgerRefused>().having(
+          (e) => e.reason,
+          'reason',
+          BackupLedgerRefusal.malformed,
+        ),
+      );
+
+      expect(file.readAsBytesSync(), junk);
+      expect(names(), ['ledger.sqlite']);
+    });
+
+    test('an_empty_file_without_turning_it_into_a_ledger', () async {
+      file.writeAsBytesSync(const []);
+
+      expect(
+        await refusal(() => openExistingBackupLedger(file, _scope)),
+        isA<BackupLedgerRefused>().having(
+          (e) => e.reason,
+          'reason',
+          BackupLedgerRefusal.notALedger,
+        ),
+      );
+
+      expect(file.lengthSync(), 0);
+      expect(names(), ['ledger.sqlite']);
+    });
+
+    test('a_foreign_database_and_does_not_write_to_it', () async {
+      sqlite3.open(file.path)
+        ..execute('CREATE TABLE notes (id INTEGER, body TEXT)')
+        ..execute("INSERT INTO notes VALUES (1, 'x')")
+        ..close();
+      final before = file.readAsBytesSync();
+
+      expect(
+        await refusal(() => openExistingBackupLedger(file, _scope)),
+        isA<BackupLedgerRefused>().having(
+          (e) => e.reason,
+          'reason',
+          BackupLedgerRefusal.notALedger,
+        ),
+      );
+
+      expect(file.readAsBytesSync(), before);
+    });
+
+    test('a_database_with_a_ledger_version_but_no_ledger_tables', () async {
+      sqlite3.open(file.path)
+        ..execute('CREATE TABLE notes (id INTEGER)')
+        ..execute('PRAGMA user_version = 2')
+        ..close();
+      final before = file.readAsBytesSync();
+
+      expect(
+        await refusal(() => openExistingBackupLedger(file, _scope)),
+        isA<BackupLedgerRefused>().having(
+          (e) => e.reason,
+          'reason',
+          BackupLedgerRefusal.notALedger,
+        ),
+      );
+
+      expect(file.readAsBytesSync(), before);
+    });
+
+    test('a_database_with_no_schema_version', () async {
+      sqlite3.open(file.path)
+        ..execute('CREATE TABLE device (id TEXT)')
+        ..execute('CREATE TABLE asset (id TEXT)')
+        ..execute('CREATE TABLE run (id TEXT)')
+        ..close();
+      final before = file.readAsBytesSync();
+
+      expect(
+        await refusal(() => openExistingBackupLedger(file, _scope)),
+        isA<BackupLedgerRefused>().having(
+          (e) => e.reason,
+          'reason',
+          BackupLedgerRefusal.notALedger,
+        ),
+      );
+
+      expect(file.readAsBytesSync(), before);
+    });
+
+    test('another_accounts_ledger_unchanged', () async {
+      await seed(file, scope: _other, failed: 1);
+      final before = file.readAsBytesSync();
+
+      expect(
+        await refusal(() => openExistingBackupLedger(file, _scope)),
+        isA<LedgerScopeMismatch>(),
+      );
+
+      expect(file.readAsBytesSync(), before);
+    });
+
+    test('a_ledger_from_a_newer_app_unchanged', () async {
+      await seed(file);
+      sqlite3.open(file.path)
+        ..execute('PRAGMA user_version = 99')
+        ..close();
+      final before = file.readAsBytesSync();
+
+      expect(
+        await refusal(() => openExistingBackupLedger(file, _scope)),
+        isA<LedgerSchemaTooNew>().having((e) => e.found, 'found', 99),
+      );
+
+      expect(file.readAsBytesSync(), before);
+    });
+  });
+
+  test('a_version_1_ledger_is_upgraded_in_place_with_its_rows_kept', () async {
+    await seed(file, failed: 1);
+    final raw = sqlite3.open(file.path)
+      ..execute('ALTER TABLE device DROP COLUMN storage_scope')
+      ..execute('ALTER TABLE device DROP COLUMN storage_recheck_at')
+      ..execute('ALTER TABLE asset DROP COLUMN retry_not_before')
+      ..execute('PRAGMA user_version = 1');
+    raw.close();
+
+    final ledger = await openExistingBackupLedger(file, _scope);
+    final device = (await ledger.devices()).single;
+    final version =
+        (await ledger.database.customSelect('PRAGMA user_version').getSingle())
+            .data['user_version'];
+    final retried = await ledger.retryFailed('dev-1');
+    await ledger.close();
+
+    expect(device.id, 'dev-1');
+    expect(version, 2);
+    expect(retried, 1);
+  });
+
+  test('resolving_through_it_reads_not_set_up_for_a_missing_ledger', () async {
+    final durable = Directory('${dir.path}/account');
+
+    final result = await resolveBackupEnrollment(
+      durable: durable,
+      scope: _scope,
+      openLedger: openExistingBackupLedger,
+    );
+
+    expect(result, isA<BackupNotEnrolled>());
+    expect(durable.existsSync(), isFalse);
+  });
+
+  test('resolving_a_link_is_unreadable_not_set_up_and_not_followed', () async {
+    final real = File('${dir.path}/real.sqlite');
+    await seed(real);
+    Link('${dir.path}/ledger.sqlite').createSync(real.path);
+
+    final result = await resolveBackupEnrollment(
+      durable: dir,
+      scope: _scope,
+      openLedger: openExistingBackupLedger,
+    );
+
+    expect(
+      result,
+      isA<BackupEnrollmentUnresolved>().having(
+        (r) => r.reason,
+        'reason',
+        BackupEnrollmentProblem.unreadable,
+      ),
+    );
+  });
+
+  test('resolving_a_vanishing_file_is_not_set_up', () async {
+    await seed(file);
+
+    final result = await resolveBackupEnrollment(
+      durable: dir,
+      scope: _scope,
+      openLedger: (f, s) async => throw const BackupLedgerAbsent(),
+    );
+
+    expect(result, isA<BackupNotEnrolled>());
+  });
+}

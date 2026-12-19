@@ -11,6 +11,7 @@ import 'package:stube_ui/stube_ui.dart';
 import 'account_labels.dart';
 import 'account_selection.dart';
 import 'app_storage.dart';
+import 'backup/ledger_file.dart' show openExistingBackupLedger;
 import 'backup/backup_enrollment.dart';
 import 'photos_backup_page.dart';
 import 'photos_search_gate.dart';
@@ -269,7 +270,8 @@ class AppRoot extends StatefulWidget {
   /// Optional Library slot used by an integrating signed-in Photos shell.
   final Widget Function(AccountSession session)? libraryContentBuilder;
 
-  /// Opens an account's backup ledger file for the Backup screen; none in production yet.
+  /// Opens an account's existing backup ledger file for the Backup screen; none means
+  /// `openExistingBackupLedger` (production). Tests inject a recorder or a failing opener.
   final OpenBackupLedger? openBackupLedger;
 
   @override
@@ -2039,7 +2041,7 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
         resolve: () => resolveBackupEnrollment(
           durable: durable,
           scope: scope,
-          openLedger: widget.openBackupLedger,
+          openLedger: widget.openBackupLedger ?? openExistingBackupLedger,
         ),
         now: widget.now ?? DateTime.now,
       ),

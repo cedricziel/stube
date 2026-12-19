@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:stube_core/stube_core.dart' show canonicalOrigin;
 
 import 'backup_ledger.dart';
+import 'ledger_file.dart' show BackupLedgerAbsent;
 
 /// The ledger's file name inside an account's durable folder
 /// (`AccountDirectories.durableFor`), the one place the app and its tests look for it.
@@ -83,8 +84,9 @@ final class BackupEnrollmentUnresolved extends BackupEnrollment {
 /// Reads this installation's enrollment for [scope] from the ledger in [durable], read-only: a
 /// missing folder or file is [BackupNotEnrolled] and is not created, and no device is registered.
 ///
-/// [openLedger] is how a ledger file is opened; without it an existing file is
-/// [BackupEnrollmentProblem.unavailable], never "not set up".
+/// A link or a folder at the ledger's path is [BackupEnrollmentProblem.unreadable], never followed.
+/// [openLedger] is how a ledger file is opened (production: `openExistingBackupLedger`); without
+/// it an existing file is [BackupEnrollmentProblem.unavailable], never "not set up".
 Future<BackupEnrollment> resolveBackupEnrollment({
   required Directory durable,
   required AccountScope scope,
@@ -92,7 +94,17 @@ Future<BackupEnrollment> resolveBackupEnrollment({
 }) async {
   final file = File('${durable.path}/$backupLedgerFileName');
   try {
-    if (!await file.exists()) return const BackupNotEnrolled();
+    switch (await FileSystemEntity.type(file.path, followLinks: false)) {
+      case FileSystemEntityType.notFound:
+        return const BackupNotEnrolled();
+      case FileSystemEntityType.file:
+        break;
+      default:
+        // A link or a folder where the ledger should be: not "not set up", and not followed.
+        return const BackupEnrollmentUnresolved(
+          BackupEnrollmentProblem.unreadable,
+        );
+    }
   } on FileSystemException {
     return const BackupEnrollmentUnresolved(BackupEnrollmentProblem.unreadable);
   }
@@ -124,6 +136,9 @@ Future<BackupEnrollment> resolveBackupEnrollment({
     return const BackupEnrollmentUnresolved(
       BackupEnrollmentProblem.otherAccount,
     );
+  } on BackupLedgerAbsent {
+    // The file went away between the look and the open: nothing was created, so nothing is set up.
+    return const BackupNotEnrolled();
   } on Object {
     try {
       await ledger?.close();

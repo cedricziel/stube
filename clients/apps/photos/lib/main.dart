@@ -94,8 +94,8 @@ class StubeApp extends StatefulWidget {
   /// Optional signed-in Library content; production leaves it unset until loaded content exists.
   final Widget Function(AccountSession session)? libraryContentBuilder;
 
-  /// Opens the backup ledger file of an account; production has none yet, so a ledger file that
-  /// exists reads as unavailable rather than as "not set up".
+  /// Opens the backup ledger file of an account; none means `openExistingBackupLedger`, which
+  /// opens an existing ledger and never creates one. Tests inject their own.
   final OpenBackupLedger? openBackupLedger;
 
   /// Which theme to show; a test pins one.
