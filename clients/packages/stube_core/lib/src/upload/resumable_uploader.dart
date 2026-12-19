@@ -8,6 +8,7 @@ import 'package:stube_api/stube_api.dart';
 import 'abort.dart';
 import 'exchange.dart';
 import 'failure.dart';
+import 'presence.dart';
 import 'session.dart';
 import 'state_store.dart';
 import 'timeouts.dart';
@@ -30,7 +31,8 @@ const defaultUploadChunkBytes = 8 * 1024 * 1024;
 /// state for other content or with a path that is not the server's upload route is
 /// discarded, and the upload starts again under a new key. A body is never replayed.
 ///
-/// The presence check is sent once per call. When the token is refused, the client has
+/// The presence check is sent once per call, unless the caller passes the answer of a batch
+/// check ([checkPresence]) that covers the content. When the token is refused, the client has
 /// refreshed it once (or could not) and never replays a body, so the call returns
 /// [UploadFailureKind.authRetry] (or what the session probe makes of it), with the saved
 /// state kept; the next call uses the refreshed token. After an access token expires, the
@@ -119,6 +121,11 @@ class ResumableUploader {
   /// or an [UploadFailure]; a failure keeps what was saved.
   /// A hash or size out of range is [UploadFailureKind.invalidInput], before any request.
   ///
+  /// A [presence] answer that covers [blake3] stands in for the check, so no check is sent:
+  /// a hash it holds ends the call as [UploadAlreadyPresent], one it does not goes on to
+  /// the upload. How long such an answer can be trusted is the caller's decision; an answer
+  /// that does not cover [blake3] is ignored.
+  ///
   /// Completing [cancel] (normally) aborts the request in flight and returns
   /// [UploadFailureKind.cancelled] with the saved state kept. The one exception is an
   /// answer that reaches the call, within the abort grace, as a terminal success the
@@ -143,13 +150,14 @@ class ResumableUploader {
     required int size,
     required UploadSource source,
     Future<void>? cancel,
+    PresenceChecked? presence,
   }) async {
     if (!isValidUploadInput(blake3, size)) {
       return const UploadFailed(UploadFailureKind.invalidInput);
     }
     final caller = CancelSignal(cancel);
     try {
-      return await _run(itemKey, blake3, size, source, caller);
+      return await _run(itemKey, blake3, size, source, caller, presence);
     } on UploadStop catch (stop) {
       // What a retry could not use is forgotten: the upload is gone, the server stored
       // other content, or the server would never take this size.
@@ -164,6 +172,40 @@ class ResumableUploader {
       }
       if (stop.unauthenticated) return await _bySession(stop.failure, caller);
       return stop.failure;
+    }
+  }
+
+  /// Asks in one request which of [blake3] (64 lowercase hex digits each) the server holds
+  /// for the account, for up to [maxPresenceHashes] distinct hashes.
+  ///
+  /// Repeated hashes are asked once. More distinct hashes than that, or one that is not
+  /// well formed, is [UploadFailureKind.invalidInput] before any request; nothing to ask
+  /// sends nothing. The request is sent once, under the same deadline, abort and
+  /// refused-token rules as the check inside [upload], and it needs no store. An answer
+  /// that does not account for every hash asked, and only those, is a
+  /// [UploadFailureKind.contractViolation].
+  ///
+  /// The answer is a snapshot of the account's own holdings: content another account holds
+  /// reads as absent. It changes no state of the uploader.
+  Future<PresenceResult> checkPresence(
+    Iterable<String> blake3, {
+    Future<void>? cancel,
+  }) async {
+    final hashes = {...blake3}.toList();
+    if (hashes.length > maxPresenceHashes || !hashes.every(isValidBlake3Hex)) {
+      return const PresenceFailed(UploadFailed(UploadFailureKind.invalidInput));
+    }
+    if (hashes.isEmpty) return PresenceChecked(present: {}, absent: {});
+    final caller = CancelSignal(cancel);
+    try {
+      await Future<void>.microtask(() {});
+      return await _checkMany(hashes, caller);
+    } on UploadStop catch (stop) {
+      return PresenceFailed(
+        stop.unauthenticated
+            ? await _bySession(stop.failure, caller)
+            : stop.failure,
+      );
     }
   }
 
@@ -209,6 +251,7 @@ class ResumableUploader {
     int size,
     UploadSource source,
     CancelSignal cancel,
+    PresenceChecked? presence,
   ) async {
     // Lets a cancellation that is already complete be seen before the first request.
     await Future<void>.microtask(() {});
@@ -216,7 +259,9 @@ class ResumableUploader {
     await _settleAbandoned(itemKey, cancel);
     // Nothing is sent before the store is known to work.
     var state = await _load(itemKey, cancel);
-    final claimExpiresAt = await _checkPresent(blake3, cancel);
+    final claimExpiresAt = presence != null && presence.covers(blake3)
+        ? presence.present[blake3]
+        : await _checkPresent(blake3, cancel);
     if (claimExpiresAt != null) {
       return UploadAlreadyPresent(
         claimExpiresAt,
@@ -523,12 +568,36 @@ class ResumableUploader {
   /// body, a sign-out after a refusal that follows a refresh), and a `401` is the failure
   /// of the call, which the session probe then qualifies.
   Future<DateTime?> _checkPresent(String blake3, CancelSignal cancel) async {
+    final response = await _postCheck(
+      [blake3],
+      cancel,
+      (answer) => _presentIn(answer, blake3) != null,
+    );
+    return _presentIn(response, blake3);
+  }
+
+  Future<PresenceChecked> _checkMany(
+    List<String> hashes,
+    CancelSignal cancel,
+  ) async => _presenceIn(
+    await _postCheck(hashes, cancel, (answer) {
+      _presenceIn(answer, hashes);
+      return true;
+    }),
+    hashes,
+  );
+
+  Future<http.Response> _postCheck(
+    List<String> hashes,
+    CancelSignal cancel,
+    bool Function(http.Response answer) confirms,
+  ) async {
     cancel.check();
     final payload = utf8.encode(
-      jsonEncode(BlobCheckRequest(hashes: [blake3]).toJson()),
+      jsonEncode(BlobCheckRequest(hashes: hashes).toJson()),
     );
     final abort = _abortFor(cancel, _timeouts.request);
-    final response = await callUpload(
+    return callUpload(
       () => _client.send(
         'POST',
         '/api/v1/blobs/check',
@@ -541,26 +610,50 @@ class ResumableUploader {
         abortTrigger: abort.trigger,
       ),
       abort: abort,
-      confirmsSuccess: (answer) =>
-          _confirms(() => _presentIn(answer, blake3) != null),
+      confirmsSuccess: (answer) => _confirms(() => confirms(answer)),
     );
-    return _presentIn(response, blake3);
   }
 
-  static DateTime? _presentIn(http.Response response, String blake3) {
+  static BlobCheckResponse _decodeCheck(http.Response response) {
     if (response.statusCode != 200) refuseAnswer(response);
-    final BlobCheckResponse answer;
     try {
-      answer = BlobCheckResponse.fromJson(
+      return BlobCheckResponse.fromJson(
         jsonDecode(utf8.decode(response.bodyBytes)) as Map<String, dynamic>,
       );
     } on Object {
       throw violation;
     }
-    for (final present in answer.present) {
+  }
+
+  static DateTime? _presentIn(http.Response response, String blake3) {
+    for (final present in _decodeCheck(response).present) {
       if (present.blake3 == blake3) return present.expiresAt;
     }
     return null;
+  }
+
+  /// The answer for [asked], which must account for each of them once and for nothing else.
+  static PresenceChecked _presenceIn(
+    http.Response response,
+    List<String> asked,
+  ) {
+    final answer = _decodeCheck(response);
+    final present = <String, DateTime>{};
+    final absent = <String>{};
+    for (final held in answer.present) {
+      if (present.containsKey(held.blake3)) throw violation;
+      present[held.blake3] = held.expiresAt;
+    }
+    for (final hash in answer.absent) {
+      if (!absent.add(hash)) throw violation;
+    }
+    final all = {...present.keys, ...absent};
+    if (all.length != present.length + absent.length ||
+        all.length != asked.length ||
+        !all.containsAll(asked)) {
+      throw violation;
+    }
+    return PresenceChecked(present: present, absent: absent);
   }
 
   /// The size of the next append: [chunkBytes], capped at the server's `max-append-size`
