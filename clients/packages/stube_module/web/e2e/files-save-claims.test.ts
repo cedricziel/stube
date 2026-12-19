@@ -223,23 +223,18 @@ describe("Saving a share the app already uploaded, in the real Files bundle on h
       sentMethods().indexOf("uploads.take"),
     );
     expect(sentMethods().filter((m) => m === "uploads.take")).toHaveLength(1);
-    // Each file is created from its blob in the chosen folder, and nothing else is sent.
-    expect(world.created.map((c) => c.body)).toEqual([
-      {
+    // Files creates the two entries concurrently, so either request can arrive first.
+    const bodies = world.created.map((c) => c.body);
+    expect(bodies).toHaveLength(2);
+    for (const claim of [CLAIM, OTHER]) {
+      expect(bodies).toContainEqual({
         parent: REPORTS.id,
-        name: CLAIM.name,
-        blob: CLAIM.blake3,
+        name: claim.name,
+        blob: claim.blake3,
         media_type: "application/pdf",
         on_conflict: "rename",
-      },
-      {
-        parent: REPORTS.id,
-        name: OTHER.name,
-        blob: OTHER.blake3,
-        media_type: "application/pdf",
-        on_conflict: "rename",
-      },
-    ]);
+      });
+    }
     expect(
       world.created.every((c) => typeof c.key === "string" && c.key !== ""),
     ).toBe(true);
