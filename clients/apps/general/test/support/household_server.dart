@@ -87,6 +87,12 @@ class HouseholdServer {
   /// Whether the manifest authorizes the session for Files.
   bool filesAuthorized = true;
 
+  /// What Files declares in `surface.share_targets`.
+  List<Map<String, Object?>> filesShareTargets = [];
+
+  /// Other enabled modules the manifest lists after Files, as the server serves them.
+  final extraManifestModules = <Map<String, Object?>>[];
+
   /// The web contract range of Files' bundle in the manifest, or null for a module with no bundle.
   String? filesBundleContract = '^1';
 
@@ -144,7 +150,7 @@ class HouseholdServer {
           'open_with': [
             {'mime': '*/*', 'route': '/files/file/{id}'},
           ],
-          'share_targets': <Object>[],
+          'share_targets': filesShareTargets,
         },
         'bundle': filesBundleContract == null
             ? null
@@ -159,6 +165,7 @@ class HouseholdServer {
               },
         'content_reads': <String>[],
       },
+      ...extraManifestModules,
     ],
     'system_apps': <String>[],
   };

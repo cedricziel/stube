@@ -41,6 +41,15 @@ final class StagedCopy {
   final int size;
 }
 
+/// Uploads one hashed file, like `ResumableUploader.upload`.
+typedef UploadFile = Future<UploadResult> Function({
+  required String itemKey,
+  required String blake3,
+  required int size,
+  required UploadSource source,
+  Future<void>? cancel,
+});
+
 /// What stopped a share, for [shareProblemMessage].
 enum ShareProblem {
   /// A quota is used up: see [ShareUploadStopped.scope].
@@ -165,14 +174,7 @@ final class ShareUpload {
   final Future<void> Function() discard;
 
   /// Uploads one hashed file, like `ResumableUploader.upload`.
-  final Future<UploadResult> Function({
-    required String itemKey,
-    required String blake3,
-    required int size,
-    required UploadSource source,
-    Future<void>? cancel,
-  })
-  upload;
+  final UploadFile upload;
 
   final _prepared = <int, ({StagedCopy copy, String blake3})>{};
   final _done = <int, SharedUpload>{};
