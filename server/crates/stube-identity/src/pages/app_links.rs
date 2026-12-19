@@ -1,7 +1,8 @@
 //! The app-link association files (design.md §6) that let Android and iOS
 //! deliver the claimed `stube-app` redirect only to the signed Stube apps.
 //! Built once from `[identity.app_links]`; each iOS app is listed only for its
-//! own callback path, and a platform with no app answers 404 `not-found`.
+//! own callback path (the General app also for `/app/*` when `deep_links` is
+//! on), and a platform with no app answers 404 `not-found`.
 
 use axum::Router;
 use axum::body::Bytes;
@@ -11,7 +12,11 @@ use serde_json::{Value, json};
 use stube_sdk::problem::{CoreProblem, Problem};
 
 use crate::config::{AppLinksConfig, IosApp};
+use crate::oauth::clients::APP_GENERAL_CALLBACK_PATH;
 use crate::oauth::metadata::public_json;
+
+/// The web desktop's deep-link prefix (`<public_url>/app/<module>/<route>`).
+const APP_PATHS: &str = "/app/*";
 
 /// `/.well-known/assetlinks.json` and `/.well-known/apple-app-site-association`
 /// for `links` (404 for every platform when `None`).
@@ -46,6 +51,9 @@ fn assetlinks(links: &AppLinksConfig) -> Option<Value> {
 
 /// One entry per iOS app, naming only that app for its own callback path.
 ///
+/// With `deep_links` on, the General app's entry also lists [`APP_PATHS`];
+/// no other app's entry changes.
+///
 /// The iOS 13+ format only: Apple advises against mixing it with the legacy
 /// `appID`/`paths` keys (TN3155), and the apps need iOS 13.
 fn aasa(links: &AppLinksConfig) -> Option<Value> {
@@ -54,9 +62,13 @@ fn aasa(links: &AppLinksConfig) -> Option<Value> {
         .iter()
         .filter_map(|app| {
             app.ios.as_ref().map(|ios| {
+                let mut components = vec![json!({"/": app.callback_path})];
+                if links.deep_links && app.callback_path == APP_GENERAL_CALLBACK_PATH {
+                    components.push(json!({"/": APP_PATHS}));
+                }
                 json!({
                     "appIDs": [ios.app_id()],
-                    "components": [{"/": app.callback_path}],
+                    "components": components,
                 })
             })
         })

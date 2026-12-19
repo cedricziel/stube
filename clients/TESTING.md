@@ -235,6 +235,23 @@ The widget tests cover the shell with a fake server (`clients/apps/general/test/
 - [ ] **Signed out** — run the link while signed out, then sign in: nothing opens, whatever the time between. Run it while signed in and switch households before it settles: nothing opens in the new household.
 - [ ] **iOS prompt** — note whether iOS asks to open Hub from Shortcuts and from Safari, and update `docs/general-links.md` if it does.
 
+## General tapped links (iOS, mobile-apps 26.1f)
+
+The widget tests cover the shell with a fake server (`scheme_link_test.dart`, group `universal link`), `ios/RunnerTests/PrivateLinkTests.swift` covers the inbox and the activity router on the host, and `SceneDelegate`, `AppDelegate` and `PrivateLinkInbox` are only type-checked. These need a real iPhone, your own signed build with `applinks:<your server>` added to `Runner.entitlements`, and a server with `deep_links = true` (steps in `docs/general-links.md`):
+
+- [ ] **Association** — after install, `curl https://<your server>/.well-known/apple-app-site-association` lists `/app/*` and the callback path under Hub's entry. In Notes, a pasted `https://<your server>/app/files/folder/<id>` shows the Hub banner or opens Hub when tapped.
+- [ ] **Cold tap** — force-quit Hub, tap that link in Notes: Hub starts and shows the folder in the Files tab, once.
+- [ ] **Warm tap** — with Hub on **Settings → Modules**, tap it again from Notes: Settings closes and Files shows the folder. Repeat with Hub in the background.
+- [ ] **Unsupported page** — tap `https://<your server>/app/photos` (or Files trash): the page opens in Safari on that server and does not return to Hub. Note whether iOS shows the Hub banner on that page.
+- [ ] **No loop** — repeat the tap three times quickly: Safari opens each time and Hub never takes the link back.
+- [ ] **Another server** — a `/app/…` link on a second associated domain opens Safari on that domain and moves nothing in Files.
+- [ ] **Denied** — a link to a folder in another household, or with Files turned off: Hub shows a notice, Files stays, Safari does not open.
+- [ ] **Sign-in is untouched** — sign out and in again through the browser sheet: sign-in finishes, and no link opens by itself. Do it once with a link waiting in Notes.
+- [ ] **Signed out** — tap a link while signed out: Hub shows sign-in; after sign-in more than a minute later nothing opens.
+- [ ] **Not opted in** — with `deep_links` off, or on the App Store build, a tapped link opens Safari.
+- [ ] **Flutter route** — on a cold tap, confirm Hub opens on its normal first page with no error banner in a debug build (`FlutterDeepLinkingEnabled` is false and the app ignores system routes).
+- [ ] **Safari choice** — long-press a link and choose **Open in Safari**: later taps on that domain stay in Safari. Reset it by long-pressing and choosing **Open in Hub**.
+
 ## Getting an internal Photos build
 
 Open Actions, choose "iOS signed archives" and Run workflow on `main`. Set app

@@ -1300,6 +1300,29 @@ class $ImportItemsTable extends ImportItems
     type: DriftSqlType.string,
     requiredDuringInsert: false,
   );
+  static const VerificationMeta _createParentMeta = const VerificationMeta(
+    'createParent',
+  );
+  @override
+  late final GeneratedColumn<String> createParent = GeneratedColumn<String>(
+    'create_parent',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _blobMissesMeta = const VerificationMeta(
+    'blobMisses',
+  );
+  @override
+  late final GeneratedColumn<int> blobMisses = GeneratedColumn<int>(
+    'blob_misses',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(0),
+  );
   @override
   List<GeneratedColumn> get $columns => [
     id,
@@ -1324,6 +1347,8 @@ class $ImportItemsTable extends ImportItems
     attempts,
     nextAttemptAt,
     keyReplaced,
+    createParent,
+    blobMisses,
   ];
   @override
   String get aliasedName => _alias ?? actualTableName;
@@ -1496,6 +1521,21 @@ class $ImportItemsTable extends ImportItems
         ),
       );
     }
+    if (data.containsKey('create_parent')) {
+      context.handle(
+        _createParentMeta,
+        createParent.isAcceptableOrUnknown(
+          data['create_parent']!,
+          _createParentMeta,
+        ),
+      );
+    }
+    if (data.containsKey('blob_misses')) {
+      context.handle(
+        _blobMissesMeta,
+        blobMisses.isAcceptableOrUnknown(data['blob_misses']!, _blobMissesMeta),
+      );
+    }
     return context;
   }
 
@@ -1593,6 +1633,14 @@ class $ImportItemsTable extends ImportItems
         DriftSqlType.string,
         data['${effectivePrefix}key_replaced'],
       ),
+      createParent: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}create_parent'],
+      ),
+      blobMisses: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}blob_misses'],
+      )!,
     );
   }
 
@@ -1670,6 +1718,15 @@ class ImportItemRow extends DataClass implements Insertable<ImportItemRow> {
   /// The last deliberate key replacement or restage, as a fixed code such as
   /// `add_key:album_changed`; empty while every key is its first.
   final String? keyReplaced;
+
+  /// The landing folder the keys of the create requests were last claimed for:
+  /// the parent in their bodies. A body is fixed per key, so a key is never used
+  /// for another parent; null until a create is first claimed.
+  final String? createParent;
+
+  /// How often the server said the item's blob is missing after the app
+  /// believed it was uploaded (a `404` of the create, folder fine).
+  final int blobMisses;
   const ImportItemRow({
     required this.id,
     required this.batchId,
@@ -1693,6 +1750,8 @@ class ImportItemRow extends DataClass implements Insertable<ImportItemRow> {
     required this.attempts,
     this.nextAttemptAt,
     this.keyReplaced,
+    this.createParent,
+    required this.blobMisses,
   });
   @override
   Map<String, Expression> toColumns(bool nullToAbsent) {
@@ -1739,6 +1798,10 @@ class ImportItemRow extends DataClass implements Insertable<ImportItemRow> {
     if (!nullToAbsent || keyReplaced != null) {
       map['key_replaced'] = Variable<String>(keyReplaced);
     }
+    if (!nullToAbsent || createParent != null) {
+      map['create_parent'] = Variable<String>(createParent);
+    }
+    map['blob_misses'] = Variable<int>(blobMisses);
     return map;
   }
 
@@ -1786,6 +1849,10 @@ class ImportItemRow extends DataClass implements Insertable<ImportItemRow> {
       keyReplaced: keyReplaced == null && nullToAbsent
           ? const Value.absent()
           : Value(keyReplaced),
+      createParent: createParent == null && nullToAbsent
+          ? const Value.absent()
+          : Value(createParent),
+      blobMisses: Value(blobMisses),
     );
   }
 
@@ -1817,6 +1884,8 @@ class ImportItemRow extends DataClass implements Insertable<ImportItemRow> {
       attempts: serializer.fromJson<int>(json['attempts']),
       nextAttemptAt: serializer.fromJson<int?>(json['nextAttemptAt']),
       keyReplaced: serializer.fromJson<String?>(json['keyReplaced']),
+      createParent: serializer.fromJson<String?>(json['createParent']),
+      blobMisses: serializer.fromJson<int>(json['blobMisses']),
     );
   }
   @override
@@ -1845,6 +1914,8 @@ class ImportItemRow extends DataClass implements Insertable<ImportItemRow> {
       'attempts': serializer.toJson<int>(attempts),
       'nextAttemptAt': serializer.toJson<int?>(nextAttemptAt),
       'keyReplaced': serializer.toJson<String?>(keyReplaced),
+      'createParent': serializer.toJson<String?>(createParent),
+      'blobMisses': serializer.toJson<int>(blobMisses),
     };
   }
 
@@ -1871,6 +1942,8 @@ class ImportItemRow extends DataClass implements Insertable<ImportItemRow> {
     int? attempts,
     Value<int?> nextAttemptAt = const Value.absent(),
     Value<String?> keyReplaced = const Value.absent(),
+    Value<String?> createParent = const Value.absent(),
+    int? blobMisses,
   }) => ImportItemRow(
     id: id ?? this.id,
     batchId: batchId ?? this.batchId,
@@ -1898,6 +1971,8 @@ class ImportItemRow extends DataClass implements Insertable<ImportItemRow> {
         ? nextAttemptAt.value
         : this.nextAttemptAt,
     keyReplaced: keyReplaced.present ? keyReplaced.value : this.keyReplaced,
+    createParent: createParent.present ? createParent.value : this.createParent,
+    blobMisses: blobMisses ?? this.blobMisses,
   );
   ImportItemRow copyWithCompanion(ImportItemsCompanion data) {
     return ImportItemRow(
@@ -1937,6 +2012,12 @@ class ImportItemRow extends DataClass implements Insertable<ImportItemRow> {
       keyReplaced: data.keyReplaced.present
           ? data.keyReplaced.value
           : this.keyReplaced,
+      createParent: data.createParent.present
+          ? data.createParent.value
+          : this.createParent,
+      blobMisses: data.blobMisses.present
+          ? data.blobMisses.value
+          : this.blobMisses,
     );
   }
 
@@ -1964,7 +2045,9 @@ class ImportItemRow extends DataClass implements Insertable<ImportItemRow> {
           ..write('albumAdded: $albumAdded, ')
           ..write('attempts: $attempts, ')
           ..write('nextAttemptAt: $nextAttemptAt, ')
-          ..write('keyReplaced: $keyReplaced')
+          ..write('keyReplaced: $keyReplaced, ')
+          ..write('createParent: $createParent, ')
+          ..write('blobMisses: $blobMisses')
           ..write(')'))
         .toString();
   }
@@ -1993,6 +2076,8 @@ class ImportItemRow extends DataClass implements Insertable<ImportItemRow> {
     attempts,
     nextAttemptAt,
     keyReplaced,
+    createParent,
+    blobMisses,
   ]);
   @override
   bool operator ==(Object other) =>
@@ -2019,7 +2104,9 @@ class ImportItemRow extends DataClass implements Insertable<ImportItemRow> {
           other.albumAdded == this.albumAdded &&
           other.attempts == this.attempts &&
           other.nextAttemptAt == this.nextAttemptAt &&
-          other.keyReplaced == this.keyReplaced);
+          other.keyReplaced == this.keyReplaced &&
+          other.createParent == this.createParent &&
+          other.blobMisses == this.blobMisses);
 }
 
 class ImportItemsCompanion extends UpdateCompanion<ImportItemRow> {
@@ -2045,6 +2132,8 @@ class ImportItemsCompanion extends UpdateCompanion<ImportItemRow> {
   final Value<int> attempts;
   final Value<int?> nextAttemptAt;
   final Value<String?> keyReplaced;
+  final Value<String?> createParent;
+  final Value<int> blobMisses;
   final Value<int> rowid;
   const ImportItemsCompanion({
     this.id = const Value.absent(),
@@ -2069,6 +2158,8 @@ class ImportItemsCompanion extends UpdateCompanion<ImportItemRow> {
     this.attempts = const Value.absent(),
     this.nextAttemptAt = const Value.absent(),
     this.keyReplaced = const Value.absent(),
+    this.createParent = const Value.absent(),
+    this.blobMisses = const Value.absent(),
     this.rowid = const Value.absent(),
   });
   ImportItemsCompanion.insert({
@@ -2094,6 +2185,8 @@ class ImportItemsCompanion extends UpdateCompanion<ImportItemRow> {
     this.attempts = const Value.absent(),
     this.nextAttemptAt = const Value.absent(),
     this.keyReplaced = const Value.absent(),
+    this.createParent = const Value.absent(),
+    this.blobMisses = const Value.absent(),
     this.rowid = const Value.absent(),
   }) : id = Value(id),
        batchId = Value(batchId),
@@ -2127,6 +2220,8 @@ class ImportItemsCompanion extends UpdateCompanion<ImportItemRow> {
     Expression<int>? attempts,
     Expression<int>? nextAttemptAt,
     Expression<String>? keyReplaced,
+    Expression<String>? createParent,
+    Expression<int>? blobMisses,
     Expression<int>? rowid,
   }) {
     return RawValuesInsertable({
@@ -2152,6 +2247,8 @@ class ImportItemsCompanion extends UpdateCompanion<ImportItemRow> {
       if (attempts != null) 'attempts': attempts,
       if (nextAttemptAt != null) 'next_attempt_at': nextAttemptAt,
       if (keyReplaced != null) 'key_replaced': keyReplaced,
+      if (createParent != null) 'create_parent': createParent,
+      if (blobMisses != null) 'blob_misses': blobMisses,
       if (rowid != null) 'rowid': rowid,
     });
   }
@@ -2179,6 +2276,8 @@ class ImportItemsCompanion extends UpdateCompanion<ImportItemRow> {
     Value<int>? attempts,
     Value<int?>? nextAttemptAt,
     Value<String?>? keyReplaced,
+    Value<String?>? createParent,
+    Value<int>? blobMisses,
     Value<int>? rowid,
   }) {
     return ImportItemsCompanion(
@@ -2204,6 +2303,8 @@ class ImportItemsCompanion extends UpdateCompanion<ImportItemRow> {
       attempts: attempts ?? this.attempts,
       nextAttemptAt: nextAttemptAt ?? this.nextAttemptAt,
       keyReplaced: keyReplaced ?? this.keyReplaced,
+      createParent: createParent ?? this.createParent,
+      blobMisses: blobMisses ?? this.blobMisses,
       rowid: rowid ?? this.rowid,
     );
   }
@@ -2277,6 +2378,12 @@ class ImportItemsCompanion extends UpdateCompanion<ImportItemRow> {
     if (keyReplaced.present) {
       map['key_replaced'] = Variable<String>(keyReplaced.value);
     }
+    if (createParent.present) {
+      map['create_parent'] = Variable<String>(createParent.value);
+    }
+    if (blobMisses.present) {
+      map['blob_misses'] = Variable<int>(blobMisses.value);
+    }
     if (rowid.present) {
       map['rowid'] = Variable<int>(rowid.value);
     }
@@ -2308,6 +2415,8 @@ class ImportItemsCompanion extends UpdateCompanion<ImportItemRow> {
           ..write('attempts: $attempts, ')
           ..write('nextAttemptAt: $nextAttemptAt, ')
           ..write('keyReplaced: $keyReplaced, ')
+          ..write('createParent: $createParent, ')
+          ..write('blobMisses: $blobMisses, ')
           ..write('rowid: $rowid')
           ..write(')'))
         .toString();
@@ -3422,6 +3531,8 @@ typedef $$ImportItemsTableCreateCompanionBuilder =
       Value<int> attempts,
       Value<int?> nextAttemptAt,
       Value<String?> keyReplaced,
+      Value<String?> createParent,
+      Value<int> blobMisses,
       Value<int> rowid,
     });
 typedef $$ImportItemsTableUpdateCompanionBuilder =
@@ -3448,6 +3559,8 @@ typedef $$ImportItemsTableUpdateCompanionBuilder =
       Value<int> attempts,
       Value<int?> nextAttemptAt,
       Value<String?> keyReplaced,
+      Value<String?> createParent,
+      Value<int> blobMisses,
       Value<int> rowid,
     });
 
@@ -3567,6 +3680,16 @@ class $$ImportItemsTableFilterComposer
 
   ColumnFilters<String> get keyReplaced => $composableBuilder(
     column: $table.keyReplaced,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get createParent => $composableBuilder(
+    column: $table.createParent,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get blobMisses => $composableBuilder(
+    column: $table.blobMisses,
     builder: (column) => ColumnFilters(column),
   );
 }
@@ -3689,6 +3812,16 @@ class $$ImportItemsTableOrderingComposer
     column: $table.keyReplaced,
     builder: (column) => ColumnOrderings(column),
   );
+
+  ColumnOrderings<String> get createParent => $composableBuilder(
+    column: $table.createParent,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get blobMisses => $composableBuilder(
+    column: $table.blobMisses,
+    builder: (column) => ColumnOrderings(column),
+  );
 }
 
 class $$ImportItemsTableAnnotationComposer
@@ -3779,6 +3912,16 @@ class $$ImportItemsTableAnnotationComposer
     column: $table.keyReplaced,
     builder: (column) => column,
   );
+
+  GeneratedColumn<String> get createParent => $composableBuilder(
+    column: $table.createParent,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get blobMisses => $composableBuilder(
+    column: $table.blobMisses,
+    builder: (column) => column,
+  );
 }
 
 class $$ImportItemsTableTableManager
@@ -3834,6 +3977,8 @@ class $$ImportItemsTableTableManager
                 Value<int> attempts = const Value.absent(),
                 Value<int?> nextAttemptAt = const Value.absent(),
                 Value<String?> keyReplaced = const Value.absent(),
+                Value<String?> createParent = const Value.absent(),
+                Value<int> blobMisses = const Value.absent(),
                 Value<int> rowid = const Value.absent(),
               }) => ImportItemsCompanion(
                 id: id,
@@ -3858,6 +4003,8 @@ class $$ImportItemsTableTableManager
                 attempts: attempts,
                 nextAttemptAt: nextAttemptAt,
                 keyReplaced: keyReplaced,
+                createParent: createParent,
+                blobMisses: blobMisses,
                 rowid: rowid,
               ),
           createCompanionCallback:
@@ -3884,6 +4031,8 @@ class $$ImportItemsTableTableManager
                 Value<int> attempts = const Value.absent(),
                 Value<int?> nextAttemptAt = const Value.absent(),
                 Value<String?> keyReplaced = const Value.absent(),
+                Value<String?> createParent = const Value.absent(),
+                Value<int> blobMisses = const Value.absent(),
                 Value<int> rowid = const Value.absent(),
               }) => ImportItemsCompanion.insert(
                 id: id,
@@ -3908,6 +4057,8 @@ class $$ImportItemsTableTableManager
                 attempts: attempts,
                 nextAttemptAt: nextAttemptAt,
                 keyReplaced: keyReplaced,
+                createParent: createParent,
+                blobMisses: blobMisses,
                 rowid: rowid,
               ),
           withReferenceMapper: (p0) => p0

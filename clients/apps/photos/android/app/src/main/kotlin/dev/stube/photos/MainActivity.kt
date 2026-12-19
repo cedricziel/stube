@@ -7,6 +7,7 @@ class MainActivity : FlutterActivity() {
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         flutterEngine.plugins.add(MediaStoreBridgePlugin())
+        flutterEngine.plugins.add(PhotoSavePlugin())
         flutterEngine.plugins.add(StagingSpacePlugin())
     }
 }

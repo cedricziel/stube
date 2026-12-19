@@ -6,26 +6,37 @@ import 'package:flutter/services.dart';
 ///
 /// It keeps no history. The newest link replaces an older one that nobody took yet; a link equal
 /// to the one waiting or being checked is the same link and is dropped; a link nobody takes
-/// within [lifetime], or that was waiting when [clear] ran, opens nothing. The text of a link is
-/// never logged or shown from here.
+/// within [lifetime], or that was waiting when [clear] ran, opens nothing. A link that was handed
+/// to the browser is not accepted again for [loopWindow], so a link that the system sends straight
+/// back to the app cannot bounce between the two. The text of a link is never logged or shown
+/// from here.
 class IncomingLinks extends ChangeNotifier {
   /// Creates an empty slot; a test passes its own [now].
   IncomingLinks({
     this.lifetime = const Duration(seconds: 60),
+    this.loopWindow = const Duration(seconds: 10),
     DateTime Function()? now,
   }) : _now = now ?? DateTime.now;
 
   /// How long a link may wait for a signed-in shell with its modules loaded.
   final Duration lifetime;
 
+  /// How long a link that went to the browser stays refused if it comes back.
+  final Duration loopWindow;
+
   final DateTime Function() _now;
   String? _waiting;
   DateTime? _arrivedAt;
   String? _checking;
+  String? _browsed;
+  DateTime? _browsedAt;
 
-  /// Offers [link]. Returns false when it is the link that already waits or is being checked.
+  /// Offers [link]. Returns false when it is the link that already waits, is being checked or
+  /// just went to the browser.
   bool offer(String link) {
-    if (link == _waiting || link == _checking) return false;
+    if (link == _waiting || link == _checking || _justBrowsed(link)) {
+      return false;
+    }
     _waiting = link;
     _arrivedAt = _now();
     notifyListeners();
@@ -46,6 +57,20 @@ class IncomingLinks extends ChangeNotifier {
     return link;
   }
 
+  bool _justBrowsed(String link) {
+    final at = _browsedAt;
+    return link == _browsed &&
+        at != null &&
+        _now().difference(at) <= loopWindow;
+  }
+
+  /// [link] was handed to the browser: if the system sends it straight back, it is not a new
+  /// link.
+  void browsed(String link) {
+    _browsed = link;
+    _browsedAt = _now();
+  }
+
   /// The check of [link] ended, whatever came of it.
   void done(String link) {
     if (_checking == link) _checking = null;
@@ -57,6 +82,8 @@ class IncomingLinks extends ChangeNotifier {
     _waiting = null;
     _arrivedAt = null;
     _checking = null;
+    _browsed = null;
+    _browsedAt = null;
   }
 }
 

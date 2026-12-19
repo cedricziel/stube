@@ -306,6 +306,45 @@ The app SHALL share an album, or a single photo or video through Photos' asset l
 - **WHEN** the platform does not say whether the person picked a destination
 - **THEN** the app does not claim a copy was sent, and the temporary file is deleted
 
+### Requirement: Save to device
+
+The app SHALL let the person save the original of a photo open in the Library viewer to this device's photo library as the unchanged file, only after an explicit action, and SHALL ask the platform for no more than permission to add.
+
+#### Scenario: Save the original
+
+- **WHEN** the person chooses "Save to device" and agrees
+- **THEN** the original file, metadata included, is added to the device's photo library, nothing is sent to anyone, no link is created, and the app says it was saved
+
+#### Scenario: Saving again
+
+- **WHEN** the person already saved this photo with this account in this run of the app and chooses it again
+- **THEN** the app says another copy will be added and adds it only after they agree; the photo library is not read to find out, and another account or server is not told
+
+#### Scenario: Device refuses
+
+- **WHEN** the device refuses the copy because adding is not allowed, there is no space, or the file type cannot be stored
+- **THEN** nothing is saved, no smaller rendition is saved instead, the app says why, and the temporary file is deleted
+
+#### Scenario: Save interrupted before the hand-over
+
+- **WHEN** the person cancels, leaves the photo, or the signed-in account changes while the original is downloaded or the permission is asked
+- **THEN** nothing is saved, the freshness of the request is checked again after the permission answer and before the copy is handed to the device, and the temporary file is deleted
+
+#### Scenario: Copy handed to the device
+
+- **WHEN** the copy has been handed to the device's photo library
+- **THEN** Cancel and a second save are not offered until the device answers, and the app never reports "nothing saved" for an answer that does not say whether it landed
+
+#### Scenario: No partial photo
+
+- **WHEN** the device runs out of space or a write fails while the copy is stored
+- **THEN** no partial photo is left visible in the library: the platform stores the whole original or nothing
+
+#### Scenario: Add-only access
+
+- **WHEN** the person saves a photo
+- **THEN** iOS is asked only for add access, with no read access to the library, and Android needs no storage permission on the supported versions
+
 ### Requirement: Backup state in the library
 
 Items whose backing file came from this phone SHALL show a "from this phone" marker, and the Photos app SHALL offer a "Not backed up" view listing local assets that are not yet backed up.

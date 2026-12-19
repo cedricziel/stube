@@ -242,6 +242,15 @@ Requires: client-architecture group 38 ("Public share page")
 - [x] 30.4 Implement phone selection by long press and an action sheet for the selection; prove with `long_press_selects_and_opens_action_sheet`
 - [x] 30.5 List only authorized modules with built web bundles in "Open with"; prove with `hides_unbuilt_and_unauthorized_openers_but_keeps_files_preview`, `explicit_audio_preview_uses_the_files_content_route` and `falls_back_to_files_when_music_advertises_without_a_bundle`
 
+## 39. Web UI: save shared files
+
+Requires: files group 29 ("Web UI: upload, drag and drop, keyboard"), files group 30 ("Web UI: open-with, sharing, link mode, phone layout").
+
+- [x] 39.1 Extract the folder browser of `MoveDialog` into `FolderPicker` with no change in behaviour; prove with the existing `move-to.test.ts` cases passing unchanged (they cover a destination without `edit`, spaces and a failed listing)
+- [ ] 39.2 Give each upload item one `Idempotency-Key` for its create, kept across retries after a lost answer and renewed after a definitive one, and let `UploadQueue.add` answer the ids it queued; prove with `lost_create_answer_is_retried_with_the_same_key` and `refused_create_is_retried_with_a_fresh_key`
+- [ ] 39.3 Implement `/save` (D28): list the shared files, pick a folder with `FolderPicker`, check the folder and `edit` again before queuing, and save through the upload queue, with cancel, read-only and external folders, lost access, same names, double activation and an empty share handled; prove with `save_shared_pdf_creates_it_in_the_chosen_folder` (including an axe check without violations), `cancel_sends_nothing`, `viewer_and_external_folders_cannot_be_saved_to`, `access_lost_after_choosing_uploads_nothing`, `deleted_folder_uploads_nothing`, `same_name_is_renamed_not_replaced`, `second_save_activation_is_ignored` and `no_share_intent_offers_open_files`; add "Save shared files" to `docs/general-modules.md`
+- [ ] 39.4 Recover from refused files: a failed file shows its reason, "Try again" and, for all failed files, "Choose another folder" that sends only them to the next folder; prove with `refused_file_offers_try_again_and_another_folder` and `try_again_after_lost_create_makes_one_file`; extend the guide
+
 ## 31. OpenAPI and Dart client
 
 Requires: api-gateway group 17 ("Client generation, stube_core switch, CI (scopes `sdk`, `ci`)").
