@@ -52,9 +52,11 @@ class PhotosBackupStatusController {
   PhotosBackupStatus? _ledgerStatus;
   RunProgress? _run;
 
-  // Reads are numbered when they start. One that started before the last run ended saw the
-  // ledger with the run still going and is dropped; the read that follows the end replaces it.
+  // Reads are numbered when they start. One that ends after a newer one was applied is older
+  // than what is shown, and one that started before the last run ended saw the ledger with the
+  // run still going: both are dropped.
   var _reads = 0;
+  var _appliedRead = 0;
   var _firstReadAfterRun = 0;
 
   // Whether a run has ended and the read that follows it has not been applied yet.
@@ -91,8 +93,8 @@ class PhotosBackupStatusController {
     if (report.isFinal) unawaited(refresh());
   }
 
-  /// Reads the ledger again. A read that ends after [dispose], or that began before the last run
-  /// ended, is dropped.
+  /// Reads the ledger again. A read that ends after [dispose], after a newer read was shown, or
+  /// that began before the last run ended, is dropped.
   Future<void> refresh() async {
     if (_disposed) return;
     final ticket = ++_reads;
@@ -106,7 +108,10 @@ class PhotosBackupStatusController {
     } on Object {
       next = PhotosBackupStatus(phase: PhotosBackupPhase.unreadable);
     }
-    if (_disposed || ticket < _firstReadAfterRun) return;
+    if (_disposed || ticket < _appliedRead || ticket < _firstReadAfterRun) {
+      return;
+    }
+    _appliedRead = ticket;
     _awaitingRead = false;
     _retryError = false;
     _ledgerStatus = next;
@@ -205,21 +210,38 @@ class PhotosBackupStatusController {
 
   PhotosBackupStatus _ended(RunProgress run, PhotosBackupStatus base) {
     final reason = run.stopReason;
-    if (reason == 'error') {
+    final hold = reason == null ? null : PhotosBackupHold.fromCode(reason);
+    // A pause the ledger remembers (a full store, with its recheck time) says more than the code.
+    if (base.phase == PhotosBackupPhase.paused) {
       return base.withRun(
         phase: base.phase,
         hold: base.hold,
-        lastRunError: true,
+        lastRunError: reason == 'error',
       );
     }
-    final hold = reason == null ? null : PhotosBackupHold.fromCode(reason);
-    // A pause the ledger remembers (a full store, with its recheck time) says more than the code.
-    if (hold == null || base.phase == PhotosBackupPhase.paused) return base;
+    if (hold != null) {
+      return base.withRun(
+        phase: hold.needsPerson
+            ? PhotosBackupPhase.paused
+            : PhotosBackupPhase.waiting,
+        hold: hold,
+      );
+    }
+    final error = reason == 'error';
+    if (reason == null || base.phase == PhotosBackupPhase.unreadable) {
+      return base.withRun(phase: base.phase, hold: base.hold);
+    }
+    // The run stopped for a reason this screen has no words for, so nothing says the backup is
+    // done. Until the ledger has been read again, what it said before the run is no evidence
+    // either; afterwards it is, unless it would call a stopped run up to date.
+    final callsItDone =
+        base.phase == PhotosBackupPhase.idle &&
+        base.failedCount == 0 &&
+        base.waitingCount == 0;
+    final known = !_awaitingRead && !callsItDone;
     return base.withRun(
-      phase: hold.needsPerson
-          ? PhotosBackupPhase.paused
-          : PhotosBackupPhase.waiting,
-      hold: hold,
+      phase: known ? base.phase : PhotosBackupPhase.unknown,
+      lastRunError: error,
     );
   }
 

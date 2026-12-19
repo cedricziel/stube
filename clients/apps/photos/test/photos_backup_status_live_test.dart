@@ -11,6 +11,7 @@ import 'package:drift/drift.dart'
     show
         ApplyInterceptor,
         QueryExecutor,
+        QueryExecutorUser,
         QueryInterceptor,
         TransactionExecutor,
         driftRuntimeOptions;
@@ -89,6 +90,24 @@ final class _Reads extends QueryInterceptor {
 
   /// Holds the read with this index (counted from 0) when it has read everything.
   Completer<void> holdRead(int index) => _held[index] = Completer<void>();
+
+  Completer<void>? _opening;
+
+  /// Holds the next transaction before it takes the connection, so a later one can go first.
+  Completer<void> holdNextOpen() => _opening = Completer<void>();
+
+  @override
+  Future<bool> ensureOpen(
+    QueryExecutor executor,
+    QueryExecutorUser user,
+  ) async {
+    final hold = _opening;
+    if (hold != null && executor is TransactionExecutor) {
+      _opening = null;
+      await hold.future;
+    }
+    return super.ensureOpen(executor, user);
+  }
 
   @override
   Future<List<Map<String, Object?>>> runSelect(
@@ -369,6 +388,150 @@ void main() {
 
       expect(now().waitingCount, 3);
       expect(counts, [1, 3]);
+    });
+
+    group('while the read after the end is held, after a clean scan', () {
+      // A ledger that says "up to date": one item done and a run that took everything.
+      Future<void> cleanScan() async {
+        await scanned(['A']);
+        const key = AssetKey(
+          deviceId: 'dev-1',
+          localId: 'A',
+          resource: 'photo',
+        );
+        await ledger.markHashing(key);
+        await ledger.recordHash(key, blake3: 'a' * 64, size: 10);
+        await ledger.markUploading(key);
+        await ledger.markLinking(key);
+        await ledger.markDone(key, fileId: 'stube:files:file:1', fileName: 'A');
+        await completedRun();
+        await controller.refresh();
+        expect(now().isClean, isTrue);
+      }
+
+      for (final reason in [
+        'cancelled',
+        'account-switched',
+        'files-unreachable',
+        'error',
+      ]) {
+        test(
+          'a_${reason.replaceAll('-', '_')}_end_is_not_up_to_date',
+          () async {
+            await cleanScan();
+            final read = reads.holdRead(reads.reads);
+            controller.runObserver(_p(found: 1, total: 1, active: 1));
+
+            controller.runObserver(_end(1, stop: reason, total: 1));
+            await pumpEventQueue();
+
+            expect(reads.reads, 2, reason: 'the read after the end is held');
+            expect(now().isClean, isFalse);
+            expect(now().phase, PhotosBackupPhase.unknown);
+            expect(now().progress, isNull);
+            expect(now().lastRunError, reason == 'error');
+            read.complete();
+          },
+        );
+      }
+
+      test('a_known_hold_is_shown_at_once', () async {
+        await cleanScan();
+        final read = reads.holdRead(reads.reads);
+        controller.runObserver(_p(found: 1, total: 1, active: 1));
+
+        controller.runObserver(_end(1, stop: 'waiting-for-wifi', total: 1));
+        await pumpEventQueue();
+
+        expect(now().phase, PhotosBackupPhase.waiting);
+        expect(now().hold, PhotosBackupHold.waitingForWifi);
+        expect(now().isClean, isFalse);
+        read.complete();
+      });
+
+      test('a_run_that_took_everything_keeps_the_run_until_the_read', () async {
+        await cleanScan();
+        final read = reads.holdRead(reads.reads);
+        controller.runObserver(_p(found: 1, total: 1, done: 1));
+        final shown = now();
+
+        controller.runObserver(_end(1, done: 1, total: 1));
+        await pumpEventQueue();
+
+        expect(now(), same(shown));
+        read.complete();
+        await pumpEventQueue();
+        expect(now().phase, PhotosBackupPhase.idle);
+        expect(now().isClean, isTrue);
+      });
+
+      test(
+        'a_ledger_that_still_says_clean_cannot_call_a_stopped_run_done',
+        () async {
+          await cleanScan();
+          controller.runObserver(_p(found: 1, total: 1, active: 1));
+
+          controller.runObserver(_end(1, stop: 'cancelled', total: 1));
+          await Future<void>.delayed(const Duration(milliseconds: 20));
+
+          expect(reads.reads, 2, reason: 'the read after the end is applied');
+          expect(now().isClean, isFalse);
+          expect(now().phase, PhotosBackupPhase.unknown);
+        },
+      );
+
+      test('the_read_then_says_what_the_ledger_knows', () async {
+        await cleanScan();
+        final read = reads.holdRead(reads.reads);
+        await completedRun(stopReason: 'error');
+        controller.runObserver(_p(found: 1, total: 1, active: 1));
+        controller.runObserver(_end(1, stop: 'error', total: 1));
+        await pumpEventQueue();
+
+        read.complete();
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+
+        expect(now().lastRunError, isTrue);
+        expect(now().isClean, isFalse);
+        expect(now().phase, PhotosBackupPhase.unknown);
+      });
+    });
+
+    test('counts_from_before_the_run_are_not_shown_as_what_is_left', () async {
+      await scanned(['A', 'B']);
+      await completedRun();
+      await controller.refresh();
+      expect(now().phase, PhotosBackupPhase.idle);
+      expect(now().waitingCount, 2);
+      final read = reads.holdRead(reads.reads);
+      controller.runObserver(_p(found: 2, total: 2, active: 1));
+
+      controller.runObserver(_end(1, stop: 'cancelled', total: 2));
+      await pumpEventQueue();
+
+      expect(now().phase, PhotosBackupPhase.unknown);
+      read.complete();
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      expect(now().phase, PhotosBackupPhase.idle, reason: 'the read says so');
+      expect(now().waitingCount, 2);
+    });
+
+    test('an_older_read_that_ends_last_changes_nothing', () async {
+      await scanned(['A']);
+      final late = reads.holdNextOpen();
+      final older = controller.refresh();
+      await pumpEventQueue();
+      final shown = <PhotosBackupStatus>[];
+      controller.status.addListener(() => shown.add(now()));
+
+      await controller.refresh();
+      expect(shown, hasLength(1));
+      final newest = now();
+      late.complete();
+      await older;
+
+      expect(shown, hasLength(1), reason: 'the older read ended last');
+      expect(now(), same(newest));
     });
 
     test('a_stop_reason_with_words_is_kept_until_the_next_run', () async {
@@ -698,6 +861,70 @@ void main() {
         expect(total == null || total == 3, isTrue, reason: '$total of 3');
       }
     });
+
+    for (final reason in ['error', 'cancelled']) {
+      testWidgets('a_${reason}_end_after_a_clean_scan_is_not_up_to_date', (
+        tester,
+      ) async {
+        const key = AssetKey(
+          deviceId: 'dev-1',
+          localId: 'A',
+          resource: 'photo',
+        );
+        await tester.runAsync(() async {
+          await ledger.recordScan('dev-1', [
+            ScannedResource(
+              localId: 'A',
+              resource: 'photo',
+              modifiedAt: _t0,
+              takenAt: _t0,
+            ),
+          ]);
+          await ledger.markHashing(key);
+          await ledger.recordHash(key, blake3: 'a' * 64, size: 10);
+          await ledger.markUploading(key);
+          await ledger.markLinking(key);
+          await ledger.markDone(
+            key,
+            fileId: 'stube:files:file:1',
+            fileName: 'A',
+          );
+          final run = await ledger.startRun(trigger: 'user', at: _t0);
+          await ledger.endRun(
+            run,
+            at: _t0,
+            uploaded: 1,
+            skipped: 0,
+            failed: 0,
+            bytes: 10,
+            stopReason: null,
+          );
+          await controller.refresh();
+        });
+        await show(tester);
+        expect(find.text('Backup is up to date'), findsOneWidget);
+        final read = reads.holdRead(reads.reads);
+
+        controller.runObserver(_p(found: 1, total: 1, active: 1));
+        controller.runObserver(_end(1, stop: reason, total: 1));
+        await tester.runAsync(pumpEventQueue);
+        await tester.pump();
+
+        expect(find.textContaining('up to date'), findsNothing);
+        expect(find.textContaining('0 items'), findsNothing);
+        expect(
+          find.text(
+            "Backup has not finished looking at this phone's photos yet",
+          ),
+          findsOneWidget,
+        );
+        expect(
+          find.text('The last backup stopped because of a problem.'),
+          reason == 'error' ? findsOneWidget : findsNothing,
+        );
+        await tester.runAsync(() async => read.complete());
+      });
+    }
 
     testWidgets('a_library_still_being_read_has_no_total_in_its_words', (
       tester,
