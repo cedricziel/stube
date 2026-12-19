@@ -1,3 +1,5 @@
+import 'dart:math';
+
 import 'package:stube_core/upload.dart';
 
 import 'import_queue.dart';
@@ -69,11 +71,16 @@ enum UploadStep {
   /// The caller cancelled; nothing was written.
   cancelled,
 
-  /// The item was restaged while the step ran; nothing was written.
+  /// The item changed while the step ran (restaged, other keys or folder, or
+  /// decided another way); nothing was written.
   stale,
 
   /// The item is not in `uploading`, or has no hash yet.
   notDue,
+
+  /// The batch may not import now ([UploadOutcome.reason]: its hold); no
+  /// request was made.
+  blocked,
 }
 
 /// The result of [ImportUploader.upload].
@@ -100,7 +107,9 @@ final class UploadOutcome {
 ///
 /// The uploader's progress (upload key and path) lives in the item row, so a
 /// restart or a killed process resumes the same upload; a retryable failure
-/// keeps it. Every write names the create key the item had when the step began.
+/// keeps it. The upload is claimed first ([ImportQueue.claimStep]): the batch
+/// is not held and nothing the item waits for is due. Every write names the
+/// item as the step found it ([StepIdentity]).
 final class ImportUploader {
   /// An uploader over [queue]'s items.
   ImportUploader({
@@ -108,7 +117,9 @@ final class ImportUploader {
     required this.uploads,
     required this.sources,
     DateTime Function()? now,
-  }) : _now = now ?? DateTime.now;
+    double Function()? jitter,
+  }) : _now = now ?? DateTime.now,
+       _jitter = jitter ?? Random().nextDouble;
 
   /// The queue the outcome is written to.
   final ImportQueue queue;
@@ -120,6 +131,7 @@ final class ImportUploader {
   final StagedUploadSources sources;
 
   final DateTime Function() _now;
+  final double Function() _jitter;
 
   /// Uploads [itemId], which must be in `uploading` and hashed. Completing
   /// [cancel] stops the request in flight and writes nothing.
@@ -128,6 +140,30 @@ final class ImportUploader {
     final blake3 = item.blake3;
     if (item.state != 'uploading' || blake3 == null) {
       return const UploadOutcome(UploadStep.notDue);
+    }
+    final owner = await queue.batch(item.batchId);
+    final identity = StepIdentity.of(item, owner);
+    final claim = await queue.claimStep(
+      item.id,
+      identity: identity,
+      from: 'uploading',
+      now: _now(),
+    );
+    switch (claim.kind) {
+      case SendClaimKind.stale:
+        return const UploadOutcome(UploadStep.stale);
+      case SendClaimKind.blocked:
+        return UploadOutcome(UploadStep.blocked, reason: claim.reason);
+      case SendClaimKind.waiting:
+        return UploadOutcome(
+          UploadStep.waiting,
+          reason: claim.reason,
+          retryAt: claim.retryAt,
+        );
+      case SendClaimKind.go:
+        break;
+      case SendClaimKind.notDue || SendClaimKind.reconcile:
+        return const UploadOutcome(UploadStep.notDue);
     }
     final result = await uploads.upload(
       itemKey: item.id,
@@ -138,29 +174,34 @@ final class ImportUploader {
     );
     switch (result) {
       case UploadCompleted():
-        return _done(item, UploadStep.uploaded);
+        return _done(item, identity, UploadStep.uploaded);
       case UploadAlreadyPresent():
-        return _done(item, UploadStep.alreadyPresent);
+        return _done(item, identity, UploadStep.alreadyPresent);
       case UploadFailure():
-        return _failed(item, result);
+        return _failed(item, identity, result);
     }
   }
 
-  Future<UploadOutcome> _done(ImportItemRow item, UploadStep step) async {
-    final write = await queue.recordUploaded(
-      item.id,
-      ifCreateKey: item.createKey,
-    );
+  Future<UploadOutcome> _done(
+    ImportItemRow item,
+    StepIdentity identity,
+    UploadStep step,
+  ) async {
+    final write = await queue.recordUploaded(item.id, identity: identity);
     return switch (write) {
       PlanWrite.applied => UploadOutcome(step),
-      PlanWrite.stale => const UploadOutcome(UploadStep.stale),
-      // Something else moved the item while the bytes went up (a hold, say):
-      // the upload is not recorded over it.
-      PlanWrite.alreadyDecided => const UploadOutcome(UploadStep.notDue),
+      // Restaged, re-keyed or re-homed, or moved by something else while the
+      // bytes went up (a hold, say): the upload is not recorded over it.
+      PlanWrite.stale ||
+      PlanWrite.alreadyDecided => const UploadOutcome(UploadStep.stale),
     };
   }
 
-  Future<UploadOutcome> _failed(ImportItemRow item, UploadFailure f) async {
+  Future<UploadOutcome> _failed(
+    ImportItemRow item,
+    StepIdentity identity,
+    UploadFailure f,
+  ) async {
     if (f case UploadFailed(kind: UploadFailureKind.cancelled)) {
       return const UploadOutcome(UploadStep.cancelled);
     }
@@ -171,21 +212,20 @@ final class ImportUploader {
       UploadFailed(kind: UploadFailureKind.sourceUnreadable) => const StepHold(
         'unreadable',
       ),
-      _ => actionFor(f, attempts: item.attempts),
+      _ => actionFor(f, attempts: item.attempts, jitter: _jitter),
     };
-    final key = item.createKey;
     switch (action) {
       case StepHold(:final reason):
         final write = await queue.holdStep(
           item.id,
-          ifCreateKey: key,
+          identity: identity,
           reason: reason,
         );
         return _written(write, UploadOutcome(UploadStep.held, reason: reason));
       case StepSkip(:final reason, :final maxSize):
         final write = await queue.skipStep(
           item.id,
-          ifCreateKey: key,
+          identity: identity,
           reason: reason,
         );
         return _written(
@@ -193,20 +233,21 @@ final class ImportUploader {
           UploadOutcome(UploadStep.skipped, reason: reason, maxSize: maxSize),
         );
       case StepWaitForSignIn():
-        return _park(item, 'sign_in_required', null);
+        return _park(item, identity, ImportQueue.signInWait, null);
       case StepRetry(:final reason, :final after):
-        return _park(item, reason, _now().add(after));
+        return _park(item, identity, reason, _now().add(after));
     }
   }
 
   Future<UploadOutcome> _park(
     ImportItemRow item,
+    StepIdentity identity,
     String reason,
     DateTime? retryAt,
   ) async {
     final write = await queue.parkStep(
       item.id,
-      ifCreateKey: item.createKey,
+      identity: identity,
       reason: reason,
       retryAt: retryAt,
     );
@@ -217,7 +258,7 @@ final class ImportUploader {
   }
 
   UploadOutcome _written(PlanWrite write, UploadOutcome outcome) =>
-      write == PlanWrite.stale
-      ? const UploadOutcome(UploadStep.stale)
-      : outcome;
+      write == PlanWrite.applied
+      ? outcome
+      : const UploadOutcome(UploadStep.stale);
 }

@@ -60,6 +60,11 @@ final class FakeFilesLinks implements FilesLinks {
   /// The next create is carried out and stored, but its answer is lost.
   bool loseNextAnswer = false;
 
+  /// Runs after a call was answered by the server and before the answer is
+  /// handed back, with `create`, `node` or `children`: a test holds the answer
+  /// here while the world moves on.
+  Future<void> Function(String call)? afterCall;
+
   final Set<String> nodeForbidden = {};
   final Set<String> nodeFails = {};
   bool childrenForbidden = false;
@@ -101,7 +106,11 @@ final class FakeFilesLinks implements FilesLinks {
   }) async {
     final body = request.toJson();
     sent.add(Sent(body, idempotencyKey));
-    if (script.isNotEmpty) return script.removeAt(0);
+    if (script.isNotEmpty) {
+      final answer = script.removeAt(0);
+      await afterCall?.call('create');
+      return answer;
+    }
     final earlier = stored[idempotencyKey];
     if (earlier != null) {
       return earlier.body.toString() == body.toString()
@@ -130,6 +139,7 @@ final class FakeFilesLinks implements FilesLinks {
     if (response is! LinkRejected) {
       stored[idempotencyKey] = (body: body, response: response);
     }
+    await afterCall?.call('create');
     if (loseNextAnswer) {
       loseNextAnswer = false;
       return const LinkRejected(UploadFailed(UploadFailureKind.network));
@@ -143,6 +153,7 @@ final class FakeFilesLinks implements FilesLinks {
     if (nodeForbidden.contains(id)) throw const RemoteAccessDenied();
     if (nodeFails.contains(id)) throw const RemoteFailure();
     final n = nodes[id];
+    await afterCall?.call('node');
     if (n == null) return null;
     return LinkedNode(
       id: id,
@@ -157,6 +168,7 @@ final class FakeFilesLinks implements FilesLinks {
     reads.add('children:$folderId');
     if (childrenForbidden) throw const RemoteAccessDenied();
     if (childrenFail) throw const RemoteFailure();
+    await afterCall?.call('children');
     return [
       for (final e in nodes.entries)
         if (e.value.parent == folderId)

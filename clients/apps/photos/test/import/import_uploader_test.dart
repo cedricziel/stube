@@ -5,8 +5,10 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:photos/import/import_linker.dart';
 import 'package:photos/import/import_queue.dart';
 import 'package:photos/import/import_uploader.dart';
+import 'package:photos/import/landing_folder.dart';
 import 'package:stube_core/upload.dart';
 
+import 'landing_support.dart';
 import 'link_support.dart';
 import 'planner_support.dart';
 import 'support.dart';
@@ -26,6 +28,7 @@ void main() {
     uploads: u,
     sources: const NoSources(),
     now: () => clock,
+    jitter: () => 1,
   );
 
   Future<void> itemInUploading(ImportQueue q, {String id = 'i1'}) async {
@@ -122,7 +125,19 @@ void main() {
       await queue.database.customStatement(
         "UPDATE import_item SET state = 'linking' WHERE id = 'i1'",
       );
-      final linker = ImportLinker(queue: queue, files: files, now: () => clock);
+      final landingFiles = FakeFiles()
+        ..adopt(FakeFilesLinks.landing, 'Shared to Stube');
+      final linker = ImportLinker(
+        queue: queue,
+        files: files,
+        landing: LandingFolders(
+          queue: queue,
+          files: landingFiles,
+          now: () => clock,
+        ),
+        now: () => clock,
+        jitter: () => 1,
+      );
 
       final first = await linker.link('i1');
       expect(first.result, LinkResult.needsUpload);
@@ -171,6 +186,7 @@ void main() {
       addTearDown(second.close);
       final up2 = FakeUploads(second, onStored: files.claims.add)
         ..byKey.addAll(up1.byKey);
+      clock = clock.add(const Duration(minutes: 1));
       final resumed = await uploaderOn(second, up2).upload('i1');
 
       expect(resumed.step, UploadStep.uploaded);
@@ -185,12 +201,16 @@ void main() {
       uploads.script.add(const Killed());
       await uploader.upload('i1');
       final saved = await row();
+      expect(saved.attempts, 1);
 
       clock = clock.add(const Duration(minutes: 1));
       await uploader.upload('i1');
 
       expect(uploads.calls.last.key, saved.uploadKey);
       expect(uploads.byKey, hasLength(1));
+      final done = await row();
+      expect(done.state, 'linking');
+      expect(done.attempts, 0, reason: 'the retry that worked is forgotten');
     });
   });
 
@@ -228,7 +248,11 @@ void main() {
 
       expect(outcome.step, UploadStep.waiting);
       expect(outcome.reason, 'insufficient_storage:account');
-      expect(outcome.retryAt, clock.add(const Duration(minutes: 15)));
+      expect(
+        outcome.retryAt,
+        clock.add(const Duration(hours: 6)),
+        reason: 'D17',
+      );
       final r = await row();
       expect(r.state, 'uploading');
       expect(r.uploadKey, isNotNull, reason: 'the upload is kept');
@@ -342,13 +366,13 @@ void main() {
     });
 
     test('a_hold_that_arrives_during_the_upload_is_not_overwritten', () async {
-      final key = (await row()).createKey;
+      final id = await queue.identity('i1');
       uploads.during = () =>
-          queue.holdStep('i1', ifCreateKey: key, reason: 'household_changed');
+          queue.holdStep('i1', identity: id, reason: 'household_changed');
 
       final outcome = await uploader.upload('i1');
 
-      expect(outcome.step, UploadStep.notDue);
+      expect(outcome.step, UploadStep.stale, reason: 'not applied');
       final r = await row();
       expect(r.state, 'held');
       expect(r.reason, 'household_changed');
@@ -363,5 +387,90 @@ void main() {
       expect(outcome.step, UploadStep.stale);
       expect((await row()).state, 'staged');
     });
+  });
+  group('an upload is claimed like a send', () {
+    test('a_held_batch_uploads_nothing', () async {
+      await queue.holdBatch('b1', reason: 'household_changed', now: t0);
+
+      final outcome = await uploader.upload('i1');
+
+      expect(outcome.step, UploadStep.blocked);
+      expect(outcome.reason, 'household_changed');
+      expect(uploads.calls, isEmpty);
+      expect((await row()).state, 'uploading');
+    });
+
+    test('a_wait_is_respected_until_its_deadline', () async {
+      uploads.script.add(
+        Fails(
+          UploadServerFailure(
+            status: 429,
+            problemType: 'urn:stube:problem:rate-limited',
+            retryAfter: const Duration(seconds: 90),
+          ),
+        ),
+      );
+      final first = await uploader.upload('i1');
+      expect(first.step, UploadStep.waiting);
+      final calls = uploads.calls.length;
+
+      final again = await uploader.upload('i1');
+      expect(again.step, UploadStep.waiting);
+      expect(again.retryAt, first.retryAt);
+      expect(uploads.calls, hasLength(calls), reason: 'no call before due');
+
+      clock = first.retryAt!;
+      expect((await uploader.upload('i1')).step, UploadStep.uploaded);
+    });
+
+    test('a_sign_in_wait_lasts_until_the_account_signs_in', () async {
+      uploads.script.add(
+        const Fails(UploadFailed(UploadFailureKind.signInRequired)),
+      );
+      await uploader.upload('i1');
+      final calls = uploads.calls.length;
+
+      clock = clock.add(const Duration(days: 30));
+      final still = await uploader.upload('i1');
+      expect(still.step, UploadStep.waiting);
+      expect(still.reason, ImportQueue.signInWait);
+      expect(uploads.calls, hasLength(calls));
+
+      expect(await queue.resumeAfterSignIn(), 1);
+      expect((await uploader.upload('i1')).step, UploadStep.uploaded);
+    });
+
+    test(
+      'a_folder_replaced_during_the_upload_records_nothing_then_resumes',
+      () async {
+        uploads.during = () async {
+          await queue.recordLandingFolder(
+            owner: ada,
+            householdId: 'h1',
+            folderId: 'stube:files:folder:second',
+            name: 'Shared to Stube (2)',
+            now: t0,
+          );
+          await queue.useLandingFolder(
+            'b1',
+            folderId: 'stube:files:folder:second',
+            verifiedAt: t0,
+          );
+        };
+
+        final first = await uploader.upload('i1');
+
+        expect(first.step, UploadStep.stale);
+        expect((await row()).state, 'uploading');
+
+        uploads.during = null;
+        final next = await uploader.upload('i1');
+        expect(
+          next.step,
+          anyOf(UploadStep.uploaded, UploadStep.alreadyPresent),
+        );
+        expect((await row()).state, 'linking');
+      },
+    );
   });
 }

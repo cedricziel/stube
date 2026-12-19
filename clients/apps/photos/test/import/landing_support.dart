@@ -56,6 +56,9 @@ final class FakeFiles implements LandingFiles {
     return id;
   }
 
+  /// Adds a live folder with the given [id] under the home root.
+  void adopt(String id, String name) => _nodes[id] = _Node(root, name);
+
   /// Trashes [id]: reads answer 404 and its name is free again.
   void trash(String id) => _nodes[id]!.trashed = true;
 

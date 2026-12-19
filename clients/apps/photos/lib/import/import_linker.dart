@@ -1,7 +1,10 @@
+import 'dart:math';
+
 import 'package:stube_core/upload.dart';
 
 import 'files_links.dart';
 import 'import_queue.dart';
+import 'landing_folder.dart';
 import 'remote_access.dart';
 import 'step_failure.dart';
 
@@ -25,11 +28,16 @@ enum LinkResult {
   /// The server will never take the item; it is left out ([LinkOutcome.reason]).
   skipped,
 
-  /// The item was restaged while the step ran; nothing was written.
+  /// The item changed while the step ran (restaged, other landing folder,
+  /// other keys, or decided another way); nothing was written or sent.
   stale,
 
   /// The item is not in `linking`, or has no landing folder to link into.
   notDue,
+
+  /// The batch may not import now ([LinkOutcome.reason]: its hold, an
+  /// unverified folder); no request was made.
+  blocked,
 }
 
 /// The result of [ImportLinker.link].
@@ -59,13 +67,24 @@ final class LinkOutcome {
 /// is never rotated and the request resent blindly: after `422
 /// idempotency-key-reused` the landing folder is read first, because the
 /// earlier request may have created the file. `replace` is never sent.
+///
+/// Every request is claimed first ([ImportQueue.claimStep]), in one transaction
+/// with the checks that let it go: the item is still the one the step began
+/// with, the batch is not held, its folder is verified, and nothing the item
+/// waits for is due. Every write of the step names that item, so a late answer
+/// for an item that was restaged, re-keyed or moved to another folder writes
+/// nothing and triggers no request.
 final class ImportLinker {
-  /// A linker over [queue]'s items, calling [files].
+  /// A linker over [queue]'s items, calling [files], and [landing] to check the
+  /// folder again when the server says a blob is missing.
   ImportLinker({
     required this.queue,
     required this.files,
+    required this.landing,
     DateTime Function()? now,
-  }) : _now = now ?? DateTime.now;
+    double Function()? jitter,
+  }) : _now = now ?? DateTime.now,
+       _jitter = jitter ?? Random().nextDouble;
 
   /// The queue the outcome is written to.
   final ImportQueue queue;
@@ -73,10 +92,14 @@ final class ImportLinker {
   /// The Files calls.
   final FilesLinks files;
 
+  /// The landing folder check.
+  final LandingFolders landing;
+
   final DateTime Function() _now;
+  final double Function() _jitter;
 
   /// Links [itemId], which must be in `linking` in a batch with a landing
-  /// folder. Every write names the create key the item had when the step began.
+  /// folder.
   Future<LinkOutcome> link(String itemId) async {
     final item = await queue.item(itemId) ?? (throw const ImportUnknownItem());
     final batch = await queue.batch(item.batchId);
@@ -85,24 +108,28 @@ final class ImportLinker {
     if (item.state != 'linking' || folder == null || blake3 == null) {
       return const LinkOutcome(LinkResult.notDue);
     }
-    final run = _Run(this, item, folder, blake3);
+    final run = _Run(this, item, StepIdentity.of(item, batch), folder, blake3);
     return run.start();
   }
 }
 
 // One run of the link step for one item.
 final class _Run {
-  _Run(this.linker, this.item, this.folder, this.blake3);
+  _Run(this.linker, this.item, this.identity, this.folder, this.blake3);
 
   final ImportLinker linker;
   final ImportItemRow item;
   final String folder;
   final String blake3;
 
+  // What every claim and write of this run names; changes only when this run
+  // draws the rename key or replaces the keys itself.
+  StepIdentity identity;
+
   ImportQueue get queue => linker.queue;
   FilesLinks get files => linker.files;
 
-  String get _key => item.createKey;
+  static const _stale = LinkOutcome(LinkResult.stale);
 
   Future<LinkOutcome> start() async {
     // Once the rename body has a key it is the body in play: the fail body was
@@ -112,9 +139,34 @@ final class _Run {
   }
 
   Future<LinkOutcome> _send(OnConflict mode) async {
-    final key = mode == OnConflict.rename
-        ? await queue.renameKeyFor(item.id)
-        : item.createKey;
+    final rename = mode == OnConflict.rename;
+    final claim = await queue.claimStep(
+      item.id,
+      identity: identity,
+      from: 'linking',
+      now: linker._now(),
+      body: rename ? CreateBody.rename : CreateBody.fail,
+    );
+    switch (claim.kind) {
+      case SendClaimKind.stale:
+        return _stale;
+      case SendClaimKind.notDue:
+        return const LinkOutcome(LinkResult.notDue);
+      case SendClaimKind.blocked:
+        return LinkOutcome(LinkResult.blocked, reason: claim.reason);
+      case SendClaimKind.waiting:
+        return LinkOutcome(
+          LinkResult.waiting,
+          reason: claim.reason,
+          retryAt: claim.retryAt,
+        );
+      case SendClaimKind.reconcile:
+        return _reconcile(claim.oldParent!);
+      case SendClaimKind.go:
+        break;
+    }
+    final key = claim.key!;
+    if (rename) identity = identity.withRenameKey(key);
     final response = await files.createFile(
       CreateFileRequest(
         parent: folder,
@@ -137,6 +189,33 @@ final class _Run {
     }
   }
 
+  // A create was claimed for another folder than the batch has now: the
+  // request of the old body may have been carried out, so the old folder is
+  // read before anything is sent anywhere else. Nothing of the item there:
+  // the keys are replaced and the item starts over for the new folder. Anything
+  // of it there, or no answer: the person decides.
+  Future<LinkOutcome> _reconcile(String oldParent) async {
+    final List<LinkedNode> children;
+    try {
+      children = await files.children(oldParent);
+    } on RemoteAccessDenied {
+      return _hold('unconfirmed');
+    } on RemoteFailure {
+      return _hold('unconfirmed');
+    }
+    if (children.any((n) => !n.isFolder && n.blake3 == blake3)) {
+      return _hold('unconfirmed');
+    }
+    final next = await queue.replaceKeysForParent(
+      item.id,
+      identity: identity,
+      oldParent: oldParent,
+    );
+    if (next == null) return _stale;
+    identity = next;
+    return _send(OnConflict.fail);
+  }
+
   // 409: what holds the name decides, and only a file is ever read.
   Future<LinkOutcome> _conflict(LinkConflict conflict) async {
     if (conflict.isFolder) return _send(OnConflict.rename);
@@ -156,7 +235,7 @@ final class _Run {
 
   Future<LinkOutcome> _rejected(UploadFailure failure, OnConflict mode) async {
     if (failure case UploadServerFailure(:final status, :final problemType)) {
-      if (status == 404) return _needsUpload();
+      if (status == 404) return _notFound();
       if (status == 409 && problemType.endsWith(':conflict')) {
         return _retry('in_flight');
       }
@@ -169,7 +248,29 @@ final class _Run {
         return _reResolve(mode);
       }
     }
-    return _apply(actionFor(failure, attempts: item.attempts));
+    return _apply(
+      actionFor(failure, attempts: item.attempts, jitter: linker._jitter),
+    );
+  }
+
+  // 404 says the parent is not visible or the blob is not claimed, and the
+  // server does not say which. The folder is checked first: a folder that is
+  // gone or no longer fine holds the batch and sends nothing back to upload;
+  // only a fine folder makes it the blob, and then only a few times. A check
+  // that replaced the folder moved the batch, so the write below is stale.
+  Future<LinkOutcome> _notFound() async {
+    final checked = await linker.landing.prepare(item.batchId);
+    if (!checked.isReady) {
+      return LinkOutcome(LinkResult.blocked, reason: checked.reason);
+    }
+    switch (await queue.sendToUpload(item.id, identity: identity)) {
+      case UploadSend.sent:
+        return const LinkOutcome(LinkResult.needsUpload);
+      case UploadSend.held:
+        return const LinkOutcome(LinkResult.held, reason: 'blob_missing');
+      case UploadSend.stale:
+        return _stale;
+    }
   }
 
   // 422: the server saw this key with another body. The earlier request may
@@ -198,36 +299,29 @@ final class _Run {
   Future<LinkOutcome> _linked(String fileId, {required bool existing}) async {
     final write = await queue.recordLinked(
       item.id,
-      ifCreateKey: _key,
+      identity: identity,
       fileId: fileId,
     );
-    if (write == PlanWrite.stale) return const LinkOutcome(LinkResult.stale);
+    if (write != PlanWrite.applied) return _stale;
     return LinkOutcome(
       existing ? LinkResult.linkedExisting : LinkResult.linked,
       fileId: fileId,
     );
   }
 
-  Future<LinkOutcome> _needsUpload() async {
-    final write = await queue.sendToUpload(item.id, ifCreateKey: _key);
-    return write == PlanWrite.stale
-        ? const LinkOutcome(LinkResult.stale)
-        : const LinkOutcome(LinkResult.needsUpload);
-  }
-
   Future<LinkOutcome> _hold(String reason) async {
     final write = await queue.holdStep(
       item.id,
-      ifCreateKey: _key,
+      identity: identity,
       reason: reason,
     );
-    return write == PlanWrite.stale
-        ? const LinkOutcome(LinkResult.stale)
-        : LinkOutcome(LinkResult.held, reason: reason);
+    return write == PlanWrite.applied
+        ? LinkOutcome(LinkResult.held, reason: reason)
+        : _stale;
   }
 
   Future<LinkOutcome> _retry(String reason) =>
-      _apply(StepRetry(reason, backoff(item.attempts)));
+      _apply(StepRetry(reason, backoff(item.attempts, jitter: linker._jitter)));
 
   Future<LinkOutcome> _apply(StepAction action) async {
     switch (action) {
@@ -236,14 +330,14 @@ final class _Run {
       case StepSkip(:final reason):
         final write = await queue.skipStep(
           item.id,
-          ifCreateKey: _key,
+          identity: identity,
           reason: reason,
         );
-        return write == PlanWrite.stale
-            ? const LinkOutcome(LinkResult.stale)
-            : LinkOutcome(LinkResult.skipped, reason: reason);
+        return write == PlanWrite.applied
+            ? LinkOutcome(LinkResult.skipped, reason: reason)
+            : _stale;
       case StepWaitForSignIn():
-        return _park('sign_in_required', null);
+        return _park(ImportQueue.signInWait, null);
       case StepRetry(:final reason, :final after):
         return _park(reason, linker._now().add(after));
     }
@@ -252,12 +346,12 @@ final class _Run {
   Future<LinkOutcome> _park(String reason, DateTime? retryAt) async {
     final write = await queue.parkStep(
       item.id,
-      ifCreateKey: _key,
+      identity: identity,
       reason: reason,
       retryAt: retryAt,
     );
-    return write == PlanWrite.stale
-        ? const LinkOutcome(LinkResult.stale)
-        : LinkOutcome(LinkResult.waiting, reason: reason, retryAt: retryAt);
+    return write == PlanWrite.applied
+        ? LinkOutcome(LinkResult.waiting, reason: reason, retryAt: retryAt)
+        : _stale;
   }
 }

@@ -2,22 +2,31 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:photos/import/files_links.dart';
 import 'package:photos/import/import_linker.dart';
 import 'package:photos/import/import_queue.dart';
+import 'package:photos/import/landing_folder.dart';
 import 'package:stube_core/upload.dart';
 
+import 'landing_support.dart';
 import 'link_support.dart';
+
 import 'planner_support.dart';
 import 'support.dart';
 
 void main() {
   late ImportQueue queue;
   late FakeFilesLinks server;
+  late FakeFiles landingFiles;
   late ImportLinker linker;
   var clock = DateTime.utc(2026, 4, 1, 12);
   final bytes = bytesOf(70);
   final hash = blake3Of(bytes);
 
-  ImportLinker linkerOn(ImportQueue q) =>
-      ImportLinker(queue: q, files: server, now: () => clock);
+  ImportLinker linkerOn(ImportQueue q, [FilesLinks? files]) => ImportLinker(
+    queue: q,
+    files: files ?? server,
+    landing: LandingFolders(queue: q, files: landingFiles, now: () => clock),
+    now: () => clock,
+    jitter: () => 1,
+  );
 
   Future<void> itemInLinking(
     ImportQueue q, {
@@ -48,6 +57,8 @@ void main() {
     clock = DateTime.utc(2026, 4, 1, 12);
     queue = await openQueue(newKey: countingKeys());
     server = FakeFilesLinks()..claims.add(hash);
+    landingFiles = FakeFiles()
+      ..adopt(FakeFilesLinks.landing, 'Shared to Stube');
     linker = linkerOn(queue);
     await batch(queue);
     await queue.recordLandingFolder(
@@ -141,11 +152,7 @@ void main() {
       server.script.add(const LinkCreated('stube:files:file:late'));
       final real = server;
       final racing = _Racing(real, () => queue.restage('i1', size: 64));
-      final outcome = await ImportLinker(
-        queue: queue,
-        files: racing,
-        now: () => clock,
-      ).link('i1');
+      final outcome = await linkerOn(queue, racing).link('i1');
 
       expect(outcome.result, LinkResult.stale);
       final r = await row();
@@ -208,22 +215,14 @@ void main() {
       // The fail body is answered 409; the rename body's answer is lost.
       final real = server;
       final lossy = _LoseSecond(real);
-      final first = await ImportLinker(
-        queue: queue,
-        files: lossy,
-        now: () => clock,
-      ).link('i1');
+      final first = await linkerOn(queue, lossy).link('i1');
       expect(first.result, LinkResult.waiting);
       final key = (await row()).createKeyRename;
       expect(key, isNotNull);
       final readsAfterFirst = real.reads.length;
 
       clock = clock.add(const Duration(minutes: 1));
-      final second = await ImportLinker(
-        queue: queue,
-        files: real,
-        now: () => clock,
-      ).link('i1');
+      final second = await linkerOn(queue, real).link('i1');
 
       expect(second.result, LinkResult.linked);
       expect(real.sent.last.body['on_conflict'], 'rename');
@@ -377,7 +376,11 @@ void main() {
 
       expect(outcome.result, LinkResult.waiting);
       expect(outcome.reason, 'insufficient_storage:household');
-      expect(outcome.retryAt, clock.add(const Duration(minutes: 15)));
+      expect(
+        outcome.retryAt,
+        clock.add(const Duration(hours: 6)),
+        reason: 'D17',
+      );
       expect((await row()).reason, 'insufficient_storage:household');
     });
 
@@ -445,12 +448,13 @@ void main() {
         server.script.add(problem(503, 'unavailable'));
         final outcome = await linker.link('i1');
         waits.add(outcome.retryAt!.difference(clock));
+        clock = outcome.retryAt!;
       }
 
       expect(waits, [
-        const Duration(seconds: 5),
-        const Duration(seconds: 10),
-        const Duration(seconds: 20),
+        const Duration(seconds: 1),
+        const Duration(seconds: 2),
+        const Duration(seconds: 4),
       ]);
       expect((await row()).attempts, 3);
     });

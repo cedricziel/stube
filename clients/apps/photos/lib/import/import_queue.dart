@@ -38,20 +38,143 @@ enum CreateBody {
   rename,
 }
 
-/// Why a create key is replaced: the only two authorised recoveries.
+/// Why a create key is replaced: the only authorised recoveries.
 enum CreateKeyReplacement {
   /// The server answered 422 `idempotency-key-reused` and the client then
   /// listed the folder and found nothing of the item.
   reuseReconciled('reuse_reconciled'),
 
   /// The person retried an item the client could not confirm.
-  userRetry('user_retry');
+  userRetry('user_retry'),
+
+  /// The landing folder changed after a create was claimed for the old one,
+  /// and the old folder was read back first: nothing of the item was there.
+  parentChanged('parent_changed');
 
   const CreateKeyReplacement(this.code);
 
   /// The fixed code stored in `key_replaced`.
   final String code;
 }
+
+/// An item as a step began: what every write of that step must still find.
+///
+/// A key belongs to one body, and a body to one landing folder and one set of
+/// bytes. A write whose identity no longer matches belongs to something that
+/// is gone (a restage, a replaced folder, a rotated key) and writes nothing.
+final class StepIdentity {
+  /// An identity of the given parts.
+  const StepIdentity({
+    required this.createKey,
+    required this.renameKey,
+    required this.blake3,
+    required this.folder,
+  });
+
+  /// `create_key` of the item.
+  final String createKey;
+
+  /// `create_key_rename` of the item, null while it has none.
+  final String? renameKey;
+
+  /// The hash of the staged copy.
+  final String? blake3;
+
+  /// The landing folder the batch pointed at.
+  final String? folder;
+
+  /// The identity of [row], an item of [batch].
+  factory StepIdentity.of(ImportItemRow row, ImportBatchRow? batch) =>
+      StepIdentity(
+        createKey: row.createKey,
+        renameKey: row.createKeyRename,
+        blake3: row.blake3,
+        folder: batch?.landingFolder,
+      );
+
+  /// This identity once the item has the rename key [key].
+  StepIdentity withRenameKey(String key) => StepIdentity(
+    createKey: createKey,
+    renameKey: key,
+    blake3: blake3,
+    folder: folder,
+  );
+
+  /// This identity after the keys were replaced by [createKey] (and none for
+  /// the rename body).
+  StepIdentity withKeys(String createKey) => StepIdentity(
+    createKey: createKey,
+    renameKey: null,
+    blake3: blake3,
+    folder: folder,
+  );
+}
+
+/// What stands between a step and its request.
+enum SendClaimKind {
+  /// Send; [SendClaim.key] is the key of the body.
+  go,
+
+  /// The item changed since the step began (restage, other folder, rotated key,
+  /// decided another way): send nothing.
+  stale,
+
+  /// The item is not in the step's state.
+  notDue,
+
+  /// The batch may not import now: held, or its folder is not verified
+  /// ([SendClaim.reason]).
+  blocked,
+
+  /// The item waits ([SendClaim.reason], [SendClaim.retryAt]; none for a
+  /// sign-in).
+  waiting,
+
+  /// A create was claimed for another folder than the batch has now
+  /// ([SendClaim.oldParent]): its outcome is read back before anything is sent.
+  reconcile,
+}
+
+/// The answer to [ImportQueue.claimStep].
+final class SendClaim {
+  const SendClaim._(
+    this.kind, {
+    this.key,
+    this.reason,
+    this.retryAt,
+    this.oldParent,
+  });
+
+  /// What to do.
+  final SendClaimKind kind;
+
+  /// The idempotency key to send under, for [SendClaimKind.go] of a create.
+  final String? key;
+
+  /// The named cause, when blocked or waiting.
+  final String? reason;
+
+  /// When a waiting step is due again.
+  final DateTime? retryAt;
+
+  /// The folder an earlier create was claimed for, when it must be reconciled.
+  final String? oldParent;
+}
+
+/// What [ImportQueue.sendToUpload] did.
+enum UploadSend {
+  /// The item is `uploading` again.
+  sent,
+
+  /// The server said the blob was missing too often: the item is `held`.
+  held,
+
+  /// The item changed since the step began; nothing was written.
+  stale,
+}
+
+/// How often a create may find the blob missing before the item is held.
+const maxBlobMisses = 3;
 
 /// What the app has been asked to import and how far each file got
 /// (`photos-share-import` D3), for one [AccountScope].
@@ -282,7 +405,9 @@ final class ImportQueue {
   /// The key for the rename-on-conflict create of [itemId].
   ///
   /// The first call draws and stores it; every later call, also after a
-  /// restart, returns the same key, because the rename body is fixed.
+  /// restart, returns the same key, because the rename body is fixed. This does
+  /// not check that the item is still the one a step began with: a step draws
+  /// its key through [claimStep], which does.
   Future<String> renameKeyFor(String itemId) => _tx(() async {
     final row = await _requireItem(itemId);
     final existing = row.createKeyRename;
@@ -480,17 +605,153 @@ final class ImportQueue {
     return PlanWrite.applied;
   });
 
+  /// The identity of [itemId] as a step starts, for the guards of its writes.
+  Future<StepIdentity> identity(String itemId) => _tx(() async {
+    final row = await _requireItem(itemId);
+    return StepIdentity.of(row, await batch(row.batchId));
+  });
+
+  static bool _sameItem(
+    ImportItemRow row,
+    ImportBatchRow? batch,
+    StepIdentity identity,
+  ) =>
+      row.createKey == identity.createKey &&
+      row.createKeyRename == identity.renameKey &&
+      row.blake3 == identity.blake3 &&
+      batch?.landingFolder == identity.folder;
+
+  /// Claims a request of the step the item is in ([from]), in one transaction
+  /// with the checks it needs: the item is still the one the step began with
+  /// ([identity]), is in [from], its batch is not held, nothing it waits for is
+  /// still due (the retry time, a sign-in), and, for a create ([body] given),
+  /// the landing folder is the one recorded, verified, and the one the keys
+  /// were claimed for. Only then does a claim say [SendClaimKind.go], and for a
+  /// create it records the folder the body is addressed to and draws the rename
+  /// key when the body needs one. Every request of a step, follow-ups included,
+  /// is claimed again.
+  Future<SendClaim> claimStep(
+    String itemId, {
+    required StepIdentity identity,
+    required String from,
+    required DateTime now,
+    CreateBody? body,
+  }) => _tx(() async {
+    final row = await _requireItem(itemId);
+    final owner = await batch(row.batchId);
+    if (!_sameItem(row, owner, identity)) {
+      return const SendClaim._(SendClaimKind.stale);
+    }
+    if (row.state != from) return const SendClaim._(SendClaimKind.notDue);
+    if (owner == null || owner.state == 'held') {
+      return SendClaim._(
+        SendClaimKind.blocked,
+        reason: owner?.reason ?? 'held',
+      );
+    }
+    if (body != null) {
+      final recorded = await landingFolder(owner.householdId);
+      if (identity.folder == null ||
+          recorded?.folderId != identity.folder ||
+          recorded?.verifiedAt == null) {
+        return const SendClaim._(
+          SendClaimKind.blocked,
+          reason: 'folder_unverified',
+        );
+      }
+    }
+    if (row.reason == signInWait) {
+      return const SendClaim._(SendClaimKind.waiting, reason: signInWait);
+    }
+    final due = row.nextAttemptAt;
+    if (due != null && now.toUtc().millisecondsSinceEpoch < due) {
+      return SendClaim._(
+        SendClaimKind.waiting,
+        reason: row.reason,
+        retryAt: DateTime.fromMillisecondsSinceEpoch(due, isUtc: true),
+      );
+    }
+    if (body == null) return const SendClaim._(SendClaimKind.go);
+    final claimed = row.createParent;
+    if (claimed != null && claimed != identity.folder) {
+      return SendClaim._(SendClaimKind.reconcile, oldParent: claimed);
+    }
+    var key = body == CreateBody.fail ? row.createKey : row.createKeyRename;
+    if (key == null) {
+      key = await _freshKey(const {});
+      await _update(itemId, ImportItemsCompanion(createKeyRename: Value(key)));
+    }
+    if (claimed == null) {
+      await _update(
+        itemId,
+        ImportItemsCompanion(createParent: Value(identity.folder)),
+      );
+    }
+    return SendClaim._(SendClaimKind.go, key: key);
+  });
+
+  /// The landing folder changed after [oldParent] got a create of [itemId] and
+  /// [oldParent] was read back with nothing of the item in it: both create keys
+  /// are replaced, so no key is used for another body, and the claim of the
+  /// folder is cleared. Returns the identity the step goes on with, or null
+  /// when the item is no longer the one the step began with (nothing written).
+  Future<StepIdentity?> replaceKeysForParent(
+    String itemId, {
+    required StepIdentity identity,
+    required String oldParent,
+  }) => _tx(() async {
+    final row = await _requireItem(itemId);
+    final owner = await batch(row.batchId);
+    if (!_sameItem(row, owner, identity) || row.createParent != oldParent) {
+      return null;
+    }
+    final key = await _freshKey(const {});
+    await _update(
+      itemId,
+      ImportItemsCompanion(
+        createKey: Value(key),
+        createKeyRename: const Value(null),
+        createParent: const Value(null),
+        attempts: const Value(0),
+        nextAttemptAt: const Value(null),
+        keyReplaced: Value(
+          'create_key:${CreateKeyReplacement.parentChanged.code}',
+        ),
+      ),
+    );
+    return identity.withKeys(key);
+  });
+
+  /// The reason an item waits for the account to sign in again.
+  static const signInWait = 'sign_in_required';
+
+  /// The account signed in again: every step of this account that waited for
+  /// it may run, and the count of those is returned.
+  Future<int> resumeAfterSignIn() => _guard(
+    () => _db.customUpdate(
+      'UPDATE import_item SET reason = NULL WHERE reason = ?1 '
+      "AND state IN ('linking', 'uploading') AND batch_id IN "
+      '(SELECT id FROM import_batch WHERE server = ?2 AND account = ?3)',
+      variables: [
+        Variable.withString(signInWait),
+        Variable.withString(scope.server),
+        Variable.withString(scope.account),
+      ],
+      updates: {_db.importItems},
+    ),
+  );
+
   /// The Files entry for [itemId]'s bytes exists as [fileId] (a created file,
   /// or an existing one that holds the same bytes): `waiting_asset` when the
   /// batch has an album, else `done`. Only from `linking`, and only while the
-  /// item still has [ifCreateKey].
+  /// item is still the one [identity] names.
   Future<PlanWrite> recordLinked(
     String itemId, {
-    required String ifCreateKey,
+    required StepIdentity identity,
     required String fileId,
   }) => _step(
     itemId,
-    ifCreateKey: ifCreateKey,
+    identity: identity,
     from: const ['linking'],
     change: (row, batch) => ImportItemsCompanion(
       state: Value(batch?.albumId == null ? 'done' : 'waiting_asset'),
@@ -502,13 +763,14 @@ final class ImportQueue {
 
   /// The server holds the bytes of [itemId] (the upload finished, or it already
   /// had them): the item goes on to `linking`, and the upload's key and path,
-  /// which belong to a finished upload, are forgotten. Only from `uploading`.
+  /// which belong to a finished upload, are forgotten. Only from `uploading`, and only while the item is still the one [identity]
+  /// names.
   Future<PlanWrite> recordUploaded(
     String itemId, {
-    required String ifCreateKey,
+    required StepIdentity identity,
   }) => _step(
     itemId,
-    ifCreateKey: ifCreateKey,
+    identity: identity,
     from: const ['uploading'],
     change: (row, batch) => const ImportItemsCompanion(
       state: Value('linking'),
@@ -520,29 +782,39 @@ final class ImportQueue {
     ),
   );
 
-  /// The server holds no claim on the bytes: [itemId] goes back to `uploading`.
-  Future<PlanWrite> sendToUpload(
+  /// The server holds no claim on the bytes: [itemId] goes back to `uploading`
+  /// and the miss is counted. The [maxBlobMisses]th further miss holds the item
+  /// (`blob_missing`) instead, so a blob the server keeps losing cannot loop.
+  Future<UploadSend> sendToUpload(
     String itemId, {
-    required String ifCreateKey,
-  }) => _step(
-    itemId,
-    ifCreateKey: ifCreateKey,
-    from: const ['linking'],
-    change: (row, batch) => const ImportItemsCompanion(
-      state: Value('uploading'),
-      reason: Value('blob_missing'),
-      nextAttemptAt: Value(null),
-    ),
-  );
+    required StepIdentity identity,
+  }) => _tx(() async {
+    final row = await _requireItem(itemId);
+    final owner = await batch(row.batchId);
+    if (!_sameItem(row, owner, identity) || row.state != 'linking') {
+      return UploadSend.stale;
+    }
+    final held = row.blobMisses >= maxBlobMisses;
+    await _update(
+      itemId,
+      ImportItemsCompanion(
+        state: Value(held ? 'held' : 'uploading'),
+        reason: const Value('blob_missing'),
+        blobMisses: Value(row.blobMisses + 1),
+        nextAttemptAt: const Value(null),
+      ),
+    );
+    return held ? UploadSend.held : UploadSend.sent;
+  });
 
   /// Holds a step of [itemId] for the person's decision, naming the [reason].
   Future<PlanWrite> holdStep(
     String itemId, {
-    required String ifCreateKey,
+    required StepIdentity identity,
     required String reason,
   }) => _step(
     itemId,
-    ifCreateKey: ifCreateKey,
+    identity: identity,
     from: const ['linking', 'uploading'],
     change: (row, batch) => ImportItemsCompanion(
       state: const Value('held'),
@@ -554,11 +826,11 @@ final class ImportQueue {
   /// Leaves [itemId] out for [reason] (a file the server will not take).
   Future<PlanWrite> skipStep(
     String itemId, {
-    required String ifCreateKey,
+    required StepIdentity identity,
     required String reason,
   }) => _step(
     itemId,
-    ifCreateKey: ifCreateKey,
+    identity: identity,
     from: const ['linking', 'uploading'],
     change: (row, batch) => ImportItemsCompanion(
       state: const Value('skipped'),
@@ -569,15 +841,16 @@ final class ImportQueue {
 
   /// Makes [itemId] wait before its step is tried again: it keeps its state
   /// (the step to resume), names the [reason], counts the attempt and is due
-  /// again at [retryAt] (null: until something else wakes it, like a sign-in).
+  /// again at [retryAt]. A wait without a time is the sign-in wait
+  /// ([signInWait]); [claimStep] refuses every send of an item that waits.
   Future<PlanWrite> parkStep(
     String itemId, {
-    required String ifCreateKey,
+    required StepIdentity identity,
     required String reason,
     required DateTime? retryAt,
   }) => _step(
     itemId,
-    ifCreateKey: ifCreateKey,
+    identity: identity,
     from: const ['linking', 'uploading'],
     change: (row, batch) => ImportItemsCompanion(
       reason: Value(reason),
@@ -588,8 +861,10 @@ final class ImportQueue {
 
   /// The person asked to try again an item the app could not confirm
   /// (`held`, reason `unconfirmed`): the create key of the body in play is
-  /// replaced once, with the reason `userRetry`, and the item goes back to
-  /// `linking`. The rename body is in play once its key exists.
+  /// replaced once, with the reason `userRetry`, the claim of a folder is
+  /// dropped (the person accepts the risk of a copy in the old one), and the
+  /// item goes back to `linking`. The rename body is in play once its key
+  /// exists.
   Future<void> retryUnconfirmed(String itemId) => _tx(() async {
     final row = await _requireItem(itemId);
     if (row.state != 'held' || row.reason != 'unconfirmed') {
@@ -607,15 +882,17 @@ final class ImportQueue {
         reason: Value(null),
         attempts: Value(0),
         nextAttemptAt: Value(null),
+        createParent: Value(null),
       ),
     );
   });
 
-  // A write for one step of an item: only while the item still has
-  // [ifCreateKey] (not restaged) and is in one of the [from] states.
+  // A write for one step of an item: only while the item is still the one
+  // [identity] names (same keys, bytes and landing folder: not restaged, not
+  // re-keyed, not re-homed) and is in one of the [from] states.
   Future<PlanWrite> _step(
     String itemId, {
-    required String ifCreateKey,
+    required StepIdentity identity,
     required List<String> from,
     required ImportItemsCompanion Function(
       ImportItemRow row,
@@ -624,9 +901,10 @@ final class ImportQueue {
     change,
   }) => _tx(() async {
     final row = await _requireItem(itemId);
-    if (row.createKey != ifCreateKey) return PlanWrite.stale;
+    final owner = await batch(row.batchId);
+    if (!_sameItem(row, owner, identity)) return PlanWrite.stale;
     if (!from.contains(row.state)) return PlanWrite.alreadyDecided;
-    await _update(itemId, change(row, await batch(row.batchId)));
+    await _update(itemId, change(row, owner));
     return PlanWrite.applied;
   });
 
@@ -657,6 +935,8 @@ final class ImportQueue {
         uploadPath: const Value(null),
         createKey: Value(createKey),
         createKeyRename: const Value(null),
+        createParent: const Value(null),
+        blobMisses: const Value(0),
         addKey: Value(addKey),
         fileId: const Value(null),
         assetId: const Value(null),
