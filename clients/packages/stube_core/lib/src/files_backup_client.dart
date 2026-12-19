@@ -19,6 +19,63 @@ final class FilesAnswerMalformed implements Exception {
   String toString() => 'FilesAnswerMalformed($operation)';
 }
 
+/// One step of a node's path.
+final class FilesPathItem {
+  const FilesPathItem._(this.id, this.kind, this.name);
+
+  /// The node's global id.
+  final String id;
+
+  /// `folder` or `file`.
+  final String kind;
+
+  /// The node's name; the home root's is empty.
+  final String name;
+}
+
+/// The visible chain to a node, outermost first.
+final class FilesPath {
+  const FilesPath._(this.items);
+
+  factory FilesPath._parse(Object? json) {
+    final items = json is Map ? json['items'] : null;
+    if (items is! List || items.isEmpty || items.length > 64) {
+      throw const FilesAnswerMalformed('nodePath');
+    }
+    final seen = <String>{};
+    final parsed = <FilesPathItem>[];
+    for (final item in items) {
+      final id = item is Map ? item['id'] : null;
+      final kind = item is Map ? item['kind'] : null;
+      final name = item is Map ? item['name'] : null;
+      final match = id is String ? _globalId.firstMatch(id) : null;
+      if (match == null ||
+          kind != match.group(1) ||
+          name is! String ||
+          !seen.add(id! as String)) {
+        throw const FilesAnswerMalformed('nodePath');
+      }
+      parsed.add(FilesPathItem._(id as String, kind! as String, name));
+    }
+    // Every step above the last is a folder, and only the first can be the root.
+    for (var i = 0; i < parsed.length - 1; i++) {
+      if (parsed[i].kind != 'folder') {
+        throw const FilesAnswerMalformed('nodePath');
+      }
+    }
+    if (parsed.skip(1).any((p) => p.name.isEmpty)) {
+      throw const FilesAnswerMalformed('nodePath');
+    }
+    return FilesPath._(List.unmodifiable(parsed));
+  }
+
+  /// The steps, outermost first; the node itself is last.
+  final List<FilesPathItem> items;
+
+  /// Whether the chain starts at the home root, so nothing above it was cut off.
+  bool get complete => items.first.kind == 'folder' && items.first.name.isEmpty;
+}
+
 /// A Files node as the backup reads it.
 final class FilesNode {
   const FilesNode._({
@@ -98,6 +155,24 @@ final class FilesBackupClient {
     return node;
   }
 
+  /// `GET /nodes/{id}/path`: the chain from the highest ancestor the account may see down to
+  /// the folder or file [id], outermost first, [id] itself last. The chain is [complete] only
+  /// when it starts at the account's home root (a folder with an empty name); an ancestor the
+  /// account cannot see cuts it, and nothing can be told about what is above the cut. An [id]
+  /// that is not a Files global id is an [ArgumentError] before any request; a node that is
+  /// gone or not visible is a [StubeProblem] with status 404.
+  Future<FilesPath> nodePath(String id) async {
+    final match = _globalId.firstMatch(id);
+    if (match == null) {
+      throw ArgumentError.value(id, 'id', 'not a Files node id');
+    }
+    final path = FilesPath._parse(
+      await _client.get<Object?>('$_filesApi/nodes/${match.group(2)}/path'),
+    );
+    if (path.items.last.id != id) throw const FilesAnswerMalformed('nodePath');
+    return path;
+  }
+
   /// `POST /folders {parent, name}`: a new folder [name] in the folder [parent], never an
   /// existing one: a name that is taken is `409 files:name-conflict` (a [StubeProblem]) and
   /// the folder that holds it is not touched. A [parent] that is not a Files global id is an
@@ -105,6 +180,7 @@ final class FilesBackupClient {
   Future<FilesNode> createFolder({
     required String parent,
     required String name,
+    String? idempotencyKey,
   }) async {
     if (!_globalId.hasMatch(parent)) {
       throw ArgumentError.value(parent, 'parent', 'not a Files node id');
@@ -113,6 +189,7 @@ final class FilesBackupClient {
       await _client.post<Object?>(
         '$_filesApi/folders',
         body: {'parent': parent, 'name': name},
+        idempotencyKey: idempotencyKey,
       ),
       'createFolder',
     );

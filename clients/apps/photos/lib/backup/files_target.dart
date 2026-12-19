@@ -3,7 +3,15 @@ import 'dart:convert';
 import 'package:http/http.dart' as http;
 import 'package:stube_core/hashing.dart';
 import 'package:stube_core/stube_core.dart'
-    show FilesAnswerMalformed, FilesBackupClient, FilesNode, StubeProblem;
+    show
+        FilesAnswerMalformed,
+        FilesBackupClient,
+        FilesNode,
+        FilesPath,
+        ObjectSharing,
+        SharingAnswerMalformed,
+        SharingClient,
+        StubeProblem;
 import 'package:stube_core/upload.dart';
 import 'package:unorm_dart/unorm_dart.dart' as unorm;
 
@@ -53,6 +61,13 @@ final class _Unexpected implements Exception {
   const _Unexpected();
 }
 
+/// A reason the folder cannot be used, as a problem code.
+final class _Blocked implements Exception {
+  const _Blocked(this.reason);
+
+  final String reason;
+}
+
 /// Where a backed-up file goes in Files: the device folder `Photos/<device name>` of the
 /// account's home space, and a file in it made from the content the server already holds
 /// (mobile-apps D6, step 5).
@@ -71,6 +86,7 @@ final class FilesTarget implements BackupLinker {
   /// A target for [deviceId]'s backup, over [files] (the account's session).
   FilesTarget({
     required this.files,
+    required this.sharing,
     required this.ledger,
     required this.deviceId,
   });
@@ -78,11 +94,18 @@ final class FilesTarget implements BackupLinker {
   /// The account's Files calls.
   final FilesBackupClient files;
 
+  /// The account's questions about who an object is shared with.
+  final SharingClient sharing;
+
   /// The device's ledger; it keeps the folder's id.
   final BackupLedger ledger;
 
   /// The device whose folder this is.
   final String deviceId;
+
+  // The folder this instance found private; one instance serves one run, so every run asks
+  // again, a resumed one included, before it puts a file anywhere.
+  String? _privateFolder;
 
   @override
   Future<LinkResult> link(LinkRequest request) async {
@@ -91,7 +114,10 @@ final class FilesTarget implements BackupLinker {
     }
     try {
       final folder = await _folder();
+      await _requirePrivate(folder);
       return await _create(request, folder);
+    } on _Blocked catch (blocked) {
+      return LinkPaused(blocked.reason);
     } on _Unexpected {
       return const LinkPaused('files-unexpected-answer');
     } on FilesAnswerMalformed {
@@ -176,10 +202,8 @@ final class FilesTarget implements BackupLinker {
       } on StubeProblem catch (problem) {
         if (problem.status != 404) rethrow;
       }
-      final photos = await files.ensureHomeFolder(_photosPath);
-      final name = _folderName(device.name);
-      final folder = await files.createFolder(parent: photos.id, name: name);
-      if (!_sameName(folder.name, name)) throw const _Unexpected();
+      final folder = await _newFolder(device, 'recreate:$known');
+      await _requirePrivate(folder.id);
       final requeued = await ledger.replaceRootFolder(
         deviceId,
         folder.id,
@@ -188,6 +212,8 @@ final class FilesTarget implements BackupLinker {
       return requeued == null
           ? const DeviceFolderBlocked('folder-changed')
           : const DeviceFolderDone();
+    } on _Blocked catch (blocked) {
+      return DeviceFolderBlocked(blocked.reason);
     } on _Unexpected {
       return const DeviceFolderBlocked('files-unexpected-answer');
     } on FilesAnswerMalformed {
@@ -221,9 +247,6 @@ final class FilesTarget implements BackupLinker {
 
   static const _photosPath = 'Photos';
 
-  static String _folderPath(String deviceName) =>
-      '$_photosPath/${_folderName(deviceName)}';
-
   /// The folder's id from the ledger, or the folder made (or found) and recorded.
   Future<String> _folder() async {
     final device = await _device();
@@ -232,9 +255,112 @@ final class FilesTarget implements BackupLinker {
       if (!_folderId.hasMatch(known)) throw const _Unexpected();
       return known;
     }
-    final folder = await files.ensureHomeFolder(_folderPath(device.name));
-    await ledger.bindRootFolder(deviceId, folder.id);
+    final folder = await _newFolder(device, 'first');
+    await _requirePrivate(folder.id);
+    if (!await ledger.bindRootFolder(deviceId, folder.id)) {
+      throw const _Blocked('folder-changed');
+    }
     return folder.id;
+  }
+
+  /// A new device folder: `Photos` is found or made, `<device name>` in it is only ever made.
+  /// A folder that already holds the name is [_Blocked] `folder-name-taken`, never used: it
+  /// may be someone else's or shared, and a reinstalled phone has to be told so rather than
+  /// quietly continuing into it. The request carries a key from the device, the place and
+  /// [attempt], so a lost answer replays the folder this call made instead of finding its own
+  /// folder taken.
+  Future<FilesNode> _newFolder(DeviceRow device, String attempt) async {
+    final photos = await files.ensureHomeFolder(_photosPath);
+    final name = _folderName(device.name);
+    final FilesNode folder;
+    try {
+      folder = await files.createFolder(
+        parent: photos.id,
+        name: name,
+        idempotencyKey: _folderKey(photos.id, name, attempt),
+      );
+    } on StubeProblem catch (problem) {
+      if (problem.type == _nameConflict) {
+        throw const _Blocked('folder-name-taken');
+      }
+      rethrow;
+    }
+    if (!_sameName(folder.name, name)) throw const _Unexpected();
+    return folder;
+  }
+
+  String _folderKey(String parent, String name, String attempt) {
+    final hasher = Blake3Hasher()
+      ..update(
+        utf8.encode(
+          [
+            'stube-backup-folder',
+            deviceId,
+            parent,
+            name,
+            attempt,
+          ].join('\u0000'),
+        ),
+      );
+    return 'folder-${hasher.finalizeHex().substring(0, 32)}';
+  }
+
+  /// Fails unless nothing is shared on [folder] or on any folder above it up to the home
+  /// root, the root included: a share or a public link there reaches every file put below.
+  /// Anything that cannot be told fails the same way, so the answer is "private" only when
+  /// every step was read and held no share: a folder that is gone (`backup-folder-deleted`), a
+  /// path that does not start at the home root, an answer that is not the documented shape, and
+  /// a step the account may not ask about (`backup-folder-unverified`).
+  Future<void> _requirePrivate(String folder) async {
+    if (_privateFolder == folder) return;
+    final FilesPath path;
+    try {
+      path = await files.nodePath(folder);
+    } on StubeProblem catch (problem) {
+      if (problem.status == 404) throw const _Blocked('backup-folder-deleted');
+      rethrow;
+    }
+    if (!path.complete || path.items.last.kind != 'folder') {
+      throw const _Blocked('backup-folder-unverified');
+    }
+    for (final step in path.items) {
+      final ObjectSharing found;
+      try {
+        found = await sharing.of(step.id);
+      } on StubeProblem catch (problem) {
+        if (problem.status == 403 || problem.status == 404) {
+          throw const _Blocked('backup-folder-unverified');
+        }
+        rethrow;
+      } on SharingAnswerMalformed {
+        throw const _Blocked('backup-folder-unverified');
+      }
+      if (found.shared) throw const _Blocked('backup-folder-shared');
+    }
+    _privateFolder = folder;
+  }
+
+  /// The check a run makes when it starts, resumed runs included, before any file is put in
+  /// Files: the device folder, if it has one yet, must be private (see [link]). A device
+  /// without a folder has nothing to check; its first link makes the folder and checks it.
+  Future<DeviceFolderResult> verifyDeviceFolder() async {
+    try {
+      final known = (await _device()).rootFolderId;
+      if (known == null) return const DeviceFolderDone();
+      if (!_folderId.hasMatch(known)) throw const _Unexpected();
+      await _requirePrivate(known);
+      return const DeviceFolderDone();
+    } on _Blocked catch (blocked) {
+      return DeviceFolderBlocked(blocked.reason);
+    } on _Unexpected {
+      return const DeviceFolderBlocked('files-unexpected-answer');
+    } on FilesAnswerMalformed {
+      return const DeviceFolderBlocked('files-unexpected-answer');
+    } on StubeProblem catch (problem) {
+      return _folderAnswerTo(problem);
+    } on http.ClientException {
+      return const DeviceFolderLater();
+    }
   }
 
   Future<LinkResult> _create(LinkRequest request, String folder) async {

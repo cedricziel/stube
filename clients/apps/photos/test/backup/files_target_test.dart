@@ -11,7 +11,8 @@ import 'package:photos/backup/backup_problem.dart' show StorageScope;
 import 'package:photos/backup/files_target.dart';
 import 'package:photos/backup/upload_pipeline.dart';
 import 'package:stube_api/stube_api.dart' show StubeClient;
-import 'package:stube_core/stube_core.dart' show FilesBackupClient;
+import 'package:stube_core/stube_core.dart'
+    show FilesBackupClient, SharingClient;
 
 import 'support/fake_files_server.dart';
 
@@ -42,17 +43,19 @@ void main() {
   });
   tearDown(() => ledger.close());
 
-  FilesTarget target({http.Client? client}) => FilesTarget(
-    files: FilesBackupClient(
-      StubeClient(
-        baseUrl: Uri.parse('https://home.example.org'),
-        bearerToken: () => 'tok',
-        httpClient: client ?? server.client,
-      ),
-    ),
-    ledger: ledger,
-    deviceId: 'dev-1',
-  );
+  FilesTarget target({http.Client? client}) {
+    final session = StubeClient(
+      baseUrl: Uri.parse('https://home.example.org'),
+      bearerToken: () => 'tok',
+      httpClient: client ?? server.client,
+    );
+    return FilesTarget(
+      files: FilesBackupClient(session),
+      sharing: SharingClient(session),
+      ledger: ledger,
+      deviceId: 'dev-1',
+    );
+  }
 
   LinkRequest request({
     int id = 1,
@@ -82,15 +85,13 @@ void main() {
             .having((l) => l.fileId, 'id', server.filesIn(folder.id).single.id),
       );
       expect(await storedFolder(), folder.id);
-      final ensure = server
-          .requests('POST', '/api/files/v1/folders')
-          .single
-          .body;
-      expect(ensure, {
-        'space': 'home',
-        'path': 'Photos/Pixel 8',
-        'ensure': true,
-      });
+      final photos = server.folderAt('Photos')!;
+      final folders = server.requests('POST', '/api/files/v1/folders');
+      expect(folders.map((r) => r.body), [
+        {'space': 'home', 'path': 'Photos', 'ensure': true},
+        {'parent': photos.id, 'name': 'Pixel 8'},
+      ], reason: 'Photos is found or made, the device folder is only made');
+      expect(folders.last.headers['idempotency-key'], contains('folder-'));
       final create = server.requests('POST', '/api/files/v1/files').single;
       expect(create.body, {
         'parent': folder.id,
@@ -124,7 +125,11 @@ void main() {
     await target().link(request());
     await target().link(request(id: 2, name: 'IMG_2.jpg'));
 
-    expect(server.requests('POST', '/api/files/v1/folders'), hasLength(1));
+    expect(
+      server.requests('POST', '/api/files/v1/folders'),
+      hasLength(2),
+      reason: 'Photos and the device folder, once',
+    );
     expect(server.filesIn(server.folderAt('Photos/Pixel 8')!.id), hasLength(2));
   });
 
@@ -189,7 +194,11 @@ void main() {
   test('the_same_item_in_another_device_folder_is_another_request', () async {
     await target().link(request());
     final elsewhere = server.addFolder('Elsewhere', parent: server.root.id);
-    await ledger.bindRootFolder('dev-1', elsewhere.id);
+    await ledger.replaceRootFolder(
+      'dev-1',
+      elsewhere.id,
+      expectedOld: await storedFolder(),
+    );
 
     final result = await target().link(request());
 
@@ -210,7 +219,7 @@ void main() {
 
   group('a name that is taken', () {
     test('name_conflict_same_blake3_records_existing', () async {
-      final folder = _ensure(server);
+      final folder = await _ensure(server, ledger);
       final there = server.addFile('IMG_1.jpg', _hash, parent: folder.id);
 
       final result = await target().link(request());
@@ -231,7 +240,7 @@ void main() {
     });
 
     test('name_conflict_other_content_renames', () async {
-      final folder = _ensure(server);
+      final folder = await _ensure(server, ledger);
       server.addFile('IMG_1.jpg', _other, parent: folder.id);
 
       final result = await target().link(request());
@@ -254,7 +263,7 @@ void main() {
     });
 
     test('a_conflict_with_a_folder_renames_rather_than_recording_it', () async {
-      final folder = _ensure(server);
+      final folder = await _ensure(server, ledger);
       server.addFolder('IMG_1.jpg', parent: folder.id);
 
       final result = await target().link(request());
@@ -318,7 +327,7 @@ void main() {
     );
 
     test('a_404_on_the_rename_request_is_the_same_deleted_folder', () async {
-      final folder = _ensure(server);
+      final folder = await _ensure(server, ledger);
       server.addFile('IMG_1.jpg', _other, parent: folder.id);
       server.intercept = (r) {
         if (r.body?['on_conflict'] == 'rename') server.delete(folder);
@@ -396,8 +405,8 @@ void main() {
       expect(server.requests('POST', '/api/files/v1/files'), isEmpty);
     });
 
-    Future<LinkResult> conflictWith(Object? existing) {
-      final folder = _ensure(server);
+    Future<LinkResult> conflictWith(Object? existing) async {
+      final folder = await _ensure(server, ledger);
       server.addFile('IMG_1.jpg', _hash, parent: folder.id);
       server.intercept = (r) => r.path == '/api/files/v1/files'
           ? server.refuse(
@@ -436,10 +445,9 @@ void main() {
     test(
       'a_sibling_that_answers_as_another_node_is_not_the_same_file',
       () async {
-        final folder = _ensure(server);
+        final folder = await _ensure(server, ledger);
         final there = server.addFile('IMG_1.jpg', _hash, parent: folder.id);
-        server.intercept = (r) =>
-            r.method == 'GET' && r.path.startsWith('/api/files/v1/nodes/')
+        server.intercept = (r) => _isNodeRead(r)
             ? server.answer(200, {
                 'id': goodId,
                 'kind': 'file',
@@ -457,7 +465,7 @@ void main() {
 
     Future<LinkResult> afterReading(FakeNode there, void Function() change) {
       server.intercept = (r) {
-        if (r.method == 'GET' && r.path.startsWith('/api/files/v1/nodes/')) {
+        if (_isNodeRead(r)) {
           change();
         }
         return null;
@@ -468,7 +476,7 @@ void main() {
     test(
       'a_sibling_moved_out_of_the_folder_is_not_a_backup_of_this_one',
       () async {
-        final folder = _ensure(server);
+        final folder = await _ensure(server, ledger);
         final elsewhere = server.addFolder('Elsewhere', parent: server.root.id);
         final there = server.addFile('IMG_1.jpg', _hash, parent: folder.id);
 
@@ -492,7 +500,7 @@ void main() {
     test(
       'a_sibling_renamed_after_the_conflict_is_not_a_backup_under_this_name',
       () async {
-        final folder = _ensure(server);
+        final folder = await _ensure(server, ledger);
         final there = server.addFile('IMG_1.jpg', _hash, parent: folder.id);
 
         final result = await afterReading(
@@ -510,10 +518,9 @@ void main() {
     );
 
     test('a_sibling_that_names_another_parent_is_not_a_backup', () async {
-      final folder = _ensure(server);
+      final folder = await _ensure(server, ledger);
       final there = server.addFile('IMG_1.jpg', _hash, parent: folder.id);
-      server.intercept = (r) =>
-          r.method == 'GET' && r.path.startsWith('/api/files/v1/nodes/')
+      server.intercept = (r) => _isNodeRead(r)
           ? server.answer(200, {
               'id': there.id,
               'kind': 'file',
@@ -531,10 +538,9 @@ void main() {
 
     for (final parent in <String, Object?>{'a_null_parent': null}.entries) {
       test('a_sibling_with_${parent.key}_is_not_a_backup', () async {
-        final folder = _ensure(server);
+        final folder = await _ensure(server, ledger);
         final there = server.addFile('IMG_1.jpg', _hash, parent: folder.id);
-        server.intercept = (r) =>
-            r.method == 'GET' && r.path.startsWith('/api/files/v1/nodes/')
+        server.intercept = (r) => _isNodeRead(r)
             ? server.answer(200, {
                 'id': there.id,
                 'kind': 'file',
@@ -551,10 +557,9 @@ void main() {
     }
 
     test('a_sibling_without_a_parent_member_is_a_malformed_node', () async {
-      final folder = _ensure(server);
+      final folder = await _ensure(server, ledger);
       final there = server.addFile('IMG_1.jpg', _hash, parent: folder.id);
-      server.intercept = (r) =>
-          r.method == 'GET' && r.path.startsWith('/api/files/v1/nodes/')
+      server.intercept = (r) => _isNodeRead(r)
           ? server.answer(200, {
               'id': there.id,
               'kind': 'file',
@@ -571,7 +576,7 @@ void main() {
     test(
       'a_sibling_that_differs_in_case_is_linked_under_its_own_name',
       () async {
-        final folder = _ensure(server);
+        final folder = await _ensure(server, ledger);
         final there = server.addFile('img_1.JPG', _hash, parent: folder.id);
 
         final result = await target().link(request());
@@ -630,10 +635,10 @@ void main() {
     );
 
     test('a_sibling_that_is_gone_by_the_time_it_is_read_is_a_retry', () async {
-      final folder = _ensure(server);
+      final folder = await _ensure(server, ledger);
       final there = server.addFile('IMG_1.jpg', _hash, parent: folder.id);
       server.intercept = (r) {
-        if (r.method == 'GET' && r.path.startsWith('/api/files/v1/nodes/')) {
+        if (_isNodeRead(r)) {
           server.delete(there);
         }
         return null;
@@ -642,6 +647,296 @@ void main() {
       final result = await target().link(request());
 
       expect(result, isA<LinkLater>());
+    });
+  });
+
+  group('who can see the folder', () {
+    Matcher paused(String reason) =>
+        isA<LinkPaused>().having((p) => p.reason, 'reason', reason);
+    Matcher blocked(String reason) =>
+        isA<DeviceFolderBlocked>().having((b) => b.reason, 'reason', reason);
+
+    List<FilesSeen> filePosts() =>
+        server.requests('POST', '/api/files/v1/files');
+
+    group('the first folder', () {
+      test('a_folder_that_already_holds_the_name_is_never_adopted', () async {
+        // A reinstall: the ledger knows no folder, Files still has the old one.
+        final photos = server.addFolder('Photos', parent: server.root.id);
+        final old = server.addFolder('Pixel 8', parent: photos.id);
+        final kept = server.addFile('OLD.jpg', _other, parent: old.id);
+
+        final result = await target().link(request());
+
+        expect(result, paused('folder-name-taken'));
+        expect(await storedFolder(), isNull);
+        expect(filePosts(), isEmpty);
+        expect(server.filesIn(old.id).single, same(kept));
+      });
+
+      test(
+        'a_lost_answer_to_the_folder_request_is_replayed_not_a_name_clash',
+        () async {
+          var lost = false;
+          server.loseResponse = (r) {
+            final first =
+                !lost &&
+                (r.body?.containsKey('parent') ?? false) &&
+                r.path == '/api/files/v1/folders';
+            if (first) lost = true;
+            return first;
+          };
+
+          final result = await target().link(request());
+
+          expect(result, isA<Linked>());
+          expect(lost, isTrue);
+          final folders = [
+            for (final n in server.nodes.values)
+              if (n.name == 'Pixel 8' && n.live) n,
+          ];
+          expect(folders, hasLength(1));
+          expect(await storedFolder(), folders.single.id);
+        },
+      );
+
+      test(
+        'a_shared_ancestor_stops_the_first_bind_and_nothing_is_uploaded',
+        () async {
+          final photos = server.addFolder('Photos', parent: server.root.id);
+          server.grants.add(photos.id);
+
+          final result = await target().link(request());
+
+          expect(result, paused('backup-folder-shared'));
+          expect(await storedFolder(), isNull);
+          expect(filePosts(), isEmpty);
+        },
+      );
+
+      test(
+        'once_the_share_is_gone_the_same_folder_is_bound_and_used',
+        () async {
+          final photos = server.addFolder('Photos', parent: server.root.id);
+          server.grants.add(photos.id);
+          await target().link(request());
+          server.grants.clear();
+
+          final result = await target().link(request());
+
+          expect(result, isA<Linked>());
+          expect(
+            [
+              for (final n in server.nodes.values)
+                if (n.name == 'Pixel 8') n,
+            ],
+            hasLength(1),
+            reason: 'the folder the first try made, found again by its key',
+          );
+          expect(await storedFolder(), server.folderAt('Photos/Pixel 8')!.id);
+        },
+      );
+    });
+
+    group('anything above the folder up to the home root', () {
+      Future<FakeNode> bound() => _ensure(server, ledger);
+
+      for (final entry in <String, FakeNode Function(FakeNode folder)>{
+        'the_folder_itself': (f) => f,
+        'its_parent': (f) => server.nodes[f.parent!.split(':').last]!,
+        'the_home_root': (f) => server.root,
+      }.entries) {
+        test('a_direct_share_on_${entry.key}_blocks_the_link', () async {
+          final folder = await bound();
+          server.grants.add(entry.value(folder).id);
+
+          final result = await target().link(request());
+
+          expect(result, paused('backup-folder-shared'));
+          expect(filePosts(), isEmpty);
+        });
+
+        test('a_public_link_on_${entry.key}_blocks_the_link', () async {
+          final folder = await bound();
+          server.publicLinks.add(entry.value(folder).id);
+
+          final result = await target().link(request());
+
+          expect(result, paused('backup-folder-shared'));
+          expect(filePosts(), isEmpty);
+        });
+      }
+
+      test('a_private_chain_is_asked_about_step_by_step', () async {
+        await bound();
+
+        await target().link(request());
+
+        final asked = [
+          for (final r in server.requests('GET', '/api/v1/'))
+            (r.path, r.query['object']),
+        ];
+        final chain = [
+          server.root.id,
+          server.folderAt('Photos')!.id,
+          server.folderAt('Photos/Pixel 8')!.id,
+        ];
+        expect(asked, [
+          for (final id in chain) ...[
+            ('/api/v1/shares', id),
+            ('/api/v1/share-links', id),
+          ],
+        ]);
+      });
+
+      test('a_path_cut_above_the_root_cannot_be_verified', () async {
+        await bound();
+        server.invisible.add(server.root.id);
+
+        final result = await target().link(request());
+
+        expect(result, paused('backup-folder-unverified'));
+        expect(filePosts(), isEmpty);
+      });
+
+      test('a_missing_permission_to_ask_cannot_be_verified', () async {
+        await bound();
+        server.intercept = (r) => r.path == '/api/v1/shares'
+            ? server.refuse(403, 'urn:stube:problem:forbidden')
+            : null;
+
+        expect(
+          await target().link(request()),
+          paused('backup-folder-unverified'),
+        );
+        expect(filePosts(), isEmpty);
+      });
+
+      test('an_unknown_object_cannot_be_verified', () async {
+        await bound();
+        server.intercept = (r) => r.path == '/api/v1/share-links'
+            ? server.refuse(404, 'urn:stube:problem:not-found')
+            : null;
+
+        expect(
+          await target().link(request()),
+          paused('backup-folder-unverified'),
+        );
+      });
+
+      test('an_answer_that_is_not_a_page_cannot_be_verified', () async {
+        await bound();
+        server.intercept = (r) => r.path == '/api/v1/shares'
+            ? server.answer(200, {'items': 'none'})
+            : null;
+
+        expect(
+          await target().link(request()),
+          paused('backup-folder-unverified'),
+        );
+        expect(filePosts(), isEmpty);
+      });
+
+      test(
+        'a_path_answer_that_is_not_a_chain_to_the_folder_is_never_trusted',
+        () async {
+          await bound();
+          server.intercept = (r) => r.path.endsWith('/path')
+              ? server.answer(200, {'items': <Object?>[]})
+              : null;
+
+          expect(
+            await target().link(request()),
+            paused('files-unexpected-answer'),
+          );
+          expect(filePosts(), isEmpty);
+        },
+      );
+
+      test('a_folder_that_is_gone_is_the_deleted_folder', () async {
+        final folder = await bound();
+        server.delete(folder);
+
+        expect(await target().link(request()), paused('backup-folder-deleted'));
+      });
+
+      test('a_busy_or_unreachable_server_is_a_retry_not_a_verdict', () async {
+        await bound();
+        server.intercept = (r) => r.path == '/api/v1/shares'
+            ? server.refuse(503, 'urn:stube:problem:unavailable')
+            : null;
+        final busy = await target().link(request());
+        server.intercept = null;
+        server.before = (_) async => throw http.ClientException('offline');
+        final offline = await target().link(request());
+
+        expect(busy, isA<LinkLater>());
+        expect(offline, isA<LinkLater>());
+        expect(filePosts(), isEmpty);
+      });
+    });
+
+    group('at the start of a run', () {
+      test('a_folder_that_became_shared_stops_a_resumed_run', () async {
+        await _ensure(server, ledger);
+        final first = target();
+        expect(await first.link(request()), isA<Linked>());
+        server.grants.add(server.folderAt('Photos')!.id);
+
+        // A run that resumes builds a new target, as the pipeline does.
+        final resumed = target();
+        final result = await resumed.link(request(id: 2, name: 'IMG_2.jpg'));
+
+        expect(result, paused('backup-folder-shared'));
+        expect(filePosts(), hasLength(1));
+      });
+
+      test('verify_device_folder_says_so_before_any_item_is_linked', () async {
+        await _ensure(server, ledger);
+        server.publicLinks.add(server.root.id);
+
+        final result = await target().verifyDeviceFolder();
+
+        expect(result, blocked('backup-folder-shared'));
+        expect(filePosts(), isEmpty);
+      });
+
+      test(
+        'verify_device_folder_passes_a_private_folder_and_a_device_without_one',
+        () async {
+          expect(await target().verifyDeviceFolder(), isA<DeviceFolderDone>());
+          expect(server.seen, isEmpty, reason: 'nothing to ask about yet');
+          await _ensure(server, ledger);
+
+          expect(await target().verifyDeviceFolder(), isA<DeviceFolderDone>());
+        },
+      );
+
+      test('one_target_asks_once_and_a_new_one_asks_again', () async {
+        await _ensure(server, ledger);
+        int asks() => server.requests('GET', '/api/files/v1/nodes/').length;
+        final run = target();
+
+        await run.link(request());
+        await run.link(request(id: 2, name: 'IMG_2.jpg'));
+        final within = asks();
+        await target().link(request(id: 3, name: 'IMG_3.jpg'));
+
+        expect(within, 1);
+        expect(asks(), 2);
+      });
+    });
+
+    test('a_recreated_folder_below_a_shared_ancestor_is_not_bound', () async {
+      await target().link(request());
+      final old = server.folderAt('Photos/Pixel 8')!;
+      server.delete(old);
+      server.grants.add(server.folderAt('Photos')!.id);
+
+      final result = await target().recreateDeviceFolder(confirmed: true);
+
+      expect(result, blocked('backup-folder-shared'));
+      expect(await storedFolder(), old.id);
     });
   });
 
@@ -681,7 +976,7 @@ void main() {
         '*',
         reason: 'the contract requires the header',
       );
-      expect(server.requests('POST', '/api/files/v1/folders'), hasLength(1));
+      expect(server.requests('POST', '/api/files/v1/folders'), hasLength(2));
       // The next link goes to the same folder.
       await target().link(request(id: 2, name: 'IMG_2.jpg'));
       expect(server.filesIn(folder.id), hasLength(2));
@@ -987,7 +1282,7 @@ void main() {
       );
       expect(
         server.requests('POST', '/api/files/v1/folders'),
-        hasLength(1),
+        hasLength(2),
         reason: 'not recreated behind the person\'s back',
       );
       expect(await storedFolder(), isNotNull);
@@ -1157,7 +1452,8 @@ void main() {
   });
 }
 
-FakeNode _ensure(FakeFilesServer server) {
+/// The device folder as an earlier run left it: made in Files and recorded in the ledger.
+Future<FakeNode> _ensure(FakeFilesServer server, BackupLedger ledger) async {
   var current = server.root;
   for (final segment in ['Photos', 'Pixel 8']) {
     final existing = server.nodes.values
@@ -1165,5 +1461,12 @@ FakeNode _ensure(FakeFilesServer server) {
         .firstOrNull;
     current = existing ?? server.addFolder(segment, parent: current.id);
   }
+  await ledger.bindRootFolder('dev-1', current.id);
   return current;
 }
+
+/// A read of one node, not of its path.
+bool _isNodeRead(FilesSeen r) =>
+    r.method == 'GET' &&
+    r.path.startsWith('/api/files/v1/nodes/') &&
+    !r.path.endsWith('/path');

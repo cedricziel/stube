@@ -152,6 +152,111 @@ void main() {
     expect(seen.single.headers['if-match'], '*');
   });
 
+  group('the path of a node', () {
+    const root = 'stube:files:folder:00000000-0000-4000-8000-0000000000a0';
+    const photos = 'stube:files:folder:00000000-0000-4000-8000-0000000000a1';
+    Map<String, Object?> item(
+      String id,
+      String name, [
+      String kind = 'folder',
+    ]) => {'id': id, 'kind': kind, 'name': name};
+
+    test('reads_the_chain_outermost_first_and_knows_a_complete_one', () async {
+      answer = {
+        'items': [
+          item(root, ''),
+          item(photos, 'Photos'),
+          item(_folder, 'Pixel 8'),
+        ],
+      };
+
+      final path = await client().nodePath(_folder);
+
+      expect(path.items.map((i) => i.name), ['', 'Photos', 'Pixel 8']);
+      expect(path.complete, isTrue);
+      expect(seen.single.method, 'GET');
+      expect(
+        seen.single.url.path,
+        '/api/files/v1/nodes/00000000-0000-4000-8000-000000000001/path',
+      );
+    });
+
+    test('a_chain_that_starts_below_the_root_is_not_complete', () async {
+      answer = {
+        'items': [item(photos, 'Photos'), item(_folder, 'Pixel 8')],
+      };
+
+      expect((await client().nodePath(_folder)).complete, isFalse);
+    });
+
+    test('a_node_that_is_gone_is_a_404_problem', () async {
+      status = 404;
+      answer = {
+        'type': 'urn:stube:problem:not-found',
+        'title': 't',
+        'status': 404,
+      };
+
+      await expectLater(
+        client().nodePath(_folder),
+        throwsA(isA<StubeProblem>().having((p) => p.status, 'status', 404)),
+      );
+    });
+
+    group('is malformed when', () {
+      final bad = <String, Object?>{
+        'not_an_object': [1],
+        'no_items': <String, Object?>{},
+        'empty': {'items': <Object?>[]},
+        'the_last_step_is_not_the_node': {
+          'items': [item(root, ''), item(photos, 'Photos')],
+        },
+        'a_file_above_the_node': {
+          'items': [item(_file, 'x.jpg', 'file'), item(_folder, 'Pixel 8')],
+        },
+        'a_second_unnamed_step': {
+          'items': [item(root, ''), item(photos, ''), item(_folder, 'Pixel 8')],
+        },
+        'a_repeated_step': {
+          'items': [item(root, ''), item(root, ''), item(_folder, 'Pixel 8')],
+        },
+        'an_id_of_another_module': {
+          'items': [
+            item('stube:photos:asset:00000000-0000-4000-8000-0000000000a3', ''),
+            item(_folder, 'Pixel 8'),
+          ],
+        },
+        'a_kind_that_does_not_match_its_id': {
+          'items': [item(root, '', 'file'), item(_folder, 'Pixel 8')],
+        },
+        'a_name_that_is_not_text': {
+          'items': [
+            item(root, ''),
+            {'id': _folder, 'kind': 'folder', 'name': 1},
+          ],
+        },
+      };
+      bad.forEach((name, body) {
+        test(name, () async {
+          answer = body;
+
+          await expectLater(
+            client().nodePath(_folder),
+            throwsA(isA<FilesAnswerMalformed>()),
+          );
+        });
+      });
+    });
+
+    test(
+      'an_id_that_is_not_a_files_node_is_refused_before_any_request',
+      () async {
+        await expectLater(client().nodePath('x'), throwsArgumentError);
+        expect(seen, isEmpty);
+      },
+    );
+  });
+
   group('creating a folder', () {
     const parent = 'stube:files:folder:00000000-0000-4000-8000-0000000000aa';
 
@@ -174,6 +279,19 @@ void main() {
         'parent': parent,
         'name': 'Pixel 8',
       });
+    });
+
+    test('a_key_is_sent_as_the_idempotency_key', () async {
+      status = 201;
+      answer = _node(id: _folder, kind: 'folder', parent: parent, blake3: null);
+
+      await client().createFolder(
+        parent: parent,
+        name: 'Pixel 8',
+        idempotencyKey: 'folder-1',
+      );
+
+      expect(seen.single.headers['idempotency-key'], contains('folder-1'));
     });
 
     test('a_taken_name_is_a_problem_and_nothing_is_adopted', () async {

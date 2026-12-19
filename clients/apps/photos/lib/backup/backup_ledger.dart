@@ -156,12 +156,19 @@ final class BackupLedger {
   /// Records the Files folder of [deviceId] (`stube:files:folder:<uuid>` of
   /// `Photos/<device name>`), the one folder its backup creates files in. A device the
   /// ledger does not hold is [LedgerUnknownDevice].
-  Future<void> bindRootFolder(String deviceId, String folderId) =>
-      _tx(() async {
-        await _requireDevice(deviceId);
-        await (_db.update(_db.devices)..where((d) => d.id.equals(deviceId)))
-            .write(DevicesCompanion(rootFolderId: Value(folderId)));
-      });
+  ///
+  /// Only while the device has no folder yet: `false`, and nothing written, when another call
+  /// bound one first, so a folder is never swapped under rows that were linked into it.
+  Future<bool> bindRootFolder(String deviceId, String folderId) => _tx(
+    () async {
+      await _requireDevice(deviceId);
+      final bound =
+          await (_db.update(_db.devices)
+                ..where((d) => d.id.equals(deviceId) & d.rootFolderId.isNull()))
+              .write(DevicesCompanion(rootFolderId: Value(folderId)));
+      return bound == 1;
+    },
+  );
 
   /// Gives [deviceId] the name [name], the one its Files folder is renamed to. A device the
   /// ledger does not hold is [LedgerUnknownDevice].

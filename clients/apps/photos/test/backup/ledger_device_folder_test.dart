@@ -74,6 +74,30 @@ void main() {
     });
   });
 
+  group('binding the first folder', () {
+    test('binds once and never swaps a folder that is bound', () async {
+      final ledger = await _ledger();
+
+      final first = await ledger.bindRootFolder('dev-1', _oldFolder);
+      final second = await ledger.bindRootFolder('dev-1', _newFolder);
+
+      expect((first, second), (true, false));
+      final device = (await ledger.devices()).firstWhere(
+        (d) => d.id == 'dev-1',
+      );
+      expect(device.rootFolderId, _oldFolder);
+    });
+
+    test('an unknown device is not bound', () async {
+      final ledger = await _ledger();
+
+      await expectLater(
+        ledger.bindRootFolder('nope', _oldFolder),
+        throwsA(isA<LedgerUnknownDevice>()),
+      );
+    });
+  });
+
   group('replacing the root folder', () {
     test(
       'points the device at the new folder and requeues what was done',
