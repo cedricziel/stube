@@ -812,10 +812,14 @@ void main() {
           reason: '$label: Tab reaches Account',
         );
         node = await press(first, LogicalKeyboardKey.tab, shift: true);
+        final select = Focus.of(tester.element(find.text('Select')));
+        expect(node, select, reason: '$label: Shift+Tab reaches Select');
+        await key(tester, LogicalKeyboardKey.tab, shift: true);
+        node = FocusManager.instance.primaryFocus;
         expect(
           inGrid(node),
           isFalse,
-          reason: '$label: Shift+Tab from the first tile',
+          reason: '$label: Shift+Tab leaves Select',
         );
         expect(
           inNavigation(node),
@@ -823,6 +827,8 @@ void main() {
           reason: '$label: Shift+Tab reaches navigation',
         );
         node = await press(_c, LogicalKeyboardKey.arrowUp);
+        expect(node, select, reason: '$label: Up reaches Select');
+        await key(tester, LogicalKeyboardKey.arrowUp);
         expect(
           account.hasPrimaryFocus,
           isTrue,
@@ -840,7 +846,17 @@ void main() {
           reason: '$label: Left reaches navigation',
         );
         node = await press(first, LogicalKeyboardKey.arrowUp);
-        expect(inGrid(node), isFalse, reason: '$label: Up from the first tile');
+        expect(
+          node,
+          select,
+          reason: '$label: Up from the first tile reaches Select',
+        );
+        await key(tester, LogicalKeyboardKey.arrowUp);
+        expect(
+          inGrid(FocusManager.instance.primaryFocus),
+          isFalse,
+          reason: '$label: Up leaves Select',
+        );
         await tester.pumpWidget(const SizedBox());
       }
     },

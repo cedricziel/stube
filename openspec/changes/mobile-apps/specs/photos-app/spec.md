@@ -139,6 +139,12 @@ The app SHALL list albums, create, rename and delete albums, and add and remove 
 - **WHEN** the person selects 12 photos in the timeline and creates album "Summer"
 - **THEN** the album exists with those 12 photos and appears in the album list
 
+#### Scenario: A selection contains unavailable photos
+
+- **WHEN** a member adds selected stills from one month to a new or existing album and some are no longer available
+- **THEN** the picker reports how many belong to the album and how many are unavailable, including photos already present in the membership count
+- **AND** retry after creation targets the same album, and retiring the session discards the selection and late replies
+
 #### Scenario: Retried creation
 
 - **WHEN** the album creation response is lost and the client retries with the same `Idempotency-Key`

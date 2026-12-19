@@ -28,6 +28,8 @@ class PhotosLibraryMonthThumbnails extends StatefulWidget {
     this.onRemoved,
     this.onReauthenticate,
     this.onLoadOlder,
+    this.onSelect,
+    this.selectedIds,
     this.onOpen,
     this.isVisible = true,
     this.now,
@@ -74,7 +76,13 @@ class PhotosLibraryMonthThumbnails extends StatefulWidget {
   /// notifications without wrapping it.
   final VoidCallback? onLoadOlder;
 
-  /// Opens a still preview for a visible photo item.
+  /// Starts selection from the month heading.
+  final VoidCallback? onSelect;
+
+  /// Checked photos, or null outside selection mode.
+  final Set<String>? selectedIds;
+
+  /// Opens or selects a still.
   final ValueChanged<PhotosTimelineBucketItem>? onOpen;
 
   /// Whether this retained destination may request visible thumbnail bytes.
@@ -244,6 +252,8 @@ class _PhotosLibraryMonthThumbnailsState
           ),
           onThumbnailDemand: demand,
           onLoadOlder: widget.onLoadOlder,
+          onSelect: widget.onSelect,
+          selectedIds: widget.selectedIds,
           onOpen: widget.onOpen,
           retryForAsset: (item) {
             final failure = _failureFor(item);

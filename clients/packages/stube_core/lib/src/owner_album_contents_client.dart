@@ -247,30 +247,45 @@ class OwnerAlbumContentsClient {
 
   /// Adds one existing photo and checks its individual result before confirming.
   Future<AlbumAddResult> addPhotoToAlbum(String albumId, String assetId) async {
+    return (await addPhotosToAlbum(albumId, [assetId])).single;
+  }
+
+  /// Matches every requested photo to exactly one server outcome.
+  Future<List<AlbumAddResult>> addPhotosToAlbum(
+    String albumId,
+    List<String> assetIds,
+  ) async {
     final id = _localId(albumId, 'album');
-    final asset = 'stube:photos:asset:${_localId(assetId, 'asset')}';
+    final assets = [
+      for (final asset in assetIds)
+        'stube:photos:asset:${_localId(asset, 'asset')}',
+    ];
+    if (assets.isEmpty ||
+        assets.length > 500 ||
+        assets.toSet().length != assets.length) {
+      throw const FormatException('Expected 1 to 500 distinct photos');
+    }
     await _prepareRequest();
     final api = PhotosApi(_client(transport: _guardedTransport(isCurrent)));
     final result = await api.addAlbumAssets(
       id: id,
-      body: PhotosAddAssets(assets: [asset]),
+      body: PhotosAddAssets(assets: assets),
     );
     _checkCurrent();
-    if (result.added.length == 1 &&
-        result.added.single == asset &&
-        result.skipped.isEmpty) {
-      return AlbumAddResult.added;
+    final outcomes = {
+      for (final asset in result.added) asset: AlbumAddResult.added,
+      for (final skip in result.skipped)
+        skip.id: switch (skip.reason) {
+          PhotosSkipReason.alreadyPresent => AlbumAddResult.alreadyPresent,
+          PhotosSkipReason.forbidden ||
+          PhotosSkipReason.notFound => AlbumAddResult.unavailable,
+        },
+    };
+    if (result.added.length + result.skipped.length != assets.length ||
+        !assets.every(outcomes.containsKey)) {
+      throw const FormatException('Unexpected album membership response');
     }
-    if (result.added.isEmpty &&
-        result.skipped.length == 1 &&
-        result.skipped.single.id == asset) {
-      return switch (result.skipped.single.reason) {
-        PhotosSkipReason.alreadyPresent => AlbumAddResult.alreadyPresent,
-        PhotosSkipReason.forbidden ||
-        PhotosSkipReason.notFound => AlbumAddResult.unavailable,
-      };
-    }
-    throw const FormatException('Unexpected album membership response');
+    return [for (final asset in assets) outcomes[asset]!];
   }
 
   /// Removes only membership. False means the server skipped this asset.

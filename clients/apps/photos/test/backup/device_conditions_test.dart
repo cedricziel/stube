@@ -1,5 +1,5 @@
-// The iOS device conditions: what the platform's answer (`dev.stube.photos/device_conditions`)
-// becomes for the backup policy, and what a missing or broken answer becomes. A figure the
+// The device conditions (iOS and Android answer the same channel,
+// `dev.stube.photos/device_conditions`): what the platform's answer becomes for the backup policy, and what a missing or broken answer becomes. A figure the
 // phone cannot give is never read as "fine to upload": it is offline, constrained, expensive,
 // battery-saving and not charging (mobile-apps D7, D8).
 import 'dart:async';
@@ -143,18 +143,124 @@ void main() {
       );
     }
 
-    test(
-      'roaming_is_never_claimed_because_the_phone_gives_no_signal_for_it',
-      () {
+    test('an_answer_without_a_roaming_key_is_not_roaming_as_on_ios', () {
+      final conditions = conditionsFromPlatform(
+        _payload(link: 'cellular', expensive: true),
+      );
+
+      expect(conditions.network.roaming, isFalse);
+      expect(conditions.network.isRoaming, isFalse);
+      expect(_decide(conditions), BackupDecision.waitingForWifi);
+    });
+
+    group('roaming, where the platform says it (Android)', () {
+      const allowed = BackupPolicy(cellular: CellularUse.photosAndVideos);
+
+      test('roaming_mobile_data_never_uploads_even_when_allowed', () {
         final conditions = conditionsFromPlatform({
           ..._payload(link: 'cellular', expensive: true),
           'roaming': true,
         });
 
-        expect(conditions.network.roaming, isFalse);
+        expect(conditions.network.isRoaming, isTrue);
+        expect(_decide(conditions, policy: allowed), BackupDecision.roaming);
+        expect(
+          _decide(conditions, policy: allowed, origin: RunOrigin.explicit),
+          BackupDecision.roaming,
+        );
+      });
+
+      test('mobile_data_that_is_not_roaming_follows_the_policy', () {
+        final conditions = conditionsFromPlatform({
+          ..._payload(link: 'cellular', expensive: true),
+          'roaming': false,
+        });
+
         expect(conditions.network.isRoaming, isFalse);
-      },
-    );
+        expect(_decide(conditions, policy: allowed), BackupDecision.proceed);
+      });
+
+      test('a_roaming_flag_that_is_not_a_boolean_is_taken_as_roaming', () {
+        for (final unknown in [null, 'no', 0, 'false']) {
+          final conditions = conditionsFromPlatform({
+            ..._payload(link: 'cellular', expensive: true),
+            'roaming': unknown,
+          });
+
+          expect(
+            _decide(conditions, policy: allowed),
+            BackupDecision.roaming,
+            reason: '$unknown',
+          );
+        }
+      });
+
+      test(
+        'an_android_answer_without_the_roaming_key_cannot_authorize_cellular',
+        () {
+          for (final policy in [
+            const BackupPolicy(cellular: CellularUse.photos),
+            allowed,
+          ]) {
+            final conditions = conditionsFromPlatform({
+              ..._payload(link: 'cellular', expensive: true),
+              'platform': 'android',
+            });
+
+            expect(conditions.network.isRoaming, isTrue);
+            expect(_decide(conditions, policy: policy), BackupDecision.roaming);
+            expect(
+              _decide(conditions, policy: policy, origin: RunOrigin.explicit),
+              BackupDecision.roaming,
+            );
+          }
+        },
+      );
+
+      test(
+        'an_android_answer_that_says_it_is_not_roaming_follows_the_policy',
+        () {
+          final conditions = conditionsFromPlatform({
+            ..._payload(link: 'cellular', expensive: true),
+            'platform': 'android',
+            'roaming': false,
+          });
+
+          expect(_decide(conditions, policy: allowed), BackupDecision.proceed);
+        },
+      );
+
+      test('an_android_wifi_without_the_roaming_key_is_still_wifi', () {
+        final conditions = conditionsFromPlatform({
+          ..._payload(),
+          'platform': 'android',
+        });
+
+        expect(_decide(conditions), BackupDecision.proceed);
+      });
+
+      test('an_ios_answer_without_the_key_keeps_its_meaning', () {
+        for (final platform in [null, 'ios']) {
+          final conditions = conditionsFromPlatform({
+            ..._payload(link: 'cellular', expensive: true),
+            'platform': ?platform,
+          });
+
+          expect(conditions.network.isRoaming, isFalse, reason: '$platform');
+          expect(_decide(conditions, policy: allowed), BackupDecision.proceed);
+        }
+      });
+
+      test('wifi_does_not_roam_whatever_the_flag_says', () {
+        final conditions = conditionsFromPlatform({
+          ..._payload(),
+          'roaming': true,
+        });
+
+        expect(conditions.network.isRoaming, isFalse);
+        expect(_decide(conditions), BackupDecision.proceed);
+      });
+    });
   });
 
   group('an answer that is not whole', () {
