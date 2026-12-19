@@ -97,21 +97,60 @@ final class ItemBackedUp extends ItemOutcome {
   final String fileId;
 }
 
-/// Nothing is wrong with the item: try it again after [wait] (the backoff, or what the Files
-/// side asked for). The row, the copy and the stored upload are kept; nothing counts against
-/// the item.
+/// Nothing is wrong with the item: try it again after [wait]. The row, the copy and the stored
+/// upload are kept; nothing counts against the item.
 final class ItemWaiting extends ItemOutcome {
-  /// Wait [wait].
-  const ItemWaiting(this.wait);
+  /// Wait [wait]; [askedByServer] is true when it is the server's own `Retry-After`, which is
+  /// never shortened, and false for the backoff.
+  const ItemWaiting(this.wait, {this.askedByServer = false});
 
   /// How long.
   final Duration wait;
+
+  /// Whether the server asked for exactly this.
+  final bool askedByServer;
 }
 
-/// The server refused for good (a 403, a signed-out account, a size over its limit, anything
-/// outside the protocol), or the Files side asked for a pause: the person or a later run
-/// decides what happens next. [reason] is a fixed code (`upload-refused` or a link pause such
-/// as `folder-deleted`). The row, its copy and its stored upload are kept.
+/// The server's storage is full (a 507): the whole backup pauses and looks again after
+/// [recheckAfter]. The row and its copy are kept.
+final class ItemStorageFull extends ItemOutcome {
+  /// The [scope] that is exhausted.
+  const ItemStorageFull(this.scope, this.recheckAfter);
+
+  /// Which quota.
+  final StorageScope scope;
+
+  /// When to look again without being asked.
+  final Duration recheckAfter;
+}
+
+/// The server will never take this item (a 413): the row is `skipped` and its copy removed.
+final class ItemSkipped extends ItemOutcome {
+  /// Skipped; [limit] is the server's size limit in bytes when it said.
+  const ItemSkipped({this.limit});
+
+  /// The largest upload the server takes, if known.
+  final int? limit;
+}
+
+/// The account is signed out: nothing more is sent until the person signs in. The row, its
+/// copy and the stored upload are kept.
+final class ItemSignInRequired extends ItemOutcome {
+  /// A sign-in is needed.
+  const ItemSignInRequired();
+}
+
+/// The server refused the account for good (a 403). The row, its copy and the stored upload
+/// are kept.
+final class ItemAccessDenied extends ItemOutcome {
+  /// Access was refused.
+  const ItemAccessDenied();
+}
+
+/// The backup cannot go on until something changes, for [reason], a fixed code: an answer
+/// outside the protocol (`upload-refused`), a staging directory or copy that is not what the
+/// uploader put there (`staging-unsafe`), or a pause the Files side asked for such as
+/// `folder-deleted`. The row, its copy and the stored upload are kept.
 final class ItemPaused extends ItemOutcome {
   /// A pause with [reason].
   const ItemPaused(this.reason);
@@ -133,7 +172,8 @@ final class ItemFailed extends ItemOutcome {
   final AssetRow row;
 }
 
-/// The caller cancelled; the row, the copy and the stored upload are kept.
+/// The caller cancelled; nothing further was sent or written, and the row, the copy and the
+/// stored upload are kept (a link already made is still recorded).
 final class ItemCancelled extends ItemOutcome {
   /// A cancelled turn.
   const ItemCancelled();
@@ -146,33 +186,50 @@ final class ItemRestage extends ItemOutcome {
   const ItemRestage();
 }
 
-/// The row is not one the pipeline takes (it is `pending`, `hashing`, `done` and so on).
-final class ItemNotReady extends ItemOutcome {
-  /// A row in [status].
-  const ItemNotReady(this.status);
+/// The row changed under the turn (the library item was edited and scanned, or the row was
+/// released and staged again), so this turn's result belongs to nobody. Nothing was written to
+/// the replacement and its copy was not touched.
+final class ItemStale extends ItemOutcome {
+  /// A turn whose row was replaced.
+  const ItemStale();
+}
 
-  /// What the row said.
-  final String status;
+/// The key is not one the pipeline takes: [reason] is the row's status, `unknown` for no row,
+/// or `wrong-device` for a key of another device (refused before anything is read).
+final class ItemNotReady extends ItemOutcome {
+  /// A row that is not ready, for [reason].
+  const ItemNotReady(this.reason);
+
+  /// What was wrong.
+  final String reason;
 }
 
 /// The uploader's turn on one item: from a staged copy the receiver holds to a `done` row
 /// (mobile-apps D6, steps 3 to 6).
 ///
-/// [upload] takes the row `uploading` (what `stageBackup` leaves), finds its copy through
-/// [StagedCopies], and lets the [ResumableUploader] check, create, append and resume, its state
-/// kept in the ledger by a `LedgerUploadStateStore`. The row goes `linking` once the server
-/// holds the content (also when it already did and nothing was sent), the [BackupLinker]
-/// makes the file, and `markDone` records it and the copy is removed. A row found `linking`
-/// goes straight to the link: the bytes are not needed again.
+/// [upload] takes the row `uploading` (what `stageBackup` leaves), finds its copy and its upload
+/// name through [StagedCopies] (both survive a restart; the ledger keeps neither), and lets the
+/// [ResumableUploader] check, create, append and resume, its state kept in the ledger by a
+/// `LedgerUploadStateStore`. The row goes `linking` once the server holds the content (also
+/// when it already did and nothing was sent), the [BackupLinker] makes the file, `markDone`
+/// records it and only then the copy is removed. A row found `linking` goes straight to the
+/// link: the bytes are not needed again, the copy and name are still there.
 ///
-/// Waiting is returned, never done here: the run decides when to ask again, and how many
-/// items go at once. A failure the uploader calls retryable (a lost connection, a 5xx, a busy
-/// upload, a refused token to try again) is [ItemWaiting] after the backoff; any other is
-/// [ItemPaused]. The server-specific answers (`Retry-After`, a full store, a 413) are 14.2's. A digest mismatch is retried once under a new upload; the second one
-/// counts an attempt and removes the copy.
+/// Every ledger write that ends a step carries the row's generation, so a turn that outlived an
+/// edit (the item scanned again, the row released and staged anew) is refused with
+/// [ItemStale] and never moves, finishes or takes the copy of the replacement.
+///
+/// Cancellation is looked at before anything is read, between the upload and the link, and
+/// before a digest retry; the uploader stops its own request. A link that was already made is
+/// recorded whatever the cancel says.
+///
+/// Waiting is returned, never done here: the run decides when to ask again, and how many items
+/// go at once. Failures are told apart by the answer: the server's `Retry-After`, a full store
+/// and a 413 through [classifyUploadFailure], a signed-out account, a refusal and the rest as
+/// their own outcomes.
 final class UploadPipeline {
   /// A pipeline for [deviceId]'s rows in [ledger]. [uploader] must keep its state in
-  /// `LedgerUploadStateStore(ledger, deviceId)`.
+  /// `LedgerUploadStateStore(ledger, deviceId)` and [copies] must be that device's.
   UploadPipeline({
     required this.ledger,
     required this.deviceId,
@@ -181,7 +238,11 @@ final class UploadPipeline {
     required this.copies,
     this.backoff = const BackupBackoff(),
     double Function()? jitter,
-  }) : _jitter = jitter ?? (() => 0.5);
+  }) : _jitter = jitter ?? (() => 0.5) {
+    if (copies.deviceId != deviceId) {
+      throw ArgumentError('the copies belong to another device');
+    }
+  }
 
   /// The device's ledger.
   final BackupLedger ledger;
@@ -202,75 +263,134 @@ final class UploadPipeline {
   final BackupBackoff backoff;
   final double Function() _jitter;
 
-  /// Takes the item [localId]/[resource] as far as it will go. [name] is the file name to
-  /// create (the one `stageBackup` handed over with the copy); [attempt] counts the retries of
-  /// this item's requests so far, for the backoff.
+  /// Takes the item [key] as far as it will go. [attempt] counts the retries of this item's
+  /// requests so far, for the backoff. A key of another device is refused first, before the
+  /// ledger, the disk or the network is touched.
   ///
   /// Completing [cancel] stops the request in flight and returns [ItemCancelled].
   Future<ItemOutcome> upload(
     AssetKey key, {
-    required String name,
     int attempt = 0,
     Future<void>? cancel,
   }) async {
+    if (key.deviceId != deviceId) return const ItemNotReady('wrong-device');
+    final signal = _Cancel(cancel);
+    // A cancel that is already complete is seen only after a turn of the event loop.
+    if (cancel != null) await Future<void>.delayed(Duration.zero);
+    if (signal.cancelled) return const ItemCancelled();
+
     final row = await ledger.asset(key);
     if (row == null) return const ItemNotReady('unknown');
-    if (row.status == 'linking') {
-      return _link(row, name, attempt, null);
+    final generation = row.generation;
+    if (row.status != 'uploading' && row.status != 'linking') {
+      return ItemNotReady(row.status);
     }
-    if (row.status != 'uploading') return ItemNotReady(row.status);
-    final copy = await copies.find(row);
-    if (copy == null) {
-      await ledger.releaseHash(key);
-      return const ItemRestage();
+    if (generation == null) return ItemNotReady(row.status);
+
+    final StagedCopy? copy;
+    try {
+      copy = await copies.find(row);
+    } on StagedCopiesUnsafe {
+      return const ItemPaused('staging-unsafe');
+    }
+    if (copy == null) return _lostCopy(key, generation);
+    if (row.status == 'linking') {
+      return _link(key, row, copy, generation, attempt, signal, null);
     }
 
-    final blake3 = row.blake3!;
-    final size = row.size!;
     var mismatches = 0;
     while (true) {
       final result = await uploader.upload(
         itemKey: ItemKeyCodec.encode(key.localId, key.resource),
-        blake3: blake3,
-        size: size,
-        source: copy.asUploadSource(),
+        blake3: generation.blake3,
+        size: generation.size,
+        source: copy.resource.asUploadSource(),
         cancel: cancel,
       );
       switch (result) {
         case UploadCompleted(:final completion):
-          return _link(row, name, attempt, completion.claimExpiresAt);
+          return _link(
+            key,
+            row,
+            copy,
+            generation,
+            attempt,
+            signal,
+            completion.claimExpiresAt,
+          );
         case UploadAlreadyPresent(:final claimExpiresAt):
-          return _link(row, name, attempt, claimExpiresAt);
+          return _link(
+            key,
+            row,
+            copy,
+            generation,
+            attempt,
+            signal,
+            claimExpiresAt,
+          );
         case UploadFailure():
+          if (result.kind != UploadFailureKind.cancelled &&
+              await _replaced(key, generation)) {
+            return const ItemStale();
+          }
           if (result.kind == UploadFailureKind.digestMismatch &&
-              ++mismatches < 2) {
+              ++mismatches < 2 &&
+              !signal.cancelled) {
             continue;
           }
-          return _failed(key, result, attempt);
+          return _failed(key, generation, result, attempt, signal);
       }
     }
   }
 
+  /// Whether the row is no longer the generation this turn works on.
+  Future<bool> _replaced(AssetKey key, AssetGeneration generation) async =>
+      (await ledger.asset(key))?.generation != generation;
+
+  Future<ItemOutcome> _lostCopy(
+    AssetKey key,
+    AssetGeneration generation,
+  ) async {
+    try {
+      await ledger.releaseHash(key, ifGeneration: generation);
+    } on LedgerRowReplaced {
+      return const ItemStale();
+    }
+    return const ItemRestage();
+  }
+
   Future<ItemOutcome> _link(
+    AssetKey key,
     AssetRow row,
-    String name,
+    StagedCopy copy,
+    AssetGeneration generation,
     int attempt,
+    _Cancel signal,
     DateTime? claimExpiresAt,
   ) async {
-    final key = AssetKey(
-      deviceId: row.deviceId,
-      localId: row.localId,
-      resource: row.resource,
-    );
-    if (row.status == 'uploading') await ledger.markLinking(key);
+    // The bytes are on the server, but nothing is linked yet: a cancel stops here.
+    if (signal.cancelled) return const ItemCancelled();
+    try {
+      if (row.status == 'uploading') {
+        await ledger.markLinking(key, ifGeneration: generation);
+      } else {
+        // A row found linking was not written to just now, so look again before linking.
+        final now = await ledger.asset(key);
+        if (now?.status != 'linking' || now?.generation != generation) {
+          return const ItemStale();
+        }
+      }
+    } on LedgerRowReplaced {
+      return const ItemStale();
+    }
     final result = await linker.link(
       LinkRequest(
         key: key,
-        name: name,
-        blake3: row.blake3!,
-        size: row.size!,
+        name: copy.uploadName,
+        blake3: generation.blake3,
+        size: generation.size,
         modifiedAt: DateTime.fromMillisecondsSinceEpoch(
-          row.modifiedAt,
+          generation.modifiedAt,
           isUtc: true,
         ),
         claimExpiresAt: claimExpiresAt,
@@ -278,11 +398,23 @@ final class UploadPipeline {
     );
     switch (result) {
       case Linked(:final fileId, :final fileName):
-        await ledger.markDone(key, fileId: fileId, fileName: fileName);
-        await copies.discard(key);
+        try {
+          await ledger.markDone(
+            key,
+            fileId: fileId,
+            fileName: fileName,
+            ifGeneration: generation,
+          );
+        } on LedgerRowReplaced {
+          return const ItemStale();
+        }
+        await copies.discard(key, generation.blake3);
         return ItemBackedUp(fileId);
       case LinkLater(:final wait):
-        return ItemWaiting(wait ?? backoff.delay(attempt, jitter: _jitter));
+        return ItemWaiting(
+          wait ?? backoff.delay(attempt, jitter: _jitter),
+          askedByServer: wait != null,
+        );
       case LinkPaused(:final reason):
         return ItemPaused(reason);
     }
@@ -290,29 +422,76 @@ final class UploadPipeline {
 
   Future<ItemOutcome> _failed(
     AssetKey key,
+    AssetGeneration generation,
     UploadFailure failure,
     int attempt,
+    _Cancel signal,
   ) async {
-    if (failure.kind == UploadFailureKind.cancelled) {
+    if (failure.kind == UploadFailureKind.cancelled || signal.cancelled) {
       return const ItemCancelled();
     }
-    switch (failure.kind) {
-      case UploadFailureKind.digestMismatch:
-        return _countedFailure(key, 'digest-mismatch');
-      case UploadFailureKind.sourceChanged:
-        return _countedFailure(key, 'source-changed');
-      case UploadFailureKind.sourceUnreadable:
-        return _countedFailure(key, 'read-failed');
-      default:
-        return failure.retryable
-            ? ItemWaiting(backoff.delay(attempt, jitter: _jitter))
-            : const ItemPaused('upload-refused');
+    try {
+      switch (classifyUploadFailure(
+        failure,
+        attempt: attempt,
+        backoff: backoff,
+        jitter: _jitter,
+      )) {
+        case PauseForStorage(:final scope, :final recheckAfter):
+          return ItemStorageFull(scope, recheckAfter);
+        case SkipTooLarge(:final limit):
+          await ledger.markSkipped(
+            key,
+            problem: 'payload-too-large',
+            ifGeneration: generation,
+          );
+          await copies.discard(key, generation.blake3);
+          return ItemSkipped(limit: limit);
+        case WaitFor(:final wait, :final askedByServer):
+          return ItemWaiting(wait, askedByServer: askedByServer);
+        case null:
+          break;
+      }
+      switch (failure.kind) {
+        case UploadFailureKind.digestMismatch:
+          return await _countedFailure(key, generation, 'digest-mismatch');
+        case UploadFailureKind.sourceChanged:
+          return await _countedFailure(key, generation, 'source-changed');
+        case UploadFailureKind.sourceUnreadable:
+          return await _countedFailure(key, generation, 'read-failed');
+        case UploadFailureKind.signInRequired:
+          return const ItemSignInRequired();
+        case UploadFailureKind.forbidden:
+          return const ItemAccessDenied();
+        default:
+          return failure.retryable
+              ? ItemWaiting(backoff.delay(attempt, jitter: _jitter))
+              : const ItemPaused('upload-refused');
+      }
+    } on LedgerRowReplaced {
+      return const ItemStale();
     }
   }
 
-  Future<ItemOutcome> _countedFailure(AssetKey key, String problem) async {
-    await ledger.recordFailure(key, problem: problem);
-    await copies.discard(key);
+  Future<ItemOutcome> _countedFailure(
+    AssetKey key,
+    AssetGeneration generation,
+    String problem,
+  ) async {
+    await ledger.recordFailure(key, problem: problem, ifGeneration: generation);
+    await copies.discard(key, generation.blake3);
     return ItemFailed(problem, (await ledger.asset(key))!);
   }
+}
+
+/// Whether the caller cancelled, with one listener on its future for the whole turn.
+final class _Cancel {
+  _Cancel(Future<void>? cancel) {
+    cancel?.then(
+      (_) => cancelled = true,
+      onError: (Object _) => cancelled = true,
+    );
+  }
+
+  var cancelled = false;
 }

@@ -12,6 +12,7 @@ import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:photos/backup/backup_ledger.dart';
+import 'package:photos/backup/backup_problem.dart' show StorageScope;
 import 'package:photos/backup/backup_stage.dart';
 import 'package:photos/backup/ledger_upload_state_store.dart';
 import 'package:photos/backup/library_identity.dart';
@@ -19,6 +20,7 @@ import 'package:photos/backup/media_store_bridge.dart';
 import 'package:photos/backup/media_store_content.dart';
 import 'package:photos/backup/media_store_platform.dart';
 import 'package:photos/backup/photo_manager_library_source.dart';
+import 'package:photos/backup/resource_staging.dart';
 import 'package:photos/backup/staged_copies.dart';
 import 'package:photos/backup/upload_pipeline.dart';
 import 'package:stube_api/stube_api.dart' show StubeClient;
@@ -36,8 +38,8 @@ const _primary = MediaStoreVolume(name: 'external_primary', version: '1337');
 final _data = Uint8List.fromList(List.generate(10, (i) => i + 1));
 final _hash = (Blake3Hasher()..update(_data)).finalizeHex();
 
-AssetKey _key(int id) => AssetKey(
-  deviceId: 'dev-1',
+AssetKey _key(int id, {String device = 'dev-1'}) => AssetKey(
+  deviceId: device,
   localId: AndroidMediaIdentity(
     volume: _primary.name,
     version: _primary.version,
@@ -112,12 +114,16 @@ void main() {
   late FakeUploadServer server;
   late _Linker linker;
   late List<String> keys;
+  var partCount = 0;
 
   Future<BackupLedger> openLedger() =>
       BackupLedger.open(NativeDatabase(ledgerFile), _scope);
 
   /// A pipeline over a new uploader, as a restarted run builds one.
-  UploadPipeline pipeline({int chunk = 4}) => UploadPipeline(
+  UploadPipeline pipeline({
+    int chunk = 4,
+    Future<UploadSession> Function()? session,
+  }) => UploadPipeline(
     ledger: ledger,
     deviceId: 'dev-1',
     copies: copies,
@@ -130,6 +136,7 @@ void main() {
         httpClient: server.client,
       ),
       store: LedgerUploadStateStore(ledger, 'dev-1'),
+      session: session,
       chunkBytes: chunk,
       newIdempotencyKey: () {
         final key = 'key-${keys.length + 1}';
@@ -139,25 +146,43 @@ void main() {
     ),
   );
 
-  /// A row `uploading` with its copy accepted, as `stageBackup` and `StagedCopies` leave it.
-  Future<AssetKey> seed({int id = 1, List<int>? bytes}) async {
+  /// A row `uploading` with its copy and name accepted, as `stageBackup` and
+  /// `StagedCopies.accept` leave it. Called again for a key it replaces the row, as a rescan of
+  /// an edited item and a new staging pass do.
+  Future<AssetKey> seed({
+    int id = 1,
+    List<int>? bytes,
+    String name = 'IMG_1.jpg',
+    DateTime? modified,
+  }) async {
     final content = bytes ?? _data;
     final key = _key(id);
     await ledger.recordScan('dev-1', [
       ScannedResource(
         localId: key.localId,
         resource: 'photo',
-        modifiedAt: DateTime.utc(2026, 3, 1),
+        modifiedAt: modified ?? DateTime.utc(2026, 3, 1),
       ),
     ]);
-    await ledger.markHashing(key);
-    await ledger.recordHash(
-      key,
-      blake3: (Blake3Hasher()..update(content)).finalizeHex(),
-      size: content.length,
-    );
+    if ((await ledger.asset(key))!.status == 'pending') {
+      await ledger.markHashing(key);
+    }
+    final hash = (Blake3Hasher()..update(content)).finalizeHex();
+    await ledger.recordHash(key, blake3: hash, size: content.length);
     await ledger.markUploading(key);
-    copies.fileFor(key).writeAsBytesSync(content);
+    final part = File('${staging.path}/${partCount++}.part')
+      ..writeAsBytesSync(content);
+    await copies.accept(
+      StagedBackupItem(
+        key: key,
+        uploadName: name,
+        staged: StagedResource.existing(
+          part,
+          blake3: hash,
+          size: content.length,
+        ),
+      ),
+    );
     return key;
   }
 
@@ -175,7 +200,7 @@ void main() {
       name: 'Pixel',
       createdAt: DateTime.utc(2026, 3, 1),
     );
-    copies = StagedCopies(staging);
+    copies = StagedCopies(staging, deviceId: 'dev-1');
     server = FakeUploadServer();
     linker = _Linker();
     keys = [];
@@ -194,7 +219,7 @@ void main() {
     final k = await seed();
     server.present.add(_hash);
 
-    final outcome = await pipeline().upload(k, name: 'IMG_1.jpg');
+    final outcome = await pipeline().upload(k);
 
     expect(outcome, isA<ItemBackedUp>());
     expect(server.seen.map((r) => '${r.method} ${r.path}'), [
@@ -210,7 +235,7 @@ void main() {
     expect(done.status, 'done');
     expect(done.fileId, 'stube:files:file:1');
     expect(done.idemKey, isNull);
-    expect(copies.fileFor(k).existsSync(), isFalse);
+    expect(copies.fileFor(k, _hash).existsSync(), isFalse);
   });
 
   test(
@@ -218,7 +243,7 @@ void main() {
     () async {
       final k = await seed();
 
-      final outcome = await pipeline().upload(k, name: 'IMG_1.jpg');
+      final outcome = await pipeline().upload(k);
 
       expect(outcome, isA<ItemBackedUp>());
       expect(server.seen.first.path, '/api/v1/blobs/check');
@@ -234,7 +259,7 @@ void main() {
         isFalse,
       );
       expect((await row(k)).status, 'done');
-      expect(copies.fileFor(k).existsSync(), isFalse);
+      expect(copies.fileFor(k, _hash).existsSync(), isFalse);
       expect(staging.listSync(), isEmpty);
     },
   );
@@ -243,7 +268,7 @@ void main() {
     final k = await seed();
     server.loseResponse = (r) => r.method == 'PATCH';
 
-    final first = await pipeline().upload(k, name: 'IMG_1.jpg');
+    final first = await pipeline().upload(k);
 
     expect(first, isA<ItemWaiting>());
     final saved = await row(k);
@@ -256,7 +281,7 @@ void main() {
     await ledger.close();
     ledger = await openLedger();
     server.loseResponse = null;
-    final second = await pipeline().upload(k, name: 'IMG_1.jpg');
+    final second = await pipeline().upload(k);
 
     expect(second, isA<ItemBackedUp>());
     expect(keys, [
@@ -283,7 +308,7 @@ void main() {
       return null;
     };
 
-    final outcome = await pipeline().upload(k, name: 'IMG_1.jpg');
+    final outcome = await pipeline().upload(k);
 
     expect(outcome, isA<ItemBackedUp>());
     final methods = server.seen.map((r) => r.method).toList();
@@ -301,7 +326,7 @@ void main() {
       return null;
     };
 
-    final first = await pipeline().upload(k, name: 'IMG_1.jpg');
+    final first = await pipeline().upload(k);
 
     expect(first, isA<ItemWaiting>());
     expect(server.stored(uploadId(1)), _data.sublist(0, 4));
@@ -310,7 +335,7 @@ void main() {
     server.intercept = null;
     server.seen.clear();
 
-    final second = await pipeline().upload(k, name: 'IMG_1.jpg');
+    final second = await pipeline().upload(k);
 
     expect(second, isA<ItemBackedUp>());
     expect(server.requests('PATCH').map((p) => p.headers['upload-offset']), [
@@ -329,7 +354,7 @@ void main() {
         ? _wrongCompletion(r)
         : null;
 
-    final outcome = await pipeline().upload(k, name: 'IMG_1.jpg');
+    final outcome = await pipeline().upload(k);
 
     expect(outcome, isA<ItemFailed>());
     final failed = (outcome as ItemFailed).row;
@@ -339,7 +364,7 @@ void main() {
     expect(failed.idemKey, isNull);
     expect(keys, ['key-1', 'key-2'], reason: 'one retry, under a new upload');
     expect(linker.requests, isEmpty);
-    expect(copies.fileFor(k).existsSync(), isFalse);
+    expect(copies.fileFor(k, _hash).existsSync(), isFalse);
   });
 
   test('one_digest_mismatch_then_a_good_upload_backs_the_item_up', () async {
@@ -355,7 +380,7 @@ void main() {
       return null;
     };
 
-    final outcome = await pipeline().upload(k, name: 'IMG_1.jpg');
+    final outcome = await pipeline().upload(k);
 
     expect(outcome, isA<ItemBackedUp>());
     expect(keys, ['key-1', 'key-2']);
@@ -365,12 +390,12 @@ void main() {
   test('expired_upload_starts_new_one', () async {
     final k = await seed();
     server.loseResponse = (r) => r.method == 'PATCH';
-    await pipeline().upload(k, name: 'IMG_1.jpg');
+    await pipeline().upload(k);
     final firstKey = (await row(k)).idemKey;
     server.loseResponse = null;
     server.forget(uploadId(1), status: 410);
 
-    final outcome = await pipeline().upload(k, name: 'IMG_1.jpg');
+    final outcome = await pipeline().upload(k);
 
     expect(outcome, isA<ItemBackedUp>());
     expect(firstKey, 'key-1');
@@ -386,27 +411,27 @@ void main() {
     final k = await seed();
     linker.answers.add(const LinkLater());
 
-    final first = await pipeline().upload(k, name: 'IMG_1.jpg');
+    final first = await pipeline().upload(k);
 
     expect(first, isA<ItemWaiting>());
     expect((await row(k)).status, 'linking');
-    expect(copies.fileFor(k).existsSync(), isTrue);
+    expect(copies.fileFor(k, _hash).existsSync(), isTrue);
     server.seen.clear();
 
-    final second = await pipeline().upload(k, name: 'IMG_1.jpg');
+    final second = await pipeline().upload(k);
 
     expect(second, isA<ItemBackedUp>());
     expect(server.seen, isEmpty, reason: 'linking needs no bytes and no check');
     expect(linker.requests, hasLength(2));
     expect((await row(k)).status, 'done');
-    expect(copies.fileFor(k).existsSync(), isFalse);
+    expect(copies.fileFor(k, _hash).existsSync(), isFalse);
   });
 
   test('a_paused_link_keeps_everything_and_names_its_reason', () async {
     final k = await seed();
     linker.answers.add(const LinkPaused('folder-deleted'));
 
-    final outcome = await pipeline().upload(k, name: 'IMG_1.jpg');
+    final outcome = await pipeline().upload(k);
 
     expect((outcome as ItemPaused).reason, 'folder-deleted');
     expect((await row(k)).status, 'linking');
@@ -416,17 +441,101 @@ void main() {
     final k = await seed();
     server.failCreation('key-1', 403, 'urn:stube:problem:forbidden');
 
-    final outcome = await pipeline().upload(k, name: 'IMG_1.jpg');
+    final outcome = await pipeline().upload(k);
 
-    expect((outcome as ItemPaused).reason, 'upload-refused');
+    expect(outcome, isA<ItemAccessDenied>());
     expect((await row(k)).status, 'uploading');
+    expect(copies.fileFor(k, _hash).existsSync(), isTrue);
+    expect((await row(k)).idemKey, 'key-1', reason: 'the upload state is kept');
+  });
+
+  test(
+    'a_signed_out_account_is_reported_as_such_and_keeps_everything',
+    () async {
+      final k = await seed();
+      server.intercept = (r) =>
+          _problem(401, 'urn:stube:problem:unauthenticated');
+
+      final outcome = await pipeline(
+        session: () async => UploadSession.signedOut,
+      ).upload(k);
+
+      expect(outcome, isA<ItemSignInRequired>());
+      expect((await row(k)).status, 'uploading');
+      expect(copies.fileFor(k, _hash).existsSync(), isTrue);
+    },
+  );
+
+  test('retry_after_is_kept_as_the_servers_own_wait', () async {
+    final k = await seed();
+    server.intercept = (r) =>
+        r.method == 'POST' && r.path != '/api/v1/blobs/check'
+        ? _problem(503, 'about:blank', headers: {'retry-after': '7'})
+        : null;
+
+    final first = await pipeline().upload(k, attempt: 5);
+
+    expect((first as ItemWaiting).wait, const Duration(seconds: 7));
+    expect(first.askedByServer, isTrue);
+    expect((await row(k)).attempts, 0, reason: 'a wait counts nothing');
+  });
+
+  test('a_server_error_waits_on_the_backoff_not_on_a_server_delay', () async {
+    final k = await seed();
+    server.intercept = (r) =>
+        r.method == 'POST' && r.path != '/api/v1/blobs/check'
+        ? _problem(500, 'about:blank')
+        : null;
+
+    final outcome = await pipeline().upload(k, attempt: 2);
+
+    expect((outcome as ItemWaiting).askedByServer, isFalse);
+    expect(
+      outcome.wait,
+      const Duration(seconds: 2),
+      reason: '4 s ceiling, half fixed, no jitter',
+    );
+  });
+
+  test('a_full_store_pauses_with_its_scope_and_the_six_hour_recheck', () async {
+    final k = await seed();
+    server.intercept = (r) =>
+        r.method == 'POST' && r.path != '/api/v1/blobs/check'
+        ? _json(507, {
+            'type': 'urn:stube:problem:insufficient-storage',
+            'title': 't',
+            'status': 507,
+            'scope': 'household',
+          }, type: 'application/problem+json')
+        : null;
+
+    final outcome = await pipeline().upload(k);
+
+    expect(outcome, isA<ItemStorageFull>());
+    expect((outcome as ItemStorageFull).scope, StorageScope.household);
+    expect(outcome.recheckAfter, const Duration(hours: 6));
+    expect((await row(k)).status, 'uploading');
+    expect(copies.fileFor(k, _hash).existsSync(), isTrue);
+  });
+
+  test('a_413_skips_the_item_and_removes_its_copy', () async {
+    final k = await seed();
+    server.failCreation('key-1', 413, 'urn:stube:problem:payload-too-large');
+
+    final outcome = await pipeline().upload(k);
+
+    expect(outcome, isA<ItemSkipped>());
+    final skipped = await row(k);
+    expect(skipped.status, 'skipped');
+    expect(skipped.lastProblem, 'payload-too-large');
+    expect(copies.fileFor(k, _hash).existsSync(), isFalse);
   });
 
   test('a_lost_copy_releases_the_row_and_sends_nothing', () async {
     final k = await seed();
-    copies.fileFor(k).deleteSync();
+    copies.fileFor(k, _hash).deleteSync();
 
-    final outcome = await pipeline().upload(k, name: 'IMG_1.jpg');
+    final outcome = await pipeline().upload(k);
 
     expect(outcome, isA<ItemRestage>());
     final released = await row(k);
@@ -446,32 +555,314 @@ void main() {
       ),
     ]);
 
+    expect((await pipeline().upload(k) as ItemNotReady).reason, 'pending');
     expect(
-      (await pipeline().upload(k, name: 'x.jpg') as ItemNotReady).status,
-      'pending',
-    );
-    expect(
-      (await pipeline().upload(
-        _key(404),
-        name: 'x.jpg',
-      ) as ItemNotReady).status,
+      (await pipeline().upload(_key(404)) as ItemNotReady).reason,
       'unknown',
     );
     expect(server.seen, isEmpty);
   });
 
-  test('a_cancel_stops_the_item_and_keeps_its_state', () async {
+  test('a_key_of_another_device_is_refused_before_the_ledger_the_disk_or_the_network', () async {
     final k = await seed();
+    await ledger.close();
+    staging.deleteSync(recursive: true);
 
-    final outcome = await pipeline().upload(
-      k,
-      name: 'IMG_1.jpg',
-      cancel: Future<void>.value(),
+    final outcome = await pipeline().upload(_key(1, device: 'dev-2'));
+
+    expect((outcome as ItemNotReady).reason, 'wrong-device');
+    expect(server.seen, isEmpty);
+    expect(linker.requests, isEmpty);
+    staging.createSync();
+    ledger = await openLedger();
+    expect(
+      (await row(k)).status,
+      'uploading',
+      reason: 'the row was not touched',
+    );
+  });
+
+  test('copies_of_another_device_cannot_back_a_pipeline', () {
+    expect(
+      () => UploadPipeline(
+        ledger: ledger,
+        deviceId: 'dev-1',
+        copies: StagedCopies(staging, deviceId: 'dev-2'),
+        linker: linker,
+        uploader: pipeline().uploader,
+      ),
+      throwsArgumentError,
+    );
+  });
+
+  test(
+    'the_upload_name_survives_a_restart_with_the_copy_until_the_link_is_made',
+    () async {
+      final k = await seed(name: 'IMG_1 (edited 2026-03-02).jpg');
+      linker.answers.add(const LinkLater());
+      await pipeline().upload(k);
+      expect(linker.requests.single.name, 'IMG_1 (edited 2026-03-02).jpg');
+
+      // The run is killed with the row `linking`; everything is built again from disk.
+      await ledger.close();
+      ledger = await openLedger();
+      copies = StagedCopies(staging, deviceId: 'dev-1');
+      expect(
+        await copies.find(await row(k)),
+        isNotNull,
+        reason: 'held until linked',
+      );
+      final again = await pipeline().upload(k);
+
+      expect(again, isA<ItemBackedUp>());
+      expect(linker.requests.last.name, 'IMG_1 (edited 2026-03-02).jpg');
+      expect(
+        copies.fileFor(k, _hash).existsSync(),
+        isFalse,
+        reason: 'removed once linked',
+      );
+      expect(
+        File('${copies.fileFor(k, _hash).path}.name').existsSync(),
+        isFalse,
+      );
+    },
+  );
+
+  test(
+    'a_linking_row_whose_copy_is_gone_is_released_to_be_staged_again',
+    () async {
+      final k = await seed();
+      linker.answers.add(const LinkLater());
+      await pipeline().upload(k);
+      copies.fileFor(k, _hash).deleteSync();
+
+      final outcome = await pipeline().upload(k);
+
+      expect(outcome, isA<ItemRestage>());
+      expect((await row(k)).status, 'pending');
+    },
+  );
+
+  test(
+    'a_staging_directory_that_is_a_link_pauses_and_reads_nothing_through_it',
+    () async {
+      final k = await seed();
+      final moved = Directory('${dir.path}/moved');
+      staging.renameSync(moved.path);
+      Link(staging.path).createSync(moved.path);
+
+      final outcome = await pipeline().upload(k);
+
+      expect(outcome, isA<ItemPaused>());
+      expect((outcome as ItemPaused).reason, 'staging-unsafe');
+      expect(server.seen, isEmpty);
+      expect((await row(k)).status, 'uploading');
+      Link(staging.path).deleteSync();
+      moved.renameSync(staging.path);
+    },
+  );
+
+  group('cancel', () {
+    test('a_cancel_that_is_already_complete_does_nothing_not_even_for_a_linking_row', () async {
+      final k = await seed();
+      linker.answers.add(const LinkLater());
+      await pipeline().upload(k); // leaves the row linking
+      server.seen.clear();
+      linker.requests.clear();
+
+      final outcome = await pipeline().upload(k, cancel: Future<void>.value());
+
+      expect(outcome, isA<ItemCancelled>());
+      expect(server.seen, isEmpty);
+      expect(linker.requests, isEmpty);
+      expect((await row(k)).status, 'linking');
+    });
+
+    test('a_cancel_that_is_already_complete_stops_an_uploading_row_before_any_request', () async {
+      final k = await seed();
+
+      final outcome = await pipeline().upload(k, cancel: Future<void>.value());
+
+      expect(outcome, isA<ItemCancelled>());
+      expect(server.seen, isEmpty);
+      expect((await row(k)).status, 'uploading');
+      expect(copies.fileFor(k, _hash).existsSync(), isTrue);
+    });
+
+    test(
+      'a_cancel_after_the_upload_and_before_the_link_makes_no_link',
+      () async {
+        final k = await seed();
+        final gate = Completer<void>();
+        server.intercept = (r) {
+          if (r.method == 'PATCH' && r.headers['upload-complete'] == '?1') {
+            // The answer is the server's real one; the person cancels as it arrives.
+            gate.complete();
+          }
+          return null;
+        };
+
+        final outcome = await pipeline().upload(k, cancel: gate.future);
+
+        expect(outcome, isA<ItemCancelled>());
+        expect(linker.requests, isEmpty);
+        expect((await row(k)).status, 'uploading', reason: 'not linking yet');
+        expect(copies.fileFor(k, _hash).existsSync(), isTrue);
+      },
     );
 
-    expect(outcome, isA<ItemCancelled>());
-    expect((await row(k)).status, 'uploading');
-    expect(copies.fileFor(k).existsSync(), isTrue);
+    test('a_cancel_during_a_digest_mismatch_does_not_send_a_retry', () async {
+      final k = await seed();
+      final gate = Completer<void>();
+      server.intercept = (r) {
+        if (r.method == 'PATCH' && r.headers['upload-complete'] == '?1') {
+          gate.complete();
+          return _wrongCompletion(r);
+        }
+        return null;
+      };
+
+      final outcome = await pipeline().upload(k, cancel: gate.future);
+
+      expect(outcome, isA<ItemCancelled>());
+      expect(keys, ['key-1'], reason: 'no second upload was created');
+      expect(creations(), hasLength(1));
+      expect((await row(k)).attempts, 0);
+    });
+
+    test(
+      'a_link_that_was_made_is_recorded_even_if_the_cancel_came_meanwhile',
+      () async {
+        final k = await seed();
+        final gate = Completer<void>();
+        final slow = _SlowLinker(gate.complete);
+
+        final outcome = await UploadPipeline(
+          ledger: ledger,
+          deviceId: 'dev-1',
+          copies: copies,
+          linker: slow,
+          uploader: pipeline().uploader,
+        ).upload(k, cancel: gate.future);
+
+        expect(outcome, isA<ItemBackedUp>());
+        expect((await row(k)).status, 'done');
+      },
+    );
+  });
+
+  group('a row replaced while the turn ran', () {
+    test(
+      'an_edit_scanned_during_the_upload_leaves_the_replacement_alone',
+      () async {
+        final k = await seed();
+        final replacement = Uint8List.fromList(
+          List.generate(12, (i) => 100 + i),
+        );
+        var replaced = false;
+        server.intercept = (r) async {
+          if (r.method == 'PATCH' && !replaced) {
+            replaced = true;
+            await seed(
+              bytes: replacement,
+              name: 'IMG_1 (edited).jpg',
+              modified: DateTime.utc(2026, 3, 5),
+            );
+          }
+          return null;
+        };
+
+        final outcome = await pipeline().upload(k);
+
+        expect(outcome, isA<ItemStale>());
+        expect(linker.requests, isEmpty);
+        final now = await row(k);
+        final newHash = (Blake3Hasher()..update(replacement)).finalizeHex();
+        expect(now.status, 'uploading');
+        expect(now.blake3, newHash);
+        expect(copies.fileFor(k, newHash).existsSync(), isTrue);
+        expect((await copies.find(now))!.uploadName, 'IMG_1 (edited).jpg');
+      },
+    );
+
+    test(
+      'identical_bytes_with_a_new_modified_time_are_still_a_replacement',
+      () async {
+        final k = await seed();
+        var replaced = false;
+        server.intercept = (r) async {
+          if (r.method == 'PATCH' && !replaced) {
+            replaced = true;
+            await seed(modified: DateTime.utc(2026, 3, 5));
+          }
+          return null;
+        };
+
+        final outcome = await pipeline().upload(k);
+
+        expect(outcome, isA<ItemStale>());
+        expect((await row(k)).status, 'uploading');
+        expect(
+          copies.fileFor(k, _hash).existsSync(),
+          isTrue,
+          reason: 'the replacement still has its copy',
+        );
+      },
+    );
+
+    test('a_replacement_during_the_link_is_never_marked_done_or_stripped_of_its_copy', () async {
+      final k = await seed();
+      final fresh = Uint8List.fromList(List.generate(12, (i) => 100 + i));
+      final linker = _ReplacingLinker(() async {
+        await seed(
+          bytes: fresh,
+          name: 'new.jpg',
+          modified: DateTime.utc(2026, 3, 5),
+        );
+      });
+
+      final outcome = await UploadPipeline(
+        ledger: ledger,
+        deviceId: 'dev-1',
+        copies: copies,
+        linker: linker,
+        uploader: pipeline().uploader,
+      ).upload(k);
+
+      expect(outcome, isA<ItemStale>());
+      final now = await row(k);
+      expect(now.status, 'uploading');
+      expect(now.fileId, isNull);
+      expect(copies.fileFor(k, now.blake3!).existsSync(), isTrue);
+    });
+
+    test(
+      'a_failure_that_arrives_after_a_replacement_counts_nothing_against_it',
+      () async {
+        final k = await seed();
+        var replaced = false;
+        server.intercept = (r) async {
+          if (r.method == 'PATCH' && r.headers['upload-complete'] == '?1') {
+            if (!replaced) {
+              replaced = true;
+              await seed(
+                bytes: List.generate(12, (i) => 100 + i),
+                modified: DateTime.utc(2026, 3, 5),
+              );
+            }
+            return _wrongCompletion(r);
+          }
+          return null;
+        };
+
+        final outcome = await pipeline().upload(k);
+
+        expect(outcome, isA<ItemStale>());
+        final now = await row(k);
+        expect(now.attempts, 0);
+        expect(now.status, 'uploading');
+      },
+    );
   });
 
   test(
@@ -498,7 +889,7 @@ void main() {
         ),
         content: MediaStoreContent(store, chunkSize: 8),
       );
-      final names = <String>[];
+      final keys = <AssetKey>[];
 
       final pass = await stageBackup(
         source: source,
@@ -507,21 +898,17 @@ void main() {
         directory: staging,
         freeBytes: () async => 100 * _gib,
         onStaged: (item) async {
-          names.add('${item.key.localId}|${item.uploadName}');
+          keys.add(item.key);
           await copies.accept(item);
         },
       );
       expect((pass as StageFinished).counts.staged, 2);
       expect(await copies.livePaths(), hasLength(2));
+      // A restart: the pipeline gets nothing but the keys the ledger lists.
+      copies = StagedCopies(staging, deviceId: 'dev-1');
       final p = pipeline();
-      for (final entry in names) {
-        final parts = entry.split('|');
-        final key = AssetKey(
-          deviceId: 'dev-1',
-          localId: parts[0],
-          resource: parts[1].endsWith('.mp4') ? 'video' : 'photo',
-        );
-        expect(await p.upload(key, name: parts[1]), isA<ItemBackedUp>());
+      for (final key in keys) {
+        expect(await p.upload(key), isA<ItemBackedUp>());
       }
 
       expect(
@@ -535,6 +922,29 @@ void main() {
       }
     },
   );
+}
+
+final class _SlowLinker implements BackupLinker {
+  _SlowLinker(this.onLink);
+  final void Function() onLink;
+
+  @override
+  Future<LinkResult> link(LinkRequest request) async {
+    onLink();
+    await Future<void>.delayed(Duration.zero);
+    return Linked(fileId: 'stube:files:file:1', fileName: request.name);
+  }
+}
+
+final class _ReplacingLinker implements BackupLinker {
+  _ReplacingLinker(this.replace);
+  final Future<void> Function() replace;
+
+  @override
+  Future<LinkResult> link(LinkRequest request) async {
+    await replace();
+    return Linked(fileId: 'stube:files:file:1', fileName: request.name);
+  }
 }
 
 MediaStoreRow row0(int id, String name, int added, {bool video = false}) =>

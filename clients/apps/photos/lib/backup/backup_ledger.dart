@@ -10,6 +10,54 @@ export 'asset_model.dart';
 export 'ledger_database.dart' show AssetRow, DeviceRow, RunRow, ledgerStatuses;
 export 'ledger_errors.dart';
 
+/// The version of a library item and its hashed content that a row stands for: a long upload
+/// carries it and passes it to the writes that end the upload, so a row that was replaced
+/// meanwhile (an edit scanned, the row released and staged again) is refused instead of being
+/// moved on or finished by the old run.
+final class AssetGeneration {
+  /// The generation of a row modified at [modifiedAt] (milliseconds, UTC) whose content has
+  /// [blake3] and [size].
+  const AssetGeneration({
+    required this.modifiedAt,
+    required this.blake3,
+    required this.size,
+  });
+
+  /// `modified_at` of the row.
+  final int modifiedAt;
+
+  /// The fresh hash.
+  final String blake3;
+
+  /// The fresh size.
+  final int size;
+
+  @override
+  bool operator ==(Object other) =>
+      other is AssetGeneration &&
+      other.modifiedAt == modifiedAt &&
+      other.blake3 == blake3 &&
+      other.size == size;
+
+  @override
+  int get hashCode => Object.hash(modifiedAt, blake3, size);
+
+  @override
+  String toString() => 'AssetGeneration';
+}
+
+/// The generation of a row, or null while it has no fresh hash.
+extension AssetRowGeneration on AssetRow {
+  /// What a long operation on this row must still find when it ends.
+  AssetGeneration? get generation {
+    final hash = blake3;
+    final bytes = size;
+    return hash == null || bytes == null
+        ? null
+        : AssetGeneration(modifiedAt: modifiedAt, blake3: hash, size: bytes);
+  }
+}
+
 /// The device's record of what is backed up (mobile-apps D6), for one
 /// [AccountScope].
 ///
@@ -187,11 +235,16 @@ final class BackupLedger {
   /// any more (a handover that failed, a run that died after [recordHash] and before the copy
   /// was accepted, or an accepted copy that was lost): the fresh hash and size are dropped, no attempt is counted, and a stored
   /// upload is kept for [recordHash] to judge. [markHashing] and a new read follow.
-  Future<void> releaseHash(AssetKey key) => _transition(
-    key,
-    'pending',
-    const AssetsCompanion(blake3: Value(null), size: Value(null)),
-  );
+  ///
+  /// With [ifGeneration] the release happens only for that generation of the row; another one
+  /// throws [LedgerRowReplaced] and nothing is written.
+  Future<void> releaseHash(AssetKey key, {AssetGeneration? ifGeneration}) =>
+      _transition(
+        key,
+        'pending',
+        const AssetsCompanion(blake3: Value(null), size: Value(null)),
+        ifGeneration: ifGeneration,
+      );
 
   /// Stores the fresh hash and size of the content read while `hashing`.
   ///
@@ -227,16 +280,26 @@ final class BackupLedger {
 
   /// `hashing` (the server already has the content) or `uploading` to
   /// `linking`.
-  Future<void> markLinking(AssetKey key) =>
-      _transition(key, 'linking', const AssetsCompanion());
+  ///
+  /// With [ifGeneration] only for that generation of the row, else [LedgerRowReplaced].
+  Future<void> markLinking(AssetKey key, {AssetGeneration? ifGeneration}) =>
+      _transition(
+        key,
+        'linking',
+        const AssetsCompanion(),
+        ifGeneration: ifGeneration,
+      );
 
   /// `linking` to `done`, recording the Files entry and the content it holds
   /// (the row's fresh hash), and clearing the upload state and any earlier
   /// problem.
+  ///
+  /// With [ifGeneration] only for that generation of the row, else [LedgerRowReplaced].
   Future<void> markDone(
     AssetKey key, {
     required String fileId,
     required String fileName,
+    AssetGeneration? ifGeneration,
   }) => _transition(
     key,
     'done',
@@ -249,6 +312,7 @@ final class BackupLedger {
       uploadSize: const Value(null),
       lastProblem: const Value(null),
     ),
+    ifGeneration: ifGeneration,
   );
 
   /// `hashing` to `done` for a resource whose fresh hash equals the content its
@@ -288,20 +352,33 @@ final class BackupLedger {
   });
 
   /// Gives up on a resource without failing it, keeping the reason code.
-  Future<void> markSkipped(AssetKey key, {required String problem}) async =>
-      _transition(
-        key,
-        'skipped',
-        AssetsCompanion(lastProblem: Value(requireProblemCode(problem))),
-      );
+  ///
+  /// With [ifGeneration] only for that generation of the row, else [LedgerRowReplaced].
+  Future<void> markSkipped(
+    AssetKey key, {
+    required String problem,
+    AssetGeneration? ifGeneration,
+  }) async => _transition(
+    key,
+    'skipped',
+    AssetsCompanion(lastProblem: Value(requireProblemCode(problem))),
+    ifGeneration: ifGeneration,
+  );
 
   /// Counts an item-level failure with its [problem] code. The resource goes
   /// back to `pending`; the third failure makes it `failed`, which only a
   /// manual retry leaves.
-  Future<void> recordFailure(AssetKey key, {required String problem}) async {
+  ///
+  /// With [ifGeneration] only for that generation of the row, else [LedgerRowReplaced].
+  Future<void> recordFailure(
+    AssetKey key, {
+    required String problem,
+    AssetGeneration? ifGeneration,
+  }) async {
     final code = requireProblemCode(problem);
     return _tx(() async {
       final row = await _require(key);
+      _requireGeneration(row, ifGeneration);
       if (!_inFlight.contains(row.status)) {
         throw LedgerInvalidTransition(from: row.status, to: 'failed');
       }
@@ -421,7 +498,7 @@ final class BackupLedger {
   static const Map<String, Set<String>> _allowed = {
     'pending': {'hashing', 'skipped'},
     'hashing': {'uploading', 'linking', 'skipped', 'pending'},
-    'uploading': {'linking', 'pending'},
+    'uploading': {'linking', 'pending', 'skipped'},
     'linking': {'done', 'pending'},
   };
 
@@ -467,23 +544,34 @@ final class BackupLedger {
           ))
           .write(values);
 
-  Future<void> _transition(AssetKey key, String to, AssetsCompanion values) =>
-      _tx(() async {
-        final row = await _require(key);
-        final needsHash = to == 'uploading' || to == 'linking';
-        if (!(_allowed[row.status]?.contains(to) ?? false) ||
-            (needsHash && (row.blake3 == null || row.size == null))) {
-          throw LedgerInvalidTransition(from: row.status, to: to);
-        }
-        // Done records which content the Files link holds.
-        final linked = to == 'done'
-            ? values.copyWith(
-                fileBlake3: Value(row.blake3),
-                fileSize: Value(row.size),
-              )
-            : values;
-        await _update(key, linked.copyWith(status: Value(to)));
-      });
+  void _requireGeneration(AssetRow row, AssetGeneration? expected) {
+    if (expected != null && row.generation != expected) {
+      throw const LedgerRowReplaced();
+    }
+  }
+
+  Future<void> _transition(
+    AssetKey key,
+    String to,
+    AssetsCompanion values, {
+    AssetGeneration? ifGeneration,
+  }) => _tx(() async {
+    final row = await _require(key);
+    _requireGeneration(row, ifGeneration);
+    final needsHash = to == 'uploading' || to == 'linking';
+    if (!(_allowed[row.status]?.contains(to) ?? false) ||
+        (needsHash && (row.blake3 == null || row.size == null))) {
+      throw LedgerInvalidTransition(from: row.status, to: to);
+    }
+    // Done records which content the Files link holds.
+    final linked = to == 'done'
+        ? values.copyWith(
+            fileBlake3: Value(row.blake3),
+            fileSize: Value(row.size),
+          )
+        : values;
+    await _update(key, linked.copyWith(status: Value(to)));
+  });
 
   /// Closes the database.
   Future<void> close() => _db.close();
