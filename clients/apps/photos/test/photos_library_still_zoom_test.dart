@@ -195,6 +195,48 @@ class _Host {
 }
 
 void main() {
+  testWidgets('focused_photo_toggles_zoom_without_refetching', (tester) async {
+    final host = await _Host.open(tester);
+    await host.show();
+    host.focus(host.stop);
+    await tester.pump();
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.enter);
+    await tester.pump();
+    expect(host.scale, 2);
+    expect(host.offset, -tester.getSize(host.surface).center(Offset.zero));
+    await tester.sendKeyRepeatEvent(LogicalKeyboardKey.enter);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.enter);
+    await tester.pump();
+    expect(host.scale, 2);
+    await tester.sendKeyEvent(LogicalKeyboardKey.space);
+    await tester.pump();
+    expect(host.scale, 1);
+    expect(host.hasFocus(host.stop), isTrue);
+    expect(host.client.requests, hasLength(1));
+  });
+
+  testWidgets('photo_zoom_action_disappears_on_revocation', (tester) async {
+    final host = await _Host.open(tester);
+    await host.show();
+    final photo = find.bySemanticsLabel('Photo preview');
+    for (final scale in [2, 1, 2]) {
+      final node = tester.getSemantics(photo);
+      expect(node.getSemanticsData().hasAction(SemanticsAction.tap), isTrue);
+      tester.binding.renderViews.first.owner!.semanticsOwner!.performAction(
+        node.id,
+        SemanticsAction.tap,
+      );
+      await tester.pump();
+      expect(host.scale, scale);
+    }
+    host.sessionActive = false;
+    host.ownership.value++;
+    await tester.pump();
+    expect(photo, findsNothing);
+    expect(host.reset, findsNothing);
+    expect(host.client.requests, hasLength(1));
+  });
+
   testWidgets('photos_library_still_zoom_is_capped_at_2x', (tester) async {
     final host = await _Host.open(tester);
     await host.show();

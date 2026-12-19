@@ -43,6 +43,7 @@ Tap a photo to open a still preview. Videos do not open. The viewer loads screen
 - The label between them says where you are, for example **Photo 3 of 7**. It is shown only when the month has more than one photo.
 - Swipe left for the next photo and right for the previous one. A swipe moves only while the photo is not zoomed.
 - Pinch or double-tap to zoom, up to 2x. Drag to pan while zoomed. Double-tap again to go back to 1x.
+- With a keyboard, focus the photo and press Enter or Space to zoom to 2x. Press either key again to reset. With a screen reader, activate the photo to toggle zoom.
 - **Reset zoom** appears beside Next only while the photo is zoomed, and goes away at 1x. At 1x there is no Reset.
 
 On a 320 dp wide, short screen the controls keep the same size and stay inside the screen:
