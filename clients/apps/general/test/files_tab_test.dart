@@ -3,14 +3,17 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/services.dart';
+import 'package:flutter_file_dialog/flutter_file_dialog.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:general/modules/module_shell.dart';
+import 'package:general/modules/platform_save_dialog.dart';
 import 'package:general/modules/web_module_mount.dart';
 import 'package:general/modules_index.dart';
 import 'package:general/web_session_cleanup.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:stube_core/stube_core.dart';
 import 'package:stube_module/module_web_view.dart';
+import 'package:stube_module/stube_module.dart' show SaveDialog;
 import 'package:stube_ui/stube_ui.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 
@@ -33,10 +36,15 @@ void main() {
   late AccountSessions sessions;
   late List<Uri> launched;
   late HostPageAssets assets;
+  late Directory cache;
+  late List<({String name, String body})> saved;
+  var dialogSaves = true;
   final signedOut = <String?>[];
   var signInAgain = 0;
 
+  final offered = <SaveFileDialogParams>[];
   setUp(() async {
+    offered.clear();
     platform = HostWebViewPlatform();
     WebViewPlatform.instance = platform;
     phone = await Phone.create();
@@ -57,6 +65,9 @@ void main() {
     session = signedIn.session;
     sessions = signedIn.sessions;
     launched = [];
+    cache = Directory.systemTemp.createTempSync('general-save-test-');
+    saved = [];
+    dialogSaves = true;
     signedOut.clear();
     signInAgain = 0;
     const folder = '../../packages/stube_module/assets/host';
@@ -66,12 +77,30 @@ void main() {
     );
   });
 
-  tearDown(() => phone.dispose());
+  tearDown(() async {
+    await phone.dispose();
+    cache.deleteSync(recursive: true);
+  });
+
+  /// The real platform wrapper over a fake sheet: the person's choice is [dialogSaves], and the
+  /// scratch files live under [cache].
+  PlatformSaveDialog saveSheet() => PlatformSaveDialog(
+    cacheDirectory: () async => cache,
+    showDialog: (SaveFileDialogParams params) async {
+      offered.add(params);
+      final source = File(params.sourceFilePath!);
+
+      final name = source.uri.pathSegments.last;
+      saved.add((name: name, body: source.readAsStringSync()));
+      return dialogSaves ? '/chosen/$name' : null;
+    },
+  );
 
   Future<void> open(
     WidgetTester tester, {
     bool dark = false,
     Future<HostPageAssets> Function()? loadHostPage,
+    SaveDialog? saveDialog,
   }) async {
     tester.view.physicalSize = const Size(390, 844);
     tester.view.devicePixelRatio = 1;
@@ -87,6 +116,7 @@ void main() {
           httpClient: server.client,
           webSession: cleanup,
           loadHostPage: loadHostPage ?? () async => assets,
+          saveDialog: saveDialog,
           openInBrowser: (url) async {
             launched.add(url);
             return true;
@@ -1122,6 +1152,206 @@ void main() {
 
     expect(files.scripts.any((s) => s.contains('"path":"/file/')), isFalse);
     expect(files.html.last, ModuleWebViewHandoff.blankPage);
+  });
+
+  const fileUuid = '0190aa00-0000-7000-8000-000000000003';
+
+  void saveObject(HostController from, Object? object, {int callId = 40}) =>
+      from.post(
+        bridgeChannelName,
+        jsonEncode({
+          'id': callId,
+          'method': 'objects.save',
+          'args': {'object': object},
+        }),
+      );
+
+  Future<void> saveAnswered(WidgetTester tester) => settle(
+    tester,
+    done: () => page().scripts.any((s) => s.contains('__stubeBridgeReply(40,')),
+  );
+
+  void expectNoScratchLeft() => expect(cache.listSync(), isEmpty);
+
+  testWidgets('files_saves_the_file_through_the_platform_dialog', (
+    tester,
+  ) async {
+    server.objects[homeId] = {fileId: objectSummary(fileId)};
+    server.contents[homeId] = {fileUuid: utf8.encode('Milk, eggs')};
+    await open(tester, saveDialog: saveSheet());
+    await mountFiles(tester);
+
+    saveObject(page(), {'id': fileId, 'path': '/etc/passwd', 'url': 'x'});
+    await saveAnswered(tester);
+
+    expect(offered.single.fileName, isNull);
+    expect(File(offered.single.sourceFilePath!).parent.parent.path, cache.path);
+    expect(replyTo(page(), 40), contains('"result":{"saved":true}'));
+    expect(saved, [(name: 'Report', body: 'Milk, eggs')]);
+    expect(server.resolves.single.household, homeId);
+    expect(server.contentReads.single.id, fileUuid);
+    expect(server.contentReads.single.household, homeId);
+    expect(
+      server.contentReads.single.bearer,
+      isTrue,
+      reason: 'the app reads with its own session',
+    );
+    expect(
+      page().scripts.join().contains('Milk'),
+      isFalse,
+      reason: 'no byte reaches the page',
+    );
+    expectNoScratchLeft();
+  });
+
+  testWidgets('cancelling_the_save_dialog_saves_nothing_and_says_so', (
+    tester,
+  ) async {
+    server.objects[homeId] = {fileId: objectSummary(fileId)};
+    server.contents[homeId] = {fileUuid: utf8.encode('Milk')};
+    dialogSaves = false;
+    await open(tester, saveDialog: saveSheet());
+    await mountFiles(tester);
+
+    saveObject(page(), fileId);
+    await saveAnswered(tester);
+
+    expect(replyTo(page(), 40), contains('"result":{"saved":false}'));
+    expect(saved, hasLength(1));
+    expectNoScratchLeft();
+  });
+
+  testWidgets('a_file_the_household_cannot_see_opens_no_save_dialog', (
+    tester,
+  ) async {
+    server.objects[cabinId] = {fileId: objectSummary(fileId)};
+    server.contents[cabinId] = {fileUuid: utf8.encode('Milk')};
+    await open(tester, saveDialog: saveSheet());
+    await mountFiles(tester);
+
+    saveObject(page(), fileId);
+    await saveAnswered(tester);
+
+    expect(replyTo(page(), 40), contains('"not-found"'));
+    expect(server.contentReads, isEmpty);
+    expect(saved, isEmpty);
+    expectNoScratchLeft();
+  });
+
+  testWidgets('a_forbidden_content_request_opens_no_save_dialog', (
+    tester,
+  ) async {
+    server.objects[homeId] = {fileId: objectSummary(fileId)};
+    server.contents[homeId] = {fileUuid: utf8.encode('Milk')};
+    server.contentStatus = 403;
+    await open(tester, saveDialog: saveSheet());
+    await mountFiles(tester);
+
+    saveObject(page(), fileId);
+    await saveAnswered(tester);
+
+    expect(replyTo(page(), 40), contains('"not-found"'));
+    expect(replyTo(page(), 40), isNot(contains('problem')));
+    expect(saved, isEmpty);
+    expectNoScratchLeft();
+  });
+
+  testWidgets('a_failing_download_answers_failed_without_detail', (
+    tester,
+  ) async {
+    server.objects[homeId] = {fileId: objectSummary(fileId)};
+    server.contents[homeId] = {fileUuid: utf8.encode('Milk')};
+    server.contentStatus = 500;
+    await open(tester, saveDialog: saveSheet());
+    await mountFiles(tester);
+
+    saveObject(page(), fileId);
+    await saveAnswered(tester);
+
+    expect(replyTo(page(), 40), contains('"failed"'));
+    expect(replyTo(page(), 40), isNot(contains('problem')));
+    expect(saved, isEmpty);
+    expectNoScratchLeft();
+  });
+
+  testWidgets('a_folder_is_not_offered_to_the_save_dialog', (tester) async {
+    const folderId = 'stube:files:folder:0190aa00-0000-7000-8000-000000000008';
+    server.objects[homeId] = {
+      folderId: objectSummary(folderId, type: 'files/folder', mime: ''),
+    };
+    await open(tester, saveDialog: saveSheet());
+    await mountFiles(tester);
+
+    saveObject(page(), folderId);
+    await saveAnswered(tester);
+
+    expect(replyTo(page(), 40), contains('"unsupported"'));
+    expect(server.contentReads, isEmpty);
+    expect(saved, isEmpty);
+  });
+
+  testWidgets('without_a_save_dialog_the_page_is_told_it_is_unavailable', (
+    tester,
+  ) async {
+    server.objects[homeId] = {fileId: objectSummary(fileId)};
+    await open(tester);
+    await mountFiles(tester);
+
+    saveObject(page(), fileId);
+    await saveAnswered(tester);
+
+    expect(replyTo(page(), 40), contains('"unavailable"'));
+    expect(server.contentReads, isEmpty);
+  });
+
+  testWidgets('a_download_that_ends_after_a_household_switch_saves_nothing', (
+    tester,
+  ) async {
+    server.objects[homeId] = {fileId: objectSummary(fileId)};
+    server.contents[homeId] = {fileUuid: utf8.encode('Milk')};
+    await open(tester, saveDialog: saveSheet());
+    await mountFiles(tester);
+    final old = page();
+    final gate = Completer<void>();
+    server.holdNextContent = gate;
+
+    saveObject(old, fileId);
+    await settle(tester, done: () => server.contentReads.isNotEmpty);
+    await switchToCabin(tester);
+    gate.complete();
+    await settle(tester, done: () => false);
+
+    expect(saved, isEmpty, reason: 'no dialog opens for the old household');
+    expect(
+      old.scripts.any((s) => s.contains('__stubeBridgeReply(40,')),
+      isFalse,
+    );
+    expectNoScratchLeft();
+  });
+
+  testWidgets('a_download_that_ends_after_sign_out_saves_nothing', (
+    tester,
+  ) async {
+    server.objects[homeId] = {fileId: objectSummary(fileId)};
+    server.contents[homeId] = {fileUuid: utf8.encode('Milk')};
+    await open(tester, saveDialog: saveSheet());
+    await mountFiles(tester);
+    final files = page();
+    final gate = Completer<void>();
+    server.holdNextContent = gate;
+
+    saveObject(files, fileId);
+    await settle(tester, done: () => server.contentReads.isNotEmpty);
+    await openSettings(tester);
+    await tester.tap(find.widgetWithText(OutlinedButton, 'Sign out'));
+    await idle(tester);
+    await tester.tap(find.widgetWithText(FilledButton, 'Sign out'));
+    await settle(tester, done: () => signedOut.isNotEmpty);
+    gate.complete();
+    await settle(tester, done: () => false);
+
+    expect(saved, isEmpty);
+    expectNoScratchLeft();
   });
 
   testWidgets('stale_mount_cannot_clear_the_next_sign_in', (tester) async {

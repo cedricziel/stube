@@ -8,6 +8,7 @@ import 'package:stube_core/flutter.dart';
 import 'package:stube_core/stube_core.dart';
 import 'package:stube_module/module_web_view.dart'
     show HostPageAssets, WebviewCookieStore;
+import 'package:stube_module/stube_module.dart' show SaveDialog;
 import 'package:stube_ui/stube_ui.dart';
 
 import 'modules/module_shell.dart';
@@ -71,6 +72,7 @@ class AppRoot extends StatefulWidget {
     required this.webviewCookies,
     this.openInBrowser = openInPlatformBrowser,
     this.loadHostPage,
+    this.saveDialog,
     this.debugServers,
     super.key,
   });
@@ -96,6 +98,9 @@ class AppRoot extends StatefulWidget {
   /// Reads the host page that lets Files run as web content; null keeps every module in the
   /// browser.
   final Future<HostPageAssets> Function()? loadHostPage;
+
+  /// Where a hosted module saves a downloaded file; null leaves its save unavailable.
+  final SaveDialog? saveDialog;
 
   /// Whether plain-http servers on loopback are allowed; true in debug builds when null.
   final bool? debugServers;
@@ -292,6 +297,7 @@ class _AppRootState extends State<AppRoot> {
         webSession: _webSession,
         openInBrowser: widget.openInBrowser,
         loadHostPage: widget.loadHostPage,
+        saveDialog: widget.saveDialog,
         onSignInAgain: () => _show(
           _SignIn(
             session.server,
