@@ -41,7 +41,7 @@ class FakePorts {
       requests.add(reply);
       return reply.future;
     },
-    openSettings: () async {
+    showSettings: () async {
       calls.add('settings');
       settingsOpened++;
     },

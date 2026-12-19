@@ -42,7 +42,7 @@ final class PhotosBackupOnboardingPorts {
   const PhotosBackupOnboardingPorts({
     required this.readAccess,
     required this.requestAccess,
-    required this.openSettings,
+    required this.showSettings,
     required this.countItems,
     required this.suggestedDeviceName,
     required this.registerDevice,
@@ -57,7 +57,7 @@ final class PhotosBackupOnboardingPorts {
   final Future<BackupAccess> Function(AccountScope scope) requestAccess;
 
   /// Opens the phone's settings for this app.
-  final Future<void> Function() openSettings;
+  final Future<void> Function() showSettings;
 
   /// Counts the items of a range; only asked while access is full or limited. The request names
   /// the account.
@@ -220,7 +220,7 @@ class _PhotosBackupOnboardingState extends State<PhotosBackupOnboarding> {
         primary: (
           'photos-backup-onboarding-settings',
           'Open settings',
-          widget.ports.openSettings,
+          widget.ports.showSettings,
         ),
         secondary: (
           'photos-backup-onboarding-check-again',
