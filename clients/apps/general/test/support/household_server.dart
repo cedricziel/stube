@@ -87,6 +87,18 @@ class HouseholdServer {
   /// The household each `GET /ui/manifest` was read for.
   final manifestReads = <String?>[];
 
+  /// The objects each household can see, by global id, as `POST /objects/resolve` summarizes them.
+  final objects = <String, Map<String, Map<String, Object?>>>{};
+
+  /// The id lists `POST /objects/resolve` was asked, each with the household its token was bound to.
+  final resolves = <({List<String> ids, String? household})>[];
+
+  /// A problem status for `POST /objects/resolve`, or null to answer.
+  int? resolveStatus;
+
+  /// Answers the next `POST /objects/resolve` only once this completes.
+  Completer<void>? holdNextResolve;
+
   /// Answers the next `POST /bff/handoff` only once this completes.
   Completer<void>? holdNextHandoff;
 
@@ -104,7 +116,9 @@ class HouseholdServer {
         'surface': {
           'nav': {'name': 'Files', 'icon': 'folder'},
           'routes': <String>[],
-          'open_with': <Object>[],
+          'open_with': [
+            {'mime': '*/*', 'route': '/files/file/{id}'},
+          ],
           'share_targets': <Object>[],
         },
         'bundle': filesBundleContract == null
@@ -163,6 +177,30 @@ class HouseholdServer {
               },
           ],
           'next_cursor': null,
+        });
+      case '/api/v1/objects/resolve':
+        final ids = [
+          for (final id
+              in (jsonDecode(request.body) as Map<String, Object?>)['ids']!
+                  as List<Object?>)
+            id! as String,
+        ];
+        resolves.add((ids: ids, household: household));
+        final gate = holdNextResolve;
+        holdNextResolve = null;
+        if (gate != null) await gate.future;
+        final status = resolveStatus;
+        if (status != null) return _problem(status);
+        final visible = objects[household] ?? const {};
+        return _json({
+          'items': [
+            for (final id in ids)
+              if (visible[id] != null) visible[id],
+          ],
+          'not_found': [
+            for (final id in ids)
+              if (visible[id] == null) id,
+          ],
         });
       case '/api/v1/household/modules':
         final gate = holdNextModules;
@@ -269,3 +307,19 @@ Future<({AccountSessions sessions, AccountSession session})> signInTo(
   );
   return (sessions: sessions, session: (result as SessionAdopted).session);
 }
+
+/// One visible object as `POST /objects/resolve` summarizes it.
+Map<String, Object?> objectSummary(
+  String id, {
+  String type = 'files/file',
+  String mime = 'text/plain',
+  String deepLink = '',
+}) => {
+  'id': id,
+  'type': type,
+  'title': 'Report',
+  'icon': 'file',
+  'mime': mime,
+  'updated_at': '2026-01-01T00:00:00Z',
+  'deep_link': deepLink.isEmpty ? '/files/file/$id' : deepLink,
+};

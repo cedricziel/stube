@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 import 'package:stube_core/stube_core.dart';
 import 'package:stube_module/module_web_view.dart';
+import 'package:stube_module/stube_module.dart' show sessionObjectResolver;
 import 'package:webview_flutter/webview_flutter.dart';
 
 import '../modules_index.dart';
@@ -270,6 +271,14 @@ final class WebModuleMount extends ChangeNotifier {
       onToast: (message, kind) {
         if (_live(run)) onToast(message, kind);
       },
+      resolveObjects: sessionObjectResolver(
+        session,
+        httpClient: httpClient,
+        isCurrent: () => _live(run),
+        onAuthenticationFailure: (session) async {
+          if (_live(run)) await onAuthenticationFailure(session);
+        },
+      ),
       progress: openProgress?.call(moduleId, household),
     );
     attachFileSelection(

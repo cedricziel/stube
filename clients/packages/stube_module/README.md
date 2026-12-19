@@ -185,7 +185,13 @@ objects:
 ```dart
 ModuleWebViewHost(
   // ...
-  resolveObjects: (ids) => resolveObjects(client, ids), // POST /objects/resolve
+  // POST /objects/resolve, bound to the session and its household:
+  resolveObjects: sessionObjectResolver(
+    session,
+    httpClient: httpClient,
+    isCurrent: () => mountIsLive,
+    onAuthenticationFailure: endAccount,
+  ),
 )
 ```
 

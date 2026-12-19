@@ -936,6 +936,194 @@ void main() {
     expect(leftHub, 1, reason: 'with no earlier folder Back leaves Hub');
   });
 
+  const fileId = 'stube:files:file:0190aa00-0000-7000-8000-000000000003';
+
+  void openObject(HostController from, Object? id, {int callId = 30}) =>
+      from.post(
+        bridgeChannelName,
+        jsonEncode({
+          'id': callId,
+          'method': 'objects.open',
+          'args': {'object': id, 'mime': null, 'newWindow': false},
+        }),
+      );
+
+  String replyTo(HostController from, int id) => from.scripts.lastWhere(
+    (script) => script.startsWith('window.__stubeBridgeReply($id,'),
+  );
+
+  Iterable<String> routePushes(HostController from) => from.scripts.where(
+    (script) => script.contains('__stubeBridgePush("route"'),
+  );
+
+  Future<void> switchToCabin(WidgetTester tester) async {
+    await openSettings(tester);
+    await tester.tap(find.text('Household'));
+    await idle(tester);
+    await tester.tap(
+      find.descendant(
+        of: find.byType(StubeSheet),
+        matching: find.text('Cabin'),
+      ),
+    );
+    await tester.pump();
+    await settle(
+      tester,
+      done: () =>
+          find.textContaining('Switching to').evaluate().isEmpty &&
+          find.byType(StubeLoading).evaluate().isEmpty,
+    );
+    await idle(tester);
+  }
+
+  testWidgets(
+    'files_opens_an_object_in_the_viewer_and_back_returns_to_the_folder',
+    (tester) async {
+      server.objects[homeId] = {fileId: objectSummary(fileId)};
+      await open(tester);
+      await mountFiles(tester);
+      post('navigate', {'path': '/docs', 'replace': false}, id: 3);
+      await tester.pump();
+
+      openObject(page(), fileId);
+      await settle(
+        tester,
+        done: () => page().scripts.any((s) => s.contains('"path":"/file/')),
+      );
+
+      expect(server.resolves.single.ids, [fileId]);
+      expect(
+        server.resolves.single.household,
+        homeId,
+        reason: 'the lookup is the active household\'s',
+      );
+      expect(replyTo(page(), 30), contains('"result":null'));
+      expect(routePushes(page()).last, contains('/file/$fileId'));
+
+      await tester.binding.handlePopRoute();
+      await tester.pump();
+      expect(page().scripts.last, contains('"path":"/docs"'));
+    },
+  );
+
+  testWidgets('an_object_the_household_cannot_see_opens_nothing', (
+    tester,
+  ) async {
+    server.objects[cabinId] = {fileId: objectSummary(fileId)};
+    await open(tester);
+    await mountFiles(tester);
+    final before = routePushes(page()).length;
+
+    openObject(page(), fileId);
+    await settle(
+      tester,
+      done: () =>
+          page().scripts.any((s) => s.contains('__stubeBridgeReply(30,')),
+    );
+
+    expect(server.resolves.single.household, homeId);
+    expect(replyTo(page(), 30), contains('"not-found"'));
+    expect(routePushes(page()), hasLength(before));
+  });
+
+  testWidgets('a_refused_lookup_answers_failed_without_detail', (tester) async {
+    server.objects[homeId] = {fileId: objectSummary(fileId)};
+    server.resolveStatus = 403;
+    await open(tester);
+    await mountFiles(tester);
+    final before = routePushes(page()).length;
+
+    openObject(page(), fileId);
+    await settle(
+      tester,
+      done: () =>
+          page().scripts.any((s) => s.contains('__stubeBridgeReply(30,')),
+    );
+
+    expect(replyTo(page(), 30), contains('"failed"'));
+    expect(replyTo(page(), 30), isNot(contains('problem')));
+    expect(routePushes(page()), hasLength(before));
+  });
+
+  testWidgets('an_object_another_module_shows_is_not_opened_in_files', (
+    tester,
+  ) async {
+    const photoId = 'stube:photos:asset:0190bb00-0000-7000-8000-000000000004';
+    server.objects[homeId] = {
+      photoId: objectSummary(
+        photoId,
+        type: 'photos/asset',
+        mime: 'image/png',
+        deepLink: '/photos/asset/$photoId',
+      ),
+    };
+    await open(tester);
+    await mountFiles(tester);
+    final before = routePushes(page()).length;
+
+    openObject(page(), photoId);
+    await settle(
+      tester,
+      done: () =>
+          page().scripts.any((s) => s.contains('__stubeBridgeReply(30,')),
+    );
+
+    expect(replyTo(page(), 30), contains('"unsupported"'));
+    expect(routePushes(page()), hasLength(before));
+  });
+
+  testWidgets('a_lookup_that_ends_after_a_household_switch_opens_nothing', (
+    tester,
+  ) async {
+    server.objects[homeId] = {fileId: objectSummary(fileId)};
+    await open(tester);
+    await mountFiles(tester);
+    final old = page();
+    final gate = Completer<void>();
+    server.holdNextResolve = gate;
+
+    openObject(old, fileId);
+    await settle(tester, done: () => server.resolves.isNotEmpty);
+    await switchToCabin(tester);
+    gate.complete();
+    await settle(tester, done: () => false);
+
+    expect(
+      old.scripts.any((s) => s.contains('"path":"/file/')),
+      isFalse,
+      reason: 'the old household\'s page is not told to open anything',
+    );
+    // A late request of the old page asks the server nothing.
+    final asked = server.resolves.length;
+    openObject(old, fileId, callId: 31);
+    await tester.pump();
+    expect(server.resolves, hasLength(asked));
+  });
+
+  testWidgets('a_lookup_that_ends_after_sign_out_opens_nothing', (
+    tester,
+  ) async {
+    server.objects[homeId] = {fileId: objectSummary(fileId)};
+    await open(tester);
+    await mountFiles(tester);
+    final files = page();
+    final gate = Completer<void>();
+    server.holdNextResolve = gate;
+
+    openObject(files, fileId);
+    await settle(tester, done: () => server.resolves.isNotEmpty);
+    await openSettings(tester);
+    await tester.tap(find.widgetWithText(OutlinedButton, 'Sign out'));
+    await idle(tester);
+    await tester.tap(find.widgetWithText(FilledButton, 'Sign out'));
+    await settle(tester, done: () => signedOut.isNotEmpty);
+    gate.complete();
+    await settle(tester, done: () => false);
+
+    expect(files.scripts.any((s) => s.contains('"path":"/file/')), isFalse);
+    expect(files.html.last, ModuleWebViewHandoff.blankPage);
+  });
+
   testWidgets('stale_mount_cannot_clear_the_next_sign_in', (tester) async {
     await tester.runAsync(() async {
       WebModuleMount mountFor() => WebModuleMount(
