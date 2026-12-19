@@ -2,6 +2,7 @@ import 'dart:math';
 
 import 'package:stube_core/upload.dart';
 
+import 'album_guard.dart';
 import 'import_planner.dart';
 import 'import_queue.dart';
 import 'remote_access.dart';
@@ -46,8 +47,9 @@ final class AlbumAddRejected extends AlbumAddResponse {
   final UploadFailure failure;
 }
 
-/// The album call the add step makes.
-abstract interface class AlbumAdds {
+/// The album calls the add step makes: the add, and the live list the guard
+/// reads before it.
+abstract interface class AlbumAdds implements AlbumList {
   /// `POST /api/photos/v1/albums/{albumId}/assets` with [idempotencyKey] in
   /// `Idempotency-Key`. Never throws for an expected answer.
   Future<AlbumAddResponse> add(
@@ -89,6 +91,12 @@ enum AlbumResult {
 
   /// The item is not in the album step.
   notDue,
+}
+
+/// One engine run: the live album list is read once per batch for all of its
+/// adds, not for each (design D7: before the first add of every run).
+final class AlbumRun {
+  final Map<String, AlbumVerdict> _verdicts = {};
 }
 
 /// The result of [AlbumAdder.step].
@@ -137,6 +145,7 @@ final class AlbumAdder {
 
   final DateTime Function() _now;
   final double Function() _jitter;
+  late final AlbumGuard _guardOf = AlbumGuard(albums);
 
   /// How long the app keeps polling for the asset before it parks the item.
   static const foregroundWait = Duration(minutes: 5);
@@ -149,8 +158,9 @@ final class AlbumAdder {
   static Duration assetBackoff(int attempts) =>
       Duration(seconds: min(32, 1 << min(attempts, 5)));
 
-  /// Runs the album step of [itemId].
-  Future<AlbumOutcome> step(String itemId) async {
+  /// Runs the album step of [itemId]. Without a [run] the live album list is
+  /// read for this call alone, so every retry re-checks the album.
+  Future<AlbumOutcome> step(String itemId, {AlbumRun? run}) async {
     final item = await queue.item(itemId);
     if (item == null ||
         !const ['waiting_asset', 'adding_to_album'].contains(item.state)) {
@@ -173,7 +183,30 @@ final class AlbumAdder {
       if (claim.kind != SendClaimKind.go) return _refused(claim);
       row = claim.item!;
     }
+    final held = await _guard(row, identity, run);
+    if (held != null) return held;
     return _add(row, identity);
+  }
+
+  // The album as the live list shows it: the add goes only when it is as the
+  // person confirmed. Otherwise the item is held, the file and asset stay.
+  Future<AlbumOutcome?> _guard(
+    ImportItemRow row,
+    AlbumIdentity identity,
+    AlbumRun? run,
+  ) async {
+    final owner = await queue.batch(row.batchId);
+    if (owner == null) return const AlbumOutcome(AlbumResult.stale);
+    final verdict = run?._verdicts[owner.id] ?? await _guardOf.check(owner);
+    run?._verdicts[owner.id] = verdict;
+    switch (verdict) {
+      case AlbumVerdict.ok:
+        return null;
+      case AlbumVerdict.unavailable:
+        return _retry(row, identity, verdict.reason!);
+      default:
+        return _hold(row, identity, verdict.reason!);
+    }
   }
 
   Future<AlbumClaim> _claim(String itemId, AlbumIdentity identity) =>

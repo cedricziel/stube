@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:math';
 
 import 'package:drift/drift.dart';
@@ -159,6 +160,68 @@ final class SendClaim {
 
   /// The folder an earlier create was claimed for, when it must be reconciled.
   final String? oldParent;
+}
+
+/// What the person acknowledged about an album's audience (design D7): the
+/// album, the role and the `shared` flag the list showed, and when. It is
+/// stored in `import_batch.album_ack` and asked again when any of it differs
+/// from what the live list says.
+final class AudienceAck {
+  /// An acknowledgement of [albumId] shown with [role] and [shared] at [at].
+  const AudienceAck({
+    required this.albumId,
+    required this.role,
+    required this.shared,
+    required this.at,
+  });
+
+  /// The album the person saw.
+  final String albumId;
+
+  /// The role the list showed for it.
+  final String role;
+
+  /// Whether the list said the album is shared.
+  final bool shared;
+
+  /// When it was acknowledged.
+  final DateTime at;
+
+  /// The stored form.
+  String encode() => jsonEncode({
+    'album': albumId,
+    'role': role,
+    'shared': shared,
+    'at': at.toUtc().millisecondsSinceEpoch,
+  });
+
+  /// The acknowledgement in [stored], or null when there is none or it cannot
+  /// be read (then the person is asked again).
+  static AudienceAck? parse(String? stored) {
+    if (stored == null) return null;
+    try {
+      final j = jsonDecode(stored);
+      if (j is! Map<String, Object?>) return null;
+      final album = j['album'];
+      final role = j['role'];
+      final shared = j['shared'];
+      final at = j['at'];
+      if (album is! String ||
+          role is! String ||
+          shared is! bool ||
+          at is! int) {
+        return null;
+      }
+      return AudienceAck(
+        albumId: album,
+        role: role,
+        shared: shared,
+        at: DateTime.fromMillisecondsSinceEpoch(at, isUtc: true),
+      );
+    } on FormatException {
+      return null;
+    }
+  }
 }
 
 /// An item as an album step began: the add key belongs to one album's request
@@ -1449,6 +1512,97 @@ final class ImportQueue {
             ))
             .getSingleOrNull(),
   );
+
+  /// Why an item is held at the album step for a reason only an
+  /// acknowledgement of the audience can lift.
+  static const audienceReasons = ['audience_unconfirmed', 'audience_changed'];
+
+  /// Why an item is held at the album step because of the album itself.
+  static const albumReasons = [
+    'album_changed',
+    'album_refused',
+    'album_full',
+    ...audienceReasons,
+  ];
+
+  /// The person acknowledged the audience of the batch's album as the list
+  /// showed it ([albumId], [role], [shared]). It records that and nothing else,
+  /// and lifts only the holds that asked for it: an item held because the
+  /// album is gone, unwritable or changed stays held, since the live check
+  /// runs again before every add. Returns how many items it released.
+  Future<int> acknowledgeAudience(
+    String batchId, {
+    required String albumId,
+    required String role,
+    required bool shared,
+    required DateTime now,
+  }) => _tx(() async {
+    await batch(batchId) ?? (throw const ImportUnknownBatch());
+    await (_db.update(
+      _db.importBatches,
+    )..where((b) => b.id.equals(batchId) & _ownBatch(b))).write(
+      ImportBatchesCompanion(
+        albumAck: Value(
+          AudienceAck(
+            albumId: albumId,
+            role: role,
+            shared: shared,
+            at: now,
+          ).encode(),
+        ),
+      ),
+    );
+    return _releaseHeld(batchId, audienceReasons);
+  });
+
+  /// "Choose another album": [changeAlbum] for [albumId] and [role], and every
+  /// item the album step held for the old album (refused, full, changed, or
+  /// waiting for an acknowledgement) now waits for the acknowledgement of the
+  /// new one. Nothing is added until it is given; nothing is uploaded or linked
+  /// again, since the items keep their file and asset.
+  Future<void> chooseAlbum(
+    String batchId, {
+    required String albumId,
+    required String role,
+  }) => _tx(() async {
+    final before = await batch(batchId);
+    await changeAlbum(batchId, albumId: albumId, albumRole: role);
+    if (before?.albumId == albumId) return;
+    for (final item in await items(batchId)) {
+      if (item.state == 'held' &&
+          item.fileId != null &&
+          albumReasons.contains(item.reason)) {
+        await _update(
+          item.id,
+          const ImportItemsCompanion(reason: Value('audience_unconfirmed')),
+        );
+      }
+    }
+  });
+
+  Future<int> _releaseHeld(String batchId, List<String> reasons) async {
+    var released = 0;
+    for (final item in await items(batchId)) {
+      if (item.state != 'held' ||
+          item.fileId == null ||
+          !reasons.contains(item.reason)) {
+        continue;
+      }
+      await _update(
+        item.id,
+        ImportItemsCompanion(
+          state: Value(
+            item.assetId == null ? 'waiting_asset' : 'adding_to_album',
+          ),
+          reason: const Value(null),
+          attempts: const Value(0),
+          nextAttemptAt: const Value(null),
+        ),
+      );
+      released++;
+    }
+    return released;
+  }
 
   static const _albumStates = ['waiting_asset', 'adding_to_album'];
 

@@ -1,4 +1,5 @@
 import 'package:photos/import/album_adder.dart';
+import 'package:photos/import/album_guard.dart';
 import 'package:photos/import/import_planner.dart';
 import 'package:photos/import/remote_access.dart';
 import 'package:stube_core/upload.dart';
@@ -26,6 +27,21 @@ final class FakeAlbums implements AlbumAdds, LibraryLookup {
   /// Albums the add answers for with an error status (404, 403, 409).
   final Map<String, int> albumStatus = {};
 
+  /// The caller's own albums, as the list shows them.
+  final Map<String, AlbumListing> listings = {
+    'album-1': const AlbumListing(id: 'album-1', role: 'owner'),
+  };
+
+  /// The list answers 403 / fails.
+  bool listDenied = false;
+  bool listFails = false;
+
+  /// How often the list was read.
+  int listReads = 0;
+
+  /// Every call, by name: `list`, `lookup` or `add`.
+  final List<String> calls = [];
+
   /// Every add request, in order.
   final List<({String album, List<String> assets, String key})> adds = [];
 
@@ -49,7 +65,17 @@ final class FakeAlbums implements AlbumAdds, LibraryLookup {
   final Map<String, ({String body, AlbumAddResponse response})> _stored = {};
 
   @override
+  Future<List<AlbumListing>> list() async {
+    calls.add('list');
+    listReads++;
+    if (listDenied) throw const RemoteAccessDenied();
+    if (listFails) throw const RemoteFailure();
+    return listings.values.toList();
+  }
+
+  @override
   Future<Map<String, String>> lookup(List<String> blake3) async {
+    calls.add('lookup');
     lookups++;
     if (lookupDenied) throw const RemoteAccessDenied();
     if (lookupFails) throw const RemoteFailure();
@@ -67,6 +93,7 @@ final class FakeAlbums implements AlbumAdds, LibraryLookup {
     List<String> assetIds, {
     required String idempotencyKey,
   }) async {
+    calls.add('add');
     adds.add((album: albumId, assets: assetIds, key: idempotencyKey));
     if (script.isNotEmpty) return script.removeAt(0);
     final body = '$albumId $assetIds';

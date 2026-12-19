@@ -29,6 +29,13 @@ void main() {
     if (await queue.batch('b1') == null) {
       await batch(queue);
       await queue.changeAlbum('b1', albumId: album, albumRole: 'owner');
+      await queue.acknowledgeAudience(
+        'b1',
+        albumId: album,
+        role: 'owner',
+        shared: false,
+        now: t0,
+      );
     }
     await queue.addItem(
       id: id,
@@ -176,6 +183,13 @@ void main() {
     test('an_item_already_in_the_library_adds_without_a_lookup', () async {
       await batch(queue);
       await queue.changeAlbum('b1', albumId: 'album-1', albumRole: 'owner');
+      await queue.acknowledgeAudience(
+        'b1',
+        albumId: 'album-1',
+        role: 'owner',
+        shared: false,
+        now: t0,
+      );
       await queue.addItem(
         id: 'i1',
         batchId: 'b1',
