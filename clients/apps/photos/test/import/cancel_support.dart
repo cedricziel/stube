@@ -157,9 +157,10 @@ final class Rig {
       library: plannerServer,
       blobs: plannerServer,
     );
-    cancellation = ImportCancellation(
+    cancellation = ImportCancellation.withCallbacks(
       queue: queue,
       uploads: aborts,
+      boundEpoch: area.epoch,
       now: () => clock,
       deleteStaging: (id) async {
         await beforeStagingDelete?.call(id);

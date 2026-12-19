@@ -575,7 +575,7 @@ final class ImportQueue {
   /// token), and only when nothing of the account is left. Throws
   /// [ImportTeardownLost] otherwise, and changes nothing. This handle stays
   /// closed.
-  Future<void> endSignOut(String teardown) => _tx(() async {
+  Future<void> endSignOut(String teardown) => _txOwn(() async {
     await _requireTeardown(teardown);
     await _db.customStatement(
       'UPDATE import_scope SET signing_out = 0, epoch = epoch + 1, '
@@ -589,7 +589,7 @@ final class ImportQueue {
   /// is under way or did not finish (the fence stands, whether or not its
   /// teardown is live): its cleanup runs to the end first, by signing out again,
   /// so that nothing of it is ever mixed with the new session's work.
-  Future<void> recoverAfterSignIn() => _tx(() async {
+  Future<void> recoverAfterSignIn() => _txOwn(() async {
     final row = await _db
         .customSelect('SELECT signing_out, epoch FROM import_scope')
         .getSingle();
@@ -689,7 +689,7 @@ final class ImportQueue {
     bool cellularOk = false,
   }) async {
     if (owner != scope) throw const ImportScopeMismatch();
-    return _tx(() async {
+    return _txOwn(() async {
       await _requireOpen();
       await _db
           .into(_db.importBatches)
@@ -797,7 +797,7 @@ final class ImportQueue {
     required String mediaType,
     required int size,
     String? groupId,
-  }) => _tx(() async {
+  }) => _txOwn(() async {
     final batch = await (_db.select(
       _db.importBatches,
     )..where((b) => b.id.equals(batchId) & _ownBatch(b))).getSingleOrNull();
@@ -989,7 +989,7 @@ final class ImportQueue {
   Future<int> holdUnfinished(
     DateTime now, {
     Duration after = const Duration(days: 7),
-  }) => _guard(
+  }) => _tx(
     () => _db.customUpdate(
       "UPDATE import_item SET state = 'held', reason = 'unfinished' "
       "WHERE state IN ('staged', 'hashing', 'waiting_network', 'uploading', "
@@ -1073,7 +1073,7 @@ final class ImportQueue {
   Future<({Teardown? teardown, TeardownRefusal? refusal})> beginTeardown({
     required DateTime now,
     required Duration lease,
-  }) => _tx(() async {
+  }) => _txOwn(() async {
     final row = await _db
         .customSelect(
           'SELECT epoch, teardown_owner, teardown_lease_at FROM import_scope',
@@ -1109,7 +1109,7 @@ final class ImportQueue {
   /// False when it is not (another sign-out took it over, it ended, or the
   /// account signed in again), and then nothing destructive may go on.
   Future<bool> holdTeardown(String teardown, {required DateTime now}) =>
-      _tx(() async {
+      _txOwn(() async {
         final held = await _db.customUpdate(
           'UPDATE import_scope SET teardown_lease_at = ?1 '
           'WHERE teardown_owner = ?2 AND epoch = ?3',
@@ -1126,7 +1126,7 @@ final class ImportQueue {
   /// finish): the fence stays and the next sign-out takes over at once, without
   /// waiting for the lease. Nothing happens if [teardown] is no longer the
   /// owner's.
-  Future<void> releaseTeardown(String teardown) => _tx(
+  Future<void> releaseTeardown(String teardown) => _txOwn(
     () => _db.customUpdate(
       'UPDATE import_scope SET teardown_owner = NULL, teardown_lease_at = NULL '
       'WHERE teardown_owner = ?1 AND epoch = ?2',
@@ -1146,20 +1146,26 @@ final class ImportQueue {
   /// is gone). A batch in any other state is left alone. With [teardown] it runs
   /// only while that teardown is still the owner's, else it throws
   /// [ImportTeardownLost] and deletes nothing.
-  Future<void> forgetBatch(String id, {String? teardown}) => _tx(() async {
-    if (teardown != null) await _requireTeardown(teardown);
-    final owner = await batch(id);
-    if (owner == null || owner.state != 'cancelled') return;
-    await (_db.delete(
-      _db.importItems,
-    )..where((i) => i.batchId.equals(id))).go();
-    await (_db.delete(_db.importBatches)..where((b) => b.id.equals(id))).go();
-  });
+  Future<void> forgetBatch(String id, {String? teardown}) {
+    Future<void> forget() async {
+      if (teardown != null) await _requireTeardown(teardown);
+      final owner = await batch(id);
+      if (owner == null || owner.state != 'cancelled') return;
+      await (_db.delete(
+        _db.importItems,
+      )..where((i) => i.batchId.equals(id))).go();
+      await (_db.delete(_db.importBatches)..where((b) => b.id.equals(id))).go();
+    }
+
+    // Without a token it is an ordinary write of this generation; with one it
+    // is the teardown's, checked by owner and epoch instead.
+    return teardown == null ? _tx(forget) : _txOwn(forget);
+  }
 
   /// Deletes the landing folder records of this account (it signed out), only
   /// while [teardown] is still the owner's: else it throws
   /// [ImportTeardownLost] and deletes nothing.
-  Future<void> forgetLandingFolders(String teardown) => _tx(() async {
+  Future<void> forgetLandingFolders(String teardown) => _txOwn(() async {
     await _requireTeardown(teardown);
     await (_db.delete(_db.landingFolders)..where(
           (f) =>
@@ -1565,7 +1571,7 @@ final class ImportQueue {
 
   /// The account signed in again: every step of this account that waited for
   /// it may run, and the count of those is returned.
-  Future<int> resumeAfterSignIn() => _guard(
+  Future<int> resumeAfterSignIn() => _tx(
     () => _db.customUpdate(
       'UPDATE import_item SET reason = NULL WHERE reason = ?1 '
       "AND state IN ('linking', 'uploading', 'waiting_asset', "
@@ -2006,7 +2012,7 @@ final class ImportQueue {
     required DateTime now,
   }) async {
     if (owner != scope) throw const ImportScopeMismatch();
-    await _tx(() async {
+    await _txOwn(() async {
       await _requireOpen();
       await _upsertLandingFolder(
         householdId: householdId,
@@ -2067,7 +2073,7 @@ final class ImportQueue {
     required String folderId,
     required String name,
     required DateTime now,
-  }) => _tx(() async {
+  }) => _txOwn(() async {
     // Nothing is recorded while the account signs out, through any handle.
     if (await _fenced()) return 'signing_out';
     final owner = await batch(batchId);
@@ -2595,8 +2601,28 @@ final class ImportQueue {
               .get())
           .isNotEmpty;
 
-  Future<T> _tx<T>(Future<T> Function() body) =>
+  // Every write of the queue is one of these: it reads the scope row first and
+  // refuses, before it touches a row, a handle of another generation of the
+  // account (a batch or item id may be the new session's by now).
+  Future<T> _tx<T>(Future<T> Function() body) => _guard(
+    () => _db.transaction(() async {
+      await _requireGeneration();
+      return body();
+    }),
+  );
+
+  // For the writes that check the generation themselves and answer in their
+  // own terms: new work (the fence), the teardown (owner and epoch) and the
+  // explicit recovery.
+  Future<T> _txOwn<T>(Future<T> Function() body) =>
       _guard(() => _db.transaction(body));
+
+  Future<void> _requireGeneration() async {
+    final row = await _db
+        .customSelect('SELECT epoch FROM import_scope')
+        .getSingle();
+    if (row.read<int>('epoch') != _epoch) throw const ImportStaleGeneration();
+  }
 
   Future<T> _guard<T>(Future<T> Function() write) =>
       _mapDriverErrors(write, (type) => ImportWriteFailed(causeType: type));

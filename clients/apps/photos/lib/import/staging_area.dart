@@ -210,7 +210,9 @@ final class StagingManifest {
   /// The batch's id; it must equal its directory's name.
   final String batchId;
 
-  /// The owner marker, `<server-key>/<account-key>`.
+  /// The owner marker: the account directory under the root,
+  /// `<server-key>/<account-key>[-e<epoch>]`. A manifest copied into another
+  /// generation's directory does not match it and is refused.
   final String owner;
 
   /// The batch's phase.
@@ -465,7 +467,9 @@ final class StagingArea {
     DateTime Function()? now,
   }) : now = now ?? DateTime.now,
        _volumeKey = root.path,
-       _owner = '${_key(scope.server)}/${_key(scope.account)}',
+       _owner =
+           '${_key(scope.server)}/${_key(scope.account)}'
+           '${epoch == 0 ? '' : '-e$epoch'}',
        _server = Directory('${root.path}/${_key(scope.server)}'),
        accountDirectory = Directory(
          '${root.path}/${_key(scope.server)}/${_key(scope.account)}'

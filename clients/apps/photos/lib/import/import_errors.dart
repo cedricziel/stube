@@ -64,6 +64,17 @@ final class ImportAccountClosing extends ImportQueueException {
   String toString() => 'ImportAccountClosing';
 }
 
+/// The handle was opened under an older generation of the account: it signed
+/// out and in again since, so a batch or item id the handle names may now be
+/// another session's. Nothing is read or written for it.
+final class ImportStaleGeneration extends ImportQueueException {
+  /// The handle's epoch is not the scope row's.
+  const ImportStaleGeneration();
+
+  @override
+  String toString() => 'ImportStaleGeneration';
+}
+
 /// The sign-out no longer owns the teardown of the account: it ended, another
 /// sign-out took it over after the lease ran out, or the account signed in
 /// again. Nothing destructive is done after this.

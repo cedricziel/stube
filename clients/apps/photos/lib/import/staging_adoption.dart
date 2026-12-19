@@ -13,6 +13,17 @@ final class StagingScopeMismatch extends StagingException {
   String toString() => 'StagingScopeMismatch';
 }
 
+/// The queue offered for adoption works under another generation (epoch) of
+/// the account than the staging area the batch was staged in: the batch is
+/// from before the account last signed out, or the queue from before it.
+final class StagingGenerationMismatch extends StagingException {
+  /// The refusal carries no epoch: a code is all a caller needs.
+  const StagingGenerationMismatch();
+
+  @override
+  String toString() => 'StagingGenerationMismatch';
+}
+
 /// A confirmed batch that has no batch row yet.
 final class PendingAdoption {
   /// A batch waiting to be adopted.
@@ -99,6 +110,10 @@ extension StagingAdoption on StagingArea {
   /// flip) is not written again. Returns whether it wrote the row.
   Future<bool> adopt(String batchId, ImportQueue queue) async {
     if (queue.scope != scope) throw const StagingScopeMismatch();
+    // Staged under this area's epoch and adopted by a handle of the same one;
+    // the transaction below reads the scope row again (and so refuses a handle
+    // whose epoch is no longer the row's).
+    if (queue.epoch != epoch) throw const StagingGenerationMismatch();
     final staged = await batch(batchId);
     if (staged == null) throw StateError('no such staged batch');
     final manifest = staged.manifest;

@@ -1,6 +1,9 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart' show visibleForTesting;
+
 import 'import_queue.dart';
+import 'staging_area.dart';
 
 /// Aborts an upload on the server: `DELETE /api/v1/uploads/{id}`
 /// (`cancelUpload` in the generated client). It is bound to one account: it
@@ -106,19 +109,50 @@ final class CancelReport {
 /// and counted, never made under another account. The local cleanup does not
 /// depend on a remote abort: one that never answers is cut off.
 final class ImportCancellation {
-  /// A cancellation over [queue]; [deleteStaging] removes the staging of one
-  /// batch (the account's `StagingArea.deleteBatch`) and [deleteUnadopted] all
-  /// the staging of the account (`StagingArea.deleteAll`).
+  /// A cancellation over [queue] for the staging of [area]: it deletes through
+  /// [area] and only while [area] is the one of the queue's current epoch and
+  /// account. A handle that recovered ([ImportQueue.recoverAfterSignIn]) needs a
+  /// cancellation over the area of its new epoch; an older instance is refused
+  /// (`refused: stale`) before it touches a row or a file, at the start of each
+  /// operation and before each destructive step.
   ImportCancellation({
     required this.queue,
     required this.uploads,
+    required StagingArea area,
+    this.abortTimeout = const Duration(seconds: 10),
+    this.abortBudget = const Duration(seconds: 30),
+    this.lease = const Duration(minutes: 2),
+    DateTime Function()? now,
+  }) : deleteStaging = area.deleteBatch,
+       deleteUnadopted = area.deleteAll,
+       _scope = area.scope,
+       _epoch = area.epoch,
+       _now = now ?? DateTime.now;
+
+  /// For tests that stand in for the staging area. It is bound the same way,
+  /// to [boundEpoch] of the account of [queue]; production code uses the default
+  /// constructor, which takes the area itself.
+  @visibleForTesting
+  ImportCancellation.withCallbacks({
+    required this.queue,
+    required this.uploads,
+    required int boundEpoch,
     required this.deleteStaging,
     required this.deleteUnadopted,
     this.abortTimeout = const Duration(seconds: 10),
     this.abortBudget = const Duration(seconds: 30),
     this.lease = const Duration(minutes: 2),
     DateTime Function()? now,
-  }) : _now = now ?? DateTime.now;
+  }) : _scope = queue.scope,
+       _epoch = boundEpoch,
+       _now = now ?? DateTime.now;
+
+  final AccountScope _scope;
+  final int _epoch;
+
+  // Whether this instance still cleans up the generation of the account its
+  // queue handle works under.
+  bool get _bound => queue.epoch == _epoch && queue.scope == _scope;
 
   /// The queue of the account.
   final ImportQueue queue;
@@ -164,11 +198,17 @@ final class ImportCancellation {
   /// uploads are aborted and the staging is deleted. A file already linked stays
   /// in Files.
   Future<CancelReport> cancelBatch(String batchId) async {
+    if (!_bound) return _refused(TeardownRefusal.stale);
     _fire(batchId);
-    final stopped = await queue.cancelBatch(batchId);
+    final ({int items, List<String> uploadPaths})? stopped;
+    try {
+      stopped = await queue.cancelBatch(batchId);
+    } on ImportStaleGeneration {
+      return _refused(TeardownRefusal.stale);
+    }
     if (stopped == null) return _none;
     final aborted = await _abort(batchId, stopped.uploadPaths, _clock());
-    final kept = await _delete(batchId) ? 0 : 1;
+    final kept = _bound && await _delete(batchId) ? 0 : 1;
     return CancelReport(
       items: stopped.items,
       uploadsAborted: aborted.$1,
@@ -199,6 +239,7 @@ final class ImportCancellation {
   /// second call (or, after the lease ran out, a call after a crash) takes it
   /// over and finishes.
   Future<CancelReport> signOut() async {
+    if (!_bound) return _refused(TeardownRefusal.stale);
     queue.closeForSignOut();
     final start = await queue.beginTeardown(now: _now(), lease: lease);
     final teardown = start.teardown;
@@ -217,6 +258,7 @@ final class ImportCancellation {
   }
 
   Future<void> _hold(Teardown teardown) async {
+    if (!_bound) throw const ImportTeardownLost();
     var held = false;
     try {
       held = await queue.holdTeardown(teardown.token, now: _now());
