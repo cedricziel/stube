@@ -1323,6 +1323,17 @@ class $ImportItemsTable extends ImportItems
     requiredDuringInsert: false,
     defaultValue: const Constant(0),
   );
+  static const VerificationMeta _assetWaitSinceMeta = const VerificationMeta(
+    'assetWaitSince',
+  );
+  @override
+  late final GeneratedColumn<int> assetWaitSince = GeneratedColumn<int>(
+    'asset_wait_since',
+    aliasedName,
+    true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+  );
   @override
   List<GeneratedColumn> get $columns => [
     id,
@@ -1349,6 +1360,7 @@ class $ImportItemsTable extends ImportItems
     keyReplaced,
     createParent,
     blobMisses,
+    assetWaitSince,
   ];
   @override
   String get aliasedName => _alias ?? actualTableName;
@@ -1536,6 +1548,15 @@ class $ImportItemsTable extends ImportItems
         blobMisses.isAcceptableOrUnknown(data['blob_misses']!, _blobMissesMeta),
       );
     }
+    if (data.containsKey('asset_wait_since')) {
+      context.handle(
+        _assetWaitSinceMeta,
+        assetWaitSince.isAcceptableOrUnknown(
+          data['asset_wait_since']!,
+          _assetWaitSinceMeta,
+        ),
+      );
+    }
     return context;
   }
 
@@ -1641,6 +1662,10 @@ class $ImportItemsTable extends ImportItems
         DriftSqlType.int,
         data['${effectivePrefix}blob_misses'],
       )!,
+      assetWaitSince: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}asset_wait_since'],
+      ),
     );
   }
 
@@ -1727,6 +1752,10 @@ class ImportItemRow extends DataClass implements Insertable<ImportItemRow> {
   /// How often the server said the item's blob is missing after the app
   /// believed it was uploaded (a `404` of the create, folder fine).
   final int blobMisses;
+
+  /// When the album step first looked for the item's asset (epoch ms); the wait
+  /// for the asset is bounded from here (design D6). Null until then.
+  final int? assetWaitSince;
   const ImportItemRow({
     required this.id,
     required this.batchId,
@@ -1752,6 +1781,7 @@ class ImportItemRow extends DataClass implements Insertable<ImportItemRow> {
     this.keyReplaced,
     this.createParent,
     required this.blobMisses,
+    this.assetWaitSince,
   });
   @override
   Map<String, Expression> toColumns(bool nullToAbsent) {
@@ -1802,6 +1832,9 @@ class ImportItemRow extends DataClass implements Insertable<ImportItemRow> {
       map['create_parent'] = Variable<String>(createParent);
     }
     map['blob_misses'] = Variable<int>(blobMisses);
+    if (!nullToAbsent || assetWaitSince != null) {
+      map['asset_wait_since'] = Variable<int>(assetWaitSince);
+    }
     return map;
   }
 
@@ -1853,6 +1886,9 @@ class ImportItemRow extends DataClass implements Insertable<ImportItemRow> {
           ? const Value.absent()
           : Value(createParent),
       blobMisses: Value(blobMisses),
+      assetWaitSince: assetWaitSince == null && nullToAbsent
+          ? const Value.absent()
+          : Value(assetWaitSince),
     );
   }
 
@@ -1886,6 +1922,7 @@ class ImportItemRow extends DataClass implements Insertable<ImportItemRow> {
       keyReplaced: serializer.fromJson<String?>(json['keyReplaced']),
       createParent: serializer.fromJson<String?>(json['createParent']),
       blobMisses: serializer.fromJson<int>(json['blobMisses']),
+      assetWaitSince: serializer.fromJson<int?>(json['assetWaitSince']),
     );
   }
   @override
@@ -1916,6 +1953,7 @@ class ImportItemRow extends DataClass implements Insertable<ImportItemRow> {
       'keyReplaced': serializer.toJson<String?>(keyReplaced),
       'createParent': serializer.toJson<String?>(createParent),
       'blobMisses': serializer.toJson<int>(blobMisses),
+      'assetWaitSince': serializer.toJson<int?>(assetWaitSince),
     };
   }
 
@@ -1944,6 +1982,7 @@ class ImportItemRow extends DataClass implements Insertable<ImportItemRow> {
     Value<String?> keyReplaced = const Value.absent(),
     Value<String?> createParent = const Value.absent(),
     int? blobMisses,
+    Value<int?> assetWaitSince = const Value.absent(),
   }) => ImportItemRow(
     id: id ?? this.id,
     batchId: batchId ?? this.batchId,
@@ -1973,6 +2012,9 @@ class ImportItemRow extends DataClass implements Insertable<ImportItemRow> {
     keyReplaced: keyReplaced.present ? keyReplaced.value : this.keyReplaced,
     createParent: createParent.present ? createParent.value : this.createParent,
     blobMisses: blobMisses ?? this.blobMisses,
+    assetWaitSince: assetWaitSince.present
+        ? assetWaitSince.value
+        : this.assetWaitSince,
   );
   ImportItemRow copyWithCompanion(ImportItemsCompanion data) {
     return ImportItemRow(
@@ -2018,6 +2060,9 @@ class ImportItemRow extends DataClass implements Insertable<ImportItemRow> {
       blobMisses: data.blobMisses.present
           ? data.blobMisses.value
           : this.blobMisses,
+      assetWaitSince: data.assetWaitSince.present
+          ? data.assetWaitSince.value
+          : this.assetWaitSince,
     );
   }
 
@@ -2047,7 +2092,8 @@ class ImportItemRow extends DataClass implements Insertable<ImportItemRow> {
           ..write('nextAttemptAt: $nextAttemptAt, ')
           ..write('keyReplaced: $keyReplaced, ')
           ..write('createParent: $createParent, ')
-          ..write('blobMisses: $blobMisses')
+          ..write('blobMisses: $blobMisses, ')
+          ..write('assetWaitSince: $assetWaitSince')
           ..write(')'))
         .toString();
   }
@@ -2078,6 +2124,7 @@ class ImportItemRow extends DataClass implements Insertable<ImportItemRow> {
     keyReplaced,
     createParent,
     blobMisses,
+    assetWaitSince,
   ]);
   @override
   bool operator ==(Object other) =>
@@ -2106,7 +2153,8 @@ class ImportItemRow extends DataClass implements Insertable<ImportItemRow> {
           other.nextAttemptAt == this.nextAttemptAt &&
           other.keyReplaced == this.keyReplaced &&
           other.createParent == this.createParent &&
-          other.blobMisses == this.blobMisses);
+          other.blobMisses == this.blobMisses &&
+          other.assetWaitSince == this.assetWaitSince);
 }
 
 class ImportItemsCompanion extends UpdateCompanion<ImportItemRow> {
@@ -2134,6 +2182,7 @@ class ImportItemsCompanion extends UpdateCompanion<ImportItemRow> {
   final Value<String?> keyReplaced;
   final Value<String?> createParent;
   final Value<int> blobMisses;
+  final Value<int?> assetWaitSince;
   final Value<int> rowid;
   const ImportItemsCompanion({
     this.id = const Value.absent(),
@@ -2160,6 +2209,7 @@ class ImportItemsCompanion extends UpdateCompanion<ImportItemRow> {
     this.keyReplaced = const Value.absent(),
     this.createParent = const Value.absent(),
     this.blobMisses = const Value.absent(),
+    this.assetWaitSince = const Value.absent(),
     this.rowid = const Value.absent(),
   });
   ImportItemsCompanion.insert({
@@ -2187,6 +2237,7 @@ class ImportItemsCompanion extends UpdateCompanion<ImportItemRow> {
     this.keyReplaced = const Value.absent(),
     this.createParent = const Value.absent(),
     this.blobMisses = const Value.absent(),
+    this.assetWaitSince = const Value.absent(),
     this.rowid = const Value.absent(),
   }) : id = Value(id),
        batchId = Value(batchId),
@@ -2222,6 +2273,7 @@ class ImportItemsCompanion extends UpdateCompanion<ImportItemRow> {
     Expression<String>? keyReplaced,
     Expression<String>? createParent,
     Expression<int>? blobMisses,
+    Expression<int>? assetWaitSince,
     Expression<int>? rowid,
   }) {
     return RawValuesInsertable({
@@ -2249,6 +2301,7 @@ class ImportItemsCompanion extends UpdateCompanion<ImportItemRow> {
       if (keyReplaced != null) 'key_replaced': keyReplaced,
       if (createParent != null) 'create_parent': createParent,
       if (blobMisses != null) 'blob_misses': blobMisses,
+      if (assetWaitSince != null) 'asset_wait_since': assetWaitSince,
       if (rowid != null) 'rowid': rowid,
     });
   }
@@ -2278,6 +2331,7 @@ class ImportItemsCompanion extends UpdateCompanion<ImportItemRow> {
     Value<String?>? keyReplaced,
     Value<String?>? createParent,
     Value<int>? blobMisses,
+    Value<int?>? assetWaitSince,
     Value<int>? rowid,
   }) {
     return ImportItemsCompanion(
@@ -2305,6 +2359,7 @@ class ImportItemsCompanion extends UpdateCompanion<ImportItemRow> {
       keyReplaced: keyReplaced ?? this.keyReplaced,
       createParent: createParent ?? this.createParent,
       blobMisses: blobMisses ?? this.blobMisses,
+      assetWaitSince: assetWaitSince ?? this.assetWaitSince,
       rowid: rowid ?? this.rowid,
     );
   }
@@ -2384,6 +2439,9 @@ class ImportItemsCompanion extends UpdateCompanion<ImportItemRow> {
     if (blobMisses.present) {
       map['blob_misses'] = Variable<int>(blobMisses.value);
     }
+    if (assetWaitSince.present) {
+      map['asset_wait_since'] = Variable<int>(assetWaitSince.value);
+    }
     if (rowid.present) {
       map['rowid'] = Variable<int>(rowid.value);
     }
@@ -2417,6 +2475,7 @@ class ImportItemsCompanion extends UpdateCompanion<ImportItemRow> {
           ..write('keyReplaced: $keyReplaced, ')
           ..write('createParent: $createParent, ')
           ..write('blobMisses: $blobMisses, ')
+          ..write('assetWaitSince: $assetWaitSince, ')
           ..write('rowid: $rowid')
           ..write(')'))
         .toString();
@@ -3533,6 +3592,7 @@ typedef $$ImportItemsTableCreateCompanionBuilder =
       Value<String?> keyReplaced,
       Value<String?> createParent,
       Value<int> blobMisses,
+      Value<int?> assetWaitSince,
       Value<int> rowid,
     });
 typedef $$ImportItemsTableUpdateCompanionBuilder =
@@ -3561,6 +3621,7 @@ typedef $$ImportItemsTableUpdateCompanionBuilder =
       Value<String?> keyReplaced,
       Value<String?> createParent,
       Value<int> blobMisses,
+      Value<int?> assetWaitSince,
       Value<int> rowid,
     });
 
@@ -3690,6 +3751,11 @@ class $$ImportItemsTableFilterComposer
 
   ColumnFilters<int> get blobMisses => $composableBuilder(
     column: $table.blobMisses,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get assetWaitSince => $composableBuilder(
+    column: $table.assetWaitSince,
     builder: (column) => ColumnFilters(column),
   );
 }
@@ -3822,6 +3888,11 @@ class $$ImportItemsTableOrderingComposer
     column: $table.blobMisses,
     builder: (column) => ColumnOrderings(column),
   );
+
+  ColumnOrderings<int> get assetWaitSince => $composableBuilder(
+    column: $table.assetWaitSince,
+    builder: (column) => ColumnOrderings(column),
+  );
 }
 
 class $$ImportItemsTableAnnotationComposer
@@ -3922,6 +3993,11 @@ class $$ImportItemsTableAnnotationComposer
     column: $table.blobMisses,
     builder: (column) => column,
   );
+
+  GeneratedColumn<int> get assetWaitSince => $composableBuilder(
+    column: $table.assetWaitSince,
+    builder: (column) => column,
+  );
 }
 
 class $$ImportItemsTableTableManager
@@ -3979,6 +4055,7 @@ class $$ImportItemsTableTableManager
                 Value<String?> keyReplaced = const Value.absent(),
                 Value<String?> createParent = const Value.absent(),
                 Value<int> blobMisses = const Value.absent(),
+                Value<int?> assetWaitSince = const Value.absent(),
                 Value<int> rowid = const Value.absent(),
               }) => ImportItemsCompanion(
                 id: id,
@@ -4005,6 +4082,7 @@ class $$ImportItemsTableTableManager
                 keyReplaced: keyReplaced,
                 createParent: createParent,
                 blobMisses: blobMisses,
+                assetWaitSince: assetWaitSince,
                 rowid: rowid,
               ),
           createCompanionCallback:
@@ -4033,6 +4111,7 @@ class $$ImportItemsTableTableManager
                 Value<String?> keyReplaced = const Value.absent(),
                 Value<String?> createParent = const Value.absent(),
                 Value<int> blobMisses = const Value.absent(),
+                Value<int?> assetWaitSince = const Value.absent(),
                 Value<int> rowid = const Value.absent(),
               }) => ImportItemsCompanion.insert(
                 id: id,
@@ -4059,6 +4138,7 @@ class $$ImportItemsTableTableManager
                 keyReplaced: keyReplaced,
                 createParent: createParent,
                 blobMisses: blobMisses,
+                assetWaitSince: assetWaitSince,
                 rowid: rowid,
               ),
           withReferenceMapper: (p0) => p0
