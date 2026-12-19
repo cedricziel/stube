@@ -56,6 +56,7 @@ void main() {
     AccountScope scope = _alex,
     String deviceName = 'Pixel 8',
     bool counting = true,
+    DateTime Function()? clock,
   }) => MaterialApp(
     theme: StubeTheme.light(),
     home: Scaffold(
@@ -66,7 +67,7 @@ void main() {
         countItems: counting ? caller.count : null,
         onSubmit: caller.submit,
         onSkip: () => caller.skips++,
-        now: () => _now,
+        now: clock ?? () => _now,
       ),
     ),
   );
@@ -150,8 +151,123 @@ void main() {
       await tester.enterText(_name, 'Mum/Dad');
       await tester.pump();
 
-      expect(find.text('A name cannot contain “/”.'), findsOneWidget);
+      expect(find.text('A name cannot contain “/” or “\\”.'), findsOneWidget);
       expect(tester.widget<FilledButton>(_submit).onPressed, isNull);
+    });
+  });
+
+  group('device name against the Files API', () {
+    Future<void> typed(WidgetTester tester, String name) async {
+      tall(tester);
+      await tester.pumpWidget(form());
+      await tester.enterText(_name, name);
+      await tester.pump();
+    }
+
+    for (final (label, name, message) in [
+      ('dot', '.', 'A name cannot be “.” or “..”.'),
+      ('dot dot', '..', 'A name cannot be “.” or “..”.'),
+      ('backslash', r'a\b', 'A name cannot contain “/” or “\\”.'),
+      ('slash', 'a/b', 'A name cannot contain “/” or “\\”.'),
+      ('NUL', 'a\u0000b', 'A name cannot contain control characters.'),
+      ('tab inside', 'a\tb', 'A name cannot contain control characters.'),
+      ('C1 control', 'a\u0085b', 'A name cannot contain control characters.'),
+      ('delete', 'a\u007fb', 'A name cannot contain control characters.'),
+      ('256 bytes', 'é' * 128, 'A name can be at most 255 bytes long.'),
+      ('300 ASCII bytes', 'x' * 300, 'A name can be at most 255 bytes long.'),
+    ]) {
+      testWidgets('refuses $label with its own words', (tester) async {
+        await typed(tester, name);
+
+        expect(find.text(message), findsOneWidget);
+        expect(tester.widget<FilledButton>(_submit).onPressed, isNull);
+        expect(find.textContaining('Photos/'), findsNothing);
+      });
+    }
+
+    for (final (label, name) in [
+      ('255 bytes', 'é' * 127 + 'x'),
+      ('a dot-led name', '.hidden'),
+      ('dots inside', 'Pixel 8.1 (work)'),
+      ('an apostrophe', 'Ada’s phone'),
+      ('a name that is only long before NFC', 'e\u0301' * 100),
+    ]) {
+      testWidgets('accepts $label', (tester) async {
+        await typed(tester, name);
+
+        expect(tester.widget<FilledButton>(_submit).onPressed, isNotNull);
+        await tester.tap(_submit);
+        await tester.pump();
+        expect(caller.submits.single.deviceName, name);
+      });
+    }
+
+    testWidgets('edge whitespace is trimmed, as the API refuses it', (
+      tester,
+    ) async {
+      await typed(tester, '\u00a0 Tablet\u3000 ');
+
+      expect(find.text('Photos/Tablet'), findsOneWidget);
+      await tester.tap(_submit);
+      await tester.pump();
+      expect(caller.submits.single.deviceName, 'Tablet');
+    });
+  });
+
+  group('the setup day', () {
+    // The person's day is the phone's local day. A UTC clock near midnight names another
+    // calendar day in most zones; whichever zone this runs in, the count, the submit and the
+    // words must all use the local one.
+    DateTime localDay(DateTime instant) {
+      final local = instant.toLocal();
+      return DateTime(local.year, local.month, local.day);
+    }
+
+    String label(DateTime d) {
+      const months = [
+        'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', //
+        'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec', //
+      ];
+      return '${d.day} ${months[d.month - 1]} ${d.year}';
+    }
+
+    for (final instant in [
+      DateTime.utc(2026, 12, 19, 23, 30), // the next day east of Greenwich
+      DateTime.utc(2026, 12, 20, 0, 30), // the day before, west of it
+    ]) {
+      testWidgets('a UTC clock at $instant counts and submits the local day', (
+        tester,
+      ) async {
+        tall(tester);
+        await tester.pumpWidget(form(clock: () => instant));
+        final day = localDay(instant);
+        caller.countReplies.single.complete(5);
+        await tester.pump();
+
+        expect(caller.counts.single.since, day);
+        expect(find.text('5 items from ${label(day)}'), findsOneWidget);
+        expect(find.text('From today (${label(day)})'), findsOneWidget);
+        await tester.tap(_submit);
+        await tester.pump();
+        expect(caller.submits.single.since, day);
+        expect(caller.submits.single.since, caller.counts.single.since);
+      });
+    }
+
+    testWidgets('a local clock near midnight keeps its own day in every zone', (
+      tester,
+    ) async {
+      tall(tester);
+      await tester.pumpWidget(
+        form(clock: () => DateTime(2026, 12, 19, 23, 59, 59)),
+      );
+
+      await tester.tap(_submit);
+      await tester.pump();
+
+      expect(caller.counts.single.since, DateTime(2026, 12, 19));
+      expect(caller.submits.single.since, DateTime(2026, 12, 19));
+      expect(find.text('From today (19 Dec 2026)'), findsOneWidget);
     });
   });
 
