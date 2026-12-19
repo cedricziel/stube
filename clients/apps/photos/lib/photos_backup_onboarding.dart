@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:stube_ui/stube_ui.dart';
 
@@ -32,6 +34,9 @@ enum BackupOnboardingOutcome {
 
   /// The person chose not to set backup up now; nothing was registered, counted or scanned.
   skipped,
+
+  /// The device was registered but its first backup did not start, and the person left.
+  registeredNotStarted,
 }
 
 /// What the onboarding flow needs from the app, every part injected and scoped to the account
@@ -125,6 +130,15 @@ final class _ReadFailed extends _Step {
   const _ReadFailed();
 }
 
+/// The device is registered with [submission]; its first run is starting, or did not start.
+final class _Registered extends _Step {
+  const _Registered(this.submission, {required this.failed});
+  final BackupOnboardingSubmission submission;
+
+  /// The last start failed and none is under way.
+  final bool failed;
+}
+
 final class _Access extends _Step {
   const _Access(this.access, {this.asking = false});
   final BackupAccess access;
@@ -134,7 +148,7 @@ final class _Access extends _Step {
 class _PhotosBackupOnboardingState extends State<PhotosBackupOnboarding> {
   _Step _step = const _Reading();
   var _epoch = 0;
-  BackupOnboardingSubmission? _registered;
+  var _finished = false;
 
   @override
   void initState() {
@@ -146,7 +160,7 @@ class _PhotosBackupOnboardingState extends State<PhotosBackupOnboarding> {
   void didUpdateWidget(PhotosBackupOnboarding old) {
     super.didUpdateWidget(old);
     if (old.scope != widget.scope) {
-      _registered = null;
+      _finished = false;
       _read();
     }
   }
@@ -158,7 +172,15 @@ class _PhotosBackupOnboardingState extends State<PhotosBackupOnboarding> {
     _answer(epoch, () => widget.ports.readAccess(widget.scope));
   }
 
+  /// "Check again" and "Try again": the old prompt goes at once, so nothing under it can be
+  /// pressed while the new read is out.
+  void _recheck() {
+    if (_finished || _step is _Reading) return;
+    setState(_read);
+  }
+
   Future<void> _ask() async {
+    if (_finished) return;
     final current = _step;
     if (current is! _Access || current.asking) return;
     final epoch = ++_epoch;
@@ -177,24 +199,64 @@ class _PhotosBackupOnboardingState extends State<PhotosBackupOnboarding> {
     setState(() => _step = result);
   }
 
-  void _skip() => widget.onFinished(BackupOnboardingOutcome.skipped);
+  /// Leaves the flow, once: whatever is still out is dropped and a second press does nothing.
+  void _finish(BackupOnboardingOutcome outcome) {
+    if (_finished) return;
+    _finished = true;
+    _epoch++;
+    widget.onFinished(outcome);
+  }
 
+  void _skip() {
+    // Once registered, skipping would claim nothing was.
+    if (_step is _Registered) return;
+    _finish(BackupOnboardingOutcome.skipped);
+  }
+
+  /// Registers the device. A failure goes back to the form, which stays editable; once it is
+  /// registered the form is gone and only the start of the run is left to do, with exactly what
+  /// was confirmed.
   Future<void> _submit(BackupSetupChoice choice, BackupAccess access) async {
+    if (_finished || _step is _Registered) return;
     final submission = BackupOnboardingSubmission(
       scope: widget.scope,
       choice: choice,
       access: access,
     );
     final epoch = _epoch;
-    // Registered once: a start that failed is retried without registering the device again.
-    if (_registered == null) {
-      await widget.ports.registerDevice(submission);
-      if (!mounted || epoch != _epoch) return;
-      _registered = submission;
-    }
-    await widget.ports.startFirstRun(_registered!);
+    await widget.ports.registerDevice(submission);
     if (!mounted || epoch != _epoch) return;
-    widget.onFinished(BackupOnboardingOutcome.setUp);
+    setState(() => _step = _Registered(submission, failed: false));
+    unawaited(_start(submission, epoch));
+  }
+
+  void _startAgain() {
+    final step = _step;
+    if (_finished || step is! _Registered || !step.failed) return;
+    setState(() => _step = _Registered(step.submission, failed: false));
+    unawaited(_start(step.submission, _epoch));
+  }
+
+  Future<void> _start(BackupOnboardingSubmission submission, int epoch) async {
+    var started = true;
+    try {
+      await widget.ports.startFirstRun(submission);
+    } on Object {
+      started = false;
+    }
+    if (!mounted || epoch != _epoch) return;
+    if (started) {
+      _finish(BackupOnboardingOutcome.setUp);
+    } else {
+      setState(() => _step = _Registered(submission, failed: true));
+    }
+  }
+
+  void _leave() {
+    final step = _step;
+    if (step is _Registered && step.failed) {
+      _finish(BackupOnboardingOutcome.registeredNotStarted);
+    }
   }
 
   @override
@@ -204,8 +266,26 @@ class _PhotosBackupOnboardingState extends State<PhotosBackupOnboarding> {
       body: const StubeMessageBlock.error(
         message: 'Access to your photos could not be checked.',
       ),
-      primary: ('photos-backup-onboarding-retry', 'Try again', _read),
+      primary: ('photos-backup-onboarding-retry', 'Try again', _recheck),
       onSkip: _skip,
+    ),
+    _Registered(:final submission, :final failed) => _Choice(
+      body: failed
+          ? StubeMessageBlock.error(
+              message:
+                  '“${submission.choice.deviceName}” is set up with the settings '
+                  'you confirmed, but its first backup did not start. Nothing is '
+                  'being backed up yet.',
+            )
+          : const Text('Starting your first backup…'),
+      primary: failed
+          ? ('photos-backup-onboarding-start-again', 'Try again', _startAgain)
+          : ('photos-backup-onboarding-start-again', 'Starting…', null),
+      exit: (
+        'photos-backup-onboarding-leave',
+        'Leave without starting',
+        failed ? _leave : null,
+      ),
     ),
     _Access(:final access, :final asking) => switch (access.media) {
       LibraryAccess.notDetermined => _Choice(
@@ -225,13 +305,17 @@ class _PhotosBackupOnboardingState extends State<PhotosBackupOnboarding> {
         secondary: (
           'photos-backup-onboarding-check-again',
           'Check again',
-          _read,
+          _recheck,
         ),
         onSkip: _skip,
       ),
       LibraryAccess.restricted => _Choice(
         body: StubeMessageBlock.error(message: access.summary),
-        primary: ('photos-backup-onboarding-check-again', 'Check again', _read),
+        primary: (
+          'photos-backup-onboarding-check-again',
+          'Check again',
+          _recheck,
+        ),
         onSkip: _skip,
       ),
       LibraryAccess.full || LibraryAccess.limited => Column(
@@ -294,14 +378,20 @@ class _Choice extends StatelessWidget {
   const _Choice({
     required this.body,
     required this.primary,
-    required this.onSkip,
+    this.onSkip,
+    this.exit,
     this.secondary,
   });
 
   final Widget body;
   final _Action primary;
   final _Action? secondary;
+
+  /// Skip: nothing is registered. Null with no [exit] disables it.
   final VoidCallback? onSkip;
+
+  /// Replaces skip once something is registered, so the way out says what it does.
+  final _Action? exit;
 
   @override
   Widget build(BuildContext context) => StubeActionPage(
@@ -318,11 +408,18 @@ class _Choice extends StatelessWidget {
           onPressed: action.$3,
           child: Text(action.$2),
         ),
-      TextButton(
-        key: const ValueKey('photos-backup-onboarding-skip'),
-        onPressed: onSkip,
-        child: const Text('Skip for now'),
-      ),
+      if (exit case final action?)
+        TextButton(
+          key: ValueKey(action.$1),
+          onPressed: action.$3,
+          child: Text(action.$2),
+        )
+      else
+        TextButton(
+          key: const ValueKey('photos-backup-onboarding-skip'),
+          onPressed: onSkip,
+          child: const Text('Skip for now'),
+        ),
     ],
   );
 }

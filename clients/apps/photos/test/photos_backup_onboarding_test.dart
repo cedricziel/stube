@@ -24,6 +24,10 @@ final _retry = find.byKey(const ValueKey('photos-backup-onboarding-retry'));
 final _skip = find.byKey(const ValueKey('photos-backup-onboarding-skip'));
 final _formSkip = find.byKey(const ValueKey('photos-backup-setup-skip'));
 final _submit = find.byKey(const ValueKey('photos-backup-setup-submit'));
+final _startAgain = find.byKey(
+  const ValueKey('photos-backup-onboarding-start-again'),
+);
+final _leave = find.byKey(const ValueKey('photos-backup-onboarding-leave'));
 
 void main() {
   late FakePorts fake;
@@ -64,6 +68,17 @@ void main() {
     fake.reads.last.complete(
       access(first, location: location, selected: selected),
     );
+    await tester.pump();
+  }
+
+  /// Registers the first submission and fails its first start.
+  Future<void> failFirstStart(WidgetTester tester) async {
+    await open(tester, LibraryAccess.full);
+    await tester.tap(_submit);
+    await tester.pump();
+    fake.registerReplies.single.complete();
+    await tester.pump();
+    fake.startReplies.single.completeError(StateError('no'));
     await tester.pump();
   }
 
@@ -252,31 +267,89 @@ void main() {
       expect(finished, [BackupOnboardingOutcome.setUp]);
     });
 
-    testWidgets('a failed start is retried without registering again', (
-      tester,
-    ) async {
-      await open(tester, LibraryAccess.full);
-      await tester.tap(_submit);
-      await tester.pump();
-      fake.registerReplies.single.complete();
-      await tester.pump();
+    testWidgets(
+      'a start that failed shows the registered state, not the form',
+      (tester) async {
+        await failFirstStart(tester);
 
-      fake.startReplies.single.completeError(StateError('no'));
-      await tester.pump();
-      expect(find.textContaining('could not be set up'), findsOneWidget);
-      await tester.tap(_submit);
+        expect(_submit, findsNothing);
+        expect(_formSkip, findsNothing);
+        expect(
+          _skip,
+          findsNothing,
+          reason: 'skipping implies nothing registered',
+        );
+        expect(find.byType(TextField), findsNothing, reason: 'nothing to edit');
+        expect(
+          find.textContaining('first backup did not start'),
+          findsOneWidget,
+        );
+        expect(find.textContaining('Pixel 8'), findsOneWidget);
+        expect(_startAgain, findsOneWidget);
+        expect(_leave, findsOneWidget);
+        expect(finished, isEmpty);
+      },
+    );
+
+    testWidgets('the retry starts with the settings that were confirmed, '
+        'registering nothing again', (tester) async {
+      await failFirstStart(tester);
+
+      await tester.tap(_startAgain);
       await tester.pump();
       fake.startReplies.last.complete();
       await tester.pump();
 
       expect(fake.registrations, hasLength(1));
       expect(fake.starts, hasLength(2));
+      expect(fake.starts.last, same(fake.registrations.single));
       expect(finished, [BackupOnboardingOutcome.setUp]);
     });
 
-    testWidgets('a failed registration starts nothing and can be tried again', (
+    testWidgets('a retry under way cannot be repeated or left', (tester) async {
+      await failFirstStart(tester);
+
+      await tester.tap(_startAgain);
+      await tester.pump();
+      await tester.tap(_startAgain, warnIfMissed: false);
+      await tester.tap(_leave, warnIfMissed: false);
+      await tester.pump();
+
+      expect(fake.starts, hasLength(2), reason: 'one retry, not two');
+      expect(finished, isEmpty);
+      expect(tester.widget<FilledButton>(_startAgain).onPressed, isNull);
+    });
+
+    testWidgets('a retry that fails again offers another', (tester) async {
+      await failFirstStart(tester);
+
+      await tester.tap(_startAgain);
+      await tester.pump();
+      fake.startReplies.last.completeError(StateError('still no'));
+      await tester.pump();
+
+      expect(find.textContaining('first backup did not start'), findsOneWidget);
+      await tester.tap(_startAgain);
+      await tester.pump();
+      expect(fake.starts, hasLength(3));
+      expect(fake.registrations, hasLength(1));
+    });
+
+    testWidgets('leaving says it was registered but not started, once', (
       tester,
     ) async {
+      await failFirstStart(tester);
+
+      await tester.tap(_leave);
+      await tester.tap(_leave, warnIfMissed: false);
+      await tester.pump();
+
+      expect(finished, [BackupOnboardingOutcome.registeredNotStarted]);
+      expect(fake.starts, hasLength(1));
+    });
+
+    testWidgets('a failed registration starts nothing and stays editable, '
+        'the retry using what is in the form then', (tester) async {
       await open(tester, LibraryAccess.full);
       await tester.tap(_submit);
       await tester.pump();
@@ -286,9 +359,12 @@ void main() {
 
       expect(fake.starts, isEmpty);
       expect(finished, isEmpty);
+      expect(_submit, findsOneWidget);
+      await tester.enterText(find.byType(TextField).first, 'Kitchen tablet');
       await tester.tap(_submit);
       await tester.pump();
       expect(fake.registrations, hasLength(2));
+      expect(fake.registrations.last.choice.deviceName, 'Kitchen tablet');
     });
   });
 
@@ -327,6 +403,154 @@ void main() {
 
       expect(_skip, findsNothing, reason: 'nothing to choose yet');
       expect(finished, isEmpty);
+    });
+  });
+
+  group('checking again', () {
+    for (final (label, media, button) in [
+      ('check again when denied', LibraryAccess.denied, _again),
+      ('check again when restricted', LibraryAccess.restricted, _again),
+    ]) {
+      testWidgets('$label leaves the old prompt at once and reads once', (
+        tester,
+      ) async {
+        await open(tester, media);
+
+        await tester.tap(button);
+        await tester.pump();
+
+        expect(fake.reads, hasLength(2));
+        expect(
+          button,
+          findsNothing,
+          reason: 'no second press under a stale prompt',
+        );
+        expect(_settings, findsNothing);
+        expect(_skip, findsNothing, reason: 'no skipping under a stale prompt');
+        expect(find.textContaining('Checking access'), findsOneWidget);
+
+        fake.reads.last.complete(access(LibraryAccess.full));
+        await tester.pump();
+        expect(_submit, findsOneWidget);
+        expect(fake.reads, hasLength(2));
+      });
+    }
+
+    testWidgets('try again after a failed read does the same', (tester) async {
+      tall(tester);
+      await tester.pumpWidget(flow());
+      fake.reads.last.completeError(StateError('no'));
+      await tester.pump();
+
+      await tester.tap(_retry);
+      await tester.pump();
+
+      expect(fake.reads, hasLength(2));
+      expect(_retry, findsNothing);
+      expect(_skip, findsNothing);
+      fake.reads.last.complete(access(LibraryAccess.notDetermined));
+      await tester.pump();
+      expect(_allow, findsOneWidget);
+    });
+
+    testWidgets('a held check cannot be asked for access meanwhile', (
+      tester,
+    ) async {
+      await open(tester, LibraryAccess.denied);
+      await tester.tap(_again);
+      await tester.pump();
+
+      expect(_allow, findsNothing);
+      expect(fake.requests, isEmpty);
+    });
+
+    testWidgets('a check answered after an account change is dropped', (
+      tester,
+    ) async {
+      await open(tester, LibraryAccess.denied);
+      await tester.tap(_again);
+      await tester.pump();
+
+      await tester.pumpWidget(flow(_bea));
+      fake.reads[1].complete(access(LibraryAccess.full)); // Alex, late
+      await tester.pump();
+      expect(_submit, findsNothing);
+      expect(find.textContaining('Checking access'), findsOneWidget);
+
+      fake.reads.last.complete(access(LibraryAccess.denied));
+      await tester.pump();
+      expect(_settings, findsOneWidget);
+      expect(fake.readScopes.last, _bea);
+    });
+  });
+
+  group('one outcome', () {
+    testWidgets('a second press of skip finishes nothing more', (tester) async {
+      await open(tester, LibraryAccess.denied);
+
+      await tester.tap(_skip);
+      await tester.tap(_skip);
+
+      expect(finished, [BackupOnboardingOutcome.skipped]);
+    });
+
+    testWidgets('a late answer after skipping changes and finishes nothing', (
+      tester,
+    ) async {
+      tall(tester);
+      await tester.pumpWidget(flow());
+      fake.reads.last.complete(access(LibraryAccess.denied));
+      await tester.pump();
+      await tester.tap(_again);
+      await tester.pump();
+      // Held read: no skip is offered, so the person waits or the answer lands.
+      fake.reads.last.complete(access(LibraryAccess.notDetermined));
+      await tester.pump();
+      await tester.tap(_skip);
+      await tester.tap(_allow, warnIfMissed: false);
+      await tester.pump();
+
+      expect(finished, [BackupOnboardingOutcome.skipped]);
+      expect(fake.requests, isEmpty);
+    });
+
+    testWidgets('a finished set-up is not followed by a skip', (tester) async {
+      await open(tester, LibraryAccess.full);
+      await tester.tap(_submit);
+      await tester.pump();
+      fake.registerReplies.single.complete();
+      await tester.pump();
+      fake.startReplies.single.complete();
+      await tester.pump();
+      // The page stays until its owner removes it; nothing on it can say anything else.
+      expect(_formSkip, findsNothing);
+      expect(_skip, findsNothing);
+      expect(tester.widget<TextButton>(_leave).onPressed, isNull);
+
+      expect(finished, [BackupOnboardingOutcome.setUp]);
+    });
+
+    testWidgets('the first start that is answered after leaving finishes '
+        'nothing', (tester) async {
+      await open(tester, LibraryAccess.full);
+      await tester.tap(_submit);
+      await tester.pump();
+      fake.registerReplies.single.complete();
+      await tester.pump();
+      expect(_leave, findsOneWidget);
+      expect(
+        tester.widget<TextButton>(_leave).onPressed,
+        isNull,
+        reason: 'not while the first start is under way',
+      );
+      fake.startReplies.single.completeError(StateError('no'));
+      await tester.pump();
+      await tester.tap(_leave);
+      await tester.pump();
+      await tester.tap(_startAgain, warnIfMissed: false);
+
+      expect(finished, [BackupOnboardingOutcome.registeredNotStarted]);
+      expect(fake.starts, hasLength(1));
     });
   });
 
@@ -414,6 +638,25 @@ void main() {
       await tester.pump();
 
       expect(finished, isEmpty);
+    });
+
+    testWidgets('a retry of the previous account answered after the switch '
+        'finishes nothing, and the new account starts over', (tester) async {
+      await failFirstStart(tester);
+      await tester.tap(_startAgain);
+      await tester.pump();
+
+      await tester.pumpWidget(flow(_bea));
+      fake.startReplies.last.complete(); // Alex, late
+      await tester.pump();
+
+      expect(finished, isEmpty);
+      expect(_startAgain, findsNothing);
+      expect(find.textContaining('Checking access'), findsOneWidget);
+      fake.reads.last.complete(access(LibraryAccess.full));
+      await tester.pump();
+      expect(_submit, findsOneWidget, reason: 'Bea sets up from the form');
+      expect(fake.starts, hasLength(2));
     });
 
     testWidgets('the new account is registered on its own, not on the old '
