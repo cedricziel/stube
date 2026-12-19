@@ -57,8 +57,9 @@ const ledgerBusyTimeoutMs = 1000;
 /// **Refuses before it writes.** Throws [BackupLedgerRefused] for a link or a non-regular entry
 /// (the entry is looked at without following links), for a file that is not a SQLite database,
 /// and for a database that is not a ledger (schema version 0, or any of the `device`, `asset`
-/// and `run` tables missing). A file written by a newer app is [LedgerSchemaTooNew] and another
-/// account's file is [LedgerScopeMismatch], both before any change. All of these leave the file
+/// and `run` tables missing). A file written by a newer app is [LedgerSchemaTooNew] and a file
+/// holding a device of another server or account is [LedgerScopeMismatch], both before any change:
+/// the scope is read on the raw handle first, so an older foreign file is never migrated. All of these leave the file
 /// untouched and the handle closed.
 ///
 /// **What it does write.** A ledger it accepts is opened for reading and writing, because the
@@ -85,8 +86,7 @@ Future<BackupLedger> openExistingBackupLedger(
     throw const BackupLedgerRefused(BackupLedgerRefusal.malformed);
   }
   try {
-    _requireLedger(raw);
-    raw.execute('PRAGMA busy_timeout = $ledgerBusyTimeoutMs');
+    _requireLedger(raw, scope);
     return await BackupLedger.open(NativeDatabase.opened(raw), scope);
   } on Object {
     // The ledger closes the executor on its own failure, which closes [raw]; a second close
@@ -111,11 +111,16 @@ Future<void> _requireRegularFile(String path) async {
   }
 }
 
-/// Reads, without writing, that [raw] is a ledger this build can open.
-void _requireLedger(Database raw) {
+/// Reads, without writing, that [raw] is a ledger of [scope] this build can open.
+///
+/// The scope is checked here, on the raw handle, because drift migrates an older file on its first
+/// query: a file of another scope must be refused before that first query, not after it.
+void _requireLedger(Database raw, AccountScope scope) {
   final int version;
   final int tables;
   try {
+    // First, so every read below waits for a lock instead of failing at once.
+    raw.execute('PRAGMA busy_timeout = $ledgerBusyTimeoutMs');
     version = raw.select('PRAGMA user_version').single.values.first! as int;
     tables =
         raw
@@ -136,4 +141,15 @@ void _requireLedger(Database raw) {
   if (version < 1 || tables != 3) {
     throw const BackupLedgerRefused(BackupLedgerRefusal.notALedger);
   }
+  final bool foreign;
+  try {
+    foreign = raw.select(
+      'SELECT 1 FROM device WHERE server <> ? OR account <> ? LIMIT 1',
+      [scope.server, scope.account],
+    ).isNotEmpty;
+  } on SqliteException {
+    // A `device` table without the ledger's columns is not a ledger.
+    throw const BackupLedgerRefused(BackupLedgerRefusal.notALedger);
+  }
+  if (foreign) throw const LedgerScopeMismatch();
 }

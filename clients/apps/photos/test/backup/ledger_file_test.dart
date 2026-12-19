@@ -3,6 +3,7 @@
 // screen's Retry failed write.
 
 import 'dart:io';
+import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'package:drift/drift.dart' show driftRuntimeOptions;
@@ -31,6 +32,22 @@ class _Vanishing implements File {
 
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+/// Holds an exclusive lock on [path] in another isolate for [hold], returning once it is taken.
+/// (Same isolate would not do: a blocked read would also block the unlock.)
+Future<void> _lockFor(String path, Duration hold) async {
+  final ready = ReceivePort();
+  await Isolate.spawn((List<Object> args) {
+    final db = sqlite3.open(args[1] as String)..execute('BEGIN EXCLUSIVE');
+    (args[0] as SendPort).send('locked');
+    sleep(args[2] as Duration);
+    db
+      ..execute('COMMIT')
+      ..close();
+  }, <Object>[ready.sendPort, path, hold]);
+  await ready.first;
+  ready.close();
 }
 
 void main() {
@@ -306,6 +323,102 @@ void main() {
       expect(file.readAsBytesSync(), before);
     });
   });
+
+  group('a version 1 file of another scope', () {
+    // The version 1 tables as that build created them: no storage or retry columns.
+    const v1 = [
+      'CREATE TABLE "device" ("id" TEXT NOT NULL, "server" TEXT NOT NULL, '
+          '"account" TEXT NOT NULL, "household" TEXT NOT NULL, "name" TEXT NOT NULL, '
+          '"root_folder_id" TEXT NULL, "created_at" INTEGER NOT NULL, PRIMARY KEY ("id"))',
+      'CREATE TABLE "asset" ("local_id" TEXT NOT NULL, "resource" TEXT NOT NULL, '
+          '"device_id" TEXT NOT NULL, "modified_at" INTEGER NOT NULL, "size" INTEGER NULL, '
+          '"blake3" TEXT NULL, "status" TEXT NOT NULL, "attempts" INTEGER NOT NULL DEFAULT 0, '
+          '"last_problem" TEXT NULL, "upload_url" TEXT NULL, "idem_key" TEXT NULL, '
+          '"upload_blake3" TEXT NULL, "upload_size" INTEGER NULL, "file_id" TEXT NULL, '
+          '"file_name" TEXT NULL, "file_blake3" TEXT NULL, "file_size" INTEGER NULL, '
+          '"taken_at" INTEGER NULL, PRIMARY KEY ("device_id", "local_id", "resource"))',
+      'CREATE TABLE "run" ("id" INTEGER NOT NULL, "started_at" INTEGER NULL, '
+          '"ended_at" INTEGER NULL, "trigger" TEXT NULL, "uploaded" INTEGER NULL, '
+          '"skipped" INTEGER NULL, "failed" INTEGER NULL, "bytes" INTEGER NULL, '
+          '"stop_reason" TEXT NULL, PRIMARY KEY ("id"))',
+    ];
+
+    void v1File(AccountScope owner) {
+      final raw = sqlite3.open(file.path);
+      for (final ddl in v1) {
+        raw.execute(ddl);
+      }
+      raw
+        ..execute('INSERT INTO device VALUES (?, ?, ?, ?, ?, NULL, 5)', [
+          'dev-1',
+          owner.server,
+          owner.account,
+          'h1',
+          'Pixel',
+        ])
+        ..execute('PRAGMA user_version = 1')
+        ..close();
+    }
+
+    List<String> columns() {
+      final raw = sqlite3.open(file.path, mode: OpenMode.readOnly);
+      final names = [
+        for (final r in raw.select('PRAGMA table_info(device)')) r['name'],
+      ];
+      final version = raw.select('PRAGMA user_version').single.values.first;
+      raw.close();
+      return [...names.cast<String>(), 'v$version'];
+    }
+
+    for (final (label, owner) in [
+      ('another_account', _other),
+      (
+        'the_same_account_on_another_server',
+        const AccountScope(server: 'https://other.example', account: 'ada'),
+      ),
+    ]) {
+      test('is_refused_before_it_is_migrated_$label', () async {
+        v1File(owner);
+        final before = file.readAsBytesSync();
+
+        expect(
+          await refusal(() => openExistingBackupLedger(file, _scope)),
+          isA<LedgerScopeMismatch>(),
+        );
+
+        expect(file.readAsBytesSync(), before);
+        expect(columns(), isNot(contains('storage_scope')));
+        expect(columns().last, 'v1');
+        expect(names(), ['ledger.sqlite']);
+      });
+    }
+
+    test('its_own_version_1_ledger_is_still_migrated', () async {
+      v1File(_scope);
+
+      final ledger = await openExistingBackupLedger(file, _scope);
+      final device = (await ledger.devices()).single;
+      await ledger.close();
+
+      expect(device.id, 'dev-1');
+      expect(columns(), contains('storage_scope'));
+      expect(columns().last, 'v2');
+    });
+  });
+
+  test(
+    'a_brief_lock_by_another_connection_is_waited_out_before_any_read',
+    () async {
+      await seed(file);
+      await _lockFor(file.path, const Duration(milliseconds: 300));
+
+      final ledger = await openExistingBackupLedger(file, _scope);
+      final devices = await ledger.devices();
+      await ledger.close();
+
+      expect(devices, hasLength(1));
+    },
+  );
 
   test('a_version_1_ledger_is_upgraded_in_place_with_its_rows_kept', () async {
     await seed(file, failed: 1);
