@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:stube_core/stube_core.dart';
 import 'package:stube_ui/stube_ui.dart';
 
+import 'owner_albums_section.dart';
 import 'photos_library_failure.dart';
 import 'photos_library_month_grid.dart' show photosLibraryRenderedStills;
 import 'photos_library_month_loader.dart';
@@ -295,6 +296,7 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
     super.didUpdateWidget(oldWidget);
     if (!identical(oldWidget.session, widget.session)) {
       _previewRetryDeadlines.clear();
+      _albumDeadline = null;
       _replaceLoader();
       return;
     }
@@ -2285,7 +2287,11 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
         const PhotosLibraryStatusView(status: PhotosLibraryLoading()),
       );
     }
-    return PhotosLibraryMonthThumbnails(
+    Widget grid(
+      Set<String>? selected,
+      ValueChanged<PhotosTimelineBucketItem>? toggle,
+    ) => PhotosLibraryMonthThumbnails(
+      selectedIds: selected,
       bucketKey: key,
       items: items,
       loader: thumbnails,
@@ -2295,22 +2301,62 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
       headingFocus: _headingFocus,
       semanticsEpoch: _gridEpoch,
       tileReturn: _tileReturn,
-      onLoadOlder: owner.monthKeys.indexOf(key) + 1 < owner.monthKeys.length
+      onLoadOlder:
+          selected == null &&
+              owner.monthKeys.indexOf(key) + 1 < owner.monthKeys.length
           ? loadOlder
           : null,
       onOpen: widget.createPreviewClient == null
           ? null
-          : (item) => _openStillPreview(
-              owner: owner,
-              accepted: accepted,
-              session: widget.session,
-              generation: generation,
-              item: item,
-            ),
+          : toggle ??
+                (item) => _openStillPreview(
+                  owner: owner,
+                  accepted: accepted,
+                  session: widget.session,
+                  generation: generation,
+                  item: item,
+                ),
       isVisible: _isDestinationVisible,
       now: widget.now,
     );
+    final factory = widget.createPreviewClient;
+    if (factory == null ||
+        items.where((item) => item.kind == 'photo').take(2).length < 2) {
+      return grid(null, null);
+    }
+    final session = widget.session;
+    return _MonthSelection(
+      key: ObjectKey(accepted),
+      visible: _isDestinationVisible,
+      grid: grid,
+      items: items,
+      picker: (selection) {
+        bool current() =>
+            _isCurrentSession() &&
+            identical(session, widget.session) &&
+            generation == _loadGeneration &&
+            identical(owner, _loader) &&
+            selection.every(
+              (item) => owner.containsAcceptedItem(accepted, item),
+            );
+        return OwnerAlbumsSection(
+          session: session,
+          addAssetIds: [for (final item in selection) item.id],
+          loadOnOpen: true,
+          httpClient: factory(session: session, isCurrent: current).httpClient,
+          isSessionActive: (_) => current(),
+          onAuthenticationFailure: (_) async {
+            if (current()) _clearForSessionLoss();
+          },
+          retryDeadline: (_) => _albumDeadline,
+          onRetryAfter: (_, deadline) => _albumDeadline = deadline,
+          now: widget.now,
+        );
+      },
+    );
   }
+
+  DateTime? _albumDeadline;
 
   String _previewRetryKey(
     AccountSession session,
@@ -2571,5 +2617,112 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
       _retryMonth = null;
       _retryMonthSourceKey = null;
     });
+  }
+}
+
+/// The accepted month's identity bounds both selection and the open picker.
+class _MonthSelection extends StatefulWidget {
+  const _MonthSelection({
+    required super.key,
+    required this.grid,
+    required this.visible,
+    required this.items,
+    required this.picker,
+  });
+
+  final bool visible;
+  final Widget Function(Set<String>?, ValueChanged<PhotosTimelineBucketItem>?)
+  grid;
+  final List<PhotosTimelineBucketItem> items;
+  final Widget Function(Iterable<PhotosTimelineBucketItem>) picker;
+
+  @override
+  State<_MonthSelection> createState() => _MonthSelectionState();
+}
+
+class _MonthSelectionState extends State<_MonthSelection> {
+  final _selected = <String, PhotosTimelineBucketItem>{};
+  bool _selecting = false;
+  bool _choosing = false;
+
+  @override
+  void didUpdateWidget(_MonthSelection oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (_selected.isEmpty || identical(widget.items, oldWidget.items)) return;
+    final retained = widget.items.toSet();
+    final count = _selected.length;
+    _selected.removeWhere((_, item) => !retained.contains(item));
+    if (_selected.length != count) _choosing = false;
+  }
+
+  void _toggle(PhotosTimelineBucketItem item) {
+    setState(() {
+      if (_selected.remove(item.id) == null && _selected.length < 500) {
+        _selected[item.id] = item;
+      }
+    });
+  }
+
+  void _close() => setState(() {
+    if (_choosing) {
+      _choosing = false;
+    } else {
+      _selecting = false;
+      _selected.clear();
+    }
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final count = _selected.length;
+    return PopScope(
+      canPop: !widget.visible || !_selecting,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop && widget.visible && _selecting) _close();
+      },
+      child: Column(
+        children: [
+          Wrap(
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              if (!_selecting)
+                TextButton(
+                  onPressed: () => setState(() => _selecting = true),
+                  child: const Text('Select'),
+                )
+              else ...[
+                TextButton(
+                  onPressed: _close,
+                  child: Text(_choosing ? 'Back' : 'Cancel'),
+                ),
+                Semantics(
+                  liveRegion: true,
+                  child: Text(
+                    count == 500 ? '500 selected (limit)' : '$count selected',
+                  ),
+                ),
+                if (!_choosing)
+                  TextButton(
+                    onPressed: count == 0
+                        ? null
+                        : () => setState(() => _choosing = true),
+                    child: const Text('Add to album'),
+                  ),
+              ],
+            ],
+          ),
+          Expanded(
+            child: _choosing
+                ? SingleChildScrollView(
+                    child: widget.picker(_selected.values.toList()),
+                  )
+                : widget.grid(
+                    _selecting ? _selected.keys.toSet() : null,
+                    _selecting ? _toggle : null,
+                  ),
+          ),
+        ],
+      ),
+    );
   }
 }

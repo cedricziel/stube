@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:http/http.dart' as http;
 import 'package:material_ui/material_ui.dart';
 import 'package:stube_core/stube_core.dart';
@@ -17,7 +18,7 @@ class OwnerAlbumsSection extends StatefulWidget {
     required this.onAuthenticationFailure,
     required this.retryDeadline,
     required this.onRetryAfter,
-    this.addAssetId,
+    this.addAssetIds,
     this.loadOnOpen = false,
     this.now,
     super.key,
@@ -41,8 +42,8 @@ class OwnerAlbumsSection extends StatefulWidget {
   /// Remembers the latest Retry-After for this canonical server/account.
   final void Function(AccountSession session, DateTime deadline) onRetryAfter;
 
-  /// When present, offer destinations for this photo instead of opening albums.
-  final String? addAssetId;
+  /// When present, offer destinations for these photos instead of opening albums.
+  final List<String>? addAssetIds;
 
   /// Start the first page when the person explicitly opened this route.
   final bool loadOnOpen;
@@ -247,10 +248,10 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection> {
     if (album == null ? !_creating : album.role != 'owner') return;
     final title = album?.title ?? _name.text.trim();
     final session = widget.session;
-    final asset = widget.addAssetId!;
+    final assets = widget.addAssetIds!;
     final generation = ++_generation;
     bool current() =>
-        _current(generation, session) && widget.addAssetId == asset;
+        _current(generation, session) && listEquals(widget.addAssetIds, assets);
     setState(() {
       _busy = true;
       _notice = null;
@@ -270,13 +271,22 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection> {
         if (!current()) return;
         _createdId = id;
       }
-      final result = await client.addPhotoToAlbum(
+      final result = await client.addPhotosToAlbum(
         album?.id ?? _createdId!,
-        asset,
+        assets,
       );
       if (!current()) return;
-      _added = _creating && result != AlbumAddResult.unavailable;
-      _notice = switch (result) {
+      final unavailable = result
+          .where((r) => r == AlbumAddResult.unavailable)
+          .length;
+      _added = _creating && unavailable == 0;
+      if (assets.length > 1) {
+        _notice = unavailable == 0
+            ? '${assets.length} photos in $title'
+            : '${assets.length - unavailable} of ${assets.length} in $title. $unavailable unavailable.';
+        return;
+      }
+      _notice = switch (result.single) {
         AlbumAddResult.added => 'Added to $title',
         AlbumAddResult.alreadyPresent => 'Already in $title',
         AlbumAddResult.unavailable => 'Could not add this photo.',
@@ -301,7 +311,11 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection> {
             problem?.title ??
             'Could not confirm album creation. Retry with the same name.';
       } else {
-        _notice = problem?.title ?? 'Could not add this photo.';
+        _notice =
+            problem?.title ??
+            (assets.length > 1
+                ? 'Could not add these photos.'
+                : 'Could not add this photo.');
       }
     } finally {
       if (current()) setState(() => _busy = false);
@@ -392,6 +406,7 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection> {
   }
 
   Widget _editor(String? id) {
+    final photos = (widget.addAssetIds?.length ?? 0) > 1 ? 'photos' : 'photo';
     final title = _name.text.trim();
     final invalid = title.isEmpty || title.runes.length > 200;
     final enabled = !_busy && _remaining == null;
@@ -411,8 +426,8 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection> {
             StubeLoading(
               label: _creating
                   ? (_createdId == null
-                        ? 'Creating album and adding photo'
-                        : 'Adding photo')
+                        ? 'Creating album and adding $photos'
+                        : 'Adding $photos')
                   : _original == null
                   ? 'Loading album'
                   : 'Saving album',
@@ -421,7 +436,7 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection> {
             Semantics(liveRegion: true, child: Text(_notice!)),
           if (_createdId != null && !_added && !_busy)
             Text(
-              'Created ${_name.text.trim()}. Retry to add the photo to this album.',
+              'Created ${_name.text.trim()}. Retry to add the $photos to this album.',
             ),
           if ((_creating && _createdId == null) || _original != null)
             TextField(
@@ -550,7 +565,7 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection> {
       children: [
         if (_loading) const StubeLoading(label: 'Refreshing albums'),
         if (_loadingMore) const StubeLoading(label: 'Loading more albums'),
-        if (widget.addAssetId != null && error == null)
+        if (widget.addAssetIds != null && error == null)
           TextButton.icon(
             onPressed: _loading || _loadingMore || _busy || remaining != null
                 ? null
@@ -569,7 +584,7 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection> {
             description: 'Albums you own will appear here.',
           ),
         for (final album in _albums)
-          if (widget.addAssetId != null) ...[
+          if (widget.addAssetIds != null) ...[
             if (album.role == 'owner')
               ListTile(
                 title: Text(album.title),

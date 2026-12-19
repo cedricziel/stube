@@ -29,6 +29,7 @@ class PhotosLibraryMonthGrid extends StatelessWidget {
     this.imageForAsset,
     this.onThumbnailDemand,
     this.retryForAsset,
+    this.selectedIds,
     this.onOpen,
     this.onLoadOlder,
     this.scrollIdentity = 0,
@@ -57,7 +58,10 @@ class PhotosLibraryMonthGrid extends StatelessWidget {
   final PhotosLibraryTileRetry? Function(PhotosTimelineBucketItem item)?
   retryForAsset;
 
-  /// Opens a still preview for a photo tile. Video items are never opened.
+  /// Checked photos, or null outside selection mode.
+  final Set<String>? selectedIds;
+
+  /// Opens or selects a still.
   final ValueChanged<PhotosTimelineBucketItem>? onOpen;
 
   /// Requests the next older month after a deliberate user scroll reaches the
@@ -160,6 +164,7 @@ class PhotosLibraryMonthGrid extends StatelessWidget {
                       thumb: imageForAsset?.call(group.items[index]),
                       onThumbnailDemand: onThumbnailDemand,
                       retry: retryForAsset?.call(group.items[index]),
+                      selected: selectedIds?.contains(group.items[index].id),
                       onOpen: onOpen,
                       semanticsEpoch: semanticsEpoch,
                       tileReturn: tileReturn,
@@ -523,6 +528,7 @@ DateTime _monthFromKey(String key) {
 class _PhotosLibraryTile extends StatefulWidget {
   const _PhotosLibraryTile({
     required this.item,
+    this.selected,
     required this.dayLabel,
     this.thumb,
     this.onThumbnailDemand,
@@ -536,6 +542,7 @@ class _PhotosLibraryTile extends StatefulWidget {
   final int semanticsEpoch;
   final PhotosLibraryTileRetry? retry;
   final PhotosTimelineBucketItem item;
+  final bool? selected;
   final String dayLabel;
   final ImageProvider? thumb;
   final ValueChanged<PhotosTimelineBucketItem>? onThumbnailDemand;
@@ -648,7 +655,12 @@ class _PhotosLibraryTileState extends State<_PhotosLibraryTile> {
         child: Semantics(
           container: true,
           key: ValueKey('photos-library-item-${item.id}'),
-          label: open == null ? caption : 'Open photo, $caption',
+          label: open == null
+              ? caption
+              : widget.selected == null
+              ? 'Open photo, $caption'
+              : 'Select photo, $caption',
+          selected: open == null ? null : widget.selected,
           image: item.kind == 'photo',
           button: open != null,
           onTap: open,
@@ -657,7 +669,12 @@ class _PhotosLibraryTileState extends State<_PhotosLibraryTile> {
             onTap: open,
             canRequestFocus: open != null,
             excludeFromSemantics: true,
-            child: ExcludeSemantics(child: StubeMediaTile(item: mediaItem)),
+            child: ExcludeSemantics(
+              child: StubeMediaTile(
+                item: mediaItem,
+                selected: widget.selected ?? false,
+              ),
+            ),
           ),
         ),
       ),
