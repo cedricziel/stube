@@ -29,10 +29,15 @@ void main() {
     'android/app/src/main/kotlin/dev/stube/general/MainActivity.kt',
   );
 
-  test('the_file_filter_is_on_a_disabled_alias_for_pdf_only', () {
+  test('android_offers_hub_for_one_or_more_pdfs', () {
     expect(alias, hasLength(1), reason: 'one alias, for the file share');
     final tag = alias.single.group(0)!;
-    expect(tag, contains('android:enabled="false"'));
+    expect(tag, contains('android:exported="true"'));
+    expect(
+      RegExp('android.intent.category.DEFAULT').allMatches(tag),
+      hasLength(2),
+    );
+    expect(tag, contains('android:enabled="true"'));
     expect(tag, contains('android:targetActivity=".MainActivity"'));
     final actions = RegExp(r'android:name="android\.intent\.action\.([A-Z_]+)"')
         .allMatches(tag)
