@@ -29,6 +29,7 @@ import '../sharing/share_upload.dart';
 import '../sharing/shared_files.dart';
 import '../sharing/shared_uploads_host.dart';
 import '../signed_in_page.dart';
+import '../universal_link.dart';
 import '../web_session_cleanup.dart';
 import 'hosted_module_page.dart';
 import 'web_module_mount.dart';
@@ -415,7 +416,9 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
     String? message;
     try {
       final web = PrivateLink.webUrlFromSystem(link);
-      if (web == null) {
+      if (UniversalLink.looksLike(link)) {
+        message = await _openUniversalLink(links, link, current);
+      } else if (web == null) {
         message = privateLinkRefusedMessage;
       } else if (widget.loadHostPage == null) {
         message = filesLinkMessage(
@@ -444,6 +447,58 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
     if (messenger != null && messenger.mounted) {
       showStubeToast(messenger, message, kind: StubeToastKind.error);
     }
+  }
+
+  /// Opens the `https://<host>/app/…` link that iOS handed over for an associated domain (task
+  /// 26.1f): in Files when it is a Files link of this account's server and the checks agree,
+  /// otherwise in the platform browser as it is, for a route Hub does not handle. A refusal that
+  /// is about this person's access or the server's state is told, never sent on. Returns the
+  /// words to show, or null.
+  Future<String?> _openUniversalLink(
+    IncomingLinks links,
+    String link,
+    bool Function() current,
+  ) async {
+    final url = UniversalLink.parse(link);
+    if (url == null) return privateLinkRefusedMessage;
+
+    Future<String?> inBrowser() async {
+      if (!current()) return null;
+      links.browsed(link);
+      final opened = await widget.openInBrowser(url);
+      return opened ? null : "Couldn't open that link in the browser.";
+    }
+
+    final origin = widget.session.server.origin;
+    final (files, refusal) = FilesLink.parse(link, origin);
+    if (files == null) {
+      return fallbackFor(refusal!) == UniversalLinkFallback.browser
+          ? inBrowser()
+          : filesLinkMessage(
+              refusal,
+              host: origin.host,
+              household: 'this household',
+              pasted: false,
+            );
+    }
+    if (widget.loadHostPage == null) return inBrowser();
+
+    FilesLinkRefusal? why;
+    final message = await _filesLinkOpener(
+      isCurrent: current,
+      showRoute: (path) async {
+        if (!current()) return false;
+        // A Settings screen above the tabs would hide the folder that opens below it.
+        _closeModules();
+        return _showFilesRoute(path);
+      },
+    ).open(link, pasted: false, onRefusal: (reason) => why = reason);
+    final reason = why;
+    if (reason != null &&
+        fallbackFor(reason) == UniversalLinkFallback.browser) {
+      return inBrowser();
+    }
+    return message;
   }
 
   /// Drops every link that waits, is being checked or waits for the person to review, from either

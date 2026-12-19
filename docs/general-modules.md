@@ -116,6 +116,34 @@ Choose **Settings**, then **Modules**. The list shows every app your household h
 
 The lists follow your server. When an app is turned off, its tab and row disappear the next time Hub refreshes (when you return to the app). If your sign-in can no longer read the list, Hub asks you to sign in again and shows no app until you do.
 
+## Publish iPhone app links for a self-built Hub
+
+Keep this setting off until your build can handle incoming HTTPS links. Publishing the association file alone does not open Files in Hub. You can already paste a Files link in **Settings → Open a link**.
+
+1. Use a signed build that can sign in to your server. In `clients/apps/general/ios/Runner/Runner.entitlements`, add your server as a separate entry such as `<string>applinks:home.example.org</string>` in the associated domains array. Keep both existing `$(APP_LINK_DOMAIN)` entries. The app and server still use `stube.58lab.org` for the registered sign-in callback.
+2. Serve the association file over HTTPS on your server's domain without a redirect. Use the team and bundle IDs of your signed build.
+3. Set `deep_links = true` in the existing `[identity.app_links]` section. Keep existing entries for other apps. This example shows just the Hub entry.
+
+```toml
+[identity.app_links]
+deep_links = true
+
+[[identity.app_links.app]]
+callback_path = "/oauth/app-callback/general"
+
+[identity.app_links.app.ios]
+team_id = "ABCDE12345"
+bundle_id = "dev.stube.general"
+```
+
+Restart the server and check the file using your own domain.
+
+```sh
+curl -fsS https://home.example.org/.well-known/apple-app-site-association
+```
+
+Look for both `/oauth/app-callback/general` and `/app/*` under Hub’s entry in `applinks`. The server rejects the opt-in if no iOS entry claims the General callback. Omit `deep_links` or set it to `false` to publish only the callback paths. Photos and Android associations stay unchanged.
+
 ## Regenerate the sample renders
 
 From `clients/` on a Mac with Arial installed (set `GENERAL_SCREEN_EXPORT_FONT` to another TrueType font elsewhere). Run `flutter precache --material` if the Material Icons font is missing. The images are 393 × 852 logical pixels at 3×, light theme, 1× text scale. The app page and the list use the real Hub widgets with a synthetic server named “Home”.

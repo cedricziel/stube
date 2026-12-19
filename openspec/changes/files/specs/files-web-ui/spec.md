@@ -261,6 +261,59 @@ The details panel SHALL show a node's shares and links and let users with `share
 - **WHEN** a member without `share` opens the details of a file in a shared space
 - **THEN** the panel shows existing shares read-only and offers no create action
 
+### Requirement: Save shared files
+
+When Files opens at its share target `/save` with `ctx.intent = {kind: "share", files}`, it SHALL list the shared files by name and size, let the person browse the same spaces and folders as "Move to…" and save every file into the chosen folder through the upload queue (resumable upload, then `POST /api/files/v1/files` with `on_conflict: "rename"`). Without a share intent, or with no files in it, `/save` SHALL say there is nothing to save and offer to open Files.
+
+#### Scenario: Save a shared PDF into a folder
+
+- **WHEN** a member shares `scan.pdf` to Files, opens the folder `Documents` and chooses "Save here"
+- **THEN** `scan.pdf` is uploaded, created in `Documents`, shown as saved with the folder's name, and the member can open the folder or finish
+
+#### Scenario: Cancel before saving
+
+- **WHEN** a member cancels the picker
+- **THEN** no upload and no create request is sent and the window closes
+
+#### Scenario: The server refuses a file
+
+- **WHEN** the server answers one create with 403 `urn:stube:problem:forbidden` and the others succeed
+- **THEN** the others are saved, the refused file shows the problem title with "Try again" and "Choose another folder", and choosing another folder sends only the refused files there
+
+#### Scenario: Same name
+
+- **WHEN** the folder already holds `scan.pdf`, or two shared files have the same name
+- **THEN** each new file is created with a numbered name such as `scan (1).pdf` and nothing is replaced
+
+#### Scenario: Retry creates one file
+
+- **WHEN** a save is retried after the response to a create was lost
+- **THEN** the retry resumes from the server's offset, repeats the create with the same `Idempotency-Key` and only one file exists
+
+#### Scenario: Saving twice
+
+- **WHEN** the member activates "Save here" again while the files are uploading, or after they were saved
+- **THEN** no second upload starts
+
+#### Scenario: Nothing was shared
+
+- **WHEN** `/save` opens without a share intent, or with no files
+- **THEN** the window says there is nothing to save and offers "Open Files"
+
+### Requirement: Save only into a folder that takes files
+
+"Save here" SHALL be unavailable until a folder is shown, and for a folder the person cannot add to (no `edit` permission), a folder on an external disk and a folder that cannot be opened, with the reason beside it. Right before queuing, Files SHALL read the folder again and check `edit` on it, and SHALL queue nothing when either fails. The server's answer to each create stays authoritative.
+
+#### Scenario: Read-only destination
+
+- **WHEN** the member opens a folder where they are only a viewer, or a folder on an external disk
+- **THEN** "Save here" is unavailable with the reason beside it and nothing is sent
+
+#### Scenario: Access lost after choosing
+
+- **WHEN** the member chooses "Save here" for a folder that was deleted, or on which they lost `edit`, since they opened it
+- **THEN** nothing is uploaded, the picker stays with a message naming the folder and the reason, and the member can choose another folder
+
 ### Requirement: Phone layout
 
 When the shell collapses to one full-screen app on phones, the Files window SHALL show one pane at a time with a back stack (spaces, folder, details), select with long press, offer actions in an action sheet and keep uploads in the background.

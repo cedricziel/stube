@@ -42,6 +42,7 @@ void main() {
     WidgetTester tester, {
     _Links? links,
     _Shared? shared,
+    List<Uri>? opened,
   }) async {
     tester.view.physicalSize = const Size(390, 844);
     tester.view.devicePixelRatio = 1;
@@ -55,6 +56,10 @@ void main() {
         webviewCookies: FakeCookieStore(),
         debugServers: false,
         linkSource: links,
+        openInBrowser: (url) async {
+          opened?.add(url);
+          return true;
+        },
         sharedText: shared ?? _Shared(),
         themeMode: ThemeMode.light,
       ),
@@ -76,6 +81,25 @@ void main() {
       done: () => find.byType(NavigationBar).evaluate().isNotEmpty,
     );
   }
+
+  testWidgets(
+    'signed_out_universal_link_never_reaches_the_browser_after_sign_in',
+    (tester) async {
+      platform(TargetPlatform.android);
+      final links = _Links();
+      final opened = <Uri>[];
+      await launch(tester, links: links, opened: opened);
+      expect(find.text('Find your Stube'), findsOneWidget);
+      links.arrive('https://home.example.org/app/music');
+      await tester.pump();
+      await signIn(tester);
+      await tester.pumpAndSettle();
+      expect(opened, isEmpty);
+      links.arrive('https://home.example.org/app/music');
+      await settle(tester, done: () => opened.isNotEmpty);
+      expect(opened.single.path, '/app/music');
+    },
+  );
 
   testWidgets(
     'an_ios_link_with_no_one_signed_in_is_dropped_not_kept_for_later',
