@@ -468,6 +468,31 @@ enum UploadSend {
 /// How often a create may find the blob missing before the item is held.
 const maxBlobMisses = 3;
 
+/// Why a sign-out was not given the teardown of the account.
+enum TeardownRefusal {
+  /// Another sign-out owns it and its lease has not run out.
+  active,
+
+  /// The handle was opened under an older epoch: the account signed out and in
+  /// again since, so a stop made through it would reach the new session's work.
+  stale,
+
+  /// The caller owned it and no longer does (a later step, not the first).
+  lost,
+}
+
+/// The teardown of an account, as one sign-out holds it.
+final class Teardown {
+  const Teardown._(this.token, this.stopped);
+
+  /// Proves ownership; every destructive step and the end of the sign-out
+  /// present it. Never logged.
+  final String token;
+
+  /// What each batch stopped, by batch id.
+  final Map<String, ({int items, List<String> uploadPaths})> stopped;
+}
+
 /// What the app has been asked to import and how far each file got
 /// (`photos-share-import` D3), for one [AccountScope].
 ///
@@ -527,26 +552,44 @@ final class ImportQueue {
     if (await _fenced()) throw const ImportAccountClosing();
   }
 
-  /// The sign-out ended: the fence is lifted and the epoch advanced, so no
-  /// handle opened before it writes again; one opened after it does. Called
-  /// only when nothing of the account is left. This handle stays closed.
-  Future<void> endSignOut() => _tx(
-    () => _db.customStatement(
-      'UPDATE import_scope SET signing_out = 0, epoch = epoch + 1',
-    ),
-  );
-
-  /// The account signed in again: the explicit recovery, also for a sign-out
-  /// that did not finish. The fence is lifted, the epoch advanced, and this
-  /// handle (and only this one) works under the new epoch. Rows an unfinished
-  /// sign-out left are cancelled and stay so.
-  Future<void> recoverAfterSignIn() => _tx(() async {
-    await _db.customStatement(
-      'UPDATE import_scope SET signing_out = 0, epoch = epoch + 1',
+  // Whether the teardown is still [teardown]'s, inside the transaction of the
+  // caller: the token is the one in the scope row and the row is still on the
+  // epoch this handle was opened under. A match changes nothing.
+  Future<void> _requireTeardown(String teardown) async {
+    final held = await _db.customUpdate(
+      'UPDATE import_scope SET id = id '
+      'WHERE teardown_owner = ?1 AND epoch = ?2',
+      variables: [Variable.withString(teardown), Variable.withInt(_epoch)],
     );
-    _epoch =
-        (await _db.customSelect('SELECT epoch FROM import_scope').getSingle())
-            .read<int>('epoch');
+    if (held == 0) throw const ImportTeardownLost();
+  }
+
+  /// The sign-out ended: the fence is lifted, the epoch advanced and the
+  /// teardown released, so no handle opened before it writes again; one opened
+  /// after it does. Only the owner of the teardown ends it ([teardown] is its
+  /// token), and only when nothing of the account is left. Throws
+  /// [ImportTeardownLost] otherwise, and changes nothing. This handle stays
+  /// closed.
+  Future<void> endSignOut(String teardown) => _tx(() async {
+    await _requireTeardown(teardown);
+    await _db.customStatement(
+      'UPDATE import_scope SET signing_out = 0, epoch = epoch + 1, '
+      'teardown_owner = NULL, teardown_lease_at = NULL',
+    );
+  });
+
+  /// The account signed in again on this handle, after a sign-out that has
+  /// ended: the handle works under the current epoch from now on (it is the same
+  /// as opening a new one). Refused with [ImportAccountClosing] while a sign-out
+  /// is under way or did not finish (the fence stands, whether or not its
+  /// teardown is live): its cleanup runs to the end first, by signing out again,
+  /// so that nothing of it is ever mixed with the new session's work.
+  Future<void> recoverAfterSignIn() => _tx(() async {
+    final row = await _db
+        .customSelect('SELECT signing_out, epoch FROM import_scope')
+        .getSingle();
+    if (row.read<int>('signing_out') != 0) throw const ImportAccountClosing();
+    _epoch = row.read<int>('epoch');
     _closing = false;
   });
 
@@ -1008,30 +1051,98 @@ final class ImportQueue {
         );
       });
 
-  /// Stops every batch of this account in ONE transaction ([cancelBatch] for
-  /// each), so that no batch can still claim or send while another one is being
-  /// torn down. In the same transaction it writes the fence of the sign-out
-  /// into the scope row (`signing_out`), which every write that makes new work
-  /// reads again in its own transaction: a handle opened before or after it, in
-  /// this process or another, takes no batch, item or landing folder until
-  /// [endSignOut] or [recoverAfterSignIn]. Returns what each batch stopped, by
-  /// batch id.
-  Future<Map<String, ({int items, List<String> uploadPaths})>> cancelAll() =>
+  /// Takes the teardown of this account and stops every batch of it, in ONE
+  /// transaction ([cancelBatch] for each), so that no batch can still claim or
+  /// send while another one is being torn down. In the same transaction it
+  /// writes the fence of the sign-out into the scope row (`signing_out`), which
+  /// every write that makes new work reads again in its own transaction: a handle
+  /// opened before or after it, in this process or another, takes no batch, item
+  /// or landing folder until [endSignOut].
+  ///
+  /// One teardown runs per account. It is refused, and nothing is written, when
+  /// this handle was opened under an older epoch ([TeardownRefusal.stale]: the
+  /// account signed out and in again since) or when another teardown holds a
+  /// live lease ([TeardownRefusal.active]). A teardown whose lease ran out, or
+  /// that its owner released, is taken over. The caller renews its lease through
+  /// [holdTeardown] and releases it through [releaseTeardown].
+  Future<({Teardown? teardown, TeardownRefusal? refusal})> beginTeardown({
+    required DateTime now,
+    required Duration lease,
+  }) => _tx(() async {
+    final row = await _db
+        .customSelect(
+          'SELECT epoch, teardown_owner, teardown_lease_at FROM import_scope',
+        )
+        .getSingle();
+    if (row.read<int>('epoch') != _epoch) {
+      return (teardown: null, refusal: TeardownRefusal.stale);
+    }
+    final owner = row.read<String?>('teardown_owner');
+    final at = row.read<int?>('teardown_lease_at');
+    if (owner != null && at != null) {
+      // A clock moved back beyond the lease does not hold the account forever.
+      final age = (now.millisecondsSinceEpoch - at).abs();
+      if (age < lease.inMilliseconds) {
+        return (teardown: null, refusal: TeardownRefusal.active);
+      }
+    }
+    final token = _newTeardownToken();
+    await _db.customStatement(
+      'UPDATE import_scope SET signing_out = 1, teardown_owner = ?, '
+      'teardown_lease_at = ?',
+      [token, now.millisecondsSinceEpoch],
+    );
+    final stopped = <String, ({int items, List<String> uploadPaths})>{};
+    for (final b in await batches()) {
+      final one = await cancelBatch(b.id);
+      if (one != null) stopped[b.id] = one;
+    }
+    return (teardown: Teardown._(token, stopped), refusal: null);
+  });
+
+  /// Proves that [teardown] is still the owner's and renews its lease to [now].
+  /// False when it is not (another sign-out took it over, it ended, or the
+  /// account signed in again), and then nothing destructive may go on.
+  Future<bool> holdTeardown(String teardown, {required DateTime now}) =>
       _tx(() async {
-        // The fence, in the same transaction: from its commit on, no handle on
-        // this file (one already open or one opened later) takes new work.
-        await _db.customStatement('UPDATE import_scope SET signing_out = 1');
-        final stopped = <String, ({int items, List<String> uploadPaths})>{};
-        for (final b in await batches()) {
-          final one = await cancelBatch(b.id);
-          if (one != null) stopped[b.id] = one;
-        }
-        return stopped;
+        final held = await _db.customUpdate(
+          'UPDATE import_scope SET teardown_lease_at = ?1 '
+          'WHERE teardown_owner = ?2 AND epoch = ?3',
+          variables: [
+            Variable.withInt(now.millisecondsSinceEpoch),
+            Variable.withString(teardown),
+            Variable.withInt(_epoch),
+          ],
+        );
+        return held > 0;
       });
 
+  /// Gives the teardown up without ending the sign-out (its cleanup did not
+  /// finish): the fence stays and the next sign-out takes over at once, without
+  /// waiting for the lease. Nothing happens if [teardown] is no longer the
+  /// owner's.
+  Future<void> releaseTeardown(String teardown) => _tx(
+    () => _db.customUpdate(
+      'UPDATE import_scope SET teardown_owner = NULL, teardown_lease_at = NULL '
+      'WHERE teardown_owner = ?1 AND epoch = ?2',
+      variables: [Variable.withString(teardown), Variable.withInt(_epoch)],
+    ),
+  );
+
+  static String _newTeardownToken() {
+    final random = Random.secure();
+    return [
+      for (var i = 0; i < 16; i++)
+        random.nextInt(256).toRadixString(16).padLeft(2, '0'),
+    ].join();
+  }
+
   /// Deletes batch [id] and its items, only once it is `cancelled` (its staging
-  /// is gone). A batch in any other state is left alone.
-  Future<void> forgetBatch(String id) => _tx(() async {
+  /// is gone). A batch in any other state is left alone. With [teardown] it runs
+  /// only while that teardown is still the owner's, else it throws
+  /// [ImportTeardownLost] and deletes nothing.
+  Future<void> forgetBatch(String id, {String? teardown}) => _tx(() async {
+    if (teardown != null) await _requireTeardown(teardown);
     final owner = await batch(id);
     if (owner == null || owner.state != 'cancelled') return;
     await (_db.delete(
@@ -1040,16 +1151,17 @@ final class ImportQueue {
     await (_db.delete(_db.importBatches)..where((b) => b.id.equals(id))).go();
   });
 
-  /// Deletes the landing folder records of this account (it signed out).
-  Future<void> forgetLandingFolders() => _tx(
-    () =>
-        (_db.delete(_db.landingFolders)..where(
-              (f) =>
-                  f.server.equals(scope.server) &
-                  f.account.equals(scope.account),
-            ))
-            .go(),
-  );
+  /// Deletes the landing folder records of this account (it signed out), only
+  /// while [teardown] is still the owner's: else it throws
+  /// [ImportTeardownLost] and deletes nothing.
+  Future<void> forgetLandingFolders(String teardown) => _tx(() async {
+    await _requireTeardown(teardown);
+    await (_db.delete(_db.landingFolders)..where(
+          (f) =>
+              f.server.equals(scope.server) & f.account.equals(scope.account),
+        ))
+        .go();
+  });
 
   /// The key for the rename-on-conflict create of [itemId].
   ///

@@ -269,30 +269,50 @@ void main() {
       },
     );
 
-    test('the_explicit_sign_in_recovers_one_handle_and_no_older_one', () async {
-      final older = await handle();
+    test('a_sign_in_is_refused_until_the_cleanup_is_done', () async {
       a.stagingDeleteFails = true;
       await a.cancellation.signOut();
       final recovering = await handle();
+
+      await expectLater(
+        recovering.recoverAfterSignIn(),
+        throwsA(isA<ImportAccountClosing>()),
+      );
       await expectLater(
         create(recovering, 'x'),
         throwsA(isA<ImportAccountClosing>()),
       );
-
-      await recovering.recoverAfterSignIn();
-
-      expect((await create(recovering, 'x')).id, 'x');
-      await expectLater(
-        create(older, 'y'),
-        throwsA(isA<ImportAccountClosing>()),
-      );
-      await expectLater(
-        create(a.queue, 'y'),
-        throwsA(isA<ImportAccountClosing>()),
-      );
       expect((await recovering.batch('b1'))!.state, 'cancelled');
-      final next = await handle();
-      expect((await create(next, 'z')).id, 'z');
     });
+
+    test(
+      'after_the_cleanup_the_explicit_sign_in_recovers_one_handle',
+      () async {
+        final older = await handle();
+        a.stagingDeleteFails = true;
+        await a.cancellation.signOut();
+        final recovering = await handle();
+        a.stagingDeleteFails = false;
+        expect((await a.cancellation.signOut()).clean, isTrue);
+
+        await expectLater(
+          create(recovering, 'x'),
+          throwsA(isA<ImportAccountClosing>()),
+        );
+        await recovering.recoverAfterSignIn();
+
+        expect((await create(recovering, 'x')).id, 'x');
+        await expectLater(
+          create(older, 'y'),
+          throwsA(isA<ImportAccountClosing>()),
+        );
+        await expectLater(
+          create(a.queue, 'y'),
+          throwsA(isA<ImportAccountClosing>()),
+        );
+        final next = await handle();
+        expect((await create(next, 'z')).id, 'z');
+      },
+    );
   });
 }

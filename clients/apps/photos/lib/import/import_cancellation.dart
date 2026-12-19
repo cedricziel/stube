@@ -29,6 +29,7 @@ final class CancelReport {
     this.landingCleared = true,
     this.batchesLeft = 0,
     this.fenceLifted = true,
+    this.refused,
   });
 
   /// Items that were stopped (no longer to be sent).
@@ -69,9 +70,17 @@ final class CancelReport {
   /// that write failed; a second call lifts it).
   final bool fenceLifted;
 
+  /// Set when the sign-out did nothing because it does not own the teardown:
+  /// another sign-out is live ([TeardownRefusal.active]), this handle is from
+  /// before the account signed out and in again ([TeardownRefusal.stale]), or
+  /// it lost the teardown on the way ([TeardownRefusal.lost]; what it had
+  /// finished stands, nothing more is touched). A second call finishes it.
+  final TeardownRefusal? refused;
+
   /// Whether nothing of the account is left: no row, no staging, no record.
   /// Only a clean sign-out lifts its fence.
   bool get clean =>
+      refused == null &&
       batchesKept == 0 &&
       unadoptedKept == 0 &&
       landingCleared &&
@@ -107,7 +116,9 @@ final class ImportCancellation {
     required this.deleteUnadopted,
     this.abortTimeout = const Duration(seconds: 10),
     this.abortBudget = const Duration(seconds: 30),
-  });
+    this.lease = const Duration(minutes: 2),
+    DateTime Function()? now,
+  }) : _now = now ?? DateTime.now;
 
   /// The queue of the account.
   final ImportQueue queue;
@@ -126,6 +137,15 @@ final class ImportCancellation {
 
   /// The longest all the aborts of one cancel or sign-out may take together.
   final Duration abortBudget;
+
+  /// How long a sign-out keeps the teardown without renewing it. It is renewed
+  /// before every abort, every deletion of staging and every sweep, so it has to
+  /// outlast the longest one of those ([abortBudget] for the aborts). A
+  /// teardown idle for longer is taken for a crashed one and another sign-out
+  /// takes it over.
+  final Duration lease;
+
+  final DateTime Function() _now;
 
   final Map<String, Completer<void>> _signals = {};
 
@@ -159,18 +179,54 @@ final class ImportCancellation {
 
   /// The account signed out. In this order:
   ///
-  /// 1. the handle is closed (nothing is adopted or recorded from now on) and
-  ///    every batch is stopped in one transaction;
+  /// 1. the handle is closed (nothing is adopted or recorded from now on), the
+  ///    teardown is taken and every batch is stopped in one transaction;
   /// 2. the server uploads are aborted, within the bounds;
   /// 3. each batch's staging is deleted and then the batch is forgotten; one
   ///    whose staging cannot be deleted keeps its (stopped) rows;
   /// 4. the account's staging that has no row is deleted;
-  /// 5. the landing folder records are deleted.
+  /// 5. the landing folder records are deleted;
+  /// 6. when nothing is left, the fence is lifted.
   ///
-  /// A second call finishes whatever a failure left.
+  /// One sign-out tears an account down at a time, whatever handle it runs on:
+  /// the teardown is owned in the database. A sign-out that cannot take it
+  /// (another one is live, or this handle is from before the account signed
+  /// out and in again) does nothing and says why in [CancelReport.refused]; one
+  /// that loses it on the way stops where it is. The teardown is renewed
+  /// before every destructive step and checked again inside the transaction of
+  /// each deletion of rows. A sign-out that did not finish releases it, and a
+  /// second call (or, after the lease ran out, a call after a crash) takes it
+  /// over and finishes.
   Future<CancelReport> signOut() async {
     queue.closeForSignOut();
-    final stopped = await queue.cancelAll();
+    final start = await queue.beginTeardown(now: _now(), lease: lease);
+    final teardown = start.teardown;
+    if (teardown == null) return _refused(start.refusal!);
+    try {
+      return await _tearDown(teardown);
+    } on ImportTeardownLost {
+      return _refused(TeardownRefusal.lost);
+    } finally {
+      try {
+        await queue.releaseTeardown(teardown.token);
+      } on Object {
+        // The lease runs out and another sign-out takes it over.
+      }
+    }
+  }
+
+  Future<void> _hold(Teardown teardown) async {
+    var held = false;
+    try {
+      held = await queue.holdTeardown(teardown.token, now: _now());
+    } on Object {
+      // Not proven: nothing destructive goes on.
+    }
+    if (!held) throw const ImportTeardownLost();
+  }
+
+  Future<CancelReport> _tearDown(Teardown teardown) async {
+    final stopped = teardown.stopped;
     final ids = stopped.keys.toList();
     for (final id in ids) {
       _fire(id);
@@ -179,19 +235,22 @@ final class ImportCancellation {
     final clock = _clock();
     for (final id in ids) {
       items += stopped[id]!.items;
+      await _hold(teardown);
       final result = await _abort(id, stopped[id]!.uploadPaths, clock);
       aborted += result.$1;
       notAborted += result.$2;
     }
     var cleared = 0, kept = 0;
     for (final id in ids) {
-      if (await _delete(id) && await _forget(id)) {
+      await _hold(teardown);
+      if (await _delete(id) && await _forget(id, teardown)) {
         cleared++;
       } else {
         kept++;
       }
     }
     var unadoptedCleared = 0, unadoptedKept = 0;
+    await _hold(teardown);
     try {
       final swept = await deleteUnadopted();
       unadoptedCleared = swept.deleted;
@@ -201,7 +260,9 @@ final class ImportCancellation {
     }
     var landingCleared = true;
     try {
-      await queue.forgetLandingFolders();
+      await queue.forgetLandingFolders(teardown.token);
+    } on ImportTeardownLost {
+      rethrow;
     } on Object {
       landingCleared = false;
     }
@@ -227,12 +288,23 @@ final class ImportCancellation {
     // finishes the cleanup and lifts it.
     if (!report().clean) return report();
     try {
-      await queue.endSignOut();
+      await queue.endSignOut(teardown.token);
+    } on ImportTeardownLost {
+      rethrow;
     } on Object {
       return report(fenceLifted: false);
     }
     return report();
   }
+
+  static CancelReport _refused(TeardownRefusal why) => CancelReport(
+    items: 0,
+    uploadsAborted: 0,
+    uploadsNotAborted: 0,
+    batchesCleared: 0,
+    batchesKept: 0,
+    refused: why,
+  );
 
   static const _none = CancelReport(
     items: 0,
@@ -283,10 +355,12 @@ final class ImportCancellation {
     }
   }
 
-  Future<bool> _forget(String batchId) async {
+  Future<bool> _forget(String batchId, Teardown teardown) async {
     try {
-      await queue.forgetBatch(batchId);
+      await queue.forgetBatch(batchId, teardown: teardown.token);
       return true;
+    } on ImportTeardownLost {
+      rethrow;
     } on Object {
       return false;
     }

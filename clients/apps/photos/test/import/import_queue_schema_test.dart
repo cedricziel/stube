@@ -56,6 +56,8 @@ void main() {
       'account',
       'signing_out',
       'epoch',
+      'teardown_owner',
+      'teardown_lease_at',
     ]);
     expect(await _columns(q, 'landing_folder'), [
       'id', 'server', 'account', 'household_id', 'folder_id', 'name',

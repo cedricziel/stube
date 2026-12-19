@@ -117,6 +117,11 @@ final class Rig {
   bool stagingDeleteFails = false;
   bool unadoptedDeleteFails = false;
 
+  /// Runs before a batch's staging is deleted, and before the sweep of staging
+  /// that has no row.
+  Future<void> Function(String batchId)? beforeStagingDelete;
+  Future<void> Function()? beforeUnadopted;
+
   void _wire(Rig? old) {
     uploads = FakeUploads(queue, onStored: files.claims.add);
     if (old != null) uploads.byKey.addAll(old.uploads.byKey);
@@ -155,13 +160,16 @@ final class Rig {
     cancellation = ImportCancellation(
       queue: queue,
       uploads: aborts,
+      now: () => clock,
       deleteStaging: (id) async {
+        await beforeStagingDelete?.call(id);
         if (stagingDeleteFails) throw const FileSystemException('busy');
         await area.deleteBatch(id);
       },
       abortTimeout: abortTimeout,
       abortBudget: abortBudget,
       deleteUnadopted: () async {
+        await beforeUnadopted?.call();
         if (unadoptedDeleteFails) throw const FileSystemException('busy');
         return area.deleteAll();
       },

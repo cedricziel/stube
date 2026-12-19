@@ -64,6 +64,17 @@ final class ImportAccountClosing extends ImportQueueException {
   String toString() => 'ImportAccountClosing';
 }
 
+/// The sign-out no longer owns the teardown of the account: it ended, another
+/// sign-out took it over after the lease ran out, or the account signed in
+/// again. Nothing destructive is done after this.
+final class ImportTeardownLost extends ImportQueueException {
+  /// The teardown is not this caller's.
+  const ImportTeardownLost();
+
+  @override
+  String toString() => 'ImportTeardownLost';
+}
+
 /// The item is not in this queue.
 final class ImportUnknownItem extends ImportQueueException {
   /// No such item exists in this queue.
