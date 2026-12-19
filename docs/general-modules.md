@@ -60,7 +60,7 @@ When you tap a link to a Files folder or file in another app, for example `https
 
 This works only for links to Files folders and files on one domain, and only in some builds:
 
-- **The domain is fixed when the app is built.** The default build uses `stube.58lab.org`. If your Stube is on another domain, a link to it opens in the browser, and you share or paste it into Hub instead.
+- **The domain is fixed when the app is built.** The default build uses `stube.58lab.org`. For a self-built app, set `manifestPlaceholders["filesLinkDomain"]` in `clients/apps/general/android/app/build.gradle.kts` to your server’s host name. Keep `appLinkDomain` unchanged for sign-in. If your Stube is on another domain, a link to it opens in the browser, and you share or paste it into Hub instead.
 - **Android has to verify the domain.** Your server must publish the app's `assetlinks.json` (the server's `[identity.app_links]` setting, the same one sign-in uses). Until Android has verified it, links open in the browser. On Android 12 and later, **Settings → Apps → Stube Hub → Open by default** shows whether Hub may open the domain's links.
 - **Everything else stays in the browser.** Links to Photos, Music, settings, sign-in pages and any other path of the domain, and links to other sites, never go to Hub.
 

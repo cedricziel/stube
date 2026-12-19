@@ -83,7 +83,7 @@ void main() {
     /// prefix. A path that matches none of them is never handed to the app.
     bool matches(String scheme, String host, String path) =>
         scheme == 'https' &&
-        host == r'${appLinkDomain}' &&
+        host == r'${filesLinkDomain}' &&
         prefixes.any(path.startsWith);
 
     test('one_verified_https_filter_takes_only_the_two_files_paths', () {
@@ -99,7 +99,7 @@ void main() {
       );
       expect(
         RegExp(r'android:host="([^"]+)"').allMatches(filter).map((m) => m[1]),
-        [r'${appLinkDomain}'],
+        [r'${filesLinkDomain}'],
         reason: 'the host is the build setting, not a literal',
       );
       expect(prefixes, ['/app/files/file/', '/app/files/folder/']);
@@ -125,7 +125,7 @@ void main() {
         '/app/files/folder/stube%3Afiles%3Afolder%3A0190',
       ]) {
         expect(
-          matches('https', r'${appLinkDomain}', path),
+          matches('https', r'${filesLinkDomain}', path),
           isTrue,
           reason: path,
         );
@@ -148,13 +148,13 @@ void main() {
         '/share/abc',
       ]) {
         expect(
-          matches('https', r'${appLinkDomain}', path),
+          matches('https', r'${filesLinkDomain}', path),
           isFalse,
           reason: path,
         );
       }
       expect(
-        matches('http', r'${appLinkDomain}', '/app/files/folder/x'),
+        matches('http', r'${filesLinkDomain}', '/app/files/folder/x'),
         isFalse,
       );
       expect(matches('https', 'evil.example', '/app/files/folder/x'), isFalse);
@@ -176,8 +176,8 @@ void main() {
       );
       expect(
         RegExp(r'android:host="\$\{appLinkDomain\}"').allMatches(manifest),
-        hasLength(2),
-        reason: 'the callback and the Files links, on the one domain',
+        hasLength(1),
+        reason: 'the registered OAuth domain belongs only to the callback',
       );
       expect(generalOAuthApp.callbackPath, '/oauth/app-callback/general');
     });
@@ -218,7 +218,7 @@ void main() {
       expect(
         main,
         contains(
-          '<meta-data\n                android:name="dev.stube.general.APP_LINK_DOMAIN"\n                android:value="\${appLinkDomain}"/>',
+          '<meta-data\n                android:name="dev.stube.general.APP_LINK_DOMAIN"\n                android:value="\${filesLinkDomain}"/>',
         ),
       );
       expect(activity, contains('"dev.stube.general.APP_LINK_DOMAIN"'));
@@ -229,10 +229,10 @@ void main() {
         ),
       );
       expect(
-        RegExp(r'appLinkDomain"\] = ')
+        RegExp(r'filesLinkDomain"\] = ')
             .allMatches(_read('android/app/build.gradle.kts')),
         hasLength(1),
-        reason: 'one build-time default for the filter, the code and sign-in',
+        reason: 'the Files domain can change independently of sign-in',
       );
     });
 
