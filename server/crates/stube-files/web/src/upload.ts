@@ -11,6 +11,7 @@ import {
   createUpload,
   deleteUpload,
   ensureFolder,
+  newKey,
   uploadOffset,
 } from "./api.ts";
 import { hashInWorker } from "./hash.ts";
@@ -65,6 +66,11 @@ interface Item {
   error: string | null;
   location: string | null;
   blake3: string | null;
+  /**
+   * The `Idempotency-Key` of the create, kept across retries so a create whose answer was lost is
+   * not repeated, and renewed once the server answered it definitively (it stores those).
+   */
+  key: string;
   controller: AbortController | null;
   /** Whether the tray's batch counts it. */
   counted: boolean;
@@ -161,7 +167,9 @@ export class UploadQueue {
     return () => this.#listeners.delete(cb);
   }
 
-  add(requests: readonly UploadRequest[]): void {
+  /** Queues `requests`; answers the id of each item, in order. */
+  add(requests: readonly UploadRequest[]): string[] {
+    const ids: string[] = [];
     for (const request of requests) {
       this.#next += 1;
       const item: Item = {
@@ -172,14 +180,17 @@ export class UploadQueue {
         error: null,
         location: null,
         blake3: null,
+        key: newKey(),
         controller: null,
         counted: false,
         full: false,
       };
       this.#items.set(item.id, item);
+      ids.push(item.id);
       this.#enqueue(item);
     }
     this.#pump();
+    return ids;
   }
 
   /**
@@ -348,6 +359,7 @@ export class UploadQueue {
           modified_at: new Date(file.lastModified).toISOString(),
         },
         signal,
+        item.key,
       );
       // A cancel that came too late to stop the creation stays a cancel.
       if (item.state === "uploading") {
@@ -360,6 +372,7 @@ export class UploadQueue {
         return;
       }
       const problem = error instanceof ProblemError ? error : null;
+      if (!transient(error)) item.key = newKey();
       item.state = "failed";
       item.error = problem?.title ?? "The upload failed.";
       item.full = problem?.type === INSUFFICIENT_STORAGE;
