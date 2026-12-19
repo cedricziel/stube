@@ -1,6 +1,7 @@
 import 'package:flutter/foundation.dart';
 
 import 'backup/backup_ledger.dart';
+import 'backup/backup_problem.dart' show StorageScope;
 import 'backup/backup_status_reader.dart';
 import 'photos_backup_status.dart';
 import 'photos_backup_status_screen.dart' show photosBackupListLimit;
@@ -19,18 +20,22 @@ import 'photos_backup_status_screen.dart' show photosBackupListLimit;
 /// not up to date.
 class PhotosBackupStatusController {
   /// A controller for [deviceId] on [ledger]. [listLimit] bounds both item lists; the counts
-  /// are of everything. [describe] names an item for a list row; the default is its kind and
-  /// the day it was taken, since the ledger does not keep file names for items not yet sent.
+  /// are of everything. [describe] names an item for a list row; until the integration supplies
+  /// real names the default is its kind and the day it was taken, because the ledger keeps no
+  /// file name for an item that was not sent yet. [now] is the clock every wait and pause is
+  /// measured against: one that has not ended by then is shown, one that has is not.
   PhotosBackupStatusController({
     required this._ledger,
     required this._deviceId,
     this.listLimit = photosBackupListLimit,
     String Function(AssetRow row)? describe,
+    this._now = DateTime.now,
   }) : _describe = describe ?? photosBackupItemName;
 
   final BackupLedger _ledger;
   final String _deviceId;
   final String Function(AssetRow row) _describe;
+  final DateTime Function() _now;
 
   /// How many rows each list holds at most.
   final int listLimit;
@@ -90,11 +95,19 @@ class PhotosBackupStatusController {
   }
 
   PhotosBackupStatus _statusOf(LedgerStatusSnapshot snapshot) {
+    final now = _now();
+    final pause = snapshot.storagePause;
+    // A pause holds until its recheck time; at that moment a run may try again.
+    final paused = pause != null && now.isBefore(pause.recheckAt);
     final open = snapshot.failed > 0 || snapshot.notBackedUp > 0;
     return PhotosBackupStatus(
-      phase: open || snapshot.lastRunCompleted
+      phase: paused
+          ? PhotosBackupPhase.paused
+          : open || snapshot.lastRunCompleted
           ? PhotosBackupPhase.idle
           : PhotosBackupPhase.unknown,
+      hold: paused ? _storageHold(pause.scope) : null,
+      retryNotBefore: paused ? pause.recheckAt.toLocal() : null,
       lastRun: snapshot.lastCompletedRun,
       failedCount: snapshot.failed,
       failed: [
@@ -106,17 +119,32 @@ class PhotosBackupStatusController {
           ),
       ],
       waitingCount: snapshot.notBackedUp,
-      waiting: [
-        for (final row in snapshot.openRows)
-          PhotosBackupWaitingItem(
-            id: _idOf(row),
-            name: _describe(row),
-            hold: _holdOf(row),
-          ),
-      ],
+      waiting: [for (final row in snapshot.openRows) _waitingItem(row, now)],
+    );
+  }
+
+  PhotosBackupWaitingItem _waitingItem(AssetRow row, DateTime now) {
+    final until = row.retryNotBefore;
+    final wait = until == null
+        ? null
+        : DateTime.fromMillisecondsSinceEpoch(until, isUtc: true);
+    // A wait whose time has come is no wait: the item is ready for the next run.
+    final active = wait != null && now.isBefore(wait);
+    return PhotosBackupWaitingItem(
+      id: _idOf(row),
+      name: _describe(row),
+      hold: active ? PhotosBackupHold.serverBusy : _holdOf(row),
+      retryAt: active ? wait.toLocal() : null,
     );
   }
 }
+
+PhotosBackupHold _storageHold(StorageScope scope) => switch (scope) {
+  StorageScope.account => PhotosBackupHold.storageFullAccount,
+  StorageScope.household => PhotosBackupHold.storageFullHousehold,
+  StorageScope.instance => PhotosBackupHold.storageFullInstance,
+  StorageScope.unknown => PhotosBackupHold.storageFull,
+};
 
 String _idOf(AssetRow row) => '${row.localId}|${row.resource}';
 

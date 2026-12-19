@@ -12,6 +12,7 @@ import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:photos/backup/backup_ledger.dart';
+import 'package:photos/backup/backup_problem.dart' show StorageScope;
 import 'package:photos/backup/backup_status_reader.dart';
 import 'package:photos/photos_backup_status.dart';
 import 'package:photos/photos_backup_status_controller.dart';
@@ -602,6 +603,268 @@ void main() {
     );
   });
 
+  group('runs, pauses and waits', () {
+    final at = DateTime.utc(2026, 4, 20, 12);
+    final until = at.add(const Duration(minutes: 20));
+
+    Future<PhotosBackupStatus> readAt(
+      DateTime now, {
+      int limit = 50,
+      String device = 'dev-1',
+    }) async {
+      final c = PhotosBackupStatusController(
+        ledger: ledger,
+        deviceId: device,
+        listLimit: limit,
+        now: () => now,
+      );
+      await c.refresh();
+      final status = c.status.value!;
+      c.dispose();
+      return status;
+    }
+
+    Future<AssetKey> uploading(String id) async {
+      final key = _key(id);
+      await ledger.markHashing(key);
+      await ledger.recordHash(key, blake3: _hash, size: 42);
+      await ledger.markUploading(key);
+      return key;
+    }
+
+    test('a started run that never ended hides an older success', () async {
+      await scan(['A']);
+      await finish('A');
+      await completedRun();
+      await ledger.startRun(
+        trigger: 'user',
+        at: _t0.add(const Duration(days: 1)),
+      );
+
+      final status = await read();
+
+      expect(status.phase, PhotosBackupPhase.unknown);
+      expect(status.isClean, isFalse);
+      // The earlier success is still a fact and is still shown as the last backup.
+      expect(status.lastRun, _t0.add(const Duration(minutes: 3)).toLocal());
+    });
+
+    test(
+      'the run that ends later without a stop reason makes it clean again',
+      () async {
+        await scan(['A']);
+        await finish('A');
+        await completedRun();
+        final id = await ledger.startRun(trigger: 'user', at: _t0);
+        expect((await read()).isClean, isFalse);
+        await ledger.endRun(
+          id,
+          at: _t0.add(const Duration(hours: 1)),
+          uploaded: 0,
+          skipped: 0,
+          failed: 0,
+          bytes: 0,
+        );
+
+        expect((await read()).isClean, isTrue);
+      },
+    );
+
+    test('an interrupted run with items left still lists them', () async {
+      await scan(['A', 'B']);
+      await finish('A');
+      await completedRun();
+      await ledger.startRun(trigger: 'user', at: _t0);
+
+      final status = await read();
+
+      expect(status.isClean, isFalse);
+      expect(status.waitingCount, 1);
+    });
+
+    test('a full store pauses the backup until its recheck time', () async {
+      await scan(['A']);
+      await finish('A');
+      await completedRun();
+      await ledger.pauseForStorage(
+        'dev-1',
+        StorageScope.household,
+        recheckAt: until,
+      );
+
+      final before = await readAt(until.subtract(const Duration(seconds: 1)));
+
+      expect(before.phase, PhotosBackupPhase.paused);
+      expect(before.hold, PhotosBackupHold.storageFullHousehold);
+      expect(before.retryNotBefore, until.toLocal());
+      expect(before.isClean, isFalse);
+    });
+
+    test('at the recheck time the pause no longer holds', () async {
+      await scan(['A', 'B']);
+      await finish('A');
+      await ledger.pauseForStorage(
+        'dev-1',
+        StorageScope.account,
+        recheckAt: until,
+      );
+
+      for (final now in [until, until.add(const Duration(hours: 5))]) {
+        final status = await readAt(now);
+        expect(status.phase, isNot(PhotosBackupPhase.paused), reason: '$now');
+        expect(status.hold, isNull);
+        expect(status.retryNotBefore, isNull);
+        expect(status.waitingCount, 1);
+        expect(status.isClean, isFalse);
+      }
+    });
+
+    test('each exhausted scope has its own words', () async {
+      await scan(['A']);
+      final seen = <StorageScope, PhotosBackupHold?>{};
+      for (final scope in StorageScope.values) {
+        await ledger.clearStoragePause('dev-1');
+        await ledger.pauseForStorage('dev-1', scope, recheckAt: until);
+        seen[scope] = (await readAt(at)).hold;
+      }
+
+      expect(seen, {
+        StorageScope.account: PhotosBackupHold.storageFullAccount,
+        StorageScope.household: PhotosBackupHold.storageFullHousehold,
+        StorageScope.instance: PhotosBackupHold.storageFullInstance,
+        StorageScope.unknown: PhotosBackupHold.storageFull,
+      });
+    });
+
+    test("another device's pause is not this device's", () async {
+      await ledger.registerDevice(
+        id: 'dev-2',
+        owner: _scope,
+        household: 'h1',
+        name: 'iPad',
+        createdAt: _t0,
+      );
+      await scan(['A']);
+      await ledger.pauseForStorage(
+        'dev-2',
+        StorageScope.account,
+        recheckAt: until,
+      );
+
+      final mine = await readAt(at);
+      final theirs = await readAt(at, device: 'dev-2');
+
+      expect(mine.phase, isNot(PhotosBackupPhase.paused));
+      expect(theirs.phase, PhotosBackupPhase.paused);
+    });
+
+    test(
+      'an item the server asked to wait for shows when, until then',
+      () async {
+        await scan(['A', 'B']);
+        final key = await uploading('A');
+        final row = (await ledger.asset(key))!;
+        await ledger.deferItem(key, until, ifGeneration: row.generation!);
+
+        final before = await readAt(until.subtract(const Duration(seconds: 1)));
+        final a = before.waiting.firstWhere((w) => w.id == 'A|photo');
+        final b = before.waiting.firstWhere((w) => w.id == 'B|photo');
+
+        expect(a.hold, PhotosBackupHold.serverBusy);
+        expect(a.retryAt, until.toLocal());
+        expect(b.hold, PhotosBackupHold.queued);
+        expect(b.retryAt, isNull);
+        expect(before.isClean, isFalse);
+      },
+    );
+
+    test(
+      'an item whose wait is over is ready, not waiting for the server',
+      () async {
+        await scan(['A']);
+        final key = await uploading('A');
+        await ledger.deferItem(
+          key,
+          until,
+          ifGeneration: (await ledger.asset(key))!.generation!,
+        );
+
+        for (final now in [until, until.add(const Duration(minutes: 1))]) {
+          final item = (await readAt(now)).waiting.single;
+          expect(item.hold, PhotosBackupHold.queued, reason: '$now');
+          expect(item.retryAt, isNull);
+        }
+      },
+    );
+
+    test('Retry failed leaves the pause and every wait as they are', () async {
+      await scan(['A', 'B']);
+      await fail('B');
+      final key = await uploading('A');
+      await ledger.deferItem(
+        key,
+        until,
+        ifGeneration: (await ledger.asset(key))!.generation!,
+      );
+      await ledger.pauseForStorage(
+        'dev-1',
+        StorageScope.account,
+        recheckAt: until,
+      );
+      final deferred = (await ledger.asset(key))!;
+      final device = (await ledger.devices()).single;
+      final c = PhotosBackupStatusController(
+        ledger: ledger,
+        deviceId: 'dev-1',
+        now: () => at,
+      );
+      addTearDown(c.dispose);
+      await c.refresh();
+      expect(c.status.value!.failedCount, 1);
+
+      await c.retryFailed();
+
+      expect(await ledger.asset(key), deferred);
+      expect((await ledger.devices()).single, device);
+      final status = c.status.value!;
+      expect(status.failedCount, 0);
+      expect(status.phase, PhotosBackupPhase.paused);
+      expect(status.hold, PhotosBackupHold.storageFullAccount);
+      expect(
+        status.waiting.firstWhere((w) => w.id == 'A|photo').retryAt,
+        until.toLocal(),
+      );
+    });
+
+    test(
+      'a negative or zero limit lists nothing and counts everything',
+      () async {
+        await scan(['A', 'B', 'C']);
+        await fail('A');
+
+        for (final limit in [-1, -100, 0]) {
+          final status = await readAt(at, limit: limit);
+          expect(status.failed, isEmpty, reason: '$limit');
+          expect(status.waiting, isEmpty, reason: '$limit');
+          expect(status.failedCount, 1);
+          expect(status.waitingCount, 2);
+        }
+      },
+    );
+
+    test('a huge limit is held to the most the reader lists', () async {
+      await ledger.recordScan('dev-1', [
+        for (var i = 0; i < photosBackupMaxListRows + 20; i++)
+          _scanned('IMG_$i'),
+      ]);
+
+      final status = await readAt(at, limit: 1 << 40);
+
+      expect(status.waiting, hasLength(photosBackupMaxListRows));
+      expect(status.waitingCount, photosBackupMaxListRows + 20);
+    });
+  });
+
   group('the screen on a real ledger', () {
     late PhotosBackupStatusController controller;
 
@@ -620,11 +883,15 @@ void main() {
       await tester.pump();
     }
 
-    Future<void> setUpLedger(Future<void> Function() fill) async {
+    Future<void> setUpLedger(
+      Future<void> Function() fill, {
+      DateTime? now,
+    }) async {
       await fill();
       controller = PhotosBackupStatusController(
         ledger: ledger,
         deviceId: 'dev-1',
+        now: now == null ? DateTime.now : () => now,
       );
       await controller.refresh();
     }
@@ -725,6 +992,76 @@ void main() {
       );
       expect(find.text('Failed (1)'), findsOneWidget);
       expect(find.text('Retry failed'), findsOneWidget);
+    });
+
+    testWidgets('a full store shows its words and when it looks again', (
+      tester,
+    ) async {
+      final recheck = DateTime(2026, 4, 20, 20, 30);
+      await tester.runAsync(
+        () => setUpLedger(() async {
+          await scan(['A']);
+          await ledger.pauseForStorage(
+            'dev-1',
+            StorageScope.account,
+            recheckAt: recheck.toUtc(),
+          );
+        }, now: DateTime(2026, 4, 20, 14, 30)),
+      );
+      await show(tester);
+
+      expect(
+        find.text('Paused: your storage on the server is full'),
+        findsOneWidget,
+      );
+      expect(find.text('Next try: today at 8:30 PM'), findsOneWidget);
+      expect(find.text('1 item waiting'), findsOneWidget);
+      expect(find.textContaining('up to date'), findsNothing);
+    });
+
+    testWidgets('an interrupted scan after a success is not up to date', (
+      tester,
+    ) async {
+      await tester.runAsync(
+        () => setUpLedger(() async {
+          await scan(['A']);
+          await finish('A');
+          await completedRun();
+          await ledger.startRun(trigger: 'user', at: _t0);
+        }),
+      );
+      await show(tester);
+
+      expect(find.textContaining('up to date'), findsNothing);
+      expect(
+        find.text("Backup has not finished looking at this phone's photos yet"),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('a deferred item says when it may be sent again', (
+      tester,
+    ) async {
+      await tester.runAsync(
+        () => setUpLedger(() async {
+          await scan(['A']);
+          final key = _key('A');
+          await ledger.markHashing(key);
+          await ledger.recordHash(key, blake3: _hash, size: 42);
+          await ledger.markUploading(key);
+          await ledger.deferItem(
+            key,
+            DateTime(2026, 4, 20, 14, 50).toUtc(),
+            ifGeneration: (await ledger.asset(key))!.generation!,
+          );
+        }, now: DateTime(2026, 4, 20, 14, 30)),
+      );
+      await show(tester);
+
+      expect(
+        find.text('Waiting for the server · next try today at 2:50 PM'),
+        findsOneWidget,
+      );
     });
 
     testWidgets('an unreadable ledger says so and offers to read again', (

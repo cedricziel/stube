@@ -20,6 +20,7 @@ final class LedgerStatusSnapshot {
     required this.openRows,
     required this.lastCompletedRun,
     required this.lastRunCompleted,
+    required this.storagePause,
   });
 
   /// Every resource the ledger holds for the device.
@@ -43,13 +44,19 @@ final class LedgerStatusSnapshot {
   /// The newest rows that are neither `done` nor `failed`, at most the requested limit.
   final List<AssetRow> openRows;
 
-  /// When the last run that ran to its end finished, or null when none did or the ledger holds
-  /// several devices (a run is not recorded per device, so it could be another device's).
+  /// When the last run that ran to its end finished (an earlier success stays a fact even when a
+  /// later run was interrupted), or null when none did or the ledger holds several devices (a
+  /// run is not recorded per device, so it could be another device's).
   final DateTime? lastCompletedRun;
 
-  /// Whether the newest ended run ran to its end (no stop reason) and could be this device's.
-  /// Only then did a scan see the whole library; without it nothing says the ledger is complete.
+  /// Whether the newest run, finished or not, ran to its end (ended, no stop reason) and could be
+  /// this device's. Only then did a scan see the whole library: a newer run that was started and
+  /// interrupted means an older success no longer says the ledger is complete.
   final bool lastRunCompleted;
+
+  /// The pause for a full store that the device row holds (schema 2), whether or not its time has
+  /// passed; the caller decides with its clock. Null when there is none.
+  final StoragePause? storagePause;
 
   /// Resources that are not backed up.
   int get notBackedUp => queued + leftOut;
@@ -57,10 +64,14 @@ final class LedgerStatusSnapshot {
 
 const _open = ['pending', 'hashing', 'uploading', 'linking', 'skipped'];
 
+/// The most rows one list may hold, whatever the caller asks for.
+const photosBackupMaxListRows = 500;
+
 /// Scoped reads and the retry for the Backup screen. Every call names a device of this ledger's
 /// account (an unknown one is [LedgerUnknownDevice]); no query reaches another device's rows.
 extension BackupLedgerStatus on BackupLedger {
-  /// The state of [deviceId], with up to [listLimit] rows of each list.
+  /// The state of [deviceId], with up to [listLimit] rows of each list. The limit is held between
+  /// 0 and [photosBackupMaxListRows]: SQLite reads a negative `LIMIT` as no limit at all.
   Future<LedgerStatusSnapshot> readStatus(
     String deviceId, {
     required int listLimit,
@@ -69,6 +80,7 @@ extension BackupLedgerStatus on BackupLedger {
     () => database.transaction(() async {
       final db = database;
       await _requireDevice(db, deviceId);
+      final limit = listLimit.clamp(0, photosBackupMaxListRows);
       final counts = await _counts(db, deviceId);
       final newestFirst = <OrderingTerm Function($AssetsTable)>[
         (a) => OrderingTerm.desc(coalesce([a.takenAt, a.modifiedAt])),
@@ -82,7 +94,7 @@ extension BackupLedgerStatus on BackupLedger {
                       a.deviceId.equals(deviceId) & a.status.equals('failed'),
                 )
                 ..orderBy(newestFirst)
-                ..limit(listLimit))
+                ..limit(limit))
               .get();
       final openRows =
           await (db.select(db.assets)
@@ -90,17 +102,22 @@ extension BackupLedgerStatus on BackupLedger {
                   (a) => a.deviceId.equals(deviceId) & a.status.isIn(_open),
                 )
                 ..orderBy(newestFirst)
-                ..limit(listLimit))
+                ..limit(limit))
               .get();
-      final devices = await db.select(db.devices).get();
-      final run = devices.length == 1
+      final single = (await db.select(db.devices).get()).length == 1;
+      final latest = single
           ? await (db.select(db.runs)
-                  ..where((r) => r.endedAt.isNotNull())
                   ..orderBy([(r) => OrderingTerm.desc(r.id)])
                   ..limit(1))
                 .getSingleOrNull()
           : null;
-      final completed = run != null && run.stopReason == null;
+      final lastGood = single
+          ? await (db.select(db.runs)
+                  ..where((r) => r.endedAt.isNotNull() & r.stopReason.isNull())
+                  ..orderBy([(r) => OrderingTerm.desc(r.id)])
+                  ..limit(1))
+                .getSingleOrNull()
+          : null;
       return LedgerStatusSnapshot(
         total: counts.values.fold(0, (a, b) => a + b),
         done: counts['done'] ?? 0,
@@ -111,10 +128,14 @@ extension BackupLedgerStatus on BackupLedger {
             .fold(0, (sum, s) => sum + (counts[s] ?? 0)),
         failedRows: failedRows,
         openRows: openRows,
-        lastCompletedRun: completed
-            ? DateTime.fromMillisecondsSinceEpoch(run.endedAt!)
-            : null,
-        lastRunCompleted: completed,
+        lastCompletedRun: lastGood == null
+            ? null
+            : DateTime.fromMillisecondsSinceEpoch(lastGood.endedAt!),
+        lastRunCompleted:
+            latest != null &&
+            latest.endedAt != null &&
+            latest.stopReason == null,
+        storagePause: await storagePause(deviceId),
       );
     }),
   );

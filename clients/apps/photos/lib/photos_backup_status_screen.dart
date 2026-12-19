@@ -186,7 +186,12 @@ class _Body extends StatelessWidget {
                   return ListTile(
                     key: ValueKey('photos-backup-waiting-${item.id}'),
                     title: Text(item.name),
-                    subtitle: Text(item.hold.itemLabel),
+                    subtitle: Text(
+                      item.retryAt == null
+                          ? item.hold.itemLabel
+                          : '${item.hold.itemLabel} · next try '
+                                '${_at(context, item.retryAt!, now())}',
+                    ),
                   );
                 },
               ),
@@ -259,7 +264,8 @@ class _Headline extends StatelessWidget {
         children: <Widget>[
           lead,
           if (held &&
-              hold == PhotosBackupHold.serverBusy &&
+              hold != null &&
+              hold.hasNextTry &&
               retryNotBefore != null) ...<Widget>[
             SizedBox(height: tokens.space1),
             Text(

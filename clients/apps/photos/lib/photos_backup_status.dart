@@ -56,6 +56,27 @@ enum PhotosBackupHold {
     needsPerson: true,
   ),
 
+  /// The person's own storage on the server is full (507 with scope `account`).
+  storageFullAccount(
+    'storage-full-account',
+    'Paused: your storage on the server is full',
+    needsPerson: true,
+  ),
+
+  /// The household's storage is full (507 with scope `household`).
+  storageFullHousehold(
+    'storage-full-household',
+    "Paused: the household's storage on the server is full",
+    needsPerson: true,
+  ),
+
+  /// The whole server's storage is full (507 with scope `instance`).
+  storageFullInstance(
+    'storage-full-instance',
+    "Paused: the server's storage is full",
+    needsPerson: true,
+  ),
+
   /// The sign-in was rejected.
   signInRequired(
     'sign-in-required',
@@ -131,6 +152,15 @@ enum PhotosBackupHold {
   /// Whether nothing changes until the person does something. A hold that passes by itself
   /// (the network, the battery, the charger, a busy server) is only mentioned.
   final bool needsPerson;
+
+  /// Whether this hold ends at a time the app knows (the server's wait, a full store's recheck),
+  /// so the screen may say when it asks again.
+  bool get hasNextTry =>
+      this == serverBusy ||
+      this == storageFull ||
+      this == storageFullAccount ||
+      this == storageFullHousehold ||
+      this == storageFullInstance;
 
   /// The hold for a run's stop reason [code], or null when the screen has no words for it.
   static PhotosBackupHold? fromCode(String code) {
@@ -213,11 +243,12 @@ final class PhotosBackupFailedItem {
 
 /// A local item that is not backed up yet, and why.
 final class PhotosBackupWaitingItem {
-  /// An item waiting for [hold].
+  /// An item waiting for [hold], until [retryAt] if that is known.
   const PhotosBackupWaitingItem({
     required this.id,
     required this.name,
     required this.hold,
+    this.retryAt,
   });
 
   /// A stable key for the row.
@@ -228,6 +259,10 @@ final class PhotosBackupWaitingItem {
 
   /// What it waits for.
   final PhotosBackupHold hold;
+
+  /// When the item may be sent again, for a wait the server asked for or the backoff set; null
+  /// when it waits for nothing in time.
+  final DateTime? retryAt;
 }
 
 /// Everything the backup screen shows, read once (mobile-apps 18.1).
