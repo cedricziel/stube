@@ -193,6 +193,7 @@ The widget tests cover the host with a fake webview platform and a fake server (
 - [ ] **Toast** — rename a file to an existing name: the error appears as a Hub notice and is read out by TalkBack and VoiceOver.
 - [ ] **Sign-out and household switch** — with Files open, sign out, then sign in as another account: Files shows only that account's household. Repeat with a household switch.
 - [ ] **Links** — a link in Files that leaves the server opens the platform browser, not the webview.
+- [ ] **Upload files (Android, 25.7)** — tap "Upload files": the system document picker opens with no storage-permission prompt. Pick one file, then several (including one from a cloud provider): each reaches Files and uploads. Cancel: nothing uploads and the button works again. Open the picker, then sign out or switch households from another path and return: nothing uploads. `adb shell dumpsys package <package>` lists no storage or camera permission.
 
 ## Getting an internal Photos build
 
