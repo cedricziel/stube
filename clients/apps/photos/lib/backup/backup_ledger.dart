@@ -153,6 +153,16 @@ final class BackupLedger {
     )..orderBy([(d) => OrderingTerm.asc(d.createdAt)])).get(),
   );
 
+  /// Records the Files folder of [deviceId] (`stube:files:folder:<uuid>` of
+  /// `Photos/<device name>`), the one folder its backup creates files in. A device the
+  /// ledger does not hold is [LedgerUnknownDevice].
+  Future<void> bindRootFolder(String deviceId, String folderId) =>
+      _tx(() async {
+        await _requireDevice(deviceId);
+        await (_db.update(_db.devices)..where((d) => d.id.equals(deviceId)))
+            .write(DevicesCompanion(rootFolderId: Value(folderId)));
+      });
+
   /// Records what a scan of the library saw on [deviceId], newest first.
   ///
   /// A new resource becomes `pending`. A changed `modified_at` makes the

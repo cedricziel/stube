@@ -15,6 +15,7 @@ import 'package:http/http.dart' as http;
 import 'package:photos/backup/backup_ledger.dart';
 import 'package:photos/backup/backup_problem.dart' show StorageScope;
 import 'package:photos/backup/backup_stage.dart';
+import 'package:photos/backup/files_target.dart';
 import 'package:photos/backup/ledger_upload_state_store.dart';
 import 'package:photos/backup/library_identity.dart';
 import 'package:photos/backup/media_store_bridge.dart';
@@ -26,9 +27,11 @@ import 'package:photos/backup/staged_copies.dart';
 import 'package:photos/backup/upload_pipeline.dart';
 import 'package:stube_api/stube_api.dart' show StubeClient;
 import 'package:stube_core/hashing.dart';
+import 'package:stube_core/stube_core.dart' show FilesBackupClient;
 import 'package:stube_core/upload.dart';
 
 import '../../../../packages/stube_core/test/support/fake_upload_server.dart';
+import 'support/fake_files_server.dart';
 import 'support/fake_media_store.dart';
 import 'support/fake_photo_library_platform.dart';
 
@@ -446,6 +449,22 @@ void main() {
     expect((outcome as ItemPaused).reason, 'folder-deleted');
     expect((await row(k)).status, 'linking');
   });
+
+  test(
+    'a_full_store_at_the_link_pauses_with_its_scope_and_keeps_the_row',
+    () async {
+      final k = await seed();
+      linker.answers.add(const LinkStorageFull(StorageScope.instance));
+
+      final outcome = await pipeline().upload(k);
+
+      expect(outcome, isA<ItemStorageFull>());
+      expect((outcome as ItemStorageFull).scope, StorageScope.instance);
+      expect(outcome.recheckAfter, const Duration(hours: 6));
+      expect((await row(k)).status, 'linking');
+      expect(copies.fileFor(k, _hash).existsSync(), isTrue);
+    },
+  );
 
   test('a_refusal_pauses_the_backup_and_keeps_the_item_and_its_copy', () async {
     final k = await seed();
@@ -1081,6 +1100,44 @@ void main() {
       expect(again, isA<ItemBackedUp>());
       expect(creations(), hasLength(2), reason: 'the content was sent again');
       expect((await row(k)).status, 'done');
+    });
+
+    test('a_files_target_that_never_holds_the_claim_is_tried_three_times_and_gives_up', () async {
+      final files = FakeFilesServer();
+      final target = FilesTarget(
+        files: FilesBackupClient(
+          StubeClient(
+            baseUrl: Uri.parse('https://home.example.org'),
+            bearerToken: () => 'tok',
+            httpClient: files.client,
+          ),
+        ),
+        ledger: ledger,
+        deviceId: 'dev-1',
+      );
+      final k = await seed();
+
+      final outcomes = <ItemOutcome>[
+        await pipeline(linkWith: target).upload(k),
+        await pipeline(linkWith: target).upload(k),
+        await pipeline(linkWith: target).upload(k),
+      ];
+
+      expect(outcomes[0], isA<ItemWaiting>());
+      expect(outcomes[1], isA<ItemWaiting>());
+      expect((outcomes[2] as ItemFailed).problem, 'claim-lost');
+      expect((await row(k)).status, 'failed');
+      expect(copies.fileFor(k, _hash).existsSync(), isFalse);
+      expect(
+        files.requests('POST', '/api/files/v1/files'),
+        hasLength(3),
+        reason: 'one link request per attempt, no fourth try',
+      );
+      expect(
+        creations(),
+        hasLength(3),
+        reason: 'the content was sent each time',
+      );
     });
 
     test('a_claim_that_keeps_going_is_given_up_after_the_attempts', () async {

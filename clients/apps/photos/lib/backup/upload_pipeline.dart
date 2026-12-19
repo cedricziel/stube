@@ -73,6 +73,19 @@ final class LinkLater extends LinkResult {
   final Duration? wait;
 }
 
+/// The server has no room (`507`): [scope] says which storage is full. Nothing is wrong
+/// with the item; the run looks again after [recheckAfter].
+final class LinkStorageFull extends LinkResult {
+  /// A full store of [scope].
+  const LinkStorageFull(this.scope, {this.recheckAfter = storageRecheckAfter});
+
+  /// Which quota level is exhausted.
+  final StorageScope scope;
+
+  /// When to look again.
+  final Duration recheckAfter;
+}
+
 /// The backup cannot go on until the person acts (the device folder was deleted, access was
 /// withdrawn). [reason] is a fixed code.
 final class LinkPaused extends LinkResult {
@@ -477,6 +490,9 @@ final class UploadPipeline {
           wait ?? backoff.delay(attempt, jitter: _jitter),
           askedByServer: wait != null,
         );
+      case LinkStorageFull(:final scope, :final recheckAfter):
+        if (await _replaced(key, generation)) return const ItemStale();
+        return ItemStorageFull(scope, recheckAfter);
       case LinkPaused(:final reason):
         if (await _replaced(key, generation)) return const ItemStale();
         return ItemPaused(reason);

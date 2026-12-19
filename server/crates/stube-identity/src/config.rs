@@ -6,7 +6,7 @@ use serde::Deserialize;
 
 pub use crate::authn::ip::ForwardedHeader;
 
-use crate::oauth::clients::APP_CALLBACK_PATH;
+use crate::oauth::clients::{APP_CALLBACK_PATH, APP_GENERAL_CALLBACK_PATH};
 
 /// Who may create households through `POST /api/v1/households`.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
@@ -53,12 +53,22 @@ pub struct IdentityConfig {
 /// [`APP_CALLBACK_PATH`] and are what a single-app section used before the apps
 /// claimed one path each. A section that names no app is refused, so a misspelt
 /// table header does not silently publish nothing.
+///
+/// `deep_links = true` also lists `/app/*` for the General iOS app (mobile-apps
+/// amendment A2); see [`AppLinksConfig::deep_links`].
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(try_from = "RawAppLinks")]
 #[non_exhaustive]
 pub struct AppLinksConfig {
     /// The apps: the `[[app]]` entries first, then the single-platform tables.
     pub apps: Vec<LinkedApp>,
+    /// Whether the Apple association file also lists `/app/*` for the General
+    /// iOS app (the app whose `callback_path` is
+    /// [`APP_GENERAL_CALLBACK_PATH`]), so a household with its own app-link
+    /// domain opens web links in Hub. Off unless set; the Android file and
+    /// every other app are unaffected, because Android binds paths in the
+    /// app's own intent filter.
+    pub deep_links: bool,
 }
 
 /// One signed app and the callback path the app-link host serves it on.
@@ -77,6 +87,8 @@ pub struct LinkedApp {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct RawAppLinks {
+    #[serde(default)]
+    deep_links: bool,
     #[serde(default)]
     android: Vec<AndroidApp>,
     #[serde(default)]
@@ -154,7 +166,20 @@ impl TryFrom<RawAppLinks> for AppLinksConfig {
                 ));
             }
         }
-        Ok(Self { apps })
+        if raw.deep_links
+            && !apps
+                .iter()
+                .any(|app| app.ios.is_some() && app.callback_path == APP_GENERAL_CALLBACK_PATH)
+        {
+            return Err(format!(
+                "deep_links = true needs an iOS app whose callback_path is \
+                 {APP_GENERAL_CALLBACK_PATH}; none is configured"
+            ));
+        }
+        Ok(Self {
+            apps,
+            deep_links: raw.deep_links,
+        })
     }
 }
 
