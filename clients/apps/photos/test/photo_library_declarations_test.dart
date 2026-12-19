@@ -7,6 +7,7 @@
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:photos/photos_send_copy.dart' show photosSaveChannel;
 
 String _read(String path) => File(path).readAsStringSync();
 
@@ -85,7 +86,117 @@ void main() {
     expect(reason!.trim(), isNotEmpty);
     expect(reason, contains('back up'));
     expect(reason, contains('never changes'));
-    expect(plist, isNot(contains('NSPhotoLibraryAddUsageDescription')));
+  });
+
+  test('info_plist_declares_add_only_access_for_save_to_device', () {
+    final plist = _read('ios/Runner/Info.plist');
+    final reason = RegExp(
+      r'<key>NSPhotoLibraryAddUsageDescription</key>\s*<string>([^<]+)</string>',
+    ).firstMatch(plist)?.group(1);
+
+    expect(reason, isNotNull);
+    expect(reason, contains('you choose to save'));
+    expect(reason, contains('does not read your library'));
+  });
+
+  test('save_to_device_native_code_is_all_or_nothing_and_add_only', () {
+    final swift = _read('ios/Runner/PhotoLibrarySaver.swift');
+    final kotlin = _read(
+      'android/app/src/main/kotlin/dev/stube/photos/PhotoSaver.kt',
+    );
+
+    // iOS adds the file as the original resource, under add-only access, and never asks to
+    // read; the optional-returning image request that gal force-unwrapped is not used.
+    expect(swift, contains('.addOnly'));
+    expect(swift, isNot(contains('.readWrite')));
+    expect(swift, contains('PHAssetCreationRequest.forAsset()'));
+    expect(swift, contains('addResource(with: .photo, fileURL: url'));
+    expect(swift, isNot(contains('creationRequestForAssetFromImage')));
+    expect(
+      swift,
+      isNot(RegExp(r'\)!\s')),
+      reason: 'no force unwrap of a result',
+    );
+
+    // Android inserts pending, streams, forces the bytes to disk, closes, and only then
+    // publishes; any failure, a failed sync included, deletes the row. A sync error is never
+    // swallowed, or a delayed ENOSPC or EIO would publish a truncated photo.
+    final pending = kotlin.indexOf('IS_PENDING, 1');
+    final streamed = kotlin.indexOf('input.copyTo(out)');
+    final synced = kotlin.indexOf('sync(out)');
+    final closed = kotlin.indexOf('output.use');
+    final published = kotlin.indexOf('if (!publish())');
+    final discarded = kotlin.indexOf('runCatching { discard() }');
+    expect(pending, isNonNegative);
+    expect(closed, greaterThan(pending));
+    expect(streamed, greaterThan(closed));
+    expect(synced, greaterThan(streamed));
+    expect(published, greaterThan(synced));
+    expect(discarded, greaterThan(published));
+    expect(kotlin, contains('IS_PENDING, 0'));
+    expect(kotlin, contains('resolver.delete(uri'));
+    expect(kotlin, isNot(RegExp(r'runCatching\s*\{[^}]*sync')));
+    expect(kotlin, isNot(contains('.fd.sync()) }')));
+  });
+
+  test('save_to_device_dart_and_native_sides_share_one_channel', () {
+    final channel = photosSaveChannel.name;
+
+    expect(_read('ios/Runner/PhotoLibrarySaver.swift'), contains('"$channel"'));
+    expect(
+      _read('android/app/src/main/kotlin/dev/stube/photos/PhotoSavePlugin.kt'),
+      contains('"$channel"'),
+    );
+    expect(
+      _read('ios/Runner/AppDelegate.swift'),
+      contains('PhotoSaveChannel.register'),
+    );
+  });
+
+  test('android_save_is_an_engine_scoped_plugin_that_releases_its_worker', () {
+    const dir = 'android/app/src/main/kotlin/dev/stube/photos';
+    final plugin = _read('$dir/PhotoSavePlugin.kt');
+    final activity = _read('$dir/MainActivity.kt');
+
+    // Registered next to the library bridge, not from the activity's own state.
+    expect(
+      activity,
+      contains('flutterEngine.plugins.add(MediaStoreBridgePlugin())'),
+    );
+    expect(activity, contains('flutterEngine.plugins.add(PhotoSavePlugin())'));
+    expect(
+      activity,
+      contains('flutterEngine.plugins.add(StagingSpacePlugin())'),
+    );
+    expect(plugin, contains('FlutterPlugin'));
+
+    // Created on attach, released on detach: handler cleared, worker shut down, no late reply.
+    final attached = plugin.indexOf('onAttachedToEngine');
+    final detached = plugin.indexOf('onDetachedFromEngine');
+    expect(attached, isNonNegative);
+    expect(detached, greaterThan(attached));
+    expect(
+      plugin.indexOf('Executors.newSingleThreadExecutor()'),
+      greaterThan(attached),
+    );
+    expect(
+      plugin.indexOf('Executors.newSingleThreadExecutor()'),
+      lessThan(detached),
+    );
+    final release = plugin.substring(detached);
+    expect(release, contains('setMethodCallHandler(null)'));
+    expect(release, contains('worker?.shutdown()'));
+    expect(plugin, contains('if (detached) return@post'));
+    expect(
+      _read('ios/Runner.xcodeproj/project.pbxproj'),
+      contains('PhotoLibrarySaver.swift in Sources'),
+    );
+  });
+
+  test('android_manifest_adds_no_write_permission_for_save_to_device', () {
+    final manifest = _read('android/app/src/main/AndroidManifest.xml');
+
+    expect(manifest, isNot(contains('WRITE_EXTERNAL_STORAGE')));
   });
 
   test('info_plist_stops_the_automatic_limited_access_alert', () {
