@@ -1,5 +1,7 @@
 import 'dart:io';
 
+import 'package:drift/drift.dart'
+    show ApplyInterceptor, QueryExecutor, QueryInterceptor;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:photos/import/import_groups.dart';
@@ -129,6 +131,79 @@ void main() {
     );
   });
   tearDown(() => queue.close());
+
+  group('the status of a group is one snapshot', () {
+    // Runs [afterFirstRead] once, after the first select on the items has
+    // answered and before it is handed back, and counts those selects.
+    Future<(ImportQueue, _ItemReads)> watched() async {
+      final reads = _ItemReads();
+      final q = await openQueue(
+        executor: NativeDatabase.memory().interceptWith(reads),
+        newKey: countingKeys(),
+      );
+      return (q, reads);
+    }
+
+    test('parts_and_batch_come_from_the_same_read', () async {
+      final (q, reads) = await watched();
+      addTearDown(q.close);
+      await batch(q);
+      for (final (id, group, part) in [
+        ('a', 'other', 'single'),
+        ('still', 'g', 'still'),
+        ('plain', null, 'single'),
+        ('motion', 'g', 'motion'),
+      ]) {
+        await q.addItem(
+          id: id,
+          batchId: 'b1',
+          groupId: group,
+          part: part,
+          stagedName: '$id.bin',
+          displayName: 'IMG_$id',
+          mediaType: 'image/heic',
+          size: 5,
+        );
+      }
+      await batch(q, id: 'b2');
+      await q.addItem(
+        id: 'elsewhere',
+        batchId: 'b2',
+        groupId: 'g',
+        part: 'still',
+        stagedName: 'e.bin',
+        displayName: 'IMG_e',
+        mediaType: 'image/heic',
+        size: 5,
+      );
+      await q.database.customStatement(
+        "UPDATE import_item SET state = 'done' WHERE id = 'still'",
+      );
+      // The clip changes the moment after the batch was read.
+      reads.afterFirst = () => q.database.customStatement(
+        "UPDATE import_item SET state = 'held', reason = 'unreadable' "
+        "WHERE id = 'motion'",
+      );
+      reads.count = 0;
+
+      final status = await ImportGroups(q).status('b1', 'g');
+
+      expect(reads.count, 1, reason: 'the batch is read once');
+      expect([for (final p in status.parts) p.id], ['still', 'motion']);
+      expect([for (final p in status.parts) p.state], ['done', 'staged']);
+      for (final p in status.parts) {
+        expect(
+          status.batchItems.firstWhere((i) => i.id == p.id),
+          p,
+          reason: 'the same row in both',
+        );
+      }
+      expect((status.isDone, status.needsAttention), (false, false));
+      // The next status sees the change, as one whole snapshot again.
+      final next = await ImportGroups(q).status('b1', 'g');
+      expect(next.needsAttention, isTrue);
+    });
+  });
 
   group('a clip is never album work', () {
     setUp(() => queue.changeAlbum('b1', albumId: 'alb1', albumRole: 'owner'));
@@ -390,9 +465,13 @@ void main() {
         expect(out.result, LinkResult.stale);
         expect(server.sent, isEmpty, reason: 'nothing is sent on a stale plan');
         expect((await row('still')).displayName, before['still']);
-        if (name != 'a_part_restaged' && name != 'a_name_changed') {
-          expect((await row('motion')).displayName, before['motion']);
-        }
+        // The clip's name is the stored one in every case but the one that
+        // changed it itself: the plan's rename was not applied to it.
+        expect(
+          (await row('motion')).displayName,
+          name == 'a_name_changed' ? 'IMG_9.MOV' : before['motion'],
+          reason: 'a rejected plan renames no part',
+        );
       });
     }
 
@@ -652,4 +731,25 @@ void main() {
       expect(server.sent.map((s) => s.body['blob']), [motionHash, stillHash]);
     });
   });
+}
+
+final class _ItemReads extends QueryInterceptor {
+  int count = 0;
+  Future<void> Function()? afterFirst;
+
+  @override
+  Future<List<Map<String, Object?>>> runSelect(
+    QueryExecutor executor,
+    String statement,
+    List<Object?> args,
+  ) async {
+    final rows = await super.runSelect(executor, statement, args);
+    if (statement.contains('FROM "import_item"')) {
+      count++;
+      final hook = afterFirst;
+      afterFirst = null;
+      if (hook != null) await hook();
+    }
+    return rows;
+  }
 }
