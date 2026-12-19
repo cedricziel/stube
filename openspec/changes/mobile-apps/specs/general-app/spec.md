@@ -98,6 +98,20 @@ The signed-in page SHALL offer Sign out. After a confirmation that can be cancel
 - **WHEN** the sign-out is blocked by the account lock or cannot delete the secret
 - **THEN** the session stays signed in and the cookie store is not touched
 
+### Requirement: Refresh the household apps from Settings
+
+Settings → Modules SHALL offer “Refresh apps” even when no app is enabled. While the household list is loading, the action SHALL indicate progress and accept no second request. The result SHALL update both the rows and the destinations using the same access checks as a foreground refresh.
+
+#### Scenario: An app was enabled while Hub was open
+
+- **WHEN** a member chooses Refresh apps after a household admin turns on an app
+- **THEN** the app appears in the list and its navigation entry is available on return to the tabs
+
+#### Scenario: Access changed
+
+- **WHEN** the server refuses a manual refresh with 403
+- **THEN** the list closes, the old actions disappear and Hub offers sign-in again
+
 ### Requirement: Navigation comes from ClientSurface
 
 The General app SHALL build its destinations from the `surface.nav` entries of the modules returned by `GET /api/v1/household/modules`, and SHALL refresh them when the app returns to the foreground or the person retries. Window width SHALL pick the layout: the bottom bar with the existing "More" overflow when compact, a navigation rail when wide. Resizing SHALL preserve the selected destination, module route, and back stack.
