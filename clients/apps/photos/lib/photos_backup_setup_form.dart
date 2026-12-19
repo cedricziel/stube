@@ -1,0 +1,440 @@
+import 'package:material_ui/material_ui.dart';
+import 'package:stube_ui/stube_ui.dart';
+
+import 'backup/account_scope.dart';
+import 'backup/backup_policy.dart';
+
+/// What the setup form asks its caller to count (mobile-apps 17.1): the items a backup of
+/// [scope] would cover, from [since] on.
+final class BackupSetupCountRequest {
+  /// A question about [scope], from [since] (null: all time), with or without videos.
+  const BackupSetupCountRequest({
+    required this.scope,
+    required this.since,
+    required this.includeVideos,
+  });
+
+  /// The account the count is for. A reply for another scope is never shown.
+  final AccountScope scope;
+
+  /// The start of the range, the beginning of a local day, or null for the whole library.
+  final DateTime? since;
+
+  /// Whether videos count.
+  final bool includeVideos;
+}
+
+/// What the person confirmed in the setup form.
+final class BackupSetupChoice {
+  /// A confirmed choice.
+  const BackupSetupChoice({
+    required this.deviceName,
+    required this.policy,
+    required this.since,
+  });
+
+  /// The device folder name, trimmed: the backup goes to `Photos/<deviceName>`.
+  final String deviceName;
+
+  /// The network, power and video policy.
+  final BackupPolicy policy;
+
+  /// Back up from this local day on, or null for all time.
+  final DateTime? since;
+}
+
+/// How many items a backup would cover, asked of the caller; a failure is "could not be counted".
+typedef BackupSetupCounter = Future<int> Function(
+  BackupSetupCountRequest request,
+);
+
+/// The setup form of a new backup device (mobile-apps 17.1, D6, D7): the device folder name the
+/// person confirms, the policy (defaults of D7), where the backup starts and how many items that
+/// is, and a way to skip.
+///
+/// It reads nothing and writes nothing: the caller supplies [countItems] and [onSubmit].
+/// [countItems] is null while Photos may not read the library, and then nothing is asked and no
+/// number is shown. Counts arrive later; one that answers a question since replaced (another date,
+/// the videos setting, another account) is dropped. A submit runs once: the form stays locked while
+/// it is under way and after it succeeded. A change of [scope] starts the form over, with the
+/// defaults and [suggestedDeviceName], and ignores what the previous account's calls answer.
+///
+/// It is a page body: put it under a `Scaffold`.
+class PhotosBackupSetupForm extends StatefulWidget {
+  /// Creates the form for [scope].
+  const PhotosBackupSetupForm({
+    required this.scope,
+    required this.suggestedDeviceName,
+    required this.countItems,
+    required this.onSubmit,
+    required this.onSkip,
+    this.now = DateTime.now,
+    super.key,
+  });
+
+  /// The account the device is set up for.
+  final AccountScope scope;
+
+  /// The platform's device name to confirm or edit; empty when there is none to offer.
+  final String suggestedDeviceName;
+
+  /// Counts the items of a range; null while the library may not be read.
+  final BackupSetupCounter? countItems;
+
+  /// Sets the device up as chosen. A throw or a failed future shows "could not be set up".
+  final Future<void> Function(BackupSetupChoice choice) onSubmit;
+
+  /// The person leaves without setting backup up.
+  final VoidCallback onSkip;
+
+  /// The current time; "today" is its local day.
+  final DateTime Function() now;
+
+  @override
+  State<PhotosBackupSetupForm> createState() => _PhotosBackupSetupFormState();
+}
+
+enum _From { today, allTime }
+
+sealed class _Count {
+  const _Count();
+}
+
+final class _CountUnavailable extends _Count {
+  const _CountUnavailable();
+}
+
+final class _Counting extends _Count {
+  const _Counting();
+}
+
+final class _Counted extends _Count {
+  const _Counted(this.items);
+  final int items;
+}
+
+final class _CountFailed extends _Count {
+  const _CountFailed();
+}
+
+class _PhotosBackupSetupFormState extends State<PhotosBackupSetupForm> {
+  static const _months = [
+    'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', //
+    'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec', //
+  ];
+
+  final _name = TextEditingController();
+  late DateTime _today;
+  var _cellular = CellularUse.never;
+  var _pauseOnBatterySaver = true;
+  var _onlyWhileCharging = false;
+  var _includeVideos = true;
+  var _from = _From.today;
+  _Count _count = const _CountUnavailable();
+  var _countGeneration = 0;
+  var _epoch = 0;
+  var _submitting = false;
+  var _submitted = false;
+  var _submitFailed = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _start();
+  }
+
+  @override
+  void didUpdateWidget(PhotosBackupSetupForm old) {
+    super.didUpdateWidget(old);
+    if (old.scope != widget.scope) {
+      _epoch++;
+      _start();
+    } else if ((old.countItems == null) != (widget.countItems == null)) {
+      _startCount();
+    }
+  }
+
+  @override
+  void dispose() {
+    _name.dispose();
+    super.dispose();
+  }
+
+  /// Puts the form in its D7 defaults for the current scope and asks for the first count.
+  void _start() {
+    final now = widget.now();
+    _today = DateTime(now.year, now.month, now.day);
+    _name.text = widget.suggestedDeviceName;
+    _cellular = CellularUse.never;
+    _pauseOnBatterySaver = true;
+    _onlyWhileCharging = false;
+    _includeVideos = true;
+    _from = _From.today;
+    _submitting = false;
+    _submitted = false;
+    _submitFailed = false;
+    _startCount();
+  }
+
+  DateTime? get _since => _from == _From.today ? _today : null;
+
+  void _startCount() {
+    final generation = ++_countGeneration;
+    final count = widget.countItems;
+    if (count == null) {
+      _count = const _CountUnavailable();
+      return;
+    }
+    _count = const _Counting();
+    final request = BackupSetupCountRequest(
+      scope: widget.scope,
+      since: _since,
+      includeVideos: _includeVideos,
+    );
+    Future<int> answer;
+    try {
+      answer = count(request);
+    } on Object {
+      answer = Future<int>.error(StateError('count failed'));
+    }
+    answer
+        .then<_Count>(_Counted.new, onError: (Object _) => const _CountFailed())
+        .then((result) {
+          if (!mounted || generation != _countGeneration) return;
+          setState(() => _count = result);
+        });
+  }
+
+  void _recount() => setState(_startCount);
+
+  String? get _trimmedName {
+    final name = _name.text.trim();
+    return name.isEmpty ? null : name;
+  }
+
+  bool get _nameHasSlash => _name.text.contains('/');
+
+  bool get _valid => _trimmedName != null && !_nameHasSlash;
+
+  bool get _locked => _submitting || _submitted;
+
+  String _day(DateTime d) => '${d.day} ${_months[d.month - 1]} ${d.year}';
+
+  Future<void> _submit() async {
+    if (_locked || !_valid) return;
+    final epoch = _epoch;
+    setState(() {
+      _submitting = true;
+      _submitFailed = false;
+    });
+    var ok = true;
+    try {
+      await widget.onSubmit(
+        BackupSetupChoice(
+          deviceName: _trimmedName!,
+          policy: BackupPolicy(
+            cellular: _cellular,
+            pauseOnBatterySaver: _pauseOnBatterySaver,
+            onlyWhileCharging: _onlyWhileCharging,
+            includeVideos: _includeVideos,
+          ),
+          since: _since,
+        ),
+      );
+    } on Object {
+      ok = false;
+    }
+    if (!mounted || epoch != _epoch) return;
+    setState(() {
+      _submitting = false;
+      _submitted = ok;
+      _submitFailed = !ok;
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = Theme.of(context).extension<StubeTokens>()!;
+    final text = Theme.of(context).textTheme;
+    final locked = _locked;
+    return StubeActionPage(
+      body: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          Text('Set up backup', style: text.headlineSmall),
+          SizedBox(height: tokens.space4),
+          TextField(
+            key: const ValueKey('photos-backup-setup-name'),
+            controller: _name,
+            enabled: !locked,
+            textInputAction: TextInputAction.done,
+            onChanged: (_) => setState(() {}),
+            decoration: InputDecoration(
+              labelText: 'Device name',
+              errorText: _nameHasSlash ? 'A name cannot contain “/”.' : null,
+            ),
+          ),
+          if (_valid) ...<Widget>[
+            SizedBox(height: tokens.space2),
+            Text(
+              'Your photos are saved in this folder on your server:',
+              style: text.bodySmall,
+            ),
+            Text('Photos/${_trimmedName!}', style: text.bodyMedium),
+          ],
+          RadioGroup<CellularUse>(
+            groupValue: _cellular,
+            onChanged: (value) {
+              if (!locked && value != null) setState(() => _cellular = value);
+            },
+            child: StubeSettingsGroup(
+              title: 'Network',
+              children: <Widget>[
+                for (final (value, label) in const [
+                  (CellularUse.never, 'Wi-Fi only'),
+                  (CellularUse.photos, 'Wi-Fi and mobile data for photos'),
+                  (
+                    CellularUse.photosAndVideos,
+                    'Wi-Fi and mobile data for photos and videos',
+                  ),
+                ])
+                  RadioListTile<CellularUse>(
+                    value: value,
+                    enabled: !locked,
+                    title: Text(label),
+                  ),
+              ],
+            ),
+          ),
+          StubeSettingsGroup(
+            title: 'Power and videos',
+            children: <Widget>[
+              StubeSwitchTile(
+                title: 'Pause on battery saver',
+                value: _pauseOnBatterySaver,
+                onChanged: locked
+                    ? null
+                    : (v) => setState(() => _pauseOnBatterySaver = v),
+              ),
+              StubeSwitchTile(
+                title: 'Only while charging',
+                value: _onlyWhileCharging,
+                onChanged: locked
+                    ? null
+                    : (v) => setState(() => _onlyWhileCharging = v),
+              ),
+              StubeSwitchTile(
+                title: 'Include videos',
+                value: _includeVideos,
+                onChanged: locked
+                    ? null
+                    : (v) => setState(() {
+                        _includeVideos = v;
+                        _startCount();
+                      }),
+              ),
+            ],
+          ),
+          RadioGroup<_From>(
+            groupValue: _from,
+            onChanged: (value) {
+              if (locked || value == null || value == _from) return;
+              setState(() {
+                _from = value;
+                _startCount();
+              });
+            },
+            child: StubeSettingsGroup(
+              title: 'Back up from',
+              children: <Widget>[
+                RadioListTile<_From>(
+                  key: const ValueKey('photos-backup-setup-from-today'),
+                  value: _From.today,
+                  enabled: !locked,
+                  title: Text('From today (${_day(_today)})'),
+                ),
+                RadioListTile<_From>(
+                  key: const ValueKey('photos-backup-setup-from-all'),
+                  value: _From.allTime,
+                  enabled: !locked,
+                  title: const Text('All time'),
+                ),
+              ],
+            ),
+          ),
+          Padding(
+            padding: EdgeInsets.symmetric(horizontal: tokens.space4),
+            child: _CountLine(
+              count: _count,
+              since: _since,
+              day: _day,
+              onAgain: locked ? null : _recount,
+            ),
+          ),
+          if (_submitFailed) ...<Widget>[
+            SizedBox(height: tokens.space4),
+            const StubeMessageBlock.error(
+              message: 'Backup could not be set up. Check the details and try again.',
+            ),
+          ],
+        ],
+      ),
+      actions: <Widget>[
+        FilledButton(
+          key: const ValueKey('photos-backup-setup-submit'),
+          onPressed: locked || !_valid ? null : _submit,
+          child: const Text('Set up backup'),
+        ),
+        TextButton(
+          key: const ValueKey('photos-backup-setup-skip'),
+          onPressed: _submitting ? null : widget.onSkip,
+          child: const Text('Skip for now'),
+        ),
+      ],
+    );
+  }
+}
+
+class _CountLine extends StatelessWidget {
+  const _CountLine({
+    required this.count,
+    required this.since,
+    required this.day,
+    required this.onAgain,
+  });
+
+  final _Count count;
+  final DateTime? since;
+  final String Function(DateTime) day;
+  final VoidCallback? onAgain;
+
+  @override
+  Widget build(BuildContext context) => switch (count) {
+    _CountUnavailable() => const StubeMessageBlock.info(
+      message: 'Counts appear once Photos may read your library.',
+    ),
+    _Counting() => Semantics(liveRegion: true, child: const Text('Counting…')),
+    _CountFailed() => Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: <Widget>[
+        const StubeMessageBlock.error(
+          message: 'The items could not be counted.',
+        ),
+        TextButton(
+          key: const ValueKey('photos-backup-setup-count-again'),
+          onPressed: onAgain,
+          child: const Text('Count again'),
+        ),
+      ],
+    ),
+    _Counted(:final items) => Semantics(
+      liveRegion: true,
+      child: Text(switch ((items, since)) {
+        (0, final DateTime d) => 'Nothing to back up from ${day(d)} yet.',
+        (0, null) => 'Nothing to back up yet.',
+        (_, final DateTime d) => '$items items from ${day(d)}',
+        (_, null) => '$items items, all time',
+      }),
+    ),
+  };
+}
