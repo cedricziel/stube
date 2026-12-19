@@ -34,6 +34,9 @@ import '../signed_in_page.dart';
 import '../universal_link.dart';
 import '../web_session_cleanup.dart';
 import 'hosted_module_page.dart';
+import 'native_module_mount.dart';
+import 'native_module_page.dart';
+import 'native_modules.dart';
 import 'web_module_mount.dart';
 
 /// What General shows for a signed-in account: the household's modules as destinations, sorted
@@ -63,6 +66,7 @@ class ModuleShell extends StatefulWidget {
     this.sharedUploads,
     this.shareUpload,
     this.saveDialog,
+    this.nativeModules = hubNativeModules,
     super.key,
   });
 
@@ -118,6 +122,10 @@ class ModuleShell extends StatefulWidget {
   /// Where a hosted module saves a downloaded file; null leaves `ctx.objects.save` unavailable.
   final SaveDialog? saveDialog;
 
+  /// The modules compiled into the app, by module id; a module in it is shown natively when the
+  /// server's contract admits it (amendment A21), every other module as above.
+  final Map<String, NativeModuleFactory> nativeModules;
+
   @override
   State<ModuleShell> createState() => _ModuleShellState();
 }
@@ -159,6 +167,13 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
 
   /// The web mount of each hosted module for this account and household.
   final _mounts = <String, WebModuleMount>{};
+
+  /// The native mount of each compiled-in module for this account and household.
+  final _nativeMounts = <String, NativeModuleMount>{};
+
+  /// The native modules the person has opened since the household was loaded; a native page is
+  /// built, and starts reading, only from its first visit and is then kept alive.
+  final _visitedNative = <String>{};
 
   /// The running tasks of the hosted modules of this household, shown above the navigation.
   ///
@@ -225,7 +240,9 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
 
   /// What the app runs [module] as right now: web only while its bundle is mounted.
   ModuleHostMode _hostModeOf(ModuleItem module) =>
-      _mounts[module.id]?.mode ?? ModuleHostMode.browser;
+      _mounts[module.id]?.mode ??
+      _nativeMounts[module.id]?.mode ??
+      ModuleHostMode.browser;
 
   WebModuleMount _mountFor(String id) {
     final existing = _mounts[id];
@@ -242,6 +259,21 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
       openProgress: _openProgress,
       saveDialog: widget.saveDialog,
       isBusy: () => _hasRunningTask(id),
+    )..addListener(_mountChanged);
+  }
+
+  NativeModuleMount _nativeMountFor(String id) {
+    final existing = _nativeMounts[id];
+    if (existing != null && !existing.retired) return existing;
+    return _nativeMounts[id] = NativeModuleMount(
+      moduleId: id,
+      session: widget.session,
+      httpClient: widget.httpClient,
+      factories: [widget.nativeModules[id]!],
+      onToast: _toast,
+      onAuthenticationFailure: _endSession,
+      onSignInAgain: widget.onSignInAgain,
+      openProgress: _openProgress,
     )..addListener(_mountChanged);
   }
 
@@ -296,6 +328,13 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
     for (final id in [..._mounts.keys]) {
       if (ids != null && !ids.contains(id)) continue;
       final mount = _mounts.remove(id)!;
+      mount.removeListener(_mountChanged);
+      mount.retire(notify: false);
+    }
+    _visitedNative.removeWhere((id) => ids == null || ids.contains(id));
+    for (final id in [..._nativeMounts.keys]) {
+      if (ids != null && !ids.contains(id)) continue;
+      final mount = _nativeMounts.remove(id)!;
       mount.removeListener(_mountChanged);
       mount.retire(notify: false);
     }
@@ -878,7 +917,7 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
     // A module that is no longer a destination (turned off) leaves no web page behind.
     _retireMounts(
       ids: {
-        for (final id in _mounts.keys)
+        for (final id in [..._mounts.keys, ..._nativeMounts.keys])
           if (!found.any((m) => m.id == id)) id,
       },
       notify: false,
@@ -984,14 +1023,34 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
     final covered = _signingOut || _switching != null;
     bool hosted(ModuleDestination module) =>
         widget.loadHostPage != null && _webModules.contains(module.id);
+    bool native(ModuleDestination module) =>
+        widget.nativeModules.containsKey(module.id);
+    if (_open != _settingsId && widget.nativeModules.containsKey(_open)) {
+      _visitedNative.add(_open);
+    }
+    bool visited(ModuleDestination module) =>
+        native(module) && _visitedNative.contains(module.id);
     final destinations = <StubeDestination>[
       for (final module in modules)
         StubeDestination(
           label: module.name,
           icon: module.icon,
           // A hosted module's webview stays mounted while another destination is open.
-          keepAlive: hosted(module),
-          page: hosted(module)
+          // Constant, so the pages keep one place in the tree while one is built or dropped.
+          keepAlive: hosted(module) || native(module),
+          page: native(module)
+              ? covered || !visited(module)
+                    ? const SizedBox.shrink()
+                    : NativeModulePage(
+                        key: ValueKey<String>(module.id),
+                        mount: _nativeMountFor(module.id),
+                        module: byId[module.id]!,
+                        serverName: widget.session.server.info.name,
+                        serverOrigin: widget.session.server.origin,
+                        openInBrowser: widget.openInBrowser,
+                        onSignInAgain: widget.onSignInAgain,
+                      )
+              : hosted(module)
               ? covered
                     ? const SizedBox.shrink()
                     : HostedModulePage(

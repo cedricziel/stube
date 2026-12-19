@@ -151,6 +151,20 @@ Previous and Next SHALL be buttons with accessible names. The viewer SHALL annou
 - **WHEN** the person swipes horizontally at 1x zoom
 - **THEN** the viewer moves to the adjacent still, and while zoomed the same drag pans the image and does not navigate
 
+### Requirement: Zoom without a pointer
+
+The shared Library viewer in Hub and Photos SHALL let a person activate a loaded photo with Enter or Space while it has keyboard focus, or with the screen reader tap action. Activation SHALL zoom to 2x around the centre at 1x and reset any zoom to 1x, without fetching another rendition or changing focus. A held key SHALL NOT toggle repeatedly.
+
+#### Scenario: Activate the photo without a pointer
+
+- **WHEN** a person focuses the loaded photo, presses Enter, then presses Space
+- **THEN** the preview zooms to 2x and returns to 1x with focus on the same photo and no further request
+
+#### Scenario: Zoom with a screen reader
+
+- **WHEN** a person activates the photo through its accessibility action
+- **THEN** the preview zooms and offers reset through the same action, and losing access removes the action with the photo
+
 ### Requirement: Zoom is capped at 2x of the preview rendition
 
 The viewer SHALL support pinch and double-tap zoom up to 2x of the preview rendition and SHALL NOT fetch the original at any scale. Double-tap or a labeled Reset control SHALL restore 1x; Reset SHALL appear and be announced only while the scale is above 1x. Navigating SHALL reset zoom. The original past 2x remains with mobile-apps task 20.1, which replaces this cap and reuses this viewer.

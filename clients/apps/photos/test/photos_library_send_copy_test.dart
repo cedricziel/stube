@@ -12,6 +12,7 @@ import 'package:stube_photos/stube_photos.dart';
 import 'package:stube_ui/stube_ui.dart';
 
 import 'support/app_fixture.dart';
+import 'support/jpeg_metadata_fixture.dart';
 import 'support/send_copy_fixture.dart';
 
 const _assetUuid = '018f0f3e-8b2a-7c11-9a4d-000000000001';
@@ -473,6 +474,202 @@ void main() {
       expect(stale.existsSync(), isFalse);
     },
   );
+
+  group('remove metadata', () {
+    final remove = find.byKey(
+      const ValueKey('photos-send-copy-remove-metadata'),
+    );
+
+    Future<void> ask(WidgetTester tester) async {
+      await tester.tap(find.byTooltip('Send copy'));
+      await tester.pump();
+    }
+
+    Future<void> confirm(WidgetTester tester) async {
+      await tester.tap(find.byKey(const ValueKey('photos-send-copy-confirm')));
+      await tester.pump();
+    }
+
+    testWidgets(
+      'the choice is labelled JPEG only, off, and the question stays as before',
+      (tester) async {
+        await open(tester);
+
+        await ask(tester);
+
+        expect(remove, findsOneWidget);
+        expect(find.text('Remove metadata (JPEG only)'), findsOneWidget);
+        expect(tester.widget<StubeSwitchTile>(remove).value, isFalse);
+        expect(
+          find.textContaining('sends the original file, unchanged'),
+          findsOneWidget,
+        );
+        expect(find.text(photosRemoveMetadataQuestion), findsNothing);
+        expect(originalRequests(), 0);
+      },
+    );
+
+    testWidgets(
+      'on a small screen at a large text size the explanation scrolls to the buttons',
+      (tester) async {
+        tester.view.physicalSize = const Size(320, 480);
+        tester.view.devicePixelRatio = 1;
+        tester.platformDispatcher.textScaleFactorTestValue = 2;
+        addTearDown(tester.view.reset);
+        addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+        await open(tester);
+        await ask(tester);
+
+        await tester.ensureVisible(remove);
+        // The row is taller than the screen at this size, so its centre is out of reach.
+        await tester.tapAt(tester.getTopLeft(remove) + const Offset(24, 24));
+        await tester.pump();
+        expect(tester.widget<StubeSwitchTile>(remove).value, isTrue);
+
+        final confirmButton = find.byKey(
+          const ValueKey('photos-send-copy-confirm'),
+        );
+        await tester.ensureVisible(confirmButton);
+        await tester.pump();
+        expect(confirmButton, findsOneWidget);
+        expect(
+          tester.getRect(confirmButton).bottom,
+          lessThanOrEqualTo(tester.view.physicalSize.height),
+          reason: 'the button can be scrolled into view',
+        );
+        expect(tester.takeException(), isNull, reason: 'nothing overflows');
+        expect(find.text(photosRemoveMetadataQuestion), findsOneWidget);
+      },
+    );
+
+    testWidgets(
+      'turning it on says what is removed, what is kept and what stays visible',
+      (tester) async {
+        await open(tester);
+        await ask(tester);
+
+        await tester.tap(remove);
+        await tester.pump();
+
+        expect(find.text(photosRemoveMetadataQuestion), findsOneWidget);
+        for (final word in [
+          'where and when it was taken',
+          'who took it',
+          'camera and its settings',
+          'caption or rating',
+          'orientation',
+          'stays visible',
+          'supported JPEG photos only',
+          'HEIC',
+          'motion clip',
+          'depth map',
+          'HDR gain map',
+          'colour profile',
+          'nothing is sent',
+        ]) {
+          expect(photosRemoveMetadataQuestion, contains(word));
+        }
+        expect(originalRequests(), 0);
+        expect(sharer.shared, isEmpty);
+      },
+    );
+
+    testWidgets(
+      'on, a rewritten JPEG without metadata is shared and the original is not',
+      (tester) async {
+        final source = leaky(jpegBaseline420, orientation: 6);
+        original = (_) async =>
+            http.StreamedResponse(Stream.value(source), 200);
+        await open(tester);
+        await ask(tester);
+        await tester.tap(remove);
+        await tester.pump();
+
+        await confirm(tester);
+        await settleOrFail(
+          tester,
+          done: () => sharer.shared.isNotEmpty,
+          what: 'the share sheet to open',
+        );
+        await settleOrFail(
+          tester,
+          done: () => find
+              .byKey(const ValueKey('photos-send-copy-panel'))
+              .evaluate()
+              .isEmpty,
+          what: 'the send to end',
+        );
+
+        final offered = Uint8List.fromList(sharer.shared.single.bytes);
+        expect(offered, isNot(source));
+        expect(leaks(offered), isEmpty);
+        expect(exifOrientationOf(offered), 6);
+        expect(originalRequests(), 1);
+        expect(Directory('${root.path}/stube-send-copy').listSync(), isEmpty);
+      },
+    );
+
+    testWidgets(
+      'the choice is forgotten: the next send asks again with it off',
+      (tester) async {
+        await open(tester);
+        await ask(tester);
+        await tester.tap(remove);
+        await tester.pump();
+        await tester.tap(find.byKey(const ValueKey('photos-send-copy-back')));
+        await tester.pump();
+
+        await ask(tester);
+
+        expect(tester.widget<StubeSwitchTile>(remove).value, isFalse);
+      },
+    );
+
+    testWidgets('a photo that cannot be rewritten says so and sends nothing', (
+      tester,
+    ) async {
+      await open(tester);
+      await ask(tester);
+      await tester.tap(remove);
+      await tester.pump();
+
+      await confirm(tester);
+      // The synthetic original is not a decodable JPEG, so the remover refuses it.
+      await settleOrFail(
+        tester,
+        done: () => find
+            .textContaining('Metadata could not be removed')
+            .evaluate()
+            .isNotEmpty,
+        what: 'the refusal to be shown',
+      );
+
+      expect(find.textContaining('nothing was shared'), findsOneWidget);
+      expect(find.textContaining('Turn off "Remove metadata"'), findsOneWidget);
+      expect(
+        find.textContaining('supported JPEG photos only'),
+        findsOneWidget,
+        reason: 'the failure says why, not only that',
+      );
+      expect(sharer.shared, isEmpty);
+      expect(Directory('${root.path}/stube-send-copy').listSync(), isEmpty);
+    });
+
+    testWidgets('saving to the device offers no such choice', (tester) async {
+      final saving = PhotosSendCopyService(
+        sharer: sharer,
+        saver: FakeSaver(),
+        tempRoot: () async => root,
+        sweepsShareCache: false,
+      );
+      await open(tester, sendCopy: saving);
+
+      await tester.tap(find.byTooltip('Save to device'));
+      await tester.pump();
+
+      expect(remove, findsNothing);
+    });
+  });
 
   group('save to device', () {
     late FakeSaver saver;
