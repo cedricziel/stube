@@ -338,6 +338,20 @@ When Files opens at its share target `/save` with `ctx.intent = {kind: "share", 
 - **WHEN** `/save` opens without a share intent, or with no files
 - **THEN** the window says there is nothing to save and offers "Open Files"
 
+### Requirement: Files declares the contract that reads upload claims
+
+Files SHALL declare the web contract range `^1.3` in its bundle manifest, because `/save` also reads `ctx.intent.uploads` (`UploadClaim[]`, `@stube/sdk` 1.3.0): files a host such as the mobile app already uploaded.
+
+#### Scenario: The manifest says what Files reads
+
+- **WHEN** the Files bundle is built
+- **THEN** its `stube-bundle.json` declares `contract: "^1.3"`, so a host can tell before it uploads anything that Files takes claims
+
+#### Scenario: An older host
+
+- **WHEN** a host that speaks web contract 1.2.0 or older opens Files
+- **THEN** it reports that the app needs an update and neither takes claims nor runs the bundle
+
 ### Requirement: Save only into a folder that takes files
 
 "Save here" SHALL be unavailable until a folder is shown, and for a folder the person cannot add to (no `edit` permission), a folder on an external disk and a folder that cannot be opened, with the reason beside it. Right before queuing, Files SHALL read the folder again and check `edit` on it, and SHALL queue nothing when either fails. The server's answer to each create stays authoritative.

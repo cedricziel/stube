@@ -4,7 +4,12 @@
  * when every Files window is closed, and reports through `ctx.progress`, never a background
  * surface.
  */
-import { type ApiAccess, type ProgressState, ProblemError } from "@stube/sdk";
+import {
+  type ApiAccess,
+  type ProgressState,
+  type UploadClaim,
+  ProblemError,
+} from "@stube/sdk";
 import {
   appendUpload,
   createFile,
@@ -24,26 +29,12 @@ export interface UploadRequest {
   readonly path?: readonly string[];
 }
 
-/**
- * A file the host already uploaded (mobile-apps 26.2): the account holds a claim on its blob, so
- * Files only creates the file from the blob's BLAKE3 and sends no bytes.
- */
-export interface ClaimedUpload {
-  readonly name: string;
-  readonly type: string;
-  /** The blob's BLAKE3 as 64 hex digits. */
-  readonly blake3: string;
-  readonly size: number;
-  /** When the claim ends, an ISO UTC time. */
-  readonly claimExpiresAt: string;
-}
-
 /** Whether the claim has ended; an end that cannot be read counts as ended. */
-export const claimEnded = (claim: ClaimedUpload, now: number): boolean =>
+export const claimEnded = (claim: UploadClaim, now: number): boolean =>
   !(Date.parse(claim.claimExpiresAt) > now);
 
 export interface ClaimRequest {
-  readonly claim: ClaimedUpload;
+  readonly claim: UploadClaim;
   readonly parent: string;
 }
 

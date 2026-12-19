@@ -1,20 +1,11 @@
 /** Saving files shared into Files (files design D28): what the screen reads off the upload queue. */
-import type { Intent } from "@stube/sdk";
-import { type ClaimedUpload, type UploadItem, type UploadState } from "./upload.ts";
-
-/**
- * A share intent as the Android host builds it: `files` it hands over as bytes, and `uploads` it
- * already sent to blob storage, each with the claim to create a file from. `@stube/sdk` has no
- * `uploads` member yet, so Files reads it through this structural type.
- */
-type ShareIntent = Extract<Intent, { kind: "share" }> & {
-  readonly uploads?: unknown;
-};
+import type { Intent, UploadClaim } from "@stube/sdk";
+import { type UploadItem, type UploadState } from "./upload.ts";
 
 /** A shared file Files saves: its bytes, or the claim on bytes the host already uploaded. */
-export type SharedItem = File | ClaimedUpload;
+export type SharedItem = File | UploadClaim;
 
-export const isClaim = (item: SharedItem): item is ClaimedUpload =>
+export const isClaim = (item: SharedItem): item is UploadClaim =>
   "blake3" in item;
 
 export interface Shared {
@@ -26,7 +17,7 @@ export interface Shared {
 const HASH = /^[0-9a-f]{64}$/;
 
 /** A claim from untrusted input, or null: the host is another bundle, so nothing is assumed. */
-function claimOf(value: unknown): ClaimedUpload | null {
+function claimOf(value: unknown): UploadClaim | null {
   if (typeof value !== "object" || value === null) return null;
   const { name, type, blake3, size, claimExpiresAt } = value as Record<
     string,
@@ -50,12 +41,12 @@ function claimOf(value: unknown): ClaimedUpload | null {
 /** What a share intent hands over: its files, then its claims; anything else shares none. */
 export function sharedItems(intent: Intent | null): Shared {
   if (intent?.kind !== "share") return { items: [], unreadable: 0 };
-  const { files, uploads } = intent as ShareIntent;
-  const claims = Array.isArray(uploads) ? (uploads as unknown[]).map(claimOf) : [];
+  const { files, uploads } = intent;
+  const claims = Array.isArray(uploads) ? uploads.map(claimOf) : [];
   return {
     items: [
       ...(files ?? []),
-      ...claims.filter((claim): claim is ClaimedUpload => claim !== null),
+      ...claims.filter((claim): claim is UploadClaim => claim !== null),
     ],
     unreadable: claims.filter((claim) => claim === null).length,
   };
