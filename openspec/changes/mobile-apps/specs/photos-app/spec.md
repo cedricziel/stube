@@ -131,6 +131,18 @@ The app SHALL list albums, create, rename and delete albums, and add and remove 
 - **WHEN** the person tries to add a photo to an album shared with them for viewing only, and the server answers 403 `urn:stube:problem:forbidden`
 - **THEN** the app shows the problem title and the album is unchanged
 
+#### Scenario: Add a Library still in Photos or Hub
+
+- **WHEN** a member chooses Add to album on a loaded still
+- **THEN** the app lists owned albums and sends no mutation until Add is chosen for one album
+- **AND** one keyed request names only that photo and repeat taps while pending send nothing
+
+#### Scenario: Addition is skipped or refused
+
+- **WHEN** the server skips the photo or denies the addition
+- **THEN** the viewer distinguishes already present from unavailable or denied and never reports a new addition
+- **AND** a reply after leaving the picker or ending the session changes nothing on screen
+
 #### Scenario: Rename an owned album in Photos or Hub
 - **WHEN** an owner chooses Rename and saves a changed, nonblank title of at most 200 characters
 - **THEN** the app sends only the trimmed title with the revision it read for that album and refreshes the list on success

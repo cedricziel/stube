@@ -17,6 +17,7 @@ class OwnerAlbumsSection extends StatefulWidget {
     required this.onAuthenticationFailure,
     required this.retryDeadline,
     required this.onRetryAfter,
+    this.addAssetId,
     this.loadOnOpen = false,
     this.now,
     super.key,
@@ -39,6 +40,9 @@ class OwnerAlbumsSection extends StatefulWidget {
 
   /// Remembers the latest Retry-After for this canonical server/account.
   final void Function(AccountSession session, DateTime deadline) onRetryAfter;
+
+  /// When present, offer destinations for this photo instead of opening albums.
+  final String? addAssetId;
 
   /// Start the first page when the person explicitly opened this route.
   final bool loadOnOpen;
@@ -216,6 +220,47 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection> {
     }
   }
 
+  String? _addingTo;
+
+  Future<void> _add(PhotosAlbumSummary album) async {
+    if (_busy || _remaining != null || album.role != 'owner') return;
+    final session = widget.session;
+    final asset = widget.addAssetId!;
+    final generation = ++_generation;
+    bool current() =>
+        _current(generation, session) && widget.addAssetId == asset;
+    setState(() {
+      _busy = true;
+      _notice = null;
+      _addingTo = album.id;
+    });
+    try {
+      final result = await OwnerAlbumContentsClient(
+        session: session,
+        httpClient: widget.httpClient,
+        isCurrent: current,
+        onAuthenticationFailure: widget.onAuthenticationFailure,
+      ).addPhotoToAlbum(album.id, asset);
+      if (!current()) return;
+      _notice = switch (result) {
+        AlbumAddResult.added => 'Added to ${album.title}',
+        AlbumAddResult.alreadyPresent => 'Already in ${album.title}',
+        AlbumAddResult.unavailable => 'Could not add this photo.',
+      };
+    } on Object catch (error) {
+      if (!current()) return;
+      final problem = error is StubeProblem ? error : null;
+      final delay = problem?.retryAfter;
+      if (delay != null && delay > Duration.zero) {
+        widget.onRetryAfter(session, _now.add(delay));
+        _watchDeadline();
+      }
+      _notice = problem?.title ?? 'Could not add this photo.';
+    } finally {
+      if (current()) setState(() => _busy = false);
+    }
+  }
+
   void _closeEditor() {
     setState(() {
       _editing = null;
@@ -348,7 +393,12 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection> {
     alignment: AlignmentDirectional.centerEnd,
     child: IconButton(
       tooltip: 'Refresh albums',
-      onPressed: _loading || _loadingMore || error != null || _remaining != null
+      onPressed:
+          _busy ||
+              _loading ||
+              _loadingMore ||
+              error != null ||
+              _remaining != null
           ? null
           : _loadFirstPage,
       icon: const Icon(Icons.refresh),
@@ -425,21 +475,39 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection> {
             description: 'Albums you own will appear here.',
           ),
         for (final album in _albums)
-          ListTile(
-            title: Text(album.title),
-            subtitle: Text('${album.count} photos'),
-            leading: const Icon(Icons.photo_album_outlined),
-            trailing: album.role == 'owner'
-                ? IconButton(
-                    tooltip: 'Rename ${album.title}',
-                    icon: const Icon(Icons.edit_outlined),
-                    onPressed: _loading || _loadingMore || remaining != null
-                        ? null
-                        : () => _edit(album.id),
-                  )
-                : null,
-            onTap: () => _openOwnerAlbum(album),
-          ),
+          if (widget.addAssetId != null) ...[
+            if (album.role == 'owner')
+              ListTile(
+                title: Text(album.title),
+                subtitle: _addingTo != album.id
+                    ? null
+                    : _busy
+                    ? const StubeLoading(label: 'Adding photo')
+                    : Semantics(liveRegion: true, child: Text(_notice!)),
+                trailing: TextButton(
+                  onPressed:
+                      _busy || _loading || _loadingMore || remaining != null
+                      ? null
+                      : () => _add(album),
+                  child: const Text('Add'),
+                ),
+              ),
+          ] else
+            ListTile(
+              title: Text(album.title),
+              subtitle: Text('${album.count} photos'),
+              leading: const Icon(Icons.photo_album_outlined),
+              trailing: album.role == 'owner'
+                  ? IconButton(
+                      tooltip: 'Rename ${album.title}',
+                      icon: const Icon(Icons.edit_outlined),
+                      onPressed: _loading || _loadingMore || remaining != null
+                          ? null
+                          : () => _edit(album.id),
+                    )
+                  : null,
+              onTap: () => _openOwnerAlbum(album),
+            ),
         if (error != null)
           StubeProblemView(
             problem: error,
@@ -448,6 +516,7 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection> {
           ),
         if (error == null &&
             remaining == null &&
+            !_busy &&
             !_loading &&
             !_loadingMore &&
             (_nextCursor != null || _failedCursor != null))

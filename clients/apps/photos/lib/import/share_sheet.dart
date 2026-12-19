@@ -1,0 +1,480 @@
+import 'dart:async';
+
+import 'package:material_ui/material_ui.dart';
+import 'package:stube_ui/stube_ui.dart';
+
+import 'album_guard.dart';
+import 'destination_rules.dart';
+import 'import_queue.dart';
+
+/// Who a share is for, as the queue binds a batch: the server and account (the stable
+/// [AccountScope]) and the household the session is bound to (design D11). Two sessions that
+/// differ in any of the three are different destinations; no label ever stands in for it.
+final class ShareIdentity {
+  /// The identity of [scope]'s session in [household].
+  const ShareIdentity({required this.scope, required this.household});
+
+  /// The server and account.
+  final AccountScope scope;
+
+  /// The id of the household the session is bound to.
+  final String household;
+
+  @override
+  bool operator ==(Object other) =>
+      other is ShareIdentity &&
+      other.scope == scope &&
+      other.household == household;
+
+  @override
+  int get hashCode => Object.hash(scope, household);
+
+  @override
+  String toString() => 'ShareIdentity(…)';
+}
+
+/// A signed-in account a share can go to: its [identity] and the words the sheet names before
+/// its button (design D11). The household is the one the session is bound to; the sheet cannot
+/// change it.
+final class ShareAccount {
+  /// The account [identity], shown as [label] on the server named [serverName], in the
+  /// household named [householdName].
+  const ShareAccount({
+    required this.identity,
+    required this.label,
+    required this.serverName,
+    required this.householdName,
+  });
+
+  /// What the account is, for keys, selection and the confirmation.
+  final ShareIdentity identity;
+
+  /// The privacy-safe label (`account_labels.dart`).
+  final String label;
+
+  /// The server's name.
+  final String serverName;
+
+  /// The household's name.
+  final String householdName;
+}
+
+/// One staged item of the share and how much of it is copied.
+final class ShareItem {
+  /// The item [name] of [size] bytes, of which [copied] are staged.
+  const ShareItem({
+    required this.id,
+    required this.name,
+    required this.size,
+    required this.copied,
+  });
+
+  /// The item's id in the staged batch.
+  final String id;
+
+  /// The file's name.
+  final String name;
+
+  /// Its size in bytes.
+  final int size;
+
+  /// How many bytes are staged.
+  final int copied;
+}
+
+/// What the person confirmed: the identity (server, account, household), where it goes, the acknowledgement of that
+/// destination (null for the library only) and the per-share mobile data choice.
+final class ShareConfirmation {
+  /// A confirmation for [identity].
+  const ShareConfirmation({
+    required this.identity,
+    required this.destination,
+    required this.ack,
+    required this.cellular,
+  });
+
+  /// The server, account and household the batch is bound to.
+  final ShareIdentity identity;
+
+  /// The library only or one album.
+  final Destination destination;
+
+  /// The stored acknowledgement of [destination]'s audience, null without an album.
+  final AudienceAck? ack;
+
+  /// Whether this share may use mobile data (`import_batch.cellular_ok`).
+  final bool cellular;
+}
+
+/// The confirmation sheet of a share (task 3.2, design D5, D7, D10, D11).
+///
+/// It names the account, server and household, lists the items and the ones left out, offers
+/// the library only or one of the own albums the account may add to, shows the audience
+/// warning of a chosen album and asks for it again on every choice, shows the total size and,
+/// on a network the policy does not allow, the per-share mobile data choice.
+///
+/// Everything it needs is injected and scoped to the share: [accounts], [albumsFor] (the list of
+/// the given account, never a global), [items] and the two outcomes. It makes no request but the
+/// own-albums list, stages and deletes nothing itself, and ends in exactly one outcome:
+/// [onConfirm] or [onDismiss], whichever comes first, including a close of the route.
+///
+/// The selected account is its [ShareIdentity], never a label or a bare account id. When the
+/// accounts change under an open sheet and the selected identity is gone (signed out, replaced,
+/// another household), the sheet clears the choice, the acknowledgement and the mobile data
+/// opt-in, drops pending album answers and asks the person to choose again; it never moves to
+/// another account by itself. It is a view of what was true when the person tapped: the owner
+/// of [onConfirm] still validates the session, household and staging at commit time (3.3).
+class ShareConfirmationSheet extends StatefulWidget {
+  /// Creates the sheet.
+  const ShareConfirmationSheet({
+    required this.accounts,
+    required this.albumsFor,
+    required this.items,
+    required this.networkAllowed,
+    required this.onConfirm,
+    required this.onDismiss,
+    this.leftOut = const [],
+    this.initial,
+    this.now = DateTime.now,
+    super.key,
+  });
+
+  /// The accounts that can take the share; empty when none is signed in.
+  final List<ShareAccount> accounts;
+
+  /// The own-albums list of an account, read when it is selected.
+  final AlbumList Function(ShareAccount account) albumsFor;
+
+  /// The staged photos and videos.
+  final List<ShareItem> items;
+
+  /// The names of the shared items that are not a photo or a video.
+  final List<String> leftOut;
+
+  /// Whether the current network may carry the upload (D10); false offers the opt-in.
+  final bool networkAllowed;
+
+  /// The identity selected first; the first of [accounts] when null or unknown.
+  final ShareIdentity? initial;
+
+  /// The person confirmed.
+  final void Function(ShareConfirmation confirmation) onConfirm;
+
+  /// The person closed the sheet: the owner deletes what was staged and sends nothing.
+  final FutureOr<void> Function() onDismiss;
+
+  /// The clock the acknowledgement is stamped with.
+  final DateTime Function() now;
+
+  @override
+  State<ShareConfirmationSheet> createState() => _ShareConfirmationSheetState();
+}
+
+class _ShareConfirmationSheetState extends State<ShareConfirmationSheet> {
+  ShareAccount? _account;
+  int _generation = 0;
+  DestinationOffer? _offer;
+  bool _broken = false;
+  Destination _destination = const PrivateDestination();
+  bool _acknowledged = false;
+  bool _cellular = false;
+  bool _done = false;
+
+  @override
+  void initState() {
+    super.initState();
+    final accounts = widget.accounts;
+    if (accounts.isEmpty) return;
+    _select(
+      accounts.firstWhere(
+        (a) => a.identity == widget.initial,
+        orElse: () => accounts.first,
+      ),
+    );
+  }
+
+  // Everything the person decided belongs to one account: a new selection starts over, and an
+  // answer to an older selection is dropped when it arrives.
+  void _select(ShareAccount? account) {
+    final generation = ++_generation;
+    _account = account;
+    _offer = null;
+    _broken = false;
+    _destination = const PrivateDestination();
+    _acknowledged = false;
+    _cellular = false;
+    if (account != null) unawaited(_load(account, generation));
+  }
+
+  @override
+  void didUpdateWidget(ShareConfirmationSheet old) {
+    super.didUpdateWidget(old);
+    final selected = _account;
+    if (selected == null) return;
+    for (final candidate in widget.accounts) {
+      if (candidate.identity == selected.identity) {
+        _account = candidate;
+        return;
+      }
+    }
+    _select(null);
+  }
+
+  Future<void> _load(ShareAccount account, int generation) async {
+    DestinationOffer? offer;
+    try {
+      offer = await DestinationOffer.read(widget.albumsFor(account));
+    } on Object {
+      offer = null;
+    }
+    if (!mounted || generation != _generation) return;
+    setState(() {
+      _offer = offer;
+      _broken = offer == null;
+    });
+  }
+
+  void _choose(Destination destination) => setState(() {
+    _destination = destination;
+    _acknowledged = false;
+  });
+
+  bool get _canConfirm =>
+      !_done &&
+      _account != null &&
+      _staged &&
+      (_destination is! AlbumDestination || _acknowledged);
+
+  // Add waits until every item is staged: what is confirmed is what is on disk.
+  bool get _staged =>
+      widget.items.isNotEmpty &&
+      widget.items.every((item) => item.copied >= item.size);
+
+  void _confirm() {
+    final account = _account;
+    final destination = _destination;
+    if (!_canConfirm || account == null) return;
+    _done = true;
+    widget.onConfirm(
+      ShareConfirmation(
+        identity: account.identity,
+        destination: destination,
+        ack: destination is AlbumDestination
+            ? destination.acknowledge(widget.now())
+            : null,
+        cellular: _cellular,
+      ),
+    );
+  }
+
+  void _dismiss() {
+    if (_done) return;
+    _done = true;
+    unawaited(Future.sync(widget.onDismiss));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = Theme.of(context).extension<StubeTokens>()!;
+    final account = _account;
+    final signedIn = widget.accounts.isNotEmpty;
+    return PopScope(
+      onPopInvokedWithResult: (didPop, _) {
+        if (didPop) _dismiss();
+      },
+      child: StubeSheet(
+        title: 'Add to Stube Photos',
+        children: <Widget>[
+          Flexible(
+            child: SingleChildScrollView(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: <Widget>[
+                  if (!signedIn)
+                    Padding(
+                      padding: EdgeInsets.all(tokens.space4),
+                      child: const StubeMessageBlock.info(
+                        message: 'Sign in to Stube Photos first. Nothing was copied or sent.',
+                      ),
+                    )
+                  else ...<Widget>[
+                    _accounts(),
+                    if (account == null)
+                      Padding(
+                        padding: EdgeInsets.all(tokens.space4),
+                        child: const StubeMessageBlock.info(
+                          message: 'Choose the account to add these to.',
+                        ),
+                      )
+                    else ...<Widget>[
+                      ..._items(tokens),
+                      _destinations(tokens),
+                      _size(tokens),
+                    ],
+                  ],
+                ],
+              ),
+            ),
+          ),
+          Padding(
+            padding: EdgeInsets.all(tokens.space4),
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.end,
+              children: <Widget>[
+                TextButton(
+                  key: const ValueKey('share-dismiss'),
+                  style: touchTarget(),
+                  onPressed: _dismiss,
+                  child: Text(signedIn ? 'Cancel' : 'Close'),
+                ),
+                if (signedIn) ...<Widget>[
+                  SizedBox(width: tokens.space2),
+                  FilledButton(
+                    key: const ValueKey('share-confirm'),
+                    style: touchTarget(),
+                    onPressed: _canConfirm ? _confirm : null,
+                    child: const Text('Add'),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _accounts() {
+    final selected = _account?.identity;
+    return Column(
+      children: <Widget>[
+        for (final a in widget.accounts)
+          ListTile(
+            key: ValueKey(a.identity),
+            title: Text(a.label),
+            subtitle: Text('${a.serverName} · Household ${a.householdName}'),
+            selected: widget.accounts.length > 1 && a.identity == selected,
+            onTap: a.identity == selected
+                ? null
+                : () => setState(() => _select(a)),
+          ),
+      ],
+    );
+  }
+
+  List<Widget> _items(StubeTokens tokens) => <Widget>[
+    for (final item in widget.items)
+      StubeProgressRow(
+        label: item.name,
+        done: item.copied,
+        total: item.size,
+        detail: item.copied >= item.size ? 'Ready' : 'Copying',
+      ),
+    if (widget.leftOut.isNotEmpty)
+      Padding(
+        padding: EdgeInsets.all(tokens.space4),
+        child: StubeMessageBlock.info(message: _leftOutText),
+      ),
+  ];
+
+  String get _leftOutText {
+    final n = widget.leftOut.length;
+    final names = widget.leftOut.join(', ');
+    return n == 1
+        ? '1 item is not a photo or video and was left out: $names'
+        : '$n items are not photos or videos and were left out: $names';
+  }
+
+  Widget _destinations(StubeTokens tokens) {
+    final offer = _offer;
+    final destination = _destination;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: <Widget>[
+        ListTile(
+          key: const ValueKey('share-private'),
+          title: const Text('Library only'),
+          subtitle: const Text('Added to your library, in no album.'),
+          selected: destination is PrivateDestination,
+          onTap: () => _choose(const PrivateDestination()),
+        ),
+        if (offer == null && !_broken)
+          const StubeLoading(label: 'Reading your albums'),
+        if (_broken || offer?.listState == AlbumListState.unavailable)
+          Padding(
+            padding: EdgeInsets.all(tokens.space4),
+            child: const StubeMessageBlock.error(
+              message: "Albums can't be listed right now.",
+            ),
+          ),
+        if (offer?.listState == AlbumListState.denied)
+          Padding(
+            padding: EdgeInsets.all(tokens.space4),
+            child: const StubeMessageBlock.info(
+              message: "Albums can't be listed for this account.",
+            ),
+          ),
+        for (final listing in offer?.albums ?? const <AlbumListing>[])
+          ListTile(
+            key: ValueKey('share-album-${listing.id}'),
+            title: Text(listing.name ?? 'Album'),
+            selected: destination.albumId == listing.id,
+            onTap: () => _choose(offer!.choose(listing.id)!),
+          ),
+        if (destination is AlbumDestination)
+          Padding(
+            padding: EdgeInsets.symmetric(horizontal: tokens.space4),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: <Widget>[
+                StubeMessageBlock.info(message: destination.warning.text),
+                CheckboxListTile(
+                  key: const ValueKey('share-ack'),
+                  contentPadding: EdgeInsets.zero,
+                  controlAffinity: ListTileControlAffinity.leading,
+                  title: const Text('I understand'),
+                  value: _acknowledged,
+                  onChanged: (v) => setState(() => _acknowledged = v ?? false),
+                ),
+              ],
+            ),
+          ),
+      ],
+    );
+  }
+
+  Widget _size(StubeTokens tokens) => Padding(
+    padding: EdgeInsets.symmetric(horizontal: tokens.space4),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: <Widget>[
+        Text('Total size: ${_sizeLabel(_total)}'),
+        if (!widget.networkAllowed)
+          SwitchListTile(
+            key: const ValueKey('share-cellular'),
+            contentPadding: EdgeInsets.zero,
+            title: const Text('Upload over mobile data for this share'),
+            subtitle: const Text(
+              'Without it the upload waits for an allowed network.',
+            ),
+            value: _cellular,
+            onChanged: (v) => setState(() => _cellular = v),
+          ),
+      ],
+    ),
+  );
+
+  int get _total => widget.items.fold(0, (sum, item) => sum + item.size);
+}
+
+/// A size in the largest binary unit that keeps it above one, with one decimal.
+String _sizeLabel(int bytes) {
+  const units = ['B', 'KiB', 'MiB', 'GiB', 'TiB'];
+  var value = bytes.toDouble();
+  var unit = 0;
+  while (value >= 1024 && unit < units.length - 1) {
+    value /= 1024;
+    unit++;
+  }
+  return unit == 0 ? '$bytes B' : '${value.toStringAsFixed(1)} ${units[unit]}';
+}
