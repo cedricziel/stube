@@ -1,3 +1,4 @@
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:general/general_storage.dart';
 import 'package:general/main.dart';
@@ -144,5 +145,33 @@ void main() {
     expect(find.text('Find your Stube'), findsOneWidget);
     expect(find.byType(TextField), findsOneWidget);
     expect(phone.files(), isEmpty, reason: 'nothing is stored before a server');
+  });
+
+  testWidgets('a_universal_link_is_never_also_a_flutter_route', (tester) async {
+    // iOS must not turn an `/app/…` link into a route (Info.plist), and if one ever came, the
+    // app has no page for it: it keeps its own page and builds no route for the link.
+    const route =
+        '/app/files/folder/stube:files:folder:0190aa00-0000-7000-8000-000000000001';
+    tester.platformDispatcher.defaultRouteNameTestValue = route;
+    addTearDown(tester.platformDispatcher.clearDefaultRouteNameTestValue);
+
+    await launch(tester);
+
+    expect(tester.takeException(), isNull);
+    expect(find.byType(MaterialApp), findsOneWidget);
+    expect(find.text('Find your Stube'), findsOneWidget);
+
+    final message = const JSONMethodCodec().encodeMethodCall(
+      const MethodCall('pushRouteInformation', {'location': route}),
+    );
+    await tester.binding.defaultBinaryMessenger.handlePlatformMessage(
+      'flutter/navigation',
+      message,
+      (_) {},
+    );
+    await tester.pump();
+
+    expect(tester.takeException(), isNull);
+    expect(find.text('Find your Stube'), findsOneWidget);
   });
 }
