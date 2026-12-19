@@ -55,10 +55,16 @@ export async function openFilesHost(
           ? { result: { verified: true } }
           : { error: { code: "session-mismatch", message: "no" } }
         : { result: null };
-    void page.evaluate(([replyId, answer]) => (window as any).__stubeBridgeReply(replyId, answer), [message.id, reply] as const);
+    return { id: message.id, reply };
   });
   await page.addInitScript(() => {
-    (window as any).StubeBridge = { postMessage: (raw: string) => (window as any).__stubeOut(raw) };
+    // Keep delivery in the document that sent the request. Closing it also drops any late reply.
+    (window as any).StubeBridge = {
+      async postMessage(raw: string) {
+        const { id, reply } = await (window as any).__stubeOut(raw);
+        (window as any).__stubeBridgeReply(id, reply);
+      },
+    };
   });
   await page.goto(`${backend.origin}/__host`);
   return { page, posted, errors };
