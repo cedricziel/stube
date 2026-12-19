@@ -236,6 +236,29 @@ void main() {
       );
     });
 
+    test('an_invalid_schema_is_not_eligible', () async {
+      for (final schema in [0, -1]) {
+        await refused(
+          readSnapshot(() async => snap(schema: schema), now),
+          Ineligible.snapshotUnreadable,
+        );
+      }
+    });
+
+    test('empty_household_ids_are_not_eligible', () async {
+      for (final blank in ['', '   ', '\t']) {
+        await refused(
+          readSnapshot(
+            () async => snap(
+              accounts: [SnapshotAccount(scope: ada, household: blank)],
+            ),
+            now,
+          ),
+          Ineligible.snapshotEmpty,
+        );
+      }
+    });
+
     test('a_fresh_snapshot_carries_its_generation_and_households', () async {
       reader.answer = await readSnapshot(() async => snap(), now);
       final e = await gate.check() as Eligible;
@@ -244,17 +267,277 @@ void main() {
     });
   });
 
+  test('a_blank_household_id_in_the_session_is_not_a_household', () async {
+    for (final blank in ['', '  ']) {
+      reader.answer = _view(
+        accounts: [EligibleAccount(scope: ada, household: blank)],
+      );
+      await expectRefused(await gate.check(), Ineligible.noHousehold);
+    }
+  });
+
+  group('the pick is bound to the staged batch', () {
+    test(
+      'confirm_marks_the_bytes_with_the_household_they_were_staged_for',
+      () async {
+        reader.answer = _view(accounts: const [_h1, _h2]);
+        final share = (await stage() as Staged).share;
+
+        expect(await gate.confirm(share), isA<Confirmed>());
+
+        final manifest = (await rig.area.batch('b1'))!.manifest;
+        expect(
+          manifest.householdId,
+          'h1',
+          reason: 'not an equally eligible h2',
+        );
+      },
+    );
+
+    test(
+      'another_accounts_gate_refuses_the_share_and_touches_both_batches',
+      () async {
+        final other = await Rig.open(scope: grace);
+        addTearDown(other.dispose);
+        addTearDown(other.stagingWorld.dispose);
+        const graceHome = EligibleAccount(scope: grace, household: 'h1');
+        final both = _view(accounts: const [_h1, graceHome]);
+        reader.answer = both;
+        final share = (await stage() as Staged).share;
+        final theirs = ShareGate(
+          read: () async => both,
+          area: other.area,
+          queue: other.queue,
+        );
+        await theirs.stage('b1', graceHome, 1, [item('7')]);
+
+        final out = await theirs.confirm(share);
+
+        expect((out as ConfirmRefused).reason, Ineligible.stagedMismatch);
+        expect(out.deleted, isFalse);
+        for (final r in [rig, other]) {
+          final staged = (await r.area.batch('b1'))!;
+          expect(staged.manifest.phase, StagingPhase.unconfirmed);
+          expect(staged.manifest.householdId, isNull);
+        }
+      },
+    );
+
+    test(
+      'the_same_account_id_on_another_server_is_another_destination',
+      () async {
+        const otherServer = AccountScope(
+          server: 'https://other.example',
+          account: 'ada',
+        );
+        const there = EligibleAccount(scope: otherServer, household: 'h1');
+        final other = await Rig.open(scope: otherServer);
+        addTearDown(other.dispose);
+        addTearDown(other.stagingWorld.dispose);
+        // Only the account on the first server is signed in.
+        final out = await ShareGate(
+          read: reader.call,
+          area: other.area,
+          queue: other.queue,
+        ).stage('b1', there, 1, [item('1')]);
+
+        expect((out as StageRefused).reason, Ineligible.noAccount);
+        expect(opened, 0);
+        expect(other.area.accountDirectory.existsSync(), isFalse);
+
+        final share = (await stage() as Staged).share;
+        final confirmedThere = await ShareGate(
+          read: () async => _view(accounts: const [_h1, there]),
+          area: other.area,
+          queue: other.queue,
+        ).confirm(share);
+        expect(
+          (confirmedThere as ConfirmRefused).reason,
+          Ineligible.stagedMismatch,
+        );
+        expect(
+          (await rig.area.batch('b1'))!.manifest.phase,
+          StagingPhase.unconfirmed,
+        );
+      },
+    );
+
+    test('a_newer_instance_of_the_batch_id_is_not_the_staged_one', () async {
+      final share = (await stage() as Staged).share;
+      await rig.area.deleteBatch('b1');
+      rig.stagingWorld.advance(const Duration(minutes: 1));
+      await rig.area.stageShare('b1', [item('9')]);
+
+      final out = await gate.confirm(share);
+
+      expect((out as ConfirmRefused).reason, Ineligible.stagedMismatch);
+      expect(out.deleted, isFalse);
+      final theirs = (await rig.area.batch('b1'))!;
+      expect(theirs.manifest.phase, StagingPhase.unconfirmed);
+      expect(await rig.area.stagedBytes(), 10);
+    });
+  });
+
+  group('one decision at a time', () {
+    test('competing_confirms_have_one_winner', () async {
+      final share = (await stage() as Staged).share;
+
+      final results = await Future.wait([
+        gate.confirm(share),
+        gate.confirm(share),
+      ]);
+
+      expect(results.whereType<Confirmed>(), hasLength(1));
+      final loser = results.whereType<ConfirmRefused>().single;
+      expect(loser.reason, Ineligible.alreadyDecided);
+      expect(loser.deleted, isFalse);
+      final staged = (await rig.area.batch('b1'))!;
+      expect(staged.manifest.phase, StagingPhase.confirmed);
+      expect(await rig.area.stagedBytes(), 20);
+    });
+
+    test(
+      'a_late_refusal_cannot_delete_bytes_confirmed_in_the_meantime',
+      () async {
+        final share = (await stage() as Staged).share;
+        final late = reader.hold();
+        final refusal = gate.confirm(share);
+        await Future<void>.delayed(Duration.zero);
+        expect(await gate.confirm(share), isA<Confirmed>());
+
+        late.complete(_view(accounts: const []));
+
+        final out = await refusal;
+        expect((out as ConfirmRefused).reason, Ineligible.alreadyDecided);
+        expect(out.deleted, isFalse);
+        expect(await rig.area.stagedBytes(), 20);
+      },
+    );
+
+    test('confirm_and_refuse_on_one_batch_never_both_win', () async {
+      final share = (await stage() as Staged).share;
+      final refusing = ShareGate(
+        read: () async => _view(accounts: const [_h2]),
+        area: rig.area,
+        queue: rig.queue,
+      );
+
+      final results = await Future.wait([
+        refusing.confirm(share),
+        gate.confirm(share),
+      ]);
+
+      final staged = await rig.area.batch('b1');
+      final refusal = results[0] as ConfirmRefused;
+      if (results[1] is Confirmed) {
+        expect(refusal.deleted, isFalse);
+        expect(staged!.manifest.phase, StagingPhase.confirmed);
+        expect(await rig.area.stagedBytes(), 20);
+      } else {
+        expect(refusal.deleted, isTrue);
+        expect(staged, isNull);
+        expect((results[1] as ConfirmRefused).deleted, isFalse);
+      }
+    });
+  });
+
+  group('every file is created behind the fence', () {
+    test(
+      'a_fence_that_says_no_before_the_first_file_creates_nothing',
+      () async {
+        await expectLater(
+          rig.area.stageShare('b1', [item('1')], mayCreate: () async => false),
+          throwsA(isA<StagingFenced>()),
+        );
+        expect(opened, 0);
+        expect(rig.area.accountDirectory.existsSync(), isFalse);
+      },
+    );
+
+    test(
+      'a_fence_that_appears_between_files_removes_what_was_created',
+      () async {
+        var asked = 0;
+        await expectLater(
+          rig.area.stageShare(
+            'b1',
+            [item('1'), item('2'), item('3')],
+            // before the batch, before file 1, before file 2: no.
+            mayCreate: () async => ++asked < 3,
+          ),
+          throwsA(isA<StagingFenced>()),
+        );
+        expect(opened, 1, reason: 'file 2 and 3 never opened');
+        expect(await rig.area.batch('b1'), isNull);
+        expect(await rig.area.stagedBytes(), 0);
+      },
+    );
+
+    test('the_fence_is_asked_again_before_the_batch_is_marked', () async {
+      var asked = 0;
+      await expectLater(
+        rig.area.stageShare('b1', [
+          item('1'),
+        ], mayCreate: () async => ++asked < 3),
+        throwsA(isA<StagingFenced>()),
+      );
+      expect(await rig.area.batch('b1'), isNull);
+    });
+  });
+
+  group('adoption refuses a queue that is not the batch\'s', () {
+    Future<void> confirmedBatch() async {
+      await staging.stage(rig.area, 'b1', ['1', '2']);
+      await (await rig.area.batch('b1'))!.confirm(householdId: 'h1');
+    }
+
+    test(
+      'a_queue_of_another_account_is_refused_before_a_signed_out_deletion',
+      () async {
+        final other = await Rig.open(scope: grace);
+        addTearDown(other.dispose);
+        addTearDown(other.stagingWorld.dispose);
+        await confirmedBatch();
+        reader.answer = _view(accounts: const [], signedOut: {ada});
+
+        expect(await gate.adopt('b1', other.queue), Adoption.stale);
+
+        expect(await rig.area.batch('b1'), isNotNull);
+        expect(await other.queue.batch('b1'), isNull);
+      },
+    );
+
+    test('a_batch_without_a_usable_household_adopts_nothing', () async {
+      await staging.stage(rig.area, 'b1', ['1', '2']);
+      await (await rig.area.batch('b1'))!.confirm(householdId: '  ');
+
+      expect(await gate.adopt('b1', rig.queue), Adoption.waiting);
+
+      expect(await rig.queue.batch('b1'), isNull);
+      expect(await rig.area.stagedBytes(), 20);
+    });
+
+    test('a_blank_household_in_the_session_parks_the_batch', () async {
+      await confirmedBatch();
+      reader.answer = _view(
+        accounts: const [EligibleAccount(scope: ada, household: ' ')],
+      );
+
+      expect(await gate.adopt('b1', rig.queue), Adoption.parked);
+    });
+  });
+
   group('at confirmation', () {
-    late int generation;
+    late StagedShare share;
 
     Future<void> picked() async {
       final out = await stage();
-      generation = (out as Staged).generation;
+      share = (out as Staged).share;
       expect(await rig.area.stagedBytes(), 20);
     }
 
     Future<ConfirmRefused> confirmRefused(Ineligible reason) async {
-      final out = await gate.confirm('b1', _h1, generation);
+      final out = await gate.confirm(share);
       expect(out, isA<ConfirmRefused>());
       final refused = out as ConfirmRefused;
       expect(refused.reason, reason);
@@ -267,7 +550,7 @@ void main() {
 
     test('an_unchanged_session_confirms_for_its_household', () async {
       await picked();
-      expect(await gate.confirm('b1', _h1, generation), isA<Confirmed>());
+      expect(await gate.confirm(share), isA<Confirmed>());
       final staged = (await rig.area.batch('b1'))!;
       expect(staged.manifest.phase, StagingPhase.confirmed);
       expect(staged.manifest.householdId, 'h1');
@@ -317,9 +600,9 @@ void main() {
       () async {
         await picked();
         final late = reader.hold();
-        final second = gate.confirm('b1', _h1, generation);
+        final second = gate.confirm(share);
         await Future<void>.delayed(Duration.zero);
-        expect(await gate.confirm('b1', _h1, generation), isA<Confirmed>());
+        expect(await gate.confirm(share), isA<Confirmed>());
 
         late.complete(_view(accounts: const [_h2]));
 
@@ -338,7 +621,7 @@ void main() {
         await picked();
         await (await rig.area.batch('b1'))!.confirm(householdId: 'h1');
         reader.answer = _view(accounts: const []);
-        final out = await gate.confirm('b1', _h1, generation);
+        final out = await gate.confirm(share);
         expect((out as ConfirmRefused).deleted, isFalse);
         expect(await rig.area.stagedBytes(), 20);
       },
@@ -478,10 +761,10 @@ void main() {
     }
 
     test('a_held_check_answering_after_sign_out_deletes_nothing_of_the_new_session', () async {
-      final out = await gate.stage('b1', _h1, 1, [item('1')]);
-      expect(out, isA<Staged>());
+      final share =
+          (await gate.stage('b1', _h1, 1, [item('1')]) as Staged).share;
       final held = reader.hold();
-      final pending = gate.confirm('b1', _h1, 1);
+      final pending = gate.confirm(share);
       await Future<void>.delayed(Duration.zero);
       await signOutAndStartAgain();
       await freshGate.stage('b1', _h1, 1, [item('9')]);
@@ -499,9 +782,10 @@ void main() {
     test(
       'a_held_check_answering_eligible_after_sign_out_confirms_nothing_new',
       () async {
-        await gate.stage('b1', _h1, 1, [item('1')]);
+        final share =
+            (await gate.stage('b1', _h1, 1, [item('1')]) as Staged).share;
         final held = reader.hold();
-        final pending = gate.confirm('b1', _h1, 1);
+        final pending = gate.confirm(share);
         await Future<void>.delayed(Duration.zero);
         await signOutAndStartAgain();
         await freshGate.stage('b1', _h1, 1, [item('9')]);
@@ -514,14 +798,15 @@ void main() {
       },
     );
 
-    test('a_straggler_of_the_old_generation_is_never_confirmed', () async {
-      await signOutAndStartAgain();
-      // A late copy of the old session lands after the sign-out.
-      await staging.stage(old.area, 'b1', ['1', '2']);
+    test('a_handle_that_took_the_sign_out_confirms_nothing', () async {
+      final share =
+          (await gate.stage('b1', _h1, 1, [item('1')]) as Staged).share;
+      old.queue.closeForSignOut();
 
-      final out = await gate.confirm('b1', _h1, 1);
+      final out = await gate.confirm(share);
 
       expect(out, isA<ConfirmRefused>());
+      expect((out as ConfirmRefused).deleted, isFalse);
       final staged = (await old.area.batch('b1'))!;
       expect(staged.manifest.phase, StagingPhase.unconfirmed);
     });
@@ -562,23 +847,148 @@ void main() {
       },
     );
 
-    test('a_held_sign_out_answer_deletes_only_its_own_generation', () async {
-      await signOutAndStartAgain();
+    test(
+      'a_held_sign_out_answer_through_a_fenced_handle_deletes_nothing',
+      () async {
+        await signOutAndStartAgain();
+        await staging.stage(old.area, 'b1', ['1', '2']);
+        await (await old.area.batch('b1'))!.confirm(householdId: 'h1');
+        await staging.stage(fresh.area, 'b1', ['1', '2']);
+        await (await fresh.area.batch('b1'))!.confirm(householdId: 'h1');
+        final held = reader.hold();
+        final pending = gate.adopt('b1', old.queue);
+        await Future<void>.delayed(Duration.zero);
+
+        held.complete(_view(accounts: const [], signedOut: {ada}));
+
+        expect(await pending, Adoption.stale);
+        expect(await old.area.batch('b1'), isNotNull, reason: 'next teardown');
+        final theirs = (await fresh.area.batch('b1'))!;
+        expect(theirs.manifest.phase, StagingPhase.confirmed);
+        expect(await fresh.area.stagedBytes(), 20);
+      },
+    );
+
+    test('a_fence_set_by_another_handle_stops_a_signed_out_deletion', () async {
       await staging.stage(old.area, 'b1', ['1', '2']);
       await (await old.area.batch('b1'))!.confirm(householdId: 'h1');
-      await staging.stage(fresh.area, 'b1', ['1', '2']);
-      await (await fresh.area.batch('b1'))!.confirm(householdId: 'h1');
       final held = reader.hold();
       final pending = gate.adopt('b1', old.queue);
       await Future<void>.delayed(Duration.zero);
+      // Another handle on the file starts the sign-out; this handle knows
+      // nothing of it but the database fence.
+      final other = await Rig.open(
+        executor: NativeDatabase(file),
+        restartOf: old,
+      );
+      addTearDown(other.dispose);
+      final start = await other.queue.beginTeardown(
+        now: other.clock,
+        lease: const Duration(minutes: 5),
+      );
+      expect(start.teardown, isNotNull);
+      expect(old.queue.isClosing, isFalse);
 
       held.complete(_view(accounts: const [], signedOut: {ada}));
 
-      expect(await pending, Adoption.deleted);
-      expect(await old.area.batch('b1'), isNull);
-      final theirs = (await fresh.area.batch('b1'))!;
-      expect(theirs.manifest.phase, StagingPhase.confirmed);
-      expect(await fresh.area.stagedBytes(), 20);
+      expect(await pending, Adoption.stale);
+      expect(await old.area.batch('b1'), isNotNull);
     });
+
+    test(
+      'a_queue_of_another_epoch_is_refused_before_a_signed_out_deletion',
+      () async {
+        await signOutAndStartAgain();
+        await staging.stage(old.area, 'b1', ['1', '2']);
+        await (await old.area.batch('b1'))!.confirm(householdId: 'h1');
+        reader.answer = _view(accounts: const [], signedOut: {ada});
+
+        // The area is the old generation's, the queue the new one's.
+        expect(await gate.adopt('b1', fresh.queue), Adoption.stale);
+
+        expect(await old.area.batch('b1'), isNotNull);
+        expect(await fresh.queue.batch('b1'), isNull);
+      },
+    );
+
+    test(
+      'a_share_staged_in_one_generation_is_not_confirmed_in_another',
+      () async {
+        final share =
+            (await gate.stage('b1', _h1, 1, [item('1')]) as Staged).share;
+        await signOutAndStartAgain();
+        await freshGate.stage('b1', _h1, 1, [item('9')]);
+
+        final out = await freshGate.confirm(share);
+
+        expect((out as ConfirmRefused).reason, Ineligible.stagedMismatch);
+        expect(out.deleted, isFalse);
+        final theirs = (await fresh.area.batch('b1'))!;
+        expect(theirs.manifest.phase, StagingPhase.unconfirmed);
+        expect(await fresh.area.stagedBytes(), 10);
+      },
+    );
+
+    test(
+      'a_held_stage_read_after_another_handles_sign_out_recreates_nothing',
+      () async {
+        final held = reader.hold();
+        final pending = gate.stage('b1', _h1, 1, [item('1')]);
+        await Future<void>.delayed(Duration.zero);
+        // Another handle on the same file signs the account out.
+        final other = await Rig.open(
+          executor: NativeDatabase(file),
+          restartOf: old,
+        );
+        addTearDown(other.dispose);
+        expect((await other.cancellation.signOut()).clean, isTrue);
+        expect(old.queue.isClosing, isFalse, reason: 'only the database knows');
+
+        held.complete(_view());
+
+        expect(await pending, isA<StageRefused>());
+        expect(opened, 0);
+        expect(old.area.accountDirectory.existsSync(), isFalse);
+      },
+    );
+
+    test(
+      'a_fence_that_appears_while_copying_stops_before_the_next_file',
+      () async {
+        var second = 0;
+        final first = IncomingItem(
+          id: '1',
+          displayName: 'IMG_1.jpg',
+          mediaType: 'image/jpeg',
+          part: 'single',
+          size: 10,
+          open: () async* {
+            old.queue.closeForSignOut();
+            yield List<int>.filled(10, 7);
+          },
+        );
+        final next = IncomingItem(
+          id: '2',
+          displayName: 'IMG_2.jpg',
+          mediaType: 'image/jpeg',
+          part: 'single',
+          size: 10,
+          open: () {
+            second++;
+            return Stream.value(List<int>.filled(10, 7));
+          },
+        );
+
+        final out = await gate.stage('b1', _h1, 1, [first, next]);
+
+        expect(out, isA<StageRefused>());
+        expect(second, 0);
+        expect(
+          old.area.accountDirectory.existsSync() &&
+              old.area.accountDirectory.listSync().isNotEmpty,
+          isFalse,
+        );
+      },
+    );
   });
 }

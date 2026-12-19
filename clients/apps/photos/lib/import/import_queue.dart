@@ -553,6 +553,11 @@ final class ImportQueue {
         row.read<int>('epoch') != _epoch;
   }
 
+  /// Whether this handle may no longer make new work: it is closed, the account
+  /// is signing out (set by any handle on the file) or the epoch moved on. A
+  /// caller about to create files for this generation asks before each one.
+  Future<bool> isFenced() => _fenced();
+
   Future<void> _requireOpen() async {
     if (await _fenced()) throw const ImportAccountClosing();
   }
