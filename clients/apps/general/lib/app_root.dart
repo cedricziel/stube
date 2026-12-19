@@ -124,8 +124,8 @@ class AppRoot extends StatefulWidget {
   /// Where PDFs other apps shared arrive; the Android share intake when null.
   final SharedFilesSource? sharedFiles;
 
-  /// The host that takes a finished share's uploads. None exists yet, so a shared file is
-  /// dropped unread and the manifest's file filter stays off (mobile-apps 26.2).
+  /// The host that takes a finished share's uploads instead of the shell's own, which needs
+  /// [loadHostPage]; with neither, a shared file is dropped unread (mobile-apps 26.2).
   final SharedUploadsHost? sharedUploads;
 
   /// Uploads one shared file; the account's resumable uploader when null. A test passes its own.
@@ -149,7 +149,7 @@ class _AppRootState extends State<AppRoot> with WidgetsBindingObserver {
   late final SharedFilesSource _files =
       widget.sharedFiles ?? PlatformSharedFiles();
   late final SharedFilesInbox _filesInbox = SharedFilesInbox(
-    hasHost: () => widget.sharedUploads != null,
+    hasHost: () => widget.sharedUploads != null || widget.loadHostPage != null,
   );
   StreamSubscription<void>? _arrivals;
   StreamSubscription<void>? _fileArrivals;
