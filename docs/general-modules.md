@@ -1,6 +1,6 @@
 # Your apps in Hub
 
-Stube Hub shows the apps your household has turned on. **Files** opens inside Hub; every other app opens in your browser. To change households, go to **Settings → Household** and choose one. If you belong to one household, Settings shows its name without a chooser.
+Stube Hub shows the apps your household has turned on. **Files** and **Photos** open inside Hub; every other app opens in your browser. To change households, go to **Settings → Household** and choose one. If you belong to one household, Settings shows its name without a chooser.
 
 **Open in browser** uses your browser’s own sign-in, which Hub does not share. The browser can be signed in to a different household than Hub. If you belong to several households, check the active household in the browser before you upload or change anything.
 
@@ -122,6 +122,14 @@ When Hub on Android shares a file to Files, it uploads the file first and Files 
 - A file the server refuses for another reason, such as a folder you may not add to, is handled as described above: **Try again** or **Choose another folder**. Retrying after a lost answer still creates the file once.
 
 Files saves what the share hands over as files or as uploads Hub already made. Handing the share from Android to Files is a separate step; until it ships, this screen opens only from a window that supplies them.
+
+## See your photos in Hub
+
+Choose **Photos** to see your household's photo library, newest month first. Tap a photo to open it. Hub only reads the library on your server: it does not look at the photos on your phone, start a backup or ask for access to them. To back up this phone, use the Stube Photos app.
+
+Hub reads Photos the first time you open its tab, for the account and household you are signed in to. If you switch household or sign out, the library disappears at once and nothing it was still loading shows up. Hub does not offer **Send copy** or **Save to device** for a photo yet; the Stube Photos app does.
+
+If your account has no access to Photos in this household, the page says so and offers **Check again**; there is no browser fallback, because the browser would not have more access. If Hub cannot reach the server it offers **Try again**, and **Sign in again** when your sign-in ended. When the server runs a Photos version this Hub cannot show, the tab is the **Open in browser** page, and Settings → Modules lists Photos as Browser. Settings → Modules lists Photos as Native while its library is open.
 
 ## Open an app in the browser
 

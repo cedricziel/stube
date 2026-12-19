@@ -1,0 +1,71 @@
+import 'package:material_ui/material_ui.dart';
+import 'package:stube_ui/stube_ui.dart';
+
+/// A module page that says one thing and offers [actions], one under the other (mobile-apps
+/// design D10). Hosted and native modules draw their failure and denied states through it.
+class ModuleStatusPage extends StatelessWidget {
+  /// Creates the page.
+  const ModuleStatusPage({
+    required this.title,
+    required this.description,
+    this.icon = 'error',
+    this.actions = const <Widget>[],
+    super.key,
+  });
+
+  /// What happened.
+  final String title;
+
+  /// What the person can do about it.
+  final String description;
+
+  /// The shared icon's name.
+  final String icon;
+
+  /// The buttons, in order.
+  final List<Widget> actions;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = Theme.of(context).extension<StubeTokens>()!;
+    return StubeEmptyState(
+      title: title,
+      icon: icon,
+      description: description,
+      action: actions.isEmpty
+          ? null
+          : Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: <Widget>[
+                for (final action in actions) ...<Widget>[
+                  action,
+                  SizedBox(height: tokens.space2),
+                ],
+              ],
+            ),
+    );
+  }
+}
+
+/// The filled "Try again" button of a [ModuleStatusPage].
+class ModuleTryAgain extends StatelessWidget {
+  /// Creates the button.
+  const ModuleTryAgain({
+    required this.onPressed,
+    this.label = 'Try again',
+    super.key,
+  });
+
+  /// What it does, or null to disable it.
+  final VoidCallback? onPressed;
+
+  /// Its text.
+  final String label;
+
+  @override
+  Widget build(BuildContext context) => FilledButton(
+    onPressed: onPressed,
+    style: touchTarget(),
+    child: Text(label),
+  );
+}
