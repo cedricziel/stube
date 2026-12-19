@@ -4,12 +4,14 @@
 // waits and failures, and stopping on a cancel or an account switch.
 
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:drift/drift.dart' show driftRuntimeOptions;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
 import 'package:photos/backup/backup_ledger.dart';
 import 'package:photos/backup/backup_policy.dart';
 import 'package:photos/backup/backup_problem.dart' show StorageScope;
@@ -25,6 +27,7 @@ import 'package:stube_core/stube_core.dart'
     show FilesBackupClient, SharingClient;
 import 'package:stube_core/upload.dart';
 
+import '../../../../packages/stube_core/test/support/abort_aware_client.dart';
 import '../../../../packages/stube_core/test/support/fake_upload_server.dart';
 import 'support/fake_files_server.dart';
 
@@ -40,8 +43,11 @@ const _offline = DeviceConditions(
 final _t0 = DateTime.utc(2026, 3, 1);
 
 /// Ten bytes that differ per [n], so every asset is its own content.
-Uint8List _bytes(int n) =>
-    Uint8List.fromList([for (var i = 0; i < 10; i++) (n * 7 + i) % 251]);
+Uint8List _bytes(int n) => Uint8List.fromList([
+  n >> 8 & 255,
+  n & 255,
+  for (var i = 2; i < 10; i++) (n * 7 + i) % 251,
+]);
 
 String _hashOf(List<int> bytes) =>
     (Blake3Hasher()..update(bytes)).finalizeHex();
@@ -54,6 +60,9 @@ final class _Library implements LibrarySource {
   var enumerations = 0;
   Set<String> failOpen = {};
   void Function(int opened)? onOpen;
+
+  /// Assets whose content is another asset's: `p2` holding the bytes of `p1`.
+  final sameContentAs = <String, int>{};
 
   @override
   Future<LibraryAccess> access() async => level;
@@ -71,7 +80,9 @@ final class _Library implements LibrarySource {
     opened.add('$localId/$resource');
     onOpen?.call(opened.length);
     if (failOpen.contains(localId)) return Stream.error(StateError('gone'));
-    return Stream.value(_bytes(int.parse(localId.substring(1))));
+    return Stream.value(
+      _bytes(sameContentAs[localId] ?? int.parse(localId.substring(1))),
+    );
   }
 }
 
@@ -138,6 +149,7 @@ void main() {
   DateTime Function()? clockOverride;
   late Future<DeviceFolderResult> Function() verify;
   var keyCount = 0;
+  UploadSession? sessionIs;
 
   LibraryAsset photo(int n, {String? paired, DateTime? modified}) =>
       LibraryAsset(
@@ -161,11 +173,12 @@ void main() {
     client: StubeClient(
       baseUrl: Uri.parse('https://home.example.org'),
       bearerToken: () => 'tok',
-      httpClient: server.client,
+      httpClient: AbortAwareClient(server.client),
     ),
     store: store,
     chunkBytes: 4,
     newIdempotencyKey: () => 'key-${++keyCount}',
+    session: sessionIs == null ? null : () async => sessionIs!,
   );
 
   UploadPipeline pipelineOver(BackupLinker linkWith) => UploadPipeline(
@@ -181,6 +194,8 @@ void main() {
     BackupLinker? linkWith,
     int stagedAhead = 4,
     int maxWaits = 3,
+    Duration presenceMaxAge = const Duration(minutes: 10),
+    int presenceBatchLimit = maxPresenceHashes,
     Future<int> Function()? free,
     Future<DeviceFolderResult> Function()? verifyWith,
   }) => ForegroundRun(
@@ -199,6 +214,8 @@ void main() {
     freeBytes: free ?? () async => 100 << 30,
     stagedAhead: stagedAhead,
     maxWaits: maxWaits,
+    presenceMaxAge: presenceMaxAge,
+    presenceBatchLimit: presenceBatchLimit,
     clock: () => clockOverride?.call() ?? clock,
     sleep: (d) async {
       sleeps.add(d);
@@ -283,6 +300,7 @@ void main() {
     onSleep = null;
     clockOverride = null;
     keyCount = 0;
+    sessionIs = null;
     verify = () async {
       folderChecks++;
       return const DeviceFolderDone();
@@ -1338,6 +1356,562 @@ void main() {
     );
   });
 
+  group('presence checks', () {
+    bool isCheck(Seen r) => r.path == '/api/v1/blobs/check';
+    bool isCreation(Seen r) =>
+        r.method == 'POST' && r.path.endsWith('/uploads');
+    List<Seen> checks() => server.seen.where(isCheck).toList();
+    List<Seen> creations() => server.seen.where(isCreation).toList();
+    List<String> asked(Seen r) =>
+        ((jsonDecode(utf8.decode(r.body)) as Map)['hashes'] as List).cast();
+    String hashOfAsset(int n) => _hashOf(_bytes(n));
+
+    // The Files side as the server would have it: a link is refused as a lost claim until
+    // the content really is stored for the account, and a link then stores it for good.
+    BackupLinker truthful({bool lapse = false}) =>
+        _Truthful(server, lapse: lapse);
+
+    http.StreamedResponse problem(
+      int status,
+      String type, {
+      Map<String, String> headers = const {},
+    }) => http.StreamedResponse(
+      Stream.value(
+        utf8.encode(jsonEncode({'type': type, 'title': 't', 'status': status})),
+      ),
+      status,
+      headers: {'content-type': 'application/problem+json', ...headers},
+    );
+
+    test(
+      'one_request_asks_for_every_item_that_is_ready_newest_first',
+      () async {
+        library.assetList = [for (var n = 6; n >= 1; n--) photo(n)];
+
+        final ended = await runOnce(with_: runner(stagedAhead: 6));
+
+        expect(ended.uploaded, 6);
+        expect(checks(), hasLength(1), reason: 'no check of an item\'s own');
+        expect(asked(checks().single), [
+          for (var n = 6; n >= 1; n--) hashOfAsset(n),
+        ]);
+        expect(creations(), hasLength(6));
+      },
+    );
+
+    test('an_item_the_server_holds_is_linked_without_any_upload', () async {
+      library.assetList = [for (var n = 4; n >= 1; n--) photo(n)];
+      server.present.addAll({hashOfAsset(4), hashOfAsset(2)});
+
+      final ended = await runOnce(with_: runner(stagedAhead: 4));
+
+      expect((ended.uploaded, ended.stopReason), (4, null));
+      expect(checks(), hasLength(1));
+      expect(
+        creations(),
+        hasLength(2),
+        reason: 'only the two that were missing',
+      );
+      expect(server.requests('PATCH'), isNotEmpty);
+      for (final id in ['p1', 'p2', 'p3', 'p4']) {
+        expect(await status(id), 'done');
+      }
+      expect(linker.requests, hasLength(4));
+    });
+
+    test('items_with_the_same_content_are_in_a_batch_once', () async {
+      policy = const BackupPolicy(cellular: CellularUse.photos);
+      now = _cellular; // one after the other, so the order is exact
+      library
+        ..assetList = [photo(3), photo(2), photo(1)]
+        ..sameContentAs['p3'] = 1;
+
+      final ended = await runOnce(
+        with_: runner(stagedAhead: 3, linkWith: truthful()),
+      );
+
+      expect(ended.uploaded, 3);
+      expect(asked(checks().first), [hashOfAsset(1), hashOfAsset(2)]);
+      expect(
+        creations(),
+        hasLength(2),
+        reason:
+            'the duplicate is found stored by its own check, not sent again',
+      );
+    });
+
+    test(
+      'a_small_ready_batch_goes_at_once_and_later_items_get_their_own',
+      () async {
+        library.assetList = [for (var n = 6; n >= 1; n--) photo(n)];
+
+        final ended = await runOnce(with_: runner(stagedAhead: 2));
+
+        expect(ended.uploaded, 6);
+        final all = [for (final r in checks()) ...asked(r)];
+        expect(all.toSet(), hasLength(6));
+        expect(
+          all,
+          hasLength(6),
+          reason: 'each hash is asked once, never again',
+        );
+        expect(checks().first, isNotNull);
+        expect(
+          asked(checks().first),
+          hasLength(lessThanOrEqualTo(2)),
+          reason: 'the first batch is what was ready, not a wait to fill it',
+        );
+        expect(checks().length, greaterThan(1));
+      },
+    );
+
+    test(
+      'a_batch_is_cut_at_the_limit_newest_first_and_the_rest_follows',
+      () async {
+        library.assetList = [for (var n = 7; n >= 1; n--) photo(n)];
+        server.present.addAll([for (var n = 1; n <= 7; n++) hashOfAsset(n)]);
+
+        final ended = await runOnce(
+          with_: runner(stagedAhead: 7, presenceBatchLimit: 3),
+        );
+
+        expect(ended.uploaded, 7);
+        expect(
+          [for (final r in checks()) asked(r)],
+          [
+            [for (var n = 7; n >= 5; n--) hashOfAsset(n)],
+            [for (var n = 4; n >= 2; n--) hashOfAsset(n)],
+            [hashOfAsset(1)],
+          ],
+        );
+        expect(creations(), isEmpty);
+      },
+    );
+
+    test('the_limit_is_the_servers_thousand_and_no_more', () {
+      expect(maxPresenceHashes, 1000);
+      expect(
+        () => ForegroundRun(
+          ledger: ledger,
+          deviceId: 'dev-1',
+          source: library,
+          copies: copies,
+          pipeline: pipelineOver(linker),
+          verifyFolder: verify,
+          policy: policy,
+          conditions: () async => now,
+          lockFile: lockFile,
+          freeBytes: () async => 1 << 30,
+          presenceBatchLimit: 1001,
+        ),
+        throwsArgumentError,
+      );
+    });
+
+    test('an_item_the_policy_holds_back_is_not_asked_about', () async {
+      library
+        ..assetList = [video(2)]
+        ..onOpen = (_) => now = _offline;
+      await runOnce();
+      library.onOpen = null;
+      policy = const BackupPolicy(cellular: CellularUse.photos);
+      now = _cellular;
+      library.assetList = [photo(3), video(2), photo(1)];
+      server.seen.clear();
+
+      await runOnce();
+
+      final all = [for (final r in checks()) ...asked(r)];
+      expect(all, unorderedEquals([hashOfAsset(3), hashOfAsset(1)]));
+      expect(all, isNot(contains(hashOfAsset(2))));
+    });
+
+    test('an_item_waiting_for_its_deadline_is_not_asked_about', () async {
+      library.assetList = [photo(2), photo(1)];
+      linker.answers.add(const LinkLater(wait: Duration(hours: 1)));
+      await runOnce();
+      final parked = (await ledger.uploadQueue('dev-1')).single;
+      server.seen.clear();
+
+      await runOnce();
+
+      final all = [for (final r in checks()) ...asked(r)];
+      expect(all, isEmpty, reason: 'the parked item ${parked.localId} waits');
+      expect(creations(), isEmpty);
+    });
+
+    test(
+      'a_denied_check_ends_the_run_as_access_denied_with_nothing_sent',
+      () async {
+        library.assetList = [photo(2), photo(1)];
+        server.intercept = (r) =>
+            isCheck(r) ? problem(403, 'urn:stube:problem:forbidden') : null;
+
+        final ended = await runOnce(with_: runner(stagedAhead: 2));
+
+        expect(ended.stopReason, 'access-denied');
+        expect(checks(), hasLength(1));
+        expect(creations(), isEmpty);
+        expect(linker.requests, isEmpty);
+        expect(await status('p2'), 'uploading');
+      },
+    );
+
+    test('a_signed_out_account_ends_the_run_on_the_check', () async {
+      sessionIs = UploadSession.signedOut;
+      library.assetList = [photo(2), photo(1)];
+      server.intercept = (r) =>
+          isCheck(r) ? problem(401, 'urn:stube:problem:unauthenticated') : null;
+
+      final ended = await runOnce(with_: runner(stagedAhead: 2));
+
+      expect(ended.stopReason, 'sign-in-required');
+      expect(checks(), hasLength(1));
+      expect(creations(), isEmpty);
+    });
+
+    test('a_retry_after_on_the_check_parks_every_item_of_the_batch_across_a_restart', () async {
+      library.assetList = [photo(3), photo(2), photo(1)];
+      server.intercept = (r) => isCheck(r)
+          ? problem(
+              429,
+              'urn:stube:problem:rate-limited',
+              headers: {'retry-after': '3600'},
+            )
+          : null;
+      final start = clock;
+      final deadline = start.add(const Duration(hours: 1));
+
+      final first = await runOnce(with_: runner(stagedAhead: 3));
+
+      expect(first.uploaded, 0);
+      expect(first.retryNotBefore, deadline);
+      expect(checks(), hasLength(1));
+      expect(creations(), isEmpty);
+      for (final id in ['p1', 'p2', 'p3']) {
+        expect(await deadlineOf(id), deadline, reason: id);
+      }
+
+      // Before the deadline, after a restart: nothing is asked or sent.
+      server.intercept = null;
+      await restart();
+      clock = deadline.subtract(const Duration(minutes: 3));
+      server.seen.clear();
+      final early = await runOnce();
+      expect(early.uploaded, 0);
+      expect(server.seen, isEmpty);
+
+      // At the deadline: one request for all three, and they go.
+      clock = deadline;
+      final due = await runOnce();
+      expect(due.uploaded, 3);
+      expect(checks(), hasLength(1));
+      expect(asked(checks().single), hasLength(3));
+    });
+
+    test('a_failed_batch_leaves_every_item_to_ask_for_itself', () async {
+      library.assetList = [for (var n = 4; n >= 1; n--) photo(n)];
+      var failed = false;
+      server.intercept = (r) {
+        if (isCheck(r) && !failed) {
+          failed = true;
+          return problem(500, 'urn:stube:problem:internal');
+        }
+        return null;
+      };
+
+      final ended = await runOnce(with_: runner(stagedAhead: 4));
+
+      expect(ended.uploaded, 4);
+      expect(
+        checks(),
+        hasLength(5),
+        reason: 'the batch, then one for each item',
+      );
+      expect([for (final r in checks().skip(1)) asked(r).length], [1, 1, 1, 1]);
+    });
+
+    test(
+      'an_answer_for_replaced_content_is_not_applied_to_the_replacement',
+      () async {
+        library.assetList = [photo(1)];
+        server.present.add(hashOfAsset(1));
+        var edited = false;
+        server.intercept = (r) async {
+          if (isCheck(r) && !edited) {
+            edited = true;
+            // The photo is edited while the answer is on its way.
+            await ledger.recordScan('dev-1', [
+              ScannedResource(
+                localId: 'p1',
+                resource: 'photo',
+                modifiedAt: _t0.add(const Duration(days: 99)),
+              ),
+            ]);
+          }
+          return null;
+        };
+
+        final stale = await runOnce();
+
+        expect(
+          stale.uploaded,
+          0,
+          reason: 'the old content is not linked as present',
+        );
+        expect(linker.requests, isEmpty);
+
+        // The next run stages the new content, which is asked about under its own hash.
+        library
+          ..assetList = [photo(1, modified: _t0.add(const Duration(days: 99)))]
+          ..sameContentAs['p1'] = 9;
+        server.intercept = null;
+        server.seen.clear();
+
+        final next = await runOnce();
+
+        expect(next.uploaded, 1);
+        expect(asked(checks().single), [hashOfAsset(9)]);
+        expect(creations(), hasLength(1), reason: 'sent, not taken as present');
+        expect(linker.requests, hasLength(1));
+      },
+    );
+
+    test('an_old_answer_is_asked_for_again', () async {
+      policy = const BackupPolicy(cellular: CellularUse.photos);
+      now = _cellular;
+      library.assetList = [for (var n = 4; n >= 1; n--) photo(n)];
+      linker.onLink = (_) => clock = clock.add(const Duration(minutes: 11));
+
+      final ended = await runOnce(
+        with_: runner(
+          stagedAhead: 4,
+          presenceMaxAge: const Duration(minutes: 10),
+        ),
+      );
+
+      expect(ended.uploaded, 4);
+      final counts = <String, int>{};
+      for (final r in checks()) {
+        for (final h in asked(r)) {
+          counts[h] = (counts[h] ?? 0) + 1;
+        }
+      }
+      expect(checks().length, greaterThan(1));
+      expect(counts[hashOfAsset(1)], greaterThan(1));
+    });
+
+    test('a_claim_about_to_lapse_is_not_taken_on_the_batch_answer', () async {
+      library.assetList = [photo(1)];
+      server.present.add(hashOfAsset(1));
+
+      // The fake server's claim lapses in 2030; a run that trusts answers for 10 000 days
+      // sees that as too close.
+      final ended = await runOnce(
+        with_: runner(presenceMaxAge: const Duration(days: 10000)),
+      );
+
+      expect(ended.uploaded, 1);
+      expect(checks(), hasLength(2), reason: 'the batch, then the item\'s own');
+      expect(creations(), isEmpty);
+    });
+
+    group('an answer that turned out wrong', () {
+      setUp(() {
+        policy = const BackupPolicy(cellular: CellularUse.photos);
+        now = _cellular; // one transfer at a time: the items go one after the other
+      });
+
+      test(
+        'a_lost_claim_is_asked_about_again_and_the_content_is_sent',
+        () async {
+          library.assetList = [photo(1)];
+          final h = hashOfAsset(1);
+          server.present.add(h);
+          // The claim lapses between the batch answer and the link.
+          final linker = truthful(lapse: true);
+
+          final ended = await runOnce(with_: runner(linkWith: linker));
+
+          expect(
+            (ended.uploaded, ended.failed, ended.stopReason),
+            (1, 0, null),
+          );
+          expect(await status('p1'), 'done');
+          expect(
+            checks().length,
+            2,
+            reason: 'the stale positive is not used twice',
+          );
+          expect(
+            creations(),
+            hasLength(1),
+            reason: 'sent once the check said absent',
+          );
+        },
+      );
+
+      test(
+        'a_sibling_with_the_same_content_does_not_reuse_the_lost_claim',
+        () async {
+          library
+            ..assetList = [photo(2), photo(1)]
+            ..sameContentAs['p2'] = 1;
+          final h = hashOfAsset(1);
+          server.present.add(h);
+          final linker = truthful(lapse: true);
+
+          final ended = await runOnce(with_: runner(linkWith: linker));
+
+          expect(
+            (ended.uploaded, ended.failed, ended.stopReason),
+            (2, 0, null),
+          );
+          expect(await status('p1'), 'done');
+          expect(await status('p2'), 'done');
+          expect(
+            creations(),
+            hasLength(1),
+            reason: 'stored once, linked twice',
+          );
+          expect(
+            [for (final r in checks()) asked(r)],
+            everyElement([h]),
+            reason: 'one hash, whichever batch asks',
+          );
+          expect(checks().length, greaterThan(1));
+        },
+      );
+
+      test('a_positive_the_link_confirmed_serves_the_sibling_with_the_same_content', () async {
+        library
+          ..assetList = [photo(2), photo(1)]
+          ..sameContentAs['p2'] = 1;
+        server.present.add(hashOfAsset(1));
+
+        final ended = await runOnce(with_: runner(linkWith: truthful()));
+
+        expect((ended.uploaded, ended.failed), (2, 0));
+        expect(checks(), hasLength(1), reason: 'one batch, no second look');
+        expect(creations(), isEmpty);
+      });
+
+      test(
+        'an_absence_is_not_used_for_a_later_item_once_the_content_is_stored',
+        () async {
+          library
+            ..assetList = [photo(2), photo(1)]
+            ..sameContentAs['p2'] = 1;
+          // Absent for both when the batch asks; stored by the first one's upload.
+          final linker = truthful();
+
+          final ended = await runOnce(with_: runner(linkWith: linker));
+
+          expect((ended.uploaded, ended.failed), (2, 0));
+          expect(
+            creations(),
+            hasLength(1),
+            reason: 'the second is a duplicate, not sent again',
+          );
+          expect(await status('p1'), 'done');
+          expect(await status('p2'), 'done');
+        },
+      );
+    });
+
+    test('a_later_run_does_not_reuse_an_earlier_answer', () async {
+      library.assetList = [photo(1)];
+      final cancel = Completer<void>();
+      server.intercept = (r) async {
+        if (isCreation(r) && !cancel.isCompleted) {
+          cancel.complete();
+          await Future<void>.delayed(const Duration(milliseconds: 50));
+        }
+        return null;
+      };
+      final earlier = await runOnce(cancel: cancel.future);
+      expect(earlier.stopReason, 'cancelled');
+      expect(
+        checks(),
+        hasLength(1),
+        reason: 'the earlier run was told: absent',
+      );
+      // Another device of the account stored it meanwhile.
+      server.intercept = null;
+      server.present.add(hashOfAsset(1));
+      server.seen.clear();
+
+      final later = await runOnce();
+
+      expect(later.uploaded, 1);
+      expect(checks(), hasLength(1), reason: 'asked anew');
+      expect(creations(), isEmpty, reason: 'and told: present');
+    });
+
+    test(
+      'a_cancel_while_the_batch_is_in_flight_stops_with_nothing_sent',
+      () async {
+        library.assetList = [photo(2), photo(1)];
+        final cancel = Completer<void>();
+        final reached = Completer<void>();
+        server.intercept = (r) async {
+          if (isCheck(r)) {
+            reached.complete();
+            await Completer<void>().future.timeout(
+              const Duration(seconds: 5),
+              onTimeout: () {},
+            );
+          }
+          return null;
+        };
+        final running = runOnce(
+          with_: runner(stagedAhead: 2),
+          cancel: cancel.future,
+        );
+        await reached.future;
+        cancel.complete();
+
+        final ended = await running;
+
+        expect(ended.stopReason, 'cancelled');
+        expect(creations(), isEmpty);
+        expect(linker.requests, isEmpty);
+        expect(await status('p2'), 'uploading');
+      },
+    );
+
+    test(
+      'an_account_switch_while_the_batch_is_in_flight_stops_the_run',
+      () async {
+        library.assetList = [photo(2), photo(1)];
+        final switched = Completer<void>();
+        final reached = Completer<void>();
+        server.intercept = (r) async {
+          if (isCheck(r)) {
+            reached.complete();
+            await Completer<void>().future.timeout(
+              const Duration(seconds: 5),
+              onTimeout: () {},
+            );
+          }
+          return null;
+        };
+        final running = runOnce(
+          with_: runner(stagedAhead: 2),
+          accountSwitched: switched.future,
+        );
+        await reached.future;
+        switched.complete();
+
+        final ended = await running;
+
+        expect(ended.stopReason, 'account-switched');
+        expect(creations(), isEmpty);
+        expect(linker.requests, isEmpty);
+      },
+    );
+  });
+
   group('stopping', () {
     test(
       'a_cancel_stops_in_flight_work_and_keeps_every_row_and_copy',
@@ -1484,5 +2058,34 @@ final class _Watching implements BackupLinker {
   Future<LinkResult> link(LinkRequest request) async {
     await onLink();
     return inner.link(request);
+  }
+}
+
+/// A Files side that is as the server would have it: a link is refused as a lost claim
+/// unless the account holds the content (the check says present, or it was uploaded), and a
+/// link makes the account hold it. [lapse] lets the first claim lapse before its link.
+final class _Truthful implements BackupLinker {
+  _Truthful(this._server, {required this.lapse});
+
+  final FakeUploadServer _server;
+  bool lapse;
+
+  @override
+  Future<LinkResult> link(LinkRequest request) async {
+    if (lapse) {
+      lapse = false;
+      _server.present.remove(request.blake3);
+    }
+    final stored = _server.seen.any(
+      (r) =>
+          r.method == 'POST' &&
+          r.path.endsWith('/uploads') &&
+          r.headers['stube-blake3'] == request.blake3,
+    );
+    if (!stored && !_server.present.contains(request.blake3)) {
+      return const LinkClaimLost();
+    }
+    _server.present.add(request.blake3);
+    return Linked(fileId: 'stube:files:file:x', fileName: request.name);
   }
 }

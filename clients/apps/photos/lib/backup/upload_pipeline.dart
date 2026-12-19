@@ -226,6 +226,38 @@ final class ItemNotReady extends ItemOutcome {
   final String reason;
 }
 
+/// What a batched presence check came to (see [UploadPipeline.checkPresence]).
+sealed class PresenceOutcome {
+  const PresenceOutcome();
+}
+
+/// The server answered for every hash asked.
+final class PresenceKnown extends PresenceOutcome {
+  /// The server's [answer].
+  const PresenceKnown(this.answer);
+
+  /// Which hashes the account holds and which it does not.
+  final PresenceChecked answer;
+}
+
+/// The check ended in an outcome that holds for every item it was asked for: a signed-out
+/// account, a refusal, the server's own `Retry-After` or a cancel (as [ItemSignInRequired],
+/// [ItemAccessDenied], [ItemWaiting] with `askedByServer` and [ItemCancelled]).
+final class PresenceBlocked extends PresenceOutcome {
+  /// Blocked by [outcome].
+  const PresenceBlocked(this.outcome);
+
+  /// What ended the check.
+  final ItemOutcome outcome;
+}
+
+/// The check got no answer and nothing that holds for every item (the connection, a server
+/// error, an answer that did not fit): each item asks for itself, as without a batch.
+final class PresenceUnknown extends PresenceOutcome {
+  /// Nothing known.
+  const PresenceUnknown();
+}
+
 /// Builds the SDK uploader over [store], the pipeline's generation-bound state store.
 typedef UploaderFor = ResumableUploader Function(UploadStateStore store);
 
@@ -299,12 +331,16 @@ final class UploadPipeline {
   /// looked at, so a caller that queued an item long ago never works on, or sends early, what
   /// replaced it.
   ///
+  /// A [presence] answer from [checkPresence] that covers the row's content replaces the
+  /// uploader's own check for it; one for other content (the row was replaced) is ignored.
+  ///
   /// Completing [cancel] stops the request in flight and returns [ItemCancelled].
   Future<ItemOutcome> upload(
     AssetKey key, {
     int attempt = 0,
     Future<void>? cancel,
     AssetGeneration? ifGeneration,
+    PresenceChecked? presence,
   }) async {
     if (key.deviceId != deviceId) return const ItemNotReady('wrong-device');
     final signal = _Cancel(cancel);
@@ -348,6 +384,7 @@ final class UploadPipeline {
         size: generation.size,
         source: copy.resource.asUploadSource(),
         cancel: cancel,
+        presence: presence,
       );
       switch (result) {
         case UploadCompleted(:final completion):
@@ -382,6 +419,53 @@ final class UploadPipeline {
           }
           return _failed(key, generation, result, attempt, signal);
       }
+    }
+  }
+
+  /// Asks the server in one request which of [hashes] (distinct, at most
+  /// [maxPresenceHashes]) the account holds, for items that are about to go.
+  ///
+  /// Only what holds for every item is returned as such: a signed-out account, a refusal, the
+  /// server's own `Retry-After` and a cancel. Anything else (the connection, a server error, an
+  /// answer that did not fit) is [PresenceUnknown], so the items ask for themselves and each
+  /// gets its own failure. The check keeps nothing in the ledger.
+  Future<PresenceOutcome> checkPresence(
+    Iterable<String> hashes, {
+    int attempt = 0,
+    Future<void>? cancel,
+  }) async {
+    final signal = _Cancel(cancel);
+    if (cancel != null) await Future<void>.delayed(Duration.zero);
+    if (signal.cancelled) return const PresenceBlocked(ItemCancelled());
+    final result = await uploaderFor(const _NoUploadState())
+        .checkPresence(hashes, cancel: cancel);
+    switch (result) {
+      case PresenceChecked():
+        return PresenceKnown(result);
+      case PresenceFailed(:final failure):
+        if (failure.kind == UploadFailureKind.cancelled || signal.cancelled) {
+          return const PresenceBlocked(ItemCancelled());
+        }
+        switch (failure.kind) {
+          case UploadFailureKind.signInRequired:
+            return const PresenceBlocked(ItemSignInRequired());
+          case UploadFailureKind.forbidden:
+            return const PresenceBlocked(ItemAccessDenied());
+          default:
+            break;
+        }
+        final problem = classifyUploadFailure(
+          failure,
+          attempt: attempt,
+          backoff: backoff,
+          jitter: _jitter,
+        );
+        if (problem is WaitFor && problem.askedByServer) {
+          return PresenceBlocked(
+            ItemWaiting(problem.wait, askedByServer: true),
+          );
+        }
+        return const PresenceUnknown();
     }
   }
 
@@ -584,4 +668,18 @@ final class _Cancel {
   }
 
   var cancelled = false;
+}
+
+/// The state store of a call that keeps no upload: a presence check.
+final class _NoUploadState implements UploadStateStore {
+  const _NoUploadState();
+
+  @override
+  Future<UploadState?> load(String itemKey) async => null;
+
+  @override
+  Future<void> save(String itemKey, UploadState state) async {}
+
+  @override
+  Future<void> clear(String itemKey) async {}
 }

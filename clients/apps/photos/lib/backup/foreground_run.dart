@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:stube_core/upload.dart' show PresenceChecked, maxPresenceHashes;
+
 import 'backup_ledger.dart';
 import 'backup_policy.dart';
 import 'backup_problem.dart' show StorageScope;
@@ -111,6 +113,16 @@ final class StorageFullStop {
 /// once is [maxConcurrentTransfers] of the network read when the item starts: two on Wi-Fi, one
 /// on anything that counts as cellular. Videos the policy leaves out are never staged.
 ///
+/// **Presence.** Before the next item goes, the items that are ready and have no answer yet
+/// are asked about in one request to the server (the distinct hashes, newest first, at most a
+/// thousand; whatever is ready now, never waiting for more), and an item the server holds
+/// is linked without a check of its own. An answer is used for [presenceMaxAge] and only for
+/// the content it was given for. A turn that ends in anything but a link the answer predicted
+/// (a lapsed claim, a wait, a failure) or after it sent the content, an item edited since, and
+/// a later item with that content ask again. The request is under the same account and the same stop as the uploads. A refusal that holds for every item ends the run
+/// as it would for one, the server's `Retry-After` parks the batch's items like any wait, and
+/// any other failure leaves every item to ask for itself, as does the rest of the run.
+///
 /// **Waiting and failing.** A wait the pipeline asks for (`Retry-After`, backoff) parks that item
 /// and the others go on; an item that had to wait [maxWaits] times is left for the next run. A
 /// full store (507), a signed-out account, a refusal, a pause the Files side asked for and a
@@ -140,6 +152,8 @@ final class ForegroundRun {
     this.stagedAhead = 4,
     this.maxWaits = 3,
     this.maxInRunWait = const Duration(minutes: 2),
+    this.presenceMaxAge = const Duration(minutes: 10),
+    this.presenceBatchLimit = maxPresenceHashes,
     DateTime Function()? clock,
     Future<void> Function(Duration)? sleep,
   }) : clock = clock ?? DateTime.now,
@@ -149,7 +163,12 @@ final class ForegroundRun {
         'the copies and the pipeline belong to another device',
       );
     }
-    if (stagedAhead < 1 || maxWaits < 0) throw ArgumentError('bad limits');
+    if (stagedAhead < 1 ||
+        maxWaits < 0 ||
+        presenceBatchLimit < 1 ||
+        presenceBatchLimit > maxPresenceHashes) {
+      throw ArgumentError('bad limits');
+    }
   }
 
   /// The device's ledger.
@@ -192,6 +211,15 @@ final class ForegroundRun {
   /// `Retry-After`) leaves the item for a later run and is reported as
   /// [RunEnded.retryNotBefore], so a foreground run never idles for an hour.
   final Duration maxInRunWait;
+
+  /// How long the server's answer about a hash may stand in for the check of an item. An
+  /// answer that says the account holds the content is also not used when its claim lapses
+  /// within this time.
+  final Duration presenceMaxAge;
+
+  /// How many distinct hashes one presence request carries: the server's limit unless a test
+  /// asks for fewer.
+  final int presenceBatchLimit;
 
   /// The time, a parameter for tests.
   final DateTime Function() clock;
@@ -293,6 +321,11 @@ final class _Session {
   final _left = <(_Item, DateTime)>[];
   Object? _error;
   StackTrace? _errorStack;
+
+  // What the server said about each hash, and when; batching stops for the run when it could
+  // not be answered.
+  final _known = <String, (PresenceChecked, DateTime)>{};
+  var _batching = true;
 
   var _uploaded = 0;
   var _skipped = 0;
@@ -560,6 +593,7 @@ final class _Session {
         continue;
       }
       if (_active.length < limit && ready.isNotEmpty) {
+        if (await _askPresence(ready)) continue;
         _start(ready.first);
         continue;
       }
@@ -587,6 +621,80 @@ final class _Session {
         next,
       ]);
     }
+  }
+
+  // The distinct hashes of the items among [ready] (newest first) that need the server's
+  // answer: an uploading item that has none, or an outdated one.
+  Set<String> _unanswered(List<_Item> ready) {
+    final hashes = <String>{};
+    final now = run.clock();
+    for (final item in ready) {
+      final hash = item.row.generation?.blake3;
+      if (hash == null || item.row.status != 'uploading') continue;
+      final known = _known[hash];
+      if (known != null && now.difference(known.$2) <= run.presenceMaxAge) {
+        continue;
+      }
+      hashes.add(hash);
+      if (hashes.length == run.presenceBatchLimit) break;
+    }
+    return hashes;
+  }
+
+  // One request for what the next item and the others ready now need to know. True when it
+  // was made (the queue is looked at again), false when the next item can go as it is.
+  Future<bool> _askPresence(List<_Item> ready) async {
+    if (!_batching) return false;
+    final hashes = _unanswered(ready);
+    final first = ready.first.row.generation?.blake3;
+    if (first == null || !hashes.contains(first)) return false;
+    final outcome = await run.pipeline.checkPresence(
+      hashes,
+      cancel: _halt.future,
+    );
+    if (_halted) return true;
+    switch (outcome) {
+      case PresenceKnown(:final answer):
+        final at = run.clock();
+        for (final hash in hashes) {
+          _known[hash] = (answer, at);
+        }
+      case PresenceUnknown():
+        _batching = false;
+      case PresenceBlocked(:final outcome):
+        _batching = false;
+        switch (outcome) {
+          case ItemSignInRequired():
+            _stopWith('sign-in-required');
+          case ItemAccessDenied():
+            _stopWith('access-denied');
+          case ItemWaiting(:final wait):
+            for (final item in ready) {
+              final hash = item.row.generation?.blake3;
+              if (hash != null && hashes.contains(hash)) {
+                await _park(item, wait);
+              }
+            }
+          case _:
+            break;
+        }
+    }
+    return true;
+  }
+
+  // The answer to hand an item's turn: for its content only, still current, and not about a
+  // claim that is about to lapse.
+  PresenceChecked? _presenceFor(_Item item) {
+    final hash = item.row.generation?.blake3;
+    final known = hash == null ? null : _known[hash];
+    if (known == null) return null;
+    final now = run.clock();
+    if (now.difference(known.$2) > run.presenceMaxAge) return null;
+    final until = known.$1.present[hash];
+    if (until != null && !until.isAfter(now.add(run.presenceMaxAge))) {
+      return null;
+    }
+    return known.$1;
   }
 
   // The writes of the storage pause, one after the other, so a renewal and a clear that were
@@ -623,6 +731,26 @@ final class _Session {
     return first;
   }
 
+  // Parks [item] for [wait]: kept in the ledger first, so a run that ends or dies before the
+  // wait is over leaves it for the next one. A row that was replaced or finished meanwhile
+  // takes no wait, and then the item is not waiting for anything: it is dropped. Past the
+  // limits of a run it is left for a later one.
+  Future<void> _park(_Item item, Duration wait) async {
+    _queue.remove(item);
+    final at = run.clock().add(wait);
+    final generation = item.row.generation;
+    final kept =
+        generation != null &&
+        await run.ledger.deferItem(item.key, at, ifGeneration: generation);
+    if (kept && wait <= run.maxInRunWait && ++item.waits <= run.maxWaits) {
+      item.notBefore = at;
+      _queue.add(item);
+      return;
+    }
+    if (kept) _leave(item, at);
+    if (_held.remove(item)) _wake.wake();
+  }
+
   void _start(_Item item) {
     _queue.remove(item);
     late final Future<void> turn;
@@ -634,15 +762,23 @@ final class _Session {
   }
 
   Future<void> _upload(_Item item) async {
+    final given = _presenceFor(item);
+    final hash = item.row.generation?.blake3;
+    // Only a positive answer that the link then confirmed is still right for the next item
+    // with the same content.
+    var confirmed = false;
     try {
       final outcome = await run.pipeline.upload(
         item.key,
         attempt: item.waits,
         cancel: _halt.future,
         ifGeneration: item.row.generation,
+        presence: given,
       );
       switch (outcome) {
         case ItemBackedUp():
+          confirmed =
+              hash != null && (given?.present.containsKey(hash) ?? false);
           _uploaded++;
           _bytes += item.row.size ?? 0;
           if (_paused && _storage == null) {
@@ -656,25 +792,7 @@ final class _Session {
             });
           }
         case ItemWaiting(:final wait):
-          final at = run.clock().add(wait);
-          final generation = item.row.generation;
-          // Kept in the ledger first: a run that ends or dies before the wait is over leaves it
-          // for the next one. A row that was replaced or finished meanwhile takes no wait, and
-          // then this item is not waiting for anything: it is dropped.
-          final kept =
-              generation != null &&
-              await run.ledger.deferItem(
-                item.key,
-                at,
-                ifGeneration: generation,
-              );
-          if (!kept) break;
-          if (wait <= run.maxInRunWait && ++item.waits <= run.maxWaits) {
-            item.notBefore = at;
-            _queue.add(item);
-          } else {
-            _leave(item, at);
-          }
+          await _park(item, wait);
         case ItemStorageFull(:final scope, :final recheckAfter):
           _storage ??= StorageFullStop(scope, recheckAfter);
           final recheckAt = run.clock().add(recheckAfter);
@@ -702,6 +820,10 @@ final class _Session {
     } on Object catch (error, stack) {
       _fail(error, stack);
     }
+    // What the turn found out (a claim that lapsed, content that is stored now, a wait) can
+    // make the answer wrong for the next turn of this content, so that one, and a sibling with
+    // the same content, ask the server again.
+    if (hash != null && !confirmed) _known.remove(hash);
     if (!_queue.contains(item)) _held.remove(item);
   }
 }
