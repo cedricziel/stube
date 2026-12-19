@@ -309,6 +309,118 @@ The app SHALL accept a web URL `<public_url>/app<deep_link>`, where `deep_link` 
 - **WHEN** a link's object belongs to household B while the app is in household A, and the API answers 404 `urn:stube:problem:not-found`
 - **THEN** the app shows "Not found in <A>" and offers to switch household when the account is a member of other households
 
+### Requirement: A pasted Files link opens in Files
+
+While the app hosts Files, Settings SHALL offer "Open a link", where the person pastes a canonical Files folder or file link of the signed-in server (`<public_url>/app/files/folder/<global id>` or `/file/<global id>`) and the app opens it in the Files page, but only after the manifest and the active household's lookup confirm it. The app SHALL read no clipboard and send the token to no address but its own server.
+
+#### Scenario: Folder link
+
+- **WHEN** the person pastes `https://home.example.org/app/files/folder/stube:files:folder:0190…` for the signed-in server and the household can see that folder
+- **THEN** the Files tab shows that folder and Back returns to the folder Files showed before
+
+#### Scenario: Files is still opening
+
+- **WHEN** a verified link arrives after the host page was rendered but before Files is ready
+- **THEN** Hub waits for the verified page to be ready before sending the route, and Back returns to the previous folder
+
+#### Scenario: Folder the household cannot see
+
+- **WHEN** the lookup does not return the object, because it is missing, private to another member or in another household
+- **THEN** the screen says the folder or file is not available in the active household, Files does not move and the pasted text stays
+
+#### Scenario: Files denied
+
+- **WHEN** the manifest lists Files as not authorized, or the lookup is refused with 403
+- **THEN** the screen says the person has no access to Files in the household, and nothing is shown
+
+#### Scenario: Only a plain canonical link is checked
+
+- **WHEN** the pasted text is not one link, names another origin or scheme, carries user information, a query or a fragment, has a segment that could leave `/app/files`, or has an id that does not match the route's kind
+- **THEN** the app refuses it before any request and the message never repeats what was pasted
+
+#### Scenario: Late answers open nothing
+
+- **WHEN** the screen closes or the household changes while the check runs
+- **THEN** nothing is shown in Files
+
+### Requirement: A link shared to the app is reviewed before it opens
+
+On Android Hub SHALL accept plain text only from the Share sheet. It MAY hold text in memory while restoring an existing session. Hub SHALL discard shares when signed out, on failed restoration or when the account or household changes, including during delivery. Hub SHALL show the text for review without logging it and apply the pasted Files link checks only when the person chooses Open.
+
+#### Scenario: An oversized share cannot open a partial link
+
+- **WHEN** another app shares more than 2048 characters, even if the first part is a valid Files link
+- **THEN** Hub shows a length error and an empty field and opens nothing
+
+#### Scenario: Share a Files link
+
+- **WHEN** the person shares `https://home.example.org/app/files/folder/stube:files:folder:0190…` to Stube Hub from another app, while signed in to `home.example.org`
+- **THEN** the "Open a link" screen shows the link in its field, no request is made, and choosing Open opens the folder exactly as a pasted link does
+
+#### Scenario: Cold and warm starts
+
+- **WHEN** the share starts the app, or arrives while the app is running or in the background
+- **THEN** the screen is shown once the household's modules are known, and a newer share replaces the screen of an older one
+
+#### Scenario: Not signed in
+
+- **WHEN** a link is shared while no account is signed in
+- **THEN** nothing is shown or kept, and signing in afterwards shows nothing
+
+#### Scenario: No replay
+
+- **WHEN** the person closes the screen, signs out, switches household or brings the app back from Recents
+- **THEN** the shared text does not open or reappear
+
+#### Scenario: Extra words, another server or another type
+
+- **WHEN** the shared text carries more than one link or words around it, names another origin, or the person shares a file or image
+- **THEN** the text stays in the field with the pasted-link message and nothing opens, and Hub is not offered for files or images
+
+### Requirement: The app's own link is reviewed before it opens
+
+On Android the app SHALL show the address in a link `dev.stube.general:/open?url=<percent-encoded web URL>` in the "Open a link" field, as for a shared text, and SHALL drop any other form of that scheme. Nothing SHALL be checked or opened until the person chooses Open, and then the checks of a pasted Files link apply unchanged. The link SHALL NOT sign anyone in, and its caller SHALL NOT be trusted; the link SHALL NOT be logged, replayed or routed by the framework.
+
+#### Scenario: A shortcut to a Files folder
+
+- **WHEN** the person taps a shortcut that opens `dev.stube.general:/open?url=https%3A%2F%2Fhome.example.org%2Fapp%2Ffiles%2Ffolder%2Fstube%3Afiles%3Afolder%3A0190…` while signed in to `home.example.org`
+- **THEN** the "Open a link" screen shows `https://home.example.org/app/files/folder/stube:files:folder:0190…`, no request is made, and choosing Open opens the folder exactly as a pasted link does
+
+#### Scenario: Cold and warm starts
+
+- **WHEN** the link starts the app, or arrives while the app is running or in the background
+- **THEN** the screen is shown once the household's modules are known, and a newer link or share replaces the screen of an older one
+
+#### Scenario: Not signed in
+
+- **WHEN** the link arrives while no account is signed in
+- **THEN** nothing is shown or kept, and signing in afterwards shows nothing
+
+#### Scenario: Not the exact shape
+
+- **WHEN** the scheme is not exactly `dev.stube.general`, the link has an authority or a path other than `/open`, anything but one `url` value, a fragment, an address that is not percent-encoded once, malformed escapes or UTF-8, a space or control character, or more than 2048 decoded characters
+- **THEN** nothing is shown, checked, shortened, repaired or kept, and an older text that was waiting is dropped too
+
+#### Scenario: Sign-in
+
+- **WHEN** the person signs in
+- **THEN** the sign-in returns through the claimed `https` callback alone, and the private-use scheme carries no code, token or redirect
+
+#### Scenario: Another server or another household
+
+- **WHEN** the decoded address names another origin, or an object the active household cannot see
+- **THEN** the screen refuses it with the same messages as a pasted link, and nothing is sent to the named address
+
+#### Scenario: No replay and no routing
+
+- **WHEN** the person closes the screen, signs out, switches household or brings the app back from Recents, or the link arrives while the app runs
+- **THEN** the link does not open or reappear, and Flutter does not route it to a page of the app
+
+#### Scenario: Sharing text still works
+
+- **WHEN** the person shares plain text to Stube Hub
+- **THEN** it is reviewed as before
+
 ### Requirement: Household switcher
 
 When the account belongs to more than one household, the General app SHALL show the active household and let the person switch, rebuilding navigation for the new household.

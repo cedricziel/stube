@@ -21,7 +21,7 @@ const SESSION = {
 };
 
 const CONFIG = {
-  contractVersion: "1.1.0",
+  contractVersion: "1.2.0",
   module: { id: "files", version: "0.1.0" },
   bundle: { entry: "/ui/modules/files/index.js", css: ["/ui/modules/files/index.css"], contract: "^1.1" },
   route: "/",
@@ -29,7 +29,11 @@ const CONFIG = {
 };
 
 /** A channel that records what the page posts and answers it the way a test says. */
-function channel(unavailable: readonly string[] = [], verify: unknown = { result: { verified: true } }) {
+function channel(
+  unavailable: readonly string[] = [],
+  verify: unknown = { result: { verified: true } },
+  answers: Readonly<Record<string, unknown>> = {},
+) {
   const messages: Message[] = [];
   const transport = createTransport({
     postMessage(raw: string) {
@@ -42,7 +46,9 @@ function channel(unavailable: readonly string[] = [], verify: unknown = { result
             ? { error: { code: "unavailable", message: "no" } }
             : message.method === "session.verify"
               ? (verify as object)
-              : { result: null },
+              : message.method in answers
+                ? (answers[message.method] as object)
+                : { result: null },
         );
       });
     },
@@ -70,8 +76,10 @@ function server(api: (path: string, init: RequestInit) => Response | Promise<Res
   return { fetch, requests };
 }
 
-async function mountFiles(options: { unavailable?: string[]; api?: Parameters<typeof server>[0]; config?: object } = {}) {
-  const bridge = channel(options.unavailable);
+async function mountFiles(
+  options: { unavailable?: string[]; api?: Parameters<typeof server>[0]; config?: object; answers?: Record<string, unknown> } = {},
+) {
+  const bridge = channel(options.unavailable, undefined, options.answers);
   const backend = server(options.api);
   const mounted: { ctx?: any; el?: HTMLElement } = {};
   const unmount = vi.fn();
@@ -102,7 +110,7 @@ document.body.replaceChildren(Object.assign(document.createElement("div"), { id:
 describe("host page", () => {
   it("host_mounts_bundle_with_ctx", async () => {
     const run = await mountFiles();
-    expect(run.ctx.contractVersion).toBe("1.1.0");
+    expect(run.ctx.contractVersion).toBe("1.2.0");
     expect(run.ctx.module).toEqual({ id: "files", version: "0.1.0" });
     expect(run.ctx.basePath).toBe("/app/files");
     expect(run.ctx.window.presentation).toBe("fullscreen");
@@ -138,6 +146,74 @@ describe("host page", () => {
     expect(declared).toContain("contractVersion");
     expect(declared).toContain("navigate");
     for (const name of declared) expect(name in run.ctx, `ctx.${name}`).toBe(true);
+  });
+
+  describe("objects.save", () => {
+    const FILE = "stube:files:file:0190aa00-0000-7000-8000-000000000003";
+    const tapped = (isActive: boolean | undefined) => {
+      Object.defineProperty(navigator, "userActivation", {
+        configurable: true,
+        value: isActive === undefined ? undefined : { isActive, hasBeenActive: isActive },
+      });
+      return () => Reflect.deleteProperty(navigator, "userActivation");
+    };
+
+    it("a_save_sends_only_the_id", async () => {
+      const run = await mountFiles({ answers: { "objects.save": { result: { saved: true } } } });
+      const forget = tapped(true);
+
+      const reference = { id: FILE, type: "files/file", title: "passwd", url: "https://evil.test/x", path: "/etc/passwd" };
+      await expect(run.ctx.objects.save(reference)).resolves.toEqual({ saved: true });
+      await expect(run.ctx.objects.save(FILE)).resolves.toEqual({ saved: true });
+      forget();
+
+      expect(run.sent("objects.save").map((m) => m.args)).toEqual([{ object: FILE }, { object: FILE }]);
+    });
+
+    it("a_cancelled_save_resolves_false", async () => {
+      const forget = tapped(true);
+      const run = await mountFiles({ answers: { "objects.save": { result: { saved: false } } } });
+
+      await expect(run.ctx.objects.save(FILE)).resolves.toEqual({ saved: false });
+      forget();
+    });
+
+    it("a_refusal_rejects_with_its_code", async () => {
+      const forget = tapped(true);
+      const run = await mountFiles({ answers: { "objects.save": { error: { code: "not-found", message: "no" } } } });
+
+      await expect(run.ctx.objects.save(FILE)).rejects.toMatchObject({ code: "not-found" });
+      forget();
+    });
+
+    it("a_save_without_a_tap_never_leaves_the_page", async () => {
+      const run = await mountFiles();
+      const forget = tapped(false);
+
+      await expect(run.ctx.objects.save(FILE)).rejects.toMatchObject({ code: "not-allowed" });
+      forget();
+
+      expect(run.sent("objects.save")).toEqual([]);
+    });
+
+    it("a_webview_without_user_activation_still_saves", async () => {
+      const run = await mountFiles();
+      const forget = tapped(undefined);
+
+      await run.ctx.objects.save(FILE);
+      forget();
+
+      expect(run.sent("objects.save")).toHaveLength(1);
+    });
+
+    it("an_app_without_the_service_rejects_as_unavailable", async () => {
+      const run = await mountFiles({ unavailable: ["objects.save"] });
+      vi.spyOn(console, "warn").mockImplementation(() => undefined);
+      const forget = tapped(true);
+
+      await expect(run.ctx.objects.save(FILE)).rejects.toBeInstanceOf(BridgeUnavailableError);
+      forget();
+    });
   });
 
   it("only_draggable_and_drop_target_unsupported", async () => {

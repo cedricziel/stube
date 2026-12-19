@@ -8,7 +8,7 @@ The screens below are synthetic real-widget renders of the Hub UI. They use a fa
 
 ## Use Files in Hub
 
-Choose the **Files** tab. Hub signs the page in for you, shows "Opening Files…" and then your household's files. Files uses Hub's colors, shows its messages as Hub notices and opens links to other sites in your browser. The Back button goes to the folder you came from before it leaves Hub, and switching to another tab keeps your place in Files.
+Choose the **Files** tab. Hub signs the page in for you, shows "Opening Files…" and then your household's files. Files uses Hub's colors, shows its messages as Hub notices and opens links to other sites in your browser. Opening a file from a folder shows it in Files, and Back returns to that folder. The Back button goes to the folder you came from before it leaves Hub, and switching to another tab keeps your place in Files.
 
 On Android, **Upload files** opens the system document picker. Choose one or several files; Hub passes only the files you chose to Files, asks for no storage permission and cannot see the rest of your phone. Cancelling, or signing out or switching households while the picker is open, uploads nothing. Files cannot ask Hub to open the camera.
 
@@ -20,7 +20,69 @@ Hub opens Files only for the account and household it is signed in to. If someth
 - **Sign in again**: your sign-in ended.
 - When the server has no Files page Hub can run, or one that needs a newer app, the tab offers **Open in browser** instead.
 
+To download a file, open it in Files and choose **Download**. Hub asks your phone where to save it, with the phone's own save sheet, and shows "Saved <name>." once the file is written. If you dismiss the sheet, nothing is saved and Hub shows no message. If the file can no longer be read, for example after you switch households, Hub shows "<name> could not be downloaded." and saves nothing. Hub reads the file with your own sign-in and keeps it only in its cache while the sheet is open.
+
+While Files uploads, Hub shows a row above the tab bar with what is uploading and how far it is, whichever tab you are on. The upload keeps running when you switch tabs, and the row goes when the upload ends. It also goes when you sign out, switch households, or someone turns Files off, so a row never carries over to another household. A file that your household can no longer see, or that another app would show, is not opened.
+
+![Hub on another tab, with an upload row above the tab bar](images/general-modules/upload-progress.png)
+
+## Open a Files link
+
+If someone sends you a link to a folder or file in your household's Files, open it in Hub instead of the browser: choose **Settings**, then **Open a link**, paste the link and choose **Open**. The link has to look like `https://<your server>/app/files/folder/…` or `…/file/…`, copied from the address bar in Files on the server you are signed in to. Hub shows the folder or file in the **Files** tab, and Back returns to where you were in Files.
+
+Hub opens the link only when your account can see it in the household you are in. Otherwise the screen says why next to the field and keeps what you pasted, so you can fix it:
+
+- **That link is for another server**: Hub opens links to the server you are signed in to only.
+- **Only Files folder and file links open here for now**: links to other apps, and to Files places such as Shared, aren't opened in Hub yet. Use your browser for those.
+- **That folder or file isn't available in <household>**: it was removed, isn't shared with you, or is in another household. Switch household in Settings and try again.
+- **You don't have access to Files in <household>**: ask a household admin.
+- A link that contains a sign-in or a password, or whose address Hub can't make sense of, is not opened.
+
+Hub never reads your clipboard by itself. It only uses what you paste or share into the field, and it sends your sign-in only to your own server, never to the address in the link.
+
 **Settings → Modules** lists Files as "Web" only while it is open in Hub, and as "Browser" otherwise. Signing out or switching households closes Files and clears its notices. If someone turns Files off, Hub closes the page the next time it refreshes the app list, including when you return to Hub.
+
+### Open a link shared from another app (Android)
+
+With a Files link open in your browser, choose **Share → Stube Hub**. Hub accepts plain text. Review the address on **Open a link** and remove any title or message the other app added. If the text is longer than 2,048 characters, Hub leaves the field empty so you can paste just the link. Choose **Open** to check access and go to the file or folder.
+
+Share while signed in. Hub discards the link if you’re signed out, switch households or close the review screen. If Files is unavailable in Hub, you’ll see a message.
+
+### Open a link from a shortcut or another tool (Android)
+
+A shortcut, an automation app or another tool can start Hub with `dev.stube.general:/open?url=<web address>`, where the web address of the Files folder or file is percent-encoded (every `:` becomes `%3A` and every `/` becomes `%2F`). Hub shows that address on the same **Open a link** screen and **nothing opens until you choose Open**. Every check above applies.
+
+Hub drops a link that isn't exactly in this form: another path or host, a second parameter, an address that isn't encoded, text around it, or an address over 2048 characters. It shows nothing for such a link. Any app on the phone can send a link like this, so Hub never signs you in with it and never opens it by itself. Signing in always goes through your server's own page. The same rules as for a shared link apply when you are signed out, switch households or sign out.
+
+## Move and copy items in Files
+
+### Move items on a phone
+
+1. Hold a row until its actions open and choose **Move to…**. If you close the actions instead, the row stays selected and **Move to…** is in the toolbar. The current folder stays visible above the list.
+2. In the dialog, which names the items you are moving, open the folders until you reach the destination. **Up** goes to the parent folder, and the spaces list switches to another space.
+3. Choose **Move here**. The items leave the list and you are told, for example, "2 items moved to Archive."
+
+**Move here** is unavailable for a folder the items are already in, for a folder inside the item you are moving, and for a folder on an external disk, which is read-only in Files. If the server refuses a move, for example because you may not move that file or the folder already has an item with that name, the dialog says which item and why. The item stays where it was and stays selected. Choose **Try again** to repeat the move.
+
+There is no copy action on a phone. Copy and paste need a keyboard.
+
+### Preview, copy and move items with a keyboard
+
+Select a file and press **Space** to preview it. Press **Escape** or choose **Close preview** to return to the same selection and scroll position. Close the preview before copying, cutting or pasting items in the folder.
+
+| Keys | What happens |
+| --- | --- |
+| Ctrl+C (Cmd+C on a Mac) | Copies the selected items. Nothing changes until you paste. |
+| Ctrl+X (Cmd+X) | Cuts the selected items. They stay where they are and nothing is deleted until you paste. |
+| Ctrl+V (Cmd+V) | Pastes into the folder you are looking at. A cut moves the items, a copy adds a copy. |
+
+Open the destination folder, in the same Files window or in another one, and paste. A copy can be pasted as often as you like. A cut moves the items once. If a copy lands in a folder that already has an item with that name, the copy gets a number, such as `Report (1).pdf`, and nothing is replaced.
+
+Files tells you what happened, for example "Mine.pdf moved to Archive." When the server refuses an item, you see its name and the reason, the other items still move, and a refused cut stays ready to paste again. An item that was deleted or moved elsewhere in the meantime is reported and then forgotten. Pasting into the folder the items are already in, or into an external disk, does nothing and says why.
+
+These keys work only on the items you selected in Files, and only for your own account in the household you are signed in to. Files keeps the items in memory and puts just a random token on the system clipboard. Pasting in another app gives the item names as text, not the files. Reloading the page or signing out forgets a copy or cut. Other text or files you copy never choose what Files moves.
+
+Text fields keep their normal keys: Ctrl+C, X and V in the rename or new folder field copy, cut and paste text. Files you copy outside Stube, such as screenshots or files from your computer, still upload when you press Ctrl+V in Files.
 
 ## Open an app in the browser
 
@@ -45,7 +107,7 @@ The lists follow your server. When an app is turned off, its tab and row disappe
 From `clients/` on a Mac with Arial installed (set `GENERAL_SCREEN_EXPORT_FONT` to another TrueType font elsewhere). Run `flutter precache --material` if the Material Icons font is missing. The images are 393 × 852 logical pixels at 3×, light theme, 1× text scale. The app page and the list use the real Hub widgets with a synthetic server named “Home”.
 
 ```sh
-for screen in files-page modules; do
+for screen in files-page modules upload-progress; do
   GENERAL_SCREEN_EXPORT_DIR=../docs/images/general-modules \
     flutter test apps/general/test/screen_export_test.dart --dart-define=GENERAL_SCREEN=$screen
 done

@@ -19,6 +19,9 @@ import 'package:material_ui/material_ui.dart';
 import 'package:stube_core/stube_core.dart';
 import 'package:stube_ui/stube_ui.dart';
 
+import 'photos_send_copy.dart';
+import 'photos_send_copy_panel.dart';
+
 /// Which neighbor a move of the open still preview goes to.
 enum PhotosLibraryStillDirection {
   /// The still before the current one.
@@ -216,6 +219,7 @@ class PhotosLibraryStillPreview extends StatefulWidget {
     required this.onReauthenticationRequired,
     required this.retryDeadline,
     required this.onRetryAfter,
+    this.sendCopy,
     this.onViewerHold = _noHold,
     this.onAutomaticRetire = _noRetireHook,
     this.order,
@@ -256,6 +260,10 @@ class PhotosLibraryStillPreview extends StatefulWidget {
   /// Remembers a server-requested wait, so closing and reopening this preview
   /// does not skip it.
   final ValueChanged<DateTime> onRetryAfter;
+
+  /// Offers "Send copy" of the original through the system share sheet when set; without
+  /// it the viewer has no such action.
+  final PhotosSendCopyService? sendCopy;
 
   /// Remembers a `429 urn:stube:problem:rate-limited` wait for every preview
   /// request of this viewer, whichever asset it names. No other status starts it.
@@ -306,6 +314,10 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
   final _previousFocus = FocusNode(debugLabel: 'previous still');
   final _nextFocus = FocusNode(debugLabel: 'next still');
   final _resetFocus = FocusNode(debugLabel: 'reset zoom');
+  final _sendFocus = FocusNode(debugLabel: 'send copy');
+  final _saveFocus = FocusNode(debugLabel: 'save to device');
+  final _sendKey = GlobalKey();
+  PhotosSendCopyController? _sendCopy;
   final _positionFocus = FocusNode(
     debugLabel: 'still position',
     skipTraversal: true,
@@ -337,6 +349,15 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
     super.initState();
     _ownershipRevision = widget.ownershipChanges.value;
     widget.ownershipChanges.addListener(_onOwnershipChanged);
+    final sendCopy = widget.sendCopy;
+    if (sendCopy != null) {
+      _sendCopy = PhotosSendCopyController(
+        service: sendCopy,
+        session: widget.session,
+        createClient: widget.createClient,
+        onSignInRequired: _endForSignIn,
+      );
+    }
     _announce();
     _start();
   }
@@ -552,6 +573,7 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
   void _moveToCurrentItem() {
     ++_generation;
     _cancelRequest();
+    _sendCopy?.stop();
     final image = _image;
     if (image != null) PaintingBinding.instance.imageCache.evict(image);
     _image = null;
@@ -617,15 +639,7 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
             );
       if (problem.status == 401 ||
           problem.type == 'urn:stube:problem:unauthenticated') {
-        _handlingTerminalResult = true;
-        _closed = true;
-        _loading = false;
-        _problem = null;
-        _retirePreview();
-        widget.onAutomaticRetire();
-        widget.onReauthenticationRequired();
-        _handlingTerminalResult = false;
-        _dismissOwnedRoute();
+        _endForSignIn();
         return;
       }
       if (problem.type == 'urn:stube:problem:forbidden' ||
@@ -661,6 +675,38 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
       }
       if (identical(_transfer, transfer)) _transfer = null;
     }
+  }
+
+  /// Ends the viewer because the account must sign in again, as a 401 on the preview does.
+  void _endForSignIn() {
+    if (!mounted || _closed || _retired || _handlingTerminalResult) return;
+    _handlingTerminalResult = true;
+    _closed = true;
+    _loading = false;
+    _problem = null;
+    _retirePreview();
+    widget.onAutomaticRetire();
+    widget.onReauthenticationRequired();
+    _handlingTerminalResult = false;
+    _dismissOwnedRoute();
+  }
+
+  /// Sends a copy of the original once the person has read what it contains.
+  void _confirmSendCopy() {
+    final sendCopy = _sendCopy;
+    if (sendCopy == null || !_isCurrent(_generation)) return;
+    final generation = _generation;
+    final box = _sendKey.currentContext?.findRenderObject();
+    final origin = box is RenderBox && box.hasSize
+        ? box.localToGlobal(Offset.zero) & box.size
+        : null;
+    unawaited(
+      sendCopy.confirm(
+        assetId: widget.item.id,
+        origin: origin,
+        isCurrent: () => _isCurrent(generation),
+      ),
+    );
   }
 
   Future<void> _retry() async {
@@ -748,6 +794,7 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
     _retired = true;
     ++_generation;
     _cancelRequest();
+    _sendCopy?.stop();
     final image = _image;
     _image = null;
     _retiredImage = image;
@@ -792,6 +839,7 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
   void dispose() {
     widget.ownershipChanges.removeListener(_onOwnershipChanged);
     _retirePreview(rebuild: false);
+    _sendCopy?.dispose();
     _evictRetiredImage();
     _paintRevocation.dispose();
     _zoom.dispose();
@@ -801,6 +849,8 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
       _previousFocus,
       _nextFocus,
       _resetFocus,
+      _sendFocus,
+      _saveFocus,
       _positionFocus,
     ]) {
       node.dispose();
@@ -853,6 +903,45 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
             icon: const Icon(Icons.arrow_back),
           ),
           title: const Text('Still preview'),
+          actions: [
+            if (showImage && _sendCopy != null)
+              ListenableBuilder(
+                listenable: _sendCopy!,
+                builder: (context, _) => KeyedSubtree(
+                  key: _sendKey,
+                  child: _control(
+                    tokens,
+                    key: const ValueKey('photos-library-still-send-copy'),
+                    focusNode: _sendFocus,
+                    tooltip: 'Send copy',
+                    onPressed: _sendCopy!.busy ? null : _sendCopy!.ask,
+                    icon: StubeIcon('share', size: tokens.targetMin),
+                  ),
+                ),
+              ),
+            if (showImage &&
+                _sendCopy != null &&
+                widget.sendCopy?.saver != null)
+              ListenableBuilder(
+                listenable: _sendCopy!,
+                builder: (context, _) => _control(
+                  tokens,
+                  key: const ValueKey('photos-library-still-save-to-device'),
+                  focusNode: _saveFocus,
+                  tooltip: 'Save to device',
+                  onPressed: _sendCopy!.busy
+                      ? null
+                      : () => _sendCopy!.ask(
+                          action: PhotosCopyAction.save,
+                          savedBefore: widget.sendCopy!.hasSaved(
+                            widget.session,
+                            widget.item.id,
+                          ),
+                        ),
+                  icon: StubeIcon('download', size: tokens.targetMin),
+                ),
+              ),
+          ],
         ),
         // The bar holds its space whenever an image is shown, so Reset appearing
         // or leaving never resizes the image the zoom was clamped against.
@@ -864,59 +953,74 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
                     ? _resetBar(tokens, showReset)
                     : _navigationBar(context, order, showReset),
               ),
-        body: GestureDetector(
-          behavior: HitTestBehavior.opaque,
-          excludeFromSemantics: true,
-          onScaleStart: _onScaleStart,
-          onScaleUpdate: _onScaleUpdate,
-          onScaleEnd: _onScaleEnd,
-          // Only a shown image waits for a second tap, so Retry is not delayed.
-          onDoubleTapDown: showImage
-              ? (details) => _tapAt = details.globalPosition
-              : null,
-          onDoubleTap: showImage ? _onDoubleTap : null,
-          child: Center(
-            child: PhotosLibraryPreviewPaintGate(
-              revocation: _paintRevocation,
-              child: !canRender
-                  ? const SizedBox.shrink()
-                  : _imageStop(
-                      tokens,
-                      _loading
-                          ? const StubeLoading(label: 'Loading still preview')
-                          : _image != null
-                          ? Semantics(
-                              image: true,
-                              label: 'Photo preview',
-                              child: KeyedSubtree(
-                                key: const ValueKey(
-                                  'photos-library-still-zoom-surface',
-                                ),
-                                child: ClipRect(
-                                  key: _surface,
-                                  child: ListenableBuilder(
-                                    listenable: _zoom,
-                                    builder: (_, image) => Transform(
-                                      transform: _zoom.value,
-                                      child: image,
+        body: Stack(
+          fit: StackFit.expand,
+          children: [
+            GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              excludeFromSemantics: true,
+              onScaleStart: _onScaleStart,
+              onScaleUpdate: _onScaleUpdate,
+              onScaleEnd: _onScaleEnd,
+              // Only a shown image waits for a second tap, so Retry is not delayed.
+              onDoubleTapDown: showImage
+                  ? (details) => _tapAt = details.globalPosition
+                  : null,
+              onDoubleTap: showImage ? _onDoubleTap : null,
+              child: Center(
+                child: PhotosLibraryPreviewPaintGate(
+                  revocation: _paintRevocation,
+                  child: !canRender
+                      ? const SizedBox.shrink()
+                      : _imageStop(
+                          tokens,
+                          _loading
+                              ? const StubeLoading(
+                                  label: 'Loading still preview',
+                                )
+                              : _image != null
+                              ? Semantics(
+                                  image: true,
+                                  label: 'Photo preview',
+                                  child: KeyedSubtree(
+                                    key: const ValueKey(
+                                      'photos-library-still-zoom-surface',
                                     ),
-                                    child: Image(
-                                      image: _image!,
-                                      fit: BoxFit.contain,
-                                      errorBuilder:
-                                          (context, error, stackTrace) {
-                                            _showDecodeFailure(_image!);
-                                            return const SizedBox.shrink();
-                                          },
+                                    child: ClipRect(
+                                      key: _surface,
+                                      child: ListenableBuilder(
+                                        listenable: _zoom,
+                                        builder: (_, image) => Transform(
+                                          transform: _zoom.value,
+                                          child: image,
+                                        ),
+                                        child: Image(
+                                          image: _image!,
+                                          fit: BoxFit.contain,
+                                          errorBuilder:
+                                              (context, error, stackTrace) {
+                                                _showDecodeFailure(_image!);
+                                                return const SizedBox.shrink();
+                                              },
+                                        ),
+                                      ),
                                     ),
                                   ),
-                                ),
-                              ),
-                            )
-                          : _previewError(_problem!),
-                    ),
+                                )
+                              : _previewError(_problem!),
+                        ),
+                ),
+              ),
             ),
-          ),
+            if (canRender && _sendCopy != null)
+              Align(
+                alignment: Alignment.bottomCenter,
+                child: PhotosSendCopyPanel(
+                  controller: _sendCopy!,
+                  onConfirm: _confirmSendCopy,
+                ),
+              ),
+          ],
         ),
       ),
     );
@@ -959,7 +1063,7 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
     StubeTokens tokens, {
     required FocusNode focusNode,
     required String tooltip,
-    required VoidCallback onPressed,
+    required VoidCallback? onPressed,
     required Widget icon,
     Key? key,
   }) => _focusRing(

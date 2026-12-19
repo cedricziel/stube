@@ -1,4 +1,6 @@
+import 'package:http/http.dart' as http;
 import 'package:stube_api/stube_api.dart';
+import 'package:stube_core/stube_core.dart';
 
 import 'contract.dart';
 import 'module_host_registry.dart';
@@ -27,6 +29,18 @@ class NoModuleForObject implements Exception {
 
   @override
   String toString() => 'NoModuleForObject($id)';
+}
+
+/// The object is visible, but it is not a file the app can save.
+class ObjectNotSavable implements Exception {
+  /// Creates the failure for the object with global [id].
+  const ObjectNotSavable(this.id);
+
+  /// The global id that was asked for.
+  final String id;
+
+  @override
+  String toString() => 'ObjectNotSavable($id)';
 }
 
 /// Where the app takes the person to show an object.
@@ -72,6 +86,41 @@ Future<List<ObjectRef>> resolveObjects(
     ]);
   }
   return refs;
+}
+
+/// The lookup of [resolveObjects] for one account session, in the form
+/// `ModuleWebViewHost.resolveObjects` takes.
+///
+/// It is bound to the session's household when made. A lookup asked after
+/// [isCurrent] turned false or the token moved to another household sends
+/// nothing, and one that ends after that throws instead of answering, so a
+/// page of the old session or household opens nothing. A refused or revoked
+/// token refreshes once and ends the account through [onAuthenticationFailure],
+/// as every other request of the session does.
+Future<List<ObjectRef>> Function(List<String> ids) sessionObjectResolver(
+  AccountSession session, {
+  required http.Client httpClient,
+  required bool Function() isCurrent,
+  required Future<void> Function(AccountSession session)
+  onAuthenticationFailure,
+}) {
+  final household = session.tokens.household;
+  bool current() => isCurrent() && session.tokens.household == household;
+  final client = StubeClient(
+    baseUrl: session.server.origin,
+    httpClient: httpClient,
+    auth: AccountSessionAuthHandler(
+      session,
+      isCurrent: current,
+      onAuthenticationFailure: onAuthenticationFailure,
+    ),
+  );
+  return (ids) async {
+    if (!current()) throw StateError('The session or household changed');
+    final refs = await resolveObjects(client, ids);
+    if (!current()) throw StateError('The session or household changed');
+    return refs;
+  };
 }
 
 /// Opens an object in the module that shows it (`ctx.objects.open`).

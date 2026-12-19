@@ -1,0 +1,331 @@
+import { existsSync } from "node:fs";
+import { join } from "node:path";
+import { chromium, type Browser, type Page } from "playwright";
+import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import {
+  type Api,
+  type Backend,
+  FILES_DIST,
+  SESSION,
+  SHELL_DIST,
+  startBackend,
+} from "./backend.ts";
+import { filesHostPage, openFilesHost } from "./files-host.ts";
+
+const WIDE = { width: 1024, height: 600 };
+
+const id = (kind: string, n: number): string =>
+  `stube:files:${kind}:0190aa00-0000-7000-8000-${String(n).padStart(12, "0")}`;
+const local = (globalId: string): string => globalId.split(":").at(-1)!;
+
+const node = (nodeId: string, name: string, media_type: string | null) => ({
+  id: nodeId,
+  kind: nodeId.includes(":folder:") ? "folder" : "file",
+  name,
+  size: nodeId.includes(":folder:") ? null : 64,
+  media_type,
+  modified_at: "2026-11-30T10:00:00Z",
+  modified_by: SESSION.account_id,
+  version: 1,
+  origin: "managed",
+  blake3: null,
+  available: true,
+});
+
+const HOME = node(id("folder", 1), "Home", null);
+const REPORTS = node(id("folder", 2), "Reports", null);
+const SUB = node(id("folder", 3), "Sub", null);
+const NOTES = Array.from({ length: 60 }, (_, i) =>
+  node(
+    id("file", 100 + i),
+    `note-${String(i + 1).padStart(2, "0")}.txt`,
+    "text/plain",
+  ),
+);
+const SONG = node(id("file", 200), "Alpha song.wav", "audio/wav");
+const SECRET = node(id("file", 201), "Alpha secret.txt", "text/plain");
+const MY_FILE = node(id("file", 202), "my notes.txt", "text/plain");
+const FILES = [...NOTES, SONG, SECRET, MY_FILE];
+const NODES = [HOME, REPORTS, SUB, ...FILES];
+
+/** One second of 8 kHz mono silence: a real audio file for a real `<audio controls>`. */
+function wav(): Buffer {
+  const data = Buffer.alloc(8000, 128);
+  const header = Buffer.alloc(44);
+  header.write("RIFF", 0);
+  header.writeUInt32LE(36 + data.length, 4);
+  header.write("WAVEfmt ", 8);
+  header.writeUInt32LE(16, 16);
+  header.writeUInt16LE(1, 20);
+  header.writeUInt16LE(1, 22);
+  header.writeUInt32LE(8000, 24);
+  header.writeUInt32LE(8000, 28);
+  header.writeUInt16LE(1, 32);
+  header.writeUInt16LE(8, 34);
+  header.write("data", 36);
+  header.writeUInt32LE(data.length, 40);
+  return Buffer.concat([header, data]);
+}
+
+/** A synthetic household: listings, file stats and content, and which paths it was asked for. */
+function household() {
+  const listed: string[] = [];
+  const content: string[] = [];
+  const api: Api = ({ method, path }) => {
+    if (method !== "GET") return undefined;
+    const { pathname } = new URL(path, "http://stube.test");
+    if (pathname === "/api/files/v1/spaces")
+      return {
+        body: {
+          items: [
+            {
+              id: "sp_home",
+              kind: "home",
+              name: null,
+              root: HOME.id,
+              state: "s1",
+            },
+          ],
+        },
+      };
+    const stat = /^\/api\/files\/v1\/nodes\/([^/]+)(\/path)?$/.exec(pathname);
+    if (stat) {
+      const target = NODES.find((n) => local(n.id) === stat[1]);
+      if (stat[2])
+        return { body: { items: target === HOME || !target ? [] : [HOME] } };
+      if (target === SECRET)
+        return {
+          status: 403,
+          type: "application/problem+json",
+          body: {
+            type: "urn:stube:problem:forbidden",
+            title: "You can't open this file",
+            status: 403,
+          },
+        };
+      return target ? { body: target } : undefined;
+    }
+    const children = /^\/api\/files\/v1\/folders\/([^/]+)\/children$/.exec(
+      pathname,
+    );
+    if (children) {
+      listed.push(children[1]!);
+      const folder = NODES.find((n) => local(n.id) === children[1]);
+      const items =
+        folder === HOME ? [REPORTS] : folder === REPORTS ? [SUB, ...FILES] : [];
+      return { body: { items, next_cursor: null, state: "s1" } };
+    }
+    const file = /^\/api\/files\/v1\/files\/([^/]+)\/content$/.exec(pathname);
+    if (file) {
+      const target = FILES.find((n) => local(n.id) === file[1]);
+      content.push(target?.name ?? file[1]!);
+      if (target === SONG) return { type: "audio/wav", body: wav() };
+      return { type: "text/plain", body: `Contents of ${target?.name ?? "?"}` };
+    }
+    if (pathname === "/api/v1/settings/files") return { body: { account: {} } };
+    if (pathname === "/api/v1/activity") return { body: { orderedItems: [] } };
+    return pathname.startsWith("/api/")
+      ? { body: { items: [], next_cursor: null } }
+      : undefined;
+  };
+  return { api, listed, content };
+}
+
+let browser: Browser;
+let backend: Backend;
+let world: ReturnType<typeof household>;
+let page: Page;
+let errors: string[];
+
+beforeAll(async () => {
+  if (
+    !existsSync(join(SHELL_DIST, "importmap.json")) ||
+    !existsSync(join(FILES_DIST, "stube-bundle.json"))
+  )
+    throw new Error(
+      "The shell and the Files bundle are not built: run `make web` first",
+    );
+  world = household();
+  backend = await startBackend({
+    hostPage: filesHostPage(),
+    api: (request) => world.api(request),
+  });
+  browser = await chromium.launch();
+});
+
+afterEach(async () => {
+  await page?.close();
+  world = household();
+});
+
+afterAll(async () => {
+  await browser?.close();
+  await backend?.close();
+});
+
+async function openReports(): Promise<void> {
+  ({ page, errors } = await openFilesHost(browser, backend, WIDE));
+  await page.getByText("Reports").first().waitFor();
+  await page.getByText("Reports").first().dblclick();
+  await page.getByText(NOTES[0]!.name).first().waitFor();
+}
+
+const option = (name: string) =>
+  page.getByRole("option").filter({ hasText: name });
+const list = () => page.getByRole("listbox");
+const preview = () => page.getByRole("region", { name: /^Preview of / });
+const selected = () =>
+  page.getByRole("option", { selected: true }).allTextContents();
+
+/** Where the keyboard is in the list: scroll, focused row and whether the list holds focus. */
+const state = () =>
+  list().evaluate((el) => {
+    // The window may live in a shadow root, where `document` is the host page.
+    const root = el.getRootNode() as Document | ShadowRoot;
+    return {
+      scrollTop: el.scrollTop,
+      active:
+        root
+          .getElementById(el.getAttribute("aria-activedescendant") ?? "")
+          ?.textContent?.trim() ?? null,
+      focused: root.activeElement === el,
+    };
+  });
+
+/** Moves down with the keyboard, which selects as it goes and scrolls the list. */
+async function walkTo(name: string): Promise<void> {
+  await option(NOTES[0]!.name).click();
+  while (!(await option(name).count())) await page.keyboard.press("PageDown");
+  await option(name).click();
+}
+
+describe("Space previews in the real Files bundle in the host page", () => {
+  it("space_toggles_preview", async () => {
+    await openReports();
+    await walkTo("note-45.txt");
+    await page.keyboard.press("ArrowUp");
+    await page.keyboard.press("ArrowDown");
+    const before = await state();
+    expect(before.scrollTop).toBeGreaterThan(0);
+    expect(before.focused).toBe(true);
+    expect(await selected()).toHaveLength(1);
+    const listings = world.listed.length;
+
+    await page.keyboard.press("Space");
+    await preview().waitFor();
+    expect(await preview().getAttribute("aria-label")).toBe(
+      "Preview of note-45.txt",
+    );
+    await preview().getByText("Contents of note-45.txt").waitFor();
+    // It covers exactly the window the folder fills.
+    expect(await preview().boundingBox()).toEqual(
+      await page.locator(".layout").boundingBox(),
+    );
+    // The folder is behind the preview, out of reach of the keyboard and of a screen reader.
+    expect(
+      await page.locator(".layout").evaluate((el) => (el as HTMLElement).inert),
+    ).toBe(true);
+    expect(
+      await preview().evaluate((el) =>
+        el.contains((el.getRootNode() as Document | ShadowRoot).activeElement),
+      ),
+    ).toBe(true);
+
+    await page.keyboard.press("Space");
+    await preview().waitFor({ state: "detached" });
+    expect(await state()).toEqual(before);
+    expect(await selected()).toHaveLength(1);
+    expect(await option("note-45.txt").getAttribute("aria-selected")).toBe(
+      "true",
+    );
+    // The same folder, listed once: nothing reloaded or navigated.
+    expect(world.listed).toHaveLength(listings);
+    expect(world.content).toEqual(["note-45.txt"]);
+
+    // The same way back with Escape and with the preview's own button.
+    await page.keyboard.press("Space");
+    await preview().waitFor();
+    await page.keyboard.press("Escape");
+    await preview().waitFor({ state: "detached" });
+    expect(await state()).toEqual(before);
+    await page.keyboard.press("Space");
+    await preview().getByRole("button", { name: "Close preview" }).click();
+    await preview().waitFor({ state: "detached" });
+    expect(await state()).toEqual(before);
+    expect(errors).toEqual([]);
+  });
+
+  it("space_leaves_media_controls_and_fields_alone", async () => {
+    await openReports();
+    await option(SONG.name).click();
+    await page.keyboard.press("Space");
+    const audio = preview().locator("audio");
+    await audio.waitFor();
+    await audio.focus();
+    await page.keyboard.press("Space");
+    // The player took the key; the preview is still open and the file is neither closed nor changed.
+    expect(await preview().count()).toBe(1);
+    await page.keyboard.press("Escape");
+    await preview().waitFor({ state: "detached" });
+    expect(await state().then((s) => s.focused)).toBe(true);
+
+    // A name field in a dialog types spaces; the list behind it never sees them.
+    await page.keyboard.press("F2");
+    const dialog = page.locator("dialog[open]");
+    const field = dialog.locator("input");
+    await field.waitFor();
+    await field.fill("");
+    await field.pressSequentially("new name");
+    expect(await field.inputValue()).toBe("new name");
+    expect(await preview().count()).toBe(0);
+    await page.keyboard.press("Escape");
+    await dialog.waitFor({ state: "detached" });
+    expect(await preview().count()).toBe(0);
+    expect(errors).toEqual([]);
+  });
+
+  it("space_keeps_selecting_in_the_ways_it_always_did", async () => {
+    await openReports();
+    await option(NOTES[0]!.name).click();
+    // Focus moves without selecting; Space adds that item, so there is no preview yet.
+    await page.keyboard.press("Control+ArrowDown");
+    await page.keyboard.press("Space");
+    expect(await selected()).toEqual([
+      expect.stringContaining("note-01.txt"),
+      expect.stringContaining("note-02.txt"),
+    ]);
+    expect(await preview().count()).toBe(0);
+    // Ctrl+Space and Shift+Space toggle the focused item, selected or not.
+    await page.keyboard.press("Control+Space");
+    await page.keyboard.press("Shift+Space");
+    await page.keyboard.press("Shift+Space");
+    expect(await selected()).toEqual([expect.stringContaining("note-01.txt")]);
+    expect(await preview().count()).toBe(0);
+
+    // A folder is not previewed: Space keeps toggling its selection.
+    await option("Sub").click();
+    await page.keyboard.press("Space");
+    expect(await selected()).toEqual([]);
+    expect(await preview().count()).toBe(0);
+
+    // Space inside a type-ahead run is part of the name, not a preview.
+    for (const key of "my n")
+      await page.keyboard.press(key === " " ? "Space" : key);
+    expect(await state().then((s) => s.active)).toContain("my notes.txt");
+    expect(await preview().count()).toBe(0);
+  });
+
+  it("denied_preview_says_why_and_space_returns_to_the_list", async () => {
+    await openReports();
+    await option(SECRET.name).click();
+    await page.keyboard.press("Space");
+    await preview().getByText("You can't open this file").waitFor();
+    expect(await preview().locator("pre").count()).toBe(0);
+    expect(world.content).toEqual([]);
+    await page.keyboard.press("Space");
+    await preview().waitFor({ state: "detached" });
+    expect(await selected()).toEqual([expect.stringContaining(SECRET.name)]);
+    expect(await state().then((s) => s.focused)).toBe(true);
+    expect(errors).toEqual([]);
+  });
+});

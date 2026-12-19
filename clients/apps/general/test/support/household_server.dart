@@ -8,6 +8,18 @@ import 'package:stube_core/stube_core.dart';
 
 import 'fixture.dart';
 
+/// The routes Files declares to clients, as `server/crates/stube-files/src/lib.rs` lists them.
+const filesRoutes = <String>[
+  '/files',
+  '/files/space/{id}',
+  '/files/folder/{id}',
+  '/files/file/{id}',
+  '/files/trash/{space}',
+  '/files/shared',
+  '/files/mounts',
+  '/files/save',
+];
+
 const homeId = 'stube:core:household:home';
 const cabinId = 'stube:core:household:cabin';
 
@@ -87,6 +99,31 @@ class HouseholdServer {
   /// The household each `GET /ui/manifest` was read for.
   final manifestReads = <String?>[];
 
+  /// The objects each household can see, by global id, as `POST /objects/resolve` summarizes them.
+  final objects = <String, Map<String, Map<String, Object?>>>{};
+
+  /// The id lists `POST /objects/resolve` was asked, each with the household its token was bound to.
+  final resolves = <({List<String> ids, String? household})>[];
+
+  /// A problem status for `POST /objects/resolve`, or null to answer.
+  int? resolveStatus;
+
+  /// Answers the next `POST /objects/resolve` only once this completes.
+  Completer<void>? holdNextResolve;
+
+  /// The file content each household can read, by module-local file UUID.
+  final contents = <String, Map<String, List<int>>>{};
+
+  /// Every `GET /api/files/v1/files/{id}/content`: the file, the household its token was bound to
+  /// and whether it carried a bearer token.
+  final contentReads = <({String id, String? household, bool bearer})>[];
+
+  /// A problem status for the content route, or null to answer.
+  int? contentStatus;
+
+  /// Answers the next content request only once this completes.
+  Completer<void>? holdNextContent;
+
   /// Answers the next `POST /bff/handoff` only once this completes.
   Completer<void>? holdNextHandoff;
 
@@ -103,8 +140,10 @@ class HouseholdServer {
         'authorized': filesAuthorized,
         'surface': {
           'nav': {'name': 'Files', 'icon': 'folder'},
-          'routes': <String>[],
-          'open_with': <Object>[],
+          'routes': filesRoutes,
+          'open_with': [
+            {'mime': '*/*', 'route': '/files/file/{id}'},
+          ],
           'share_targets': <Object>[],
         },
         'bundle': filesBundleContract == null
@@ -131,6 +170,23 @@ class HouseholdServer {
     final bearer = request.headers['authorization']?.split(' ').last ?? '';
     final household = _claim(bearer);
     requests.add((path: request.url.path, household: household));
+    final content = RegExp(r'^/api/files/v1/files/([^/]+)/content$')
+        .firstMatch(request.url.path);
+    if (content != null) {
+      final id = content.group(1)!;
+      contentReads.add((
+        id: id,
+        household: household,
+        bearer: request.headers['authorization'] != null,
+      ));
+      final gate = holdNextContent;
+      holdNextContent = null;
+      if (gate != null) await gate.future;
+      final status = contentStatus;
+      if (status != null) return _problem(status);
+      final bytes = contents[household]?[id];
+      return bytes == null ? _problem(404) : http.Response.bytes(bytes, 200);
+    }
     switch (request.url.path) {
       case '/api/v1/ui/manifest':
         manifestReads.add(household);
@@ -163,6 +219,30 @@ class HouseholdServer {
               },
           ],
           'next_cursor': null,
+        });
+      case '/api/v1/objects/resolve':
+        final ids = [
+          for (final id
+              in (jsonDecode(request.body) as Map<String, Object?>)['ids']!
+                  as List<Object?>)
+            id! as String,
+        ];
+        resolves.add((ids: ids, household: household));
+        final gate = holdNextResolve;
+        holdNextResolve = null;
+        if (gate != null) await gate.future;
+        final status = resolveStatus;
+        if (status != null) return _problem(status);
+        final visible = objects[household] ?? const {};
+        return _json({
+          'items': [
+            for (final id in ids)
+              if (visible[id] != null) visible[id],
+          ],
+          'not_found': [
+            for (final id in ids)
+              if (visible[id] == null) id,
+          ],
         });
       case '/api/v1/household/modules':
         final gate = holdNextModules;
@@ -269,3 +349,19 @@ Future<({AccountSessions sessions, AccountSession session})> signInTo(
   );
   return (sessions: sessions, session: (result as SessionAdopted).session);
 }
+
+/// One visible object as `POST /objects/resolve` summarizes it.
+Map<String, Object?> objectSummary(
+  String id, {
+  String type = 'files/file',
+  String mime = 'text/plain',
+  String deepLink = '',
+}) => {
+  'id': id,
+  'type': type,
+  'title': 'Report',
+  'icon': 'file',
+  'mime': mime,
+  'updated_at': '2026-01-01T00:00:00Z',
+  'deep_link': deepLink.isEmpty ? '/files/file/$id' : deepLink,
+};

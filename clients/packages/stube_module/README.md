@@ -56,6 +56,22 @@ browser could show it; nothing opens then.
 `appRoute('photos', '/asset/x')` is `/app/photos/asset/x`, and `modulePath` maps
 it back. `appRoute` refuses paths with empty or dot segments.
 
+## Saving a file
+
+`ObjectSaver` backs `ctx.objects.save` (web contract 1.2.0). The page gives a
+global id; the saver looks it up (`files/file` only), reads the content with the
+account session into a scratch directory the `SaveDialog` provides, checks the
+mount is still current, shows the dialog and deletes the directory after every
+outcome. Cancel answers `saved: false`. `ModuleWebViewHost(saveObject:)` takes
+`saver.save`; without it the page's call answers `unavailable`.
+
+Not covered by tests, so check by hand on a device before a release: on Android the
+create-document sheet offers the file's name and writes to a chosen provider (Drive,
+Downloads); on iOS the document picker's export sheet saves to Files; a file larger
+than the free cache space fails with the "could not be downloaded" toast and leaves
+no cache file; backgrounding the app while the sheet is open keeps or cancels it
+without a crash.
+
 ## Signing a webview in
 
 `ModuleWebViewHandoff` (`package:stube_module/webview_handoff.dart`, deliberately
@@ -148,10 +164,12 @@ await host.open();
    `/bff/login` go to `openExternal` as a bare URL; same-origin pages, subframes,
    other schemes and the handoff are refused, so nothing replaces the module.
 5. `ModuleBridge` answers the page's messages. `navigate` and the `window`
-   members reach the callbacks you pass; `events.subscribe`, `objects.*`,
-   `openModule`, `dnd.offer`, `progress` and `background.*` answer
-   `unavailable` and are counted in `unavailableServices`, as does `toast` until
-   you pass `onToast` (below). Nothing pretends they worked.
+   members reach the callbacks you pass; `events.subscribe`,
+   `openModule`, `dnd.offer` and `background.*` answer
+   `unavailable` and are counted in `unavailableServices`, as do `progress` without a sink, `toast` until
+   you pass `onToast` and `objects.open` until you pass `resolveObjects`
+   (below). `objects.resolve` stays `unavailable`. Nothing pretends they
+   worked.
 6. `retry()` after `failed` or `signInRequired` takes a new handoff code, reads
    the manifest again and loads a new page; late replies and messages of the
    page it replaces are dropped. `ModuleWebViewHostView` shows the webview with
@@ -175,6 +193,87 @@ ModuleWebViewHost(
 A toast's `action` cannot cross the bridge, so none is shown. A message that is
 empty or longer than 500 characters, or a kind other than `info`, `success` and
 `error`, is refused with `invalid-argument` and never reaches `onToast`.
+
+`ctx.objects.open` shows an object in the module that asked, so a person can
+open a file from a folder and come back to it. Pass the lookup of the visible
+objects:
+
+```dart
+ModuleWebViewHost(
+  // ...
+  // POST /objects/resolve, bound to the session and its household:
+  resolveObjects: sessionObjectResolver(
+    session,
+    httpClient: httpClient,
+    isCurrent: () => mountIsLive,
+    onAuthenticationFailure: endAccount,
+  ),
+)
+```
+
+The page's request is only an id: a reference, media type, deep link or window
+request it adds is ignored, and the server decides what the object is. The
+host chooses among its own manifest entry's `open_with` handlers and deep links
+(never another module's, whatever matches more closely), then moves the page as
+`routeChanged` does and calls `onNavigate` with the route, so the app's back
+stack holds the folder and then the file. The app's back gesture calls
+`host.routeChanged(path)` with the previous route, which shows the folder again.
+Refusals reject the page's call and open nothing: `not-found` for an object
+the household cannot see, `unsupported` for one another module shows (the app's
+router opens those, mobile-apps task 24.3), `out-of-order` before the module
+mounted, `invalid-argument` for something that is not a global id, and
+`failed`, without the lookup's detail, for anything else. A lookup that answers
+after the session ended, the household changed or the host was disposed opens
+nothing.
+
+`ctx.progress` shows a running task, such as a Files upload, in the app, so the
+person sees it while using any other destination. Three parts, none of which
+belongs to one view:
+
+- `ModuleProgressStore(householdId:)` holds one household's rows. Create it with
+  the signed-in household, above every module page, and `dispose()` it when the
+  household changes and on sign-out. It refuses a source for another household.
+- `ModuleWebViewHost(progress: store.openSource(moduleId:, householdId:))` feeds
+  it. Give every host its own source. The host clears the source whenever its
+  page ends (failure, retry, `ended`) and closes it in `dispose()`, so a destroyed
+  webview leaves no row and a late message changes nothing.
+- `StubeProgressTray` (`stube_ui`) draws the rows with `StubeProgressRow`; a
+  screen reader reads each as its label and a percentage, or the label alone
+  while the size is unknown.
+
+```dart
+// In the signed-in shell's state, beside the hosts (not in a module's page):
+final store = ModuleProgressStore(householdId: household.id);
+// Per Files host:
+ModuleWebViewHost(
+  // ...
+  progress: store.openSource(moduleId: 'files', householdId: household.id),
+)
+// Above the navigation bar, outside the page that switches with the tabs
+// (`StubeScaffold(aboveNavigation: …)` is that place):
+ListenableBuilder(
+  listenable: store,
+  builder: (context, _) => StubeProgressTray(
+    rows: [
+      for (final entry in store.entries)
+        StubeProgressRow(
+          key: ValueKey((entry.moduleId, entry.taskId)),
+          label: entry.label,
+          done: entry.done,
+          total: entry.total,
+        ),
+    ],
+  ),
+)
+```
+
+A row ends when the module reports `null`, when `total` is above zero and `done`
+reaches it, or when its page ends. The bridge answers `invalid-argument`, and
+shows nothing, for a task id that is empty or longer than 128 characters, a
+label that is empty or longer than 200, a `done` or `total` that is not a whole
+non-negative number, or a seventeenth task at once; a report before the session
+check is `out-of-order`; with no `progress` sink it answers `unavailable`.
+`test/module_progress_tray_test.dart` is this composition under test, and General's `ModuleShell` is it in the app (`apps/general/test/files_tab_test.dart`).
 
 One host serves one account and household: after `ended`, or when either
 changes, the app builds a new controller, handoff and host and calls

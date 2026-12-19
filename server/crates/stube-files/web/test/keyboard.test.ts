@@ -12,12 +12,20 @@ import {
   folder,
   folderId,
   node,
+  nodePath,
+  problem,
 } from "./fixtures.ts";
 
 const DOCS = node(folderId(3), "Docs");
-const A = node(fileId(31), "alpha.txt");
+const A = node(fileId(31), "alpha.txt", { media_type: "text/plain" });
 const INVOICE = node(fileId(32), "invoice.pdf");
 const ZETA = node(fileId(33), "zeta.txt");
+const SONG = node(fileId(34), "song.mp3", { media_type: "audio/mpeg" });
+const FILES = [A, INVOICE, SONG, ZETA];
+const content = (file: { id: string }): string =>
+  `GET /api/files/v1/files/${pathId(file.id)}/content?disposition=inline`;
+const text = (body: string) => () =>
+  new Response(body, { headers: { "content-type": "text/plain" } });
 
 const cleanup: (() => unknown)[] = [];
 afterEach(async () => {
@@ -32,7 +40,8 @@ function open(api: Record<string, unknown> = {}) {
     route: `/folder/${DOCS.id}`,
     api: {
       ...SPACES,
-      ...folder(DOCS, [A, INVOICE, ZETA], [node(HOME, "")]),
+      ...folder(DOCS, FILES, [node(HOME, "")]),
+      ...Object.fromEntries(FILES.map((file) => [nodePath(file.id), file])),
       ...api,
     },
   });
@@ -170,6 +179,138 @@ describe("Files keyboard", () => {
     });
     expect(el.querySelector(`[data-node="${INVOICE.id}"]`)).not.toBeNull();
     expect(ctx.calls.toast.at(-1)?.message).toBe("2 items moved to the trash.");
+  });
+
+  /** The open preview over the window, if any. */
+  const previewOf = (el: HTMLElement): HTMLElement | null =>
+    el.querySelector<HTMLElement>("section.preview");
+  // jsdom does not reflect `inert` to an attribute; Chromium's real inertness is proven in the host page.
+  const inert = (el: HTMLElement): boolean | undefined =>
+    (el.querySelector(".layout") as { inert?: boolean } | null)?.inert;
+  const selectedCount = (el: HTMLElement): number =>
+    el.querySelectorAll("[aria-selected=true]").length;
+
+  it("space_toggles_preview", async () => {
+    const { el, ctx } = open({ [content(A)]: text("Milk, eggs") });
+    const list = await listOf(el);
+    list.focus();
+    fireEvent.keyDown(list, { key: "Home" });
+    expect(activeNode(list)).toBe(A.id);
+    expect(selectedCount(el)).toBe(1);
+
+    fireEvent.keyDown(list, { key: " " });
+    const preview = await waitFor(() => {
+      const found = previewOf(el);
+      if (!found) throw new Error("no preview");
+      return found;
+    });
+    expect(preview.getAttribute("aria-label")).toBe("Preview of alpha.txt");
+    await waitFor(() => {
+      expect(preview.querySelector("pre")?.textContent).toBe("Milk, eggs");
+    });
+    // The folder stays mounted, but nothing in it is reachable while the preview covers it.
+    expect(inert(el)).toBe(true);
+    expect(el.contains(list)).toBe(true);
+    expect(document.activeElement).toBe(preview);
+
+    fireEvent.keyDown(document.activeElement ?? preview, { key: " " });
+    await waitFor(() => {
+      expect(previewOf(el)).toBeNull();
+    });
+    expect(inert(el)).toBe(false);
+    await waitFor(() => {
+      expect(document.activeElement).toBe(list);
+    });
+    expect(activeNode(list)).toBe(A.id);
+    expect(selectedCount(el)).toBe(1);
+    expect(ctx.calls.window.at(-1)).toEqual(["setTitle", "Docs"]);
+  });
+
+  it("space_keeps_selecting_unselected_items_and_with_modifiers", async () => {
+    const { el } = open();
+    const list = await listOf(el);
+    list.focus();
+    fireEvent.keyDown(list, { key: "Home" });
+    fireEvent.keyDown(list, { key: "ArrowDown", ctrlKey: true });
+    expect(activeNode(list)).toBe(INVOICE.id);
+    fireEvent.keyDown(list, { key: " " });
+    expect(selectedCount(el)).toBe(2);
+    fireEvent.keyDown(list, { key: " ", ctrlKey: true });
+    fireEvent.keyDown(list, { key: " ", metaKey: true });
+    fireEvent.keyDown(list, { key: " ", shiftKey: true });
+    expect(selectedCount(el)).toBe(1);
+    expect(previewOf(el)).toBeNull();
+  });
+
+  it("space_in_the_preview_leaves_controls_to_themselves", async () => {
+    const { el } = open({ [content(A)]: text("Milk, eggs") });
+    const list = await listOf(el);
+    list.focus();
+    fireEvent.keyDown(list, { key: "Home" });
+    fireEvent.keyDown(list, { key: " " });
+    const preview = await waitFor(() => {
+      const found = previewOf(el);
+      if (!found) throw new Error("no preview");
+      return found;
+    });
+    const download = await waitFor(() => {
+      const button = [...preview.querySelectorAll("button")].find(
+        (b) => b.textContent.trim() === "Download",
+      );
+      if (!button) throw new Error("no download button");
+      return button;
+    });
+    fireEvent.keyDown(download, { key: " " });
+    expect(previewOf(el)).toBe(preview);
+    // Escape closes from the same place.
+    fireEvent.keyDown(download, { key: "Escape" });
+    await waitFor(() => {
+      expect(previewOf(el)).toBeNull();
+    });
+  });
+
+  it("space_on_media_controls_does_not_close_the_preview", async () => {
+    const { el } = open();
+    const list = await listOf(el);
+    list.focus();
+    fireEvent.keyDown(list, { key: "End" });
+    fireEvent.keyDown(list, { key: "ArrowUp" });
+    expect(activeNode(list)).toBe(SONG.id);
+    fireEvent.keyDown(list, { key: " " });
+    const audio = await waitFor(() => {
+      const found = previewOf(el)?.querySelector("audio");
+      if (!found) throw new Error("no audio player");
+      return found;
+    });
+    fireEvent.keyDown(audio, { key: " " });
+    expect(previewOf(el)).not.toBeNull();
+    fireEvent.keyDown(audio, { key: "Escape" });
+    await waitFor(() => {
+      expect(previewOf(el)).toBeNull();
+    });
+  });
+
+  it("denied_preview_shows_the_problem_and_space_still_closes", async () => {
+    const { el } = open({
+      [nodePath(A.id)]: () =>
+        problem(403, "urn:stube:problem:forbidden", "You can't open this file"),
+    });
+    const list = await listOf(el);
+    list.focus();
+    fireEvent.keyDown(list, { key: "Home" });
+    fireEvent.keyDown(list, { key: " " });
+    const preview = await waitFor(() => {
+      const found = previewOf(el);
+      if (!found?.textContent.includes("You can't open this file"))
+        throw new Error("no problem shown");
+      return found;
+    });
+    expect(preview.querySelector("pre")).toBeNull();
+    fireEvent.keyDown(preview, { key: " " });
+    await waitFor(() => {
+      expect(previewOf(el)).toBeNull();
+    });
+    expect(selectedCount(el)).toBe(1);
   });
 
   it("window_has_no_axe_violations", async () => {

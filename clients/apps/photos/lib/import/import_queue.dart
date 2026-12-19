@@ -16,6 +16,19 @@ export 'import_database.dart'
         importItemStates;
 export 'import_errors.dart';
 
+/// What a planning write did.
+enum PlanWrite {
+  /// The row was written.
+  applied,
+
+  /// The item was restaged since the work began: the work belongs to bytes that
+  /// are gone and nothing of it was written.
+  stale,
+
+  /// The item had already left the undecided states.
+  alreadyDecided,
+}
+
 /// Which `POST /files` body a create key belongs to.
 enum CreateBody {
   /// The body with `on_conflict: "fail"` (`create_key`).
@@ -25,20 +38,160 @@ enum CreateBody {
   rename,
 }
 
-/// Why a create key is replaced: the only two authorised recoveries.
+/// Why a create key is replaced: the only authorised recoveries.
 enum CreateKeyReplacement {
   /// The server answered 422 `idempotency-key-reused` and the client then
   /// listed the folder and found nothing of the item.
   reuseReconciled('reuse_reconciled'),
 
   /// The person retried an item the client could not confirm.
-  userRetry('user_retry');
+  userRetry('user_retry'),
+
+  /// The landing folder changed after a create was claimed for the old one,
+  /// and the old folder was read back first: nothing of the item was there.
+  parentChanged('parent_changed');
 
   const CreateKeyReplacement(this.code);
 
   /// The fixed code stored in `key_replaced`.
   final String code;
 }
+
+/// An item as a step began: what every write of that step must still find.
+///
+/// A key belongs to one body, and a body to one landing folder and one set of
+/// bytes. A write whose identity no longer matches belongs to something that
+/// is gone (a restage, a replaced folder, a rotated key) and writes nothing.
+final class StepIdentity {
+  /// An identity of the given parts.
+  const StepIdentity({
+    required this.createKey,
+    required this.renameKey,
+    required this.blake3,
+    required this.folder,
+  });
+
+  /// `create_key` of the item.
+  final String createKey;
+
+  /// `create_key_rename` of the item, null while it has none.
+  final String? renameKey;
+
+  /// The hash of the staged copy.
+  final String? blake3;
+
+  /// The landing folder the batch pointed at.
+  final String? folder;
+
+  /// The identity of [row], an item of [batch].
+  factory StepIdentity.of(ImportItemRow row, ImportBatchRow? batch) =>
+      StepIdentity(
+        createKey: row.createKey,
+        renameKey: row.createKeyRename,
+        blake3: row.blake3,
+        folder: batch?.landingFolder,
+      );
+
+  /// This identity once the item has the rename key [key].
+  StepIdentity withRenameKey(String key) => StepIdentity(
+    createKey: createKey,
+    renameKey: key,
+    blake3: blake3,
+    folder: folder,
+  );
+
+  /// This identity after the keys were replaced by [createKey] (and none for
+  /// the rename body).
+  StepIdentity withKeys(String createKey) => StepIdentity(
+    createKey: createKey,
+    renameKey: null,
+    blake3: blake3,
+    folder: folder,
+  );
+}
+
+/// The item and step a batch-level check is run for: a write the check makes
+/// because of what it found applies only while the item is still that one, in
+/// that step.
+final class ItemGuard {
+  /// A guard for [itemId] as [identity] names it, in [state].
+  const ItemGuard(this.itemId, this.identity, {this.state = 'linking'});
+
+  /// The item.
+  final String itemId;
+
+  /// What the step began with.
+  final StepIdentity identity;
+
+  /// The state the item must still be in.
+  final String state;
+}
+
+/// What stands between a step and its request.
+enum SendClaimKind {
+  /// Send; [SendClaim.key] is the key of the body.
+  go,
+
+  /// The item changed since the step began (restage, other folder, rotated key,
+  /// decided another way): send nothing.
+  stale,
+
+  /// The item is not in the step's state.
+  notDue,
+
+  /// The batch may not import now: held, or its folder is not verified
+  /// ([SendClaim.reason]).
+  blocked,
+
+  /// The item waits ([SendClaim.reason], [SendClaim.retryAt]; none for a
+  /// sign-in).
+  waiting,
+
+  /// A create was claimed for another folder than the batch has now
+  /// ([SendClaim.oldParent]): its outcome is read back before anything is sent.
+  reconcile,
+}
+
+/// The answer to [ImportQueue.claimStep].
+final class SendClaim {
+  const SendClaim._(
+    this.kind, {
+    this.key,
+    this.reason,
+    this.retryAt,
+    this.oldParent,
+  });
+
+  /// What to do.
+  final SendClaimKind kind;
+
+  /// The idempotency key to send under, for [SendClaimKind.go] of a create.
+  final String? key;
+
+  /// The named cause, when blocked or waiting.
+  final String? reason;
+
+  /// When a waiting step is due again.
+  final DateTime? retryAt;
+
+  /// The folder an earlier create was claimed for, when it must be reconciled.
+  final String? oldParent;
+}
+
+/// What [ImportQueue.sendToUpload] did.
+enum UploadSend {
+  /// The item is `uploading` again.
+  sent,
+
+  /// The server said the blob was missing too often: the item is `held`.
+  held,
+
+  /// The item changed since the step began; nothing was written.
+  stale,
+}
+
+/// How often a create may find the blob missing before the item is held.
+const maxBlobMisses = 3;
 
 /// What the app has been asked to import and how far each file got
 /// (`photos-share-import` D3), for one [AccountScope].
@@ -269,7 +422,9 @@ final class ImportQueue {
   /// The key for the rename-on-conflict create of [itemId].
   ///
   /// The first call draws and stores it; every later call, also after a
-  /// restart, returns the same key, because the rename body is fixed.
+  /// restart, returns the same key, because the rename body is fixed. This does
+  /// not check that the item is still the one a step began with: a step draws
+  /// its key through [claimStep], which does.
   Future<String> renameKeyFor(String itemId) => _tx(() async {
     final row = await _requireItem(itemId);
     final existing = row.createKeyRename;
@@ -303,14 +458,496 @@ final class ImportQueue {
     });
   }
 
+  /// Marks a staged item as being hashed. Any other state is left alone.
+  ///
+  /// Every planning write names the item's `create_key` as it was when the work
+  /// started ([ifCreateKey]). [restage] draws a new one, so work that began on
+  /// the old bytes finds a different key and is refused as [PlanWrite.stale]:
+  /// nothing of it is written.
+  Future<PlanWrite> beginHashing(
+    String itemId, {
+    required String ifCreateKey,
+  }) => _moveItem(
+    itemId,
+    ifCreateKey: ifCreateKey,
+    from: const ['staged'],
+    to: 'hashing',
+  );
+
+  /// Takes an item whose hashing was stopped back to `staged`.
+  Future<PlanWrite> abandonHashing(
+    String itemId, {
+    required String ifCreateKey,
+  }) => _moveItem(
+    itemId,
+    ifCreateKey: ifCreateKey,
+    from: const ['hashing'],
+    to: 'staged',
+  );
+
+  /// Records the hash of [itemId]'s staged copy, only while the item still has
+  /// [ifCreateKey] (see [beginHashing]).
+  Future<PlanWrite> recordPlannedHash(
+    String itemId, {
+    required String ifCreateKey,
+    required String blake3,
+    required int size,
+  }) {
+    if (!_hex64.hasMatch(blake3)) throw ArgumentError('blake3 is not hex');
+    return _tx(() async {
+      final row = await _requireItem(itemId);
+      if (row.createKey != ifCreateKey) return PlanWrite.stale;
+      if (row.blake3 == null) {
+        await _update(
+          itemId,
+          ImportItemsCompanion(blake3: Value(blake3), size: Value(size)),
+        );
+      } else if (row.blake3 != blake3 || row.size != size) {
+        throw const ImportContentChanged();
+      }
+      return PlanWrite.applied;
+    });
+  }
+
+  /// Records what the plan decided for an item that has not been decided yet
+  /// (`staged` or `hashing`) and still has [ifCreateKey]; an item in any other
+  /// state is left alone ([PlanWrite.alreadyDecided]), so a second run never
+  /// decides twice.
+  ///
+  /// [state] is where the plan sends the item: `uploading` (bytes needed),
+  /// `linking` (the household already stores them), `skipped` (the share holds
+  /// the same bytes twice) or `held`. [reason] is a fixed code, never error
+  /// text. A library hit goes through [decideInLibrary].
+  Future<PlanWrite> decide(
+    String itemId, {
+    required String ifCreateKey,
+    required String state,
+    String? reason,
+  }) {
+    const allowed = {'uploading', 'linking', 'skipped', 'held'};
+    if (!allowed.contains(state)) throw ArgumentError('not a plan state');
+    return _moveItem(
+      itemId,
+      ifCreateKey: ifCreateKey,
+      from: const ['staged', 'hashing'],
+      to: state,
+      reason: reason,
+    );
+  }
+
+  /// Records that [itemId] repeats the bytes of [ofItem] and is left out, only
+  /// if [ofItem] still stands for those bytes.
+  ///
+  /// The judgement was made against a snapshot of the share. Inside the write
+  /// the representative is read again: it must be another item of the same
+  /// batch that still has [ofCreateKey] (it was not restaged since), still has
+  /// [blake3], and is not itself skipped. Otherwise nothing is written
+  /// ([PlanWrite.stale]) and the twin stays undecided for the next run, which
+  /// elects a representative from what the batch holds then. The twin must also
+  /// still hold [blake3] and [ifCreateKey].
+  Future<PlanWrite> decideDuplicate(
+    String itemId, {
+    required String ifCreateKey,
+    required String blake3,
+    required String ofItem,
+    required String ofCreateKey,
+  }) => _tx(() async {
+    final row = await _requireItem(itemId);
+    if (row.createKey != ifCreateKey) return PlanWrite.stale;
+    if (!_undecidedStates.contains(row.state)) return PlanWrite.alreadyDecided;
+    if (row.blake3 != blake3) return PlanWrite.stale;
+    final twin = await (_db.select(
+      _db.importItems,
+    )..where((i) => i.id.equals(ofItem) & _ownItem(i))).getSingleOrNull();
+    if (twin == null ||
+        twin.id == itemId ||
+        twin.batchId != row.batchId ||
+        twin.createKey != ofCreateKey ||
+        twin.blake3 != blake3 ||
+        twin.state == 'skipped') {
+      return PlanWrite.stale;
+    }
+    await _update(
+      itemId,
+      const ImportItemsCompanion(
+        state: Value('skipped'),
+        reason: Value('duplicate'),
+      ),
+    );
+    return PlanWrite.applied;
+  });
+
+  static const _undecidedStates = ['staged', 'hashing'];
+
+  /// Records that the library holds [itemId]'s bytes as [assetId]: `done`, or
+  /// `adding_to_album` when the batch has an album *now*. The album is read in
+  /// the same transaction as the write, so a change of album while the lookup
+  /// was in flight is honoured, never decided against a stale choice.
+  Future<PlanWrite> decideInLibrary(
+    String itemId, {
+    required String ifCreateKey,
+    required String assetId,
+  }) => _tx(() async {
+    final row = await _requireItem(itemId);
+    if (row.createKey != ifCreateKey) return PlanWrite.stale;
+    if (!const ['staged', 'hashing'].contains(row.state)) {
+      return PlanWrite.alreadyDecided;
+    }
+    final batch = await this.batch(row.batchId);
+    await _update(
+      itemId,
+      ImportItemsCompanion(
+        state: Value(batch?.albumId == null ? 'done' : 'adding_to_album'),
+        reason: const Value('in_library'),
+        assetId: Value(assetId),
+      ),
+    );
+    return PlanWrite.applied;
+  });
+
+  Future<PlanWrite> _moveItem(
+    String itemId, {
+    required String ifCreateKey,
+    required List<String> from,
+    required String to,
+    String? reason,
+  }) => _tx(() async {
+    final row = await _requireItem(itemId);
+    if (row.createKey != ifCreateKey) return PlanWrite.stale;
+    if (!from.contains(row.state)) return PlanWrite.alreadyDecided;
+    await _update(
+      itemId,
+      ImportItemsCompanion(state: Value(to), reason: Value(reason)),
+    );
+    return PlanWrite.applied;
+  });
+
+  /// The identity of [itemId] as a step starts, for the guards of its writes.
+  Future<StepIdentity> identity(String itemId) => _tx(() async {
+    final row = await _requireItem(itemId);
+    return StepIdentity.of(row, await batch(row.batchId));
+  });
+
+  static bool _sameItem(
+    ImportItemRow row,
+    ImportBatchRow? batch,
+    StepIdentity identity,
+  ) =>
+      row.createKey == identity.createKey &&
+      row.createKeyRename == identity.renameKey &&
+      row.blake3 == identity.blake3 &&
+      batch?.landingFolder == identity.folder;
+
+  /// Claims a request of the step the item is in ([from]), in one transaction
+  /// with the checks it needs: the item is still the one the step began with
+  /// ([identity]), is in [from], its batch is not held, nothing it waits for is
+  /// still due (the retry time, a sign-in), and, for a create ([body] given),
+  /// the landing folder is the one recorded, verified, and the one the keys
+  /// were claimed for. Only then does a claim say [SendClaimKind.go], and for a
+  /// create it records the folder the body is addressed to and draws the rename
+  /// key when the body needs one. Every request of a step, follow-ups included,
+  /// is claimed again. With [peek] it only says whether the request would go
+  /// and writes nothing.
+  Future<SendClaim> claimStep(
+    String itemId, {
+    required StepIdentity identity,
+    required String from,
+    required DateTime now,
+    CreateBody? body,
+    bool peek = false,
+  }) => _tx(() async {
+    final row = await _requireItem(itemId);
+    final owner = await batch(row.batchId);
+    if (!_sameItem(row, owner, identity)) {
+      return const SendClaim._(SendClaimKind.stale);
+    }
+    if (row.state != from) return const SendClaim._(SendClaimKind.notDue);
+    if (owner == null || owner.state == 'held') {
+      return SendClaim._(
+        SendClaimKind.blocked,
+        reason: owner?.reason ?? 'held',
+      );
+    }
+    if (body != null) {
+      final recorded = await landingFolder(owner.householdId);
+      if (identity.folder == null ||
+          recorded?.folderId != identity.folder ||
+          recorded?.verifiedAt == null) {
+        return const SendClaim._(
+          SendClaimKind.blocked,
+          reason: 'folder_unverified',
+        );
+      }
+    }
+    if (row.reason == signInWait) {
+      return const SendClaim._(SendClaimKind.waiting, reason: signInWait);
+    }
+    final due = row.nextAttemptAt;
+    if (due != null && now.toUtc().millisecondsSinceEpoch < due) {
+      return SendClaim._(
+        SendClaimKind.waiting,
+        reason: row.reason,
+        retryAt: DateTime.fromMillisecondsSinceEpoch(due, isUtc: true),
+      );
+    }
+    if (body == null) return const SendClaim._(SendClaimKind.go);
+    final claimed = row.createParent;
+    if (claimed != null && claimed != identity.folder) {
+      return SendClaim._(SendClaimKind.reconcile, oldParent: claimed);
+    }
+    // A peek only asks whether a send would go, and writes nothing.
+    if (peek) return const SendClaim._(SendClaimKind.go);
+    var key = body == CreateBody.fail ? row.createKey : row.createKeyRename;
+    if (key == null) {
+      key = await _freshKey(const {});
+      await _update(itemId, ImportItemsCompanion(createKeyRename: Value(key)));
+    }
+    if (claimed == null) {
+      await _update(
+        itemId,
+        ImportItemsCompanion(createParent: Value(identity.folder)),
+      );
+    }
+    return SendClaim._(SendClaimKind.go, key: key);
+  });
+
+  /// The landing folder changed after [oldParent] got a create of [itemId] and
+  /// [oldParent] was read back with nothing of the item in it: both create keys
+  /// are replaced, so no key is used for another body, and the claim of the
+  /// folder is cleared. Returns the identity the step goes on with, or null
+  /// when the item is no longer the one the step began with (nothing written).
+  Future<StepIdentity?> replaceKeysForParent(
+    String itemId, {
+    required StepIdentity identity,
+    required String oldParent,
+  }) => _tx(() async {
+    final row = await _requireItem(itemId);
+    final owner = await batch(row.batchId);
+    if (!_sameItem(row, owner, identity) || row.createParent != oldParent) {
+      return null;
+    }
+    final key = await _freshKey(const {});
+    await _update(
+      itemId,
+      ImportItemsCompanion(
+        createKey: Value(key),
+        createKeyRename: const Value(null),
+        createParent: const Value(null),
+        attempts: const Value(0),
+        nextAttemptAt: const Value(null),
+        keyReplaced: Value(
+          'create_key:${CreateKeyReplacement.parentChanged.code}',
+        ),
+      ),
+    );
+    return identity.withKeys(key);
+  });
+
+  /// The reason an item waits for the account to sign in again.
+  static const signInWait = 'sign_in_required';
+
+  /// The account signed in again: every step of this account that waited for
+  /// it may run, and the count of those is returned.
+  Future<int> resumeAfterSignIn() => _guard(
+    () => _db.customUpdate(
+      'UPDATE import_item SET reason = NULL WHERE reason = ?1 '
+      "AND state IN ('linking', 'uploading') AND batch_id IN "
+      '(SELECT id FROM import_batch WHERE server = ?2 AND account = ?3)',
+      variables: [
+        Variable.withString(signInWait),
+        Variable.withString(scope.server),
+        Variable.withString(scope.account),
+      ],
+      updates: {_db.importItems},
+    ),
+  );
+
+  /// The Files entry for [itemId]'s bytes exists as [fileId] (a created file,
+  /// or an existing one that holds the same bytes): `waiting_asset` when the
+  /// batch has an album, else `done`. Only from `linking`, and only while the
+  /// item is still the one [identity] names.
+  Future<PlanWrite> recordLinked(
+    String itemId, {
+    required StepIdentity identity,
+    required String fileId,
+  }) => _step(
+    itemId,
+    identity: identity,
+    from: const ['linking'],
+    change: (row, batch) => ImportItemsCompanion(
+      state: Value(batch?.albumId == null ? 'done' : 'waiting_asset'),
+      reason: const Value(null),
+      fileId: Value(fileId),
+      nextAttemptAt: const Value(null),
+    ),
+  );
+
+  /// The server holds the bytes of [itemId] (the upload finished, or it already
+  /// had them): the item goes on to `linking`, and the upload's key and path,
+  /// which belong to a finished upload, are forgotten. Only from `uploading`, and only while the item is still the one [identity]
+  /// names.
+  Future<PlanWrite> recordUploaded(
+    String itemId, {
+    required StepIdentity identity,
+  }) => _step(
+    itemId,
+    identity: identity,
+    from: const ['uploading'],
+    change: (row, batch) => const ImportItemsCompanion(
+      state: Value('linking'),
+      reason: Value(null),
+      attempts: Value(0),
+      nextAttemptAt: Value(null),
+      uploadKey: Value(null),
+      uploadPath: Value(null),
+    ),
+  );
+
+  /// The server holds no claim on the bytes: [itemId] goes back to `uploading`
+  /// and the miss is counted. The [maxBlobMisses]th further miss holds the item
+  /// (`blob_missing`) instead, so a blob the server keeps losing cannot loop.
+  Future<UploadSend> sendToUpload(
+    String itemId, {
+    required StepIdentity identity,
+  }) => _tx(() async {
+    final row = await _requireItem(itemId);
+    final owner = await batch(row.batchId);
+    if (!_sameItem(row, owner, identity) || row.state != 'linking') {
+      return UploadSend.stale;
+    }
+    final held = row.blobMisses >= maxBlobMisses;
+    await _update(
+      itemId,
+      ImportItemsCompanion(
+        state: Value(held ? 'held' : 'uploading'),
+        reason: const Value('blob_missing'),
+        blobMisses: Value(row.blobMisses + 1),
+        nextAttemptAt: const Value(null),
+      ),
+    );
+    return held ? UploadSend.held : UploadSend.sent;
+  });
+
+  /// Holds the [step] (`linking` or `uploading`) of [itemId] for the person's
+  /// decision, naming the [reason]; only while the item is still in that step.
+  Future<PlanWrite> holdStep(
+    String itemId, {
+    required StepIdentity identity,
+    required String step,
+    required String reason,
+  }) => _step(
+    itemId,
+    identity: identity,
+    from: [step],
+    change: (row, batch) => ImportItemsCompanion(
+      state: const Value('held'),
+      reason: Value(reason),
+      nextAttemptAt: const Value(null),
+    ),
+  );
+
+  /// Leaves [itemId] out for [reason] (a file the server will not take); only
+  /// while the item is still in [step].
+  Future<PlanWrite> skipStep(
+    String itemId, {
+    required StepIdentity identity,
+    required String step,
+    required String reason,
+  }) => _step(
+    itemId,
+    identity: identity,
+    from: [step],
+    change: (row, batch) => ImportItemsCompanion(
+      state: const Value('skipped'),
+      reason: Value(reason),
+      nextAttemptAt: const Value(null),
+    ),
+  );
+
+  /// Makes [itemId] wait before its [step] is tried again: it keeps its state
+  /// (the step to resume), names the [reason], counts the attempt and is due
+  /// again at [retryAt]. A wait without a time is the sign-in wait
+  /// ([signInWait]); [claimStep] refuses every send of an item that waits.
+  Future<PlanWrite> parkStep(
+    String itemId, {
+    required StepIdentity identity,
+    required String step,
+    required String reason,
+    required DateTime? retryAt,
+  }) => _step(
+    itemId,
+    identity: identity,
+    from: [step],
+    change: (row, batch) => ImportItemsCompanion(
+      reason: Value(reason),
+      attempts: Value(row.attempts + 1),
+      nextAttemptAt: Value(retryAt == null ? null : _ms(retryAt)),
+    ),
+  );
+
+  /// The person asked to try again an item the app could not confirm
+  /// (`held`, reason `unconfirmed`): the create key of the body in play is
+  /// replaced once, with the reason `userRetry`, the claim of a folder is
+  /// dropped (the person accepts the risk of a copy in the old one), and the
+  /// item goes back to `linking`. The rename body is in play once its key
+  /// exists.
+  Future<void> retryUnconfirmed(String itemId) => _tx(() async {
+    final row = await _requireItem(itemId);
+    if (row.state != 'held' || row.reason != 'unconfirmed') {
+      throw const ImportItemNotHeld();
+    }
+    await replaceCreateKey(
+      itemId,
+      body: row.createKeyRename == null ? CreateBody.fail : CreateBody.rename,
+      reason: CreateKeyReplacement.userRetry,
+    );
+    await _update(
+      itemId,
+      const ImportItemsCompanion(
+        state: Value('linking'),
+        reason: Value(null),
+        attempts: Value(0),
+        nextAttemptAt: Value(null),
+        createParent: Value(null),
+      ),
+    );
+  });
+
+  // A write for one step of an item: only while the item is still the one
+  // [identity] names (same keys, bytes and landing folder: not restaged, not
+  // re-keyed, not re-homed) and is in one of the [from] states.
+  Future<PlanWrite> _step(
+    String itemId, {
+    required StepIdentity identity,
+    required List<String> from,
+    required ImportItemsCompanion Function(
+      ImportItemRow row,
+      ImportBatchRow? batch,
+    )
+    change,
+  }) => _tx(() async {
+    final row = await _requireItem(itemId);
+    final owner = await batch(row.batchId);
+    if (!_sameItem(row, owner, identity)) return PlanWrite.stale;
+    if (!from.contains(row.state)) return PlanWrite.alreadyDecided;
+    await _update(itemId, change(row, owner));
+    return PlanWrite.applied;
+  });
+
   /// Takes [itemId] back to a staged copy of [size] bytes that is not hashed.
   ///
   /// In one transaction it drops everything that came from the old bytes: hash,
   /// upload key and path, rename key, file and asset ids, album flag and
   /// attempts, and draws new create and add keys. No key of the old bytes
   /// survives next to the new ones.
+  ///
+  /// The bytes the item held may have been the only reason other items of the
+  /// batch were left out as their twins. In the same transaction, when no other
+  /// item of the batch still holds those bytes unskipped, every such twin goes
+  /// back to `staged` with its hash kept, and the next plan elects a new
+  /// representative.
   Future<void> restage(String itemId, {required int size}) => _tx(() async {
-    await _requireItem(itemId);
+    final old = await _requireItem(itemId);
     final createKey = await _freshKey(const {});
     final addKey = await _freshKey({createKey});
     await _update(
@@ -324,6 +961,8 @@ final class ImportQueue {
         uploadPath: const Value(null),
         createKey: Value(createKey),
         createKeyRename: const Value(null),
+        createParent: const Value(null),
+        blobMisses: const Value(0),
         addKey: Value(addKey),
         fileId: const Value(null),
         assetId: const Value(null),
@@ -333,7 +972,44 @@ final class ImportQueue {
         keyReplaced: const Value('restaged'),
       ),
     );
+    final oldHash = old.blake3;
+    if (oldHash != null) {
+      await _reopenTwins(old.batchId, oldHash, except: itemId);
+    }
   });
+
+  // Twins left out because of [hash] go back to staged unless another item
+  // other than [except] still holds those bytes without being skipped.
+  Future<void> _reopenTwins(
+    String batchId,
+    String hash, {
+    required String except,
+  }) async {
+    final holders =
+        await (_db.select(_db.importItems)..where(
+              (i) =>
+                  i.batchId.equals(batchId) &
+                  i.blake3.equals(hash) &
+                  i.id.equals(except).not() &
+                  _ownItem(i),
+            ))
+            .get();
+    if (holders.any((i) => i.state != 'skipped')) return;
+    await (_db.update(_db.importItems)..where(
+          (i) =>
+              i.batchId.equals(batchId) &
+              i.blake3.equals(hash) &
+              i.state.equals('skipped') &
+              i.reason.equals('duplicate') &
+              _ownItem(i),
+        ))
+        .write(
+          const ImportItemsCompanion(
+            state: Value('staged'),
+            reason: Value(null),
+          ),
+        );
+  }
 
   /// Gives [itemId] a new key for the album add, for a changed destination (a
   /// new album). Nothing else of the row changes. Returns the new key.
@@ -407,33 +1083,69 @@ final class ImportQueue {
     return key;
   });
 
-  /// Saves the uploader's [key] (and [path] once known) for [itemId]'s hashed
-  /// content. Refused for other content, and for a key another request uses.
+  /// The item whose current create key is [createKey], or null: no such item
+  /// in this account, or it was restaged since the key was taken.
+  Future<ImportItemRow?> itemByCreateKey(String createKey) => _read(
+    () =>
+        (_db.select(_db.importItems)
+              ..where((i) => i.createKey.equals(createKey) & _ownItem(i)))
+            .getSingleOrNull(),
+  );
+
+  /// The resumable upload's saved key and path for the item that has
+  /// [createKey], or null when that item is gone (restaged) or has none.
+  ///
+  /// The upload state is addressed by the item's create key, not its id: a
+  /// restage draws a new create key and drops the state, so a call that began
+  /// before it finds nothing, and writes nothing, on the replacement.
+  Future<({String key, String? path, String blake3, int size})?> uploadStateFor(
+    String createKey,
+  ) async {
+    final row = await itemByCreateKey(createKey);
+    final blake3 = row?.blake3;
+    final key = row?.uploadKey;
+    if (row == null || blake3 == null || key == null) return null;
+    return (key: key, path: row.uploadPath, blake3: blake3, size: row.size);
+  }
+
+  /// Saves the uploader's [key] (and [path] once known) for the item that has
+  /// [createKey], in one transaction with that check. Refused
+  /// ([ImportUploadStateMismatch]) when no item has it any more, for other
+  /// content than the item's hash, and for a key another request uses.
   Future<void> saveUploadState(
-    String itemId, {
+    String createKey, {
     required String blake3,
     required int size,
     required String key,
     String? path,
   }) => _tx(() async {
-    final row = await _requireItem(itemId);
-    if (row.blake3 != blake3 || row.size != size) {
+    final row =
+        await (_db.select(_db.importItems)
+              ..where((i) => i.createKey.equals(createKey) & _ownItem(i)))
+            .getSingleOrNull();
+    if (row == null || row.blake3 != blake3 || row.size != size) {
       throw const ImportUploadStateMismatch();
     }
     if (key != row.uploadKey && await _keyInUse(key)) {
       throw const ImportKeyReused();
     }
     await _update(
-      itemId,
+      row.id,
       ImportItemsCompanion(uploadKey: Value(key), uploadPath: Value(path)),
     );
   });
 
-  /// Forgets the upload key and path of [itemId].
-  Future<void> clearUploadState(String itemId) => _tx(() async {
-    await _requireItem(itemId);
+  /// Forgets the upload key and path of the item that has [createKey]. Nothing
+  /// happens when no item has it any more: a late clear for a restaged item
+  /// cannot reach the replacement.
+  Future<void> clearUploadState(String createKey) => _tx(() async {
+    final row =
+        await (_db.select(_db.importItems)
+              ..where((i) => i.createKey.equals(createKey) & _ownItem(i)))
+            .getSingleOrNull();
+    if (row == null) return;
     await _update(
-      itemId,
+      row.id,
       const ImportItemsCompanion(
         uploadKey: Value(null),
         uploadPath: Value(null),
@@ -465,7 +1177,12 @@ final class ImportQueue {
           .insert(
             row,
             onConflict: DoUpdate(
-              (_) => row,
+              (_) => LandingFoldersCompanion(
+                folderId: row.folderId,
+                name: row.name,
+                createdAt: row.createdAt,
+                verifiedAt: const Value(null),
+              ),
               target: [
                 _db.landingFolders.server,
                 _db.landingFolders.account,
@@ -475,6 +1192,120 @@ final class ImportQueue {
           ),
     );
   }
+
+  /// Holds [batchId] for the person's decision with the named [reason]. The
+  /// time it first needed attention is kept across repeated holds.
+  Future<bool> holdBatch(
+    String batchId, {
+    required String reason,
+    required DateTime now,
+  }) => _tx(() async {
+    final batch =
+        await this.batch(batchId) ?? (throw const ImportUnknownBatch());
+    return _hold(batch, reason: reason, now: now);
+  });
+
+  Future<bool> _hold(
+    ImportBatchRow batch, {
+    required String reason,
+    required DateTime now,
+  }) async {
+    if (_holdsForAnotherReason(batch)) return false;
+    await (_db.update(
+      _db.importBatches,
+    )..where((b) => b.id.equals(batch.id))).write(
+      ImportBatchesCompanion(
+        state: const Value('held'),
+        reason: Value(reason),
+        attentionSince: Value(batch.attentionSince ?? _ms(now)),
+      ),
+    );
+    return true;
+  }
+
+  /// Holds [batchId] because the check of [checkedFolder] failed with
+  /// [reason], only if [checkedFolder] is still the landing folder recorded for
+  /// the batch's household (null: none was recorded when the check began, and
+  /// none is now). A check that finished after the folder was replaced says
+  /// nothing about the replacement, so it writes nothing, exactly as a late
+  /// success is refused by [useLandingFolder]. A hold for another reason is
+  /// never replaced either. With [onlyFor] the hold is written only while that
+  /// item is still the one, in the step, that asked for the check: a check an
+  /// item began and that finished after the item was replaced says nothing about
+  /// the replacement. Returns whether the hold was written.
+  Future<bool> holdForLandingFolder(
+    String batchId, {
+    required String? checkedFolder,
+    required String reason,
+    required DateTime now,
+    ItemGuard? onlyFor,
+  }) => _tx(() async {
+    final batch =
+        await this.batch(batchId) ?? (throw const ImportUnknownBatch());
+    final recorded = await landingFolder(batch.householdId);
+    if (recorded?.folderId != checkedFolder) return false;
+    if (onlyFor != null) {
+      final row = await _requireItem(onlyFor.itemId);
+      if (row.batchId != batchId ||
+          !_sameItem(row, batch, onlyFor.identity) ||
+          row.state != onlyFor.state) {
+        return false;
+      }
+    }
+    return _hold(batch, reason: reason, now: now);
+  });
+
+  /// Points [batchId] at its checked landing folder and stamps the recorded
+  /// folder as verified at [verifiedAt]. A hold the folder check put on the
+  /// batch (`folder_shared`, `folder_unknown`, `access`) is lifted.
+  ///
+  /// Returns false and changes nothing when the batch carries a hold for any
+  /// other reason, or when [folderId] is not the folder now recorded for the
+  /// batch's household: a check that finished after the folder was replaced
+  /// says nothing about the replacement.
+  Future<bool> useLandingFolder(
+    String batchId, {
+    required String folderId,
+    required DateTime verifiedAt,
+  }) => _tx(() async {
+    final batch =
+        await this.batch(batchId) ?? (throw const ImportUnknownBatch());
+    if (_holdsForAnotherReason(batch)) return false;
+    final stamped =
+        await (_db.update(_db.landingFolders)..where(
+              (f) =>
+                  f.server.equals(scope.server) &
+                  f.account.equals(scope.account) &
+                  f.householdId.equals(batch.householdId) &
+                  f.folderId.equals(folderId),
+            ))
+            .write(LandingFoldersCompanion(verifiedAt: Value(_ms(verifiedAt))));
+    if (stamped == 0) return false;
+    final release = batch.state == 'held';
+    await (_db.update(
+      _db.importBatches,
+    )..where((b) => b.id.equals(batchId))).write(
+      ImportBatchesCompanion(
+        landingFolder: Value(folderId),
+        state: release ? const Value('staged') : const Value.absent(),
+        reason: release ? const Value(null) : const Value.absent(),
+        attentionSince: release ? const Value(null) : const Value.absent(),
+      ),
+    );
+    return true;
+  });
+
+  /// Whether [batch] is held for a reason the landing-folder check did not put
+  /// there, which the check must neither replace nor lift.
+  static bool _holdsForAnotherReason(ImportBatchRow batch) =>
+      batch.state == 'held' && !landingFolderHolds.contains(batch.reason);
+
+  /// The reasons the landing-folder check holds a batch for.
+  static const landingFolderHolds = {
+    'folder_shared',
+    'folder_unknown',
+    'access',
+  };
 
   /// The landing folder of this account in [householdId], or null.
   Future<LandingFolderRow?> landingFolder(String householdId) => _read(

@@ -17,6 +17,12 @@ const stagingRecheckEvery = 16 << 20;
 /// platform and the upload hold at the same time, and the phone's reserve.
 int stagingSpaceNeeded(int size) => 2 * size + stagingReserveBytes;
 
+final Set<String> _writing = {};
+
+/// Paths of the copies this isolate is writing right now, so a cleanup never removes one
+/// under a running copy. A finished copy leaves the set: it belongs to whoever got it.
+Set<String> get stagingCopiesInProgress => Set.unmodifiable(_writing);
+
 /// A resource copied into a temporary file and hashed on the way (mobile-apps D6, step 2).
 ///
 /// The file is the one the upload reads from, so the platform's original is read once. Call
@@ -188,6 +194,7 @@ Future<StageResult> stageResource({
     await directory.create(recursive: true);
     if (finished.isCompleted) return await finished.future;
     final copy = file = File('${directory.path}/${_name()}.part');
+    _writing.add(copy.path);
     final out = sink = (openSink ?? (f) => f.openWrite())(copy);
     // Writes fail on the sink's own schedule, also while the source is stalled.
     unawaited(out.done.then<void>((_) {}, onError: fail));
@@ -276,6 +283,7 @@ Future<StageResult> stageResource({
       await _quietly(() => sink?.close());
       await _quietly(() => file?.delete());
     }
+    if (file != null) _writing.remove(file.path);
   }
 }
 

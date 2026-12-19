@@ -5,11 +5,15 @@ import 'package:http/http.dart' as http;
 import 'package:material_ui/material_ui.dart';
 import 'package:stube_core/stube_core.dart';
 import 'package:stube_module/module_web_view.dart'
-    show HostPageAssets, ToastKind;
+    show HostPageAssets, ModuleProgressSink, ModuleProgressStore, ToastKind;
+import 'package:stube_module/stube_module.dart' show SaveDialog;
 import 'package:stube_ui/stube_ui.dart';
 
+import '../files_link_opener.dart';
 import '../household_switcher.dart';
 import '../modules_index.dart';
+import '../open_link_page.dart';
+import '../shared_link.dart';
 import '../signed_in_page.dart';
 import '../web_session_cleanup.dart';
 import 'hosted_module_page.dart';
@@ -36,6 +40,8 @@ class ModuleShell extends StatefulWidget {
     this.openInBrowser = openInPlatformBrowser,
     this.onAuthenticationFailure,
     this.loadHostPage,
+    this.sharedLinks,
+    this.saveDialog,
     super.key,
   });
 
@@ -68,11 +74,19 @@ class ModuleShell extends StatefulWidget {
   /// module browser-only.
   final Future<HostPageAssets> Function()? loadHostPage;
 
+  /// Where a link shared to the app waits (task 26.1b). The shell shows it for review once it
+  /// knows the household's modules, and forgets it when the account or household changes.
+  final SharedLinkInbox? sharedLinks;
+
+  /// Where a hosted module saves a downloaded file; null leaves `ctx.objects.save` unavailable.
+  final SaveDialog? saveDialog;
+
   @override
   State<ModuleShell> createState() => _ModuleShellState();
 }
 
 const _settingsId = 'settings';
+const _filesId = 'files';
 
 /// The modules the app runs as web content; every other module is browser-only.
 const _webModules = {'files'};
@@ -82,10 +96,16 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
   /// can no longer be used. The Modules screen follows it.
   final ValueNotifier<List<ModuleItem>?> _modules = ValueNotifier(null);
   Route<void>? _modulesRoute;
+  Route<void>? _linkRoute;
   NavigatorState? _navigator;
   StubeProblem? _problem;
   String _open = _settingsId;
   int _generation = 0;
+  int _linkRun = 0;
+
+  /// A shared text taken from the inbox that waits for the household's modules; never kept across
+  /// a household switch, a sign-out or a list that cannot be read.
+  String? _sharedText;
   bool _refreshPending = false;
 
   /// The household a switch is moving to; the page is covered until the exchange answers.
@@ -94,6 +114,13 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
 
   /// The web mount of each hosted module for this account and household.
   final _mounts = <String, WebModuleMount>{};
+
+  /// The running tasks of the hosted modules of this household, shown above the navigation.
+  ///
+  /// Made when the first host opens a source and ended with every mount: on sign-out, a household
+  /// switch, a turned-off module list and disposal, so no row outlives the household it was
+  /// reported for and the next household starts with none.
+  ModuleProgressStore? _progress;
 
   /// Changes whenever a mount's mode or route changes, for Settings → Modules.
   final _mountChanges = ValueNotifier<int>(0);
@@ -104,15 +131,19 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
     WidgetsBinding.instance.addObserver(this);
     unawaited(widget.webSession.settle());
     unawaited(_refresh());
+    widget.sharedLinks?.addListener(_takeShared);
+    _takeShared();
   }
 
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    widget.sharedLinks?.removeListener(_takeShared);
+    _sharedText = null;
     _generation++;
-    final route = _modulesRoute;
     final navigator = _navigator;
-    if (route != null && navigator != null) {
+    for (final route in [_modulesRoute, _linkRoute]) {
+      if (route == null || navigator == null) continue;
       // The tree is locked while this runs; take the screen off right after.
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (route.isActive) navigator.removeRoute(route);
@@ -140,7 +171,38 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
       openLink: widget.openInBrowser,
       onToast: _toast,
       onAuthenticationFailure: _endSession,
+      openProgress: _openProgress,
+      saveDialog: widget.saveDialog,
     )..addListener(_mountChanged);
+  }
+
+  /// A new sink for one host of [moduleId], or null when the household is not the one the store
+  /// shows rows for, so a host of another household can feed nothing.
+  ModuleProgressSink? _openProgress(String moduleId, String householdId) {
+    if (!mounted) return null;
+    final store = _progress ??= ModuleProgressStore(householdId: householdId);
+    if (store.householdId != householdId) return null;
+    return store.openSource(moduleId: moduleId, householdId: householdId);
+  }
+
+  /// The tray of the household's running tasks, or nothing while there are none.
+  Widget? _progressTray() {
+    final store = _progress;
+    if (store == null) return null;
+    return ListenableBuilder(
+      listenable: store,
+      builder: (context, _) => StubeProgressTray(
+        rows: [
+          for (final entry in store.entries)
+            StubeProgressRow(
+              key: ValueKey((entry.moduleId, entry.taskId)),
+              label: entry.label,
+              done: entry.done,
+              total: entry.total,
+            ),
+        ],
+      ),
+    );
   }
 
   /// Ends the mounts of [ids], or of every module, so their pages are blank and nothing they
@@ -163,6 +225,11 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
       final mount = _mounts.remove(id)!;
       mount.removeListener(_mountChanged);
       mount.retire(notify: false);
+    }
+    // With the hosts gone no row can be left; the next household starts with a store of its own.
+    if (ids == null) {
+      _progress?.dispose();
+      _progress = null;
     }
     if (notify && mounted) _mountChanged();
   }
@@ -222,6 +289,97 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
   void _closeModules() {
     final route = _modulesRoute;
     if (route != null && route.isActive) _navigator?.removeRoute(route);
+    final link = _linkRoute;
+    if (link != null && link.isActive) _navigator?.removeRoute(link);
+  }
+
+  /// Opens the "Open a link" screen. Its answers belong to this screen: closing it, for any
+  /// reason, drops a check that is still running before it can show anything.
+  void _openLink({String? sharedText}) {
+    final navigator = _navigator = Navigator.of(context);
+    final earlier = _linkRoute;
+    final replacing = earlier != null && earlier.isCurrent;
+    if (earlier != null && earlier.isActive && !replacing) {
+      navigator.removeRoute(earlier);
+    }
+    final run = ++_linkRun;
+    final route = MaterialPageRoute<void>(
+      builder: (context) => OpenLinkPage(
+        serverHost: widget.session.server.origin.host,
+        sharedText: sharedText,
+        open: (text) => FilesLinkOpener(
+          session: widget.session,
+          httpClient: widget.httpClient,
+          isCurrent: () => mounted && run == _linkRun,
+          onAuthenticationFailure: _endSession,
+          showRoute: _showFilesRoute,
+        ).open(text),
+      ),
+    );
+    _linkRoute = route;
+    unawaited(
+      (replacing ? navigator.pushReplacement(route) : navigator.push(route))
+          .whenComplete(() {
+            if (_linkRoute == route) {
+              _linkRoute = null;
+              _linkRun++;
+            }
+          }),
+    );
+  }
+
+  /// Takes what was shared to the app and shows it as soon as the household's modules are known.
+  void _takeShared() {
+    final text = widget.sharedLinks?.take();
+    if (text == null) return;
+    _sharedText = text;
+    _deliverShared();
+  }
+
+  /// Opens the shared text on the Open a link screen, for the person to check and open. It waits
+  /// for the first list of modules, and is dropped, never kept, when the account is being
+  /// changed or Files cannot be shown.
+  void _deliverShared() {
+    final text = _sharedText;
+    if (text == null) return;
+    if (!mounted || _signingOut || _switching != null) {
+      _sharedText = null;
+      return;
+    }
+    final modules = _modules.value;
+    if (modules == null) {
+      // Wait for a read that is running; with none, the list cannot be read and nothing is kept.
+      if (!_refreshPending) _sharedText = null;
+      return;
+    }
+    _sharedText = null;
+    if (widget.loadHostPage == null ||
+        !moduleDestinations(modules).any((m) => m.id == _filesId)) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text("Files isn't available here, so that link can't open."),
+        ),
+      );
+      return;
+    }
+    _openLink(sharedText: text);
+  }
+
+  /// Shows [path] in the Files page and selects it; false when Files is no longer a destination
+  /// of this account's household or the account is being changed.
+  Future<bool> _showFilesRoute(String path) async {
+    if (!mounted ||
+        _signingOut ||
+        _switching != null ||
+        widget.loadHostPage == null ||
+        !moduleDestinations(_modules.value ?? const <ModuleItem>[])
+            .any((module) => module.id == _filesId)) {
+      return false;
+    }
+    final mount = _mountFor(_filesId);
+    setState(() => _open = _filesId);
+    await mount.openRoute(path);
+    return true;
   }
 
   @override
@@ -233,6 +391,8 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
   }
 
   Future<void> _endSession(AccountSession session) async {
+    _sharedText = null;
+    widget.sharedLinks?.clear();
     _retireMounts();
     final custom = widget.onAuthenticationFailure;
     if (custom != null) return custom(session);
@@ -283,6 +443,8 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
   /// leave the switching screen in place until the exchange settles.
   Future<HouseholdSwitch> _switchHousehold(MyHousehold target) async {
     if (_switching != null) return HouseholdSwitch.failed;
+    _sharedText = null;
+    widget.sharedLinks?.clear();
     _generation++;
     _retireMounts(notify: false);
     setState(() => _switching = target);
@@ -297,6 +459,8 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
     final webCleared =
         outcome != HouseholdSwitch.switched || await widget.webSession.clear();
     if (!mounted) return outcome;
+    // Invalidate reads started while the old household was covered, too.
+    widget.sharedLinks?.clear();
     switch (outcome) {
       case HouseholdSwitch.switched:
         setState(() {
@@ -344,6 +508,7 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
     _closeModules();
     _retireMounts(notify: false);
     _modules.value = null;
+    _sharedText = null;
     setState(() => _problem = problem);
   }
 
@@ -378,6 +543,7 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
       ScaffoldMessenger.of(context)
           .showSnackBar(SnackBar(content: Text('$turnedOff was turned off')));
     }
+    _deliverShared();
   }
 
   @override
@@ -441,11 +607,23 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
       intro: modules.isEmpty
           ? 'No apps are turned on for this household.'
           : null,
-      extra: StubeValueTile(
-        icon: 'grid',
-        title: 'Modules',
-        value: enabled == 1 ? '1 turned on' : '$enabled turned on',
-        onTap: _openModules,
+      extra: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          StubeValueTile(
+            icon: 'grid',
+            title: 'Modules',
+            value: enabled == 1 ? '1 turned on' : '$enabled turned on',
+            onTap: _openModules,
+          ),
+          if (widget.loadHostPage != null)
+            StubeValueTile(
+              icon: 'files',
+              title: 'Open a link',
+              value: 'A Files folder or file',
+              onTap: _openLink,
+            ),
+        ],
       ),
     );
     // A bar needs two destinations; a household with no apps has only Settings to show.
@@ -495,6 +673,7 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
         destinations: destinations,
         current: current,
         onSelected: (index) => setState(() => _open = ids[index]),
+        aboveNavigation: _progressTray(),
       ),
     );
   }

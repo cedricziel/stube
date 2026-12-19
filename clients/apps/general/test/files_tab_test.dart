@@ -3,14 +3,17 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/services.dart';
+import 'package:flutter_file_dialog/flutter_file_dialog.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:general/modules/module_shell.dart';
+import 'package:general/modules/platform_save_dialog.dart';
 import 'package:general/modules/web_module_mount.dart';
 import 'package:general/modules_index.dart';
 import 'package:general/web_session_cleanup.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:stube_core/stube_core.dart';
 import 'package:stube_module/module_web_view.dart';
+import 'package:stube_module/stube_module.dart' show SaveDialog;
 import 'package:stube_ui/stube_ui.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 
@@ -33,10 +36,15 @@ void main() {
   late AccountSessions sessions;
   late List<Uri> launched;
   late HostPageAssets assets;
+  late Directory cache;
+  late List<({String name, String body})> saved;
+  var dialogSaves = true;
   final signedOut = <String?>[];
   var signInAgain = 0;
 
+  final offered = <SaveFileDialogParams>[];
   setUp(() async {
+    offered.clear();
     platform = HostWebViewPlatform();
     WebViewPlatform.instance = platform;
     phone = await Phone.create();
@@ -57,6 +65,9 @@ void main() {
     session = signedIn.session;
     sessions = signedIn.sessions;
     launched = [];
+    cache = Directory.systemTemp.createTempSync('general-save-test-');
+    saved = [];
+    dialogSaves = true;
     signedOut.clear();
     signInAgain = 0;
     const folder = '../../packages/stube_module/assets/host';
@@ -66,12 +77,30 @@ void main() {
     );
   });
 
-  tearDown(() => phone.dispose());
+  tearDown(() async {
+    await phone.dispose();
+    cache.deleteSync(recursive: true);
+  });
+
+  /// The real platform wrapper over a fake sheet: the person's choice is [dialogSaves], and the
+  /// scratch files live under [cache].
+  PlatformSaveDialog saveSheet() => PlatformSaveDialog(
+    cacheDirectory: () async => cache,
+    showDialog: (SaveFileDialogParams params) async {
+      offered.add(params);
+      final source = File(params.sourceFilePath!);
+
+      final name = source.uri.pathSegments.last;
+      saved.add((name: name, body: source.readAsStringSync()));
+      return dialogSaves ? '/chosen/$name' : null;
+    },
+  );
 
   Future<void> open(
     WidgetTester tester, {
     bool dark = false,
     Future<HostPageAssets> Function()? loadHostPage,
+    SaveDialog? saveDialog,
   }) async {
     tester.view.physicalSize = const Size(390, 844);
     tester.view.devicePixelRatio = 1;
@@ -87,6 +116,7 @@ void main() {
           httpClient: server.client,
           webSession: cleanup,
           loadHostPage: loadHostPage ?? () async => assets,
+          saveDialog: saveDialog,
           openInBrowser: (url) async {
             launched.add(url);
             return true;
@@ -650,6 +680,252 @@ void main() {
     expect(server.manifestReads, [homeId]);
   });
 
+  /// What Files' queue posts for a running upload; a null [done] ends the task.
+  void filesProgress(
+    HostController from,
+    int? done, {
+    int total = 4194304,
+    String label = 'Uploading 2 files',
+    int id = 20,
+  }) => from.post(
+    bridgeChannelName,
+    jsonEncode({
+      'id': id,
+      'method': 'progress',
+      'args': {
+        'taskId': 'files-upload',
+        'state': done == null
+            ? null
+            : {'label': label, 'done': done, 'total': total},
+      },
+    }),
+  );
+
+  Finder tray() => find.byType(StubeProgressTray);
+  Finder trayRows() => find.descendant(
+    of: find.byType(StubeProgressTray),
+    matching: find.byType(StubeProgressRow),
+  );
+
+  testWidgets(
+    'files_upload_progress_survives_switching_tabs_and_clears_on_household_switch',
+    (tester) async {
+      await open(tester);
+      await mountFiles(tester);
+      final old = page();
+
+      filesProgress(old, 1048576);
+      await tester.pump();
+
+      expect(find.text('Uploading 2 files'), findsOneWidget);
+      expect(trayRows(), findsOneWidget);
+      expect(
+        tester.getBottomLeft(tray()).dy,
+        lessThanOrEqualTo(tester.getTopLeft(find.byType(NavigationBar)).dy),
+        reason: 'the tray sits above the navigation',
+      );
+
+      // The upload keeps running, and stays on screen, in every other tab.
+      await tester.tap(inBar('Notes'));
+      await idle(tester);
+      expect(opened(), isFalse, reason: 'Files is hidden');
+      expect(find.text('Uploading 2 files'), findsOneWidget);
+      filesProgress(old, 2097152);
+      await tester.pump();
+      expect(
+        tester
+            .widget<LinearProgressIndicator>(
+              find.byType(LinearProgressIndicator),
+            )
+            .value,
+        0.5,
+        reason: 'a hidden Files page still reports',
+      );
+      await openSettings(tester);
+      expect(find.text('Uploading 2 files'), findsOneWidget);
+      await openFiles(tester);
+      expect(find.text('Uploading 2 files'), findsOneWidget);
+      expect(platform.controllers, hasLength(1), reason: 'no second webview');
+
+      // Another household starts with an empty tray; the old page's late reports show nothing.
+      await openSettings(tester);
+      await tester.tap(find.text('Household'));
+      await idle(tester);
+      await tester.tap(
+        find.descendant(
+          of: find.byType(StubeSheet),
+          matching: find.text('Cabin'),
+        ),
+      );
+      await tester.pump();
+      await settle(
+        tester,
+        done: () =>
+            find.textContaining('Switching to').evaluate().isEmpty &&
+            find.byType(StubeLoading).evaluate().isEmpty,
+      );
+      await idle(tester);
+
+      expect(find.text('Uploading 2 files'), findsNothing);
+      expect(trayRows(), findsNothing);
+      filesProgress(old, 3145728, id: 21);
+      await tester.pump();
+      expect(find.text('Uploading 2 files'), findsNothing);
+
+      await openFiles(tester);
+      await mountFiles(tester, household: cabinId);
+      expect(trayRows(), findsNothing, reason: 'nothing carried over');
+      filesProgress(old, 3145728, id: 22);
+      await tester.pump();
+      expect(
+        find.text('Uploading 2 files'),
+        findsNothing,
+        reason: 'the old page still cannot report into the new household',
+      );
+      filesProgress(page(), 1024, label: 'Uploading 1 file');
+      await tester.pump();
+      expect(find.text('Uploading 1 file'), findsOneWidget);
+      expect(trayRows(), findsOneWidget);
+    },
+  );
+
+  testWidgets('a_finished_upload_leaves_the_tray', (tester) async {
+    await open(tester);
+    await mountFiles(tester);
+
+    filesProgress(page(), 100, total: 400);
+    await tester.pump();
+    expect(trayRows(), findsOneWidget);
+
+    filesProgress(page(), 400, total: 400, id: 21);
+    await tester.pump();
+    expect(trayRows(), findsNothing);
+
+    filesProgress(page(), 10, total: 400, id: 22);
+    await tester.pump();
+    filesProgress(page(), null, id: 23);
+    await tester.pump();
+    expect(trayRows(), findsNothing);
+  });
+
+  testWidgets('progress_before_the_session_is_verified_shows_nothing', (
+    tester,
+  ) async {
+    await open(tester);
+    await waitForPage(tester);
+
+    filesProgress(page(), 1024);
+    await tester.pump();
+    expect(trayRows(), findsNothing);
+
+    // A page of another household is never verified, so it cannot report either.
+    post('session.verify', {'accountId': subject, 'householdId': cabinId});
+    post('failed', {'code': 'session-mismatch', 'message': 'not yours'}, id: 2);
+    await settle(
+      tester,
+      done: () => find.text("Files wasn't opened").evaluate().isNotEmpty,
+    );
+    filesProgress(page(), 1024, id: 21);
+    await tester.pump();
+    expect(trayRows(), findsNothing);
+  });
+
+  testWidgets('a_malformed_progress_report_shows_no_row', (tester) async {
+    await open(tester);
+    await mountFiles(tester);
+
+    filesProgress(page(), 1024, label: '');
+    filesProgress(page(), -1, id: 21);
+    filesProgress(page(), 5, total: -2, id: 22);
+    await tester.pump();
+
+    expect(trayRows(), findsNothing);
+  });
+
+  testWidgets('sign_out_removes_the_progress_rows', (tester) async {
+    await open(tester);
+    await mountFiles(tester);
+    final files = page();
+    filesProgress(files, 1024);
+    await tester.pump();
+    expect(trayRows(), findsOneWidget);
+
+    await openSettings(tester);
+    await tester.tap(find.widgetWithText(OutlinedButton, 'Sign out'));
+    await idle(tester);
+    await tester.tap(find.widgetWithText(FilledButton, 'Sign out'));
+    await settle(tester, done: () => signedOut.isNotEmpty);
+    await idle(tester);
+
+    expect(trayRows(), findsNothing);
+    filesProgress(files, 2048, id: 21);
+    await tester.pump();
+    expect(trayRows(), findsNothing);
+  });
+
+  testWidgets('a_blocked_sign_out_leaves_no_upload_row_behind', (tester) async {
+    await open(tester);
+    await mountFiles(tester);
+    filesProgress(page(), 1024);
+    await tester.pump();
+    phone.secrets.failDeletes = true;
+
+    await openSettings(tester);
+    await tester.tap(find.widgetWithText(OutlinedButton, 'Sign out'));
+    await idle(tester);
+    await tester.tap(find.widgetWithText(FilledButton, 'Sign out'));
+    await settle(
+      tester,
+      done: () => find.textContaining('Try again').evaluate().isNotEmpty,
+    );
+    await idle(tester);
+
+    expect(signedOut, isEmpty);
+    expect(trayRows(), findsNothing, reason: 'its page is blank');
+  });
+
+  testWidgets('disabled_files_removes_its_progress_rows', (tester) async {
+    await open(tester);
+    await mountFiles(tester);
+    final files = page();
+    filesProgress(files, 1024);
+    await tester.pump();
+    expect(trayRows(), findsOneWidget);
+    server.modules[homeId] = [navModule('notes', 'Notes', icon: 'file-text')];
+
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await settle(
+      tester,
+      done: () => find.text('Files was turned off').evaluate().isNotEmpty,
+    );
+    await idle(tester);
+
+    expect(trayRows(), findsNothing);
+    filesProgress(files, 2048, id: 21);
+    await tester.pump();
+    expect(trayRows(), findsNothing);
+  });
+
+  testWidgets('closing_the_shell_disposes_the_progress_store', (tester) async {
+    await open(tester);
+    await mountFiles(tester);
+    final files = page();
+    filesProgress(files, 1024);
+    await tester.pump();
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    filesProgress(files, 2048, id: 21);
+    await tester.pump();
+
+    expect(tester.takeException(), isNull);
+    expect(trayRows(), findsNothing);
+  });
+
   testWidgets('files_back_returns_to_the_previous_folder_before_leaving_hub', (
     tester,
   ) async {
@@ -688,6 +964,394 @@ void main() {
     await tester.binding.handlePopRoute();
     await tester.pump();
     expect(leftHub, 1, reason: 'with no earlier folder Back leaves Hub');
+  });
+
+  const fileId = 'stube:files:file:0190aa00-0000-7000-8000-000000000003';
+
+  void openObject(HostController from, Object? id, {int callId = 30}) =>
+      from.post(
+        bridgeChannelName,
+        jsonEncode({
+          'id': callId,
+          'method': 'objects.open',
+          'args': {'object': id, 'mime': null, 'newWindow': false},
+        }),
+      );
+
+  String replyTo(HostController from, int id) => from.scripts.lastWhere(
+    (script) => script.startsWith('window.__stubeBridgeReply($id,'),
+  );
+
+  Iterable<String> routePushes(HostController from) => from.scripts.where(
+    (script) => script.contains('__stubeBridgePush("route"'),
+  );
+
+  Future<void> switchToCabin(WidgetTester tester) async {
+    await openSettings(tester);
+    await tester.tap(find.text('Household'));
+    await idle(tester);
+    await tester.tap(
+      find.descendant(
+        of: find.byType(StubeSheet),
+        matching: find.text('Cabin'),
+      ),
+    );
+    await tester.pump();
+    await settle(
+      tester,
+      done: () =>
+          find.textContaining('Switching to').evaluate().isEmpty &&
+          find.byType(StubeLoading).evaluate().isEmpty,
+    );
+    await idle(tester);
+  }
+
+  testWidgets(
+    'files_opens_an_object_in_the_viewer_and_back_returns_to_the_folder',
+    (tester) async {
+      server.objects[homeId] = {fileId: objectSummary(fileId)};
+      await open(tester);
+      await mountFiles(tester);
+      post('navigate', {'path': '/docs', 'replace': false}, id: 3);
+      await tester.pump();
+
+      openObject(page(), fileId);
+      await settle(
+        tester,
+        done: () => page().scripts.any((s) => s.contains('"path":"/file/')),
+      );
+
+      expect(server.resolves.single.ids, [fileId]);
+      expect(
+        server.resolves.single.household,
+        homeId,
+        reason: 'the lookup is the active household\'s',
+      );
+      expect(replyTo(page(), 30), contains('"result":null'));
+      expect(routePushes(page()).last, contains('/file/$fileId'));
+
+      await tester.binding.handlePopRoute();
+      await tester.pump();
+      expect(page().scripts.last, contains('"path":"/docs"'));
+    },
+  );
+
+  testWidgets('an_object_the_household_cannot_see_opens_nothing', (
+    tester,
+  ) async {
+    server.objects[cabinId] = {fileId: objectSummary(fileId)};
+    await open(tester);
+    await mountFiles(tester);
+    final before = routePushes(page()).length;
+
+    openObject(page(), fileId);
+    await settle(
+      tester,
+      done: () =>
+          page().scripts.any((s) => s.contains('__stubeBridgeReply(30,')),
+    );
+
+    expect(server.resolves.single.household, homeId);
+    expect(replyTo(page(), 30), contains('"not-found"'));
+    expect(routePushes(page()), hasLength(before));
+  });
+
+  testWidgets('a_refused_lookup_answers_failed_without_detail', (tester) async {
+    server.objects[homeId] = {fileId: objectSummary(fileId)};
+    server.resolveStatus = 403;
+    await open(tester);
+    await mountFiles(tester);
+    final before = routePushes(page()).length;
+
+    openObject(page(), fileId);
+    await settle(
+      tester,
+      done: () =>
+          page().scripts.any((s) => s.contains('__stubeBridgeReply(30,')),
+    );
+
+    expect(replyTo(page(), 30), contains('"failed"'));
+    expect(replyTo(page(), 30), isNot(contains('problem')));
+    expect(routePushes(page()), hasLength(before));
+  });
+
+  testWidgets('an_object_another_module_shows_is_not_opened_in_files', (
+    tester,
+  ) async {
+    const photoId = 'stube:photos:asset:0190bb00-0000-7000-8000-000000000004';
+    server.objects[homeId] = {
+      photoId: objectSummary(
+        photoId,
+        type: 'photos/asset',
+        mime: 'image/png',
+        deepLink: '/photos/asset/$photoId',
+      ),
+    };
+    await open(tester);
+    await mountFiles(tester);
+    final before = routePushes(page()).length;
+
+    openObject(page(), photoId);
+    await settle(
+      tester,
+      done: () =>
+          page().scripts.any((s) => s.contains('__stubeBridgeReply(30,')),
+    );
+
+    expect(replyTo(page(), 30), contains('"unsupported"'));
+    expect(routePushes(page()), hasLength(before));
+  });
+
+  testWidgets('a_lookup_that_ends_after_a_household_switch_opens_nothing', (
+    tester,
+  ) async {
+    server.objects[homeId] = {fileId: objectSummary(fileId)};
+    await open(tester);
+    await mountFiles(tester);
+    final old = page();
+    final gate = Completer<void>();
+    server.holdNextResolve = gate;
+
+    openObject(old, fileId);
+    await settle(tester, done: () => server.resolves.isNotEmpty);
+    await switchToCabin(tester);
+    gate.complete();
+    await settle(tester, done: () => false);
+
+    expect(
+      old.scripts.any((s) => s.contains('"path":"/file/')),
+      isFalse,
+      reason: 'the old household\'s page is not told to open anything',
+    );
+    // A late request of the old page asks the server nothing.
+    final asked = server.resolves.length;
+    openObject(old, fileId, callId: 31);
+    await tester.pump();
+    expect(server.resolves, hasLength(asked));
+  });
+
+  testWidgets('a_lookup_that_ends_after_sign_out_opens_nothing', (
+    tester,
+  ) async {
+    server.objects[homeId] = {fileId: objectSummary(fileId)};
+    await open(tester);
+    await mountFiles(tester);
+    final files = page();
+    final gate = Completer<void>();
+    server.holdNextResolve = gate;
+
+    openObject(files, fileId);
+    await settle(tester, done: () => server.resolves.isNotEmpty);
+    await openSettings(tester);
+    await tester.tap(find.widgetWithText(OutlinedButton, 'Sign out'));
+    await idle(tester);
+    await tester.tap(find.widgetWithText(FilledButton, 'Sign out'));
+    await settle(tester, done: () => signedOut.isNotEmpty);
+    gate.complete();
+    await settle(tester, done: () => false);
+
+    expect(files.scripts.any((s) => s.contains('"path":"/file/')), isFalse);
+    expect(files.html.last, ModuleWebViewHandoff.blankPage);
+  });
+
+  const fileUuid = '0190aa00-0000-7000-8000-000000000003';
+
+  void saveObject(HostController from, Object? object, {int callId = 40}) =>
+      from.post(
+        bridgeChannelName,
+        jsonEncode({
+          'id': callId,
+          'method': 'objects.save',
+          'args': {'object': object},
+        }),
+      );
+
+  Future<void> saveAnswered(WidgetTester tester) => settle(
+    tester,
+    done: () => page().scripts.any((s) => s.contains('__stubeBridgeReply(40,')),
+  );
+
+  void expectNoScratchLeft() => expect(cache.listSync(), isEmpty);
+
+  testWidgets('files_saves_the_file_through_the_platform_dialog', (
+    tester,
+  ) async {
+    server.objects[homeId] = {fileId: objectSummary(fileId)};
+    server.contents[homeId] = {fileUuid: utf8.encode('Milk, eggs')};
+    await open(tester, saveDialog: saveSheet());
+    await mountFiles(tester);
+
+    saveObject(page(), {'id': fileId, 'path': '/etc/passwd', 'url': 'x'});
+    await saveAnswered(tester);
+
+    expect(offered.single.fileName, isNull);
+    expect(File(offered.single.sourceFilePath!).parent.parent.path, cache.path);
+    expect(replyTo(page(), 40), contains('"result":{"saved":true}'));
+    expect(saved, [(name: 'Report', body: 'Milk, eggs')]);
+    expect(server.resolves.single.household, homeId);
+    expect(server.contentReads.single.id, fileUuid);
+    expect(server.contentReads.single.household, homeId);
+    expect(
+      server.contentReads.single.bearer,
+      isTrue,
+      reason: 'the app reads with its own session',
+    );
+    expect(
+      page().scripts.join().contains('Milk'),
+      isFalse,
+      reason: 'no byte reaches the page',
+    );
+    expectNoScratchLeft();
+  });
+
+  testWidgets('cancelling_the_save_dialog_saves_nothing_and_says_so', (
+    tester,
+  ) async {
+    server.objects[homeId] = {fileId: objectSummary(fileId)};
+    server.contents[homeId] = {fileUuid: utf8.encode('Milk')};
+    dialogSaves = false;
+    await open(tester, saveDialog: saveSheet());
+    await mountFiles(tester);
+
+    saveObject(page(), fileId);
+    await saveAnswered(tester);
+
+    expect(replyTo(page(), 40), contains('"result":{"saved":false}'));
+    expect(saved, hasLength(1));
+    expectNoScratchLeft();
+  });
+
+  testWidgets('a_file_the_household_cannot_see_opens_no_save_dialog', (
+    tester,
+  ) async {
+    server.objects[cabinId] = {fileId: objectSummary(fileId)};
+    server.contents[cabinId] = {fileUuid: utf8.encode('Milk')};
+    await open(tester, saveDialog: saveSheet());
+    await mountFiles(tester);
+
+    saveObject(page(), fileId);
+    await saveAnswered(tester);
+
+    expect(replyTo(page(), 40), contains('"not-found"'));
+    expect(server.contentReads, isEmpty);
+    expect(saved, isEmpty);
+    expectNoScratchLeft();
+  });
+
+  testWidgets('a_forbidden_content_request_opens_no_save_dialog', (
+    tester,
+  ) async {
+    server.objects[homeId] = {fileId: objectSummary(fileId)};
+    server.contents[homeId] = {fileUuid: utf8.encode('Milk')};
+    server.contentStatus = 403;
+    await open(tester, saveDialog: saveSheet());
+    await mountFiles(tester);
+
+    saveObject(page(), fileId);
+    await saveAnswered(tester);
+
+    expect(replyTo(page(), 40), contains('"not-found"'));
+    expect(replyTo(page(), 40), isNot(contains('problem')));
+    expect(saved, isEmpty);
+    expectNoScratchLeft();
+  });
+
+  testWidgets('a_failing_download_answers_failed_without_detail', (
+    tester,
+  ) async {
+    server.objects[homeId] = {fileId: objectSummary(fileId)};
+    server.contents[homeId] = {fileUuid: utf8.encode('Milk')};
+    server.contentStatus = 500;
+    await open(tester, saveDialog: saveSheet());
+    await mountFiles(tester);
+
+    saveObject(page(), fileId);
+    await saveAnswered(tester);
+
+    expect(replyTo(page(), 40), contains('"failed"'));
+    expect(replyTo(page(), 40), isNot(contains('problem')));
+    expect(saved, isEmpty);
+    expectNoScratchLeft();
+  });
+
+  testWidgets('a_folder_is_not_offered_to_the_save_dialog', (tester) async {
+    const folderId = 'stube:files:folder:0190aa00-0000-7000-8000-000000000008';
+    server.objects[homeId] = {
+      folderId: objectSummary(folderId, type: 'files/folder', mime: ''),
+    };
+    await open(tester, saveDialog: saveSheet());
+    await mountFiles(tester);
+
+    saveObject(page(), folderId);
+    await saveAnswered(tester);
+
+    expect(replyTo(page(), 40), contains('"unsupported"'));
+    expect(server.contentReads, isEmpty);
+    expect(saved, isEmpty);
+  });
+
+  testWidgets('without_a_save_dialog_the_page_is_told_it_is_unavailable', (
+    tester,
+  ) async {
+    server.objects[homeId] = {fileId: objectSummary(fileId)};
+    await open(tester);
+    await mountFiles(tester);
+
+    saveObject(page(), fileId);
+    await saveAnswered(tester);
+
+    expect(replyTo(page(), 40), contains('"unavailable"'));
+    expect(server.contentReads, isEmpty);
+  });
+
+  testWidgets('a_download_that_ends_after_a_household_switch_saves_nothing', (
+    tester,
+  ) async {
+    server.objects[homeId] = {fileId: objectSummary(fileId)};
+    server.contents[homeId] = {fileUuid: utf8.encode('Milk')};
+    await open(tester, saveDialog: saveSheet());
+    await mountFiles(tester);
+    final old = page();
+    final gate = Completer<void>();
+    server.holdNextContent = gate;
+
+    saveObject(old, fileId);
+    await settle(tester, done: () => server.contentReads.isNotEmpty);
+    await switchToCabin(tester);
+    gate.complete();
+    await settle(tester, done: () => false);
+
+    expect(saved, isEmpty, reason: 'no dialog opens for the old household');
+    expect(
+      old.scripts.any((s) => s.contains('__stubeBridgeReply(40,')),
+      isFalse,
+    );
+    expectNoScratchLeft();
+  });
+
+  testWidgets('a_download_that_ends_after_sign_out_saves_nothing', (
+    tester,
+  ) async {
+    server.objects[homeId] = {fileId: objectSummary(fileId)};
+    server.contents[homeId] = {fileUuid: utf8.encode('Milk')};
+    await open(tester, saveDialog: saveSheet());
+    await mountFiles(tester);
+    final files = page();
+    final gate = Completer<void>();
+    server.holdNextContent = gate;
+
+    saveObject(files, fileId);
+    await settle(tester, done: () => server.contentReads.isNotEmpty);
+    await openSettings(tester);
+    await tester.tap(find.widgetWithText(OutlinedButton, 'Sign out'));
+    await idle(tester);
+    await tester.tap(find.widgetWithText(FilledButton, 'Sign out'));
+    await settle(tester, done: () => signedOut.isNotEmpty);
+    gate.complete();
+    await settle(tester, done: () => false);
+
+    expect(saved, isEmpty);
+    expectNoScratchLeft();
   });
 
   testWidgets('stale_mount_cannot_clear_the_next_sign_in', (tester) async {

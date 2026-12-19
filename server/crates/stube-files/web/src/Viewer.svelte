@@ -16,11 +16,14 @@
     ctx,
     id,
     back,
+    onclose,
   }: {
     ctx: ModuleContext;
     id: string;
     /** Where Back goes; without it there is no Back. */
     back?: string | undefined;
+    /** Set when the viewer is a preview over a window: its button closes it instead of going Back. */
+    onclose?: (() => void) | undefined;
   } = $props();
 
   const formats = $derived(
@@ -108,7 +111,11 @@
     };
   });
 
-  /** Saves the file, reusing the bytes a preview already holds. */
+  /**
+   * Saves the file. A host with its own save dialog gets the id and nothing else, and no bytes
+   * pass through the page; cancelling it is not an outcome. Otherwise the browser downloads the
+   * file, reusing the bytes a preview already holds.
+   */
   async function download(
     node: FileNode,
     preview: Preview | null,
@@ -116,7 +123,10 @@
   ): Promise<void> {
     downloading = true;
     try {
-      if (held && (preview === "image" || preview === "pdf"))
+      if (ctx.objects.save) {
+        const { saved } = await ctx.objects.save(node.id);
+        if (saved) ctx.toast(`Saved ${node.name}.`, { kind: "success" });
+      } else if (held && (preview === "image" || preview === "pdf"))
         saveUrl(held, node.name);
       else {
         const response = await fileContent(ctx.api, node.id, false, ctx.signal);
@@ -132,7 +142,9 @@
 </script>
 
 {#snippet backButton()}
-  {#if back}
+  {#if onclose}
+    <IconButton label="Close preview" icon="close" onclick={onclose} />
+  {:else if back}
     {@const to = back}
     <IconButton
       label="Back"
@@ -148,7 +160,7 @@
   {#if shown.kind === "loading"}
     <div class="center"><Spinner label="Loading" /></div>
   {:else if shown.kind === "failed"}
-    {#if back}
+    {#if back !== undefined || onclose !== undefined}
       <header class="bar">{@render backButton()}</header>
     {/if}
     <ProblemView problem={shown.problem} />

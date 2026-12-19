@@ -7,6 +7,7 @@ import type {
   ObjectRef,
   ProgressState,
   Route,
+  SaveResult,
   SessionInfo,
   ToastOptions,
   Unsubscribe,
@@ -26,6 +27,8 @@ export interface TestContextOptions {
   /** Fixtures by `"<METHOD> <path>"`; unmatched requests answer 404 with a problem. */
   readonly api?: Readonly<Record<string, ApiFixture>>;
   readonly pointerDrag?: boolean;
+  /** Gives `ctx.objects.save` this behaviour; without it the member is absent, as on the web desktop. */
+  readonly save?: (id: string | ObjectRef) => Promise<SaveResult>;
 }
 
 /** Every call the module made, in order. */
@@ -37,6 +40,8 @@ export interface TestCalls {
   readonly progress: { taskId: string; state: ProgressState | null }[];
   readonly openModule: { moduleId: string; path: string | undefined }[];
   readonly objects: (string | ObjectRef)[];
+  /** Every `ctx.objects.save` request. */
+  readonly saves: (string | ObjectRef)[];
   readonly background: [string, ...unknown[]][];
   /** `"<METHOD> <path>"` of every API request. */
   readonly api: string[];
@@ -71,9 +76,11 @@ export function createTestContext(
     progress: [],
     openModule: [],
     objects: [],
+    saves: [],
     background: [],
     api: [],
   };
+  const { save } = options;
   const abort = new AbortController();
   const routeListeners = new Set<(route: Route) => void>();
   const closeGuards = new Set<() => boolean | Promise<boolean>>();
@@ -189,6 +196,14 @@ export function createTestContext(
         return Promise.resolve();
       },
       resolve: () => Promise.resolve([]),
+      ...(save
+        ? {
+            save: (idOrRef: string | ObjectRef) => {
+              calls.saves.push(idOrRef);
+              return save(idOrRef);
+            },
+          }
+        : {}),
     },
     dnd: {
       pointerDrag: options.pointerDrag ?? true,
