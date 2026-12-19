@@ -12,7 +12,8 @@ import 'package:stube_module/module_web_view.dart'
         ModuleProgressStore,
         ToastKind,
         UiManifestClient;
-import 'package:stube_module/stube_module.dart' show SaveDialog;
+import 'package:stube_module/stube_module.dart'
+    show ModuleHostRegistry, SaveDialog, UploadsHandoff;
 import 'package:stube_ui/stube_ui.dart';
 
 import '../files_link.dart';
@@ -23,6 +24,7 @@ import '../modules_index.dart';
 import '../open_link_page.dart';
 import '../private_link.dart';
 import '../shared_link.dart';
+import '../sharing/hosted_uploads_host.dart';
 import '../sharing/share_review.dart';
 import '../sharing/share_review_page.dart';
 import '../sharing/share_upload.dart';
@@ -105,7 +107,9 @@ class ModuleShell extends StatefulWidget {
   /// household's modules, and cancels it, with every copy, when the account or household changes.
   final SharedFilesInbox? sharedFiles;
 
-  /// The host that takes a finished share's uploads; with none, no share is reviewed.
+  /// The host that takes a finished share's uploads instead of the shell's own, which hands the
+  /// claims to the hosted Files page (task 26.2e). A test passes a fake. With neither a host
+  /// nor [loadHostPage] no share is reviewed.
   final SharedUploadsHost? sharedUploads;
 
   /// Uploads one shared file; the account's resumable uploader when null. A test passes its own.
@@ -162,6 +166,20 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
   /// switch, a turned-off module list and disposal, so no row outlives the household it was
   /// reported for and the next household starts with none.
   ModuleProgressStore? _progress;
+
+  /// The host a finished share goes to: the caller's, else the shell's own once Files can run as
+  /// web content. It never outlives this shell, so it is bound to one account.
+  late final SharedUploadsHost? _uploadsHost =
+      widget.sharedUploads ??
+      (widget.loadHostPage == null
+          ? null
+          : HostedUploadsHost(
+              accountId: widget.session.record.accountId,
+              registry: ModuleHostRegistry(const []),
+              hostedModules: _webModules,
+              isCurrent: _isCurrentHousehold,
+              deliver: _showUploads,
+            ));
 
   /// Changes whenever a mount's mode or route changes, for Settings → Modules.
   final _mountChanges = ValueNotifier<int>(0);
@@ -223,6 +241,7 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
       onAuthenticationFailure: _endSession,
       openProgress: _openProgress,
       saveDialog: widget.saveDialog,
+      isBusy: () => _hasRunningTask(id),
     )..addListener(_mountChanged);
   }
 
@@ -234,6 +253,10 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
     if (store.householdId != householdId) return null;
     return store.openSource(moduleId: moduleId, householdId: householdId);
   }
+
+  /// Whether [moduleId] reports a task that is still running, such as an upload in its page.
+  bool _hasRunningTask(String moduleId) =>
+      _progress?.entries.any((entry) => entry.moduleId == moduleId) ?? false;
 
   /// The tray of the household's running tasks, or nothing while there are none.
   Widget? _progressTray() {
@@ -592,7 +615,7 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
       return;
     }
     _filesOffer = null;
-    final host = widget.sharedUploads;
+    final host = _uploadsHost;
     final household = widget.session.tokens.household;
     if (host == null || household == null) {
       unawaited(offer.source.discard());
@@ -620,11 +643,7 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
       navigator.removeRoute(earlierRoute);
     }
     bool current() =>
-        mounted &&
-        run == _shareRun &&
-        !_signingOut &&
-        _switching == null &&
-        widget.session.tokens.household == household;
+        mounted && run == _shareRun && _isCurrentHousehold(household);
     final client = widget.shareUpload == null ? uploadHttpClient() : null;
     final review = ShareReview(
       offer: offer,
@@ -663,6 +682,36 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
         }
       }),
     );
+  }
+
+  /// Whether the account is signed in to [household] and no sign-out or switch is under way.
+  bool _isCurrentHousehold(String household) =>
+      mounted &&
+      !_signingOut &&
+      _switching == null &&
+      widget.session.tokens.household == household;
+
+  /// Opens the hosted module's route for [handoff] and gives its page the claims. False, with
+  /// nothing shown, when the module is no longer a destination, the account is changing, or its
+  /// page is busy and must be left alone.
+  Future<bool> _showUploads(UploadsHandoff handoff) async {
+    final id = handoff.moduleId;
+    if (!_isCurrentHousehold(handoff.householdId) ||
+        widget.loadHostPage == null ||
+        !_webModules.contains(id) ||
+        !moduleDestinations(_modules.value ?? const <ModuleItem>[])
+            .any((module) => module.id == id)) {
+      return false;
+    }
+    final mount = _mountFor(id);
+    if (!await mount.offerUploads(handoff)) return false;
+    if (!_isCurrentHousehold(handoff.householdId) || mount.retired) {
+      return false;
+    }
+    // A Settings screen above the tabs would hide the page that opens below it.
+    _closeModules();
+    setState(() => _open = id);
+    return true;
   }
 
   /// Shows [path] in the Files page and selects it; false when Files is no longer a destination
