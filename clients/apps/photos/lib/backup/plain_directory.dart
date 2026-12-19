@@ -12,7 +12,7 @@ import 'dart:io';
 ///
 /// A link further up the path, and a `..` segment, are not looked at.
 Future<Directory?> plainDirectory(String path) async {
-  final spelled = _withoutTrailingMarks(path);
+  final spelled = plainPath(path);
   if (await FileSystemEntity.type(spelled, followLinks: false) !=
       FileSystemEntityType.directory) {
     return null;
@@ -20,7 +20,9 @@ Future<Directory?> plainDirectory(String path) async {
   return Directory(spelled);
 }
 
-String _withoutTrailingMarks(String path) {
+/// [path] without trailing separators or `.` segments, so that joining a name onto it and
+/// checking it with `lstat` name the same entry.
+String plainPath(String path) {
   const separator = '/';
   var spelled = path;
   while (true) {
