@@ -26,8 +26,9 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun onNewIntent(intent: Intent) {
-        super.onNewIntent(intent)
+        // Taken first: it removes a link's data from the intent before the engine can see it.
         sharedText?.offer(intent, notify = true)
+        super.onNewIntent(intent)
     }
 
     @Deprecated("The picker answers through the activity result.")

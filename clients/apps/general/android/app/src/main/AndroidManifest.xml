@@ -47,9 +47,24 @@
                 <category android:name="android.intent.category.DEFAULT"/>
                 <data android:mimeType="text/plain"/>
             </intent-filter>
+            <!-- A link in the app's own private-use scheme (mobile-apps 26.1c), for a shortcut or
+                 another tool that builds `dev.stube.general:/open?url=<encoded web URL>`. Any app
+                 may register a private-use scheme, so it carries no sign-in (that stays on the
+                 claimed https callback below) and only fills the review screen. The scheme is the
+                 only thing Android matches here: a filter's path and host count only when a host
+                 is declared, so SharedText.kt checks the authority and the path, and the text it
+                 hands over is read strictly in Dart. No BROWSABLE: a web page cannot start it. -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW"/>
+                <category android:name="android.intent.category.DEFAULT"/>
+                <data android:scheme="dev.stube.general"/>
+            </intent-filter>
+            <!-- Off on purpose: with it on, Flutter hands a link's URL to the Navigator as a
+                 route, which would skip the review screen. Links reach the app only through
+                 SharedText. -->
             <meta-data
                 android:name="flutter_deeplinking_enabled"
-                android:value="true"/>
+                android:value="false"/>
         </activity>
         <!-- The app's own claimed sign-in callback (mobile-apps design D2,
              amendment A1). flutter_web_auth_2 hands the URL back through this

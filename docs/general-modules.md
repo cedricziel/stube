@@ -48,6 +48,12 @@ With a Files link open in your browser, choose **Share → Stube Hub**. Hub acce
 
 Share while signed in. Hub discards the link if you’re signed out, switch households or close the review screen. If Files is unavailable in Hub, you’ll see a message.
 
+### Open a link from a shortcut or another tool (Android)
+
+A shortcut, an automation app or another tool can start Hub with `dev.stube.general:/open?url=<web address>`, where the web address of the Files folder or file is percent-encoded (every `:` becomes `%3A` and every `/` becomes `%2F`). Hub shows that address on the same **Open a link** screen and **nothing opens until you choose Open**. Every check above applies.
+
+Hub drops a link that isn't exactly in this form: another path or host, a second parameter, an address that isn't encoded, text around it, or an address over 2048 characters. It shows nothing for such a link. Any app on the phone can send a link like this, so Hub never signs you in with it and never opens it by itself. Signing in always goes through your server's own page. The same rules as for a shared link apply when you are signed out, switch households or sign out.
+
 ## Move and copy items in Files
 
 ### Move items on a phone

@@ -1,9 +1,11 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
-/// Where text another app shared to Hub arrives (mobile-apps task 26.1b).
+/// Where text another app shared to Hub, or a `dev.stube.general:/open?url=` link another tool
+/// built, arrives (mobile-apps tasks 26.1b and 26.1c).
 abstract interface class SharedTextSource {
   /// The text shared most recently that nothing has taken yet, and forgets it; null when there
   /// is none. Taking twice never returns the same text twice.
@@ -13,8 +15,8 @@ abstract interface class SharedTextSource {
   Stream<void> get arrivals;
 }
 
-/// The Android share intake `MainActivity` owns (`SharedText.kt`): a plain `ACTION_SEND` of
-/// `text/plain`. Other platforms have no such channel, so there is never anything to take.
+/// The Android intake `MainActivity` owns (`SharedText.kt`): a plain `ACTION_SEND` of
+/// `text/plain` and the app's own `ACTION_VIEW` link. Other platforms have no such channel, so there is never anything to take.
 final class PlatformSharedText implements SharedTextSource {
   /// Creates the intake and starts listening for shares while the app runs.
   PlatformSharedText() {
@@ -38,6 +40,57 @@ final class PlatformSharedText implements SharedTextSource {
       return null;
     }
   }
+}
+
+const _wrapperPrefix = 'dev.stube.general:';
+const _wrapperHead = 'dev.stube.general:/open?url=';
+const _longestLink = 2048;
+
+/// The text the person is shown to review for what the intake delivered, or null to drop it.
+///
+/// A plain shared text is the text itself. Text that starts with the app's own scheme is the link
+/// `dev.stube.general:/open?url=<web URL>` and is read strictly: exactly that scheme, no authority,
+/// the path `/open`, one `url` parameter and nothing else (no fragment, no second parameter),
+/// written only with unreserved characters and `%XX` escapes (so no `+`, no stray `%`), decoded
+/// once as UTF-8 into at most 2048 characters with no space or control character. Anything else is
+/// dropped, never shortened or repaired, because the caller of an exported activity is not known.
+/// The result is only shown: whether it is a link Hub may open is the check behind **Open**.
+String? textToReview(String delivered) {
+  if (!delivered.startsWith(_wrapperPrefix)) {
+    return delivered.toLowerCase().startsWith(_wrapperPrefix)
+        ? null
+        : delivered;
+  }
+  if (!delivered.startsWith(_wrapperHead)) return null;
+  final encoded = delivered.substring(_wrapperHead.length);
+  if (encoded.isEmpty || encoded.length > _longestLink * 3) return null;
+  if (!_encodedValue.hasMatch(encoded)) return null;
+  final String url;
+  try {
+    url = utf8.decode(_percentBytes(encoded));
+  } on FormatException {
+    return null;
+  }
+  if (url.isEmpty || url.length > _longestLink || _unsafe.hasMatch(url)) {
+    return null;
+  }
+  return url;
+}
+
+final _encodedValue = RegExp(r'^(?:[A-Za-z0-9\-._~]|%[0-9A-Fa-f]{2})+$');
+final _unsafe = RegExp(r'[\u0000-\u0020\u007f-\u009f\u2028\u2029]');
+
+List<int> _percentBytes(String encoded) {
+  final bytes = <int>[];
+  for (var i = 0; i < encoded.length; i++) {
+    if (encoded[i] == '%') {
+      bytes.add(int.parse(encoded.substring(i + 1, i + 3), radix: 16));
+      i += 2;
+    } else {
+      bytes.add(encoded.codeUnitAt(i));
+    }
+  }
+  return bytes;
 }
 
 /// The one shared text the app holds, in memory, until the signed-in screen takes it.
@@ -64,10 +117,12 @@ final class SharedLinkInbox extends ChangeNotifier {
   /// Whether a text is waiting.
   bool get hasPending => _text != null;
 
-  /// Holds [text] for the screen that will show it.
-  void offer(String text) {
+  /// Holds what [delivered] asks the person to review (see [textToReview]) for the screen that
+  /// will show it. A delivery that is refused is dropped, and with it any older text waiting.
+  void offer(String delivered) {
+    final text = textToReview(delivered);
     _text = text;
-    notifyListeners();
+    if (text != null) notifyListeners();
   }
 
   /// The waiting text, now forgotten; null when none.

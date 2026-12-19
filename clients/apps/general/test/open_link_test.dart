@@ -879,4 +879,122 @@ void main() {
       handle.dispose();
     });
   });
+
+  // The app's own scheme link (task 26.1c) reaches the inbox as the shared text does; these are
+  // the journeys behind it, against the same screen and check.
+  group('a link another tool built with the app scheme', () {
+    String fieldText(WidgetTester tester) =>
+        tester.widget<TextField>(find.byType(TextField)).controller!.text;
+
+    String wrap(String url) =>
+        'dev.stube.general:/open?url=${Uri.encodeComponent(url)}';
+
+    Finder reviewScreen() => find.byType(OpenLinkPage);
+
+    testWidgets('the_web_address_is_reviewed_and_opens_only_on_open', (
+      tester,
+    ) async {
+      final inbox = SharedLinkInbox();
+      await openShell(tester, shared: inbox);
+      await mountFiles(tester);
+      final manifests = server.manifestReads.length;
+      final pushes = routePushes().length;
+
+      inbox.offer(wrap(folderLink));
+      await idle(tester);
+
+      expect(reviewScreen(), findsOneWidget);
+      expect(
+        fieldText(tester),
+        folderLink,
+        reason: 'the person sees the address',
+      );
+      expect(
+        server.manifestReads,
+        hasLength(manifests),
+        reason: 'no check yet',
+      );
+      expect(server.resolves, isEmpty);
+      expect(routePushes(), hasLength(pushes));
+
+      await submit(tester);
+
+      expect(routePushes().last, contains('/folder/$folderId'));
+      expect(server.resolves.single.ids, [folderId]);
+    });
+
+    testWidgets('a_link_to_another_server_sends_nothing_and_is_not_echoed', (
+      tester,
+    ) async {
+      final inbox = SharedLinkInbox();
+      await openShell(tester, shared: inbox);
+      await mountFiles(tester);
+      final manifests = server.manifestReads.length;
+
+      inbox.offer(wrap('https://other.example.net/app/files/folder/$folderId'));
+      await idle(tester);
+      await submit(tester);
+
+      expect(refusal('another server'), findsOneWidget);
+      expect(
+        find.byWidgetPredicate(
+          (w) => w is Text && (w.data ?? '').contains('other.example.net'),
+        ),
+        findsNothing,
+      );
+      expect(server.manifestReads, hasLength(manifests));
+      expect(server.resolves, isEmpty);
+    });
+
+    testWidgets('a_folder_the_household_cannot_see_is_not_found', (
+      tester,
+    ) async {
+      final inbox = SharedLinkInbox();
+      server.objects[homeId]!.remove(folderId);
+      await openShell(tester, shared: inbox);
+      await mountFiles(tester);
+      final pushes = routePushes().length;
+
+      inbox.offer(wrap(folderLink));
+      await idle(tester);
+      await submit(tester);
+
+      expect(refusal("isn't available in"), findsOneWidget);
+      expect(routePushes(), hasLength(pushes));
+    });
+
+    testWidgets('a_wrapper_that_is_not_the_exact_shape_shows_nothing', (
+      tester,
+    ) async {
+      final inbox = SharedLinkInbox();
+      await openShell(tester, shared: inbox);
+      await mountFiles(tester);
+      final manifests = server.manifestReads.length;
+
+      for (final bad in [
+        'dev.stube.general://evil/open?url=${Uri.encodeComponent(folderLink)}',
+        '${wrap(folderLink)}&url=${Uri.encodeComponent(fileLink)}',
+        'dev.stube.general:/open?url=$folderLink',
+      ]) {
+        inbox.offer(bad);
+        await idle(tester);
+      }
+
+      expect(reviewScreen(), findsNothing);
+      expect(inbox.hasPending, isFalse);
+      expect(server.manifestReads, hasLength(manifests));
+      expect(server.resolves, isEmpty);
+    });
+
+    testWidgets('a_refused_wrapper_does_not_leave_an_older_share_waiting', (
+      tester,
+    ) async {
+      final inbox = SharedLinkInbox()
+        ..offer(folderLink)
+        ..offer('dev.stube.general:/open?url=%zz');
+
+      expect(inbox.hasPending, isFalse);
+      expect(inbox.take(), isNull);
+    });
+  });
 }
