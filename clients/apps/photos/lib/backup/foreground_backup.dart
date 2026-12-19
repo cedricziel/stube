@@ -1,0 +1,258 @@
+import 'dart:async';
+import 'dart:io';
+
+import 'package:http/http.dart' as http;
+import 'package:stube_core/stube_core.dart';
+import 'package:stube_core/upload.dart';
+
+import 'backup_enrollment.dart';
+import 'backup_policy.dart';
+import 'files_target.dart';
+import 'foreground_run.dart';
+import 'ledger_errors.dart';
+import 'library_source.dart';
+import 'media_store_bridge.dart';
+import 'media_store_content.dart';
+import 'photo_manager_library_source.dart';
+import 'photo_manager_platform.dart';
+import 'run_progress.dart';
+import 'staged_copies.dart';
+import 'staging_space.dart';
+import 'upload_pipeline.dart';
+
+/// The one lock file of an account's backup runs, in the account's durable folder, so every
+/// isolate and process of the app that backs the account up meets at the same file.
+File backupLockFile(Directory durable) => File('${durable.path}/backup.lock');
+
+/// Where [deviceId]'s staged copies live: a folder of its own below the account's durable
+/// folder, so no other device or account ever reads or deletes them.
+///
+/// A [deviceId] that is not a plain folder name (empty, `.`, `..`, or holding a path separator)
+/// is an [ArgumentError]; the id never reaches the file system as a path.
+Directory backupStagingDirectory(Directory durable, String deviceId) {
+  if (deviceId.isEmpty ||
+      deviceId == '.' ||
+      deviceId == '..' ||
+      deviceId.contains('/') ||
+      deviceId.contains(r'\') ||
+      deviceId.contains('\u0000')) {
+    throw ArgumentError('the device id is not a folder name');
+  }
+  return Directory('${durable.path}/backup-staging/$deviceId');
+}
+
+/// The phone's own photo and video library, read through `photo_manager` (and, on Android, the
+/// media-store channel) as the Photos app reads it everywhere else. It asks for nothing when
+/// it is built; a run asks the platform for the permission it already holds and never prompts.
+LibrarySource deviceLibrarySource() => PhotoManagerLibrarySource(
+  const PhotoManagerPlatform(),
+  content: MediaStoreContent(const MethodChannelMediaStoreBridge()),
+);
+
+/// One device's foreground backup run, assembled from what the signed-in account and this phone
+/// provide (mobile-apps 14.2, 18.1).
+///
+/// It binds, once, everything a run needs to the same account and the same device: the account's
+/// session (its token, its server, its Files and sharing calls and its uploader), the device's
+/// ledger, the account's durable folder (staging copies and the run lock; derived from the
+/// session's own account, never handed in) and the phone's library.
+///
+/// **Policy and conditions.** The policy is read once at the start of a run and holds for that
+/// whole run: a changed setting counts from the next run. The device conditions (network,
+/// battery, power) are read live: the run asks again whenever it decides to start or continue
+/// work, so a phone that leaves wifi or starts saving battery stops or pauses the run.
+///
+/// **The end of the session.** [sessionEnded] completes when the session stops being the active
+/// one (a sign-out, another account, a server switch). A run that is starting never gets going
+/// afterwards, and one that is under way ends as `account-switched` without opening or
+/// sending anything more; [isCurrent] is the poll behind it, and the requests of the run send
+/// no token once it is false.
+///
+/// It decides nothing about when to run: a caller starts [run] for a person's "Back up now" or a
+/// scheduled turn, and ends it with [run]'s `cancel`. It sets up nothing either: the device
+/// must already be enrolled ([BackupEnrolled]).
+final class ForegroundBackup {
+  /// Assembles the run of [enrolled]'s device for [session].
+  ///
+  /// The ledger must be the one of this session's account on its server and [enrolled]'s device
+  /// id must be a plain folder name; otherwise this is an [ArgumentError] and nothing was
+  /// built. [directories] is the app's account folders: the run's folder is
+  /// `directories.durableFor(session.record.server, session.record.accountId)`, so it can only
+  /// be the signed-in account's own. [isCurrent] says whether [session] is still the active
+  /// session and [sessionEnded] completes (or fails) when it stops being so; see the class
+  /// documentation. [policy] is read once per run, [conditions] while it runs.
+  ///
+  /// [httpClient] carries the Files and sharing calls and [uploadClient] the uploads (the SDK's
+  /// `uploadHttpClient` bounds their connect phase); the caller closes both. [stagingSpace]
+  /// answers how much room the staging folder's volume has left. [clock], [sleep] and
+  /// [makeDirectory] are parameters for tests.
+  ForegroundBackup({
+    required this.session,
+    required this.enrolled,
+    required this.directories,
+    required this.source,
+    required this.conditions,
+    required this.policy,
+    required this.isCurrent,
+    required this.sessionEnded,
+    required this.onAuthenticationFailure,
+    required this.httpClient,
+    required this.uploadClient,
+    this.stagingSpace = const MethodChannelStagingSpaceBridge(),
+    this.clock,
+    this.sleep,
+    this.makeDirectory = _createRecursively,
+  }) : durable = directories.durableFor(
+         session.record.server,
+         session.record.accountId,
+       ),
+       _staging = backupStagingDirectory(
+         directories.durableFor(
+           session.record.server,
+           session.record.accountId,
+         ),
+         enrolled.deviceId,
+       ) {
+    final scope = backupScopeFor(
+      session.record.server,
+      session.record.accountId,
+    );
+    if (enrolled.ledger.scope != scope) {
+      throw ArgumentError('the ledger belongs to another account or server');
+    }
+  }
+
+  /// The signed-in account.
+  final AccountSession session;
+
+  /// The enrolled device and its ledger.
+  final BackupEnrolled enrolled;
+
+  /// The app's account folders.
+  final AccountDirectories directories;
+
+  /// The signed-in account's durable folder on this phone, derived from [directories].
+  final Directory durable;
+
+  /// The phone's library.
+  final LibrarySource source;
+
+  /// The network, battery and power state now; a run asks again before every item.
+  final Future<DeviceConditions> Function() conditions;
+
+  /// The person's backup policy; a run reads it once, when it starts.
+  final BackupPolicy Function() policy;
+
+  /// Whether [session] is still the active one.
+  final bool Function() isCurrent;
+
+  /// Completes, or fails, when [session] stops being the active one.
+  final Future<void> sessionEnded;
+
+  /// Ends the account after the server confirmed it no longer accepts the session.
+  final Future<void> Function(AccountSession session) onAuthenticationFailure;
+
+  /// The transport of the Files and sharing calls.
+  final http.Client httpClient;
+
+  /// The transport of the uploads.
+  final http.Client uploadClient;
+
+  /// The free space of the staging folder's volume.
+  final StagingSpaceBridge stagingSpace;
+
+  /// A clock for the run, for tests.
+  final DateTime Function()? clock;
+
+  /// How the run waits, for tests.
+  final Future<void> Function(Duration)? sleep;
+
+  /// How the staging folder is made, for tests.
+  final Future<void> Function(Directory directory) makeDirectory;
+
+  static Future<void> _createRecursively(Directory directory) =>
+      directory.create(recursive: true);
+
+  final Directory _staging;
+
+  /// Runs once for [origin] (an explicit run ignores battery saver; see
+  /// [BackupPolicy.decide]) and reports how it goes to [observer], in order, until its last
+  /// report. [cancel] ends it early, and so does the end of the session ([sessionEnded]).
+  /// Another run of the account that holds the lock is [RunNotStarted]; the session having
+  /// ended, before or while the run starts, or the device not being in the ledger, is an error
+  /// before anything is read or sent (a staging folder may already exist, empty).
+  Future<ForegroundRunResult> run({
+    RunOrigin origin = RunOrigin.explicit,
+    RunObserver? observer,
+    Future<void>? cancel,
+  }) async {
+    var over = false;
+    final ended = Completer<void>();
+    void end() {
+      over = true;
+      if (!ended.isCompleted) ended.complete();
+    }
+
+    unawaited(sessionEnded.then((_) => end(), onError: (Object _) => end()));
+    void requireActive() {
+      if (over || !isCurrent()) {
+        throw StateError('the account session has ended');
+      }
+    }
+
+    requireActive();
+    final ledger = enrolled.ledger;
+    final deviceId = enrolled.deviceId;
+    final devices = await ledger.devices();
+    requireActive();
+    if (!devices.any((d) => d.id == deviceId)) {
+      throw const LedgerUnknownDevice();
+    }
+    await makeDirectory(_staging);
+    requireActive();
+    final target = FilesTarget(
+      files: FilesBackupClient.forSession(
+        session,
+        httpClient: httpClient,
+        isCurrent: isCurrent,
+        onAuthenticationFailure: onAuthenticationFailure,
+      ),
+      sharing: SharingClient.forSession(
+        session,
+        httpClient: httpClient,
+        isCurrent: isCurrent,
+        onAuthenticationFailure: onAuthenticationFailure,
+      ),
+      ledger: ledger,
+      deviceId: deviceId,
+    );
+    final copies = StagedCopies(_staging, deviceId: deviceId);
+    return ForegroundRun(
+      ledger: ledger,
+      deviceId: deviceId,
+      source: source,
+      copies: copies,
+      pipeline: UploadPipeline(
+        ledger: ledger,
+        deviceId: deviceId,
+        copies: copies,
+        linker: target,
+        uploaderFor: (store) => accountUploader(
+          session: session,
+          httpClient: uploadClient,
+          isCurrent: isCurrent,
+          onAuthenticationFailure: onAuthenticationFailure,
+          store: store,
+        ),
+      ),
+      verifyFolder: target.verifyDeviceFolder,
+      policy: policy(),
+      conditions: conditions,
+      lockFile: backupLockFile(durable),
+      freeBytes: freeBytesOf(_staging, bridge: stagingSpace),
+      observer: observer,
+      clock: clock,
+      sleep: sleep,
+    ).run(origin: origin, cancel: cancel, accountSwitched: ended.future);
+  }
+}
