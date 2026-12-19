@@ -38,6 +38,15 @@
                 <action android:name="android.intent.action.MAIN"/>
                 <category android:name="android.intent.category.LAUNCHER"/>
             </intent-filter>
+            <!-- A link shared from another app (mobile-apps 26.1b): plain text only, so
+                 Hub appears in the Share sheet for a link and for nothing else. Files and
+                 other MIME types are group 26.2. The text is only shown for the person to
+                 review; it is never launched. -->
+            <intent-filter>
+                <action android:name="android.intent.action.SEND"/>
+                <category android:name="android.intent.category.DEFAULT"/>
+                <data android:mimeType="text/plain"/>
+            </intent-filter>
             <meta-data
                 android:name="flutter_deeplinking_enabled"
                 android:value="true"/>
