@@ -1,4 +1,5 @@
 import { ProblemError, type ApiAccess, type SessionInfo } from "@stube/sdk";
+import { ALBUM_PATH, idUnder } from "./routes.ts";
 import { localId, throwProblem, type TimelineAsset } from "./timeline.ts";
 
 /** One album as the list shows it, `GET /api/photos/v1/albums`. */
@@ -611,23 +612,19 @@ export type AlbumRoute =
   | { readonly kind: "unavailable" };
 
 /**
- * What a module-relative path asks of the Albums section: `null` when it is not under `/albums`, the
- * list for `/albums`, an album for exactly one segment that decodes (once) to a global album id, and
- * "unavailable" for any other segment, an extra one, an encoded slash or a malformed escape. It
- * never throws.
+ * What a module-relative path asks of the Albums section: `null` when it is not under `/albums` or
+ * `/album` (the canonical module-qualified route), the list for `/albums`, an album for exactly one
+ * segment that decodes (once) to a global album id, and "unavailable" for any other segment, an
+ * extra one, an encoded slash or a malformed escape, and for `/album` alone. It never throws.
  */
 export function parseAlbumRoute(path: string): AlbumRoute | null {
+  const canonical = idUnder(path, ALBUM_PATH, ALBUM_ID);
+  if (canonical !== null) return canonical === undefined ? { kind: "unavailable" } : { kind: "detail", id: canonical };
   if (path !== ALBUMS_PATH && !path.startsWith(`${ALBUMS_PATH}/`)) return null;
   const rest = path.slice(ALBUMS_PATH.length + 1);
-  const segments = (rest.endsWith("/") ? rest.slice(0, -1) : rest).split("/");
-  if (segments.length === 1 && segments[0] === "") return { kind: "list" };
-  if (segments.length !== 1) return { kind: "unavailable" };
-  try {
-    const id = decodeURIComponent(segments[0] ?? "");
-    return ALBUM_ID.test(id) ? { kind: "detail", id } : { kind: "unavailable" };
-  } catch {
-    return { kind: "unavailable" };
-  }
+  if (rest === "" || rest === "/") return { kind: "list" };
+  const id = idUnder(path, ALBUMS_PATH, ALBUM_ID);
+  return id === undefined || id === null ? { kind: "unavailable" } : { kind: "detail", id };
 }
 
 /** What adding to the chosen album came to; the album picker shows `message` and stays open. */
