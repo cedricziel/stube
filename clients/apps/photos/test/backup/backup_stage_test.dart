@@ -153,6 +153,25 @@ void main() {
     },
   );
 
+  test('each_item_is_announced_once_its_row_is_uploading', () async {
+    final told = <(AssetKey, String)>[];
+
+    final outcome = await stageBackup(
+      source: source,
+      ledger: ledger,
+      deviceId: 'dev-1',
+      directory: staging,
+      freeBytes: free,
+      onStaged: (item) async => handed.add(item),
+      onUploading: (k) async => told.add((k, (await row(k)).status)),
+    );
+
+    expect(outcome, isA<StageFinished>());
+    expect([for (final t in told) t.$1], [for (final i in handed) i.key]);
+    expect([for (final t in told) t.$2], everyElement('uploading'));
+    expect(told, hasLength(3));
+  });
+
   test('a_second_pass_with_nothing_new_opens_nothing', () async {
     await pass();
     final opens = store.opens.length;

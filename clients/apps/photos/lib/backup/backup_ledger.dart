@@ -567,6 +567,25 @@ final class BackupLedger {
     );
   });
 
+  /// The rows of [deviceId] that the uploader holds (`uploading` or `linking`), newest first: by
+  /// when the media was taken, else by its last modification, then by id so the order is
+  /// the same every time. What a run takes next, so the photo just taken goes before the
+  /// backlog of years.
+  Future<List<AssetRow>> uploadQueue(String deviceId) => _read(() {
+    final query = _db.select(_db.assets)
+      ..where(
+        (a) =>
+            a.deviceId.equals(deviceId) &
+            a.status.isIn(const ['uploading', 'linking']),
+      )
+      ..orderBy([
+        (a) => OrderingTerm.desc(coalesce([a.takenAt, a.modifiedAt])),
+        (a) => OrderingTerm.asc(a.localId),
+        (a) => OrderingTerm.asc(a.resource),
+      ]);
+    return query.get();
+  });
+
   /// Opens a run and returns its id.
   ///
   /// A run belongs to the ledger, so to one account, not to a device: each
