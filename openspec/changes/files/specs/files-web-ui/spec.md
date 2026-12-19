@@ -161,7 +161,7 @@ The Files window SHALL be fully operable by keyboard, following the WAI-ARIA gri
 
 ### Requirement: Clipboard
 
-Copy and cut SHALL keep the selected items and delete nothing; paste SHALL copy them into the shown folder, or move them there for a cut, with the requests and permission checks of a drop. The clipboard SHALL carry only a token for what the window kept, never item ids. Text fields and dialogs SHALL keep the browser's own copy, cut and paste, and files copied outside Stube SHALL still upload.
+Copy and cut SHALL keep the selected items and delete nothing; paste SHALL copy them into the shown folder, or move them there for a cut, with the requests and permission checks of a drop. The clipboard SHALL carry only a token for what the window kept, never item ids. While a preview covers the folder, clipboard commands SHALL leave the folder and its selection untouched. Text fields and dialogs SHALL keep the browser's own copy, cut and paste, and files copied outside Stube SHALL still upload.
 
 #### Scenario: Cut and paste between folders
 

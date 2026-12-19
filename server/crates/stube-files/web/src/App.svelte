@@ -730,8 +730,9 @@
       ? (refs[0]?.title ?? "1 item")
       : `${String(refs.length)} items`;
 
-  /** Whether a clipboard event belongs to a text field or dialog inside the window, which keep it. */
-  function ownedByText(event: Event): boolean {
+  /** A preview covers the folder. Fields and dialogs also keep their own clipboard commands. */
+  function leaveClipboardToBrowser(event: Event): boolean {
+    if (previewing) return true;
     for (const el of event.composedPath()) {
       if (el === filesEl) return false;
       if (
@@ -747,7 +748,7 @@
 
   /** The selected items a copy or cut here would keep; none when the browser's own copy applies. */
   function carried(event: Event): readonly FileNode[] {
-    if (view.kind !== "folder" || ownedByText(event)) return [];
+    if (view.kind !== "folder" || leaveClipboardToBrowser(event)) return [];
     // Selected text, such as in the details, is the browser's to copy.
     if (document.getSelection()?.toString()) return [];
     const chosen = new Set(selected);
@@ -859,7 +860,7 @@
   /** Paste: files from outside Stube upload; a paste of Stube's own copy or cut moves or copies it here. */
   function pasted(event: ClipboardEvent): void {
     const data = event.clipboardData;
-    if (!data || ownedByText(event)) return;
+    if (!data || leaveClipboardToBrowser(event)) return;
     if (data.files.length > 0) {
       event.preventDefault();
       void upload(uploadTarget, (parent) => fromDrop(data, parent));

@@ -58,6 +58,7 @@ function open(
   options: {
     route?: string;
     docs?: readonly (typeof A)[];
+    archive?: readonly (typeof A)[];
     answer?: (sent: Sent) => Response | undefined;
     account?: string;
   } = {},
@@ -78,7 +79,7 @@ function open(
     ...SPACES,
     ...folder(ROOT, [DOCS]),
     ...folder(DOCS, options.docs ?? [ARCHIVE, A, B], [ROOT]),
-    ...folder(ARCHIVE, [], [ROOT, DOCS]),
+    ...folder(ARCHIVE, options.archive ?? [], [ROOT, DOCS]),
     ...folder(DISK, [ON_DISK], [ROOT]),
   };
   for (const n of [A, B, ARCHIVE, ON_DISK]) {
@@ -417,4 +418,27 @@ describe("Files clipboard", () => {
       expect(win.root().contains(document.activeElement)).toBe(true);
     });
   });
+});
+
+it("preview_keeps_clipboard_commands_out_of_the_underlying_folder", async () => {
+  const source = open({ docs: [A] });
+  const { data } = await take(source, "cut", A);
+  const folderWindow = open({ route: `/folder/${ARCHIVE.id}`, archive: [B] });
+  const list = await folderWindow.list();
+  list.focus();
+  fireEvent.keyDown(list, { key: "Home" });
+  fireEvent.keyDown(list, { key: " " });
+  const preview = await waitFor(() => {
+    const found = folderWindow.el.querySelector(".preview");
+    if (!found) throw new Error("no preview");
+    return found;
+  });
+  expect(fireEvent.paste(preview, { clipboardData: data })).toBe(true);
+  expect(fireEvent.cut(preview, { clipboardData: clipboard() })).toBe(true);
+  expect(fireEvent.copy(preview, { clipboardData: clipboard() })).toBe(true);
+  expect(folderWindow.sent).toEqual([]);
+  fireEvent.keyDown(preview, { key: "Escape" });
+  await waitFor(() => expect(folderWindow.el.querySelector(".preview")).toBeNull());
+  fireEvent.paste(list, { clipboardData: data });
+  await waitFor(() => expect(folderWindow.sent).toEqual([patch(A, ARCHIVE.id)]));
 });
