@@ -66,6 +66,18 @@ If the photo you are looking at is no longer available to you, or your session o
 - The copy lives in a temporary file that the app deletes when the share sheet closes, when you cancel or leave the photo, when your account changes, or when the download or the file write fails. Cancelling does not wait for a download that has stopped responding. Android's share sheet keeps its own cached copy until the next share; before the next send the app removes its own copies that are older than an hour, named like `Photo.jpg`, and leaves every other file in that cache alone. It never follows a shortcut (symbolic link) out of its own folders.
 - The file is named `Photo` with an ending that matches the photo's type, not its original file name.
 
+### Send a copy without metadata (JPEG only)
+
+In the question before **Choose where to send**, the switch **Remove metadata (JPEG only)** is off. Off, the original goes out exactly as it is. On, the app sends a rewritten copy of the photo instead.
+
+- **Removed:** where and when the photo was taken, who took it, the camera and its settings, and any caption or rating.
+- **Kept:** the picture itself, unchanged (it is not recompressed or resized), and its orientation, so it is not turned. A standard colour profile is kept when the photo has one.
+- **Not hidden:** anything you can see in the picture, such as places, signs or people. The copy also keeps the pattern that the camera's sensor leaves in the image.
+- **Supported JPEG photos only.** For a photo of any other type, such as HEIC (the default format on many iPhones), nothing is sent and the app says so. The same goes for a JPEG the app cannot rewrite with certainty. Many recent phone photos are in that group: they carry extra pictures or data after the image, such as a motion clip, a depth map or an HDR gain map, or a colour profile the app does not know. The app would have to copy that data unread, so it refuses instead. It never sends the original in its place; you can turn the switch off and send the original yourself.
+- **Colour profiles.** The app keeps a colour profile only when it is exactly one of a short list of standard sRGB, Display P3 and Adobe RGB profiles that were read tag by tag and hold no personal or device data. A profile's optional ID field is dropped, which does not change the colours. Any other profile means the photo is refused.
+- The app checks the rewritten file and deletes the downloaded original before the share sheet opens. The choice is not remembered: the switch is off every time.
+- **Save to device**, backup and import are not affected.
+
 ### Save to device
 
 **Save to device**, next to Send copy, adds the original file of the photo to the Photos library on your phone. It asks first, saying that the original can include where and when the photo was taken. **Save to device** in that question fetches the original, unchanged and with its metadata, and adds it; nothing is sent to anyone and no link is made.

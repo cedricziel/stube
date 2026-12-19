@@ -5,7 +5,7 @@ import 'dart:ui' as ui;
 
 import 'package:crypto/crypto.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:photos/photos_jpeg_strip.dart';
+import 'package:stube_photos/stube_photos.dart';
 
 import 'support/jpeg_metadata_fixture.dart';
 
@@ -497,14 +497,77 @@ void main() {
       );
     });
 
-    test('the default allowlist is exactly three standard profiles', () {
-      expect(photosSafeColorProfiles, hasLength(3));
-      expect(
-        photosSafeColorProfiles.every(
-          (d) => RegExp(r'^[0-9a-f]{64}$').hasMatch(d),
-        ),
-        isTrue,
-      );
+    test(
+      'a profile ID is dropped, and the rest of the profile is kept',
+      () async {
+        for (final id in [
+          List.filled(16, 0xff),
+          List.generate(16, (i) => i + 1),
+          [...List.filled(15, 0), 1],
+        ]) {
+          final variant = Uint8List.fromList(syntheticIccProfile)
+            ..setRange(84, 100, id);
+          final input = insertAfterFirstSegment(jpegBaseline420, [
+            _iccSegments(variant),
+          ]);
+
+          final out = await _strip(input, profiles: {_profileDigest});
+
+          out.stripped;
+          expect(
+            leaks(out.bytes, allowedProfile: syntheticIccProfile),
+            isEmpty,
+            reason: 'the written profile is the canonical one, ID zeroed',
+          );
+          expect(_containsRun(out.bytes, variant), isFalse, reason: '$id');
+        }
+      },
+    );
+
+    test('any other single changed byte is refused, every position', () async {
+      var checked = 0;
+      for (var at = 0; at < syntheticIccProfile.length; at++) {
+        if (at >= 84 && at < 100) continue;
+        final edited = Uint8List.fromList(syntheticIccProfile)..[at] ^= 0x01;
+        final input = insertAfterFirstSegment(jpegBaseline420, [
+          _iccSegments(edited),
+        ]);
+
+        expect(
+          (await _strip(input, profiles: {_profileDigest})).refusal,
+          PhotosJpegRefusal.unsupportedColorProfile,
+          reason: 'byte $at',
+        );
+        checked++;
+      }
+      expect(checked, syntheticIccProfile.length - 16);
+    });
+
+    test('a profile too short to hold an ID is refused', () async {
+      for (final length in [0, 1, 99, 100]) {
+        final input = insertAfterFirstSegment(jpegBaseline420, [
+          _iccSegments(Uint8List(length)),
+        ]);
+
+        expect(
+          (await _strip(input, profiles: {_profileDigest})).refusal,
+          PhotosJpegRefusal.unsupportedColorProfile,
+          reason: '$length bytes',
+        );
+      }
+    });
+
+    test('the default allowlist is exactly the six inspected profiles', () {
+      expect(photosSafeColorProfiles, {
+        // HP sRGB (two rendering intents), Apple Display P3, Adobe RGB (1998),
+        // Google sRGB 2016 and 2023.
+        '2b3aa1645779a9e634744faf9b01e9102b0c9b88fd6deced7934df86b949af7e',
+        '3f6d674174f3804eb0dabdac90ae17486e898c5063a66f861c116ea033da8301',
+        '0ff6958f98684c61f6bbdce1368ddeaf3873baf84545baba482e920d92a914c0',
+        '304f569a83c1e5eddaddac54e99ed03339333db013738bb499ab64f049887e28',
+        '4a3d5870ab9970ee4aeb7b3cdd7a3795a1dd3ceb89c5eed47d3bdde34ec85b54',
+        '6196eb3d3d93aec893427dcd01d0678f4e6f9e4f7ee456d78cdd3b2997edef91',
+      });
       expect(photosSafeColorProfiles, isNot(contains(_profileDigest)));
     });
   });
@@ -745,4 +808,15 @@ void main() {
       );
     }, timeout: const Timeout(Duration(minutes: 2)));
   });
+}
+
+bool _containsRun(Uint8List haystack, Uint8List needle) {
+  for (var i = 0; i + needle.length <= haystack.length; i++) {
+    var j = 0;
+    while (j < needle.length && haystack[i + j] == needle[j]) {
+      j++;
+    }
+    if (j == needle.length) return true;
+  }
+  return false;
 }
