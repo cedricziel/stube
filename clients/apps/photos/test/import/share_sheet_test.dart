@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:photos/backup/account_scope.dart';
 import 'package:photos/import/album_guard.dart';
 import 'package:photos/import/destination_rules.dart';
 import 'package:photos/import/remote_access.dart';
@@ -26,17 +27,40 @@ final class _Albums implements AlbumList {
   }
 }
 
+ShareAccount _acct(
+  String account, {
+  String server = 'https://s1.example',
+  String household = 'h1',
+  String? label,
+  String serverName = 'photos.example',
+  String householdName = 'Home',
+}) => ShareAccount(
+  identity: ShareIdentity(
+    scope: AccountScope(server: server, account: account),
+    household: household,
+  ),
+  label: label ?? account,
+  serverName: serverName,
+  householdName: householdName,
+);
+
 const _anna = ShareAccount(
-  id: 'anna',
+  identity: ShareIdentity(
+    scope: AccountScope(server: 'https://s1.example', account: 'anna'),
+    household: 'h1',
+  ),
   label: 'Anna',
-  server: 'photos.example',
-  household: 'Home',
+  serverName: 'photos.example',
+  householdName: 'Home',
 );
 const _ben = ShareAccount(
-  id: 'ben',
+  identity: ShareIdentity(
+    scope: AccountScope(server: 'https://s1.example', account: 'ben'),
+    household: 'h1',
+  ),
   label: 'Ben',
-  server: 'other.example',
-  household: 'Work',
+  serverName: 'other.example',
+  householdName: 'Work',
 );
 const _trip = AlbumListing(id: 'a-trip', role: 'owner', name: 'Trip');
 const _cats = AlbumListing(id: 'a-cats', role: 'owner', name: 'Cats');
@@ -50,14 +74,14 @@ Future<List<AlbumListing>> _now(List<AlbumListing> albums) async => albums;
 void main() {
   late List<ShareConfirmation> confirmed;
   late int dismissed;
-  late Map<String, _Albums> albums;
+  late Map<ShareIdentity, _Albums> albums;
 
   setUp(() {
     confirmed = [];
     dismissed = 0;
     albums = {
-      'anna': _Albums(() => _now([_trip])),
-      'ben': _Albums(() => _now([_cats])),
+      _anna.identity: _Albums(() => _now([_trip])),
+      _ben.identity: _Albums(() => _now([_cats])),
     };
   });
 
@@ -67,7 +91,7 @@ void main() {
     List<String> leftOut = const [],
     bool networkAllowed = true,
     FutureOr<void> Function()? onDismiss,
-    String? initialAccountId,
+    ShareIdentity? initial,
     Key? key,
   }) => MaterialApp(
     theme: StubeTheme.light(),
@@ -75,11 +99,11 @@ void main() {
       body: ShareConfirmationSheet(
         key: key,
         accounts: accounts,
-        albumsFor: (account) => albums[account.id]!,
+        albumsFor: (account) => albums[account.identity]!,
         items: items ?? [_item('a.jpg'), _item('b.jpg'), _item('c.mp4')],
         leftOut: leftOut,
         networkAllowed: networkAllowed,
-        initialAccountId: initialAccountId,
+        initial: initial,
         onConfirm: confirmed.add,
         onDismiss: onDismiss ?? () => dismissed++,
         now: () => DateTime.utc(2026, 3, 1, 12),
@@ -100,7 +124,7 @@ void main() {
   final ack = find.byKey(const ValueKey('share-ack'));
   final cellular = find.byKey(const ValueKey('share-cellular'));
   Finder album(String id) => find.byKey(ValueKey('share-album-$id'));
-  Finder account(String id) => find.byKey(ValueKey('share-account-$id'));
+  Finder account(ShareAccount a) => find.byKey(ValueKey(a.identity));
   bool enabled(WidgetTester tester, Finder button) =>
       tester.widget<ButtonStyleButton>(button).onPressed != null;
 
@@ -121,10 +145,10 @@ void main() {
       await show(tester, sheet(accounts: const [_anna, _ben]));
       expect(album('a-trip'), findsOneWidget);
 
-      await tester.tap(account('ben'));
+      await tester.tap(account(_ben));
       await tester.pump();
 
-      expect(albums['ben']!.calls, 1);
+      expect(albums[_ben.identity]!.calls, 1);
       expect(album('a-cats'), findsOneWidget);
       expect(album('a-trip'), findsNothing);
       await tester.tap(album('a-cats'));
@@ -132,7 +156,7 @@ void main() {
       await tester.tap(ack);
       await tester.pump();
       await tester.tap(confirm);
-      expect(confirmed.single.accountId, 'ben');
+      expect(confirmed.single.identity, _ben.identity);
       expect(confirmed.single.destination.albumId, 'a-cats');
     });
 
@@ -144,7 +168,7 @@ void main() {
       expect(find.textContaining('Sign in to Stube Photos first'), findsOne);
       expect(confirm, findsNothing);
       expect(find.byType(StubeProgressRow), findsNothing);
-      expect(albums['anna']!.calls + albums['ben']!.calls, 0);
+      expect(albums[_anna.identity]!.calls + albums[_ben.identity]!.calls, 0);
       await tester.tap(dismiss);
       expect((confirmed.length, dismissed), (0, 1));
     });
@@ -166,7 +190,11 @@ void main() {
 
       expect(await tester.runAsync(area.stagedBytes), 0);
       expect(confirmed, isEmpty);
-      expect(albums['anna']!.calls, 1, reason: 'only the list read, no add');
+      expect(
+        albums[_anna.identity]!.calls,
+        1,
+        reason: 'only the list read, no add',
+      );
     });
 
     testWidgets(
@@ -246,6 +274,42 @@ void main() {
     });
   });
 
+  group('staging and room', () {
+    testWidgets('add_waits_until_every_item_is_staged', (tester) async {
+      const partial = ShareItem(id: 'p', name: 'p.mp4', size: 10, copied: 4);
+      await show(tester, sheet(items: [_item('a.jpg'), partial]));
+      expect(enabled(tester, confirm), isFalse);
+      await tester.tap(confirm, warnIfMissed: false);
+      expect(confirmed, isEmpty);
+
+      await tester.pumpWidget(sheet(items: [_item('a.jpg'), _item('p.mp4')]));
+      await tester.pump();
+      expect(enabled(tester, confirm), isTrue);
+      await tester.tap(confirm);
+      expect(confirmed.length, 1);
+    });
+
+    testWidgets(
+      'add_and_cancel_stay_reachable_with_a_long_list_on_a_small_screen',
+      (tester) async {
+        tester.view.physicalSize = const Size(360, 480);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+        await tester.pumpWidget(
+          sheet(items: [for (var i = 0; i < 40; i++) _item('IMG_$i.jpg')]),
+        );
+        await tester.pump();
+
+        for (final button in [confirm, dismiss]) {
+          expect(tester.getBottomLeft(button).dy, lessThanOrEqualTo(480));
+          expect(tester.getTopLeft(button).dy, greaterThanOrEqualTo(0));
+        }
+        await tester.tap(confirm);
+        expect(confirmed.length, 1);
+      },
+    );
+  });
+
   group('private by default', () {
     testWidgets('confirms into the library with no album and no ack', (
       tester,
@@ -256,13 +320,13 @@ void main() {
       final result = confirmed.single;
       expect(result.destination, isA<PrivateDestination>());
       expect(result.ack, isNull);
-      expect(result.accountId, 'anna');
+      expect(result.identity, _anna.identity);
     });
 
     testWidgets('a denied list offers no album and still confirms', (
       tester,
     ) async {
-      albums['anna'] = _Albums(() => throw const RemoteAccessDenied());
+      albums[_anna.identity] = _Albums(() => throw const RemoteAccessDenied());
       await show(tester, sheet());
 
       expect(album('a-trip'), findsNothing);
@@ -274,7 +338,7 @@ void main() {
     testWidgets('an_unexpected_error_reads_as_unavailable_and_still_confirms', (
       tester,
     ) async {
-      albums['anna'] = _Albums(() => throw StateError('boom'));
+      albums[_anna.identity] = _Albums(() => throw StateError('boom'));
       await show(tester, sheet());
 
       expect(find.text("Albums can't be listed right now."), findsOneWidget);
@@ -293,7 +357,7 @@ void main() {
     testWidgets('only the albums the account may add to are offered', (
       tester,
     ) async {
-      albums['anna'] = _Albums(
+      albums[_anna.identity] = _Albums(
         () => _now(const [_trip, AlbumListing(id: 'v', role: 'viewer')]),
       );
       await show(tester, sheet());
@@ -305,7 +369,7 @@ void main() {
     testWidgets('choosing another album asks for the acknowledgement again', (
       tester,
     ) async {
-      albums['anna'] = _Albums(() => _now([_trip, _cats]));
+      albums[_anna.identity] = _Albums(() => _now([_trip, _cats]));
       await show(tester, sheet());
       await tester.tap(album('a-trip'));
       await tester.pump();
@@ -325,10 +389,10 @@ void main() {
       tester,
     ) async {
       final slow = Completer<List<AlbumListing>>();
-      albums['anna'] = _Albums(() => slow.future);
+      albums[_anna.identity] = _Albums(() => slow.future);
       await show(tester, sheet(accounts: const [_anna, _ben]));
 
-      await tester.tap(account('ben'));
+      await tester.tap(account(_ben));
       await tester.pump();
       expect(album('a-cats'), findsOneWidget);
       slow.complete([_trip]);
@@ -341,11 +405,13 @@ void main() {
     testWidgets('the_old_accounts_albums_leave_while_the_new_list_loads', (
       tester,
     ) async {
-      albums['ben'] = _Albums(() => Completer<List<AlbumListing>>().future);
+      albums[_ben.identity] = _Albums(
+        () => Completer<List<AlbumListing>>().future,
+      );
       await show(tester, sheet(accounts: const [_anna, _ben]));
       expect(album('a-trip'), findsOneWidget);
 
-      await tester.tap(account('ben'));
+      await tester.tap(account(_ben));
       await tester.pump();
 
       expect(album('a-trip'), findsNothing);
@@ -355,11 +421,11 @@ void main() {
     testWidgets('an_old_list_never_fills_a_list_still_loading', (tester) async {
       final slowAnna = Completer<List<AlbumListing>>();
       final slowBen = Completer<List<AlbumListing>>();
-      albums['anna'] = _Albums(() => slowAnna.future);
-      albums['ben'] = _Albums(() => slowBen.future);
+      albums[_anna.identity] = _Albums(() => slowAnna.future);
+      albums[_ben.identity] = _Albums(() => slowBen.future);
       await show(tester, sheet(accounts: const [_anna, _ben]));
 
-      await tester.tap(account('ben'));
+      await tester.tap(account(_ben));
       await tester.pump();
       slowAnna.complete([_trip]);
       await tester.pump();
@@ -381,7 +447,7 @@ void main() {
       tester,
     ) async {
       final slow = Completer<List<AlbumListing>>();
-      albums['anna'] = _Albums(() => slow.future);
+      albums[_anna.identity] = _Albums(() => slow.future);
       await show(tester, sheet());
 
       await tester.pumpWidget(const SizedBox());
@@ -405,7 +471,7 @@ void main() {
       await tester.pump();
       expect(enabled(tester, confirm), isTrue);
 
-      await tester.tap(account('ben'));
+      await tester.tap(account(_ben));
       await tester.pump();
 
       expect(ack, findsNothing);
@@ -424,9 +490,9 @@ void main() {
       await tester.tap(album('a-trip'));
       await tester.pump();
       await tester.tap(ack);
-      await tester.tap(account('ben'));
+      await tester.tap(account(_ben));
       await tester.pump();
-      await tester.tap(account('anna'));
+      await tester.tap(account(_anna));
       await tester.pump();
 
       expect(ack, findsNothing);
@@ -434,6 +500,230 @@ void main() {
       await tester.pump();
       expect(tester.widget<CheckboxListTile>(ack).value, isFalse);
       expect(enabled(tester, confirm), isFalse);
+    });
+  });
+
+  group('identity', () {
+    // The same account id on another server, and the same account and server
+    // in another household, are other destinations: labels never tell them apart.
+    final onS1 = _acct('anna', label: 'Anna');
+    final onS2 = _acct('anna', label: 'Anna', server: 'https://s2.example');
+    final inH2 = _acct('anna', label: 'Anna', household: 'h2');
+
+    for (final (name, other) in [
+      ('the_same_account_id_on_two_servers', onS2),
+      ('the_same_account_in_two_households', inH2),
+    ]) {
+      testWidgets('${name}_are_two_destinations', (tester) async {
+        albums[onS1.identity] = _Albums(() => _now([_trip]));
+        albums[other.identity] = _Albums(() => _now([_cats]));
+        await show(tester, sheet(accounts: [onS1, other]));
+        expect(album('a-trip'), findsOneWidget);
+
+        await tester.tap(account(other));
+        await tester.pump();
+
+        expect(albums[other.identity]!.calls, 1);
+        expect(album('a-cats'), findsOneWidget);
+        expect(album('a-trip'), findsNothing);
+        await tester.tap(album('a-cats'));
+        await tester.pump();
+        await tester.tap(ack);
+        await tester.pump();
+        await tester.tap(confirm);
+        final id = confirmed.single.identity;
+        expect(id, other.identity);
+        expect(id, isNot(onS1.identity));
+        expect(id.scope.server, other.identity.scope.server);
+        expect(id.scope.account, 'anna');
+        expect(id.household, other.identity.household);
+      });
+
+      testWidgets('${name}_reset_and_ignore_the_others_delayed_list', (
+        tester,
+      ) async {
+        final slow = Completer<List<AlbumListing>>();
+        albums[onS1.identity] = _Albums(() => slow.future);
+        albums[other.identity] = _Albums(() => _now([_cats]));
+        await show(
+          tester,
+          sheet(accounts: [other, onS1], networkAllowed: false),
+        );
+        await tester.tap(album('a-cats'));
+        await tester.pump();
+        await tester.tap(ack);
+        await tester.tap(cellular);
+        await tester.pump();
+
+        await tester.tap(account(onS1));
+        await tester.pump();
+        expect(ack, findsNothing);
+        expect(tester.widget<SwitchListTile>(cellular).value, isFalse);
+        await tester.tap(account(other));
+        await tester.pump();
+        slow.complete([_trip]);
+        await tester.pump();
+
+        expect(album('a-trip'), findsNothing);
+        expect(album('a-cats'), findsOneWidget);
+        expect(enabled(tester, confirm), isTrue, reason: 'private again');
+        expect(ack, findsNothing);
+      });
+    }
+
+    testWidgets('the_first_selection_is_an_identity_not_a_label', (
+      tester,
+    ) async {
+      albums[onS1.identity] = _Albums(() => _now([_trip]));
+      albums[onS2.identity] = _Albums(() => _now([_cats]));
+      await show(tester, sheet(accounts: [onS1, onS2], initial: onS2.identity));
+
+      expect(albums[onS1.identity]!.calls, 0);
+      expect(album('a-cats'), findsOneWidget);
+      await tester.tap(confirm);
+      expect(confirmed.single.identity, onS2.identity);
+    });
+  });
+
+  group('accounts changing under an open sheet', () {
+    final anna2 = _acct('anna', label: 'Anna', household: 'h2');
+
+    Future<void> chosenAndAcknowledged(WidgetTester tester) async {
+      await show(
+        tester,
+        sheet(accounts: const [_anna, _ben], networkAllowed: false),
+      );
+      await tester.tap(album('a-trip'));
+      await tester.pump();
+      await tester.tap(ack);
+      await tester.tap(cellular);
+      await tester.pump();
+    }
+
+    Future<void> chooseAgain(WidgetTester tester, ShareAccount a) async {
+      await tester.tap(account(a));
+      await tester.pump();
+      expect(ack, findsNothing);
+      expect(tester.widget<SwitchListTile>(cellular).value, isFalse);
+      await tester.tap(confirm);
+      expect(confirmed.single.identity, a.identity);
+      expect(confirmed.single.destination, isA<PrivateDestination>());
+      expect(confirmed.single.cellular, isFalse);
+    }
+
+    testWidgets('signing_out_removes_the_account_and_never_comes_back', (
+      tester,
+    ) async {
+      await chosenAndAcknowledged(tester);
+
+      await tester.pumpWidget(
+        sheet(accounts: const [], items: const [], networkAllowed: false),
+      );
+      await tester.pump();
+      expect(find.textContaining('Sign in to Stube Photos first'), findsOne);
+      expect(confirm, findsNothing);
+      expect(album('a-trip'), findsNothing);
+
+      // The same account signing in again is a new choice, not the old one.
+      await tester.pumpWidget(
+        sheet(accounts: const [_anna, _ben], networkAllowed: false),
+      );
+      await tester.pump();
+      expect(enabled(tester, confirm), isFalse);
+      expect(album('a-trip'), findsNothing);
+      expect(find.text('Choose the account to add these to.'), findsOne);
+      expect(albums[_anna.identity]!.calls, 1, reason: 'no new read');
+      await chooseAgain(tester, _anna);
+    });
+
+    testWidgets('a_replaced_account_is_not_silently_followed', (tester) async {
+      await chosenAndAcknowledged(tester);
+
+      await tester.pumpWidget(
+        sheet(accounts: const [_ben], networkAllowed: false),
+      );
+      await tester.pump();
+
+      expect(enabled(tester, confirm), isFalse);
+      expect(album('a-trip'), findsNothing);
+      expect(album('a-cats'), findsNothing);
+      expect(albums[_ben.identity]!.calls, 0);
+      await chooseAgain(tester, _ben);
+    });
+
+    testWidgets('a_household_change_for_the_same_account_asks_again', (
+      tester,
+    ) async {
+      albums[anna2.identity] = _Albums(() => _now([_cats]));
+      await chosenAndAcknowledged(tester);
+
+      await tester.pumpWidget(
+        sheet(accounts: [anna2, _ben], networkAllowed: false),
+      );
+      await tester.pump();
+
+      expect(enabled(tester, confirm), isFalse);
+      expect(album('a-trip'), findsNothing);
+      expect(albums[anna2.identity]!.calls, 0);
+      await chooseAgain(tester, anna2);
+    });
+
+    testWidgets('an_answer_that_arrives_after_the_update_is_dropped', (
+      tester,
+    ) async {
+      final slow = Completer<List<AlbumListing>>();
+      albums[_anna.identity] = _Albums(() => slow.future);
+      await show(tester, sheet(accounts: const [_anna, _ben]));
+
+      await tester.pumpWidget(sheet(accounts: const [_ben]));
+      await tester.pump();
+      slow.complete([_trip]);
+      await tester.pump();
+
+      expect(album('a-trip'), findsNothing);
+      await tester.tap(account(_ben));
+      await tester.pump();
+      expect(album('a-cats'), findsOneWidget);
+      expect(album('a-trip'), findsNothing);
+    });
+
+    testWidgets('a_progress_rebuild_keeps_the_choice_the_ack_and_mobile_data', (
+      tester,
+    ) async {
+      const partial = ShareItem(id: 'p', name: 'p.mp4', size: 10, copied: 4);
+      await show(
+        tester,
+        sheet(
+          accounts: const [_anna, _ben],
+          items: const [partial],
+          networkAllowed: false,
+        ),
+      );
+      await tester.tap(album('a-trip'));
+      await tester.pump();
+      await tester.tap(ack);
+      await tester.tap(cellular);
+      await tester.pump();
+      expect(enabled(tester, confirm), isFalse);
+
+      // More bytes staged, the accounts re-listed in another order.
+      await tester.pumpWidget(
+        sheet(
+          accounts: const [_ben, _anna],
+          items: [_item('p.mp4')],
+          networkAllowed: false,
+        ),
+      );
+      await tester.pump();
+
+      expect(albums[_anna.identity]!.calls, 1, reason: 'not read again');
+      expect(enabled(tester, confirm), isTrue);
+      await tester.tap(confirm);
+      final result = confirmed.single;
+      expect(result.identity, _anna.identity);
+      expect(result.destination.albumId, 'a-trip');
+      expect(result.ack!.albumId, 'a-trip');
+      expect(result.cellular, isTrue);
     });
   });
 
@@ -492,7 +782,7 @@ void main() {
                   context: context,
                   builder: (_) => ShareConfirmationSheet(
                     accounts: const [_anna],
-                    albumsFor: (a) => albums[a.id]!,
+                    albumsFor: (a) => albums[a.identity]!,
                     items: [_item('a.jpg')],
                     networkAllowed: true,
                     onConfirm: (c) {

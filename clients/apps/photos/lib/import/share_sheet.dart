@@ -7,28 +7,56 @@ import 'album_guard.dart';
 import 'destination_rules.dart';
 import 'import_queue.dart';
 
-/// A signed-in account a share can go to: the words the sheet names before its button
-/// (design D11). The household is the one the session is bound to; the sheet cannot change it.
+/// Who a share is for, as the queue binds a batch: the server and account (the stable
+/// [AccountScope]) and the household the session is bound to (design D11). Two sessions that
+/// differ in any of the three are different destinations; no label ever stands in for it.
+final class ShareIdentity {
+  /// The identity of [scope]'s session in [household].
+  const ShareIdentity({required this.scope, required this.household});
+
+  /// The server and account.
+  final AccountScope scope;
+
+  /// The id of the household the session is bound to.
+  final String household;
+
+  @override
+  bool operator ==(Object other) =>
+      other is ShareIdentity &&
+      other.scope == scope &&
+      other.household == household;
+
+  @override
+  int get hashCode => Object.hash(scope, household);
+
+  @override
+  String toString() => 'ShareIdentity(…)';
+}
+
+/// A signed-in account a share can go to: its [identity] and the words the sheet names before
+/// its button (design D11). The household is the one the session is bound to; the sheet cannot
+/// change it.
 final class ShareAccount {
-  /// The account [id] on [server], labelled [label], in the household named [household].
+  /// The account [identity], shown as [label] on the server named [serverName], in the
+  /// household named [householdName].
   const ShareAccount({
-    required this.id,
+    required this.identity,
     required this.label,
-    required this.server,
-    required this.household,
+    required this.serverName,
+    required this.householdName,
   });
 
-  /// The account's id, as the confirmation carries it.
-  final String id;
+  /// What the account is, for keys, selection and the confirmation.
+  final ShareIdentity identity;
 
   /// The privacy-safe label (`account_labels.dart`).
   final String label;
 
   /// The server's name.
-  final String server;
+  final String serverName;
 
   /// The household's name.
-  final String household;
+  final String householdName;
 }
 
 /// One staged item of the share and how much of it is copied.
@@ -54,19 +82,19 @@ final class ShareItem {
   final int copied;
 }
 
-/// What the person confirmed: the account, where it goes, the acknowledgement of that
+/// What the person confirmed: the identity (server, account, household), where it goes, the acknowledgement of that
 /// destination (null for the library only) and the per-share mobile data choice.
 final class ShareConfirmation {
-  /// A confirmation for [accountId].
+  /// A confirmation for [identity].
   const ShareConfirmation({
-    required this.accountId,
+    required this.identity,
     required this.destination,
     required this.ack,
     required this.cellular,
   });
 
-  /// The account the batch is bound to.
-  final String accountId;
+  /// The server, account and household the batch is bound to.
+  final ShareIdentity identity;
 
   /// The library only or one album.
   final Destination destination;
@@ -89,6 +117,13 @@ final class ShareConfirmation {
 /// the given account, never a global), [items] and the two outcomes. It makes no request but the
 /// own-albums list, stages and deletes nothing itself, and ends in exactly one outcome:
 /// [onConfirm] or [onDismiss], whichever comes first, including a close of the route.
+///
+/// The selected account is its [ShareIdentity], never a label or a bare account id. When the
+/// accounts change under an open sheet and the selected identity is gone (signed out, replaced,
+/// another household), the sheet clears the choice, the acknowledgement and the mobile data
+/// opt-in, drops pending album answers and asks the person to choose again; it never moves to
+/// another account by itself. It is a view of what was true when the person tapped: the owner
+/// of [onConfirm] still validates the session, household and staging at commit time (3.3).
 class ShareConfirmationSheet extends StatefulWidget {
   /// Creates the sheet.
   const ShareConfirmationSheet({
@@ -99,7 +134,7 @@ class ShareConfirmationSheet extends StatefulWidget {
     required this.onConfirm,
     required this.onDismiss,
     this.leftOut = const [],
-    this.initialAccountId,
+    this.initial,
     this.now = DateTime.now,
     super.key,
   });
@@ -119,8 +154,8 @@ class ShareConfirmationSheet extends StatefulWidget {
   /// Whether the current network may carry the upload (D10); false offers the opt-in.
   final bool networkAllowed;
 
-  /// The account selected first; the first of [accounts] when null or unknown.
-  final String? initialAccountId;
+  /// The identity selected first; the first of [accounts] when null or unknown.
+  final ShareIdentity? initial;
 
   /// The person confirmed.
   final void Function(ShareConfirmation confirmation) onConfirm;
@@ -152,7 +187,7 @@ class _ShareConfirmationSheetState extends State<ShareConfirmationSheet> {
     if (accounts.isEmpty) return;
     _select(
       accounts.firstWhere(
-        (a) => a.id == widget.initialAccountId,
+        (a) => a.identity == widget.initial,
         orElse: () => accounts.first,
       ),
     );
@@ -160,7 +195,7 @@ class _ShareConfirmationSheetState extends State<ShareConfirmationSheet> {
 
   // Everything the person decided belongs to one account: a new selection starts over, and an
   // answer to an older selection is dropped when it arrives.
-  void _select(ShareAccount account) {
+  void _select(ShareAccount? account) {
     final generation = ++_generation;
     _account = account;
     _offer = null;
@@ -168,7 +203,21 @@ class _ShareConfirmationSheetState extends State<ShareConfirmationSheet> {
     _destination = const PrivateDestination();
     _acknowledged = false;
     _cellular = false;
-    unawaited(_load(account, generation));
+    if (account != null) unawaited(_load(account, generation));
+  }
+
+  @override
+  void didUpdateWidget(ShareConfirmationSheet old) {
+    super.didUpdateWidget(old);
+    final selected = _account;
+    if (selected == null) return;
+    for (final candidate in widget.accounts) {
+      if (candidate.identity == selected.identity) {
+        _account = candidate;
+        return;
+      }
+    }
+    _select(null);
   }
 
   Future<void> _load(ShareAccount account, int generation) async {
@@ -193,8 +242,13 @@ class _ShareConfirmationSheetState extends State<ShareConfirmationSheet> {
   bool get _canConfirm =>
       !_done &&
       _account != null &&
-      widget.items.isNotEmpty &&
+      _staged &&
       (_destination is! AlbumDestination || _acknowledged);
+
+  // Add waits until every item is staged: what is confirmed is what is on disk.
+  bool get _staged =>
+      widget.items.isNotEmpty &&
+      widget.items.every((item) => item.copied >= item.size);
 
   void _confirm() {
     final account = _account;
@@ -203,7 +257,7 @@ class _ShareConfirmationSheetState extends State<ShareConfirmationSheet> {
     _done = true;
     widget.onConfirm(
       ShareConfirmation(
-        accountId: account.id,
+        identity: account.identity,
         destination: destination,
         ack: destination is AlbumDestination
             ? destination.acknowledge(widget.now())
@@ -223,6 +277,7 @@ class _ShareConfirmationSheetState extends State<ShareConfirmationSheet> {
   Widget build(BuildContext context) {
     final tokens = Theme.of(context).extension<StubeTokens>()!;
     final account = _account;
+    final signedIn = widget.accounts.isNotEmpty;
     return PopScope(
       onPopInvokedWithResult: (didPop, _) {
         if (didPop) _dismiss();
@@ -235,7 +290,7 @@ class _ShareConfirmationSheetState extends State<ShareConfirmationSheet> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: <Widget>[
-                  if (account == null)
+                  if (!signedIn)
                     Padding(
                       padding: EdgeInsets.all(tokens.space4),
                       child: const StubeMessageBlock.info(
@@ -243,36 +298,45 @@ class _ShareConfirmationSheetState extends State<ShareConfirmationSheet> {
                       ),
                     )
                   else ...<Widget>[
-                    _accounts(account),
-                    ..._items(tokens),
-                    _destinations(tokens),
-                    _size(tokens),
-                  ],
-                  Padding(
-                    padding: EdgeInsets.all(tokens.space4),
-                    child: Row(
-                      mainAxisAlignment: MainAxisAlignment.end,
-                      children: <Widget>[
-                        TextButton(
-                          key: const ValueKey('share-dismiss'),
-                          style: touchTarget(),
-                          onPressed: _dismiss,
-                          child: Text(account == null ? 'Close' : 'Cancel'),
+                    _accounts(),
+                    if (account == null)
+                      Padding(
+                        padding: EdgeInsets.all(tokens.space4),
+                        child: const StubeMessageBlock.info(
+                          message: 'Choose the account to add these to.',
                         ),
-                        if (account != null) ...<Widget>[
-                          SizedBox(width: tokens.space2),
-                          FilledButton(
-                            key: const ValueKey('share-confirm'),
-                            style: touchTarget(),
-                            onPressed: _canConfirm ? _confirm : null,
-                            child: const Text('Add'),
-                          ),
-                        ],
-                      ],
-                    ),
-                  ),
+                      )
+                    else ...<Widget>[
+                      ..._items(tokens),
+                      _destinations(tokens),
+                      _size(tokens),
+                    ],
+                  ],
                 ],
               ),
+            ),
+          ),
+          Padding(
+            padding: EdgeInsets.all(tokens.space4),
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.end,
+              children: <Widget>[
+                TextButton(
+                  key: const ValueKey('share-dismiss'),
+                  style: touchTarget(),
+                  onPressed: _dismiss,
+                  child: Text(signedIn ? 'Cancel' : 'Close'),
+                ),
+                if (signedIn) ...<Widget>[
+                  SizedBox(width: tokens.space2),
+                  FilledButton(
+                    key: const ValueKey('share-confirm'),
+                    style: touchTarget(),
+                    onPressed: _canConfirm ? _confirm : null,
+                    child: const Text('Add'),
+                  ),
+                ],
+              ],
             ),
           ),
         ],
@@ -280,20 +344,23 @@ class _ShareConfirmationSheetState extends State<ShareConfirmationSheet> {
     );
   }
 
-  Widget _accounts(ShareAccount selected) => Column(
-    children: <Widget>[
-      for (final a in widget.accounts)
-        ListTile(
-          key: ValueKey('share-account-${a.id}'),
-          title: Text(a.label),
-          subtitle: Text('${a.server} · Household ${a.household}'),
-          selected: widget.accounts.length > 1 && a.id == selected.id,
-          onTap: widget.accounts.length > 1 && a.id != selected.id
-              ? () => setState(() => _select(a))
-              : null,
-        ),
-    ],
-  );
+  Widget _accounts() {
+    final selected = _account?.identity;
+    return Column(
+      children: <Widget>[
+        for (final a in widget.accounts)
+          ListTile(
+            key: ValueKey(a.identity),
+            title: Text(a.label),
+            subtitle: Text('${a.serverName} · Household ${a.householdName}'),
+            selected: widget.accounts.length > 1 && a.identity == selected,
+            onTap: a.identity == selected
+                ? null
+                : () => setState(() => _select(a)),
+          ),
+      ],
+    );
+  }
 
   List<Widget> _items(StubeTokens tokens) => <Widget>[
     for (final item in widget.items)
