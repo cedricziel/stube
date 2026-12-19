@@ -170,7 +170,7 @@ void main() {
       json,
       isNot(matches(RegExp('token|secret|cookie|csrf', caseSensitive: false))),
     );
-    expect(_config.toJson()['contractVersion'], '1.1.0');
+    expect(_config.toJson()['contractVersion'], '1.2.0');
   });
 
   test('the_shipped_bridge_file_has_no_closing_script_tag', () {

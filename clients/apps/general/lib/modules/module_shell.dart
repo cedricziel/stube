@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:stube_core/stube_core.dart';
 import 'package:stube_module/module_web_view.dart'
     show HostPageAssets, ModuleProgressSink, ModuleProgressStore, ToastKind;
+import 'package:stube_module/stube_module.dart' show SaveDialog;
 import 'package:stube_ui/stube_ui.dart';
 
 import '../files_link_opener.dart';
@@ -40,6 +41,7 @@ class ModuleShell extends StatefulWidget {
     this.onAuthenticationFailure,
     this.loadHostPage,
     this.sharedLinks,
+    this.saveDialog,
     super.key,
   });
 
@@ -75,6 +77,9 @@ class ModuleShell extends StatefulWidget {
   /// Where a link shared to the app waits (task 26.1b). The shell shows it for review once it
   /// knows the household's modules, and forgets it when the account or household changes.
   final SharedLinkInbox? sharedLinks;
+
+  /// Where a hosted module saves a downloaded file; null leaves `ctx.objects.save` unavailable.
+  final SaveDialog? saveDialog;
 
   @override
   State<ModuleShell> createState() => _ModuleShellState();
@@ -167,6 +172,7 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
       onToast: _toast,
       onAuthenticationFailure: _endSession,
       openProgress: _openProgress,
+      saveDialog: widget.saveDialog,
     )..addListener(_mountChanged);
   }
 

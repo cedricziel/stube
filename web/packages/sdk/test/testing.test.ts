@@ -29,6 +29,19 @@ describe("createTestContext", () => {
     expect(ctx.basePath).toBe("/app/files");
   });
 
+  it("records_saves_only_when_the_host_has_a_save_dialog", async () => {
+    expect("save" in createTestContext().objects).toBe(false);
+
+    const ctx = createTestContext({
+      save: () => Promise.resolve({ saved: false }),
+    });
+
+    await expect(ctx.objects.save?.("stube:files:file:1")).resolves.toEqual({
+      saved: false,
+    });
+    expect(ctx.calls.saves).toEqual(["stube:files:file:1"]);
+  });
+
   it("serves_api_fixtures_and_404_problems", async () => {
     const ctx = createTestContext({
       api: { "GET /api/files/v1/folders/42": { name: "Photos" } },

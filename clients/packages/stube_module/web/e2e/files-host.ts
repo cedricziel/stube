@@ -19,7 +19,7 @@ export function filesHostPage(): string {
     bridge: hostScript(),
     importMap,
     config: {
-      contractVersion: "1.1.0",
+      contractVersion: "1.2.0",
       module: { id: "files", version: "0.1.0" },
       bundle: { entry: at(bundle.entry), css: bundle.css.map(at), contract: bundle.contract },
       route: "/",
