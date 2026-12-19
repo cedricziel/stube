@@ -423,6 +423,46 @@ void main() {
       expect((await uploader.upload('i1')).step, UploadStep.uploaded);
     });
 
+    test('a_wait_survives_a_restart', () async {
+      final dir = Directory.systemTemp.createTempSync('uploader_wait');
+      addTearDown(() => dir.deleteSync(recursive: true));
+      final file = File('${dir.path}/queue.db');
+      final first = await openQueue(
+        executor: NativeDatabase(file),
+        newKey: countingKeys(),
+      );
+      await batch(first);
+      await useLanding(first);
+      await itemInUploading(first);
+      final up1 = FakeUploads(first, onStored: files.claims.add)
+        ..script.add(
+          Fails(
+            UploadServerFailure(
+              status: 429,
+              problemType: 'urn:stube:problem:rate-limited',
+              retryAfter: const Duration(minutes: 5),
+            ),
+          ),
+        );
+      final waiting = await uploaderOn(first, up1).upload('i1');
+      await first.close();
+
+      final second = await openQueue(executor: NativeDatabase(file));
+      addTearDown(second.close);
+      final up2 = FakeUploads(second, onStored: files.claims.add);
+      final again = await uploaderOn(second, up2).upload('i1');
+
+      expect(again.step, UploadStep.waiting);
+      expect(again.retryAt, waiting.retryAt);
+      expect(up2.calls, isEmpty, reason: 'no call before the deadline');
+
+      clock = waiting.retryAt!;
+      expect(
+        (await uploaderOn(second, up2).upload('i1')).step,
+        UploadStep.uploaded,
+      );
+    });
+
     test('a_sign_in_wait_lasts_until_the_account_signs_in', () async {
       uploads.script.add(
         const Fails(UploadFailed(UploadFailureKind.signInRequired)),
