@@ -22,6 +22,20 @@ While Files uploads, Hub shows a row above the tab bar with what is uploading an
 
 ![Hub on another tab, with an upload row above the tab bar](images/general-modules/upload-progress.png)
 
+## Open a Files link
+
+If someone sends you a link to a folder or file in your household's Files, open it in Hub instead of the browser: choose **Settings**, then **Open a link**, paste the link and choose **Open**. The link has to look like `https://<your server>/app/files/folder/…` or `…/file/…`, copied from the address bar in Files on the server you are signed in to. Hub shows the folder or file in the **Files** tab, and Back returns to where you were in Files.
+
+Hub opens the link only when your account can see it in the household you are in. Otherwise the screen says why next to the field and keeps what you pasted, so you can fix it:
+
+- **That link is for another server**: Hub opens links to the server you are signed in to only.
+- **Only Files folder and file links open here for now**: links to other apps, and to Files places such as Shared, aren't opened in Hub yet. Use your browser for those.
+- **That folder or file isn't available in <household>**: it was removed, isn't shared with you, or is in another household. Switch household in Settings and try again.
+- **You don't have access to Files in <household>**: ask a household admin.
+- A link that contains a sign-in or a password, or whose address Hub can't make sense of, is not opened.
+
+Hub never reads your clipboard by itself. It only uses what you paste into the field, and it sends your sign-in only to your own server, never to the address in the link.
+
 **Settings → Modules** lists Files as "Web" only while it is open in Hub, and as "Browser" otherwise. Signing out or switching households closes Files and clears its notices. If someone turns Files off, Hub closes the page the next time it refreshes the app list, including when you return to Hub.
 
 ## Open an app in the browser
