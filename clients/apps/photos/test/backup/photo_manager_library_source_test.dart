@@ -32,6 +32,9 @@ void main() {
     });
 
     test('no_library_code_can_prompt_for_access', () {
+      // The one prompt is `PhotoManagerBackupAccessRequester.request`, raised only after an
+      // explanation (backup_access_test.dart); nothing else may call one.
+      const requester = 'lib/backup/backup_access_request.dart';
       const prompts = [
         'requestPermissionExtend',
         'presentLimited',
@@ -39,6 +42,7 @@ void main() {
         'setIgnorePermissionCheck',
       ];
       final offenders = <String>[];
+      var requests = 0;
       for (final file in Directory('lib').listSync(recursive: true)) {
         if (file is! File || !file.path.endsWith('.dart')) continue;
         // Comments may name what the code must not call.
@@ -47,10 +51,29 @@ void main() {
             .where((line) => !line.trimLeft().startsWith('//'))
             .join('\n');
         for (final call in prompts) {
-          if (text.contains(call)) offenders.add('${file.path}: $call');
+          if (!text.contains(call)) continue;
+          if (call == 'requestPermissionExtend' && file.path == requester) {
+            requests++;
+          } else {
+            offenders.add('${file.path}: $call');
+          }
         }
       }
       expect(offenders, isEmpty);
+      expect(requests, 1);
+    });
+
+    test('the_request_is_made_only_after_the_explanation', () {
+      // `requestAfterExplanation` is defined once and called once, by the dialog that
+      // explains first and returns early on "Not now".
+      var mentions = 0;
+      for (final file in Directory('lib').listSync(recursive: true)) {
+        if (file is! File || !file.path.endsWith('.dart')) continue;
+        mentions += 'requestAfterExplanation('
+            .allMatches(file.readAsStringSync())
+            .length;
+      }
+      expect(mentions, 2);
     });
   });
 

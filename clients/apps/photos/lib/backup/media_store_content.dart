@@ -1,0 +1,128 @@
+import 'dart:typed_data';
+
+import 'library_identity.dart';
+import 'library_source.dart';
+import 'media_store_bridge.dart';
+
+/// The identity no longer names the item it was made for: its volume is gone
+/// ([IdentityCurrency.unavailable]) or listed under another version
+/// ([IdentityCurrency.stale]), so its id may be another file. Nothing was
+/// read, or the read stopped; the item is for the next scan to find again.
+final class LibraryIdentityNotCurrent implements Exception {
+  /// A refusal because the identity is [currency].
+  const LibraryIdentityNotCurrent(this.currency);
+
+  /// Stale or unavailable, never current.
+  final IdentityCurrency currency;
+
+  @override
+  String toString() => 'LibraryIdentityNotCurrent';
+}
+
+/// The store would not give the item's original bytes, so backing it up would
+/// store something other than what the person took (an image without its
+/// location metadata). Nothing was read.
+final class LibraryOriginalUnavailable implements Exception {
+  /// The fixed-code refusal.
+  const LibraryOriginalUnavailable();
+
+  @override
+  String toString() => 'LibraryOriginalUnavailable';
+}
+
+/// Reads a backup resource's bytes on Android (mobile-apps 12.2) through its
+/// own volume's content, only while its identity is current.
+///
+/// * The identity is parsed as the Android tuple, never as a bare id; the
+///   volume must be listed under the identity's version before anything is
+///   opened, the native side checks the version again as it opens, and a
+///   version that moves while reading stops the stream with
+///   [LibraryIdentityNotCurrent] instead of finishing on bytes of another
+///   file.
+/// * The bytes pass through untouched, in chunks of [chunkSize]. The handle is
+///   closed however the stream ends, including when the reader cancels.
+/// * Android has the resources `photo` and `video`; a Live Photo's video or a
+///   RAW alternate does not exist here ([LibraryOpenUnsupported]).
+/// * Failures carry only the runtime type of what was thrown.
+final class MediaStoreContent {
+  /// Content over [_bridge], read [chunkSize] bytes at a time.
+  MediaStoreContent(this._bridge, {this.chunkSize = 256 * 1024})
+    : assert(chunkSize > 0, 'chunkSize must be positive');
+
+  final MediaStoreBridge _bridge;
+
+  /// The most bytes one native read returns.
+  final int chunkSize;
+
+  /// The bytes of [resource] of the asset named [localId] (an
+  /// [AndroidMediaIdentity.canonical]).
+  Stream<List<int>> open(String localId, String resource) async* {
+    final video = switch (resource) {
+      'photo' => false,
+      'video' => true,
+      _ => throw const LibraryOpenUnsupported(),
+    };
+    final AndroidMediaIdentity identity;
+    try {
+      identity = LibraryIdentity.parse(
+        localId,
+        platform: LibraryPlatform.android,
+      ) as AndroidMediaIdentity;
+    } on Object catch (cause) {
+      throw LibraryPlatformFailed(cause.runtimeType.toString());
+    }
+    final listed = await _guard(_bridge.volumes);
+    final version = listed
+        .where((v) => v.name == identity.volume)
+        .map((v) => v.version)
+        .firstOrNull;
+    final currency = identity.currency(version);
+    if (currency != IdentityCurrency.current) {
+      throw LibraryIdentityNotCurrent(currency);
+    }
+    final opened = await _guard(
+      () => _bridge.open(
+        volume: identity.volume,
+        version: identity.version,
+        mediaId: int.parse(identity.mediaId),
+        video: video,
+      ),
+    );
+    final int handle;
+    switch (opened) {
+      case MediaStoreOpenVolumeChanged():
+        throw const LibraryIdentityNotCurrent(IdentityCurrency.stale);
+      case MediaStoreOriginalUnavailable():
+        throw const LibraryOriginalUnavailable();
+      case MediaStoreOpened(handle: final h):
+        handle = h;
+    }
+    try {
+      while (true) {
+        final Uint8List? chunk = await _guard(
+          () => _bridge.read(handle, max: chunkSize),
+        );
+        if (chunk == null) {
+          throw const LibraryIdentityNotCurrent(IdentityCurrency.stale);
+        }
+        if (chunk.isEmpty) return;
+        yield chunk;
+      }
+    } finally {
+      try {
+        await _bridge.close(handle);
+      } on Object {
+        // The read's own outcome is what the caller needs; a handle that will
+        // not close is released with the engine.
+      }
+    }
+  }
+
+  Future<T> _guard<T>(Future<T> Function() call) async {
+    try {
+      return await call();
+    } on Object catch (cause) {
+      throw LibraryPlatformFailed(cause.runtimeType.toString());
+    }
+  }
+}
