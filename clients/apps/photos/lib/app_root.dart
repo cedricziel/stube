@@ -17,6 +17,7 @@ import 'photos_library_thumbnail_loader.dart';
 import 'photos_search_gate.dart';
 import 'photos_search_offer.dart';
 import 'photos_search_screen.dart';
+import 'photos_send_copy.dart';
 import 'signed_in_screen.dart';
 
 /// What Photos asks the server for when it signs in: its own claimed callback and the scopes of
@@ -205,6 +206,7 @@ class AppRoot extends StatefulWidget {
     this.selectionAfterWrite,
     this.storedServerGone,
     this.now,
+    this.sendCopy,
     this.libraryContentBuilder,
     super.key,
   });
@@ -248,6 +250,10 @@ class AppRoot extends StatefulWidget {
   /// list when null.
   @visibleForTesting
   final bool Function(Uri origin)? storedServerGone;
+
+  /// Sends a copy of a Library original through the system share sheet; the platform sheets
+  /// when null, and a test passes one with a fake sheet.
+  final PhotosSendCopyService? sendCopy;
 
   /// Clock used by session-scoped owner album retry deadlines.
   final DateTime Function()? now;
@@ -358,6 +364,10 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
 
   /// The one browser sign-in at a time. Reaching its commit point holds every competing action
   /// ([_saving]) until the sign-in is kept.
+  late final PhotosSendCopyService _sendCopy =
+      widget.sendCopy ??
+      PhotosSendCopyService(sharer: const SharePlusCopySharer());
+
   late final SignInFlow _flow = SignInFlow(
     generation: () => _choice,
     hold: _setSaving,
@@ -1994,6 +2004,7 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
             ),
         now: widget.now,
       ),
+      sendCopy: _sendCopy,
       createPreviewClient: ({required session, required isCurrent}) =>
           OwnerAlbumContentsClient(
             session: session,

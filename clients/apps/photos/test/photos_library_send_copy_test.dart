@@ -1,0 +1,489 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+import 'dart:typed_data';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:photos/photos_library_month_loader.dart';
+import 'package:photos/photos_library_screen.dart';
+import 'package:photos/photos_library_thumbnail_loader.dart';
+import 'package:photos/photos_send_copy.dart';
+import 'package:stube_core/stube_core.dart';
+import 'package:stube_ui/stube_ui.dart';
+
+import 'support/app_fixture.dart';
+import 'support/send_copy_fixture.dart';
+
+const _assetUuid = '018f0f3e-8b2a-7c11-9a4d-000000000001';
+const _thumbnailPath = '/api/photos/v1/assets/$_assetUuid/thumbnail/preview';
+const _originalPath = '/api/photos/v1/assets/$_assetUuid/original';
+
+final _pixel = Uint8List.fromList(
+  base64.decode(
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA'
+    '60e6kgAAAABJRU5ErkJggg==',
+  ),
+);
+
+/// An original that starts like a JPEG and carries location-looking bytes, so a send that
+/// re-encoded or stripped it would differ.
+final _original = Uint8List.fromList([
+  0xFF,
+  0xD8,
+  0xFF,
+  0xE1,
+  ...ascii.encode('Exif\u0000\u0000GPSLatitude=48.1;GPSLongitude=11.5'),
+  for (var i = 0; i < 2000; i++) i % 251,
+  0xFF,
+  0xD9,
+]);
+
+final _item = PhotosTimelineBucketItem.fromJson({
+  'archived': false,
+  'favourite': false,
+  'has_motion': false,
+  'id': 'stube:photos:asset:$_assetUuid',
+  'kind': 'photo',
+  'taken_local': '2026-04-05T23:30:00',
+  'thumb_v': 'revision-1',
+});
+
+void main() {
+  late Directory work;
+  late Directory root;
+  late FakeSharer sharer;
+  late PhotosSendCopyService service;
+  late List<http.BaseRequest> requests;
+  late Future<http.StreamedResponse> Function(http.BaseRequest) original;
+  var active = true;
+  var reauthentications = 0;
+
+  setUp(() async {
+    work = await Directory.systemTemp.createTemp('photos-send-copy-viewer');
+    root = Directory('${work.path}/tmp')..createSync();
+    sharer = FakeSharer();
+    service = PhotosSendCopyService(
+      sharer: sharer,
+      tempRoot: () async => root,
+      sweepsShareCache: false,
+    );
+    requests = [];
+    active = true;
+    reauthentications = 0;
+    original = (_) async => http.StreamedResponse(Stream.value(_original), 200);
+  });
+
+  tearDown(() => work.delete(recursive: true));
+
+  http.Client transport() => MockClient.streaming((request, _) async {
+    requests.add(request);
+    if (request.url.path == _originalPath) return original(request);
+    return http.StreamedResponse(Stream.value(_pixel), 200);
+  });
+
+  Future<void> open(
+    WidgetTester tester, {
+    PhotosSendCopyService? sendCopy,
+    bool withSendCopy = true,
+  }) async {
+    final session = await real(tester, () => sendCopySession(work));
+    final client = transport();
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: StubeTheme.light(),
+        home: Scaffold(
+          body: PhotosLibraryScreen(
+            session: session,
+            createLoader: (account) => PhotosLibraryMonthLoader(
+              readBuckets: () async => PhotosTimelineBucketList.fromJson({
+                'buckets': [
+                  {'count': 1, 'etag': 'etag-april', 'key': '2026-04'},
+                ],
+              }),
+              readMonth: (_) async => PhotosTimelineBucketContents.fromJson({
+                'items': [
+                  {
+                    'archived': false,
+                    'favourite': false,
+                    'has_motion': false,
+                    'id': _item.id,
+                    'kind': 'photo',
+                    'taken_local': _item.takenLocal,
+                    'thumb_v': _item.thumbV,
+                  },
+                ],
+              }),
+              isSessionCurrent: () => active,
+              refreshGeneration: () => 1,
+            ),
+            isSessionActive: (_) => active,
+            createThumbnailLoader: (account, _) => PhotosLibraryThumbnailLoader(
+              accountKey: account.record.accountId,
+              fetch: ({
+                required assetId,
+                required thumbV,
+                required transfer,
+                required canSendRequest,
+              }) async => Stream<List<int>>.value(_pixel),
+            ),
+            createPreviewClient: ({required session, required isCurrent}) =>
+                OwnerAlbumContentsClient(
+                  session: session,
+                  httpClient: client,
+                  isCurrent: () => active && isCurrent(),
+                  onAuthenticationFailure: (_) async {},
+                  endSessionOnAuthenticationFailure: false,
+                ),
+            sendCopy: withSendCopy ? (sendCopy ?? service) : null,
+            onReauthenticate: () => reauthentications++,
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(ValueKey('photos-library-item-${_item.id}')));
+    await settleOrFail(
+      tester,
+      done: () =>
+          find.text('Still preview').evaluate().isNotEmpty &&
+          find.byType(StubeLoading).evaluate().isEmpty,
+      what: 'the still preview to show its image',
+    );
+  }
+
+  int originalRequests() =>
+      requests.where((r) => r.url.path == _originalPath).length;
+
+  Future<void> choose(WidgetTester tester) async {
+    await tester.tap(find.byTooltip('Send copy'));
+    await tester.pump();
+    await tester.tap(find.byKey(const ValueKey('photos-send-copy-confirm')));
+    await tester.pump();
+  }
+
+  final warning = find.textContaining('where and when the photo was taken');
+
+  testWidgets('viewer_without_a_send_copy_service_has_no_send_copy_action', (
+    tester,
+  ) async {
+    await open(tester, withSendCopy: false);
+    await tester.pumpAndSettle();
+
+    expect(find.text('Still preview'), findsOneWidget);
+    expect(find.byTooltip('Send copy'), findsNothing);
+  });
+
+  testWidgets(
+    'send_copy_shows_the_location_warning_before_any_original_is_fetched',
+    (tester) async {
+      await open(tester);
+
+      await tester.tap(find.byTooltip('Send copy'));
+      await tester.pump();
+
+      expect(warning, findsOneWidget);
+      expect(find.textContaining('original file, unchanged'), findsOneWidget);
+      expect(originalRequests(), 0);
+      expect(sharer.shared, isEmpty);
+      // The action is not offered a second time while the question is open.
+      expect(
+        tester
+            .widget<IconButton>(
+              find.byKey(const ValueKey('photos-library-still-send-copy')),
+            )
+            .onPressed,
+        isNull,
+      );
+
+      await tester.tap(find.byKey(const ValueKey('photos-send-copy-back')));
+      await tester.pump();
+
+      expect(warning, findsNothing);
+      expect(originalRequests(), 0);
+      expect(sharer.shared, isEmpty);
+    },
+  );
+
+  testWidgets(
+    'send_copy_after_agreeing_shares_the_original_bytes_and_cleans_up',
+    (tester) async {
+      await open(tester);
+
+      await choose(tester);
+      await settleOrFail(
+        tester,
+        done: () => sharer.shared.isNotEmpty,
+        what: 'the share sheet to open',
+      );
+      await settleOrFail(
+        tester,
+        done: () => find
+            .byKey(const ValueKey('photos-send-copy-panel'))
+            .evaluate()
+            .isEmpty,
+        what: 'the send to end',
+      );
+
+      final offered = sharer.shared.single;
+      expect(offered.bytes, _original);
+      expect(offered.file.mimeType, 'image/jpeg');
+      expect(File(offered.file.path).existsSync(), isFalse);
+      expect(Directory('${root.path}/stube-send-copy').listSync(), isEmpty);
+      expect(originalRequests(), 1);
+      final fetched = requests.firstWhere((r) => r.url.path == _originalPath);
+      expect(fetched.headers['authorization'], 'Bearer $accessToken');
+      expect(fetched.url.queryParameters, isEmpty);
+      expect(find.text('Still preview'), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('photos-send-copy-dismiss')),
+        findsNothing,
+      );
+    },
+  );
+
+  testWidgets(
+    'send_copy_cancel_while_preparing_shares_nothing_and_deletes_the_file',
+    (tester) async {
+      final body = StreamController<List<int>>();
+      original = (_) async => http.StreamedResponse(body.stream, 200);
+      addTearDown(() => unawaited(body.close()));
+      await open(tester);
+
+      await choose(tester);
+      body.add(_original.sublist(0, 500));
+      await settleOrFail(
+        tester,
+        done: () => originalRequests() == 1,
+        what: 'the original to be requested',
+      );
+      expect(find.text('Preparing a copy of the original'), findsOneWidget);
+
+      await tester.tap(find.byKey(const ValueKey('photos-send-copy-cancel')));
+      await settleOrFail(
+        tester,
+        done: () =>
+            !Directory('${root.path}/stube-send-copy').existsSync() ||
+            Directory('${root.path}/stube-send-copy').listSync().isEmpty,
+        what: 'the partial file to be deleted',
+      );
+
+      expect(find.text('Preparing a copy of the original'), findsNothing);
+      expect(sharer.shared, isEmpty);
+      expect(find.byTooltip('Send copy'), findsOneWidget);
+    },
+  );
+
+  testWidgets('send_copy_failure_says_so_and_never_sends_a_smaller_rendition', (
+    tester,
+  ) async {
+    original = (_) async => http.StreamedResponse(
+      Stream.value(
+        utf8.encode(
+          '{"type":"urn:stube:problem:internal","title":"x","status":500}',
+        ),
+      ),
+      500,
+      headers: {'content-type': 'application/problem+json'},
+    );
+    await open(tester);
+    final thumbnailsBefore = requests
+        .where((r) => r.url.path == _thumbnailPath)
+        .length;
+
+    await choose(tester);
+    await settleOrFail(
+      tester,
+      done: () => find
+          .byKey(const ValueKey('photos-send-copy-dismiss'))
+          .evaluate()
+          .isNotEmpty,
+      what: 'the failure to show',
+    );
+
+    expect(find.textContaining('Nothing was shared'), findsOneWidget);
+    expect(sharer.shared, isEmpty);
+    expect(originalRequests(), 1);
+    expect(
+      requests.where((r) => r.url.path == _thumbnailPath).length,
+      thumbnailsBefore,
+    );
+
+    await tester.tap(find.byKey(const ValueKey('photos-send-copy-dismiss')));
+    await tester.pump();
+    expect(find.textContaining('Nothing was shared'), findsNothing);
+  });
+
+  testWidgets(
+    'send_copy_for_an_original_that_is_gone_keeps_the_viewer_and_says_so',
+    (tester) async {
+      original = (_) async => http.StreamedResponse(
+        Stream.value(
+          utf8.encode(
+            '{"type":"urn:stube:problem:not-found","title":"x","status":404}',
+          ),
+        ),
+        404,
+        headers: {'content-type': 'application/problem+json'},
+      );
+      await open(tester);
+
+      await choose(tester);
+      await settleOrFail(
+        tester,
+        done: () => find
+            .textContaining('not available right now')
+            .evaluate()
+            .isNotEmpty,
+        what: 'the unavailable message',
+      );
+
+      expect(sharer.shared, isEmpty);
+      expect(find.text('Still preview'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'send_copy_sign_in_required_leaves_the_viewer_and_asks_to_sign_in',
+    (tester) async {
+      original = (_) async => http.StreamedResponse(
+        Stream.value(
+          utf8.encode(
+            '{"type":"urn:stube:problem:unauthenticated","title":"x","status":401}',
+          ),
+        ),
+        401,
+        headers: {'content-type': 'application/problem+json'},
+      );
+      await open(tester);
+
+      await choose(tester);
+      await settleOrFail(
+        tester,
+        done: () => find.text('Still preview').evaluate().isEmpty,
+        what: 'the viewer to close',
+      );
+
+      expect(sharer.shared, isEmpty);
+      expect(Directory('${root.path}/stube-send-copy').listSync(), isEmpty);
+    },
+  );
+
+  testWidgets(
+    'send_copy_leaving_the_viewer_while_preparing_shares_nothing_and_deletes_the_file',
+    (tester) async {
+      final body = StreamController<List<int>>();
+      original = (_) async => http.StreamedResponse(body.stream, 200);
+      addTearDown(() => unawaited(body.close()));
+      await open(tester);
+      await choose(tester);
+      body.add(_original.sublist(0, 500));
+      await settleOrFail(
+        tester,
+        done: () => originalRequests() == 1,
+        what: 'the original to be requested',
+      );
+
+      await tester.tap(find.byTooltip('Back to Library'));
+      await tester.pumpAndSettle();
+      body.add(_original.sublist(500));
+      unawaited(body.close());
+      await elapse(tester);
+
+      expect(find.text('Still preview'), findsNothing);
+      expect(sharer.shared, isEmpty);
+      expect(Directory('${root.path}/stube-send-copy').listSync(), isEmpty);
+    },
+  );
+
+  testWidgets(
+    'send_copy_account_change_while_preparing_shares_nothing_and_deletes_the_file',
+    (tester) async {
+      final body = StreamController<List<int>>();
+      original = (_) async => http.StreamedResponse(body.stream, 200);
+      addTearDown(() => unawaited(body.close()));
+      await open(tester);
+      await choose(tester);
+      body.add(_original.sublist(0, 500));
+      await settleOrFail(
+        tester,
+        done: () => originalRequests() == 1,
+        what: 'the original to be requested',
+      );
+
+      active = false;
+      body.add(_original.sublist(500));
+      unawaited(body.close());
+      await elapse(tester);
+
+      expect(sharer.shared, isEmpty);
+      expect(Directory('${root.path}/stube-send-copy').listSync(), isEmpty);
+    },
+  );
+
+  testWidgets(
+    'send_copy_dismissed_sheet_leaves_nothing_behind_and_no_message',
+    (tester) async {
+      sharer.outcome = PhotosCopyShareOutcome.dismissed;
+      await open(tester);
+
+      await choose(tester);
+      await settleOrFail(
+        tester,
+        done: () =>
+            sharer.shared.isNotEmpty &&
+            find
+                .byKey(const ValueKey('photos-send-copy-panel'))
+                .evaluate()
+                .isEmpty,
+        what: 'the sheet to close',
+      );
+
+      expect(Directory('${root.path}/stube-send-copy').listSync(), isEmpty);
+      expect(find.textContaining('Nothing was shared'), findsNothing);
+    },
+  );
+
+  testWidgets(
+    'send_copy_removes_a_leftover_from_an_earlier_run_before_preparing_a_copy',
+    (tester) async {
+      final stale = Directory('${root.path}/stube-send-copy/left-behind')
+        ..createSync(recursive: true);
+      File('${stale.path}/Photo.jpg').writeAsBytesSync([1, 2, 3]);
+      await real(
+        tester,
+        () => Future<void>.delayed(const Duration(milliseconds: 20)),
+      );
+      await open(
+        tester,
+        sendCopy: _EagerSweep(sharer: sharer, root: root),
+      );
+      expect(
+        stale.existsSync(),
+        isTrue,
+        reason: 'opening the viewer touches no storage',
+      );
+
+      await choose(tester);
+      await settleOrFail(
+        tester,
+        done: () => sharer.shared.isNotEmpty,
+        what: 'the sheet to open',
+      );
+
+      expect(stale.existsSync(), isFalse);
+    },
+  );
+}
+
+/// A service whose sweep treats every leftover as old, so a test need not wait an hour.
+class _EagerSweep extends PhotosSendCopyService {
+  _EagerSweep({required super.sharer, required Directory root})
+    : super(tempRoot: () async => root, sweepsShareCache: false);
+
+  @override
+  Future<void> sweep({Duration age = photosSendCopySweepAge}) =>
+      super.sweep(age: Duration.zero);
+}

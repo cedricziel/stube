@@ -44,6 +44,10 @@ final class ThumbnailTransfer {
   /// Whether [cancel] was called.
   bool get isCancelled => _abort.isCompleted;
 
+  /// Completes when [cancel] is called, so a reader waiting on a stalled body can stop
+  /// waiting at once. Never errors.
+  Future<void> get cancelled => _abort.future;
+
   /// Completes once the call has settled and no HTTP request or response of
   /// this call is open at the transport: never sent, send failed or aborted,
   /// or the body done, errored, or cancelled at its source. Never errors.
@@ -248,21 +252,53 @@ class OwnerAlbumContentsClient {
     bool Function()? canSendRequest,
     bool Function()? isFresh,
     ThumbnailTransfer? transfer,
+  }) => _openAssetStream(
+    assetId: assetId,
+    open: (api, id) =>
+        api.getAssetThumbnail(id: id, variant: variant, v: version),
+    canSendRequest: canSendRequest,
+    isFresh: isFresh,
+    transfer: transfer,
+  );
+
+  /// Opens the authenticated stream of an owner asset's original file, byte
+  /// for byte as the server stores it (metadata included).
+  ///
+  /// The whole file is requested once, with no range and never a smaller
+  /// rendition in its place; a failure is the caller's to report. Staleness,
+  /// cancellation and the send guards behave as for [getAssetThumbnail].
+  Future<Stream<List<int>>> getAssetOriginal({
+    required String assetId,
+    bool Function()? canSendRequest,
+    bool Function()? isFresh,
+    ThumbnailTransfer? transfer,
+  }) => _openAssetStream(
+    assetId: assetId,
+    open: (api, id) => api.getAssetOriginal(id: id),
+    canSendRequest: canSendRequest,
+    isFresh: isFresh,
+    transfer: transfer,
+  );
+
+  Future<Stream<List<int>>> _openAssetStream({
+    required String assetId,
+    required Future<Stream<List<int>>> Function(PhotosApi api, String id) open,
+    required bool Function()? canSendRequest,
+    required bool Function()? isFresh,
+    required ThumbnailTransfer? transfer,
   }) async {
     if (transfer == null) {
-      return _openThumbnail(
+      return _openStream(
         assetId: assetId,
-        variant: variant,
-        version: version,
+        open: open,
         canSendRequest: canSendRequest,
         isFresh: isFresh,
       );
     }
     try {
-      return await _openThumbnail(
+      return await _openStream(
         assetId: assetId,
-        variant: variant,
-        version: version,
+        open: open,
         canSendRequest: canSendRequest,
         isFresh: () => !transfer.isCancelled && (isFresh?.call() ?? true),
         transfer: transfer,
@@ -272,10 +308,9 @@ class OwnerAlbumContentsClient {
     }
   }
 
-  Future<Stream<List<int>>> _openThumbnail({
+  Future<Stream<List<int>>> _openStream({
     required String assetId,
-    required String variant,
-    required String? version,
+    required Future<Stream<List<int>>> Function(PhotosApi api, String id) open,
     required bool Function()? canSendRequest,
     required bool Function()? isFresh,
     ThumbnailTransfer? transfer,
@@ -289,9 +324,10 @@ class OwnerAlbumContentsClient {
         canSendRequest: canSendRequest,
         transfer: transfer,
       );
-      stream = await PhotosApi(
-        _client(transport: requestTransport, isFresh: isFresh),
-      ).getAssetThumbnail(id: localId, variant: variant, v: version);
+      stream = await open(
+        PhotosApi(_client(transport: requestTransport, isFresh: isFresh)),
+        localId,
+      );
     } on Object {
       if (!endSessionOnAuthenticationFailure ||
           (transfer?.isCancelled ?? false)) {
