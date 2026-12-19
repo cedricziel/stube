@@ -3,7 +3,9 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:stube_api/stube_api.dart' show StubeProblem;
 import 'package:stube_module/module_web_view.dart';
+import 'package:stube_module/stube_module.dart' show ObjectRef;
 import 'package:webview_flutter/webview_flutter.dart';
 
 import 'support/host_webview_platform.dart';
@@ -25,8 +27,21 @@ void main() {
   late List<String> navigations;
   late List<Uri> opened;
 
-  Map<String, Object?> manifestFor({String bundleContract = '^1.1'}) => {
-    ...manifestJson([manifestModule('files', bundleContract: bundleContract)]),
+  Map<String, Object?> manifestFor({
+    String bundleContract = '^1.1',
+    List<Map<String, Object?>> others = const [],
+    List<Map<String, String>> openWith = const [
+      {'mime': '*/*', 'route': '/files/file/{id}'},
+    ],
+  }) => {
+    ...manifestJson([
+      manifestModule(
+        'files',
+        bundleContract: bundleContract,
+        openWith: openWith,
+      ),
+      ...others,
+    ]),
     'import_map': {
       'imports': {'svelte': '/assets/rt/svelte-abc.js'},
     },
@@ -37,6 +52,8 @@ void main() {
     Duration closeAnswerTimeout = const Duration(seconds: 5),
     void Function(String)? onTitle,
     void Function(String, ToastKind)? onToast,
+    Future<List<ObjectRef>> Function(List<String> ids)? resolve,
+    ModuleProgressSink? progress,
   }) => ModuleWebViewHost(
     moduleId: 'files',
     expectedAccountId: fixtureAccountId,
@@ -54,6 +71,8 @@ void main() {
         navigations.add('$path replace=$replace'),
     onTitle: onTitle,
     onToast: onToast,
+    resolveObjects: resolve,
+    progress: progress,
     mountTimeout: mountTimeout,
     closeAnswerTimeout: closeAnswerTimeout,
   );
@@ -688,6 +707,568 @@ void main() {
     expect(host.unavailableServices, isEmpty);
   });
 
+  group('objects.open', () {
+    const fileId = 'stube:files:file:0190aa00-0000-7000-8000-000000000003';
+    const photoId = 'stube:photos:asset:0190bb00-0000-7000-8000-000000000004';
+
+    ObjectRef file({String? mime = 'text/plain', String? deepLink}) =>
+        ObjectRef(
+          id: fileId,
+          type: 'files/file',
+          mime: mime,
+          deepLink: deepLink ?? '/files/file/$fileId',
+        );
+
+    void open(int id, Object? object, {Object? mime}) => post({
+      'id': id,
+      'method': 'objects.open',
+      'args': {'object': object, 'mime': mime, 'newWindow': false},
+    });
+
+    const pushPrefix = 'window.__stubeBridgePush("route", ';
+
+    /// The route pushes the page was sent, in order.
+    List<String> routes() => [
+      for (final script in page.scripts)
+        if (script.startsWith(pushPrefix))
+          (jsonDecode(script.substring(pushPrefix.length, script.length - 1))
+                  as Map)['path']!
+              as String,
+    ];
+
+    test('opens_a_file_in_the_viewer_and_back_returns_to_the_folder', () async {
+      final asked = <List<String>>[];
+      final host = make(
+        resolve: (ids) async {
+          asked.add(ids);
+          return [file()];
+        },
+      );
+      await mount(host);
+
+      open(3, fileId, mime: 'application/pdf');
+      await settle();
+
+      // The page's media type is a hint the app ignores: the server says what
+      // the object is.
+      expect(asked, [
+        [fileId],
+      ]);
+      expect(
+        reply('{"id":3}'),
+        'window.__stubeBridgeReply(3, {"result":null})',
+      );
+      // The app records the step as it does for the module's own navigation,
+      // and the page shows the viewer.
+      expect(navigations, ['/file/$fileId replace=false']);
+      expect(routes(), ['/file/$fileId']);
+      expect(host.unavailableServices, isEmpty);
+
+      // Back is the app's gesture: the module hears it as any route change.
+      await host.routeChanged('/folder/stube:files:folder:2');
+      expect(routes(), ['/file/$fileId', '/folder/stube:files:folder:2']);
+    });
+
+    test('a_ref_the_page_supplies_is_never_trusted', () async {
+      manifest = manifestFor(
+        others: [
+          manifestModule(
+            'photos',
+            openWith: [
+              {'mime': 'image/*', 'route': '/photos/asset/{id}'},
+            ],
+          ),
+        ],
+      );
+      final asked = <List<String>>[];
+      final host = make(
+        resolve: (ids) async {
+          asked.add(ids);
+          return [file(mime: 'image/png')];
+        },
+      );
+      await mount(host);
+
+      // The page claims a deep link into another module and a photo's type.
+      open(3, {
+        'id': fileId,
+        'type': 'photos/asset',
+        'mime': 'image/png',
+        'deepLink': '/photos/asset/$photoId',
+      }, mime: 'image/png');
+      await settle();
+
+      expect(asked, [
+        [fileId],
+      ]);
+      // Photos handles `image/*`, but only this module's viewer is chosen.
+      expect(navigations, ['/file/$fileId replace=false']);
+      expect(routes(), ['/file/$fileId']);
+      expect(reply('{"id":3}'), contains('"result":null'));
+    });
+
+    test('an_object_the_household_cannot_see_opens_nothing', () async {
+      final host = make(resolve: (ids) async => []);
+      await mount(host);
+
+      open(3, fileId);
+      await settle();
+
+      expect(reply('{"id":3}'), contains('"not-found"'));
+      expect(navigations, isEmpty);
+      expect(routes(), isEmpty);
+    });
+
+    test('a_lookup_the_server_rejects_as_invalid_is_not_found', () async {
+      final host = make(
+        resolve: (ids) async => throw StubeProblem(
+          type: 'urn:stube:problem:validation',
+          title: 'Invalid',
+          detail: 'bearer secret-token for $fileId',
+          status: 400,
+        ),
+      );
+      await mount(host);
+
+      open(3, fileId);
+      await settle();
+
+      expect(reply('{"id":3}'), contains('"not-found"'));
+      expect(page.scripts.join(), isNot(contains('secret-token')));
+      expect(navigations, isEmpty);
+    });
+
+    test('a_failing_lookup_answers_failed_without_its_detail', () async {
+      final host = make(
+        resolve: (ids) async => throw StubeProblem(
+          type: 'urn:stube:problem:internal',
+          title: 'Boom',
+          detail: 'bearer secret-token',
+          status: 500,
+        ),
+      );
+      await mount(host);
+
+      open(3, fileId);
+      await settle();
+
+      expect(reply('{"id":3}'), contains('"failed"'));
+      expect(page.scripts.join(), isNot(contains('secret-token')));
+      expect(navigations, isEmpty);
+      expect(routes(), isEmpty);
+    });
+
+    test('an_object_of_another_module_is_not_opened_here', () async {
+      manifest = manifestFor(others: [manifestModule('photos')]);
+      final host = make(
+        resolve: (ids) async => [
+          const ObjectRef(
+            id: photoId,
+            type: 'photos/asset',
+            deepLink: '/photos/asset/$photoId',
+          ),
+        ],
+      );
+      await mount(host);
+
+      open(3, photoId);
+      await settle();
+
+      expect(reply('{"id":3}'), contains('"unsupported"'));
+      expect(navigations, isEmpty);
+      expect(routes(), isEmpty);
+      expect(host.state, ModuleWebViewState.mounted);
+    });
+
+    test('a_deep_link_that_climbs_out_of_the_module_is_refused', () async {
+      final host = make(
+        resolve: (ids) async => [
+          const ObjectRef(
+            id: fileId,
+            type: 'files/folder',
+            deepLink: '/files/../photos/asset/x',
+          ),
+        ],
+      );
+      await mount(host);
+
+      open(3, fileId);
+      await settle();
+
+      expect(reply('{"id":3}'), contains('"failed"'));
+      expect(navigations, isEmpty);
+      expect(routes(), isEmpty);
+    });
+
+    test('a_handler_route_in_another_module_is_refused', () async {
+      manifest = manifestFor(
+        openWith: [
+          {'mime': '*/*', 'route': '/photos/asset/{id}'},
+        ],
+      );
+      final host = make(resolve: (ids) async => [file()]);
+      await mount(host);
+
+      open(3, fileId);
+      await settle();
+
+      expect(reply('{"id":3}'), contains('"failed"'));
+      expect(navigations, isEmpty);
+      expect(routes(), isEmpty);
+    });
+
+    test('malformed_requests_never_reach_the_lookup', () async {
+      final asked = <List<String>>[];
+      final host = make(
+        resolve: (ids) async {
+          asked.add(ids);
+          return [file()];
+        },
+      );
+      await mount(host);
+
+      var id = 3;
+      for (final object in <Object?>[
+        null,
+        7,
+        '',
+        'not-an-id',
+        'stube:files:file',
+        'stube:files:file:${'x' * 300}',
+        '/files/file/$fileId',
+        {'type': 'files/file'},
+        {'id': 7},
+        [fileId],
+      ]) {
+        open(id, object);
+        await settle();
+        expect(
+          reply('{"id":$id}'),
+          contains('"invalid-argument"'),
+          reason: '$object',
+        );
+        id++;
+      }
+
+      expect(asked, isEmpty);
+      expect(navigations, isEmpty);
+      expect(routes(), isEmpty);
+    });
+
+    test('an_open_before_the_module_mounted_is_refused', () async {
+      final asked = <List<String>>[];
+      final host = make(
+        resolve: (ids) async {
+          asked.add(ids);
+          return [file()];
+        },
+      );
+      await host.open();
+      await settle();
+
+      open(1, fileId);
+      await settle();
+
+      expect(reply('{"id":1}'), contains('"out-of-order"'));
+      expect(asked, isEmpty);
+      expect(navigations, isEmpty);
+    });
+
+    test('an_open_without_a_resolver_answers_unavailable', () async {
+      final host = make();
+      await mount(host);
+
+      open(3, fileId);
+      await settle();
+
+      expect(reply('{"id":3}'), contains('"unavailable"'));
+      expect(host.unavailableServices, {'objects.open': 1});
+      expect(navigations, isEmpty);
+    });
+
+    test('a_lookup_that_ends_after_the_session_ended_opens_nothing', () async {
+      final answer = Completer<List<ObjectRef>>();
+      final host = make(resolve: (ids) => answer.future);
+      await mount(host);
+
+      open(3, fileId);
+      await settle();
+      await handoff.end();
+      await settle();
+      answer.complete([file()]);
+      await settle();
+
+      expect(host.state, ModuleWebViewState.ended);
+      expect(navigations, isEmpty);
+      expect(routes(), isEmpty);
+    });
+
+    test('a_lookup_that_ends_after_dispose_opens_nothing', () async {
+      final answer = Completer<List<ObjectRef>>();
+      final host = make(resolve: (ids) => answer.future);
+      await mount(host);
+
+      open(3, fileId);
+      await settle();
+      host.dispose();
+      answer.complete([file()]);
+      await settle();
+
+      expect(navigations, isEmpty);
+      expect(routes(), isEmpty);
+    });
+  });
+
+  test('bridge_progress_reaches_the_sink_with_a_valid_state', () async {
+    final sink = _Sink();
+    final host = make(progress: sink);
+    await mount(host);
+
+    // The bytes the real Files bundle posts (web/e2e/files.test.ts).
+    post({
+      'id': 3,
+      'method': 'progress',
+      'args': {
+        'taskId': 'files-upload',
+        'state': {
+          'label': 'Uploading 2 files',
+          'done': 2097152,
+          'total': 4194304,
+        },
+      },
+    });
+    post({
+      'id': 4,
+      'method': 'progress',
+      'args': {
+        'taskId': 'files-upload',
+        'state': {
+          'label': 'Uploading 2 files',
+          'done': 4194304,
+          'total': 4194304,
+        },
+      },
+    });
+    post({
+      'id': 5,
+      'method': 'progress',
+      'args': {'taskId': 'files-upload', 'state': null},
+    });
+    // A whole number a JSON number may carry as a double, and an unknown size.
+    post({
+      'id': 6,
+      'method': 'progress',
+      'args': {
+        'taskId': 'scan',
+        'state': {'label': 'Scanning', 'done': 3.0, 'total': null},
+      },
+    });
+    await settle();
+
+    expect(sink.calls, [
+      'files-upload Uploading 2 files 2097152/4194304',
+      'files-upload Uploading 2 files 4194304/4194304',
+      'files-upload null',
+      'scan Scanning 3/null',
+    ]);
+    for (var id = 3; id <= 6; id++) {
+      expect(reply('{"id":$id}'), contains('"result":null'), reason: '$id');
+    }
+    expect(host.unavailableServices, isEmpty);
+  });
+
+  test('malformed_progress_is_refused_and_reaches_no_row', () async {
+    final sink = _Sink();
+    final host = make(progress: sink);
+    await mount(host);
+
+    Map<String, Object?> state(Object? done, Object? total) => {
+      'taskId': 't',
+      'state': {'label': 'Uploading', 'done': done, 'total': total},
+    };
+    final bad = <Map<String, Object?>>[
+      {'taskId': '', 'state': null},
+      {'taskId': 'x' * 129, 'state': null},
+      {'taskId': 7, 'state': null},
+      {'state': null},
+      {'taskId': 't'},
+      {'taskId': 't', 'state': 'half'},
+      {'taskId': 't', 'state': <Object?>[]},
+      {
+        'taskId': 't',
+        'state': {'label': '', 'done': 1, 'total': 2},
+      },
+      {
+        'taskId': 't',
+        'state': {'label': '  ', 'done': 1, 'total': 2},
+      },
+      {
+        'taskId': 't',
+        'state': {'label': 'x' * 201, 'done': 1, 'total': 2},
+      },
+      {
+        'taskId': 't',
+        'state': {'done': 1, 'total': 2},
+      },
+      state(-1, 2),
+      state(0.5, 2),
+      state('1', 2),
+      state(null, 2),
+      state(1, -2),
+      state(1, 2.5),
+      state(1, '2'),
+      state(1e300, 2),
+    ];
+    for (var i = 0; i < bad.length; i++) {
+      post({'id': 100 + i, 'method': 'progress', 'args': bad[i]});
+    }
+    await settle();
+
+    expect(sink.calls, isEmpty);
+    for (var i = 0; i < bad.length; i++) {
+      expect(
+        reply('{"id":${100 + i}}'),
+        contains('"invalid-argument"'),
+        reason: '${bad[i]}',
+      );
+    }
+    expect(host.unavailableServices, isEmpty);
+  });
+
+  test('a_page_cannot_run_more_than_sixteen_tasks', () async {
+    final sink = _Sink();
+    final host = make(progress: sink);
+    await mount(host);
+
+    for (var i = 0; i < 17; i++) {
+      post({
+        'id': 100 + i,
+        'method': 'progress',
+        'args': {
+          'taskId': 'task-$i',
+          'state': {'label': 'Task $i', 'done': 1, 'total': 9},
+        },
+      });
+    }
+    // A running task still updates, and a task that ended makes room.
+    post({
+      'id': 200,
+      'method': 'progress',
+      'args': {
+        'taskId': 'task-3',
+        'state': {'label': 'Task 3', 'done': 2, 'total': 9},
+      },
+    });
+    post({
+      'id': 201,
+      'method': 'progress',
+      'args': {'taskId': 'task-4', 'state': null},
+    });
+    post({
+      'id': 202,
+      'method': 'progress',
+      'args': {
+        'taskId': 'task-16',
+        'state': {'label': 'Task 16', 'done': 1, 'total': 9},
+      },
+    });
+    await settle();
+
+    expect(reply('{"id":116}'), contains('"invalid-argument"'));
+    expect(reply('{"id":200}'), contains('"result":null'));
+    expect(reply('{"id":202}'), contains('"result":null'));
+    expect(sink.calls.where((c) => c.startsWith('task-16')), hasLength(1));
+    expect(sink.calls, hasLength(19));
+  });
+
+  test('progress_before_the_session_is_checked_is_out_of_order', () async {
+    final sink = _Sink();
+    final host = make(progress: sink);
+    await host.open();
+    await settle();
+
+    post({
+      'id': 1,
+      'method': 'progress',
+      'args': {
+        'taskId': 't',
+        'state': {'label': 'Uploading', 'done': 1, 'total': 2},
+      },
+    });
+    await settle();
+
+    expect(sink.calls, isEmpty);
+    expect(reply('{"id":1}'), contains('"out-of-order"'));
+  });
+
+  test('progress_without_a_sink_answers_unavailable', () async {
+    final host = make();
+    await mount(host);
+
+    post({
+      'id': 3,
+      'method': 'progress',
+      'args': {
+        'taskId': 'files-upload',
+        'state': {'label': 'Uploading', 'done': 1, 'total': 2},
+      },
+    });
+    await settle();
+
+    expect(reply('{"id":3}'), contains('"unavailable"'));
+    expect(host.unavailableServices, {'progress': 1});
+  });
+
+  test('a_page_that_ends_leaves_no_rows', () async {
+    final store = ModuleProgressStore(householdId: fixtureHouseholdId);
+    addTearDown(store.dispose);
+    final host = make(
+      mountTimeout: const Duration(milliseconds: 20),
+      progress: store.openSource(
+        moduleId: 'files',
+        householdId: fixtureHouseholdId,
+      ),
+    );
+    await host.open();
+    await settle();
+    await verifySession();
+    const upload = {
+      'taskId': 'files-upload',
+      'state': {'label': 'Uploading 1 file', 'done': 1, 'total': 4},
+    };
+    post({'id': 3, 'method': 'progress', 'args': upload});
+    await settle();
+    expect(store.entries.map((e) => e.label), ['Uploading 1 file']);
+
+    // The page never mounts: the host fails and its page's rows go.
+    await Future<void>.delayed(const Duration(milliseconds: 60));
+    expect(host.state, ModuleWebViewState.failed);
+    expect(store.entries, isEmpty);
+
+    // The new page reports again; starting yet another page ends that row too.
+    await host.retry();
+    await settle();
+    await verifySession();
+    post({'id': 3, 'method': 'progress', 'args': upload});
+    await settle();
+    expect(store.entries, hasLength(1));
+    await Future<void>.delayed(const Duration(milliseconds: 60));
+    expect(store.entries, isEmpty);
+
+    // A disposed host closes its sink: nothing arrives late.
+    await host.retry();
+    await settle();
+    await verifySession();
+    post({'id': 3, 'method': 'progress', 'args': upload});
+    await settle();
+    expect(store.entries, hasLength(1));
+    host.dispose();
+    expect(store.entries, isEmpty);
+    post({'id': 4, 'method': 'progress', 'args': upload});
+    await settle();
+    expect(store.entries, isEmpty);
+  });
+
   test('window_members_with_a_callback_reach_it', () async {
     final titles = <String>[];
     final host = make(onTitle: titles.add);
@@ -864,4 +1445,21 @@ class _Cookies implements WebviewCookieStore {
 
   @override
   Future<void> clear() async => clears++;
+}
+
+final class _Sink implements ModuleProgressSink {
+  final calls = <String>[];
+
+  @override
+  void report(String taskId, TaskProgress? state) => calls.add(
+    state == null
+        ? '$taskId null'
+        : '$taskId ${state.label} ${state.done}/${state.total}',
+  );
+
+  @override
+  void clear() {}
+
+  @override
+  void close() {}
 }

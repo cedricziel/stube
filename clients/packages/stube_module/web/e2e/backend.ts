@@ -41,6 +41,7 @@ export interface Answer {
   status?: number;
   body?: unknown;
   headers?: Record<string, string>;
+  type?: string;
   drop?: boolean;
   until?: Promise<unknown>;
 }
@@ -86,10 +87,15 @@ export async function startBackend(options: { hostPage: string; api: Api }): Pro
       const path = request.url ?? "/";
       const method = request.method ?? "GET";
       const body = Buffer.concat(chunks).toString();
-      const finish = (status: number, payload: unknown, type = "application/json", headers: Record<string, string> = {}): void => {
+      const finish = (
+        status: number,
+        payload: unknown,
+        type = "application/json",
+        headers: Record<string, string> = {},
+      ): void => {
         requests.push({ method, path, headers: request.headers, body, status });
         response.writeHead(status, { "content-type": type, ...headers });
-        response.end(typeof payload === "string" ? payload : JSON.stringify(payload));
+        response.end(typeof payload === "string" || Buffer.isBuffer(payload) ? payload : JSON.stringify(payload));
       };
 
       if (pathname === "/__host") return finish(200, options.hostPage, "text/html; charset=utf-8");
@@ -113,7 +119,7 @@ export async function startBackend(options: { hostPage: string; api: Api }): Pro
       }
       if (answer) {
         await answer.until;
-        return finish(answer.status ?? 200, answer.body ?? {}, "application/json", answer.headers);
+        return finish(answer.status ?? 200, answer.body ?? {}, answer.type, answer.headers);
       }
       finish(404, { type: "urn:stube:problem:not-found", title: "Not found", status: 404 }, "application/problem+json");
     });
