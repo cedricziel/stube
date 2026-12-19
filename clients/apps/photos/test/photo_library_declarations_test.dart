@@ -80,7 +80,23 @@ void main() {
     expect(reason!.trim(), isNotEmpty);
     expect(reason, contains('back up'));
     expect(reason, contains('never changes'));
-    expect(plist, isNot(contains('NSPhotoLibraryAddUsageDescription')));
+  });
+
+  test('info_plist_declares_add_only_access_for_save_to_device', () {
+    final plist = _read('ios/Runner/Info.plist');
+    final reason = RegExp(
+      r'<key>NSPhotoLibraryAddUsageDescription</key>\s*<string>([^<]+)</string>',
+    ).firstMatch(plist)?.group(1);
+
+    expect(reason, isNotNull);
+    expect(reason, contains('you choose to save'));
+    expect(reason, contains('does not read your library'));
+  });
+
+  test('android_manifest_adds_no_write_permission_for_save_to_device', () {
+    final manifest = _read('android/app/src/main/AndroidManifest.xml');
+
+    expect(manifest, isNot(contains('WRITE_EXTERNAL_STORAGE')));
   });
 
   test('info_plist_stops_the_automatic_limited_access_alert', () {

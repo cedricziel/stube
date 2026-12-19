@@ -13,6 +13,7 @@ dependencies:
   drift: ^2.32.0
   flutter:
     sdk: flutter
+  gal: ^3.0.2
   http: ^1.7.0
   material_ui: ^1.14.0
   path_provider: ^2.1.6

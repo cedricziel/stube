@@ -366,7 +366,10 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
   /// ([_saving]) until the sign-in is kept.
   late final PhotosSendCopyService _sendCopy =
       widget.sendCopy ??
-      PhotosSendCopyService(sharer: const SharePlusCopySharer());
+      PhotosSendCopyService(
+        sharer: const SharePlusCopySharer(),
+        saver: const GalCopySaver(),
+      );
 
   late final SignInFlow _flow = SignInFlow(
     generation: () => _choice,

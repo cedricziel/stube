@@ -40,6 +40,22 @@ class FakeSharer implements PhotosCopySharer {
   }
 }
 
+/// A photo library that records what it was asked to add and what the file held then.
+class FakeSaver implements PhotosCopySaver {
+  /// What each call was offered.
+  final saved = <({PhotosCopyFile file, List<int> bytes})>[];
+
+  /// The refusal to throw instead of saving, when set.
+  PhotosCopySaveFailure? failure;
+
+  @override
+  Future<void> save(PhotosCopyFile file) async {
+    saved.add((file: file, bytes: await File(file.path).readAsBytes()));
+    final refusal = failure;
+    if (refusal != null) throw PhotosCopySaveException(refusal);
+  }
+}
+
 /// Every path under [root], to prove a send left nothing behind.
 List<String> leftovers(Directory root) => root.existsSync()
     ? [for (final e in root.listSync(recursive: true)) e.path]

@@ -66,6 +66,16 @@ If the photo you are looking at is no longer available to you, or your session o
 - The copy lives in a temporary file that the app deletes when the share sheet closes, when you cancel or leave the photo, when your account changes, or when the download or the file write fails. Cancelling does not wait for a download that has stopped responding. Android's share sheet keeps its own cached copy until the next share; before the next send the app removes its own copies that are older than an hour, named like `Photo.jpg`, and leaves every other file in that cache alone. It never follows a shortcut (symbolic link) out of its own folders.
 - The file is named `Photo` with an ending that matches the photo's type, not its original file name.
 
+### Save to device
+
+**Save to device**, next to Send copy, adds the original file of the photo to the Photos library on your phone. It asks first, saying that the original can include where and when the photo was taken. **Save to device** in that question fetches the original, unchanged and with its metadata, and adds it; nothing is sent to anyone and no link is made.
+
+- On iOS the first save asks for permission to add photos. The app only adds: it never reads your library for this. If you said no, the app says so and saves nothing; you can allow it later in Settings.
+- Android needs no permission to add a photo.
+- The app does not read your library, so it cannot tell if the photo is already on your phone. It remembers only what it saved in this run, and then asks again with **Save again**, which adds another copy.
+- If your phone has no room, or cannot store this kind of photo, the app says so and saves nothing. It never saves the smaller preview instead.
+- **Cancel**, leaving the photo or changing the account stops the save and deletes its temporary file.
+
 There is no share link, selection, video playback or next and previous photo across months. The preview is not stored; it is dropped when you go back, and the months you already loaded stay on screen without being requested again.
 
 ## Albums and your account

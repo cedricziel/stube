@@ -11,6 +11,7 @@ import 'package:photos/photos_library_month_loader.dart';
 import 'package:photos/photos_library_screen.dart';
 import 'package:photos/photos_library_thumbnail_loader.dart';
 import 'package:photos/photos_send_copy.dart';
+import 'package:photos/photos_send_copy_panel.dart' show photosSavedMessage;
 import 'package:stube_core/stube_core.dart';
 import 'package:stube_ui/stube_ui.dart';
 
@@ -476,6 +477,156 @@ void main() {
       expect(stale.existsSync(), isFalse);
     },
   );
+
+  group('save to device', () {
+    late FakeSaver saver;
+    late PhotosSendCopyService savingService;
+
+    setUp(() {
+      saver = FakeSaver();
+      savingService = PhotosSendCopyService(
+        sharer: sharer,
+        saver: saver,
+        tempRoot: () async => root,
+        sweepsShareCache: false,
+      );
+    });
+
+    Future<void> chooseSave(WidgetTester tester) async {
+      await tester.tap(find.byTooltip('Save to device'));
+      await tester.pump();
+      await tester.tap(find.byKey(const ValueKey('photos-send-copy-confirm')));
+      await tester.pump();
+    }
+
+    Future<void> untilSaved(WidgetTester tester) => settleOrFail(
+      tester,
+      done: () => find.text(photosSavedMessage).evaluate().isNotEmpty,
+      what: 'the save to be reported',
+    );
+
+    testWidgets('save_to_device_is_offered_only_where_the_device_can_save', (
+      tester,
+    ) async {
+      await open(tester);
+
+      expect(find.byTooltip('Send copy'), findsOneWidget);
+      expect(find.byTooltip('Save to device'), findsNothing);
+    });
+
+    testWidgets('save_to_device_asks_first_then_saves_the_original_unchanged', (
+      tester,
+    ) async {
+      await open(tester, sendCopy: savingService);
+      expect(find.byTooltip('Save to device'), findsOneWidget);
+
+      await tester.tap(find.byTooltip('Save to device'));
+      await tester.pump();
+
+      expect(find.textContaining('original file, unchanged'), findsOneWidget);
+      expect(warning, findsOneWidget);
+      expect(find.textContaining('Nothing is sent to anyone'), findsOneWidget);
+      expect(find.text('Save to device'), findsOneWidget);
+      expect(
+        originalRequests(),
+        0,
+        reason: 'nothing is fetched before agreeing',
+      );
+      expect(saver.saved, isEmpty);
+
+      await tester.tap(find.byKey(const ValueKey('photos-send-copy-confirm')));
+      await tester.pump();
+      await untilSaved(tester);
+
+      expect(saver.saved.single.bytes, _original);
+      expect(saver.saved.single.file.mimeType, 'image/jpeg');
+      expect(sharer.shared, isEmpty);
+      expect(originalRequests(), 1);
+      expect(Directory('${root.path}/stube-send-copy').listSync(), isEmpty);
+      expect(find.text('Still preview'), findsOneWidget);
+
+      await tester.tap(find.byKey(const ValueKey('photos-send-copy-dismiss')));
+      await tester.pump();
+      expect(find.text(photosSavedMessage), findsNothing);
+    });
+
+    testWidgets('save_to_device_again_says_it_adds_another_copy', (
+      tester,
+    ) async {
+      await open(tester, sendCopy: savingService);
+      await chooseSave(tester);
+      await untilSaved(tester);
+      await tester.tap(find.byKey(const ValueKey('photos-send-copy-dismiss')));
+      await tester.pump();
+
+      await tester.tap(find.byTooltip('Save to device'));
+      await tester.pump();
+
+      expect(
+        find.textContaining('You saved this photo already'),
+        findsOneWidget,
+      );
+      expect(find.text('Save again'), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('photos-send-copy-confirm')));
+      await tester.pump();
+      await untilSaved(tester);
+      expect(saver.saved, hasLength(2));
+    });
+
+    testWidgets('save_to_device_without_permission_says_so_and_saves_nothing', (
+      tester,
+    ) async {
+      saver.failure = PhotosCopySaveFailure.permissionDenied;
+      await open(tester, sendCopy: savingService);
+
+      await chooseSave(tester);
+      await settleOrFail(
+        tester,
+        done: () => find
+            .byKey(const ValueKey('photos-send-copy-dismiss'))
+            .evaluate()
+            .isNotEmpty,
+        what: 'the refusal to show',
+      );
+
+      expect(
+        find.textContaining('not allowed to add to your library'),
+        findsOneWidget,
+      );
+      expect(find.textContaining('Nothing was saved'), findsOneWidget);
+      expect(find.text(photosSavedMessage), findsNothing);
+      expect(Directory('${root.path}/stube-send-copy').listSync(), isEmpty);
+      expect(find.text('Still preview'), findsOneWidget);
+    });
+
+    testWidgets('save_to_device_cancel_while_preparing_saves_nothing', (
+      tester,
+    ) async {
+      final body = StreamController<List<int>>();
+      original = (_) async => http.StreamedResponse(body.stream, 200);
+      addTearDown(() => unawaited(body.close()));
+      await open(tester, sendCopy: savingService);
+
+      await chooseSave(tester);
+      body.add(_original.sublist(0, 500));
+      await settleOrFail(
+        tester,
+        done: () => originalRequests() == 1,
+        what: 'the original to be requested',
+      );
+      await tester.tap(find.byKey(const ValueKey('photos-send-copy-cancel')));
+      await settleOrFail(
+        tester,
+        done: () =>
+            !Directory('${root.path}/stube-send-copy').existsSync() ||
+            Directory('${root.path}/stube-send-copy').listSync().isEmpty,
+        what: 'the partial file to be deleted',
+      );
+
+      expect(saver.saved, isEmpty);
+      expect(find.text(photosSavedMessage), findsNothing);
+    });
+  });
 }
 
 /// A service whose sweep treats every leftover as old, so a test need not wait an hour.

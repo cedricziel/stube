@@ -5,6 +5,7 @@ import 'dart:typed_data';
 import 'dart:ui' show Rect;
 
 import 'package:flutter/foundation.dart';
+import 'package:gal/gal.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:stube_core/stube_core.dart';
@@ -35,6 +36,18 @@ enum PhotosSendCopyStatus {
   /// The share sheet opened but the platform does not say whether anything was sent. The app
   /// does not claim it was.
   unconfirmed,
+
+  /// The copy was added to this device's photo library.
+  saved,
+
+  /// The device would not let the app add to its photo library.
+  permissionDenied,
+
+  /// The device has no room for the copy.
+  noSpace,
+
+  /// The device cannot store this kind of file as a photo.
+  unsupported,
 
   /// The person cancelled before the share sheet opened.
   cancelled,
@@ -131,6 +144,63 @@ class SharePlusCopySharer implements PhotosCopySharer {
   }
 }
 
+/// Why the device refused to store a copy.
+enum PhotosCopySaveFailure {
+  /// The app may not add to the photo library.
+  permissionDenied,
+
+  /// There is no room.
+  noSpace,
+
+  /// The file is not a photo the device can store.
+  unsupported,
+
+  /// Anything else.
+  other,
+}
+
+/// A saver's refusal.
+class PhotosCopySaveException implements Exception {
+  /// Creates the refusal for [failure].
+  const PhotosCopySaveException(this.failure);
+
+  /// Why the copy was not stored.
+  final PhotosCopySaveFailure failure;
+}
+
+/// The device's photo library, written to and never read.
+abstract interface class PhotosCopySaver {
+  /// Adds the file's bytes, unchanged, to the photo library. Throws a
+  /// [PhotosCopySaveException] when the device refuses.
+  Future<void> save(PhotosCopyFile file);
+}
+
+/// The photo library of Android and iOS, through `gal`.
+///
+/// It only adds: iOS asks for add-only access the first time, and Android needs no
+/// permission on the versions the app supports. The file is copied byte for byte, so its
+/// metadata stays in it.
+class GalCopySaver implements PhotosCopySaver {
+  /// Creates the platform saver.
+  const GalCopySaver();
+
+  @override
+  Future<void> save(PhotosCopyFile file) async {
+    try {
+      await Gal.putImage(file.path);
+    } on GalException catch (error) {
+      throw PhotosCopySaveException(switch (error.type) {
+        GalExceptionType.permissionDenied =>
+          PhotosCopySaveFailure.permissionDenied,
+        GalExceptionType.notEnoughSpace => PhotosCopySaveFailure.noSpace,
+        GalExceptionType.notSupportedFormat =>
+          PhotosCopySaveFailure.unsupported,
+        GalExceptionType.unexpected => PhotosCopySaveFailure.other,
+      });
+    }
+  }
+}
+
 /// What a file's first bytes say it is.
 @immutable
 class PhotosCopyKind {
@@ -200,6 +270,7 @@ class PhotosSendCopyService {
   /// Creates the service. [tempRoot] is the app's temporary directory.
   PhotosSendCopyService({
     required this.sharer,
+    this.saver,
     Future<Directory> Function()? tempRoot,
     this.maxBytes = photosSendCopyMaxBytes,
     this.now = DateTime.now,
@@ -214,6 +285,15 @@ class PhotosSendCopyService {
 
   /// The system share sheet.
   final PhotosCopySharer sharer;
+
+  /// The device's photo library, or null where a copy cannot be saved.
+  final PhotosCopySaver? saver;
+
+  final _saved = <String>{};
+
+  /// Whether this run of the app already saved the photo [assetId]. A second save adds a
+  /// second copy, so the person is asked first; the library itself is never read.
+  bool hasSaved(String assetId) => _saved.contains(assetId);
 
   /// The most bytes a copy may hold.
   final int maxBytes;
@@ -290,6 +370,58 @@ class PhotosSendCopyService {
     required ThumbnailTransfer transfer,
     required bool Function() isCurrent,
     Rect? origin,
+  }) => _deliver(
+    client: client,
+    assetId: assetId,
+    transfer: transfer,
+    isCurrent: isCurrent,
+    deliver: (file) async => switch (await sharer.share(file, origin: origin)) {
+      PhotosCopyShareOutcome.completed => PhotosSendCopyStatus.shared,
+      PhotosCopyShareOutcome.dismissed => PhotosSendCopyStatus.dismissed,
+      PhotosCopyShareOutcome.unknown => PhotosSendCopyStatus.unconfirmed,
+    },
+  );
+
+  /// Fetches the original of [assetId] with [client] and adds it, unchanged, to the device's
+  /// photo library. It takes the same steps as [send], and only the last differs: nothing is
+  /// shared, and a photo whose type the device does not know is refused, not renamed.
+  Future<PhotosSendCopyResult> save({
+    required OwnerAlbumContentsClient client,
+    required String assetId,
+    required ThumbnailTransfer transfer,
+    required bool Function() isCurrent,
+  }) => _deliver(
+    client: client,
+    assetId: assetId,
+    transfer: transfer,
+    isCurrent: isCurrent,
+    deliver: (file) async {
+      final target = saver;
+      if (target == null || file.name == 'Photo') {
+        return PhotosSendCopyStatus.unsupported;
+      }
+      try {
+        await target.save(file);
+      } on PhotosCopySaveException catch (error) {
+        return switch (error.failure) {
+          PhotosCopySaveFailure.permissionDenied =>
+            PhotosSendCopyStatus.permissionDenied,
+          PhotosCopySaveFailure.noSpace => PhotosSendCopyStatus.noSpace,
+          PhotosCopySaveFailure.unsupported => PhotosSendCopyStatus.unsupported,
+          PhotosCopySaveFailure.other => PhotosSendCopyStatus.failed,
+        };
+      }
+      _saved.add(assetId);
+      return PhotosSendCopyStatus.saved;
+    },
+  );
+
+  Future<PhotosSendCopyResult> _deliver({
+    required OwnerAlbumContentsClient client,
+    required String assetId,
+    required ThumbnailTransfer transfer,
+    required bool Function() isCurrent,
+    required Future<PhotosSendCopyStatus> Function(PhotosCopyFile file) deliver,
   }) async {
     PhotosSendCopyStatus? interrupted() => transfer.isCancelled
         ? PhotosSendCopyStatus.cancelled
@@ -330,15 +462,7 @@ class PhotosSendCopyService {
       if (!isCurrent()) {
         return const PhotosSendCopyResult(PhotosSendCopyStatus.stale);
       }
-      final outcome = await sharer.share(
-        file as PhotosCopyFile,
-        origin: origin,
-      );
-      return PhotosSendCopyResult(switch (outcome) {
-        PhotosCopyShareOutcome.completed => PhotosSendCopyStatus.shared,
-        PhotosCopyShareOutcome.dismissed => PhotosSendCopyStatus.dismissed,
-        PhotosCopyShareOutcome.unknown => PhotosSendCopyStatus.unconfirmed,
-      });
+      return PhotosSendCopyResult(await deliver(file as PhotosCopyFile));
     } on StubeProblem catch (problem) {
       return PhotosSendCopyResult(_statusOf(problem));
     } on Object {

@@ -153,6 +153,15 @@ void main() {
     expect(section, contains('never follows a shortcut'));
   });
 
+  test('photos_library_guide_describes_save_to_device', () {
+    final section = openOnePhoto();
+    expect(section, contains('### Save to device'));
+    expect(section, contains('where and when the photo was taken'));
+    expect(section, contains('only adds'));
+    expect(section, contains('Save again'));
+    expect(section, contains('never saves the smaller preview'));
+  });
+
   test(
     'photos_library_guide_states_no_original_and_no_cross_month_navigation',
     () {
