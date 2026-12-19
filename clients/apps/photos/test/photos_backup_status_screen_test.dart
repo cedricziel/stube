@@ -178,7 +178,7 @@ void main() {
       handle.dispose();
     });
 
-    testWidgets('queued only: not backed up yet, no success, no retry', (
+    testWidgets('queued only: not backed up, no success, no retry', (
       tester,
     ) async {
       final handle = tester.ensureSemantics();
@@ -191,17 +191,14 @@ void main() {
         ),
       );
 
-      expect(find.text('4 items not backed up yet'), findsOneWidget);
+      expect(find.text('4 items not backed up'), findsOneWidget);
       expect(success(), findsNothing);
       expect(retry, findsNothing);
       expect(find.text('Not backed up (4)'), findsOneWidget);
       expect(find.bySemanticsLabel(RegExp('up to date')), findsNothing);
       expect(
-        tester.getSemantics(find.text('4 items not backed up yet')),
-        matchesSemantics(
-          label: '4 items not backed up yet',
-          isLiveRegion: true,
-        ),
+        tester.getSemantics(find.text('4 items not backed up')),
+        matchesSemantics(label: '4 items not backed up', isLiveRegion: true),
       );
       handle.dispose();
     });
@@ -214,7 +211,7 @@ void main() {
         PhotosBackupStatus(phase: PhotosBackupPhase.idle, waitingCount: 1),
       );
 
-      expect(find.text('1 item not backed up yet'), findsOneWidget);
+      expect(find.text('1 item not backed up'), findsOneWidget);
       expect(success(), findsNothing);
     });
 
@@ -232,10 +229,7 @@ void main() {
         ),
       );
 
-      expect(
-        find.text('1 item failed, 3 items not backed up yet'),
-        findsOneWidget,
-      );
+      expect(find.text('1 item failed, 3 items not backed up'), findsOneWidget);
       expect(success(), findsNothing);
       expect(retry, findsOneWidget);
       expect(find.bySemanticsLabel(RegExp('up to date')), findsNothing);
@@ -421,6 +415,126 @@ void main() {
       );
 
       expect(find.textContaining('Next try'), findsNothing);
+    });
+  });
+
+  group('unknown, unreadable and bounded failures', () {
+    testWidgets('unknown never reads as up to date', (tester) async {
+      await show(tester, PhotosBackupStatus(phase: PhotosBackupPhase.unknown));
+
+      expect(
+        find.text("Backup has not finished looking at this phone's photos yet"),
+        findsOneWidget,
+      );
+      expect(find.textContaining('up to date'), findsNothing);
+      expect(retry, findsNothing);
+    });
+
+    testWidgets('unreadable is an error, with a way to read again', (
+      tester,
+    ) async {
+      var reloads = 0;
+      status.value = PhotosBackupStatus(phase: PhotosBackupPhase.unreadable);
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: StubeTheme.light(),
+          home: PhotosBackupStatusScreen(
+            status: status,
+            onRetryFailed: () {},
+            onReload: () => reloads++,
+            now: () => _now,
+          ),
+        ),
+      );
+
+      expect(find.byType(StubeMessageBlock), findsOneWidget);
+      expect(find.text('The backup state could not be read.'), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('photos-backup-reload')));
+      expect(reloads, 1);
+      expect(find.textContaining('up to date'), findsNothing);
+    });
+
+    testWidgets('no reload button when it was read', (tester) async {
+      await show(tester, PhotosBackupStatus(phase: PhotosBackupPhase.idle));
+
+      expect(find.byKey(const ValueKey('photos-backup-reload')), findsNothing);
+    });
+
+    testWidgets('a long failed list is cut and the count stays exact', (
+      tester,
+    ) async {
+      await show(
+        tester,
+        PhotosBackupStatus(
+          phase: PhotosBackupPhase.idle,
+          failedCount: 120,
+          failed: [
+            for (var i = 0; i < 60; i++)
+              PhotosBackupFailedItem(
+                id: 'f$i',
+                name: 'Photo $i',
+                reason: 'This phone could not read the photo',
+              ),
+          ],
+        ),
+      );
+
+      expect(find.text('120 items failed to back up'), findsOneWidget);
+      expect(find.text('Failed (120)'), findsOneWidget);
+      await tester.scrollUntilVisible(
+        find.byKey(const ValueKey('photos-backup-failed-more')),
+        400,
+        scrollable: find.byType(Scrollable).first,
+      );
+      expect(find.text('and 70 items more'), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('photos-backup-failed-f50')),
+        findsNothing,
+      );
+    });
+
+    testWidgets('a retry error is shown with the failures', (tester) async {
+      await show(
+        tester,
+        PhotosBackupStatus(
+          phase: PhotosBackupPhase.idle,
+          failed: const [
+            PhotosBackupFailedItem(id: 'f', name: 'x', reason: 'y'),
+          ],
+          retryError: true,
+        ),
+      );
+
+      expect(
+        find.text('The failed items could not be queued again. Try again.'),
+        findsOneWidget,
+      );
+      expect(retry, findsOneWidget);
+    });
+
+    test('the listed failures are part of the failed ones', () {
+      expect(
+        () => PhotosBackupStatus(
+          phase: PhotosBackupPhase.idle,
+          failedCount: 1,
+          failed: const [
+            PhotosBackupFailedItem(id: 'a', name: 'a', reason: 'r'),
+            PhotosBackupFailedItem(id: 'b', name: 'b', reason: 'r'),
+          ],
+        ),
+        throwsA(isA<AssertionError>()),
+      );
+    });
+
+    test('unknown and unreadable are never clean', () {
+      expect(
+        PhotosBackupStatus(phase: PhotosBackupPhase.unknown).isClean,
+        isFalse,
+      );
+      expect(
+        PhotosBackupStatus(phase: PhotosBackupPhase.unreadable).isClean,
+        isFalse,
+      );
     });
   });
 
