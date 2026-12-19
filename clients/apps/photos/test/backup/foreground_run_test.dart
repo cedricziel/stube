@@ -19,6 +19,7 @@ import 'package:photos/backup/backup_run.dart';
 import 'package:photos/backup/files_target.dart';
 import 'package:photos/backup/foreground_run.dart';
 import 'package:photos/backup/library_source.dart';
+import 'package:photos/backup/run_progress.dart';
 import 'package:photos/backup/staged_copies.dart';
 import 'package:photos/backup/staging_sweep.dart';
 import 'package:photos/backup/upload_pipeline.dart';
@@ -199,6 +200,7 @@ void main() {
     int presenceBatchLimit = maxPresenceHashes,
     Future<StagingSweep> Function(Directory, {required DateTime now})?
     sweepOrphans,
+    RunObserver? observer,
     Future<int> Function()? free,
     Future<DeviceFolderResult> Function()? verifyWith,
   }) => ForegroundRun(
@@ -220,6 +222,7 @@ void main() {
     presenceMaxAge: presenceMaxAge,
     presenceBatchLimit: presenceBatchLimit,
     sweepOrphans: sweepOrphans ?? sweepStagingOrphans,
+    observer: observer,
     clock: () => clockOverride?.call() ?? clock,
     sleep: (d) async {
       sleeps.add(d);
@@ -2134,6 +2137,433 @@ void main() {
 
       expect(ended.stopReason, 'offline');
       expect(old.existsSync(), isTrue);
+    });
+  });
+
+  group('live progress', () {
+    late List<RunProgress> events;
+
+    ForegroundRun watched({
+      int stagedAhead = 4,
+      BackupLinker? linkWith,
+      RunObserver? observer,
+    }) => runner(
+      stagedAhead: stagedAhead,
+      linkWith: linkWith,
+      observer: observer ?? events.add,
+    );
+
+    setUp(() => events = []);
+
+    int processed(RunProgress p) =>
+        p.itemsDone + p.itemsSkipped + p.itemsFailed;
+
+    void expectSane(RunProgress p) {
+      expect(p.itemsDone, greaterThanOrEqualTo(0));
+      expect(p.itemsActive, inInclusiveRange(0, 2));
+      final total = p.itemsTotal;
+      if (total != null) {
+        expect(processed(p), lessThanOrEqualTo(total), reason: '$p');
+        expect(p.itemsFound, total);
+      }
+      expect(processed(p), lessThanOrEqualTo(p.itemsFound), reason: '$p');
+    }
+
+    test(
+      'a_run_reports_its_start_with_nothing_known_and_its_end_as_the_result',
+      () async {
+        library.assetList = [photo(3), photo(2), photo(1)];
+
+        final ended = await runOnce(with_: watched());
+
+        final first = events.first;
+        expect(first.runId, ended.runId);
+        expect(first.phase, RunPhase.discovering);
+        expect(
+          (first.itemsTotal, first.bytesTotal, first.alreadyBackedUp),
+          (null, null, null),
+        );
+        expect(
+          (first.itemsDone, first.bytesDone, first.itemsActive),
+          (0, 0, 0),
+        );
+        final last = events.last;
+        expect(last.phase, RunPhase.ended);
+        expect(last.stopReason, isNull);
+        expect(
+          (last.itemsDone, last.itemsSkipped, last.itemsFailed, last.bytesDone),
+          (ended.uploaded, ended.skipped, ended.failed, ended.bytes),
+        );
+        expect(
+          (
+            last.itemsTotal,
+            last.bytesTotal,
+            last.itemsWaiting,
+            last.itemsActive,
+          ),
+          (3, 30, 0, 0),
+        );
+        expect(events.where((e) => e.phase == RunPhase.ended), hasLength(1));
+      },
+    );
+
+    test(
+      'totals_stay_unknown_until_the_library_has_been_read_and_never_go_back',
+      () async {
+        library.assetList = [for (var n = 8; n >= 1; n--) photo(n)];
+
+        await runOnce(with_: watched(stagedAhead: 2));
+
+        final known = events.indexWhere((e) => e.itemsTotal != null);
+        expect(known, greaterThan(0), reason: 'discovery came first');
+        for (final e in events.take(known)) {
+          expect(e.phase, RunPhase.discovering);
+          expect(
+            (e.itemsTotal, e.bytesTotal, e.alreadyBackedUp),
+            (null, null, null),
+          );
+        }
+        for (final e
+            in events.skip(known).where((e) => e.phase != RunPhase.ended)) {
+          expect(e.phase, RunPhase.transferring);
+          expect(e.itemsTotal, 8);
+          expect(e.bytesTotal, 80);
+        }
+        // What was found only grows until then.
+        var found = 0;
+        for (final e in events.take(known)) {
+          expect(e.itemsFound, greaterThanOrEqualTo(found));
+          found = e.itemsFound;
+        }
+      },
+    );
+
+    test(
+      'counts_only_grow_and_two_transfers_at_once_count_each_item_once',
+      () async {
+        library.assetList = [for (var n = 10; n >= 1; n--) photo(n)];
+
+        final ended = await runOnce(with_: watched());
+
+        var done = 0, bytes = 0, mostActive = 0;
+        for (var i = 1; i < events.length; i++) {
+          expect(
+            events[i],
+            isNot(events[i - 1]),
+            reason: 'a report says something new',
+          );
+        }
+        for (final e in events) {
+          expectSane(e);
+          expect(e.itemsDone, greaterThanOrEqualTo(done));
+          expect(e.bytesDone, greaterThanOrEqualTo(bytes));
+          expect(
+            e.bytesDone,
+            e.itemsDone * 10,
+            reason: 'each item\'s bytes once',
+          );
+          done = e.itemsDone;
+          bytes = e.bytesDone;
+          if (e.itemsActive > mostActive) mostActive = e.itemsActive;
+        }
+        expect(mostActive, 2);
+        expect((ended.uploaded, events.last.itemsDone), (10, 10));
+      },
+    );
+
+    test('a_wait_and_its_retry_count_the_item_once', () async {
+      library.assetList = [photo(1)];
+      linker.answers.add(const LinkLater(wait: Duration(seconds: 30)));
+
+      final ended = await runOnce(with_: watched());
+
+      expect(ended.uploaded, 1);
+      expect(
+        events.any(
+          (e) => e.itemsWaiting == 1 && processed(e) == 0 && e.itemsTotal == 1,
+        ),
+        isTrue,
+        reason: 'the wait is visible, the item is not counted yet',
+      );
+      expect(events.last.itemsDone, 1);
+      expect(events.last.itemsWaiting, 0);
+      expect(events.map((e) => e.itemsDone).toSet(), {0, 1});
+      expect(events.last.bytesDone, 10);
+      for (final e in events) {
+        expectSane(e);
+      }
+    });
+
+    test(
+      'content_the_server_already_holds_counts_once_with_its_bytes_once',
+      () async {
+        library.assetList = [photo(2), photo(1)];
+        server.present.addAll({_hashOf(_bytes(2)), _hashOf(_bytes(1))});
+
+        final ended = await runOnce(with_: watched());
+
+        expect(ended.uploaded, 2);
+        expect((events.last.itemsDone, events.last.bytesDone), (2, 20));
+        expect(server.requests('PATCH'), isEmpty);
+      },
+    );
+
+    test('unchanged_items_of_an_earlier_run_are_not_part_of_the_run', () async {
+      library.assetList = [photo(3), photo(2), photo(1)];
+      await runOnce();
+      events.clear();
+
+      final ended = await runOnce(with_: watched());
+
+      expect(ended.uploaded, 0);
+      final last = events.last;
+      expect(
+        (last.itemsFound, last.itemsTotal, last.itemsDone, last.bytesTotal),
+        (0, 0, 0, 0),
+      );
+      expect(
+        server.seen.where((r) => r.path == '/api/v1/blobs/check').length,
+        1,
+        reason: 'only the first run asked',
+      );
+    });
+
+    test(
+      'an_edit_that_kept_its_content_is_already_backed_up_not_done_twice',
+      () async {
+        library.assetList = [photo(2), photo(1)];
+        await runOnce();
+        events.clear();
+        // Touched, not changed: the same bytes under a newer modification time.
+        library.assetList = [
+          photo(2),
+          photo(1, modified: _t0.add(const Duration(days: 99))),
+        ];
+
+        final ended = await runOnce(with_: watched());
+
+        expect(ended.alreadyBackedUp, 1);
+        expect(
+          events.first.alreadyBackedUp,
+          isNull,
+          reason: 'unknown while reading',
+        );
+        final last = events.last;
+        expect(
+          (
+            last.itemsTotal,
+            last.itemsDone,
+            last.alreadyBackedUp,
+            last.bytesDone,
+          ),
+          (0, 0, 1, 0),
+        );
+        expect(linker.requests, hasLength(2), reason: 'no new link');
+      },
+    );
+
+    test('a_failed_and_a_skipped_item_count_in_their_own_lanes', () async {
+      library.assetList = [photo(3), photo(2), photo(1)];
+      library.failOpen = {'p3'};
+      server.failCreation(
+        'key-1',
+        413,
+        'urn:stube:problem:core:payload-too-large',
+      );
+
+      final ended = await runOnce(with_: watched(stagedAhead: 1));
+
+      final last = events.last;
+      expect(
+        (last.itemsDone, last.itemsSkipped, last.itemsFailed),
+        (ended.uploaded, ended.skipped, ended.failed),
+      );
+      expect(last.itemsSkipped + last.itemsFailed, greaterThan(0));
+      for (final e in events) {
+        expectSane(e);
+      }
+    });
+
+    test('a_pass_that_could_not_finish_leaves_the_totals_unknown', () async {
+      library.level = LibraryAccess.denied;
+
+      final ended = await runOnce(with_: watched());
+
+      expect(ended.stopReason, 'no-library-access');
+      expect(events.last.stopReason, 'no-library-access');
+      expect(
+        (
+          events.last.itemsTotal,
+          events.last.bytesTotal,
+          events.last.alreadyBackedUp,
+        ),
+        (null, null, null),
+      );
+      expect(events.last.phase, RunPhase.ended);
+    });
+
+    test(
+      'every_way_a_run_stops_is_the_last_event_and_names_the_reason',
+      () async {
+        library.assetList = [photo(2), photo(1)];
+        now = _offline;
+        var ended = await runOnce(with_: watched());
+        expect(
+          (events.last.stopReason, events.last.phase),
+          (ended.stopReason, RunPhase.ended),
+        );
+        expect(ended.stopReason, 'offline');
+
+        events.clear();
+        now = _wifi;
+        final cancel = Completer<void>();
+        whenConditionsRead = () {
+          if (!cancel.isCompleted) cancel.complete();
+        };
+        ended = await runOnce(with_: watched(), cancel: cancel.future);
+        expect(events.last.stopReason, 'cancelled');
+        expect(events.where((e) => e.phase == RunPhase.ended), hasLength(1));
+
+        events.clear();
+        whenConditionsRead = null;
+        linker.answers.add(const LinkStorageFull(StorageScope.household));
+        ended = await runOnce(with_: watched(stagedAhead: 1));
+        expect(events.last.stopReason, 'storage-full');
+        expect(events.last.itemsDone, ended.uploaded);
+      },
+    );
+
+    test('a_run_that_fails_ends_its_events_before_it_throws', () async {
+      library.assetList = [photo(1)];
+
+      await expectLater(
+        runner(
+          observer: events.add,
+          verifyWith: () async => throw StateError('folder'),
+        ).run(origin: RunOrigin.explicit),
+        throwsStateError,
+      );
+
+      expect(events.last.phase, RunPhase.ended);
+      expect(events.last.stopReason, 'error');
+    });
+
+    test(
+      'an_item_that_was_replaced_is_counted_once_under_its_new_content',
+      () async {
+        policy = const BackupPolicy(cellular: CellularUse.photos);
+        now = _cellular;
+        library.assetList = [photo(1)];
+        linker.answers.add(const LinkLater(wait: Duration(seconds: 30)));
+        final cancel = Completer<void>();
+        onSleep = cancel.complete;
+        await runOnce(cancel: cancel.future);
+        onSleep = null;
+        await restart();
+        sleeps.clear();
+        clock = clock.add(const Duration(seconds: 10));
+        library.assetList = [
+          photo(1, modified: _t0.add(const Duration(days: 99))),
+        ];
+
+        final ended = await runOnce(with_: watched());
+
+        expect(ended.uploaded, 1);
+        expect(
+          (
+            events.last.itemsTotal,
+            events.last.itemsDone,
+            events.last.bytesTotal,
+          ),
+          (1, 1, 10),
+        );
+        for (final e in events) {
+          expectSane(e);
+        }
+      },
+    );
+
+    test('an_event_names_no_asset', () async {
+      library.assetList = [photo(2), photo(1)];
+
+      await runOnce(with_: watched());
+
+      for (final e in events) {
+        final text = e.toString();
+        for (final secret in ['IMG_', 'p1', 'p2', 'photo', '.jpg', 'dev-1']) {
+          expect(text, isNot(contains(secret)), reason: text);
+        }
+      }
+    });
+
+    test('an_observer_that_throws_cannot_break_the_backup', () async {
+      library.assetList = [for (var n = 6; n >= 1; n--) photo(n)];
+      var calls = 0;
+
+      final ended = await runOnce(
+        with_: watched(
+          observer: (p) {
+            calls++;
+            if (calls.isEven) throw StateError('the screen is gone');
+          },
+        ),
+      );
+
+      expect(
+        calls,
+        greaterThan(3),
+        reason: 'it was still told, after the first failure',
+      );
+      expect((ended.uploaded, ended.stopReason), (6, null));
+      for (final id in ['p1', 'p2', 'p3', 'p4', 'p5', 'p6']) {
+        expect(await status(id), 'done');
+      }
+    });
+
+    test('an_observer_whose_future_fails_cannot_break_the_backup', () async {
+      library.assetList = [photo(2), photo(1)];
+      var calls = 0;
+      Future<void> fails() {
+        calls++;
+        return Future<void>.error(StateError('late'));
+      }
+
+      final ended = await runOnce(with_: watched(observer: (p) => fails()));
+      await Future<void>.delayed(Duration.zero);
+
+      expect(calls, greaterThan(1));
+      expect((ended.uploaded, ended.stopReason), (2, null));
+    });
+
+    test('nothing_is_reported_after_the_run_is_over', () async {
+      library.assetList = [photo(2), photo(1)];
+      RunProgress? lateCall;
+      var over = false;
+      final run = watched(
+        observer: (p) {
+          if (over) lateCall = p;
+          events.add(p);
+        },
+      );
+
+      await runOnce(with_: run);
+      over = true;
+      await Future<void>.delayed(const Duration(milliseconds: 30));
+      await runOnce(); // another run, another observer: this one hears nothing
+
+      expect(lateCall, isNull);
+      expect(events.last.phase, RunPhase.ended);
+    });
+
+    test('a_run_that_does_not_start_reports_nothing', () async {
+      library.assetList = [photo(1)];
+      final held = await BackupRun.tryStart(lockFile);
+
+      final result = await watched().run(origin: RunOrigin.explicit);
+
+      expect(result, isA<RunNotStarted>());
+      expect(events, isEmpty);
+      await held!.finish();
     });
   });
 

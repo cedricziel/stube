@@ -11,6 +11,7 @@ import 'backup_stage.dart';
 import 'files_target.dart';
 import 'library_scan.dart' show LibraryScanFailed;
 import 'library_source.dart';
+import 'run_progress.dart';
 import 'staged_copies.dart';
 import 'staging_sweep.dart';
 import 'upload_pipeline.dart';
@@ -114,6 +115,11 @@ final class StorageFullStop {
 /// once is [maxConcurrentTransfers] of the network read when the item starts: two on Wi-Fi, one
 /// on anything that counts as cellular. Videos the policy leaves out are never staged.
 ///
+/// **Progress.** An optional [observer] is told, in order, how the run stands: found and total
+/// items (the total stays unknown until the whole library has been read, and for good when it
+/// could not be), done, skipped, failed, waiting and active items, bytes and, in the last
+/// report, why it stopped. Nothing in a report names an asset.
+///
 /// **Staging directory.** Once the folder is verified and before anything is staged, the run
 /// removes the orphans a dead run left in its own staging directory ([sweepOrphans]); it never
 /// enters another directory, a link or a copy the uploader holds.
@@ -160,6 +166,7 @@ final class ForegroundRun {
     this.presenceMaxAge = const Duration(minutes: 10),
     this.presenceBatchLimit = maxPresenceHashes,
     this.sweepOrphans = sweepStagingOrphans,
+    this.observer,
     DateTime Function()? clock,
     Future<void> Function(Duration)? sleep,
   }) : clock = clock ?? DateTime.now,
@@ -233,6 +240,12 @@ final class ForegroundRun {
     required DateTime now,
   })
   sweepOrphans;
+
+  /// Told about the run as it goes: its start, every change of its counts and, last, its end
+  /// (see [RunProgress]). Optional; a failing observer never affects the run, and nothing is
+  /// reported once the run has ended. A run that does not start ([RunNotStarted]) reports
+  /// nothing.
+  final RunObserver? observer;
 
   /// The time, a parameter for tests.
   final DateTime Function() clock;
@@ -340,6 +353,16 @@ final class _Session {
   final _known = <String, (PresenceChecked, DateTime)>{};
   var _batching = true;
 
+  // What the observer is told. An item is one entry here from the moment the run takes it in
+  // charge, under the content it has then (a replaced one is another entry), so no retry, wait
+  // or second worker can count it twice.
+  RunObserver? _observer;
+  var _runId = 0;
+  RunProgress? _last;
+  var _discovered = false;
+  final _planned = <(AssetKey, AssetGeneration?), int?>{};
+  final _parked = <_Item>{};
+
   var _uploaded = 0;
   var _skipped = 0;
   var _failed = 0;
@@ -360,6 +383,9 @@ final class _Session {
 
   Future<ForegroundRunResult> start() async {
     final id = await run.ledger.startRun(trigger: origin.name, at: run.clock());
+    _runId = id;
+    _observer = run.observer;
+    _emit();
     Future<void>? producer;
     try {
       // Nothing reaches Files, the library or the network before the conditions allow it and
@@ -382,15 +408,19 @@ final class _Session {
     await Future.wait(_active.toList());
     final reason = _reason ?? _stageReason;
     final retryNotBefore = await _earliestLeft();
-    await run.ledger.endRun(
-      id,
-      at: run.clock(),
-      uploaded: _uploaded,
-      skipped: _skipped,
-      failed: _failed,
-      bytes: _bytes,
-      stopReason: reason,
-    );
+    try {
+      await run.ledger.endRun(
+        id,
+        at: run.clock(),
+        uploaded: _uploaded,
+        skipped: _skipped,
+        failed: _failed,
+        bytes: _bytes,
+        stopReason: reason,
+      );
+    } finally {
+      _emit(stopReason: reason, last: true);
+    }
     final error = _error;
     if (error != null) Error.throwWithStackTrace(error, _errorStack!);
     return RunEnded(
@@ -467,7 +497,9 @@ final class _Session {
       final deadline = at == null
           ? null
           : DateTime.fromMillisecondsSinceEpoch(at, isUtc: true);
+      _plan(item);
       if (deadline != null && deadline.isAfter(now)) {
+        _parked.add(item);
         if (deadline.difference(now) > run.maxInRunWait) {
           _leave(item, deadline);
           continue;
@@ -476,6 +508,7 @@ final class _Session {
       }
       _queue.add(item);
     }
+    _emit();
   }
 
   // A refusal that holds for every resource ends the run before anything is copied.
@@ -529,6 +562,8 @@ final class _Session {
             final item = _Item(row, fresh: true);
             _held.add(item);
             _queue.add(item);
+            _plan(item);
+            _emit();
           }
           _wake.wake();
         },
@@ -538,6 +573,8 @@ final class _Session {
           _stageReason ??= 'no-library-access';
         case StageFinished(:final counts):
           _already += counts.alreadyBackedUp;
+          _discovered = true;
+          _emit();
         case StageStopped(:final reason, :final counts):
           _already += counts.alreadyBackedUp;
           switch (reason) {
@@ -702,6 +739,7 @@ final class _Session {
                 await _park(item, wait);
               }
             }
+            _emit();
           case _:
             break;
         }
@@ -737,6 +775,8 @@ final class _Session {
   // An item leaves the queue for good (or for a later run): whoever waits for room is told.
   void _drop(_Item item) {
     _queue.remove(item);
+    _unplan(item);
+    _parked.remove(item);
     if (_held.remove(item)) _wake.wake();
   }
 
@@ -769,6 +809,8 @@ final class _Session {
     final kept =
         generation != null &&
         await run.ledger.deferItem(item.key, at, ifGeneration: generation);
+    if (!kept) _unplan(item);
+    if (kept) _parked.add(item);
     if (kept && wait <= run.maxInRunWait && ++item.waits <= run.maxWaits) {
       item.notBefore = at;
       _queue.add(item);
@@ -778,14 +820,64 @@ final class _Session {
     if (_held.remove(item)) _wake.wake();
   }
 
+  (AssetKey, AssetGeneration?) _identity(_Item item) =>
+      (item.key, item.row.generation);
+
+  void _plan(_Item item) => _planned[_identity(item)] = item.row.size;
+
+  void _unplan(_Item item) => _planned.remove(_identity(item));
+
+  // Tells the observer how the run stands, when that differs from the last report. Nothing
+  // it does or throws reaches the run, and nothing is told once the last report is out.
+  void _emit({String? stopReason, bool last = false}) {
+    final observer = _observer;
+    if (observer == null) return;
+    final sizes = _planned.values;
+    final progress = RunProgress(
+      runId: _runId,
+      phase: last
+          ? RunPhase.ended
+          : _discovered
+          ? RunPhase.transferring
+          : RunPhase.discovering,
+      itemsFound: _planned.length,
+      itemsTotal: _discovered ? _planned.length : null,
+      itemsDone: _uploaded,
+      itemsSkipped: _skipped,
+      itemsFailed: _failed,
+      itemsWaiting: _parked.length,
+      itemsActive: _active.length,
+      alreadyBackedUp: _discovered ? _already : null,
+      bytesDone: _bytes,
+      bytesTotal: _discovered && !sizes.contains(null)
+          ? sizes.fold<int>(0, (sum, size) => sum + size!)
+          : null,
+      stopReason: last ? stopReason : null,
+    );
+    if (progress == _last) return;
+    _last = progress;
+    if (last) _observer = null;
+    try {
+      final Object? result = Function.apply(observer, [progress]);
+      if (result is Future<Object?>) {
+        unawaited(result.then<void>((_) {}, onError: (Object _) {}));
+      }
+    } on Object {
+      // A screen that is gone is not a reason to stop a backup.
+    }
+  }
+
   void _start(_Item item) {
     _queue.remove(item);
+    _parked.remove(item);
     late final Future<void> turn;
     turn = _upload(item).whenComplete(() {
       _active.remove(turn);
+      _emit();
       _wake.wake();
     });
     _active.add(turn);
+    _emit();
   }
 
   Future<void> _upload(_Item item) async {
@@ -841,7 +933,10 @@ final class _Session {
           _stopWith(reason);
         case ItemFailed():
           _failed++;
-        case ItemCancelled() || ItemRestage() || ItemStale() || ItemNotReady():
+        case ItemRestage() || ItemStale() || ItemNotReady():
+          // Not this run's work any more (replaced, released, not there).
+          _unplan(item);
+        case ItemCancelled():
           break;
       }
     } on Object catch (error, stack) {
