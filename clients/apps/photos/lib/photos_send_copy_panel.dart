@@ -41,6 +41,10 @@ String? photosSendCopyFailureMessage(
       : 'Nothing was saved.';
   final what = action == PhotosCopyAction.send ? 'send as a copy' : 'save';
   return switch (status) {
+    PhotosSendCopyStatus.metadataNotRemoved =>
+      'Metadata could not be removed from this photo, so nothing was shared. '
+          'Only JPEG photos with a standard colour profile are supported. Turn '
+          'off "Remove metadata" to send the original instead.',
     PhotosSendCopyStatus.tooLarge =>
       'This photo is too large to $what. $nothing',
     PhotosSendCopyStatus.unavailable =>
@@ -60,6 +64,16 @@ String? photosSendCopyFailureMessage(
     _ => null,
   };
 }
+
+/// What a copy without metadata contains and what it does not hide, shown before it is made.
+const photosRemoveMetadataQuestion =
+    'This sends a copy of the photo with its metadata removed, instead of '
+    'the original. Removed: where and when it was taken, who took it, the '
+    'camera and its settings, and any caption or rating. Kept: the picture '
+    'itself, unchanged, and its orientation. Anything you can see in the '
+    'picture, such as places, signs or people, stays visible. This works for '
+    'JPEG photos only; for any other kind nothing is sent. Nothing is sent '
+    'until you pick an app or a person in the next step.';
 
 /// The words for a copy that landed on the device.
 const photosSavedMessage = 'Saved to your Photos library, unchanged.';
@@ -102,6 +116,7 @@ class PhotosSendCopyController extends ChangeNotifier {
   ThumbnailTransfer? _transfer;
   var _disposed = false;
   var _committing = false;
+  var _removeMetadata = false;
 
   /// Whether a send is going on, in any phase, or a save handed to the device has not
   /// answered yet, even if the viewer moved on. No second action starts meanwhile.
@@ -123,6 +138,21 @@ class PhotosSendCopyController extends ChangeNotifier {
   /// second copy.
   bool get savedBefore => _savedBefore;
 
+  /// Whether the person chose to send a copy without its metadata. It is off for every send
+  /// and never remembered, and it does not apply to saving.
+  bool get removeMetadata => _removeMetadata;
+
+  /// Turns "Remove metadata" on or off while the question is shown.
+  void setRemoveMetadata(bool value) {
+    if (_phase != PhotosSendCopyPhase.confirming ||
+        _action != PhotosCopyAction.send ||
+        _removeMetadata == value) {
+      return;
+    }
+    _removeMetadata = value;
+    notifyListeners();
+  }
+
   /// Shows what a copy contains and asks the person to agree. [savedBefore] says that a save
   /// of this photo already happened, which the question then states.
   void ask({
@@ -134,6 +164,7 @@ class PhotosSendCopyController extends ChangeNotifier {
     _notice = null;
     _action = action;
     _savedBefore = savedBefore;
+    _removeMetadata = false;
     _phase = PhotosSendCopyPhase.confirming;
     notifyListeners();
   }
@@ -146,6 +177,7 @@ class PhotosSendCopyController extends ChangeNotifier {
     }
     _failure = null;
     _notice = null;
+    _removeMetadata = false;
     _phase = PhotosSendCopyPhase.idle;
     notifyListeners();
   }
@@ -172,6 +204,7 @@ class PhotosSendCopyController extends ChangeNotifier {
     _phase = PhotosSendCopyPhase.idle;
     _failure = null;
     _notice = null;
+    _removeMetadata = false;
   }
 
   /// Fetches the original of [assetId] and opens the share sheet. The person agreed to the
@@ -185,6 +218,7 @@ class PhotosSendCopyController extends ChangeNotifier {
     if (_phase != PhotosSendCopyPhase.confirming || _disposed || _committing) {
       return;
     }
+    final removeMetadata = _removeMetadata && _action == PhotosCopyAction.send;
     final transfer = ThumbnailTransfer();
     _transfer = transfer;
     _phase = PhotosSendCopyPhase.preparing;
@@ -218,6 +252,7 @@ class PhotosSendCopyController extends ChangeNotifier {
               transfer: transfer,
               isCurrent: () => isCurrent() && !transfer.isCancelled,
               origin: origin,
+              removeMetadata: removeMetadata,
             );
     } on Object {
       result = const PhotosSendCopyResult(PhotosSendCopyStatus.failed);
@@ -306,6 +341,8 @@ class PhotosSendCopyPanel extends StatelessWidget {
             'this device. It can include where and when the photo was taken. '
             '${controller.savedBefore ? 'You saved this photo already, so this adds another copy. ' : ''}'
             'Nothing is sent to anyone.'
+      : controller.removeMetadata
+      ? photosRemoveMetadataQuestion
       : 'This sends the original file, unchanged. It can include where '
             'and when the photo was taken. Nothing is sent until you pick '
             'an app or a person in the next step.';
@@ -315,6 +352,14 @@ class PhotosSendCopyPanel extends StatelessWidget {
     crossAxisAlignment: CrossAxisAlignment.start,
     children: [
       StubeMessageBlock.info(message: _questionText),
+      if (controller.action == PhotosCopyAction.send)
+        StubeSwitchTile(
+          key: const ValueKey('photos-send-copy-remove-metadata'),
+          title: 'Remove metadata (JPEG only)',
+          subtitle: 'Off: the original is sent, unchanged.',
+          value: controller.removeMetadata,
+          onChanged: controller.setRemoveMetadata,
+        ),
       SizedBox(height: tokens.space3),
       Wrap(
         alignment: WrapAlignment.end,

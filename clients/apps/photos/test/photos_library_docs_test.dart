@@ -153,6 +153,33 @@ void main() {
     expect(section, contains('never follows a shortcut'));
   });
 
+  test('photos_library_guide_describes_send_without_metadata', () {
+    final text = File('../../../docs/photos-online-library.md')
+        .readAsStringSync();
+    final section = text.substring(
+      text.indexOf('### Send a copy without metadata (JPEG only)'),
+      text.indexOf('### Save to device'),
+    );
+
+    expect(section, contains('Remove metadata (JPEG only)'));
+    expect(section, contains('is off'));
+    expect(section, contains('exactly as it is'));
+    for (final removed in [
+      'where and when the photo was taken',
+      'who took it',
+      'the camera and its settings',
+      'any caption or rating',
+    ]) {
+      expect(section, contains(removed));
+    }
+    expect(section, contains('not recompressed or resized'));
+    expect(section, contains('Not hidden'));
+    expect(section, contains('anything you can see in the picture'));
+    expect(section, contains('It never sends the original in its place'));
+    expect(section, contains('deletes the downloaded original before'));
+    expect(section, contains('Save to device'));
+  });
+
   test('photos_library_guide_describes_save_to_device', () {
     final section = openOnePhoto();
     expect(section, contains('### Save to device'));

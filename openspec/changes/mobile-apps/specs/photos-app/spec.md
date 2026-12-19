@@ -374,6 +374,40 @@ The app SHALL be able to rewrite a JPEG into a file that keeps the picture and i
 - **WHEN** the written file is read back and the remover does not reproduce it byte for byte, or the caller stops the work
 - **THEN** the result is refused or interrupted, and a 200 MiB photo is rewritten without holding it in memory
 
+### Requirement: Send a copy without metadata
+
+The Library viewer's Send copy question SHALL offer "Remove metadata (JPEG only)", off every time, with what is sent unchanged when it is off. When it is on, the app SHALL disclose what is removed and kept before anything is requested, offer only a verified rewritten JPEG, delete the downloaded original before the share sheet opens, and refuse, sharing nothing and never falling back to the original, anything it cannot rewrite.
+
+#### Scenario: Default sends the unchanged original
+
+- **WHEN** the person sends a copy without turning the option on
+- **THEN** the original is offered byte for byte, as before
+
+#### Scenario: Disclosure before anything is requested
+
+- **WHEN** the person turns the option on
+- **THEN** the app says that where and when it was taken, who took it, the camera and its settings and any caption or rating are removed, that the picture and its orientation are kept, that anything visible in the picture stays visible, and that only JPEG works, and it requests nothing until they agree
+
+#### Scenario: Rewritten copy shared
+
+- **WHEN** the person agrees with the option on and the photo is a JPEG the app can rewrite
+- **THEN** the share sheet is offered a file without the original's metadata, the downloaded original is already deleted, and the temporary files are deleted afterwards
+
+#### Scenario: Cannot be rewritten
+
+- **WHEN** the photo is not a JPEG or the app refuses to rewrite it
+- **THEN** no share sheet opens, the app says metadata could not be removed and that the person can turn the option off to send the original, and the temporary files are deleted
+
+#### Scenario: Interrupted while rewriting
+
+- **WHEN** the person cancels, leaves the photo, or the account changes while the file is rewritten or right after
+- **THEN** nothing is shared and the temporary files are deleted
+
+#### Scenario: Other actions unchanged
+
+- **WHEN** the person saves to the device
+- **THEN** no such option is offered and the original is saved unchanged
+
 ### Requirement: Backup state in the library
 
 Items whose backing file came from this phone SHALL show a "from this phone" marker, and the Photos app SHALL offer a "Not backed up" view listing local assets that are not yet backed up.

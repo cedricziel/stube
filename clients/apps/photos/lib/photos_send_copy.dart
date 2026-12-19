@@ -9,6 +9,8 @@ import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:stube_core/stube_core.dart';
 
+import 'photos_jpeg_strip.dart';
+
 /// The most bytes one copy may hold. A larger original is refused, not trimmed, so the disk a
 /// copy can take is bounded; the stream is written as it arrives and never held in memory.
 const photosSendCopyMaxBytes = 256 * 1024 * 1024;
@@ -53,6 +55,11 @@ enum PhotosSendCopyStatus {
 
   /// The account, the photo or the viewer changed first; nothing was shared.
   stale,
+
+  /// The person asked for a copy without metadata and it could not be made: the photo is not a
+  /// JPEG, or one this remover cannot rewrite with certainty. Nothing was shared, and the
+  /// original is never sent in its place.
+  metadataNotRemoved,
 
   /// The original is larger than [photosSendCopyMaxBytes].
   tooLarge,
@@ -400,24 +407,76 @@ class PhotosSendCopyService {
   ///
   /// [transfer] cancels the fetch; [isCurrent] is read before every chunk and before the
   /// sheet opens, so a changed account or photo shares nothing.
+  ///
+  /// With [removeMetadata] the sheet is offered a rewritten JPEG instead of the original (see
+  /// [stripJpegFile]). Any other type, and any JPEG the remover refuses, ends the send with
+  /// [PhotosSendCopyStatus.metadataNotRemoved]; the original is never offered in its place, and
+  /// it is deleted before the rewritten file is handed over.
   Future<PhotosSendCopyResult> send({
     required OwnerAlbumContentsClient client,
     required String assetId,
     required ThumbnailTransfer transfer,
     required bool Function() isCurrent,
     Rect? origin,
+    bool removeMetadata = false,
   }) => _deliver(
     client: client,
     assetId: assetId,
     transfer: transfer,
     isCurrent: isCurrent,
-    deliver: (file, _) async =>
-        switch (await sharer.share(file, origin: origin)) {
-          PhotosCopyShareOutcome.completed => PhotosSendCopyStatus.shared,
-          PhotosCopyShareOutcome.dismissed => PhotosSendCopyStatus.dismissed,
-          PhotosCopyShareOutcome.unknown => PhotosSendCopyStatus.unconfirmed,
-        },
+    deliver: (file, interrupted) async {
+      var offered = file;
+      if (removeMetadata) {
+        final clean = await _withoutMetadata(file, interrupted);
+        if (clean is PhotosSendCopyStatus) return clean;
+        offered = clean as PhotosCopyFile;
+        // Rewriting takes time: the person may have cancelled or the account changed.
+        final early = interrupted();
+        if (early != null) return early;
+      }
+      return switch (await sharer.share(offered, origin: origin)) {
+        PhotosCopyShareOutcome.completed => PhotosSendCopyStatus.shared,
+        PhotosCopyShareOutcome.dismissed => PhotosSendCopyStatus.dismissed,
+        PhotosCopyShareOutcome.unknown => PhotosSendCopyStatus.unconfirmed,
+      };
+    },
   );
+
+  /// Rewrites the JPEG [file] without its metadata next to it, deletes [file] and returns the
+  /// rewritten one, or the status that ended the attempt. Nothing is returned that was not
+  /// verified, and a failure to delete the original ends the send.
+  Future<Object> _withoutMetadata(
+    PhotosCopyFile file,
+    PhotosSendCopyStatus? Function() interrupted,
+  ) async {
+    if (file.mimeType != 'image/jpeg') {
+      return PhotosSendCopyStatus.metadataNotRemoved;
+    }
+    final original = File(file.path);
+    final folder = Directory('${original.parent.path}/private');
+    await folder.create();
+    final rewritten = File('${folder.path}/Photo.jpg');
+    final result = await stripJpegFile(
+      source: original,
+      target: rewritten,
+      isInterrupted: () => interrupted() != null,
+    );
+    switch (result) {
+      case PhotosJpegInterrupted():
+        return interrupted() ?? PhotosSendCopyStatus.cancelled;
+      case PhotosJpegRefused():
+        return PhotosSendCopyStatus.metadataNotRemoved;
+      case PhotosJpegStripped():
+        break;
+    }
+    await original.delete();
+    if (original.existsSync()) return PhotosSendCopyStatus.failed;
+    return PhotosCopyFile(
+      path: rewritten.path,
+      name: 'Photo.jpg',
+      mimeType: 'image/jpeg',
+    );
+  }
 
   /// Fetches the original of [assetId] with [client] and adds it, unchanged, to the device's
   /// photo library. It takes the same steps as [send], and only the last differs: nothing is

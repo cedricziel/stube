@@ -84,6 +84,44 @@ void main() {
     return controller.confirm(assetId: _assetId, isCurrent: () => true);
   }
 
+  test('controller_remove_metadata_is_off_by_default_and_forgotten', () {
+    controller.ask();
+    expect(controller.removeMetadata, isFalse);
+
+    controller.setRemoveMetadata(true);
+    expect(controller.removeMetadata, isTrue);
+
+    controller.setRemoveMetadata(true);
+    controller.dismiss();
+    controller.ask();
+    expect(controller.removeMetadata, isFalse, reason: 'dismissing forgets it');
+
+    controller.setRemoveMetadata(true);
+    controller.stop();
+    expect(
+      controller.removeMetadata,
+      isFalse,
+      reason: 'leaving the photo forgets it',
+    );
+  });
+
+  test('controller_remove_metadata_cannot_be_set_outside_a_send_question', () {
+    controller.setRemoveMetadata(true);
+    expect(
+      controller.removeMetadata,
+      isFalse,
+      reason: 'nothing is being asked',
+    );
+
+    controller.ask(action: PhotosCopyAction.save);
+    controller.setRemoveMetadata(true);
+    expect(
+      controller.removeMetadata,
+      isFalse,
+      reason: 'saving keeps the original',
+    );
+  });
+
   test(
     'controller_save_cannot_be_cancelled_once_handed_to_the_device',
     () async {
