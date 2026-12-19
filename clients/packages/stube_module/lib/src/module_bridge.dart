@@ -56,6 +56,7 @@ final class ModuleBridgeHandlers {
     this.onClose,
     this.onToast,
     this.onOpenObject,
+    this.onSaveObject,
     this.onProgress,
   });
 
@@ -99,6 +100,16 @@ final class ModuleBridgeHandlers {
   /// `failed` without its detail.
   final Future<void> Function(String id)? onOpenObject;
 
+  /// `ctx.objects.save`: lets the person save the file with global id `id` where
+  /// they choose, and answers whether they did (false when they cancelled). Only
+  /// the id arrives; the name, the bytes and the destination are the app's.
+  ///
+  /// Throws [ObjectNotFound] when the household cannot see the object and
+  /// [ObjectNotSavable] when it has no file to save; any other failure answers
+  /// `failed` without its detail. One save runs at a time, so a second request
+  /// is refused as `busy` instead of opening a second dialog.
+  final Future<bool> Function(String id)? onSaveObject;
+
   /// `ctx.progress`: [state] is the validated state of [taskId], or null when
   /// the module ended the task (task 24.3b.2). Only a verified page's reports
   /// arrive.
@@ -139,6 +150,7 @@ final class ModuleBridge {
   var _verified = false;
   var _ready = false;
   final _tasks = <String>{};
+  var _saving = false;
 
   /// Calls the app refused as `unavailable`, by method, since the page loaded.
   Map<String, int> get unavailable => Map.unmodifiable(_unavailable);
@@ -334,6 +346,12 @@ final class ModuleBridge {
           throw const _Refusal('out-of-order', 'The module is not mounted');
         }
         return _openObject(open, _objectIdOf(args['object']));
+      case 'objects.save':
+        final save = _window(_handlers.onSaveObject, method);
+        if (!_ready) {
+          throw const _Refusal('out-of-order', 'The module is not mounted');
+        }
+        return _saveObject(save, _objectIdOf(args['object']));
       case 'progress':
         final report = _window(_handlers.onProgress, method);
         if (!_verified) {
@@ -375,6 +393,23 @@ final class ModuleBridge {
       throw const _Refusal('unsupported', 'No module here shows this object');
     }
     return null;
+  }
+
+  Future<Object?> _saveObject(
+    Future<bool> Function(String id) save,
+    String id,
+  ) async {
+    if (_saving) throw const _Refusal('busy', 'A file is already being saved');
+    _saving = true;
+    try {
+      return {'saved': await save(id)};
+    } on ObjectNotFound {
+      throw const _Refusal('not-found', 'The object cannot be saved');
+    } on ObjectNotSavable {
+      throw const _Refusal('unsupported', 'This object has no file to save');
+    } finally {
+      _saving = false;
+    }
   }
 
   void _progress(

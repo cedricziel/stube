@@ -293,6 +293,11 @@ The bridge SHALL implement `ctx.objects.save` for a `files/file` object, so the 
 - **WHEN** a bundle passes a URL, a path, a name or bytes, or an id that is not a global `files/file` id
 - **THEN** only a valid id is used, the name comes from the lookup, and anything else is refused as `invalid-argument` or `unsupported` before any request
 
+#### Scenario: One save at a time
+
+- **WHEN** a bundle asks to save a second file while the first save is still downloading or its dialog is open
+- **THEN** the second call rejects `busy`, no second dialog opens and the first save is unaffected
+
 #### Scenario: The session changes during the transfer
 
 - **WHEN** the household changes, the account signs out, the module is turned off or the host is disposed while the content downloads or the dialog is not yet shown

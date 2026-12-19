@@ -98,6 +98,7 @@ final class ModuleWebViewHost extends ChangeNotifier {
     this.onClose,
     this.onToast,
     this.resolveObjects,
+    this.saveObject,
     this.progress,
     this.mountTimeout = const Duration(seconds: 30),
     this.closeAnswerTimeout = const Duration(seconds: 5),
@@ -138,6 +139,17 @@ final class ModuleWebViewHost extends ChangeNotifier {
   /// step for the app's back stack. An object another module would show is
   /// refused as `unsupported`; the app's own router owns that (task 24.3).
   final Future<List<ObjectRef>> Function(List<String> ids)? resolveObjects;
+
+  /// `ctx.objects.save`: saves the file with global id `id` where the person
+  /// chooses and answers whether they did; null answers it `unavailable`, so
+  /// the page never believes a file was saved.
+  ///
+  /// Only the id comes from the page. The callback owns the lookup, the
+  /// transfer and the platform dialog (see [ModuleBridgeHandlers.onSaveObject]
+  /// for what it may throw). A save asked or ended after the session, the
+  /// household or the page it was asked in is gone reaches nothing and tells
+  /// the page nothing.
+  final Future<bool> Function(String id)? saveObject;
 
   /// Where `ctx.progress` reports go, for example
   /// `ModuleProgressStore.openSource`; null answers it `unavailable`.
@@ -353,6 +365,7 @@ final class ModuleWebViewHost extends ChangeNotifier {
         onOpenObject: resolveObjects == null
             ? null
             : (id) => _openObject(run, id),
+        onSaveObject: saveObject == null ? null : (id) => _saveObject(run, id),
         onProgress: progress == null
             ? null
             : (taskId, state) {
@@ -398,6 +411,14 @@ final class ModuleWebViewHost extends ChangeNotifier {
     resolve: resolveObjects!,
     onOpen: (target) => _show(run, target),
   ).open(ObjectRef.unresolved(id));
+
+  /// `ctx.objects.save` for [id], in the session of [run].
+  Future<bool> _saveObject(int run, String id) async {
+    if (!_live(run)) throw StateError('The module was closed');
+    final saved = await saveObject!(id);
+    if (!_live(run)) throw StateError('The module was closed');
+    return saved;
+  }
 
   /// Shows [target] in this module: the page is told as for any route change,
   /// and the app records the step as it does for the module's own navigation.
