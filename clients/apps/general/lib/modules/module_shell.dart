@@ -118,7 +118,7 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
         if (route.isActive) navigator.removeRoute(route);
       });
     }
-    _retireMounts(notify: false);
+    _retireMounts(notify: false, disposing: true);
     _mountChanges.dispose();
     _modules.dispose();
     super.dispose();
@@ -146,7 +146,18 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
   /// Ends the mounts of [ids], or of every module, so their pages are blank and nothing they
   /// still have in flight reaches the app. Only sign-out and a household switch clear the
   /// cookie store; this does not.
-  void _retireMounts({Set<String>? ids, bool notify = true}) {
+  void _retireMounts({
+    Set<String>? ids,
+    bool notify = true,
+    bool disposing = false,
+  }) {
+    // The messenger outlives each page. A file name must not follow the
+    // person into another household or onto the sign-in screen.
+    if (!disposing && (ids == null || ids.isNotEmpty)) {
+      ScaffoldMessenger.maybeOf(context)
+        ?..clearSnackBars()
+        ..removeCurrentSnackBar();
+    }
     for (final id in [..._mounts.keys]) {
       if (ids != null && !ids.contains(id)) continue;
       final mount = _mounts.remove(id)!;
