@@ -89,10 +89,11 @@ const copyButton = (section: HTMLElement): HTMLButtonElement => {
 describe("Copy a signed-in link", () => {
   it("copy_link_writes_the_canonical_folder_link", async () => {
     const { writeText, readText, read } = clipboard();
-    const { el } = open();
+    const { el, ctx } = open();
     await row(el, REPORT.id);
     showDetails(el);
     const section = await panel(el);
+    const requests = ctx.calls.api.length;
 
     fireEvent.click(copyButton(section));
 
@@ -101,6 +102,8 @@ describe("Copy a signed-in link", () => {
         "Link copied.",
       );
     });
+    expect(ctx.calls.api.length).toBe(requests);
+    expect(await axeViolations(el)).toEqual([]);
     expect(writeText).toHaveBeenCalledTimes(1);
     expect(writeText).toHaveBeenCalledWith(
       `${ORIGIN}/app/files/folder/${DOCS.id}`,
@@ -185,22 +188,6 @@ describe("Copy a signed-in link", () => {
         (call) => !call.startsWith("GET ") && call !== "POST /api/v1/authz/check",
       ),
     ).toEqual([]);
-  });
-
-  it("copying_creates_no_share_and_sends_no_request", async () => {
-    clipboard();
-    const { el, ctx } = open();
-    await select(el, REPORT.id);
-    showDetails(el);
-    const section = await panel(el);
-    const before = ctx.calls.api.length;
-
-    fireEvent.click(copyButton(section));
-    await waitFor(() => {
-      expect(section.querySelector("[role=status]")).not.toBeNull();
-    });
-
-    expect(ctx.calls.api.length).toBe(before);
   });
 
   it("refused_write_shows_a_selectable_link", async () => {
@@ -342,15 +329,5 @@ describe("Copy a signed-in link", () => {
     expect(el.textContent).not.toContain("Copy link");
     expect(el.querySelector("section[aria-label=Link]")).toBeNull();
     expect(writeText).not.toHaveBeenCalled();
-  });
-
-  it("the_copy_button_passes_axe", async () => {
-    clipboard();
-    const { el } = open();
-    await select(el, REPORT.id);
-    showDetails(el);
-    await panel(el);
-
-    expect(await axeViolations(el)).toEqual([]);
   });
 });
