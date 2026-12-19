@@ -7,7 +7,7 @@
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:photos/photos_send_copy.dart' show photosSaveChannel;
+import 'package:stube_photos/stube_photos.dart' show photosSaveChannel;
 
 String _read(String path) => File(path).readAsStringSync();
 

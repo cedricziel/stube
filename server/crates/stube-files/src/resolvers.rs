@@ -162,14 +162,16 @@ fn summary(
     modified_at: OffsetDateTime,
     space: Option<String>,
 ) -> Result<ObjectSummary, Problem> {
+    let id = GlobalId::from_parts(crate::MODULE_ID, kind.segment(), id)
+        .map_err(|_| Problem::core(CoreProblem::Internal))?;
+    let deep_link = format!("/files/{}/{id}", kind.segment());
     let mut summary = ObjectSummary::new(
-        GlobalId::from_parts(crate::MODULE_ID, kind.segment(), id)
-            .map_err(|_| Problem::core(CoreProblem::Internal))?,
+        id,
         kind.type_name(),
         name,
         icon_for(kind, media_type),
         modified_at,
-        format!("/files/{}/{id}", kind.segment()),
+        deep_link,
     );
     if let Some(space) = space {
         summary = summary.with_subtitle(space);

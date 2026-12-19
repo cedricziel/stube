@@ -296,7 +296,7 @@ The General app SHALL show the Photos destination as the household's real Photos
 
 #### Scenario: Photos is denied
 
-- **WHEN** the manifest says the session may not read Photos
+- **WHEN** the manifest says the session may not read Photos, or the token may not read the manifest or the session
 - **THEN** the page says the person has no access to Photos in this household, requests no photo, and offers no browser fallback
 
 #### Scenario: The manifest or session is not the app's
@@ -507,7 +507,7 @@ On Android Hub SHALL accept plain text only from the Share sheet. It MAY hold te
 #### Scenario: Extra words, another server or another type
 
 - **WHEN** the shared text carries more than one link or words around it, names another origin, or the person shares a file or image
-- **THEN** the text stays in the field with the pasted-link message and nothing opens, and Hub is not offered for files or images
+- **THEN** the text stays in the field with the pasted-link message and nothing opens, and the text filter does not accept file streams
 
 ### Requirement: The app's own link is reviewed before it opens
 
@@ -640,6 +640,12 @@ When the account belongs to more than one household, the General app SHALL show 
 
 On Android the General app SHALL receive `ACTION_SEND` and `ACTION_SEND_MULTIPLE` of `application/pdf` (the only file type its filter and intake name), let the person review the share and choose an eligible module, upload each file once through the resumable upload client and hand the completed uploads, never bytes or paths, to a host that can take them. Eligible means enabled, authorized, matching every type in `surface.share_targets`, with the route in `surface.routes`.
 
+#### Scenario: Android offers Hub for one or more PDFs
+
+- **WHEN** another app shares one or more files with the type `application/pdf`
+- **THEN** Android can offer Stube Hub for both SEND and SEND_MULTIPLE, with no storage permission or app-wide file access
+- **AND** if the signed-in server has no compatible target, the review explains this before any file is copied or uploaded
+
 #### Scenario: Share a PDF into Files
 
 - **WHEN** the person shares a PDF from another app to Stube and only files declares `application/pdf`, then reviews the share and chooses Send
@@ -653,7 +659,7 @@ On Android the General app SHALL receive `ACTION_SEND` and `ACTION_SEND_MULTIPLE
 #### Scenario: Files are copied once and uploaded once
 
 - **WHEN** the person chooses Send
-- **THEN** each file is copied once into the app's private cache, uploaded once and its copy deleted, and the module's share route is opened only through a host that says it can take completed uploads (the shell's own host, for a web-hosted module whose bundle reads claims); with no such host the filter stays off and a share that arrives anyway is dropped before it is read
+- **THEN** each file is copied once into the app's private cache, uploaded once and its copy deleted, and the module's share route is opened only through a host that says it can take completed uploads (the shell's own host, for a web-hosted module whose bundle reads claims); with no such host the app drops the share before reading the file contents
 
 #### Scenario: The hosted page takes the claims once
 

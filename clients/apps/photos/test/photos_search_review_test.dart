@@ -11,8 +11,8 @@ import 'package:http/http.dart' as http;
 import 'package:material_ui/material_ui.dart';
 import 'package:photos/photos_search_controller.dart';
 import 'package:photos/photos_search_holds.dart';
-import 'package:photos/photos_search_retry_after.dart';
 import 'package:stube_core/stube_core.dart';
+import 'package:stube_photos/stube_photos.dart';
 import 'package:stube_ui/stube_ui.dart';
 
 import 'support/search_rig.dart';

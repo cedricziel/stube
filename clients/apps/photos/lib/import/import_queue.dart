@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:math';
 
 import 'package:drift/drift.dart';
@@ -127,6 +128,30 @@ final class ItemGuard {
   final String state;
 }
 
+/// The names of a Live Photo group's unsent parts as a plan read them, and the
+/// folder and keys they belonged to ([ImportQueue.commitGroupNames] checks
+/// them again before it writes anything).
+final class GroupNameSnapshot {
+  const GroupNameSnapshot._({
+    required this.batchId,
+    required this.groupId,
+    required this.folder,
+    required this.parts,
+  });
+
+  /// The batch.
+  final String batchId;
+
+  /// The group.
+  final String groupId;
+
+  /// The landing folder the batch pointed at.
+  final String? folder;
+
+  /// The parts by item id: their create key and name.
+  final Map<String, ({String createKey, String displayName})> parts;
+}
+
 /// What stands between a step and its request.
 enum SendClaimKind {
   /// Send; [SendClaim.key] is the key of the body.
@@ -157,6 +182,7 @@ final class SendClaim {
   const SendClaim._(
     this.kind, {
     this.key,
+    this.name,
     this.reason,
     this.retryAt,
     this.oldParent,
@@ -168,6 +194,12 @@ final class SendClaim {
   /// The idempotency key to send under, for [SendClaimKind.go] of a create.
   final String? key;
 
+  /// The file name the create body carries, for [SendClaimKind.go] of a create:
+  /// the name stored for the item as the claim transaction read it. A body is
+  /// built from this and nothing read earlier, so the body of a key is always
+  /// the stored one.
+  final String? name;
+
   /// The named cause, when blocked or waiting.
   final String? reason;
 
@@ -176,6 +208,247 @@ final class SendClaim {
 
   /// The folder an earlier create was claimed for, when it must be reconciled.
   final String? oldParent;
+}
+
+/// What the person acknowledged about an album's audience (design D7): the
+/// album, the role and the `shared` flag the list showed, and when. It is
+/// stored in `import_batch.album_ack` and asked again when any of it differs
+/// from what the live list says.
+final class AudienceAck {
+  /// An acknowledgement of [albumId] shown with [role] and [shared] at [at].
+  const AudienceAck({
+    required this.albumId,
+    required this.role,
+    required this.shared,
+    required this.at,
+  });
+
+  /// The album the person saw.
+  final String albumId;
+
+  /// The role the list showed for it.
+  final String role;
+
+  /// Whether the list said the album is shared.
+  final bool shared;
+
+  /// When it was acknowledged.
+  final DateTime at;
+
+  /// How far ahead of the clock an acknowledgement may be dated.
+  static const clockSkew = Duration(minutes: 5);
+
+  /// Whether [at] can be a time the person acknowledged at: not after [now]
+  /// (allowing [clockSkew]) and not before the batch existed at [createdAt]. An
+  /// acknowledgement outside that is not trusted and is asked for again.
+  bool plausible(DateTime now, DateTime createdAt) =>
+      !at.isAfter(now.add(clockSkew)) && !at.isBefore(createdAt);
+
+  /// The stored form.
+  String encode() => jsonEncode({
+    'album': albumId,
+    'role': role,
+    'shared': shared,
+    'at': at.toUtc().millisecondsSinceEpoch,
+  });
+
+  /// The acknowledgement in [stored], or null when there is none or it cannot
+  /// be read (then the person is asked again).
+  static AudienceAck? parse(String? stored) {
+    if (stored == null) return null;
+    try {
+      final j = jsonDecode(stored);
+      if (j is! Map<String, Object?>) return null;
+      final album = j['album'];
+      final role = j['role'];
+      final shared = j['shared'];
+      final at = j['at'];
+      if (album is! String ||
+          role is! String ||
+          shared is! bool ||
+          at is! int ||
+          at < 0) {
+        return null;
+      }
+      return AudienceAck(
+        albumId: album,
+        role: role,
+        shared: shared,
+        at: DateTime.fromMillisecondsSinceEpoch(at, isUtc: true),
+      );
+    } on Object {
+      // Any unreadable value (a time out of range included) is asked again.
+      return null;
+    }
+  }
+}
+
+/// Everything a verdict about an album's audience was made for: the batch, its
+/// household, the album, the role and the exact acknowledgement stored (value
+/// and timestamp). An add goes only while the batch still shows exactly this,
+/// so a verdict never outlives a change of album, role or acknowledgement.
+final class AlbumConsent {
+  /// A consent of the given parts.
+  const AlbumConsent({
+    required this.server,
+    required this.account,
+    required this.batchId,
+    required this.householdId,
+    required this.albumId,
+    required this.albumRole,
+    required this.ack,
+  });
+
+  /// The consent [batch] shows now.
+  factory AlbumConsent.of(ImportBatchRow batch) => AlbumConsent(
+    server: batch.server,
+    account: batch.account,
+    batchId: batch.id,
+    householdId: batch.householdId,
+    albumId: batch.albumId,
+    albumRole: batch.albumRole,
+    ack: batch.albumAck,
+  );
+
+  /// The server the batch belongs to.
+  final String server;
+
+  /// The account on that server.
+  final String account;
+
+  /// The batch.
+  final String batchId;
+
+  /// The household it is bound to.
+  final String householdId;
+
+  /// The album the batch points at.
+  final String? albumId;
+
+  /// The role the person confirmed.
+  final String? albumRole;
+
+  /// `album_ack` as stored.
+  final String? ack;
+
+  @override
+  bool operator ==(Object other) =>
+      other is AlbumConsent &&
+      other.server == server &&
+      other.account == account &&
+      other.batchId == batchId &&
+      other.householdId == householdId &&
+      other.albumId == albumId &&
+      other.albumRole == albumRole &&
+      other.ack == ack;
+
+  @override
+  int get hashCode => Object.hash(
+    server,
+    account,
+    batchId,
+    householdId,
+    albumId,
+    albumRole,
+    ack,
+  );
+}
+
+/// An item as an album step began: the add key belongs to one album's request
+/// body, so a write after the album was changed (a new key) or the item was
+/// replaced writes nothing.
+final class AlbumIdentity {
+  /// An identity of the given parts.
+  const AlbumIdentity({
+    required this.addKey,
+    required this.albumId,
+    required this.createKey,
+  });
+
+  /// `add_key` of the item.
+  final String addKey;
+
+  /// The album the batch pointed at.
+  final String? albumId;
+
+  /// `create_key` of the item (it changes with a restage).
+  final String createKey;
+
+  /// The identity of [row], an item of [batch].
+  factory AlbumIdentity.of(ImportItemRow row, ImportBatchRow? batch) =>
+      AlbumIdentity(
+        addKey: row.addKey,
+        albumId: batch?.albumId,
+        createKey: row.createKey,
+      );
+}
+
+/// What an album step saw of its item when it claimed it: the state and the
+/// wait it was in. A write of the step is applied only while the item still
+/// shows exactly this, so an older answer (a lookup that missed, an error that
+/// arrived late) never overwrites what a newer run advanced or a wait it set.
+final class AlbumSnapshot {
+  /// A snapshot of the given parts.
+  const AlbumSnapshot({
+    required this.state,
+    required this.reason,
+    required this.attempts,
+    required this.nextAttemptAt,
+  });
+
+  /// The snapshot of [row].
+  factory AlbumSnapshot.of(ImportItemRow row) => AlbumSnapshot(
+    state: row.state,
+    reason: row.reason,
+    attempts: row.attempts,
+    nextAttemptAt: row.nextAttemptAt,
+  );
+
+  /// `state` of the item.
+  final String state;
+
+  /// `reason` of the wait, if any.
+  final String? reason;
+
+  /// `attempts` of the step.
+  final int attempts;
+
+  /// `next_attempt_at`, milliseconds since the epoch.
+  final int? nextAttemptAt;
+
+  /// Whether [row] still shows what this snapshot saw.
+  bool matches(ImportItemRow row) =>
+      row.state == state &&
+      row.reason == reason &&
+      row.attempts == attempts &&
+      row.nextAttemptAt == nextAttemptAt;
+}
+
+/// The answer to [ImportQueue.claimAlbumStep].
+final class AlbumClaim {
+  const AlbumClaim._(
+    this.kind, {
+    this.reason,
+    this.retryAt,
+    this.item,
+    this.waitingSince,
+  });
+
+  /// What to do; [SendClaimKind.go] for a request, [SendClaimKind.reconcile]
+  /// is not used.
+  final SendClaimKind kind;
+
+  /// The named cause, when blocked or waiting.
+  final String? reason;
+
+  /// When a waiting step is due again.
+  final DateTime? retryAt;
+
+  /// The item as it was claimed, for [SendClaimKind.go].
+  final ImportItemRow? item;
+
+  /// When the wait for the asset began, for [SendClaimKind.go].
+  final DateTime? waitingSince;
 }
 
 /// What [ImportQueue.sendToUpload] did.
@@ -376,6 +649,135 @@ final class ImportQueue {
       _db.importItems,
     )..where((i) => i.id.equals(id) & _ownItem(i))).getSingleOrNull(),
   );
+
+  /// The parts of group [groupId] in [batchId], in the order they were added.
+  Future<List<ImportItemRow>> groupItems(String batchId, String groupId) =>
+      _read(
+        () =>
+            (_db.select(_db.importItems)
+                  ..where(
+                    (i) =>
+                        i.batchId.equals(batchId) &
+                        i.groupId.equals(groupId) &
+                        _ownItem(i),
+                  )
+                  ..orderBy([(i) => OrderingTerm.asc(i.rowId)]))
+                .get(),
+      );
+
+  static const _unsentGroupStates = [
+    'staged',
+    'hashing',
+    'waiting_network',
+    'uploading',
+    'linking',
+    'held',
+    'failed',
+  ];
+
+  /// The names of the live, unsent parts of group [groupId] as they stand now
+  /// (a part that is `held` or `failed` and has not been claimed counts: it
+  /// will be sent after a retry and must keep the stem of the others), or null
+  /// when the names are fixed because some part has a claimed or linked body.
+  /// The snapshot is what [commitGroupNames] checks again.
+  Future<GroupNameSnapshot?> groupNameSnapshot(
+    String batchId,
+    String groupId,
+  ) => _tx(() async {
+    final owner = await batch(batchId);
+    if (owner == null) return null;
+    final parts = await groupItems(batchId, groupId);
+    // A body in play (claimed, renamed or linked) fixes every name of the group.
+    if (parts.any(
+      (p) =>
+          p.createParent != null ||
+          p.createKeyRename != null ||
+          p.fileId != null,
+    )) {
+      return null;
+    }
+    final live = [
+      for (final p in parts)
+        if (_unsentGroupStates.contains(p.state)) p,
+    ];
+    if (live.isEmpty) return null;
+    return GroupNameSnapshot._(
+      batchId: batchId,
+      groupId: groupId,
+      folder: owner.landingFolder,
+      parts: {
+        for (final p in live)
+          p.id: (createKey: p.createKey, displayName: p.displayName),
+      },
+    );
+  });
+
+  /// Renames the parts of [snapshot] to [names] (item id to file name), all
+  /// together, only if nothing the plan was made from has changed: the same
+  /// folder, a batch that is not held, the same parts with the same keys and
+  /// names, none of them claimed, renamed or linked meanwhile. Otherwise
+  /// nothing is written and the plan is dropped. Returns whether it was
+  /// committed.
+  Future<bool> commitGroupNames(
+    GroupNameSnapshot snapshot,
+    Map<String, String> names,
+  ) => _tx(() async {
+    final current = await groupNameSnapshot(snapshot.batchId, snapshot.groupId);
+    final owner = await batch(snapshot.batchId);
+    if (current == null ||
+        owner == null ||
+        owner.state == 'held' ||
+        current.folder != snapshot.folder ||
+        current.parts.length != snapshot.parts.length ||
+        names.length != snapshot.parts.length) {
+      return false;
+    }
+    for (final e in snapshot.parts.entries) {
+      final now = current.parts[e.key];
+      if (now == null ||
+          now.createKey != e.value.createKey ||
+          now.displayName != e.value.displayName ||
+          !names.containsKey(e.key)) {
+        return false;
+      }
+    }
+    for (final e in names.entries) {
+      await _update(e.key, ImportItemsCompanion(displayName: Value(e.value)));
+    }
+    return true;
+  });
+
+  /// The person asked to retry [itemId]: an item that is `held` or `failed`
+  /// goes on from its own step. One the app could not confirm at the link
+  /// (`unconfirmed`) takes a new create key once ([retryUnconfirmed]); any other
+  /// goes back to `uploading` when it has its hash (the upload step finds out
+  /// whether the server already holds the bytes), else to `staged`. An item
+  /// that already has its Files entry, or is not held or failed, is left alone.
+  /// Returns whether the item was moved.
+  Future<bool> retryPart(String itemId) => _tx(() async {
+    final row = await _requireItem(itemId);
+    // A file or an asset it already has is never made again: the item is
+    // past the upload and the link, and an album hold is not a retry of them.
+    if (!const ['held', 'failed'].contains(row.state) ||
+        row.fileId != null ||
+        row.assetId != null) {
+      return false;
+    }
+    if (row.state == 'held' && _retryableByKey.contains(row.reason)) {
+      await retryUnconfirmed(itemId);
+      return true;
+    }
+    await _update(
+      itemId,
+      ImportItemsCompanion(
+        state: Value(row.blake3 == null ? 'staged' : 'uploading'),
+        reason: const Value(null),
+        attempts: const Value(0),
+        nextAttemptAt: const Value(null),
+      ),
+    );
+    return true;
+  });
 
   /// The items of [batchId], in the order they were added.
   Future<List<ImportItemRow>> items(String batchId) => _read(
@@ -597,7 +999,12 @@ final class ImportQueue {
     await _update(
       itemId,
       ImportItemsCompanion(
-        state: Value(batch?.albumId == null ? 'done' : 'adding_to_album'),
+        // A clip is not an album entry of its own (D9): it is never album work.
+        state: Value(
+          batch?.albumId == null || row.part == 'motion'
+              ? 'done'
+              : 'adding_to_album',
+        ),
         reason: const Value('in_library'),
         assetId: Value(assetId),
       ),
@@ -648,17 +1055,23 @@ final class ImportQueue {
   /// key when the body needs one. Every request of a step, follow-ups included,
   /// is claimed again. With [peek] it only says whether the request would go
   /// and writes nothing.
+  ///
+  /// A create is claimed for the name the step planned with ([expectName]): when
+  /// the stored name differs (another run committed a new group suffix after the
+  /// step read the item) the plan is stale and nothing is sent.
   Future<SendClaim> claimStep(
     String itemId, {
     required StepIdentity identity,
     required String from,
     required DateTime now,
     CreateBody? body,
+    String? expectName,
     bool peek = false,
   }) => _tx(() async {
     final row = await _requireItem(itemId);
     final owner = await batch(row.batchId);
-    if (!_sameItem(row, owner, identity)) {
+    if (!_sameItem(row, owner, identity) ||
+        (body != null && expectName != null && row.displayName != expectName)) {
       return const SendClaim._(SendClaimKind.stale);
     }
     if (row.state != from) return const SendClaim._(SendClaimKind.notDue);
@@ -691,6 +1104,39 @@ final class ImportQueue {
       );
     }
     if (body == null) return const SendClaim._(SendClaimKind.go);
+    if (row.groupId != null) {
+      final siblings =
+          await (_db.select(_db.importItems)..where(
+                (i) =>
+                    i.batchId.equals(row.batchId) &
+                    i.groupId.equals(row.groupId!) &
+                    i.id.equals(row.id).not() &
+                    _ownItem(i),
+              ))
+              .get();
+      // Another part of the group needs a decision about its name: no part is
+      // linked under a name that could split the stem until it is made.
+      if (siblings.any(
+        (p) => p.state == 'held' && p.reason == 'name_conflict',
+      )) {
+        return const SendClaim._(
+          SendClaimKind.waiting,
+          reason: 'name_conflict',
+        );
+      }
+      // Link order only: the still's ingestion looks for its clip, so the clip
+      // is linked first; a clip that needs the person no longer holds the still
+      // back (D9). Uploads are claimed without a body and never wait here.
+      if (row.part == 'still') {
+        final motion = siblings.where((p) => p.part == 'motion').firstOrNull;
+        if (motion != null && _beforeLinked.contains(motion.state)) {
+          return const SendClaim._(
+            SendClaimKind.waiting,
+            reason: 'motion_first',
+          );
+        }
+      }
+    }
     final claimed = row.createParent;
     if (claimed != null && claimed != identity.folder) {
       return SendClaim._(SendClaimKind.reconcile, oldParent: claimed);
@@ -708,7 +1154,7 @@ final class ImportQueue {
         ImportItemsCompanion(createParent: Value(identity.folder)),
       );
     }
-    return SendClaim._(SendClaimKind.go, key: key);
+    return SendClaim._(SendClaimKind.go, key: key, name: row.displayName);
   });
 
   /// The landing folder changed after [oldParent] got a create of [itemId] and
@@ -743,6 +1189,16 @@ final class ImportQueue {
     return identity.withKeys(key);
   });
 
+  // The states in which an item has not got its Files entry and may still get
+  // one without the person.
+  static const _beforeLinked = {
+    'staged',
+    'hashing',
+    'waiting_network',
+    'uploading',
+    'linking',
+  };
+
   /// The reason an item waits for the account to sign in again.
   static const signInWait = 'sign_in_required';
 
@@ -775,7 +1231,13 @@ final class ImportQueue {
     identity: identity,
     from: const ['linking'],
     change: (row, batch) => ImportItemsCompanion(
-      state: Value(batch?.albumId == null ? 'done' : 'waiting_asset'),
+      // A clip is not an album entry of its own: only a single item and the
+      // still of a Live Photo wait for their asset.
+      state: Value(
+        batch?.albumId == null || row.part == 'motion'
+            ? 'done'
+            : 'waiting_asset',
+      ),
       reason: const Value(null),
       fileId: Value(fileId),
       nextAttemptAt: const Value(null),
@@ -885,6 +1347,8 @@ final class ImportQueue {
     ),
   );
 
+  static const _retryableByKey = ['unconfirmed', 'name_conflict'];
+
   /// The person asked to try again an item the app could not confirm
   /// (`held`, reason `unconfirmed`): the create key of the body in play is
   /// replaced once, with the reason `userRetry`, the claim of a folder is
@@ -893,7 +1357,12 @@ final class ImportQueue {
   /// exists.
   Future<void> retryUnconfirmed(String itemId) => _tx(() async {
     final row = await _requireItem(itemId);
-    if (row.state != 'held' || row.reason != 'unconfirmed') {
+    // A file that exists is never created again: an album hold (the item has
+    // its `file_id`) is not an unconfirmed create.
+    if (row.state != 'held' ||
+        !_retryableByKey.contains(row.reason) ||
+        row.fileId != null ||
+        row.assetId != null) {
       throw const ImportItemNotHeld();
     }
     await replaceCreateKey(
@@ -966,6 +1435,7 @@ final class ImportQueue {
         addKey: Value(addKey),
         fileId: const Value(null),
         assetId: const Value(null),
+        assetWaitSince: const Value(null),
         albumAdded: const Value(false),
         attempts: const Value(0),
         nextAttemptAt: const Value(null),
@@ -1318,6 +1788,316 @@ final class ImportQueue {
             ))
             .getSingleOrNull(),
   );
+
+  /// Why an item is held at the album step for a reason only an
+  /// acknowledgement of the audience can lift.
+  static const audienceReasons = ['audience_unconfirmed', 'audience_changed'];
+
+  /// Why an item is held at the album step because of the album itself.
+  static const albumReasons = [
+    'album_changed',
+    'album_refused',
+    'album_full',
+    ...audienceReasons,
+  ];
+
+  /// The person acknowledged the audience of the batch's album as the list
+  /// showed it ([albumId], [role], [shared]). It records that and nothing else,
+  /// and lifts only the holds that asked for it: an item held because the
+  /// album is gone, unwritable or changed stays held, since the live check
+  /// runs again before every add. Returns how many items it released.
+  Future<int> acknowledgeAudience(
+    String batchId, {
+    required String albumId,
+    required String role,
+    required bool shared,
+    required DateTime now,
+  }) => _tx(() async {
+    await batch(batchId) ?? (throw const ImportUnknownBatch());
+    await (_db.update(
+      _db.importBatches,
+    )..where((b) => b.id.equals(batchId) & _ownBatch(b))).write(
+      ImportBatchesCompanion(
+        albumAck: Value(
+          AudienceAck(
+            albumId: albumId,
+            role: role,
+            shared: shared,
+            at: now,
+          ).encode(),
+        ),
+      ),
+    );
+    return _releaseHeld(batchId, audienceReasons);
+  });
+
+  /// "Choose another album": [changeAlbum] for [albumId] and [role], and every
+  /// item the album step held for the old album (refused, full, changed, or
+  /// waiting for an acknowledgement) now waits for the acknowledgement of the
+  /// new one. Nothing is added until it is given; nothing is uploaded or linked
+  /// again, since the items keep their file and asset.
+  Future<void> chooseAlbum(
+    String batchId, {
+    required String albumId,
+    required String role,
+  }) => _tx(() async {
+    final before = await batch(batchId);
+    await changeAlbum(batchId, albumId: albumId, albumRole: role);
+    if (before?.albumId == albumId) return;
+    for (final item in await items(batchId)) {
+      if (_inAlbumStep(item) &&
+          item.state == 'held' &&
+          albumReasons.contains(item.reason)) {
+        await _update(
+          item.id,
+          const ImportItemsCompanion(reason: Value('audience_unconfirmed')),
+        );
+      }
+    }
+  });
+
+  // Whether the item reached the album step: it has its Files entry, or (an
+  // item the library already held) only its asset.
+  static bool _inAlbumStep(ImportItemRow item) =>
+      item.fileId != null || item.assetId != null;
+
+  Future<int> _releaseHeld(String batchId, List<String> reasons) async {
+    var released = 0;
+    for (final item in await items(batchId)) {
+      if (item.state != 'held' ||
+          !_inAlbumStep(item) ||
+          !reasons.contains(item.reason)) {
+        continue;
+      }
+      await _update(
+        item.id,
+        ImportItemsCompanion(
+          state: Value(
+            item.assetId == null ? 'waiting_asset' : 'adding_to_album',
+          ),
+          reason: const Value(null),
+          attempts: const Value(0),
+          nextAttemptAt: const Value(null),
+        ),
+      );
+      released++;
+    }
+    return released;
+  }
+
+  static const _albumStates = ['waiting_asset', 'adding_to_album'];
+
+  /// The reason of an item whose asset did not appear within the foreground
+  /// wait: only [AlbumAdder.step] with `wake` looks again.
+  static const assetParked = 'asset_parked';
+
+  /// Claims a request of the album step of [itemId] (`waiting_asset` or
+  /// `adding_to_album`), in one transaction: the item is still the one the step
+  /// began with ([identity]), its batch is not held and still names the album,
+  /// and nothing it waits for is due. The first claim of a `waiting_asset` item
+  /// records [now] as the start of the wait for its asset. Every request of the
+  /// step, follow-ups included, is claimed again.
+  ///
+  /// An item that is parked for its asset ([assetParked]) has no time it is
+  /// due: it waits until the engine [wake]s it (the app opened, a background
+  /// run), never because a foreground loop came by again.
+  Future<AlbumClaim> claimAlbumStep(
+    String itemId, {
+    required AlbumIdentity identity,
+    required DateTime now,
+    bool wake = false,
+  }) => _tx(() async {
+    final row = await _requireItem(itemId);
+    final owner = await batch(row.batchId);
+    final current = AlbumIdentity.of(row, owner);
+    if (current.addKey != identity.addKey ||
+        current.albumId != identity.albumId ||
+        current.createKey != identity.createKey ||
+        identity.albumId == null) {
+      return const AlbumClaim._(SendClaimKind.stale);
+    }
+    if (!_albumStates.contains(row.state)) {
+      return const AlbumClaim._(SendClaimKind.notDue);
+    }
+    if (owner == null || owner.state == 'held') {
+      return AlbumClaim._(
+        SendClaimKind.blocked,
+        reason: owner?.reason ?? 'held',
+      );
+    }
+    if (row.reason == signInWait) {
+      return const AlbumClaim._(SendClaimKind.waiting, reason: signInWait);
+    }
+    if (row.reason == assetParked && !wake) {
+      return const AlbumClaim._(SendClaimKind.waiting, reason: assetParked);
+    }
+    final nowMs = _ms(now);
+    final due = row.nextAttemptAt;
+    if (due != null && nowMs < due) {
+      return AlbumClaim._(
+        SendClaimKind.waiting,
+        reason: row.reason,
+        retryAt: DateTime.fromMillisecondsSinceEpoch(due, isUtc: true),
+      );
+    }
+    var since = row.assetWaitSince;
+    if (since == null && row.state == 'waiting_asset') {
+      since = nowMs;
+      await _update(itemId, ImportItemsCompanion(assetWaitSince: Value(since)));
+    }
+    return AlbumClaim._(
+      SendClaimKind.go,
+      item: await _requireItem(itemId),
+      waitingSince: since == null
+          ? null
+          : DateTime.fromMillisecondsSinceEpoch(since, isUtc: true),
+    );
+  });
+
+  /// The asset of [itemId] exists: it is `adding_to_album` with [assetId].
+  Future<PlanWrite> recordAsset(
+    String itemId, {
+    required AlbumIdentity identity,
+    required AlbumSnapshot at,
+    required String assetId,
+  }) => _albumStep(
+    itemId,
+    identity: identity,
+    at: at,
+    from: const ['waiting_asset'],
+    change: (row) => ImportItemsCompanion(
+      state: const Value('adding_to_album'),
+      reason: const Value(null),
+      assetId: Value(assetId),
+      attempts: const Value(0),
+      nextAttemptAt: const Value(null),
+    ),
+  );
+
+  /// Makes the album step of [itemId] wait: it keeps its state, names the
+  /// [reason], counts the attempt and is due again at [retryAt] (never, for
+  /// the sign-in wait and for a parked item, until something runs it again).
+  Future<PlanWrite> parkAlbumStep(
+    String itemId, {
+    required AlbumIdentity identity,
+    required AlbumSnapshot at,
+    required String reason,
+    required DateTime? retryAt,
+  }) => _albumStep(
+    itemId,
+    identity: identity,
+    at: at,
+    from: _albumStates,
+    change: (row) => ImportItemsCompanion(
+      reason: Value(reason),
+      attempts: Value(row.attempts + 1),
+      nextAttemptAt: Value(retryAt == null ? null : _ms(retryAt)),
+    ),
+  );
+
+  /// The server holds [itemId] in the album (it added it, or it was there).
+  Future<PlanWrite> recordAlbumAdded(
+    String itemId, {
+    required AlbumIdentity identity,
+    required AlbumSnapshot at,
+  }) => _albumStep(
+    itemId,
+    identity: identity,
+    at: at,
+    from: const ['adding_to_album'],
+    change: (row) => const ImportItemsCompanion(
+      state: Value('done'),
+      reason: Value(null),
+      albumAdded: Value(true),
+      nextAttemptAt: Value(null),
+    ),
+  );
+
+  /// The claim that decides to send the add, in one transaction, right before
+  /// the request: it is [claimAlbumStep] and, on top of it, the item is still
+  /// `adding_to_album` for [assetId] and shows what the step saw ([at]), and
+  /// the batch still shows exactly the [consent] the verdict was made for, with
+  /// an acknowledgement for this album and role that is dated plausibly. Any
+  /// difference answers `stale`: nothing is sent for a consent that changed
+  /// while the list was read.
+  Future<AlbumClaim> claimAlbumAdd(
+    String itemId, {
+    required AlbumIdentity identity,
+    required AlbumConsent consent,
+    required AlbumSnapshot at,
+    required String assetId,
+    required DateTime now,
+  }) => _tx(() async {
+    final claim = await claimAlbumStep(itemId, identity: identity, now: now);
+    if (claim.kind != SendClaimKind.go) return claim;
+    final row = claim.item!;
+    final owner = await batch(row.batchId);
+    final ack = AudienceAck.parse(owner?.albumAck);
+    if (owner == null ||
+        AlbumConsent.of(owner) != consent ||
+        row.state != 'adding_to_album' ||
+        row.assetId != assetId ||
+        !at.matches(row) ||
+        ack == null ||
+        ack.albumId != owner.albumId ||
+        ack.role != owner.albumRole ||
+        !ack.plausible(
+          now,
+          DateTime.fromMillisecondsSinceEpoch(owner.createdAt, isUtc: true),
+        )) {
+      return const AlbumClaim._(SendClaimKind.stale);
+    }
+    return claim;
+  });
+
+  /// Ends the album step of [itemId] without an add, keeping the library file
+  /// (`file_id` and `asset_id` stay): `held` for the person's decision, or
+  /// `done` when nothing more can be tried. [reason] names why.
+  Future<PlanWrite> endAlbumStep(
+    String itemId, {
+    required AlbumIdentity identity,
+    required AlbumSnapshot at,
+    required String state,
+    required String reason,
+  }) => _albumStep(
+    itemId,
+    identity: identity,
+    at: at,
+    from: _albumStates,
+    change: (row) => ImportItemsCompanion(
+      state: Value(state),
+      reason: Value(reason),
+      nextAttemptAt: const Value(null),
+    ),
+  );
+
+  // A write of the album step is applied only for the item the step began
+  // with ([identity]), while it is still in a state of [from], still shows what
+  // the step claimed ([at]: an answer that arrives after a newer run moved the
+  // item or set a wait changes nothing) and its batch is not held (a hold that
+  // arrived during a request is not overwritten).
+  Future<PlanWrite> _albumStep(
+    String itemId, {
+    required AlbumIdentity identity,
+    required AlbumSnapshot at,
+    required List<String> from,
+    required ImportItemsCompanion Function(ImportItemRow row) change,
+  }) => _tx(() async {
+    final row = await _requireItem(itemId);
+    final owner = await batch(row.batchId);
+    final current = AlbumIdentity.of(row, owner);
+    if (current.addKey != identity.addKey ||
+        current.albumId != identity.albumId ||
+        current.createKey != identity.createKey) {
+      return PlanWrite.stale;
+    }
+    if (!from.contains(row.state) || !at.matches(row)) {
+      return PlanWrite.alreadyDecided;
+    }
+    if (owner == null || owner.state == 'held') return PlanWrite.alreadyDecided;
+    await _update(itemId, change(row));
+    return PlanWrite.applied;
+  });
 
   /// Closes the database.
   Future<void> close() => _db.close();

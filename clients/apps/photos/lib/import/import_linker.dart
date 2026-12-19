@@ -3,6 +3,7 @@ import 'dart:math';
 import 'package:stube_core/upload.dart';
 
 import 'files_links.dart';
+import 'import_groups.dart';
 import 'import_queue.dart';
 import 'landing_folder.dart';
 import 'remote_access.dart';
@@ -118,7 +119,7 @@ final class _Run {
   _Run(this.linker, this.item, this.identity, this.folder, this.blake3);
 
   final ImportLinker linker;
-  final ImportItemRow item;
+  ImportItemRow item;
   final String folder;
   final String blake3;
 
@@ -132,10 +133,69 @@ final class _Run {
   static const _stale = LinkOutcome(LinkResult.stale);
 
   Future<LinkOutcome> start() async {
+    final planned = await _planGroupNames();
+    if (planned != null) return planned;
     // Once the rename body has a key it is the body in play: the fail body was
     // answered with a conflict that the rename resolves.
     final rename = item.createKeyRename != null;
     return _send(rename ? OnConflict.rename : OnConflict.fail);
+  }
+
+  // A Live Photo's parts keep the same stem: when a name of the group is taken
+  // in the landing folder, every unsent part (a held or failed one that will be
+  // retried included) takes the same ` (n)` suffix, decided once, before the
+  // first part is sent (D9). A part that is already claimed fixes the names: a
+  // body is fixed once it is sent. The names are committed together, and only
+  // if nothing the plan was made from changed while the folder was read.
+  Future<LinkOutcome?> _planGroupNames() async {
+    final groupId = item.groupId;
+    if (groupId == null) return null;
+    final snapshot = await queue.groupNameSnapshot(item.batchId, groupId);
+    if (snapshot == null) return null;
+    // Nothing is read for a step that would not go: the claim says so first.
+    final peek = await queue.claimStep(
+      item.id,
+      identity: identity,
+      from: 'linking',
+      now: linker._now(),
+      body: item.createKeyRename == null ? CreateBody.fail : CreateBody.rename,
+      peek: true,
+    );
+    if (peek.kind != SendClaimKind.go) return null;
+    final List<LinkedNode> children;
+    try {
+      children = await allChildren(files, folder);
+    } on RemoteAccessDenied {
+      return _hold('access');
+    } on RemoteFailure {
+      return _retry('unavailable');
+    } on ListingIncomplete {
+      // Names that are not all known cannot be avoided: nothing is renamed or
+      // sent on a partial listing.
+      return _retry('unavailable');
+    }
+    final renamed = sharedSuffixNames(
+      {for (final e in snapshot.parts.entries) e.key: e.value.displayName},
+      {for (final c in children) c.name},
+    );
+    if (renamed == null) return null;
+    // A plan that is no longer the current one writes nothing and sends
+    // nothing; the next run plans again.
+    if (!await queue.commitGroupNames(snapshot, renamed)) return _stale;
+    item = await queue.item(item.id) ?? item;
+    return null;
+  }
+
+  // A conflict for a part of a Live Photo cannot be resolved by renaming that
+  // part alone: the stems would split. The part is held for the person; the
+  // others wait for the decision. A single item takes the next free name.
+  Future<LinkOutcome> _renameOrHold() async {
+    final groupId = item.groupId;
+    if (groupId != null) {
+      final parts = await queue.groupItems(item.batchId, groupId);
+      if (parts.length > 1) return _hold('name_conflict');
+    }
+    return _send(OnConflict.rename);
   }
 
   Future<LinkOutcome> _send(OnConflict mode) async {
@@ -146,6 +206,7 @@ final class _Run {
       from: 'linking',
       now: linker._now(),
       body: rename ? CreateBody.rename : CreateBody.fail,
+      expectName: item.displayName,
     );
     switch (claim.kind) {
       case SendClaimKind.stale:
@@ -170,7 +231,7 @@ final class _Run {
     final response = await files.createFile(
       CreateFileRequest(
         parent: folder,
-        name: item.displayName,
+        name: claim.name!,
         blob: blake3,
         mediaType: item.mediaType,
         onConflict: mode,
@@ -249,7 +310,7 @@ final class _Run {
 
   // 409: what holds the name decides, and only a file is ever read.
   Future<LinkOutcome> _conflict(LinkConflict conflict) async {
-    if (conflict.isFolder) return _send(OnConflict.rename);
+    if (conflict.isFolder) return _renameOrHold();
     final gone = await _ineligible(OnConflict.fail);
     if (gone != null) return gone;
     final LinkedNode? node;
@@ -263,7 +324,7 @@ final class _Run {
     if (node != null && !node.isFolder && node.blake3 == blake3) {
       return _linked(node.id, existing: true);
     }
-    return _send(OnConflict.rename);
+    return _renameOrHold();
   }
 
   Future<LinkOutcome> _rejected(UploadFailure failure, OnConflict mode) async {
@@ -334,7 +395,7 @@ final class _Run {
     }
     final sameName = children.any((n) => n.name == item.displayName);
     if (sameName && mode == OnConflict.fail) {
-      return _send(OnConflict.rename);
+      return _renameOrHold();
     }
     return _hold('unconfirmed');
   }

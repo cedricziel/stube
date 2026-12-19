@@ -1,9 +1,46 @@
-//! Photos' client metadata, including its name in household app settings.
+//! Photos' client surface (photos task 17.1c, design D19): where the shell puts Photos and
+//! which module-qualified routes open it. Only routes the web bundle opens are declared;
+//! `open_with` and `share_targets` are not, so Photos claims no image Files already opens.
 
 use stube_sdk::surface::ClientSurface;
 
-/// The Photos navigation metadata shared with household app settings.
+/// The Photos navigation entry and deep-link routes. The asset and album routes take the
+/// global id as `{id}`, as the bundle reads it.
 #[must_use]
 pub fn surface() -> ClientSurface {
-    ClientSurface::new().nav("Photos", "photos")
+    ClientSurface::new()
+        .nav("Photos", "photos")
+        .route("/photos")
+        .route("/photos/asset/{id}")
+        .route("/photos/albums")
+        .route("/photos/album/{id}")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn routes_are_module_qualified() {
+        let surface = surface();
+
+        assert_eq!(surface.nav.as_ref().map(|nav| nav.name), Some("Photos"));
+        assert_eq!(surface.nav.as_ref().map(|nav| nav.icon), Some("photos"));
+        assert_eq!(
+            surface.routes,
+            [
+                "/photos",
+                "/photos/asset/{id}",
+                "/photos/albums",
+                "/photos/album/{id}"
+            ]
+        );
+    }
+
+    #[test]
+    fn claims_no_image_and_takes_no_share() {
+        let surface = surface();
+
+        assert_eq!(surface.open_with.len() + surface.share_targets.len(), 0);
+    }
 }
