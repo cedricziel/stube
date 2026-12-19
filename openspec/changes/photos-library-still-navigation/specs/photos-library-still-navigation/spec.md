@@ -139,7 +139,7 @@ Previous and Next SHALL be buttons with accessible names. The viewer SHALL annou
 #### Scenario: Keyboard operation
 
 - **WHEN** the person uses Tab, Shift+Tab, Enter and Space
-- **THEN** focus order is Back, the image, Previous, Next, Reset when shown, Enter or Space on a focused control activates it, and the position label, programmatically focusable, is not a tab stop
+- **THEN** focus order is Back, Add to album and any copy or save actions when available, the image, Previous, Next, Reset when shown, Enter or Space on a focused control activates it, and the position label, programmatically focusable, is not a tab stop
 
 #### Scenario: A swipe leaves focus where it is
 

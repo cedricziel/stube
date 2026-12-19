@@ -18,6 +18,7 @@ class OwnerAlbumContentsView extends StatefulWidget {
     required this.retryDeadline,
     required this.onRetryAfter,
     required this.onBack,
+    this.onMembershipChanged,
     this.now,
     super.key,
   });
@@ -45,6 +46,9 @@ class OwnerAlbumContentsView extends StatefulWidget {
 
   /// Returns to the owner list.
   final VoidCallback onBack;
+
+  /// Requests fresh counts and permissions when the member returns.
+  final VoidCallback? onMembershipChanged;
 
   /// Clock used by retry countdowns; apps use wall time.
   final DateTime Function()? now;
@@ -86,6 +90,10 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
   StreamIterator<List<int>>? _previewIterator;
   MemoryImage? _decodeFailureScheduledFor;
   int _previewGeneration = 0;
+  bool _confirmRemoval = false;
+  bool _removing = false;
+  String? _removalError;
+  String? _removalNotice;
   bool _previewLoading = false;
   bool _previewWaitingForDeadline = false;
   bool _previewUnavailable = false;
@@ -295,16 +303,7 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
           problem.status == 404;
       if (accessLost) {
         if (_previewAsset != null) _invalidatePreview(problem: problem);
-        ++_generation;
-        _assets.clear();
-        _thumbnails.clear();
-        _requestedThumbnails.clear();
-        _deferredThumbnails.clear();
-        _awaitingThumbnailAuthorization.clear();
-        _hasLoadedContents = false;
-        _nextCursor = null;
-        _failedCursor = null;
-        _failedFirstPage = false;
+        _clearContents();
       }
       final retryAfter = problem.retryAfter;
       if (retryAfter != null && retryAfter > Duration.zero) {
@@ -398,20 +397,11 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
           problem.type == 'urn:stube:problem:not-found') {
         if (problem.status == 401) {
           if (_previewAsset != null) _invalidatePreview(problem: problem);
-          ++_generation;
           setState(() {
-            _assets.clear();
-            _thumbnails.clear();
-            _requestedThumbnails.clear();
-            _deferredThumbnails.clear();
-            _awaitingThumbnailAuthorization.clear();
-            _hasLoadedContents = false;
+            _clearContents();
             _loading = false;
             _loadingMore = false;
             _waitingForDeadline = false;
-            _nextCursor = null;
-            _failedCursor = null;
-            _failedFirstPage = false;
             _accessLost = true;
             _error = problem;
           });
@@ -502,6 +492,10 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
     final generation = ++_previewGeneration;
     setState(() {
       _previewAsset = asset;
+      _removalNotice = null;
+      _removalError = null;
+      _confirmRemoval = false;
+      _removing = false;
       _previewProblem = null;
       _previewUnavailable = false;
       _previewImage = null;
@@ -646,6 +640,73 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
     unawaited(_loadStillPreview(asset, retryGeneration));
   }
 
+  void _clearContents() {
+    ++_generation;
+    _assets.clear();
+    _thumbnails.clear();
+    _requestedThumbnails.clear();
+    _deferredThumbnails.clear();
+    _awaitingThumbnailAuthorization.clear();
+    _hasLoadedContents = false;
+    _nextCursor = null;
+    _failedCursor = null;
+    _failedFirstPage = false;
+  }
+
+  Future<void> _remove(PhotosTimelineBucketItem asset, int generation) async {
+    bool current() => _currentPreview(generation, asset);
+    if (!current() ||
+        !_confirmRemoval ||
+        _removing ||
+        _loading ||
+        widget.album.role != 'owner' ||
+        _remaining != null ||
+        _previewImage == null) {
+      return;
+    }
+    setState(() {
+      _removing = true;
+      _removalError = null;
+    });
+    try {
+      final removed = await OwnerAlbumContentsClient(
+        session: widget.session,
+        httpClient: widget.httpClient,
+        isCurrent: current,
+        onAuthenticationFailure: widget.onAuthenticationFailure,
+      ).removePhotoFromAlbum(widget.album.id, asset.id);
+      if (!current()) return;
+      widget.onMembershipChanged?.call();
+      _clearContents();
+      _returnToContents();
+      _removalNotice = removed
+          ? 'Removed from ${widget.album.title}'
+          : 'This photo is no longer available in this album.';
+      await _loadPage();
+    } on Object catch (error) {
+      if (!current()) return;
+      final problem = error is StubeProblem ? error : null;
+      if (problem != null && const {401, 403, 404}.contains(problem.status)) {
+        _clearContents();
+        _accessLost = true;
+        _error = problem;
+        widget.onMembershipChanged?.call();
+        _returnToContents();
+        return;
+      }
+      final delay = problem?.retryAfter;
+      if (delay != null && delay > Duration.zero) {
+        widget.onRetryAfter(widget.session, _now.add(delay));
+        _watchDeadline();
+      }
+      setState(() {
+        _removing = false;
+        _removalError =
+            problem?.title ?? 'Could not remove this photo. Try again.';
+      });
+    }
+  }
+
   void _returnToContents() {
     ++_previewGeneration;
     final iterator = _previewIterator;
@@ -775,7 +836,7 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             TextButton.icon(
-              onPressed: _returnToContents,
+              onPressed: _removing && asset != null ? null : _returnToContents,
               icon: const Icon(Icons.arrow_back),
               label: const Text('Back to album contents', softWrap: true),
             ),
@@ -785,6 +846,43 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
             ),
           ],
         ),
+        if (asset != null &&
+            _previewImage != null &&
+            widget.album.role == 'owner')
+          if (!_confirmRemoval)
+            TextButton(
+              onPressed: _loading || _remaining != null
+                  ? null
+                  : () => setState(() => _confirmRemoval = true),
+              child: const Text('Remove from album'),
+            )
+          else ...[
+            Text(
+              'Remove this photo${asset.hasMotion ? ' and its paired clip' : ''} from “${widget.album.title}”? The photo stays in your library.',
+            ),
+            if (_removalError != null)
+              Semantics(liveRegion: true, child: Text(_removalError!)),
+            if (_removing)
+              const StubeLoading(label: 'Removing from album')
+            else
+              Wrap(
+                children: [
+                  TextButton(
+                    onPressed: () => setState(() {
+                      _confirmRemoval = false;
+                      _removalError = null;
+                    }),
+                    child: const Text('Cancel'),
+                  ),
+                  TextButton(
+                    onPressed: _remaining != null || _loading
+                        ? null
+                        : () => _remove(asset, generation),
+                    child: const Text('Remove'),
+                  ),
+                ],
+              ),
+          ],
         if (_previewLoading) const StubeLoading(label: 'Loading still preview'),
         if (_previewWaitingForDeadline)
           TextButton(onPressed: retry, child: const Text('Retry preview')),
@@ -873,6 +971,8 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
           widget.album.title,
           style: Theme.of(context).textTheme.titleMedium,
         ),
+        if (_removalNotice != null)
+          Semantics(liveRegion: true, child: Text(_removalNotice!)),
         if (_loading && _assets.isEmpty)
           const StubeLoading(label: 'Loading album contents'),
         if (_loading && _assets.isNotEmpty && !_loadingMore)

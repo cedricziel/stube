@@ -35,6 +35,16 @@ class NativeServer extends http.BaseClient {
   String albumTitle = 'Hillside';
   int revision = 3;
   int? renameStatus;
+  bool motionPhoto = false;
+  bool removed = false;
+  bool skipRemoval = false;
+  int? removeStatus;
+  Completer<void>? holdRemoval;
+  final removals = <({String? key, Object? body})>[];
+  String? skipAddition;
+  int? addStatus;
+  Completer<void>? holdAdd;
+  final additions = <({String? key, Object? body})>[];
   Completer<void>? holdRename;
   final patches = <({String? match, String? key, Object? body})>[];
   bool denyAlbums = false;
@@ -127,7 +137,7 @@ class NativeServer extends http.BaseClient {
               'role': 'owner',
               'title': albumTitle,
               'description': '',
-              'count': 1,
+              'count': removed ? 0 : 1,
               'shared': false,
               'updated_at': '2026-01-01T00:00:00Z',
             },
@@ -161,14 +171,45 @@ class NativeServer extends http.BaseClient {
           'created_at': '2026-01-01T00:00:00Z',
           'updated_at': '2026-01-01T00:00:00Z',
         }, request);
+      case '/api/photos/v1/albums/$albumUuid/assets/remove':
+        if (request.method != 'POST') throw StateError('Expected POST');
+        removals.add((
+          key: request.headers['idempotency-key'],
+          body: jsonDecode(utf8.decode(await request.finalize().toBytes())),
+        ));
+        await holdRemoval?.future;
+        if (removeStatus != null) return _problem(removeStatus!, request);
+        removed = true;
+        return _json({
+          'removed': [if (!skipRemoval) photosAsset],
+          'skipped': [
+            if (skipRemoval) {'id': photosAsset, 'reason': 'not-found'},
+          ],
+        }, request);
       case '/api/photos/v1/albums/$albumUuid/assets':
+        if (request.method == 'POST') {
+          additions.add((
+            key: request.headers['idempotency-key'],
+            body: jsonDecode(utf8.decode(await request.finalize().toBytes())),
+          ));
+          await holdAdd?.future;
+          if (addStatus != null) return _problem(addStatus!, request);
+          return _json({
+            'added': [if (skipAddition == null) photosAsset],
+            'skipped': [
+              if (skipAddition != null)
+                {'id': photosAsset, 'reason': skipAddition},
+            ],
+          }, request);
+        }
+        if (removed) return _json({'items': <Object>[]}, request);
         return _json({
           'items': [
             {
               'id': photosAsset,
               'archived': false,
               'favourite': false,
-              'has_motion': false,
+              'has_motion': motionPhoto,
               'kind': 'photo',
               'taken_local': '2026-01-01T00:00:00',
               'thumb_v': 'v1',

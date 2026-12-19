@@ -78,7 +78,8 @@ extension AssetRowGeneration on AssetRow {
 /// [AccountScope].
 ///
 /// The caller supplies the [QueryExecutor] and so chooses the file, normally
-/// inside the account's own folder; wiring that path is the app's job. A ledger
+/// inside the account's own folder. The app opens an account's existing file with
+/// `openExistingBackupLedger` (`ledger_file.dart`), which never creates one. A ledger
 /// never answers for another account: a device row must match [scope], and
 /// there is no query across scopes. Every asset write first checks that its
 /// device is registered here, so an asset row always belongs to this account.

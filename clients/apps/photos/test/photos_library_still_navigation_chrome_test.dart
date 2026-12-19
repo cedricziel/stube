@@ -278,6 +278,7 @@ class _Rig {
   Future<List<String>> tabbing(LogicalKeyboardKey key, int stops) async {
     final names = {
       'back': back,
+      'album': find.byTooltip('Add to album'),
       'image': image,
       'previous': previous,
       'next': next,
@@ -443,8 +444,9 @@ void main() {
     await rig.zoomIn();
     FocusManager.instance.primaryFocus?.unfocus();
     await tester.pump();
-    expect(await rig.tabbing(LogicalKeyboardKey.tab, 4), [
+    expect(await rig.tabbing(LogicalKeyboardKey.tab, 5), [
       'back',
+      'album',
       'image',
       'reset',
       'back',
@@ -483,8 +485,9 @@ void main() {
     tester,
   ) async {
     final rig = await _Rig.open(tester, shows: true);
-    expect(await rig.tabbing(LogicalKeyboardKey.tab, 5), [
+    expect(await rig.tabbing(LogicalKeyboardKey.tab, 6), [
       'back',
+      'album',
       'image',
       'previous',
       'next',
@@ -503,8 +506,9 @@ void main() {
     await rig.zoomIn();
     FocusManager.instance.primaryFocus?.unfocus();
     await tester.pump();
-    expect(await rig.tabbing(LogicalKeyboardKey.tab, 6), [
+    expect(await rig.tabbing(LogicalKeyboardKey.tab, 7), [
       'back',
+      'album',
       'image',
       'previous',
       'next',

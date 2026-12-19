@@ -590,7 +590,7 @@ void main() {
       expect(shown, findsOneWidget);
       expect(find.bySemanticsLabel('Photo preview'), findsOneWidget);
 
-      expect(_interactiveLabels(tester), ['Back to Library']);
+      expect(_interactiveLabels(tester), ['Back to Library', 'Add to album']);
       bool interactive(Widget widget) =>
           widget is ButtonStyleButton ||
           widget is IconButton ||
@@ -620,6 +620,7 @@ void main() {
           .toSet();
       expect(inPreview.difference(insideBack).map((e) => e.widget), [
         isA<IconButton>(),
+        isA<IconButton>(),
       ]);
       final tooltips = find.descendant(
         of: preview,
@@ -627,6 +628,7 @@ void main() {
       );
       expect(tester.widgetList<Tooltip>(tooltips).map((t) => t.message), [
         'Back to Library',
+        'Add to album',
       ]);
       expect(find.byType(ProgressIndicator), findsNothing);
       expect(
@@ -685,6 +687,7 @@ void main() {
       await openPreview(tester, item);
       expect(_interactiveLabels(tester), [
         'Back to Library',
+        'Add to album',
         'Next photo',
       ], reason: 'the swipe adds no inert scroll actions to the image');
       semantics.dispose();

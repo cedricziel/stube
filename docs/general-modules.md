@@ -147,6 +147,10 @@ When Hub on Android shares a file to Files, it uploads the file first and Files 
 
 Choose **Photos** to see your household's photo library, newest month first. Tap a photo to open it. To zoom in or reset, double-tap the photo, activate it with your screen reader, or focus it and press Enter or Space. With the photo focused, use Left and Right to browse within the month. When zoomed in, use all four arrow keys to pan. Hub only reads the library on your server: it does not look at the photos on your phone, start a backup or ask for access to them. To back up this phone, use the Stube Photos app.
 
+Open a photo in the library and choose **Add to album**. Tap **Add** beside an album you own. If the photo already belongs to that album, you’ll see **Already in** followed by its name. Use **Back** to return to the photo.
+
+To take a photo out of an album you own, open it from **Albums**, choose **Remove from album**, check the album name and tap **Remove**. A motion photo’s paired clip leaves the album too. Both stay in your library.
+
 Choose **Albums** in Photos to browse albums you own. Open an album and tap a photo for a still preview. **Back to album contents** returns to the photos and **Back to Albums** returns to the list. Use the top back arrow to return to the library. To rename an album, choose the pencil beside its name, enter a new name and choose **Save**. If the album changed elsewhere, Hub loads its latest name. Review it before editing again.
 
 To find a photo by name, choose **Search** in Photos, type part of the name and press Enter. Tap a result to preview it. Back returns to the results, then to the library. Search appears after the library loads if your server confirms it can search photos. Hub keeps the query and results only while the search screen is open.
