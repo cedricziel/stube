@@ -168,7 +168,9 @@ class MediaStoreBridgePlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
 
     private fun versionOf(app: Context, volume: String): String? = try {
         if (volume in MediaStore.getExternalVolumeNames(app)) {
-            MediaStore.getVersion(app, volume).takeIf { it.isNotEmpty() }
+            // The provider's reply can carry no version, whatever the declared type says.
+            val version: String? = MediaStore.getVersion(app, volume)
+            version?.takeIf { it.isNotEmpty() }
         } else {
             null
         }
@@ -210,7 +212,11 @@ class MediaStoreBridgePlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
             }
         }
         val rows = mutableListOf<Map<String, Any?>>()
-        app.contentResolver.query(uri, projection, args, null)?.use { cursor ->
+        // A null cursor is a provider that did not answer, not an empty library: an empty page
+        // here would end the scan early, so it fails like any other platform error.
+        val cursor = app.contentResolver.query(uri, projection, args, null)
+            ?: throw IllegalStateException()
+        cursor.use {
             val id = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns._ID)
             val type = cursor.getColumnIndexOrThrow(MediaStore.Files.FileColumns.MEDIA_TYPE)
             val name = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns.DISPLAY_NAME)

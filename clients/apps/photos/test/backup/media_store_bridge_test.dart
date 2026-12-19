@@ -51,8 +51,34 @@ void main() {
     expect((await bridge.volumes()).single.version, isEmpty);
   });
 
-  test('no_volumes_answer_is_an_empty_list', () async {
+  test('a_real_empty_list_of_volumes_is_empty', () async {
+    answer = (_) async => <Object?>[];
+
     expect(await bridge.volumes(), isEmpty);
+  });
+
+  test('no_volumes_reply_fails_instead_of_listing_nothing', () async {
+    await expectLater(
+      bridge.volumes(),
+      throwsA(isA<MediaStoreBridgeFailure>()),
+    );
+  });
+
+  test('a_malformed_volume_entry_fails_the_list', () async {
+    for (final entry in <Object?>[
+      'external_primary',
+      <String, Object?>{'version': '1'},
+      <String, Object?>{'name': '', 'version': '1'},
+      <String, Object?>{'name': 'v', 'version': 7},
+    ]) {
+      answer = (_) async => [entry];
+
+      await expectLater(
+        bridge.volumes(),
+        throwsA(isA<MediaStoreBridgeFailure>()),
+        reason: '$entry',
+      );
+    }
   });
 
   test('a_page_asks_for_one_volume_under_its_version', () async {
@@ -114,13 +140,8 @@ void main() {
     );
   });
 
-  test('a_row_without_a_usable_shape_is_left_out_not_fatal', () async {
-    answer = (_) async => {
-      'rows': [
-        {'id': 'x', 'name': 'bad.jpg'},
-        {'id': 3, 'video': false, 'name': 'ok.jpg', 'added': 1, 'modified': 1},
-      ],
-    };
+  test('a_real_empty_page_is_the_end', () async {
+    answer = (_) async => {'rows': <Object?>[]};
 
     final page = await bridge.page(
       volume: 'v',
@@ -129,7 +150,74 @@ void main() {
       limit: 2,
     );
 
-    expect((page as MediaStoreRows).rows.map((r) => r.displayName), ['ok.jpg']);
+    expect((page as MediaStoreRows).rows, isEmpty);
+  });
+
+  test('no_page_reply_fails_instead_of_ending_the_scan', () async {
+    await expectLater(
+      bridge.page(volume: 'v', version: '1', offset: 0, limit: 2),
+      throwsA(isA<MediaStoreBridgeFailure>()),
+    );
+  });
+
+  test('a_reply_with_neither_rows_nor_changed_fails', () async {
+    for (final reply in <Map<String, Object?>>[
+      {},
+      {'rows': 'x'},
+      {'changed': false},
+    ]) {
+      answer = (_) async => reply;
+
+      await expectLater(
+        bridge.page(volume: 'v', version: '1', offset: 0, limit: 2),
+        throwsA(isA<MediaStoreBridgeFailure>()),
+        reason: '$reply',
+      );
+    }
+  });
+
+  test('a_malformed_row_fails_the_page_instead_of_shortening_it', () async {
+    final good = {
+      'id': 3,
+      'video': false,
+      'name': 'ok.jpg',
+      'added': 1,
+      'modified': 1,
+    };
+    for (final bad in <Map<String, Object?>>[
+      {...good, 'id': 'x'},
+      {...good, 'id': null},
+      {...good, 'video': 'no'},
+      {...good, 'name': null},
+      {...good, 'added': 1.5},
+      {...good, 'modified': null},
+      {...good, 'taken': 'soon'},
+    ]) {
+      answer = (_) async => {
+        'rows': [good, bad],
+      };
+
+      await expectLater(
+        bridge.page(volume: 'v', version: '1', offset: 0, limit: 2),
+        throwsA(
+          isA<MediaStoreBridgeFailure>().having(
+            (e) => '$e',
+            'text',
+            isNot(contains('ok.jpg')),
+          ),
+        ),
+        reason: '$bad',
+      );
+    }
+    await expectLater(
+      (() async {
+        answer = (_) async => {
+          'rows': ['not a row'],
+        };
+        return bridge.page(volume: 'v', version: '1', offset: 0, limit: 2);
+      })(),
+      throwsA(isA<MediaStoreBridgeFailure>()),
+    );
   });
 
   test('a_native_failure_keeps_its_type_and_names_nothing', () async {
