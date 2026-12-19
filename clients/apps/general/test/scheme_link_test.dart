@@ -24,6 +24,8 @@ import 'support/webview_platform.dart';
 /// platform (mobile-apps task 26.1d). The fakes stand where the network and the platform web view
 /// are: the private-link check, the manifest and lookup reads, the Files host and the page's route
 /// are real code. A link is delivered the way the Runner delivers it, through [IncomingLinks].
+/// The `universal link` group is the same for the HTTPS `/app/…` links iOS hands over for an
+/// associated domain (task 26.1c).
 void main() {
   const uuid = '0190aa00-0000-7000-8000-0000000000';
   const folderId = 'stube:files:folder:${uuid}01';
@@ -40,6 +42,7 @@ void main() {
   late AccountSession session;
   late AccountSessions sessions;
   late List<Uri> launched;
+  var browserAccepts = true;
   late List<String> signedOut;
   late HostPageAssets assets;
   late DateTime clock;
@@ -73,6 +76,7 @@ void main() {
     session = signedIn.session;
     sessions = signedIn.sessions;
     launched = [];
+    browserAccepts = true;
     signedOut = [];
     clock = DateTime.utc(2026, 12, 19, 9);
     links = IncomingLinks(now: () => clock);
@@ -104,7 +108,7 @@ void main() {
           incomingLinks: links,
           openInBrowser: (url) async {
             launched.add(url);
-            return true;
+            return browserAccepts;
           },
           onSignInAgain: () {},
           onSignedOut: (_, notice) => signedOut.add(notice ?? ''),
@@ -543,6 +547,331 @@ void main() {
       logged.where((l) => l.contains('hunter2') || l.contains(folderId)),
       isEmpty,
     );
+  });
+
+  group('universal link', () {
+    final folderUrl = '$home/app/files/folder/$folderId';
+    final fileUrl = '$home/app/files/file/$fileId';
+    const photoUrl =
+        '$home/app/photos/photo/stube:photos:photo:0190aa00-0000-7000-8000-000000000003';
+    const otherServerUrl = 'https://other.example.net/app/photos/photo/1';
+
+    testWidgets('a_cold_link_waits_for_the_modules_then_opens_the_folder', (
+      tester,
+    ) async {
+      links.offer(folderUrl);
+      await openShell(tester);
+      await mountFiles(tester);
+      await settle(
+        tester,
+        done: () =>
+            page().pages.any((p) => p.html.contains('/folder/$folderId')),
+      );
+
+      expect(page().pages.single.html, contains('/folder/$folderId'));
+      expect(server.resolves.single.ids, [folderId]);
+      expect(server.resolves.single.household, homeId);
+      expect(launched, isEmpty, reason: 'nothing went to the browser');
+      expect(find.byType(SnackBar), findsNothing);
+    });
+
+    testWidgets('a_warm_link_closes_settings_screens_and_opens_the_file', (
+      tester,
+    ) async {
+      await openShell(tester);
+      await mountFiles(tester);
+      await openModulesScreen(tester);
+
+      await deliver(tester, fileUrl);
+
+      expect(find.widgetWithText(AppBar, 'Modules'), findsNothing);
+      expect(routePushes().last, contains('"path":"/file/$fileId"'));
+      expect(launched, isEmpty);
+    });
+
+    testWidgets('a_route_hub_does_not_handle_goes_to_the_browser_as_it_is', (
+      tester,
+    ) async {
+      await openShell(tester);
+      await mountFiles(tester);
+      final manifests = server.manifestReads.length;
+
+      await deliver(tester, photoUrl);
+      await deliver(tester, '$home/app/files/trash?sort=name');
+
+      expect(launched, [
+        Uri.parse(photoUrl),
+        Uri.parse('$home/app/files/trash?sort=name'),
+      ]);
+      expect(
+        server.manifestReads,
+        hasLength(manifests),
+        reason: 'no token sent',
+      );
+      expect(server.resolves, isEmpty);
+      expect(routePushes(), isEmpty);
+      expect(find.byType(SnackBar), findsNothing);
+    });
+
+    testWidgets('another_server_goes_to_its_own_page_and_never_to_files', (
+      tester,
+    ) async {
+      await openShell(tester);
+      await mountFiles(tester);
+      final manifests = server.manifestReads.length;
+
+      await deliver(
+        tester,
+        'https://other.example.net/app/files/folder/$folderId',
+      );
+      await deliver(tester, otherServerUrl);
+
+      expect(launched, [
+        Uri.parse('https://other.example.net/app/files/folder/$folderId'),
+        Uri.parse(otherServerUrl),
+      ]);
+      expect(server.manifestReads, hasLength(manifests));
+      expect(server.resolves, isEmpty, reason: 'not even to us');
+      expect(routePushes(), isEmpty);
+    });
+
+    testWidgets('a_server_whose_files_cannot_open_the_route_hands_it_on', (
+      tester,
+    ) async {
+      server.filesBundleContract = null;
+      await openShell(tester);
+
+      await deliver(tester, folderUrl);
+
+      expect(launched, [Uri.parse(folderUrl)]);
+      expect(server.resolves, isEmpty);
+      expect(find.byType(SnackBar), findsNothing);
+    });
+
+    testWidgets('an_app_that_does_not_host_files_hands_a_files_link_on', (
+      tester,
+    ) async {
+      await openShell(tester, hosted: false);
+      final manifests = server.manifestReads.length;
+
+      await deliver(tester, folderUrl);
+
+      expect(launched, [Uri.parse(folderUrl)]);
+      expect(server.manifestReads, hasLength(manifests));
+    });
+
+    testWidgets('a_browser_that_refuses_is_told', (tester) async {
+      browserAccepts = false;
+      await openShell(tester);
+      await mountFiles(tester);
+
+      await deliver(tester, photoUrl);
+
+      expect(notice("Couldn't open that link in the browser"), findsOneWidget);
+      expect(routePushes(), isEmpty);
+    });
+
+    testWidgets('a_link_the_system_sends_straight_back_is_not_opened_again', (
+      tester,
+    ) async {
+      await openShell(tester);
+      await mountFiles(tester);
+
+      await deliver(tester, photoUrl);
+      await deliver(tester, photoUrl);
+
+      expect(launched, [Uri.parse(photoUrl)], reason: 'no loop');
+
+      clock = clock.add(const Duration(seconds: 11));
+      await deliver(tester, photoUrl);
+      expect(launched, hasLength(2), reason: 'the person opened it again');
+    });
+
+    testWidgets('a_denied_session_is_told_and_not_sent_to_the_browser', (
+      tester,
+    ) async {
+      await openShell(tester);
+      await mountFiles(tester);
+      server.filesAuthorized = false;
+
+      await deliver(tester, folderUrl);
+
+      expect(notice("You don't have access to Files"), findsOneWidget);
+      expect(launched, isEmpty);
+      expect(server.resolves, isEmpty, reason: 'denied before any lookup');
+      expect(routePushes(), isEmpty);
+    });
+
+    testWidgets('a_folder_the_household_cannot_see_is_told_not_sent_on', (
+      tester,
+    ) async {
+      server.objects[homeId] = {};
+      await openShell(tester);
+      await mountFiles(tester);
+
+      await deliver(tester, folderUrl);
+
+      expect(notice("isn't available in Flat"), findsOneWidget);
+      expect(launched, isEmpty);
+      expect(routePushes(), isEmpty);
+    });
+
+    testWidgets('a_refused_or_failing_lookup_is_told_not_sent_on', (
+      tester,
+    ) async {
+      await openShell(tester);
+      await mountFiles(tester);
+
+      server.resolveStatus = 403;
+      await deliver(tester, folderUrl);
+      expect(notice("You don't have access to Files"), findsOneWidget);
+
+      server.resolveStatus = 503;
+      await deliver(tester, fileUrl);
+      expect(notice("Couldn't check that link"), findsOneWidget);
+
+      expect(launched, isEmpty);
+      expect(routePushes(), isEmpty);
+    });
+
+    testWidgets('files_turned_off_is_told_not_sent_on', (tester) async {
+      server.modules[homeId] = [navModule('notes', 'Notes', icon: 'file-text')];
+      await openShell(tester);
+
+      await deliver(tester, folderUrl);
+
+      expect(notice("Files isn't turned on"), findsOneWidget);
+      expect(launched, isEmpty);
+    });
+
+    for (final (name, link) in [
+      (
+        'a_sign_in_in_the_address',
+        'https://me:secret-token-1@home.example.org/app/files/folder/$folderId',
+      ),
+      (
+        'a_plain_http_address',
+        'http://home.example.org/app/files/folder/$folderId',
+      ),
+      ('another_port', 'https://home.example.org:8443/app/photos/1'),
+      (
+        'the_sign_in_callback',
+        'https://home.example.org/oauth/app-callback/general?code=secret-token-2&state=s',
+      ),
+      ('whitespace', 'https://home.example.org/app/photos/1 secret-token-3'),
+    ]) {
+      testWidgets('a_link_with_${name}_is_refused_unread', (tester) async {
+        await openShell(tester);
+        final manifests = server.manifestReads.length;
+
+        await deliver(tester, link);
+
+        expect(notice(privateLinkRefusedMessage), findsOneWidget);
+        expect(
+          find.byWidgetPredicate(
+            (w) => w is Text && (w.data ?? '').contains('secret-token'),
+          ),
+          findsNothing,
+        );
+        expect(launched, isEmpty);
+        expect(server.manifestReads, hasLength(manifests));
+        expect(server.resolves, isEmpty);
+      });
+    }
+
+    testWidgets('a_link_that_waited_too_long_opens_nothing', (tester) async {
+      links
+        ..offer(folderUrl)
+        ..offer(photoUrl);
+      clock = clock.add(const Duration(seconds: 61));
+
+      await openShell(tester);
+      await idle(tester);
+
+      expect(launched, isEmpty);
+      expect(server.resolves, isEmpty);
+    });
+
+    testWidgets('an_answer_after_a_household_switch_opens_nothing', (
+      tester,
+    ) async {
+      server.objects[cabinId] = {};
+      await openShell(tester);
+      await mountFiles(tester);
+      final gate = server.holdNextResolve = Completer<void>();
+
+      links.offer(folderUrl);
+      await settle(tester, done: () => server.resolves.isNotEmpty);
+      await switchToCabin(tester);
+      gate.complete();
+      await settle(tester);
+      await idle(tester);
+
+      expect(routePushes(), isEmpty);
+      expect(launched, isEmpty);
+      expect(find.byType(SnackBar), findsNothing);
+    });
+
+    testWidgets('an_answer_after_sign_out_sends_nothing_to_the_browser', (
+      tester,
+    ) async {
+      server.filesBundleContract = '^1';
+      await openShell(tester);
+      await mountFiles(tester);
+      final gate = server.holdNextResolve = Completer<void>();
+
+      links.offer(folderUrl);
+      await settle(tester, done: () => server.resolves.isNotEmpty);
+      await tester.tap(inBar('Settings'));
+      await settle(
+        tester,
+        done: () => find.text('Sign out').evaluate().isNotEmpty,
+      );
+      await tester.tap(find.widgetWithText(OutlinedButton, 'Sign out'));
+      await idle(tester);
+      await tester.tap(find.widgetWithText(FilledButton, 'Sign out'));
+      await settle(tester, done: () => signedOut.isNotEmpty);
+      gate.complete();
+      await settle(tester);
+      await idle(tester);
+
+      expect(routePushes(), isEmpty);
+      expect(launched, isEmpty);
+    });
+
+    testWidgets('a_link_is_not_logged_or_read_from_the_clipboard', (
+      tester,
+    ) async {
+      final logged = <String>[];
+      final clipboard = <String>[];
+      final printer = debugPrint;
+      debugPrint = (message, {wrapWidth}) => logged.add(message ?? '');
+      addTearDown(() => debugPrint = printer);
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        SystemChannels.platform,
+        (call) async {
+          if (call.method == 'Clipboard.getData') clipboard.add(call.method);
+          return null;
+        },
+      );
+      addTearDown(
+        () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          SystemChannels.platform,
+          null,
+        ),
+      );
+      await openShell(tester);
+      await mountFiles(tester);
+
+      await deliver(tester, folderUrl);
+      await deliver(tester, '$home/app/photos/1?token=hunter2');
+
+      expect(clipboard, isEmpty);
+      expect(
+        logged.where((l) => l.contains('hunter2') || l.contains(folderId)),
+        isEmpty,
+      );
+    });
   });
 
   test('the_sign_in_callback_is_not_a_private_link', () {
