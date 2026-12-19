@@ -22,6 +22,38 @@ Hub opens Files only for the account and household it is signed in to. If someth
 
 **Settings → Modules** lists Files as "Web" only while it is open in Hub, and as "Browser" otherwise. Signing out or switching households closes Files and clears its notices. If someone turns Files off, Hub closes the page the next time it refreshes the app list, including when you return to Hub.
 
+## Move and copy items in Files
+
+### On a phone: Move to…
+
+A phone has no drag and drop, so Files offers **Move to…**.
+
+1. Hold a row until its actions open and choose **Move to…**. If you close the actions instead, the row stays selected and **Move to…** is in the toolbar. The current folder stays visible above the list.
+2. In the dialog, which names the items you are moving, open the folders until you reach the destination. **Up** goes to the parent folder, and the spaces list switches to another space.
+3. Choose **Move here**. The items leave the list and you are told, for example, "2 items moved to Archive."
+
+**Move here** is unavailable for a folder the items are already in, for a folder inside the item you are moving, and for a folder on an external disk, which is read-only in Files. If the server refuses a move, for example because you may not move that file or the folder already has an item with that name, the dialog says which item and why. The item stays where it was and stays selected. Choose **Try again** to repeat the move.
+
+There is no copy action on a phone. Copy and paste need a keyboard.
+
+### With a keyboard: copy, cut and paste
+
+Select one or more items, then:
+
+| Keys | What happens |
+| --- | --- |
+| Ctrl+C (Cmd+C on a Mac) | Copies the selected items. Nothing changes until you paste. |
+| Ctrl+X (Cmd+X) | Cuts the selected items. They stay where they are and nothing is deleted until you paste. |
+| Ctrl+V (Cmd+V) | Pastes into the folder you are looking at. A cut moves the items, a copy adds a copy. |
+
+Open the destination folder, in the same Files window or in another one, and paste. A copy can be pasted as often as you like. A cut moves the items once. If a copy lands in a folder that already has an item with that name, the copy gets a number, such as `Report (1).pdf`, and nothing is replaced.
+
+Files tells you what happened, for example "Mine.pdf moved to Archive." When the server refuses an item, you see its name and the reason, the other items still move, and a refused cut stays ready to paste again. An item that was deleted or moved elsewhere in the meantime is reported and then forgotten. Pasting into the folder the items are already in, or into an external disk, does nothing and says why.
+
+These keys work only on the items you selected in Files, and only for your own account in the household you are signed in to. Files keeps the items in memory and puts just a random token on the system clipboard. Pasting in another app gives the item names as text, not the files. Reloading the page or signing out forgets a copy or cut. Other text or files you copy never choose what Files moves.
+
+Text fields keep their normal keys: Ctrl+C, X and V in the rename or new folder field copy, cut and paste text. Files you copy outside Stube, such as screenshots or files from your computer, still upload when you press Ctrl+V in Files.
+
 ## Open an app in the browser
 
 Choose the app's tab at the bottom of the screen. The page shows the app's icon and name and the server it is on (its name and address), under a large **Open in browser** button. Choose it to open the app in your browser at `https://<your server>/app/<app>`. Hub never puts a sign-in token in that address.
