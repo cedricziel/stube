@@ -84,8 +84,24 @@ abstract interface class MediaStoreBridge {
   });
 }
 
+/// The native side answered with something this side cannot read as a reply (nothing, the
+/// wrong shape, a row missing a field). The read did not complete, so nothing may be taken
+/// from it as "the end": a scan that sees this fails instead of finishing short. Carries no
+/// value from the reply.
+final class MediaStoreBridgeFailure implements Exception {
+  /// A reply that cannot be read.
+  const MediaStoreBridgeFailure();
+
+  @override
+  String toString() => 'MediaStoreBridgeFailure';
+}
+
 /// [MediaStoreBridge] over the app's own method channel
 /// (`MediaStoreBridgePlugin.kt`).
+///
+/// A real empty list of volumes or rows is an answer; no reply, a reply of the wrong shape or
+/// a malformed row is a [MediaStoreBridgeFailure], never an empty page, because the caller
+/// takes a short page for the end of the library and counts rows to find the next one.
 final class MethodChannelMediaStoreBridge implements MediaStoreBridge {
   /// The bridge on the app's channel.
   const MethodChannelMediaStoreBridge();
@@ -94,19 +110,9 @@ final class MethodChannelMediaStoreBridge implements MediaStoreBridge {
 
   @override
   Future<List<MediaStoreVolume>> volumes() async {
-    final answer = await _channel.invokeListMethod<Map<Object?, Object?>>(
-      'volumes',
-    );
-    return [
-      for (final entry in answer ?? const <Map<Object?, Object?>>[])
-        if (entry['name'] case final String name when name.isNotEmpty)
-          MediaStoreVolume(
-            name: name,
-            version: entry['version'] is String
-                ? entry['version']! as String
-                : '',
-          ),
-    ];
+    final answer = await _channel.invokeMethod<List<Object?>>('volumes');
+    if (answer == null) throw const MediaStoreBridgeFailure();
+    return [for (final entry in answer) _volume(entry)];
   }
 
   @override
@@ -122,34 +128,54 @@ final class MethodChannelMediaStoreBridge implements MediaStoreBridge {
       'offset': offset,
       'limit': limit,
     });
-    if (answer == null) return const MediaStoreRows([]);
+    if (answer == null) throw const MediaStoreBridgeFailure();
     if (answer['changed'] == true) return const MediaStoreVolumeChanged();
     final raw = answer['rows'];
+    if (raw is! List) throw const MediaStoreBridgeFailure();
     return MediaStoreRows([
-      if (raw is List)
-        for (final entry in raw)
-          if (entry is Map<Object?, Object?>)
-            ...switch (_row(entry)) {
-              final MediaStoreRow row => [row],
-              null => const <MediaStoreRow>[],
-            },
+      for (final entry in raw)
+        entry is Map<Object?, Object?>
+            ? _row(entry)
+            : throw const MediaStoreBridgeFailure(),
     ]);
   }
 }
 
-MediaStoreRow? _row(Map<Object?, Object?> raw) {
+MediaStoreVolume _volume(Object? entry) {
+  if (entry is! Map<Object?, Object?>) throw const MediaStoreBridgeFailure();
+  final name = entry['name'];
+  final version = entry['version'];
+  // A volume whose version could not be read is listed with an empty one: it is unavailable,
+  // not malformed.
+  if (name is! String ||
+      name.isEmpty ||
+      (version != null && version is! String)) {
+    throw const MediaStoreBridgeFailure();
+  }
+  return MediaStoreVolume(name: name, version: (version as String?) ?? '');
+}
+
+MediaStoreRow _row(Map<Object?, Object?> raw) {
   final id = raw['id'];
+  final video = raw['video'];
+  final name = raw['name'];
   final added = raw['added'];
   final modified = raw['modified'];
-  if (id is! int || added is! int || modified is! int) return null;
-  final name = raw['name'];
   final taken = raw['taken'];
+  if (id is! int ||
+      video is! bool ||
+      name is! String ||
+      added is! int ||
+      modified is! int ||
+      (taken != null && taken is! int)) {
+    throw const MediaStoreBridgeFailure();
+  }
   return MediaStoreRow(
     mediaId: id,
-    isVideo: raw['video'] == true,
-    displayName: name is String ? name : '',
+    isVideo: video,
+    displayName: name,
     dateAddedSeconds: added,
     dateModifiedSeconds: modified,
-    dateTakenMillis: taken is int ? taken : null,
+    dateTakenMillis: taken as int?,
   );
 }
