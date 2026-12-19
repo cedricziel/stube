@@ -421,7 +421,7 @@ final class BackupLedger {
   static const Map<String, Set<String>> _allowed = {
     'pending': {'hashing', 'skipped'},
     'hashing': {'uploading', 'linking', 'skipped', 'pending'},
-    'uploading': {'linking', 'pending', 'skipped'},
+    'uploading': {'linking', 'pending'},
     'linking': {'done'},
   };
 
