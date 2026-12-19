@@ -42,17 +42,13 @@ Hub never reads your clipboard by itself. It only uses what you paste into the f
 
 **Settings → Modules** lists Files as "Web" only while it is open in Hub, and as "Browser" otherwise. Signing out or switching households closes Files and clears its notices. If someone turns Files off, Hub closes the page the next time it refreshes the app list, including when you return to Hub.
 
-## For operators: let iPhones offer to open `/app` links in Hub
+## Publish iPhone app links for a self-built Hub
 
-This is off by default and only for a household that builds Hub itself and serves it from its own domain. A link such as `https://<your server>/app/files/folder/…` opens in the browser unless the phone has been told that your domain belongs to Hub. The App Store build of Hub cannot be told that for a domain chosen later, so it is not affected, and people using it keep pasting links under **Settings → Open a link**.
+Keep this setting off until your build can handle incoming HTTPS links. Publishing the association file alone does not open Files in Hub. You can already paste a Files link in **Settings → Open a link**.
 
-What you need:
-
-- **A Hub you build and sign yourself**, with the build setting `APP_LINK_DOMAIN` in `clients/apps/general/ios/Flutter/Debug.xcconfig` and `Release.xcconfig` set to your server's host name instead of `stube.58lab.org`. The setting feeds the app's Associated Domains entitlement (`applinks:` and `webcredentials:`).
-- **Your server on that same domain**, reachable over HTTPS from the internet without a redirect on `/.well-known/apple-app-site-association`, which Apple's servers fetch.
-- **The Hub entry in `[identity.app_links]`**, with your Apple team ID and Hub's bundle ID, claiming the General callback path.
-
-Then add `deep_links = true`:
+1. Use a signed build that can sign in to your server. In `clients/apps/general/ios/Runner/Runner.entitlements`, add your server as a separate entry such as `<string>applinks:home.example.org</string>` in the associated domains array. Keep both existing `$(APP_LINK_DOMAIN)` entries. The app and server still use `stube.58lab.org` for the registered sign-in callback.
+2. Serve the association file over HTTPS on your server's domain without a redirect. Use the team and bundle IDs of your signed build.
+3. Set `deep_links = true` in the existing `[identity.app_links]` section. Keep existing entries for other apps. This example shows just the Hub entry.
 
 ```toml
 [identity.app_links]
@@ -66,19 +62,13 @@ team_id = "ABCDE12345"
 bundle_id = "dev.stube.general"
 ```
 
-Restart the server and check the file:
+Restart the server and check the file using your own domain.
 
 ```sh
-curl -s https://<your server>/.well-known/apple-app-site-association
+curl -fsS https://home.example.org/.well-known/apple-app-site-association
 ```
 
-Under `applinks`, the entry for Hub lists `/oauth/app-callback/general` and `/app/*`. Without `deep_links`, or with it set to `false`, the file is the same as before: no entry lists `/app/*`. Photos, the Android file (`assetlinks.json`) and the sign-in callback paths never change. The server refuses the configuration when `deep_links = true` and no iOS app claims `/oauth/app-callback/general`, so a typo does not silently publish nothing.
-
-Current limits:
-
-- This only publishes the file. Hub does not yet read an `/app/…` link that iOS hands it, so turning this on does not by itself make a tapped link show the page in Hub. Until link handling ships in Hub, **Settings → Open a link** is the way to open a link in Hub.
-- It has not been checked on an iPhone. iOS reads the file when the app is installed or updated, not on every tap, so allow for a reinstall of your build after changing it.
-- Android is unchanged: its links are bound by the Android app's own intent filter, not by this setting.
+Look for both `/oauth/app-callback/general` and `/app/*` under Hub’s entry in `applinks`. The server rejects the opt-in if no iOS entry claims the General callback. Omit `deep_links` or set it to `false` to publish only the callback paths. Photos and Android associations stay unchanged.
 
 ## Move and copy items in Files
 
