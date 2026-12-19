@@ -371,6 +371,7 @@ void main() {
       await queue.holdStep(
         'i1',
         identity: await queue.identity('i1'),
+        step: 'linking',
         reason: 'unfinished',
       );
       held.release();
@@ -437,6 +438,7 @@ void main() {
       await queue.holdStep(
         'i1',
         identity: await queue.identity('i1'),
+        step: 'linking',
         reason: 'unfinished',
       );
       held.release();

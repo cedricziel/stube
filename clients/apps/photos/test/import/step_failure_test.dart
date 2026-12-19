@@ -179,9 +179,20 @@ void main() {
 
       for (final write in [
         queue.recordLinked('i1', identity: id, fileId: 'f'),
-        queue.holdStep('i1', identity: id, reason: 'access'),
-        queue.skipStep('i1', identity: id, reason: 'too_large'),
-        queue.parkStep('i1', identity: id, reason: 'x', retryAt: null),
+        queue.holdStep('i1', identity: id, step: 'linking', reason: 'access'),
+        queue.skipStep(
+          'i1',
+          identity: id,
+          step: 'linking',
+          reason: 'too_large',
+        ),
+        queue.parkStep(
+          'i1',
+          identity: id,
+          step: 'linking',
+          reason: 'x',
+          retryAt: null,
+        ),
       ]) {
         expect(await write, PlanWrite.stale);
       }
@@ -191,7 +202,12 @@ void main() {
 
     test('a_step_write_is_refused_outside_its_states', () async {
       final id = await queue.identity('i1');
-      await queue.holdStep('i1', identity: id, reason: 'access');
+      await queue.holdStep(
+        'i1',
+        identity: id,
+        step: 'linking',
+        reason: 'access',
+      );
 
       expect(
         await queue.recordLinked('i1', identity: id, fileId: 'f'),
@@ -203,8 +219,20 @@ void main() {
     test('parking_counts_attempts_and_keeps_the_step', () async {
       final id = await queue.identity('i1');
 
-      await queue.parkStep('i1', identity: id, reason: 'a', retryAt: t0);
-      await queue.parkStep('i1', identity: id, reason: 'b', retryAt: null);
+      await queue.parkStep(
+        'i1',
+        identity: id,
+        step: 'linking',
+        reason: 'a',
+        retryAt: t0,
+      );
+      await queue.parkStep(
+        'i1',
+        identity: id,
+        step: 'linking',
+        reason: 'b',
+        retryAt: null,
+      );
 
       final r = (await queue.item('i1'))!;
       expect(r.state, 'linking');

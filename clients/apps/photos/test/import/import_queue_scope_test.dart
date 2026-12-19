@@ -163,13 +163,20 @@ void main() {
     for (final call in <Future<Object?> Function()>[
       () => q.renameKeyFor('fi'),
       () => q.recordHash('fi', blake3: hash, size: 1),
-      () => q.saveUploadState('fi', blake3: hash, size: 1, key: 'k'),
-      () => q.clearUploadState('fi'),
       () => q.replaceAddKey('fi'),
       () => q.restage('fi', size: 1),
     ]) {
       await expectLater(call(), throwsA(isA<ImportUnknownItem>()));
     }
+    // The upload state is addressed by create key, and no key of this account
+    // belongs to another scope's item.
+    await expectLater(
+      q.saveUploadState('fk1', blake3: hash, size: 1, key: 'k'),
+      throwsA(isA<ImportUploadStateMismatch>()),
+    );
+    await q.clearUploadState('fk1');
+    expect(await q.uploadStateFor('fk1'), isNull);
+    expect(await q.itemByCreateKey('fk1'), isNull);
     expect(await raw(), before);
   });
 }
