@@ -1,0 +1,491 @@
+// The host page's bridge (mobile-apps design D9, task 24.1): plain ES module, no build step.
+//
+// The app inlines this file into `host.html` and lists its SHA-256 in the page's CSP, so it
+// cannot import anything relative and must not contain a closing script tag. It mounts a module
+// bundle with the `ModuleContext` of the web contract (`@stube/sdk`, `BaseContext` and
+// `ModuleContext`) and talks to the app through the `StubeBridge` JavaScript channel:
+//
+//   page -> app   StubeBridge.postMessage(JSON.stringify({ id, method, args }))
+//   app -> page   window.__stubeBridgeReply(id, { result } | { error: { code, message } })
+//                 window.__stubeBridgePush(type, payload)
+//
+// A service the app does not provide yet answers `{ error: { code: "unavailable" } }`: its
+// promise rejects with `BridgeUnavailableError`, and calls that cannot reject are logged and
+// reported once per method. Nothing here pretends a missing service worked.
+
+/** The error a call rejects with when the app does not provide the service yet. */
+export class BridgeUnavailableError extends Error {
+  constructor(method) {
+    super(`${method} is not available in this app yet`);
+    this.name = "BridgeUnavailableError";
+    this.method = method;
+  }
+}
+
+/** Whether `version` satisfies a caret range such as `^1` or `^1.2`. */
+export function satisfiesContract(range, version) {
+  const want = /^\^(\d+)(?:\.(\d+))?(?:\.(\d+))?$/.exec(range);
+  const have = /^(\d+)\.(\d+)\.(\d+)$/.exec(version);
+  if (!want || !have) return false;
+  const parts = (match) => match.slice(1).map((part) => Number(part ?? 0));
+  const [wantMajor, wantMinor, wantPatch] = parts(want);
+  const [major, minor, patch] = parts(have);
+  if (major !== wantMajor) return false;
+  if (major === 0 && minor !== wantMinor) return false;
+  if (minor !== wantMinor) return minor > wantMinor;
+  return patch >= wantPatch;
+}
+
+const SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
+const NETWORK_RETRIES = 2;
+
+/** Same-origin absolute paths only: no scheme, no `//host`, no backslash tricks. */
+const isLocalPath = (path) =>
+  typeof path === "string" &&
+  path.startsWith("/") &&
+  !path.startsWith("//") &&
+  !path.includes("\\");
+
+/** A module-relative path: absolute, no empty or dot segments (a module cannot leave its prefix). */
+export function isModulePath(path) {
+  if (typeof path !== "string" || !path.startsWith("/")) return false;
+  const [pathname] = path.split(/[?#]/, 1);
+  return pathname
+    .replace(/(.)\/$/, "$1")
+    .split("/")
+    .slice(1)
+    .every((part) => part !== "" && part !== "." && part !== "..");
+}
+
+/**
+ * The message channel to the app. `send` posts a request and settles with the app's reply;
+ * `receive` is what `window.__stubeBridgeReply` calls.
+ */
+export function createTransport(channel) {
+  let next = 0;
+  const pending = new Map();
+  const warned = new Set();
+  const unavailable = (method) => {
+    if (warned.has(method)) return;
+    warned.add(method);
+    console.warn(new BridgeUnavailableError(method).message);
+  };
+  return {
+    /** Resolves with the result; rejects with `BridgeUnavailableError` or the app's error. */
+    send(method, args = {}) {
+      const id = ++next;
+      return new Promise((resolve, reject) => {
+        pending.set(id, { method, resolve, reject });
+        channel.postMessage(JSON.stringify({ id, method, args }));
+      });
+    },
+    /** For calls whose contract has no result: reports a refusal instead of dropping it. */
+    notify(method, args = {}) {
+      this.send(method, args).catch((error) => {
+        if (error instanceof BridgeUnavailableError) unavailable(method);
+        else console.error(`${method} failed: ${error.message}`);
+      });
+    },
+    receive(id, reply) {
+      const call = pending.get(id);
+      if (!call) return;
+      pending.delete(id);
+      if (reply && "error" in reply) {
+        const { code, message } = reply.error ?? {};
+        if (code === "unavailable") call.reject(new BridgeUnavailableError(call.method));
+        else call.reject(Object.assign(new Error(message ?? call.method), { code }));
+      } else call.resolve(reply?.result);
+    },
+  };
+}
+
+/** `ctx.api` (design D16): same-origin requests with the session cookie, CSRF and idempotency. */
+export function createApi({ origin, fetch, csrfToken, newKey, onUnauthenticated }) {
+  async function send(path, init, method) {
+    const unsafe = !SAFE_METHODS.has(method);
+    const headers = new Headers(init.headers);
+    if (unsafe) {
+      headers.set("X-Stube-CSRF", csrfToken());
+      if (!headers.has("Idempotency-Key")) headers.set("Idempotency-Key", newKey());
+    }
+    const request = { ...init, method, headers, credentials: "same-origin" };
+    for (let attempt = 0; ; attempt++) {
+      try {
+        return await fetch(path, request);
+      } catch (error) {
+        // Only keyed requests are safe to repeat; a consumed stream body cannot be sent again.
+        if (
+          !unsafe ||
+          error?.name === "AbortError" ||
+          attempt >= NETWORK_RETRIES ||
+          init.body instanceof ReadableStream
+        )
+          throw error;
+      }
+    }
+  }
+  return {
+    mediaUrl(path) {
+      if (!isLocalPath(path))
+        throw new TypeError(`ctx.api.mediaUrl takes a same-origin path: ${path}`);
+      const url = new URL(path, origin);
+      if (url.origin !== new URL(origin).origin)
+        throw new TypeError(`ctx.api.mediaUrl takes a same-origin path: ${path}`);
+      return url.href;
+    },
+    async fetch(path, init = {}) {
+      if (!isLocalPath(path))
+        throw new TypeError(`ctx.api.fetch takes a same-origin path: ${path}`);
+      const response = await send(path, init, (init.method ?? "GET").toUpperCase());
+      // The linked web session ended with the app's family: the app shows "Sign in again".
+      if (response.status === 401) {
+        const problem = await response
+          .clone()
+          .json()
+          .catch(() => null);
+        if (problem?.type === "urn:stube:problem:unauthenticated") onUnauthenticated();
+      }
+      return response;
+    },
+  };
+}
+
+/** The theme the app reports; `apply` mirrors it into the attributes the token styles select on. */
+export function createTheme(initial, root) {
+  const listeners = new Set();
+  let current = { scheme: "light", contrast: "normal", reducedMotion: false, ...initial };
+  const state = {
+    get scheme() {
+      return current.scheme;
+    },
+    get contrast() {
+      return current.contrast;
+    },
+    get reducedMotion() {
+      return current.reducedMotion;
+    },
+    onChange(cb) {
+      // One entry per subscription, so subscribing a callback twice needs two unsubscribes.
+      const entry = (theme) => {
+        cb(theme);
+      };
+      listeners.add(entry);
+      return () => {
+        listeners.delete(entry);
+      };
+    },
+  };
+  const reflect = () => {
+    root.dataset.theme = current.scheme;
+    root.dataset.contrast = current.contrast;
+    root.dataset.motion = current.reducedMotion ? "reduce" : "normal";
+  };
+  reflect();
+  return {
+    state,
+    set(next) {
+      current = { ...current, ...next };
+      reflect();
+      for (const cb of [...listeners]) cb(state);
+    },
+  };
+}
+
+/**
+ * The `ModuleContext` of one mount. `deps` carries what the page learned (session, route, theme,
+ * module) and the services; every other member goes through `transport`.
+ */
+export function createContext(deps) {
+  const { transport, signal, module, contractVersion } = deps;
+  const scoped = (set, cb) => {
+    set.add(cb);
+    return () => {
+      set.delete(cb);
+    };
+  };
+  const routeListeners = new Set();
+  const closeGuards = new Set();
+  const subscriptions = new Map();
+  const surfaces = new Set();
+  let route = toRoute(deps.route);
+  let subscriptionIds = 0;
+
+  function toRoute(path) {
+    const url = new URL(path, "http://module.invalid");
+    return { path: url.pathname, query: url.searchParams };
+  }
+
+  const ctx = {
+    contractVersion,
+    module,
+    basePath: `/app/${module.id}`,
+    signal,
+    get session() {
+      return deps.session();
+    },
+    api: deps.api,
+    theme: deps.theme,
+    events: {
+      subscribe(collections, cb) {
+        const id = ++subscriptionIds;
+        subscriptions.set(id, cb);
+        transport.send("events.subscribe", { id, collections: [...collections] }).catch((error) => {
+          subscriptions.delete(id);
+          if (error instanceof BridgeUnavailableError) console.warn(error.message);
+          else console.error(`events.subscribe failed: ${error.message}`);
+        });
+        return () => {
+          if (subscriptions.delete(id)) transport.notify("events.unsubscribe", { id });
+        };
+      },
+    },
+    objects: {
+      open: (idOrRef, opts = {}) =>
+        transport.send("objects.open", {
+          object: idOrRef,
+          mime: opts.mime ?? null,
+          newWindow: opts.newWindow ?? false,
+        }),
+      resolve: (ids) => transport.send("objects.resolve", { ids: [...ids] }),
+    },
+    dnd: {
+      // One module is visible at a time, so there is nothing to drag between.
+      pointerDrag: false,
+      draggable: () => () => undefined,
+      dropTarget: () => () => undefined,
+      offer: (items) => {
+        transport.notify("dnd.offer", { items });
+      },
+    },
+    background: {
+      start: async (surfaceId, input) => {
+        await transport.send("background.start", { surfaceId, input: input ?? null });
+        surfaces.add(surfaceId);
+      },
+      stop: (surfaceId) => {
+        surfaces.delete(surfaceId);
+        transport.notify("background.stop", { surfaceId });
+      },
+      running: (surfaceId) => surfaces.has(surfaceId),
+    },
+    progress: (taskId, state) => {
+      transport.notify("progress", { taskId, state });
+    },
+    toast: (message, opts = {}) => {
+      // Action callbacks cannot cross the channel; only the kind does.
+      transport.notify("toast", { message, kind: opts.kind ?? "info" });
+    },
+    openModule: (moduleId, path, opts = {}) =>
+      transport.send("openModule", { moduleId, path: path ?? null, newWindow: opts.newWindow ?? false }),
+    window: {
+      id: deps.windowId,
+      presentation: "fullscreen",
+      focused: true,
+      state: "maximized",
+      setTitle: (title) => {
+        transport.notify("window.setTitle", { title });
+      },
+      setBadge: (count) => {
+        transport.notify("window.setBadge", { count });
+      },
+      // One module fills the screen, so there is nothing to bring forward.
+      focus: () => undefined,
+      close: () => {
+        transport.notify("window.close");
+      },
+      // The window state never changes, so the callback never runs.
+      onStateChange: () => () => undefined,
+      onBeforeClose: (cb) => scoped(closeGuards, cb),
+    },
+    get route() {
+      return route;
+    },
+    onRouteChange: (cb) => scoped(routeListeners, cb),
+    navigate(path, opts = {}) {
+      if (!isModulePath(path)) throw new TypeError(`ctx.navigate takes a module-relative path: ${path}`);
+      route = toRoute(path);
+      transport.notify("navigate", { path, replace: opts.replace === true });
+      for (const cb of [...routeListeners]) cb(route);
+    },
+    intent: deps.intent ?? null,
+  };
+
+  return {
+    ctx,
+    /** The app moved the route (the back gesture); the module hears it as any route change. */
+    routeChanged(path) {
+      route = toRoute(path);
+      for (const cb of [...routeListeners]) cb(route);
+    },
+    /** The app delivers an event of one of the module's subscriptions. */
+    deliverEvent(id, event) {
+      subscriptions.get(id)?.(event);
+    },
+    /** The app is about to leave the module; false when a guard keeps it open. */
+    async allowClose() {
+      for (const guard of [...closeGuards]) if (!(await guard())) return false;
+      return true;
+    },
+  };
+}
+
+/** Ids from the shell document's stylesheets, which carry the tokens and `@stube/ui` styles. */
+async function sharedStylesheets(fetch) {
+  try {
+    const response = await fetch("/", { credentials: "same-origin" });
+    if (!response.ok) return [];
+    const document = new DOMParser().parseFromString(await response.text(), "text/html");
+    return [...document.querySelectorAll('link[rel="stylesheet"]')]
+      .map((link) => link.getAttribute("href"))
+      .filter(isLocalPath);
+  } catch {
+    return [];
+  }
+}
+
+const stylesheet = (href) => Object.assign(document.createElement("link"), { rel: "stylesheet", href });
+
+/** Fetches the session, imports the bundle and mounts it; reports `ready` or `failed` to the app. */
+export async function startHost(env) {
+  const { config, transport, fetch = globalThis.fetch.bind(globalThis) } = env;
+  const root = env.root ?? document.documentElement;
+  const abort = new AbortController();
+  const theme = createTheme(config.theme, root);
+  let session = null;
+  const fail = (code, message) => {
+    transport.notify("failed", { code, message });
+  };
+
+  const bundle = config.bundle;
+  if (!bundle || !satisfiesContract(bundle.contract, config.contractVersion)) {
+    fail("needs-newer-app", `${config.module.id} needs web contract ${bundle?.contract ?? "none"}`);
+    return null;
+  }
+
+  const response = await fetch("/bff/session", { credentials: "same-origin" }).catch(() => null);
+  if (response?.status === 401) {
+    transport.notify("unauthenticated");
+    return null;
+  }
+  if (!response?.ok) {
+    fail("session-unavailable", "The web session could not be read");
+    return null;
+  }
+  const info = await response.json();
+  session = {
+    kind: "user",
+    accountId: info.account_id,
+    householdId: info.household_id,
+    role: info.role,
+    displayName: info.display_name,
+    locale: env.locale ?? navigator.language,
+    timeZone: env.timeZone ?? Intl.DateTimeFormat().resolvedOptions().timeZone,
+    scopes: info.scopes,
+  };
+
+  const api = createApi({
+    origin: env.origin ?? location.origin,
+    fetch,
+    csrfToken: () => info.csrf_token,
+    newKey: () => `"${crypto.randomUUID()}"`,
+    onUnauthenticated: () => {
+      transport.notify("unauthenticated");
+    },
+  });
+  const context = createContext({
+    transport,
+    signal: abort.signal,
+    module: config.module,
+    contractVersion: config.contractVersion,
+    windowId: `w_${crypto.randomUUID()}`,
+    session: () => session,
+    api,
+    theme: theme.state,
+    route: config.route ?? "/",
+    intent: config.intent,
+  });
+
+  let mounted;
+  try {
+    const [entry, styles] = await Promise.all([
+      (env.importModule ?? ((url) => import(/* @vite-ignore */ url)))(bundle.entry),
+      sharedStylesheets(fetch),
+    ]);
+    if (typeof entry?.mount !== "function") throw new Error("The module exports no mount function");
+    const host = document.getElementById("module");
+    const shadow = host.attachShadow({ mode: "open" });
+    const container = document.createElement("div");
+    container.className = "module";
+    container.style.blockSize = "100%";
+    for (const href of styles) document.head.append(stylesheet(href));
+    const links = [...styles, ...bundle.css].map(stylesheet);
+    const loaded = links.map(
+      (link) =>
+        new Promise((resolve) => {
+          link.addEventListener("load", resolve, { once: true });
+          link.addEventListener("error", resolve, { once: true });
+        }),
+    );
+    shadow.replaceChildren(...links, container);
+    await Promise.all(loaded);
+    mounted = await entry.mount(container, context.ctx);
+  } catch (error) {
+    console.error(error);
+    abort.abort();
+    fail("mount-failed", `${config.module.id} could not be loaded`);
+    return null;
+  }
+
+  const unmount = async () => {
+    try {
+      await mounted.unmount();
+    } finally {
+      abort.abort();
+    }
+  };
+  transport.notify("ready", { route: context.ctx.route.path });
+  return {
+    ctx: context.ctx,
+    unmount,
+    theme: (next) => {
+      theme.set(next);
+    },
+    route: context.routeChanged,
+    event: context.deliverEvent,
+    allowClose: context.allowClose,
+  };
+}
+
+/** Wires the page to the app: the channel, the push entry point and the reply entry point. */
+export async function boot(global = globalThis) {
+  const config = JSON.parse(global.document.getElementById("stube-host").textContent);
+  const transport = createTransport(global.StubeBridge);
+  global.__stubeBridgeReply = (id, reply) => {
+    transport.receive(id, reply);
+  };
+  const starting = startHost({ config, transport });
+  // Pushes that arrive while the bundle loads wait for the mount, in order.
+  let queue = starting.then(() => undefined);
+  global.__stubeBridgePush = (type, payload) => {
+    queue = queue.then(async () => {
+      const host = await starting;
+      if (!host) return;
+      if (type === "theme") host.theme(payload);
+      else if (type === "route") host.route(payload.path);
+      else if (type === "event") host.event(payload.id, payload.event);
+      else if (type === "beforeClose")
+        transport.notify("beforeClose.answer", {
+          token: payload.token,
+          allow: await host.allowClose(),
+        });
+      else if (type === "unmount") await host.unmount();
+    });
+  };
+  global.addEventListener("pagehide", () => {
+    void starting.then((host) => host?.unmount());
+  });
+  return starting;
+}
+
+// The app's page has the channel from its first script; tests import this file without one.
+if (globalThis.StubeBridge) void boot();

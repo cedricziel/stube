@@ -1,0 +1,13 @@
+{
+  "name": "@stube/module-host-page",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Browser tests for the host page `stube_module` bundles (mobile-apps task 24.1). Ships nothing.",
+  "devDependencies": {
+    "@stube/sdk": "workspace:*",
+    "@vitest/browser-playwright": "5.1.2",
+    "playwright": "1.65.1",
+    "vite": "catalog:"
+  }
+}
