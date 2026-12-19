@@ -6,10 +6,12 @@ import 'package:http/http.dart' as http;
 import 'package:material_ui/material_ui.dart';
 import 'package:stube_core/flutter.dart';
 import 'package:stube_core/stube_core.dart';
+import 'package:stube_module/webview_handoff.dart' show WebviewCookieStore;
 import 'package:stube_ui/stube_ui.dart';
 
 import 'modules/module_shell.dart';
 import 'modules_index.dart';
+import 'web_session_cleanup.dart';
 
 /// What General asks the server for when it signs in: its own claimed callback and the scopes of
 /// the modules it hosts.
@@ -65,6 +67,7 @@ class AppRoot extends StatefulWidget {
     required this.openStorage,
     required this.secrets,
     required this.browser,
+    required this.webviewCookies,
     this.openInBrowser = openInPlatformBrowser,
     this.debugServers,
     super.key,
@@ -81,6 +84,9 @@ class AppRoot extends StatefulWidget {
 
   /// Opens the server's sign-in page.
   final BrowserAuthenticator browser;
+
+  /// The webview cookie store a sign-out and a household switch clear; a test passes a fake.
+  final WebviewCookieStore webviewCookies;
 
   /// Opens a module's link in the platform browser.
   final ModuleBrowserLauncher openInBrowser;
@@ -99,6 +105,10 @@ class _AppRootState extends State<AppRoot> {
   int _run = 0;
   int _choice = 0;
   bool _keeping = false;
+
+  late final WebSessionCleanup _webSession = WebSessionCleanup(
+    widget.webviewCookies,
+  );
 
   late final SignInFlow _flow = SignInFlow(
     generation: () => _choice,
@@ -171,7 +181,7 @@ class _AppRootState extends State<AppRoot> {
       AccountSessions(
         base: base,
         secrets: widget.secrets,
-        hooks: const AccountSignOutHooks.none(),
+        hooks: _webSession.hooks,
         httpClient: widget.httpClient,
       ),
     );
@@ -273,6 +283,7 @@ class _AppRootState extends State<AppRoot> {
         session: session,
         sessions: _services!.sessions,
         httpClient: widget.httpClient,
+        webSession: _webSession,
         openInBrowser: widget.openInBrowser,
         onSignInAgain: () => _show(
           _SignIn(
@@ -280,7 +291,8 @@ class _AppRootState extends State<AppRoot> {
             notice: 'Sign in again to let Stube Hub read your apps.',
           ),
         ),
-        onSignedOut: (server, notice) => _show(_SignIn(server, notice: notice)),
+        onSignedOut: (server, notice) =>
+            _show(_SignIn(server, notice: _webSession.withNotice(notice))),
       ),
     };
   }
