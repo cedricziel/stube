@@ -560,6 +560,87 @@ void main() {
     expect(find.byType(StubeMediaTile).hitTestable(), findsNothing);
   });
 
+  Future<void> editAlbum(WidgetTester tester) async {
+    await openAlbums(tester);
+    await tester.tap(find.byTooltip('Rename Hillside'));
+    await idle(tester);
+    expect(find.text('Hillside'), findsOneWidget);
+    await tester.enterText(find.byType(EditableText), '  Summer  ');
+    await tester.pump();
+  }
+
+  testWidgets('rename_owned_album_uses_current_revision', (tester) async {
+    await editAlbum(tester);
+    await tester.tap(find.text('Save'));
+    await tester.tap(find.text('Save'));
+    await idle(tester);
+    expect(server.patches.single.body, {'title': 'Summer'});
+    expect(server.patches.single.match, '"3"');
+    expect(server.patches.single.key, isNotEmpty);
+    expect(find.text('Summer'), findsOneWidget);
+    expect(find.byType(EditableText), findsNothing);
+  });
+
+  testWidgets('rename_precondition_failed_reloads', (tester) async {
+    await editAlbum(tester);
+    server.albumTitle = 'Winter';
+    server.revision++;
+    await tester.tap(find.text('Save'));
+    await idle(tester);
+    expect(find.text('Changed elsewhere, try again'), findsOneWidget);
+    expect(find.text('Winter'), findsOneWidget);
+    expect(server.patches, hasLength(1));
+    await tester.enterText(find.byType(EditableText), 'Spring');
+    await tester.pump();
+    await tester.tap(find.text('Save'));
+    await idle(tester);
+    expect(server.patches.last.match, '"4"');
+    expect(find.text('Spring'), findsOneWidget);
+  });
+
+  testWidgets('rename_denied_keeps_old_name', (tester) async {
+    await editAlbum(tester);
+    server.renameStatus = 403;
+    await tester.tap(find.text('Save'));
+    await idle(tester);
+    expect(find.text('problem'), findsOneWidget);
+    expect(server.albumTitle, 'Hillside');
+    await tester.tap(find.text('Cancel'));
+    await idle(tester);
+    expect(find.text('Hillside'), findsOneWidget);
+  });
+
+  testWidgets('rename_cancel_sends_no_patch', (tester) async {
+    await editAlbum(tester);
+    for (final invalid in ['   ', 'Hillside', 'x' * 201]) {
+      await tester.enterText(find.byType(EditableText), invalid);
+      await tester.pump();
+      expect(
+        tester
+            .widget<TextButton>(find.widgetWithText(TextButton, 'Save'))
+            .onPressed,
+        isNull,
+      );
+    }
+    await tester.tap(find.text('Cancel'));
+    await idle(tester);
+    expect(server.patches, isEmpty);
+    expect(find.text('Hillside'), findsOneWidget);
+  });
+
+  testWidgets('retiring_photos_discards_late_rename', (tester) async {
+    await editAlbum(tester);
+    server.holdRename = Completer<void>();
+    await tester.tap(find.text('Save'));
+    await idle(tester);
+    expect(server.patches, hasLength(1));
+    await turnOffPhotos(tester);
+    server.holdRename!.complete();
+    await idle(tester);
+    expect(find.text('Summer'), findsNothing);
+    expect(inBar('Photos'), findsNothing);
+  });
+
   testWidgets('retiring_photos_discards_late_albums', (tester) async {
     server.holdAlbums = Completer<void>();
     await openAlbums(tester);

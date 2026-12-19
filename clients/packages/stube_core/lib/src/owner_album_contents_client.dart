@@ -144,7 +144,7 @@ class _TrackedBody {
   final Future<void> Function() stop;
 }
 
-/// Authenticated, account-bound reads for one owner's album contents.
+/// Authenticated, account-bound access to an owner's album.
 ///
 /// Each call reads one page. Opening or refreshing an album passes no cursor;
 /// callers use the returned cursor only to request subsequent pages.
@@ -178,6 +178,32 @@ class OwnerAlbumContentsClient {
   /// Whether a confirmed authentication failure ends this account session.
   /// Library reads disable this and return the 401 to their scoped caller.
   final bool endSessionOnAuthenticationFailure;
+
+  /// Reads the name and revision together before the owner edits an album.
+  Future<({String title, int revision})> albumName(String albumId) async {
+    final id = _localId(albumId, 'album');
+    await _prepareRequest();
+    final api = PhotosApi(_client(transport: _guardedTransport(isCurrent)));
+    final album = await api.getAlbum(id: id);
+    _checkCurrent();
+    if (album.id != 'stube:photos:album:$id' || album.role != 'owner') {
+      throw StateError('Expected the requested owned album');
+    }
+    return (title: album.title, revision: album.revision);
+  }
+
+  /// Changes only the title, conditional on the revision the owner saw.
+  Future<void> renameAlbum(String albumId, String title, int revision) async {
+    final id = _localId(albumId, 'album');
+    await _prepareRequest();
+    final api = PhotosApi(_client(transport: _guardedTransport(isCurrent)));
+    await api.updateAlbum(
+      id: id,
+      ifMatch: '"$revision"',
+      body: PhotosUpdateAlbum(title: title),
+    );
+    _checkCurrent();
+  }
 
   /// Reads one page of owner-only assets for [albumId].
   ///

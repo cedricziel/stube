@@ -32,6 +32,11 @@ class NativeServer extends http.BaseClient {
   /// A status for the manifest or the session, or null to answer.
   int? manifestStatus;
   int? sessionStatus;
+  String albumTitle = 'Hillside';
+  int revision = 3;
+  int? renameStatus;
+  Completer<void>? holdRename;
+  final patches = <({String? match, String? key, Object? body})>[];
   bool denyAlbums = false;
   Completer<void>? holdAlbums;
   String? albumFilter;
@@ -120,13 +125,41 @@ class NativeServer extends http.BaseClient {
             {
               'id': 'stube:photos:album:$albumUuid',
               'role': 'owner',
-              'title': 'Hillside',
+              'title': albumTitle,
               'description': '',
               'count': 1,
               'shared': false,
               'updated_at': '2026-01-01T00:00:00Z',
             },
           ],
+        }, request);
+      case '/api/photos/v1/albums/$albumUuid':
+        if (request.method == 'PATCH') {
+          final body = jsonDecode(
+            utf8.decode(await request.finalize().toBytes()),
+          ) as Map<String, dynamic>;
+          patches.add((
+            match: request.headers['if-match'],
+            key: request.headers['idempotency-key'],
+            body: body,
+          ));
+          await holdRename?.future;
+          if (renameStatus != null) return _problem(renameStatus!, request);
+          if (request.headers['if-match'] != '"$revision"') {
+            return _problem(412, request);
+          }
+          albumTitle = body['title'] as String;
+          revision++;
+        }
+        return _json({
+          'id': 'stube:photos:album:$albumUuid',
+          'role': 'owner',
+          'title': albumTitle,
+          'revision': revision,
+          'description': '',
+          'sort': 'taken_desc',
+          'created_at': '2026-01-01T00:00:00Z',
+          'updated_at': '2026-01-01T00:00:00Z',
         }, request);
       case '/api/photos/v1/albums/$albumUuid/assets':
         return _json({
