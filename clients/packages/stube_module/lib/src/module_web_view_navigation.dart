@@ -25,6 +25,12 @@ typedef ExternalLinkOpener = Future<void> Function(Uri uri);
 /// `ModuleWebViewHandoff.reportUnauthenticated`. A status from another origin
 /// is ignored, since it says nothing about this session.
 ///
+/// A host that has loaded its own page passes [ownPage] and [onPageFinished]
+/// ([ModuleWebViewHost] does): the requests [ownPage] accepts load, and every
+/// other request the policy allows is cancelled too, since a same-origin page
+/// would replace the module the host page mounted. [onLoadFailed] hears a
+/// failed main-frame load.
+///
 /// This installs no JavaScript channel and runs no script.
 final class ModuleWebViewNavigation {
   /// Confines [controller] to the server at [origin].
@@ -33,8 +39,21 @@ final class ModuleWebViewNavigation {
     required this._controller,
     required ExternalLinkOpener openExternal,
     required this._onUnauthenticated,
+    this.ownPage,
+    this.onPageFinished,
+    this.onLoadFailed,
   }) : _policy = ModuleNavigationPolicy(origin: origin),
        _open = openExternal;
+
+  /// Whether [request] is the host's own page load; null for a webview that
+  /// follows every page of the server.
+  final bool Function(NavigationRequest request)? ownPage;
+
+  /// A page finished loading.
+  final void Function(String url)? onPageFinished;
+
+  /// The main frame failed to load.
+  final void Function()? onLoadFailed;
 
   final ModuleNavigationPolicy _policy;
   final WebViewController _controller;
@@ -58,6 +77,18 @@ final class ModuleWebViewNavigation {
         onHttpError: (error) {
           if (generation == _generation) _onHttpError(error);
         },
+        onPageFinished: (url) {
+          if (generation == _generation && !_disposed) {
+            onPageFinished?.call(url);
+          }
+        },
+        onWebResourceError: (error) {
+          if (generation == _generation &&
+              !_disposed &&
+              (error.isForMainFrame ?? true)) {
+            onLoadFailed?.call();
+          }
+        },
       ),
     );
   }
@@ -68,13 +99,18 @@ final class ModuleWebViewNavigation {
 
   NavigationDecision _onNavigationRequest(NavigationRequest request) {
     if (_disposed) return NavigationDecision.prevent;
+    if (ownPage?.call(request) ?? false) return NavigationDecision.navigate;
     final verdict = _policy.decide(
       request.url,
       isMainFrame: request.isMainFrame,
     );
     switch (verdict) {
       case ModuleNavigationVerdict.allow:
-        return NavigationDecision.navigate;
+        // `about:blank` is the only page besides its own that a host with a
+        // page of its own follows.
+        return ownPage == null || request.url == 'about:blank'
+            ? NavigationDecision.navigate
+            : NavigationDecision.prevent;
       case ModuleNavigationVerdict.openInBrowser:
         unawaited(_launch(Uri.parse(request.url)));
         return NavigationDecision.prevent;

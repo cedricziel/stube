@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -22,6 +23,7 @@ void main() {
   late Map<String, Object?> manifest;
   late List<String> events;
   late List<String> navigations;
+  late List<Uri> opened;
 
   Map<String, Object?> manifestFor({String bundleContract = '^1.1'}) => {
     ...manifestJson([manifestModule('files', bundleContract: bundleContract)]),
@@ -36,6 +38,9 @@ void main() {
     void Function(String)? onTitle,
   }) => ModuleWebViewHost(
     moduleId: 'files',
+    expectedAccountId: fixtureAccountId,
+    expectedHouseholdId: fixtureHouseholdId,
+    openExternal: (uri) async => opened.add(uri),
     origin: origin,
     controller: controller,
     handoff: handoff,
@@ -63,6 +68,33 @@ void main() {
 
   Future<void> settle() => Future<void>.delayed(Duration.zero);
 
+  /// What the page does once it has read the web session: asks the app to
+  /// check it, then (when the app agrees) reports that the module mounted.
+  Future<void> verifySession({
+    int id = 1,
+    String account = fixtureAccountId,
+    String household = fixtureHouseholdId,
+  }) async {
+    post({
+      'id': id,
+      'method': 'session.verify',
+      'args': {'accountId': account, 'householdId': household},
+    });
+    await settle();
+  }
+
+  Future<void> mount(ModuleWebViewHost host) async {
+    await host.open();
+    await settle();
+    await verifySession();
+    post({
+      'id': 2,
+      'method': 'ready',
+      'args': {'route': '/'},
+    });
+    await settle();
+  }
+
   setUp(() {
     platform = HostWebViewPlatform();
     WebViewPlatform.instance = platform;
@@ -77,6 +109,7 @@ void main() {
     cookies = _Cookies();
     events = [];
     navigations = [];
+    opened = [];
     manifest = manifestFor();
     assets = HostPageAssets(
       template: File('assets/host/host.html').readAsStringSync(),
@@ -128,18 +161,11 @@ void main() {
 
   test('page_reporting_ready_mounts_the_module', () async {
     final host = make();
-    await host.open();
-    await settle();
-
-    post({
-      'id': 1,
-      'method': 'ready',
-      'args': {'route': '/'},
-    });
-    await settle();
+    await mount(host);
 
     expect(host.state, ModuleWebViewState.mounted);
-    expect(reply('{"id":1}'), 'window.__stubeBridgeReply(1, {"result":null})');
+    expect(reply('{"id":1}'), contains('{"result":{"verified":true}}'));
+    expect(reply('{"id":2}'), 'window.__stubeBridgeReply(2, {"result":null})');
   });
 
   test('page_that_fails_to_mount_fails_the_host', () async {
@@ -200,7 +226,7 @@ void main() {
     expect(page.pages, isEmpty);
   });
 
-  test('navigation_is_refused_except_the_pages_own_load', () async {
+  test('navigation_is_confined_to_the_page_and_the_platform_browser', () async {
     final host = make();
     await host.open();
     await settle();
@@ -209,14 +235,27 @@ void main() {
     // The page's own load while it loads, and a blank page, are allowed.
     expect(await delegate.navigate(baseUrl), NavigationDecision.navigate);
     expect(await delegate.navigate('about:blank'), NavigationDecision.navigate);
-    // Another origin, the server's own sign-in or API pages and a repeat of the
-    // page are refused: the app routes them in 24.3.
     delegate.onPageFinished!(baseUrl);
+    // Same-origin pages would replace the module, so they and a repeat of the
+    // page are refused; sign-in and other origins go to the platform browser.
+    for (final url in [
+      '${baseUrl}api/v1/files/1/content',
+      '${baseUrl}app/files',
+      baseUrl,
+      '${baseUrl}bff/handoff?return_to=/bff/handoff/done',
+      'intent://scan',
+      'https://user:pw@home.example.test/',
+    ]) {
+      expect(
+        await delegate.navigate(url),
+        NavigationDecision.prevent,
+        reason: url,
+      );
+    }
+    expect(opened, isEmpty);
     for (final url in [
       'https://elsewhere.example/',
       '${baseUrl}oauth/authorize',
-      '${baseUrl}api/v1/files/1/content',
-      baseUrl,
       'http://home.example.test/',
     ]) {
       expect(
@@ -225,7 +264,299 @@ void main() {
         reason: url,
       );
     }
+    expect(opened.map((u) => u.toString()), [
+      'https://elsewhere.example/',
+      '${baseUrl}oauth/authorize',
+      'http://home.example.test/',
+    ]);
+    // A hidden frame never launches an app.
+    expect(
+      await delegate.navigate('https://ads.example/', main: false),
+      NavigationDecision.prevent,
+    );
+    expect(opened, hasLength(3));
     expect(host.state, ModuleWebViewState.loading);
+  });
+
+  test(
+    'a_401_from_the_server_ends_the_web_session_and_asks_to_sign_in',
+    () async {
+      final host = make();
+      await mount(host);
+
+      page.delegate.onHttpError!(
+        HttpResponseError(
+          response: WebResourceResponse(
+            uri: Uri.parse('${baseUrl}api/v1/files'),
+            statusCode: 401,
+          ),
+        ),
+      );
+      await settle();
+
+      expect(host.state, ModuleWebViewState.signInRequired);
+      expect(handoff.state, ModuleWebViewHandoffState.signInRequired);
+      expect(cookies.clears, 1);
+    },
+  );
+
+  test('a_failed_page_load_fails_the_host', () async {
+    final host = make();
+    await host.open();
+    await settle();
+
+    page.delegate.onWebResourceError!(
+      const WebResourceError(
+        errorCode: -1,
+        description: 'offline',
+        isForMainFrame: true,
+      ),
+    );
+    await settle();
+
+    expect(host.state, ModuleWebViewState.failed);
+    expect(host.failureCode, 'load-failed');
+    expect(page.pages.last.html, ModuleWebViewHandoff.blankPage);
+  });
+
+  test('ready_before_the_session_is_verified_is_refused', () async {
+    final host = make();
+    await host.open();
+    await settle();
+
+    post({
+      'id': 1,
+      'method': 'ready',
+      'args': {'route': '/'},
+    });
+    await settle();
+
+    expect(host.state, ModuleWebViewState.loading);
+    expect(reply('{"id":1}'), contains('"out-of-order"'));
+  });
+
+  test('session_of_another_household_is_refused_and_ended', () async {
+    final host = make();
+    await host.open();
+    await settle();
+
+    await verifySession(
+      household: 'stube:core:household:0190c1c2-0000-7000-8000-0000000000ff',
+    );
+    expect(reply('{"id":1}'), contains('"session-mismatch"'));
+    post({
+      'id': 2,
+      'method': 'failed',
+      'args': {'code': 'session-mismatch', 'message': 'no'},
+    });
+    await settle();
+
+    expect(host.state, ModuleWebViewState.failed);
+    expect(host.failureCode, 'session-mismatch');
+    // The cookie of someone else's session does not stay in the webview.
+    expect(cookies.clears, 1);
+    expect(page.pages.last.html, ModuleWebViewHandoff.blankPage);
+    // A page that skips the answer cannot mount anyway.
+    post({
+      'id': 3,
+      'method': 'ready',
+      'args': {'route': '/'},
+    });
+    await settle();
+    expect(host.state, ModuleWebViewState.failed);
+  });
+
+  test('session_of_another_account_is_refused', () async {
+    final host = make();
+    await host.open();
+    await settle();
+
+    await verifySession(
+      account: 'stube:core:account:0190c1c2-0000-7000-8000-0000000000ff',
+    );
+
+    expect(reply('{"id":1}'), contains('"session-mismatch"'));
+    expect(host.state, ModuleWebViewState.loading);
+  });
+
+  test('the_session_is_verified_once_per_page', () async {
+    final host = make();
+    await host.open();
+    await settle();
+
+    await verifySession();
+    await verifySession(id: 2, household: 'stube:core:household:other');
+
+    expect(reply('{"id":2}'), contains('"out-of-order"'));
+  });
+
+  test('manifest_for_another_household_renders_nothing', () async {
+    manifest = {
+      ...manifestFor(),
+      ...manifestJson(
+        [manifestModule('files')],
+        household: 'stube:core:household:0190c1c2-0000-7000-8000-0000000000ff',
+      ),
+    };
+    final host = make();
+    await host.open();
+    await settle();
+
+    expect(host.state, ModuleWebViewState.failed);
+    expect(host.failureCode, 'session-mismatch');
+    expect(page.pages, [(html: ModuleWebViewHandoff.blankPage, baseUrl: null)]);
+    expect(cookies.clears, 1);
+  });
+
+  test(
+    'manifest_read_that_finishes_after_the_session_ended_is_dropped',
+    () async {
+      final answer = Completer<Map<String, Object?>>();
+      final host = ModuleWebViewHost(
+        moduleId: 'files',
+        expectedAccountId: fixtureAccountId,
+        expectedHouseholdId: fixtureHouseholdId,
+        openExternal: (_) async {},
+        origin: origin,
+        controller: controller,
+        handoff: handoff,
+        readManifest: () => answer.future,
+        assets: assets,
+        onNavigate: (_, {required replace}) {},
+      );
+      await host.open();
+      await settle();
+
+      await handoff.end();
+      answer.complete(manifest);
+      await settle();
+
+      expect(host.state, ModuleWebViewState.ended);
+      expect(page.pages.map((p) => p.html), [ModuleWebViewHandoff.blankPage]);
+    },
+  );
+
+  test('unknown_failure_codes_are_read_as_a_mount_failure', () async {
+    final host = make();
+    await host.open();
+    await settle();
+
+    post({
+      'id': 1,
+      'method': 'failed',
+      'args': {'code': 'whatever', 'message': 'x'},
+    });
+    await settle();
+
+    expect(host.failureCode, 'mount-failed');
+  });
+
+  test('retry_after_a_failure_signs_in_again_and_loads_a_new_page', () async {
+    final host = make(mountTimeout: const Duration(milliseconds: 20));
+    await host.open();
+    await Future<void>.delayed(const Duration(milliseconds: 60));
+    expect(host.state, ModuleWebViewState.failed);
+
+    await host.retry();
+    await settle();
+
+    expect(host.state, ModuleWebViewState.loading);
+    expect(host.failureCode, isNull);
+    expect(events, ['handoff', 'manifest', 'handoff', 'manifest']);
+    final loaded = page.pages.where((p) => p.baseUrl == baseUrl);
+    expect(loaded, hasLength(2));
+    // The page of the first attempt was replaced, not left running.
+    expect(
+      page.pages.map((p) => p.html),
+      contains(ModuleWebViewHandoff.blankPage),
+    );
+    expect(page.channels.keys, [bridgeChannelName]);
+
+    await verifySession();
+    post({
+      'id': 2,
+      'method': 'ready',
+      'args': {'route': '/'},
+    });
+    await settle();
+    expect(host.state, ModuleWebViewState.mounted);
+  });
+
+  test('retry_does_nothing_unless_the_host_failed_or_needs_sign_in', () async {
+    final host = make();
+    await mount(host);
+
+    await host.retry();
+    expect(host.state, ModuleWebViewState.mounted);
+    expect(events, ['handoff', 'manifest']);
+
+    await handoff.end();
+    await host.retry();
+    expect(host.state, ModuleWebViewState.ended);
+    expect(events, ['handoff', 'manifest']);
+  });
+
+  test('retry_after_a_mismatch_replaces_the_foreign_session', () async {
+    final host = make();
+    await host.open();
+    await settle();
+    post({
+      'id': 1,
+      'method': 'failed',
+      'args': {'code': 'session-mismatch', 'message': 'no'},
+    });
+    await settle();
+    expect(host.state, ModuleWebViewState.failed);
+
+    await host.retry();
+    await settle();
+
+    expect(host.state, ModuleWebViewState.loading);
+    expect(events.where((e) => e == 'handoff'), hasLength(2));
+    await verifySession();
+    expect(reply('{"id":1}'), contains('{"result":{"verified":true}}'));
+  });
+
+  test('messages_of_a_page_from_before_a_retry_are_not_answered', () async {
+    final host = make(mountTimeout: const Duration(milliseconds: 20));
+    await host.open();
+    await Future<void>.delayed(const Duration(milliseconds: 60));
+    final before = page.scripts.length;
+    await host.retry();
+    await settle();
+
+    // The channel is shared, so a late message reaches the new page's bridge,
+    // which has not been asked to verify yet and so cannot be made ready.
+    post({
+      'id': 9,
+      'method': 'ready',
+      'args': {'route': '/'},
+    });
+    await settle();
+
+    expect(host.state, ModuleWebViewState.loading);
+    expect(page.scripts.length, greaterThan(before));
+  });
+
+  test('disposed_host_answers_and_navigates_nothing', () async {
+    final host = make();
+    await mount(host);
+    host.dispose();
+    final answered = page.scripts.length;
+
+    post({
+      'id': 3,
+      'method': 'navigate',
+      'args': {'path': '/x'},
+    });
+    await settle();
+
+    expect(page.scripts, hasLength(answered));
+    expect(navigations, isEmpty);
+    expect(
+      await page.delegate.navigate('${baseUrl}x'),
+      NavigationDecision.prevent,
+    );
   });
 
   test('navigate_records_the_module_relative_route', () async {
@@ -412,6 +743,9 @@ void main() {
   test('unreadable_manifest_fails_without_loading_a_page', () async {
     final host = ModuleWebViewHost(
       moduleId: 'files',
+      expectedAccountId: fixtureAccountId,
+      expectedHouseholdId: fixtureHouseholdId,
+      openExternal: (_) async {},
       origin: origin,
       controller: controller,
       handoff: handoff,
@@ -431,6 +765,9 @@ void main() {
   test('manifest_the_server_refuses_ends_the_web_session', () async {
     final host = ModuleWebViewHost(
       moduleId: 'files',
+      expectedAccountId: fixtureAccountId,
+      expectedHouseholdId: fixtureHouseholdId,
+      openExternal: (_) async {},
       origin: origin,
       controller: controller,
       handoff: handoff,
