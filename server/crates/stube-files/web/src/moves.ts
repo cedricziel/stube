@@ -57,8 +57,12 @@ async function eachInParallel<T>(
 const reasonOf = (error: unknown): string =>
   error instanceof ProblemError ? error.title : "the connection failed";
 
+/** Whether the server says the item no longer exists, so trying it again cannot help. */
+export const isGone = (error: unknown): boolean =>
+  error instanceof ProblemError && (error.status === 404 || error.status === 410);
+
 /** What failed, as a sentence: the one item by name, or how many. */
-function failureSentence(
+export function failureSentence(
   failures: readonly { item: ObjectRef; error: unknown }[],
   verb: string,
 ): string | undefined {
@@ -72,11 +76,36 @@ function failureSentence(
 }
 
 /**
+ * Moves or copies `items` into `folder`, `PARALLEL` at a time; answers which ones went through
+ * and which failed with why. The server checks permissions; a refusal comes back as a failure.
+ * A closed `signal` stops early and answers nothing done.
+ */
+export async function transfer(
+  api: ApiAccess,
+  folder: string,
+  items: readonly ObjectRef[],
+  effect: DropEffect,
+  signal: AbortSignal,
+): Promise<{
+  done: ObjectRef[];
+  failures: { item: ObjectRef; error: unknown }[];
+}> {
+  const act = effect === "copy" ? copyNode : moveNode;
+  const failures = await eachInParallel(
+    items,
+    (item) => act(api, item.id, folder, signal),
+    signal,
+  );
+  if (signal.aborted) return { done: [], failures: [] };
+  const lost = new Set(failures.map(({ item }) => item.id));
+  return { done: items.filter((item) => !lost.has(item.id)), failures };
+}
+
+/**
  * Moves or copies the dropped Files objects into `folder`; answers what failed, as a sentence.
  * Other modules' objects in the same drag are left alone: a photo's drag carries its file's id
  * beside the asset. Ids in `skip` are left alone too: the folder's ancestors, which cannot move
- * below themselves, and on a move the items already in it. The server checks permissions; a
- * refusal comes back as a failure.
+ * below themselves, and on a move the items already in it.
  */
 export async function dropInto(
   api: ApiAccess,
@@ -90,14 +119,8 @@ export async function dropInto(
     (item) =>
       ACCEPT.includes(item.type) && item.id !== folder && !skip.has(item.id),
   );
-  const act = effect === "copy" ? copyNode : moveNode;
-  const failures = await eachInParallel(
-    items,
-    (item) => act(api, item.id, folder, signal),
-    signal,
-  );
+  const { failures } = await transfer(api, folder, items, effect, signal);
   // A closed window aborts what is left; that is not a failure to report.
-  if (signal.aborted) return undefined;
   return failureSentence(failures, effect === "copy" ? "copied" : "moved");
 }
 

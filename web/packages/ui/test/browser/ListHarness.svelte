@@ -6,6 +6,7 @@
     names,
     selection = "multiple",
     onactivate,
+    onpreview,
     onkey,
     dragSource,
     scrollTop = 0,
@@ -14,6 +15,7 @@
     names?: readonly string[];
     selection?: "single" | "multiple";
     onactivate?: (item: string) => void;
+    onpreview?: (item: string, event: KeyboardEvent) => boolean;
     onkey?: (event: KeyboardEvent, item: string | undefined) => void;
     dragSource?: (el: HTMLElement, item: string) => void;
     scrollTop?: number;
@@ -35,6 +37,7 @@
     {selection}
     bind:selected
     {onactivate}
+    {onpreview}
     {onkey}
     {dragSource}
     {scrollTop}
