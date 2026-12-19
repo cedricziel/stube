@@ -1586,6 +1586,7 @@ async fn start_identity(
         core.public_url.clone(),
         modules.into_iter().collect(),
         clock,
+        identity.token_verifier(stube_identity::tokens::verify::Resource::Api),
     );
     pages.set(
         identity

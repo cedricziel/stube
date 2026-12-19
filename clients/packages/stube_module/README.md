@@ -56,4 +56,55 @@ browser could show it; nothing opens then.
 `appRoute('photos', '/asset/x')` is `/app/photos/asset/x`, and `modulePath` maps
 it back. `appRoute` refuses paths with empty or dot segments.
 
+## Signing a webview in
+
+`ModuleWebViewHandoff` (`package:stube_module/webview_handoff.dart`, deliberately
+not in the main barrel: it signs a webview in but is not yet a module host)
+gives a `WebViewController` a web session without a token reaching JavaScript
+(mobile-apps task 24.2, design D9):
+
+1. `stube_core`'s `WebviewHandoffClient.issue()` posts the app's bearer token to
+   `POST /bff/handoff` and returns a single-use `HandoffCode`, which prints as
+   redacted. A 401 after one refresh means "Sign in again", 403 stops, and a
+   reply for a session or household that has since changed is dropped.
+2. `start()` loads `<origin>/bff/handoff?return_to=/bff/handoff/done` with the
+   code only in the `Stube-Handoff-Code` header. The server sets its cookie in
+   the webview's own store; reaching the done page means `ready`.
+3. A failed attempt (expired or spent code, load error, 20 s without an answer)
+   retries with a new code, at most three per `start()`. The delegate refuses
+   every other navigation, so no redirect leaves the server.
+4. `end()` clears the cookie store and blanks the page: call it on sign-out and
+   on an account or household switch (`PlatformWebviewCookieStore` is the
+   platform store). The host calls `reportUnauthenticated()` when the webview
+   sees 401 `urn:stube:problem:unauthenticated`.
+
+## Confining a signed-in webview
+
+`ModuleWebViewNavigation` (`package:stube_module/webview_navigation.dart`, also
+outside the main barrel; mobile-apps task 24.3a) puts a navigation delegate on
+the controller once the handoff is `ready`:
+
+```dart
+await handoff.start();
+if (handoff.state == ModuleWebViewHandoffState.ready) {
+  final navigation = ModuleWebViewNavigation(
+    origin: publicUrl,
+    controller: controller,
+    openExternal: (uri) => launchUrl(uri, mode: LaunchMode.externalApplication),
+    onUnauthenticated: handoff.reportUnauthenticated,
+  );
+  await navigation.install(); // then load the host page (24.1)
+}
+```
+
+`start()` takes the delegate back, so call `install()` again after each start,
+and `dispose()` the object when the session ends. The webview follows
+same-origin pages only. For the main frame, other origins and the server's
+`/login`, `/oauth/`, `/account/` and `/bff/login` pages are cancelled and passed
+to `openExternal` as a bare URL; subframes, other schemes, URLs with
+credentials and `/bff/handoff*` are refused without opening anything. A 401 from
+the server's own origin (reported on Android only) calls `onUnauthenticated`
+once per `install()`. `ModuleNavigationPolicy.decide` is the same decision
+without a controller.
+
 Run the workspace checks from the repository root: `make dart-check`.

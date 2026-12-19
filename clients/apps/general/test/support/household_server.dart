@@ -1,0 +1,204 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+import 'package:stube_core/stube_core.dart';
+
+import 'fixture.dart';
+
+const homeId = 'stube:core:household:home';
+const cabinId = 'stube:core:household:cabin';
+
+String _segment(Map<String, Object?> json) =>
+    base64Url.encode(utf8.encode(jsonEncode(json))).replaceAll('=', '');
+
+/// An access token the way the server mints it: unsigned here, with the household claim.
+String accessFor(String household) =>
+    'e30.${_segment({'sub': subject, 'hh': household})}.sig';
+
+/// One module of a household's `GET /household/modules`.
+Map<String, Object?> navModule(
+  String id,
+  String name, {
+  String icon = 'grid',
+}) => {
+  'id': id,
+  'version': '0.1.0',
+  'protocols': <String>[],
+  'enabled': true,
+  'surface': {
+    'nav': {'name': name, 'icon': icon},
+    'routes': <String>[],
+    'open_with': <Object>[],
+    'share_targets': <Object>[],
+  },
+};
+
+/// A Stube server for an account that belongs to several households: it answers every request
+/// for the household its bearer token is bound to, and moves the token with `token-exchange`.
+class HouseholdServer {
+  /// The households the account belongs to, by id.
+  final members = <String, String>{homeId: 'Flat', cabinId: 'Cabin'};
+
+  /// The enabled modules each household has.
+  final modules = <String, List<Map<String, Object?>>>{
+    homeId: [navModule('files', 'Files', icon: 'folder')],
+    cabinId: [
+      navModule('music', 'Music', icon: 'music'),
+      navModule('notes', 'Notes', icon: 'file-text'),
+    ],
+  };
+
+  /// Every request the app made, with the household its token was bound to.
+  final requests = <({String path, String? household})>[];
+
+  /// The households the app asked to switch to, in order.
+  final exchanges = <String>[];
+
+  /// Answers the next `GET /household/modules` only once this completes.
+  Completer<void>? holdNextModules;
+
+  /// Answers the next token exchange only once this completes.
+  Completer<void>? holdExchange;
+
+  /// What the token endpoint answers a token exchange with, when it is not a success.
+  ({int status, String error})? exchangeRefusal;
+
+  /// A problem status for `GET /me/households`, or null to list them.
+  int? householdsStatus;
+
+  /// A problem status for `GET /household/modules`, or null to list them.
+  int? modulesStatus;
+
+  int modulesRequests() =>
+      requests.where((r) => r.path.endsWith('/modules')).length;
+
+  http.Client get client => MockClient((request) async {
+    final bearer = request.headers['authorization']?.split(' ').last ?? '';
+    final household = _claim(bearer);
+    requests.add((path: request.url.path, household: household));
+    switch (request.url.path) {
+      case '/oauth/token':
+        return _exchange(request);
+      case '/api/v1/me/households':
+        final status = householdsStatus;
+        if (status != null) return _problem(status);
+        return _json({
+          'items': [
+            for (final entry in members.entries)
+              {
+                'id': entry.key,
+                'name': entry.value,
+                'role': 'member',
+                'current': entry.key == household,
+              },
+          ],
+          'next_cursor': null,
+        });
+      case '/api/v1/household/modules':
+        final gate = holdNextModules;
+        holdNextModules = null;
+        if (gate != null) await gate.future;
+        final status = modulesStatus;
+        if (status != null) return _problem(status);
+        return _json({'items': modules[household] ?? <Object>[]});
+    }
+    return http.Response('', 404);
+  });
+
+  Future<http.Response> _exchange(http.Request request) async {
+    final gate = holdExchange;
+    holdExchange = null;
+    if (gate != null) await gate.future;
+    final target = request.bodyFields['household']!;
+    exchanges.add(target);
+    final refusal = exchangeRefusal;
+    if (refusal != null) {
+      return http.Response(
+        jsonEncode({'error': refusal.error}),
+        refusal.status,
+        headers: {'content-type': 'application/json'},
+      );
+    }
+    if (!members.containsKey(target)) {
+      return http.Response(
+        jsonEncode({'error': 'invalid_target'}),
+        400,
+        headers: {'content-type': 'application/json'},
+      );
+    }
+    return _json({
+      'access_token': accessFor(target),
+      'refresh_token': 'refresh-for-$target-${exchanges.length}',
+      'expires_in': 3600,
+    });
+  }
+
+  static String? _claim(String token) {
+    final parts = token.split('.');
+    if (parts.length != 3) return null;
+    final payload = jsonDecode(
+      utf8.decode(base64Url.decode(base64Url.normalize(parts[1]))),
+    ) as Map<String, dynamic>;
+    return payload['hh'] as String?;
+  }
+
+  static http.Response _json(Object body) => http.Response(
+    jsonEncode(body),
+    200,
+    headers: {'content-type': 'application/json'},
+  );
+
+  static http.Response _problem(int status) => http.Response(
+    jsonEncode({
+      'type': status == 403
+          ? 'urn:stube:problem:forbidden'
+          : 'urn:stube:problem:unavailable',
+      'title': 'problem',
+      'status': status,
+    }),
+    status,
+    headers: {'content-type': 'application/problem+json'},
+  );
+}
+
+/// Signs an account in to [server] on [phone], bound to [household], through real
+/// [AccountSessions]: its token manager is the one a household switch exchanges.
+Future<({AccountSessions sessions, AccountSession session})> signInTo(
+  Phone phone,
+  http.Client client, {
+  String household = homeId,
+  AccountSignOutHooks hooks = const AccountSignOutHooks.none(),
+  Duration signOutLockTimeout = const Duration(seconds: 5),
+}) async {
+  await phone.accounts.create(recursive: true);
+  await FileServerStorage(File('${phone.root.path}/servers.json'))
+      .save([serverAt(home)]);
+  final sessions = AccountSessions(
+    base: phone.accounts,
+    secrets: phone.secrets,
+    hooks: hooks,
+    httpClient: client,
+    signOutLockTimeout: signOutLockTimeout,
+  );
+  final result = await sessions.adopt(
+    serverAt(home),
+    SignInSucceeded(
+      tokens: TokenSet(
+        accessToken: accessFor(household),
+        refreshToken: refreshToken,
+        expiresAt: DateTime.now().add(const Duration(hours: 1)),
+        scopes: const ['openid', 'core:read'],
+      ),
+      account: SignedInAccount(
+        subject: subject,
+        sessionId: 'session-1',
+        name: 'Alex',
+        household: household,
+      ),
+    ),
+  );
+  return (sessions: sessions, session: (result as SessionAdopted).session);
+}

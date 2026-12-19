@@ -46,13 +46,296 @@ Uri? moduleAppUrl(Uri serverOrigin, String moduleId) {
   return canonicalOrigin(serverOrigin).replace(pathSegments: ['app', moduleId]);
 }
 
-/// Settings → Modules (mobile-apps design D10, guideline 4.7.4): every enabled module with its
-/// name, icon, version, how the app runs it and its link base, and an "Open in browser" action.
+/// How [ModuleBrowserAction] looks: a quiet text action inside a list row, or the one prominent
+/// action of a page.
+enum ModuleBrowserActionVariant {
+  /// A text button, for a row that already carries the module's details.
+  quiet,
+
+  /// A filled button, for a page whose purpose is to open the module.
+  primary,
+}
+
+/// "Open in browser" for one module, with its open attempt's state: opening, failed, try again.
 ///
-/// [modules] is `ModulesPage.items` of `GET /household/modules`; a module that is not enabled
-/// is not listed. [hostModeOf] states what the app can actually do for each module, so the index
-/// never claims native or web support the app lacks. Needs the Stube theme above it.
-class ModulesIndex extends StatefulWidget {
+/// The index row and the destination landing share it, so both open, fail and retry the same way
+/// (mobile-apps D10). It offers nothing when [serverOrigin] or the module id cannot be linked
+/// safely, and it clears a failed-open message when the link changes. Needs the Stube theme above
+/// it.
+class ModuleBrowserAction extends StatefulWidget {
+  /// Creates the action for [module] on the server at [serverOrigin].
+  const ModuleBrowserAction({
+    required this.module,
+    required this.serverOrigin,
+    required this.openInBrowser,
+    this.variant = ModuleBrowserActionVariant.quiet,
+    super.key,
+  });
+
+  /// The module as the server returned it.
+  final ModuleItem module;
+
+  /// The signed-in server's origin; the link stays on it.
+  final Uri serverOrigin;
+
+  /// Opens the link in the platform browser.
+  final ModuleBrowserLauncher openInBrowser;
+
+  /// Which look the action has.
+  final ModuleBrowserActionVariant variant;
+
+  @override
+  State<ModuleBrowserAction> createState() => _ModuleBrowserActionState();
+}
+
+class _ModuleBrowserActionState extends State<ModuleBrowserAction> {
+  bool _opening = false;
+  bool _failed = false;
+
+  Uri? get _link => moduleAppUrl(widget.serverOrigin, widget.module.id);
+
+  @override
+  void didUpdateWidget(ModuleBrowserAction old) {
+    super.didUpdateWidget(old);
+    if (moduleAppUrl(old.serverOrigin, old.module.id) != _link) _failed = false;
+  }
+
+  Future<void> _open(Uri url) async {
+    setState(() {
+      _opening = true;
+      _failed = false;
+    });
+    var opened = false;
+    try {
+      opened = await widget.openInBrowser(url);
+    } on Object {
+      opened = false;
+    }
+    if (!mounted) return;
+    setState(() {
+      _opening = false;
+      _failed = !opened;
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final url = _link;
+    if (url == null) return const SizedBox.shrink();
+    final name = ModuleBrowserRow.nameOf(widget.module);
+    final onPressed = _opening ? null : () => _open(url);
+    final label = Semantics(
+      label: 'Open $name in browser',
+      excludeSemantics: true,
+      child: const Text('Open in browser'),
+    );
+    final primary = widget.variant == ModuleBrowserActionVariant.primary;
+    return Column(
+      crossAxisAlignment: primary
+          ? CrossAxisAlignment.stretch
+          : CrossAxisAlignment.start,
+      children: <Widget>[
+        if (primary)
+          FilledButton(onPressed: onPressed, style: touchTarget(), child: label)
+        else
+          TextButton(onPressed: onPressed, child: label),
+        if (_failed)
+          Semantics(
+            liveRegion: true,
+            child: StubeMessageBlock.error(
+              message: "$name couldn't be opened in the browser.",
+            ),
+          ),
+        if (_failed)
+          TextButton(
+            onPressed: onPressed,
+            style: primary ? touchTarget() : null,
+            child: Semantics(
+              label: 'Try again with $name',
+              excludeSemantics: true,
+              child: const Text('Try again'),
+            ),
+          ),
+      ],
+    );
+  }
+}
+
+/// One module's name, icon, version, mode, link base and "Open in browser" action: the row of
+/// Settings → Modules (mobile-apps D10). The destination of a module the app cannot host yet is
+/// a [ModuleBrowserLanding], which leaves these details here.
+///
+/// The open attempt's state lives in its [ModuleBrowserAction], so a module that leaves the list
+/// takes its failed-open message with it. Needs the Stube theme above it.
+class ModuleBrowserRow extends StatelessWidget {
+  /// Creates the row for [module] on the signed-in server at [serverOrigin].
+  const ModuleBrowserRow({
+    required this.module,
+    required this.serverOrigin,
+    required this.mode,
+    required this.openInBrowser,
+    super.key,
+  });
+
+  /// The module as the server returned it.
+  final ModuleItem module;
+
+  /// The signed-in server's origin; the link stays on it.
+  final Uri serverOrigin;
+
+  /// How the app runs the module.
+  final ModuleHostMode mode;
+
+  /// Opens the link in the platform browser.
+  final ModuleBrowserLauncher openInBrowser;
+
+  /// The name the module's navigation entry gives it, or its id.
+  static String nameOf(ModuleItem module) =>
+      moduleDestination(module)?.name ?? module.id;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final tokens = theme.extension<StubeTokens>()!;
+    final quiet = theme.textTheme.bodySmall?.copyWith(
+      color: theme.colorScheme.onSurfaceVariant,
+    );
+    final icon = moduleDestination(module)?.icon ?? StubeIcon.fallback;
+    final url = moduleAppUrl(serverOrigin, module.id);
+    return Padding(
+      padding: EdgeInsets.symmetric(
+        horizontal: tokens.space4,
+        vertical: tokens.space2,
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          MergeSemantics(
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                StubeIcon(icon),
+                SizedBox(width: tokens.space3),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: <Widget>[
+                      Text(nameOf(module), style: theme.textTheme.titleMedium),
+                      Text(
+                        '${mode.label} · Version ${module.version}',
+                        style: quiet,
+                      ),
+                      if (url != null) Text(url.toString(), style: quiet),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+          ModuleBrowserAction(
+            module: module,
+            serverOrigin: serverOrigin,
+            openInBrowser: openInBrowser,
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// The destination page of a module the app cannot host yet: its icon and name, the server it is
+/// on, one sentence that the browser signs in on its own, and a prominent "Open in browser".
+///
+/// It shows only what the app read: [module], [serverName] and [serverOrigin]. The version, how
+/// the app runs the module and the full address are in Settings → Modules, on the module's
+/// [ModuleBrowserRow]. Needs the Stube theme above it.
+class ModuleBrowserLanding extends StatelessWidget {
+  /// Creates the landing for [module] on the server named [serverName] at [serverOrigin].
+  const ModuleBrowserLanding({
+    required this.module,
+    required this.serverName,
+    required this.serverOrigin,
+    required this.openInBrowser,
+    super.key,
+  });
+
+  /// The module as the server returned it.
+  final ModuleItem module;
+
+  /// The server's own name; empty when it has none.
+  final String serverName;
+
+  /// The signed-in server's origin; the link stays on it.
+  final Uri serverOrigin;
+
+  /// Opens the link in the platform browser.
+  final ModuleBrowserLauncher openInBrowser;
+
+  /// The widest the page's text and action grow, so a wide window stays readable.
+  static const double _maxWidth = 480;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final tokens = theme.extension<StubeTokens>()!;
+    final quiet = theme.textTheme.bodyMedium?.copyWith(
+      color: theme.colorScheme.onSurfaceVariant,
+    );
+    final name = serverName.trim();
+    final host = canonicalOrigin(serverOrigin).authority;
+    return Center(
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: _maxWidth),
+        child: StubeEmptyState(
+          title: ModuleBrowserRow.nameOf(module),
+          icon: moduleDestination(module)?.icon ?? StubeIcon.fallback,
+          description: 'Opens in your browser.',
+          action: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: <Widget>[
+              MergeSemantics(
+                child: Column(
+                  children: <Widget>[
+                    if (name.isNotEmpty)
+                      Text(
+                        name,
+                        style: theme.textTheme.titleSmall,
+                        textAlign: TextAlign.center,
+                      ),
+                    Text(host, style: quiet, textAlign: TextAlign.center),
+                  ],
+                ),
+              ),
+              SizedBox(height: tokens.space4),
+              ModuleBrowserAction(
+                module: module,
+                serverOrigin: serverOrigin,
+                openInBrowser: openInBrowser,
+                variant: ModuleBrowserActionVariant.primary,
+              ),
+              SizedBox(height: tokens.space4),
+              const StubeMessageBlock.info(
+                message:
+                    'Your browser signs in on its own and may be in a different '
+                    'household than Hub. Check the household there before you '
+                    'add or change anything.',
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Settings → Modules (mobile-apps design D10, guideline 4.7.4): every enabled module, as a
+/// [ModuleBrowserRow].
+///
+/// [modules] is the household's module list from `GET /household/modules`; a module that is not
+/// enabled is not listed, one without a navigation entry is listed by its id. [hostModeOf] states
+/// what the app can actually do for each module, so the index never claims native or web support
+/// the app lacks. Needs the Stube theme above it.
+class ModulesIndex extends StatelessWidget {
   /// Creates the index for the signed-in server at [serverOrigin].
   const ModulesIndex({
     required this.modules,
@@ -75,39 +358,14 @@ class ModulesIndex extends StatefulWidget {
   final ModuleBrowserLauncher openInBrowser;
 
   @override
-  State<ModulesIndex> createState() => _ModulesIndexState();
-}
-
-class _ModulesIndexState extends State<ModulesIndex> {
-  final Set<String> _opening = <String>{};
-  final Set<String> _failed = <String>{};
-
-  Future<void> _open(String id, Uri url) async {
-    setState(() {
-      _opening.add(id);
-      _failed.remove(id);
-    });
-    var opened = false;
-    try {
-      opened = await widget.openInBrowser(url);
-    } on Object {
-      opened = false;
-    }
-    if (!mounted) return;
-    setState(() {
-      _opening.remove(id);
-      if (!opened) _failed.add(id);
-    });
-  }
-
-  @override
   Widget build(BuildContext context) {
-    final rows =
-        widget.modules
-            .where((module) => module.enabled)
-            .map(_Entry.new)
-            .toList()
-          ..sort();
+    final rows = modules.where((module) => module.enabled).toList()
+      ..sort((a, b) {
+        final byName = ModuleBrowserRow.nameOf(a)
+            .toLowerCase()
+            .compareTo(ModuleBrowserRow.nameOf(b).toLowerCase());
+        return byName != 0 ? byName : a.id.compareTo(b.id);
+      });
     if (rows.isEmpty) {
       return const StubeEmptyState(
         title: 'No modules are turned on',
@@ -117,135 +375,15 @@ class _ModulesIndexState extends State<ModulesIndex> {
     }
     return ListView(
       children: <Widget>[
-        for (final entry in rows)
-          _ModuleRow(
-            key: ValueKey<String>(entry.module.id),
-            name: entry.name,
-            icon: entry.icon,
-            version: entry.module.version,
-            mode: widget.hostModeOf(entry.module),
-            link: moduleAppUrl(widget.serverOrigin, entry.module.id),
-            failed: _failed.contains(entry.module.id),
-            opening: _opening.contains(entry.module.id),
-            onOpen: (url) => _open(entry.module.id, url),
+        for (final module in rows)
+          ModuleBrowserRow(
+            key: ValueKey<String>(module.id),
+            module: module,
+            serverOrigin: serverOrigin,
+            mode: hostModeOf(module),
+            openInBrowser: openInBrowser,
           ),
       ],
-    );
-  }
-}
-
-/// A listed module with the name and icon its navigation entry gives it.
-class _Entry implements Comparable<_Entry> {
-  _Entry(this.module);
-
-  final ModuleItem module;
-
-  Map<String, Object?>? get _nav {
-    final nav = module.surface?['nav'];
-    return nav is Map<String, Object?> ? nav : null;
-  }
-
-  String get name {
-    final name = _nav?['name'];
-    return name is String && name.isNotEmpty ? name : module.id;
-  }
-
-  String get icon {
-    final icon = _nav?['icon'];
-    return icon is String ? icon : StubeIcon.fallback;
-  }
-
-  @override
-  int compareTo(_Entry other) {
-    final byName = name.toLowerCase().compareTo(other.name.toLowerCase());
-    return byName != 0 ? byName : module.id.compareTo(other.module.id);
-  }
-}
-
-class _ModuleRow extends StatelessWidget {
-  const _ModuleRow({
-    required this.name,
-    required this.icon,
-    required this.version,
-    required this.mode,
-    required this.link,
-    required this.failed,
-    required this.opening,
-    required this.onOpen,
-    super.key,
-  });
-
-  final String name;
-  final String icon;
-  final String version;
-  final ModuleHostMode mode;
-  final Uri? link;
-  final bool failed;
-  final bool opening;
-  final void Function(Uri url) onOpen;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final tokens = theme.extension<StubeTokens>()!;
-    final quiet = theme.textTheme.bodySmall?.copyWith(
-      color: theme.colorScheme.onSurfaceVariant,
-    );
-    final url = link;
-    return Padding(
-      padding: EdgeInsets.symmetric(
-        horizontal: tokens.space4,
-        vertical: tokens.space2,
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: <Widget>[
-          MergeSemantics(
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: <Widget>[
-                StubeIcon(icon),
-                SizedBox(width: tokens.space3),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: <Widget>[
-                      Text(name, style: theme.textTheme.titleMedium),
-                      Text('${mode.label} · Version $version', style: quiet),
-                      if (url != null) Text(url.toString(), style: quiet),
-                    ],
-                  ),
-                ),
-              ],
-            ),
-          ),
-          if (url != null)
-            TextButton(
-              onPressed: opening ? null : () => onOpen(url),
-              child: Semantics(
-                label: 'Open $name in browser',
-                excludeSemantics: true,
-                child: const Text('Open in browser'),
-              ),
-            ),
-          if (failed)
-            Semantics(
-              liveRegion: true,
-              child: StubeMessageBlock.error(
-                message: "$name couldn't be opened in the browser.",
-              ),
-            ),
-          if (failed && url != null)
-            TextButton(
-              onPressed: opening ? null : () => onOpen(url),
-              child: Semantics(
-                label: 'Try again with $name',
-                excludeSemantics: true,
-                child: const Text('Try again'),
-              ),
-            ),
-        ],
-      ),
     );
   }
 }

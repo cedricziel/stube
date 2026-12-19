@@ -46,7 +46,11 @@
     inset: auto;
     top: anchor(bottom);
     left: anchor(left);
-    position-try-fallbacks: flip-block, flip-inline;
+    /* Both flips together for a trigger in a corner, where one flip alone still overflows. */
+    position-try-fallbacks:
+      flip-block,
+      flip-inline,
+      flip-block flip-inline;
     max-width: 22rem;
     margin: var(--space-1) 0;
     padding: var(--space-4);
@@ -57,6 +61,13 @@
     box-shadow: var(--shadow-overlay);
     font: var(--type-body);
     letter-spacing: var(--type-body-tracking);
+  }
+  /* On a phone neither side of the trigger has room: span the viewport, still next to it. */
+  @media (max-width: 30rem) {
+    .popover {
+      inset-inline: var(--space-2);
+      max-width: none;
+    }
   }
   .title {
     margin: 0 0 var(--space-2);

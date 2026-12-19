@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -16,7 +17,7 @@ class _Sessions extends AccountSessions {
         hooks: const AccountSignOutHooks.none(),
       );
 
-  final SignOutOutcome outcome;
+  final FutureOr<SignOutOutcome> outcome;
   int signOuts = 0;
 
   @override
@@ -102,6 +103,37 @@ void main() {
       isNot(contains(subject)),
       reason: 'the record is removed',
     );
+  });
+
+  testWidgets('signing_out_hides_household_switch_until_blocked', (
+    tester,
+  ) async {
+    final gate = Completer<SignOutOutcome>();
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: StubeTheme.light(),
+        home: SignedInPage(
+          session: session,
+          sessions: _Sessions(phone.accounts, gate.future),
+          onSignedOut: (_, _) => fail('sign-out was blocked'),
+          household: TextButton(
+            onPressed: () {},
+            child: const Text('Household'),
+          ),
+        ),
+      ),
+    );
+    final household = find.text('Household');
+    expect(household.hitTestable(), findsOneWidget);
+    await tester.tap(find.text('Sign out'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(FilledButton, 'Sign out'));
+    await tester.pumpAndSettle();
+    expect(find.text('Signing out…'), findsOneWidget);
+    expect(household, findsNothing);
+    gate.complete(const AccountSignOutBlocked(SignOutBlock.accountLocked));
+    await tester.pumpAndSettle();
+    expect(household.hitTestable(), findsOneWidget);
   });
 
   testWidgets('a_blocked_sign_out_keeps_the_session_and_says_so', (

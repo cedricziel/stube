@@ -34,11 +34,14 @@ pub enum Bucket {
     CimdIp,
     /// Failed client authentications per client ID: 10 per minute.
     ClientAuth,
+    /// Webview handoff codes issued per account: 10 per minute. Every code
+    /// counts, used or not.
+    WebHandoff,
 }
 
 impl Bucket {
     /// Every bucket.
-    pub const ALL: [Self; 9] = [
+    pub const ALL: [Self; 10] = [
         Self::LoginUsername,
         Self::LoginIp,
         Self::AppPasswordUsername,
@@ -48,6 +51,7 @@ impl Bucket {
         Self::DcrIp,
         Self::CimdIp,
         Self::ClientAuth,
+        Self::WebHandoff,
     ];
 
     /// The `scope` column value.
@@ -63,6 +67,7 @@ impl Bucket {
             Self::DcrIp => "dcr:ip",
             Self::CimdIp => "cimd:ip",
             Self::ClientAuth => "client_auth:client",
+            Self::WebHandoff => "web_handoff:account",
         }
     }
 
@@ -71,7 +76,7 @@ impl Bucket {
     pub const fn limit(self) -> i32 {
         match self {
             Self::LoginUsername | Self::AppPasswordUsername | Self::SetupIp => 5,
-            Self::DcrIp | Self::ClientAuth => 10,
+            Self::DcrIp | Self::ClientAuth | Self::WebHandoff => 10,
             Self::CimdIp | Self::InviteIp => 20,
             Self::LoginIp => 30,
             Self::PasskeyStartIp => 60,
@@ -89,7 +94,7 @@ impl Bucket {
             | Self::SetupIp
             | Self::InviteIp => Duration::minutes(15),
             Self::DcrIp | Self::CimdIp => Duration::hours(1),
-            Self::ClientAuth => Duration::minutes(1),
+            Self::ClientAuth | Self::WebHandoff => Duration::minutes(1),
         }
     }
 }

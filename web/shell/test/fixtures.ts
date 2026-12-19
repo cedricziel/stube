@@ -111,14 +111,17 @@ export function shellFixture(
     popup = true,
     compact = false,
     windowStorage = new TestStorage(),
+    manifest = manifestFixture,
   }: {
     popup?: boolean;
     compact?: boolean;
     windowStorage?: WindowLayoutStorage;
+    manifest?: Manifest;
   } = {},
 ) {
   const channels: { name: string; listeners: ((e: MessageEvent) => void)[] }[] =
     [];
+  let windowCount = 0;
   const env: ShellEnv = {
     origin: "https://stube.test",
     fetch,
@@ -137,17 +140,14 @@ export function shellFixture(
     },
     assign: vi.fn(),
     reload: vi.fn(),
-    newId: () => "w_1",
+    newId: () => `w_${String(++windowCount)}`,
     newKey: () => "key",
     area: { width: 1280, height: 800 },
     locale: "de-DE",
     timeZone: "Europe/Berlin",
     document: new EventTarget() as unknown as ShellEnv["document"],
   };
-  const shell = createShell(
-    { session: sessionFixture, manifest: manifestFixture },
-    env,
-  );
+  const shell = createShell({ session: sessionFixture, manifest }, env);
   return {
     shell,
     channels,

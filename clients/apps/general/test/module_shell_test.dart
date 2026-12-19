@@ -1,62 +1,12 @@
-import 'dart:convert';
-
 import 'package:flutter_test/flutter_test.dart';
 import 'package:general/modules/module_shell.dart';
-import 'package:http/http.dart' as http;
-import 'package:http/testing.dart';
+import 'package:general/web_session_cleanup.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:stube_core/stube_core.dart';
 import 'package:stube_ui/stube_ui.dart';
 
+import 'support/cookie_store.dart';
 import 'support/fixture.dart';
-
-Map<String, Object?> module(
-  String id, {
-  String? name,
-  String icon = 'folder',
-  bool enabled = true,
-  bool nav = true,
-}) => {
-  'id': id,
-  'version': '0.1.0',
-  'protocols': <String>[],
-  'enabled': enabled,
-  if (enabled)
-    'surface': {
-      if (nav) 'nav': {'name': name ?? id, 'icon': icon},
-      'routes': <String>[],
-      'open_with': <Object>[],
-      'share_targets': <Object>[],
-    },
-};
-
-/// The server's module list, changed by a test between two refreshes.
-class ModuleList {
-  List<Map<String, Object?>> items = [];
-  int status = 200;
-  String problem = 'forbidden';
-  final requests = <http.Request>[];
-
-  http.Client get client => MockClient((request) async {
-    requests.add(request);
-    if (status != 200) {
-      return http.Response(
-        jsonEncode({
-          'type': 'urn:stube:problem:$problem',
-          'title': problem,
-          'status': status,
-        }),
-        status,
-        headers: {'content-type': 'application/problem+json'},
-      );
-    }
-    return http.Response(
-      jsonEncode({'items': items}),
-      200,
-      headers: {'content-type': 'application/json'},
-    );
-  });
-}
 
 void main() {
   late Phone phone;
@@ -91,6 +41,7 @@ void main() {
           session: session,
           sessions: phone.sessions(),
           httpClient: list.client,
+          webSession: WebSessionCleanup(FakeCookieStore()),
           onSignInAgain: () => signInAgain++,
           onSignedOut: (_, _) => signedOut++,
         ),
