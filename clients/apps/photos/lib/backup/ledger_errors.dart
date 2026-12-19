@@ -53,6 +53,17 @@ final class LedgerInvalidTransition extends LedgerException {
   String toString() => 'LedgerInvalidTransition';
 }
 
+/// The row is no longer the one the caller worked on: its content or its modified time moved
+/// on (the library item was edited and scanned again, or the row was released and staged
+/// anew). Nothing was written; the caller drops what it was doing.
+final class LedgerRowReplaced extends LedgerException {
+  /// A write guarded by an [AssetGeneration] found another one.
+  const LedgerRowReplaced();
+
+  @override
+  String toString() => 'LedgerRowReplaced';
+}
+
 /// The asset or resource is not in the ledger.
 final class LedgerUnknownAsset extends LedgerException {
   /// No row exists for the asked-for key.
