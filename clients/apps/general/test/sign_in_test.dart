@@ -3,6 +3,7 @@ import 'package:general/main.dart';
 import 'package:jose_plus/jose.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'support/cookie_store.dart';
 import 'support/fixture.dart';
 
 void main() {
@@ -29,6 +30,7 @@ void main() {
         openStorage: phone.open,
         secrets: phone.secrets,
         browser: browser,
+        webviewCookies: FakeCookieStore(),
         debugServers: false,
         themeMode: ThemeMode.light,
       ),
