@@ -231,6 +231,26 @@ async function chooseArchive(): Promise<void> {
 }
 
 describe("Move to… in the real Files bundle in the host page", () => {
+  it("files_move_keeps_current_folder_visible_on_phone", async () => {
+    await openReports(COMPACT);
+    await option(MINE.name).click();
+    await moveButton().waitFor();
+    for (const width of [390, 320]) {
+      await page.setViewportSize({ ...COMPACT, width });
+      const folder = page.getByRole("navigation", { name: "Breadcrumb" }).getByText("Reports");
+      await expect.poll(() => folder.evaluate((item) => {
+        const label = item.getBoundingClientRect();
+        const trail = item.closest(".trail")!.getBoundingClientRect();
+        return label.left >= trail.left && label.right <= trail.right;
+      })).toBe(true);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+      for (const button of [moveButton(), page.getByRole("button", { name: "Details" })]) {
+        const box = (await button.boundingBox())!;
+        expect(box.x + box.width).toBeLessThanOrEqual(width);
+      }
+    }
+  });
+
   it("files_resize_preserves_upload_and_move_retry_key", async () => {
     // The connection drops after the server applied the move: every attempt loses its answer.
     world.link.down = true;

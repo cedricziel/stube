@@ -104,6 +104,11 @@ Dragging selected nodes SHALL offer `application/x-stube-object` with their glob
 
 Files SHALL offer a visible "Move to…" action while items are selected, in the toolbar and the phone action sheet, so a window that cannot drag (a touch screen, or the hosted page where `ctx.dnd.pointerDrag` is false) can still move them. It SHALL open a dialog that names the items, lets the person browse folders and shows the destination; "Move here" SHALL use the same `PATCH /api/files/v1/nodes/{id}` as a drop, and the server decides permission.
 
+#### Scenario: The current folder stays visible with a selection
+
+- **WHEN** a person selects a file on a narrow phone and Move to… appears
+- **THEN** the current folder remains visible and the toolbar actions fit without horizontal page scrolling
+
 #### Scenario: Move by touch or keyboard
 
 - **WHEN** a user selects `a.pdf` and `b.pdf`, activates "Move to…", opens the folder `Archive` and activates "Move here"

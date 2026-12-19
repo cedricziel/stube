@@ -884,41 +884,43 @@
   />
   <section class="main">
     <header class="bar">
-      {#if canGoBack}
-        <span class="back">
-          <IconButton label="Back" icon="chevron-left" onclick={back} />
-        </span>
-      {/if}
-      <div class="trail">
-        {#if crumbs.length > 0}
-          <Breadcrumbs
-            items={crumbs}
-            attach={(el: HTMLElement, item: BreadcrumbItem) => {
-              const node = trail[crumbs.indexOf(item)];
-              return node && canReceive(node)
-                ? folderTarget(el, node.id, item.label)
-                : undefined;
-            }}
-            onnavigate={(item: BreadcrumbItem) => {
-              const node = trail[crumbs.indexOf(item)];
-              if (node) go(node.id);
-            }}
-          />
+      <div class="location">
+        {#if canGoBack}
+          <span class="back">
+            <IconButton label="Back" icon="chevron-left" onclick={back} />
+          </span>
         {/if}
-      </div>
-      <div class="spaces">
-        <MenuButton
-          label="Places"
-          icon="files"
-          items={places.map((place) => ({
-            id: place.key,
-            label: place.label,
-            icon: place.key === currentPlace ? "check" : place.icon,
-            onselect: () => {
-              ctx.navigate(place.path);
-            },
-          }))}
-        />
+        <div class="trail">
+          {#if crumbs.length > 0}
+            <Breadcrumbs
+              items={crumbs}
+              attach={(el: HTMLElement, item: BreadcrumbItem) => {
+                const node = trail[crumbs.indexOf(item)];
+                return node && canReceive(node)
+                  ? folderTarget(el, node.id, item.label)
+                  : undefined;
+              }}
+              onnavigate={(item: BreadcrumbItem) => {
+                const node = trail[crumbs.indexOf(item)];
+                if (node) go(node.id);
+              }}
+            />
+          {/if}
+        </div>
+        <div class="spaces">
+          <MenuButton
+            label="Places"
+            icon="files"
+            items={places.map((place) => ({
+              id: place.key,
+              label: place.label,
+              icon: place.key === currentPlace ? "check" : place.icon,
+              onselect: () => {
+                ctx.navigate(place.path);
+              },
+            }))}
+          />
+        </div>
       </div>
       {#if view.kind === "folder"}
         <IconButton
@@ -1142,6 +1144,10 @@
     border-block-end: 1px solid var(--line);
   }
 
+  .location {
+    display: contents;
+  }
+
   .trail {
     flex: 1;
     min-inline-size: 0;
@@ -1179,6 +1185,18 @@
     .layout > :global(.sidebar),
     .layout.details > .main {
       display: none;
+    }
+
+    .bar {
+      flex-wrap: wrap;
+    }
+
+    .location {
+      display: flex;
+      flex: 1 0 100%;
+      min-inline-size: 0;
+      align-items: center;
+      gap: var(--space-1);
     }
 
     .spaces,
