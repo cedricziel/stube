@@ -1,0 +1,181 @@
+import 'package:flutter/services.dart';
+
+/// One MediaStore volume as the device lists it now.
+final class MediaStoreVolume {
+  /// A volume [name] (`external_primary`, an SD card's id) at [version].
+  const MediaStoreVolume({required this.name, required this.version});
+
+  /// `MediaStore.getExternalVolumeNames`.
+  final String name;
+
+  /// `MediaStore.getVersion(context, name)`; empty when it could not be read,
+  /// which no identity is ever made under (the volume counts as unavailable).
+  final String version;
+}
+
+/// One photo or video of one volume, as MediaStore stores it.
+final class MediaStoreRow {
+  /// A row with MediaStore's own column values.
+  const MediaStoreRow({
+    required this.mediaId,
+    required this.isVideo,
+    required this.displayName,
+    required this.dateAddedSeconds,
+    required this.dateModifiedSeconds,
+    this.dateTakenMillis,
+  });
+
+  /// `_ID`; only unique within one volume and one version of it.
+  final int mediaId;
+
+  /// `MEDIA_TYPE_VIDEO` rather than `MEDIA_TYPE_IMAGE`.
+  final bool isVideo;
+
+  /// `_DISPLAY_NAME`, empty when the store has none.
+  final String displayName;
+
+  /// `DATE_ADDED`, seconds since the epoch: when the item entered the store.
+  final int dateAddedSeconds;
+
+  /// `DATE_MODIFIED`, seconds since the epoch.
+  final int dateModifiedSeconds;
+
+  /// `DATE_TAKEN`, milliseconds since the epoch, when the store has one.
+  final int? dateTakenMillis;
+}
+
+/// What one read of a volume answered.
+sealed class MediaStorePage {
+  const MediaStorePage();
+}
+
+/// The next rows of the volume, newest first (`DATE_ADDED`, then `_ID`,
+/// descending); fewer than asked for means the end.
+final class MediaStoreRows extends MediaStorePage {
+  /// Rows read under the version the call named.
+  const MediaStoreRows(this.rows);
+
+  /// The rows.
+  final List<MediaStoreRow> rows;
+}
+
+/// The volume is not listed any more or its version is no longer the one the
+/// call named, before or after the read: the rows' ids may name other items.
+final class MediaStoreVolumeChanged extends MediaStorePage {
+  /// The volume's namespace is gone.
+  const MediaStoreVolumeChanged();
+}
+
+/// The Kotlin side of the backup's Android library read: which volumes there
+/// are and a volume's photos and videos, nothing else. It cannot ask for
+/// access; with a selection (partial access) MediaStore itself returns only
+/// the selected items.
+abstract interface class MediaStoreBridge {
+  /// The mounted external volumes with their versions.
+  Future<List<MediaStoreVolume>> volumes();
+
+  /// Up to [limit] rows of [volume] from [offset], read only while the
+  /// volume's version is still [version].
+  Future<MediaStorePage> page({
+    required String volume,
+    required String version,
+    required int offset,
+    required int limit,
+  });
+}
+
+/// The native side answered with something this side cannot read as a reply (nothing, the
+/// wrong shape, a row missing a field). The read did not complete, so nothing may be taken
+/// from it as "the end": a scan that sees this fails instead of finishing short. Carries no
+/// value from the reply.
+final class MediaStoreBridgeFailure implements Exception {
+  /// A reply that cannot be read.
+  const MediaStoreBridgeFailure();
+
+  @override
+  String toString() => 'MediaStoreBridgeFailure';
+}
+
+/// [MediaStoreBridge] over the app's own method channel
+/// (`MediaStoreBridgePlugin.kt`).
+///
+/// A real empty list of volumes or rows is an answer; no reply, a reply of the wrong shape or
+/// a malformed row is a [MediaStoreBridgeFailure], never an empty page, because the caller
+/// takes a short page for the end of the library and counts rows to find the next one.
+final class MethodChannelMediaStoreBridge implements MediaStoreBridge {
+  /// The bridge on the app's channel.
+  const MethodChannelMediaStoreBridge();
+
+  static const _channel = MethodChannel('dev.stube.photos/media_store');
+
+  @override
+  Future<List<MediaStoreVolume>> volumes() async {
+    final answer = await _channel.invokeMethod<List<Object?>>('volumes');
+    if (answer == null) throw const MediaStoreBridgeFailure();
+    return [for (final entry in answer) _volume(entry)];
+  }
+
+  @override
+  Future<MediaStorePage> page({
+    required String volume,
+    required String version,
+    required int offset,
+    required int limit,
+  }) async {
+    final answer = await _channel.invokeMapMethod<String, Object?>('page', {
+      'volume': volume,
+      'version': version,
+      'offset': offset,
+      'limit': limit,
+    });
+    if (answer == null) throw const MediaStoreBridgeFailure();
+    if (answer['changed'] == true) return const MediaStoreVolumeChanged();
+    final raw = answer['rows'];
+    if (raw is! List) throw const MediaStoreBridgeFailure();
+    return MediaStoreRows([
+      for (final entry in raw)
+        entry is Map<Object?, Object?>
+            ? _row(entry)
+            : throw const MediaStoreBridgeFailure(),
+    ]);
+  }
+}
+
+MediaStoreVolume _volume(Object? entry) {
+  if (entry is! Map<Object?, Object?>) throw const MediaStoreBridgeFailure();
+  final name = entry['name'];
+  final version = entry['version'];
+  // A volume whose version could not be read is listed with an empty one: it is unavailable,
+  // not malformed.
+  if (name is! String ||
+      name.isEmpty ||
+      (version != null && version is! String)) {
+    throw const MediaStoreBridgeFailure();
+  }
+  return MediaStoreVolume(name: name, version: (version as String?) ?? '');
+}
+
+MediaStoreRow _row(Map<Object?, Object?> raw) {
+  final id = raw['id'];
+  final video = raw['video'];
+  final name = raw['name'];
+  final added = raw['added'];
+  final modified = raw['modified'];
+  final taken = raw['taken'];
+  if (id is! int ||
+      video is! bool ||
+      name is! String ||
+      added is! int ||
+      modified is! int ||
+      (taken != null && taken is! int)) {
+    throw const MediaStoreBridgeFailure();
+  }
+  return MediaStoreRow(
+    mediaId: id,
+    isVideo: video,
+    displayName: name,
+    dateAddedSeconds: added,
+    dateModifiedSeconds: modified,
+    dateTakenMillis: taken as int?,
+  );
+}
