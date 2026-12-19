@@ -6,6 +6,7 @@ import 'package:stube_core/hashing.dart';
 import 'backup_ledger.dart';
 import 'backup_stage.dart';
 import 'ledger_upload_state_store.dart';
+import 'plain_directory.dart';
 import 'resource_staging.dart';
 
 /// A staged copy the uploader holds, with the name it will be linked under.
@@ -67,6 +68,10 @@ final class StagedCopies {
   /// The ending of an accepted copy's name.
   static const stagedSuffix = '.staged';
 
+  /// [directory]'s path as every check and operation here names it: no trailing separator or
+  /// `.`, so a link at the end of it is checked as the link, not as its target.
+  String get _dir => plainPath(directory.path);
+
   static const _nameSuffix = '.name';
   static const _longestName = 255;
 
@@ -85,13 +90,12 @@ final class StagedCopies {
   /// Where the copy of [key]'s content ([blake3]) lives: a hash of the key and the content, so
   /// the name holds no local id, no file name and no character a file system refuses.
   File fileFor(AssetKey key, String blake3) =>
-      File('${directory.path}/${_keyHash(key)}-$blake3$stagedSuffix');
+      File('$_dir/${_keyHash(key)}-$blake3$stagedSuffix');
 
   File _nameFile(File copy) => File('${copy.path}$_nameSuffix');
 
   Future<void> _requireRealDirectory() async {
-    if (await FileSystemEntity.type(directory.path, followLinks: false) !=
-        FileSystemEntityType.directory) {
+    if (await plainDirectory(directory.path) == null) {
       throw const StagedCopiesUnsafe();
     }
   }
@@ -174,20 +178,20 @@ final class StagedCopies {
 
   /// The paths of every accepted copy now on disk (regular files only), for a sweep's `inUse`.
   Future<Set<String>> livePaths() async {
-    if (await FileSystemEntity.type(directory.path, followLinks: false) ==
+    if (await FileSystemEntity.type(_dir, followLinks: false) ==
         FileSystemEntityType.notFound) {
       return {};
     }
     await _requireRealDirectory();
     return {
-      await for (final entry in directory.list(followLinks: false))
+      await for (final entry in Directory(_dir).list(followLinks: false))
         if (entry is File && entry.path.endsWith(stagedSuffix)) entry.path,
     };
   }
 
   Future<void> _removeOtherContent(AssetKey key, {required String keep}) async {
-    final prefix = '${directory.path}/${_keyHash(key)}-';
-    await for (final entry in directory.list(followLinks: false)) {
+    final prefix = '$_dir/${_keyHash(key)}-';
+    await for (final entry in Directory(_dir).list(followLinks: false)) {
       final path = entry.path;
       if (!path.startsWith(prefix) ||
           path == keep ||
