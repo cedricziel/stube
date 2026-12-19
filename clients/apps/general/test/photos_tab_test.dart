@@ -224,6 +224,73 @@ void main() {
     '60e6kgAAAABJRU5ErkJggg==',
   );
 
+  final assetPath = '/api/photos/v1/assets/${photosAsset.split(':').last}';
+
+  Future<void> photoInfo(WidgetTester tester) async {
+    server.preview = preview;
+    await open(tester);
+    await previewPhoto(tester);
+    await settle(
+      tester,
+      done: () => find.byTooltip('Send copy').evaluate().isNotEmpty,
+    );
+    expect(server.count(assetPath), 0);
+    await tester.tap(find.byTooltip('Photo info'));
+    await idle(tester);
+  }
+
+  testWidgets('photo_info_on_demand', (tester) async {
+    await photoInfo(tester);
+    expect(server.count(assetPath), 1);
+    expect(find.text('Harbour.jpg'), findsOneWidget);
+    expect(find.textContaining('09:17'), findsOneWidget);
+    expect(find.text('Example Lens 2'), findsOneWidget);
+    expect(find.text('Kiel, Germany'), findsOneWidget);
+    expect(find.text('2048 × 1536'), findsOneWidget);
+    expect(find.textContaining('private/path'), findsNothing);
+    await tester.tap(find.byType(BackButton));
+    await idle(tester);
+    expect(find.text('Still preview'), findsOneWidget);
+    expect(server.count('$assetPath/thumbnail/preview'), 1);
+    expect(server.count('$assetPath/original'), 0);
+  });
+
+  testWidgets('photo_info_denied', (tester) async {
+    server.infoStatus = 403;
+    await photoInfo(tester);
+    await idle(tester);
+    expect(find.byType(PhotosLibraryStillPreview), findsNothing);
+    expect(find.byType(StubeMediaTile), findsNothing);
+  });
+
+  testWidgets('photo_info_wrong_id', (tester) async {
+    server.infoId = 'stube:photos:asset:$newAlbumUuid';
+    await photoInfo(tester);
+    expect(find.text('Harbour.jpg'), findsNothing);
+    expect(find.text('Retry'), findsOneWidget);
+  });
+
+  testWidgets('photo_info_retry', (tester) async {
+    server.infoStatus = 503;
+    await photoInfo(tester);
+    server.infoStatus = null;
+    await tester.tap(find.text('Retry'));
+    await idle(tester);
+    expect(server.count(assetPath), 2);
+    expect(find.text('Harbour.jpg'), findsOneWidget);
+  });
+
+  testWidgets('photo_info_late_reply', (tester) async {
+    server.holdInfo = Completer<void>();
+    await photoInfo(tester);
+    await tester.tap(find.byType(BackButton));
+    await idle(tester);
+    server.holdInfo!.complete();
+    await idle(tester);
+    expect(find.text('Harbour.jpg'), findsNothing);
+    expect(find.text('Still preview'), findsOneWidget);
+  });
+
   Future<void> chooseCopy(
     WidgetTester tester, {
     PhotosSendCopyService? service,
@@ -665,6 +732,16 @@ void main() {
     await idle(tester);
     expect(find.text('Removed from Hillside'), findsNothing);
     expect(inBar('Photos'), findsNothing);
+  });
+
+  testWidgets('photo_info_retired', (tester) async {
+    server.holdInfo = Completer<void>();
+    await photoInfo(tester);
+    await turnOffPhotos(tester);
+    server.holdInfo!.complete();
+    await idle(tester);
+    expect(find.text('Harbour.jpg'), findsNothing);
+    expect(find.byType(PhotosLibraryStillPreview), findsNothing);
   });
 
   Future<void> selectPhotos(WidgetTester tester, {int count = 2}) async {

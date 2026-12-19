@@ -48,6 +48,18 @@ The timeline SHALL list the household's visible photos and videos newest first, 
 
 The viewer SHALL page horizontally through the current list, zoom by pinch and double tap, show the preview rendition first and the original when zoomed past 2x, play videos with seeking through ranged requests, and show an info sheet with capture date, camera, location text, albums and a link to the backing file in Files.
 
+#### Scenario: Library photo info on demand
+
+- **WHEN** a member opens Photo info on a loaded Library still in Hub or Photos
+- **THEN** the viewer reads only that asset through the active session and shows the file name, capture wall clock, size and available dimensions, camera and place text without fetching the original
+- **AND** Back returns to the same preview without reloading it
+
+#### Scenario: The photo becomes unavailable while reading info
+
+- **WHEN** the server refuses the asset or reports it missing
+- **THEN** the viewer retires the preview and removes that tile just as for a denied preview
+- **AND** a reply for another asset, a retired session or a closed panel displays no details
+
 #### Scenario: Zoom into a photo
 
 - **WHEN** the person zooms a photo to 3x

@@ -37,7 +37,7 @@ To see older photos, scroll past the end of the loaded month or tap **Older**. T
 
 Tap a photo to open a still preview. Videos do not open. The viewer loads screen-sized previews, not the original, and it never moves to another month: it steps only through the photos of the month you opened it from.
 
-![The still preview on a 390 dp wide screen: a synthetic colour block, the Back to Library button, Previous photo and Next photo with the label Photo 3 of 7 between them. A real-widget render with synthetic data.](images/photos-online-library/still-viewer.png)
+![The still preview on a 390 dp wide screen: a synthetic colour block, the Back to Library and Photo info buttons, Previous photo and Next photo with the label Photo 3 of 7 between them. A real-widget render with synthetic data.](images/photos-online-library/still-viewer.png)
 
 - **Previous photo** and **Next photo** at the bottom step through that month in the order of the grid. At the first or last photo of the month, the button that has nowhere to go is not shown.
 - The label between them says where you are, for example **Photo 3 of 7**. It is shown only when the month has more than one photo.
@@ -48,7 +48,9 @@ Tap a photo to open a still preview. Videos do not open. The viewer loads screen
 
 On a 320 dp wide, short screen the controls keep the same size and stay inside the screen:
 
-![The still preview on a 320 dp wide, short screen with Previous photo, Photo 3 of 7 and Next photo. A real-widget render with synthetic data.](images/photos-online-library/still-viewer-320-short.png)
+![The still preview on a 320 dp wide, short screen with Photo info, Previous photo, Photo 3 of 7 and Next photo. A real-widget render with synthetic data.](images/photos-online-library/still-viewer-320-short.png)
+
+To check when a photo was taken, open it in the Library and tap **Photo info** (ⓘ). The time is the local time at capture. You’ll also see the file name and size, plus the dimensions, camera and place when available. **Back** returns to the same photo. Opening the panel doesn’t download the original.
 
 To leave the preview, use **Back to Library**, your system Back, or Escape on a keyboard. All three return you to the Library tile you were on:
 
@@ -90,7 +92,7 @@ In the question before **Choose where to send**, the switch **Remove metadata (J
 - **Cancel**, leaving the photo or changing the account stops the save and deletes its temporary file, until the app hands the photo to your phone. From then on the bar says it is saving, **Cancel** and a second save are not offered, and the app waits for your phone to answer. The phone stores the whole photo or nothing, so a full disk never leaves half a photo in your library.
 - If your phone does not say whether the photo was saved, the app says so and asks you to check your library; it never claims that nothing was saved in that case.
 
-There is no share link, selection, video playback or next and previous photo across months. The preview is not stored; it is dropped when you go back, and the months you already loaded stay on screen without being requested again.
+The viewer supports still photos within one month. Going back drops the preview and keeps the months already loaded on screen.
 
 ## Albums and your account
 

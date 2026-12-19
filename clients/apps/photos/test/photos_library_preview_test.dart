@@ -590,7 +590,11 @@ void main() {
       expect(shown, findsOneWidget);
       expect(find.bySemanticsLabel('Photo preview'), findsOneWidget);
 
-      expect(_interactiveLabels(tester), ['Back to Library', 'Add to album']);
+      expect(_interactiveLabels(tester), [
+        'Back to Library',
+        'Photo info',
+        'Add to album',
+      ]);
       bool interactive(Widget widget) =>
           widget is ButtonStyleButton ||
           widget is IconButton ||
@@ -611,14 +615,15 @@ void main() {
           )
           .evaluate()
           .toSet();
-      final insideBack = find
+      final insideButtons = find
           .descendant(
             of: find.byType(IconButton),
             matching: find.byWidgetPredicate(interactive),
           )
           .evaluate()
           .toSet();
-      expect(inPreview.difference(insideBack).map((e) => e.widget), [
+      expect(inPreview.difference(insideButtons).map((e) => e.widget), [
+        isA<IconButton>(),
         isA<IconButton>(),
         isA<IconButton>(),
       ]);
@@ -628,6 +633,7 @@ void main() {
       );
       expect(tester.widgetList<Tooltip>(tooltips).map((t) => t.message), [
         'Back to Library',
+        'Photo info',
         'Add to album',
       ]);
       expect(find.byType(ProgressIndicator), findsNothing);
@@ -687,6 +693,7 @@ void main() {
       await openPreview(tester, item);
       expect(_interactiveLabels(tester), [
         'Back to Library',
+        'Photo info',
         'Add to album',
         'Next photo',
       ], reason: 'the swipe adds no inert scroll actions to the image');
