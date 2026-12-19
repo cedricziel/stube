@@ -136,7 +136,22 @@ final class ImportUploader {
 
   /// Uploads [itemId], which must be in `uploading` and hashed. Completing
   /// [cancel] stops the request in flight and writes nothing.
+  ///
+  /// The signal is watched from the first moment, before any await, so one that
+  /// is already complete, or arrives while the queue is read, is seen before a
+  /// source is opened or the adapter is called. A [cancel] that fails counts as
+  /// completed: the caller's signal is broken, and stopping is the side that
+  /// writes nothing. No error of it escapes.
   Future<UploadOutcome> upload(String itemId, {Future<void>? cancel}) async {
+    var cancelled = false;
+    final signal = cancel?.then<void>(
+      (_) {
+        cancelled = true;
+      },
+      onError: (Object _, StackTrace _) {
+        cancelled = true;
+      },
+    );
     final item = await queue.item(itemId) ?? (throw const ImportUnknownItem());
     final blake3 = item.blake3;
     if (item.state != 'uploading' || blake3 == null) {
@@ -170,17 +185,16 @@ final class ImportUploader {
     // staged source. The uploader's state is addressed by the create key the
     // step began with, so nothing it saves or clears late can reach a
     // replacement of the item.
-    var cancelled = false;
-    unawaited(
-      cancel?.then((_) => cancelled = true, onError: (Object _) {}) ??
-          Future<void>.value(),
-    );
+    // A cancel that came during the reads above stops here: no source is
+    // opened and the adapter is not called. The claim of an upload writes
+    // nothing, so the item stays as it was and no attempt is counted.
+    if (cancelled) return const UploadOutcome(UploadStep.cancelled);
     final result = await uploads.upload(
       itemKey: item.createKey,
       blake3: blake3,
       size: item.size,
       source: sources.of(item),
-      cancel: cancel,
+      cancel: signal,
     );
     // A reply that reaches a call the caller cancelled is discarded, whatever it
     // says: nothing is written, and a stored blob is found again by the next run.
