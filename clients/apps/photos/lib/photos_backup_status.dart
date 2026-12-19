@@ -196,11 +196,15 @@ enum PhotosBackupPhase {
 
 /// How far the run in progress is.
 final class PhotosBackupProgress {
-  /// A run that has sent [doneItems] of [totalItems]. [currentName] is the item under way and
-  /// [currentBytesSent] of [currentBytesTotal] its bytes, when known.
+  /// A run that has sent [doneItems] of [totalItems] ([totalItems] is null while the run is
+  /// still reading the library, so the total is not known). [doneBytes] of [totalBytes] are the
+  /// sizes of the items made done and of all the run's items. [currentName] is the item under
+  /// way and [currentBytesSent] of [currentBytesTotal] its bytes, when known.
   const PhotosBackupProgress({
     required this.doneItems,
     required this.totalItems,
+    this.doneBytes = 0,
+    this.totalBytes,
     this.currentName,
     this.currentBytesSent,
     this.currentBytesTotal,
@@ -209,8 +213,14 @@ final class PhotosBackupProgress {
   /// Items sent in this run.
   final int doneItems;
 
-  /// Items in this run.
-  final int totalItems;
+  /// Items in this run, or null while the run has not read the whole library yet.
+  final int? totalItems;
+
+  /// Bytes of the items made done in this run. An item under way adds nothing until it is done.
+  final int doneBytes;
+
+  /// Bytes of all items of this run, or null while [totalItems] is not known.
+  final int? totalBytes;
 
   /// The file the run is sending now.
   final String? currentName;
@@ -287,6 +297,7 @@ final class PhotosBackupStatus {
     this.serverProcessing = 0,
     this.retryingFailed = false,
     this.retryError = false,
+    this.lastRunError = false,
   }) : waitingCount = waitingCount ?? waiting.length,
        failedCount = failedCount ?? failed.length,
        assert(
@@ -360,7 +371,37 @@ final class PhotosBackupStatus {
     serverProcessing: serverProcessing,
     retryingFailed: retrying,
     retryError: error,
+    lastRunError: lastRunError,
   );
+
+  /// This status as the run that is going, or that has just ended, makes it: [phase] with its
+  /// [progress] or [hold], [waitingCount] if the run knows more waiting items than the ledger
+  /// listed, and [lastRunError] when the run ended with an error. The rest is kept.
+  PhotosBackupStatus withRun({
+    required PhotosBackupPhase phase,
+    PhotosBackupProgress? progress,
+    PhotosBackupHold? hold,
+    int? waitingCount,
+    bool lastRunError = false,
+  }) => PhotosBackupStatus(
+    phase: phase,
+    progress: progress,
+    hold: hold,
+    lastRun: lastRun,
+    retryNotBefore: phase == PhotosBackupPhase.paused ? retryNotBefore : null,
+    waitingCount: waitingCount ?? this.waitingCount,
+    failedCount: failedCount,
+    waiting: waiting,
+    failed: failed,
+    serverProcessing: serverProcessing,
+    retryingFailed: retryingFailed,
+    retryError: retryError,
+    lastRunError: lastRunError,
+  );
+
+  /// Whether the last run ended with an error of its own (not a hold the screen has words for).
+  /// The ledger does not say so: it only knows the run did not finish.
+  final bool lastRunError;
 
   /// Whether the last "Retry failed" could not be carried out.
   final bool retryError;
@@ -368,5 +409,8 @@ final class PhotosBackupStatus {
   /// Whether the backup can truthfully be called up to date: nothing is running or held, and
   /// no item failed or waits. Only then does the screen say so.
   bool get isClean =>
-      phase == PhotosBackupPhase.idle && failedCount == 0 && waitingCount == 0;
+      phase == PhotosBackupPhase.idle &&
+      failedCount == 0 &&
+      waitingCount == 0 &&
+      !lastRunError;
 }
