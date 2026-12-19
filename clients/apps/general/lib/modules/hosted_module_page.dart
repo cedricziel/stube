@@ -6,6 +6,7 @@ import 'package:stube_module/module_web_view.dart';
 import 'package:stube_ui/stube_ui.dart';
 
 import '../modules_index.dart';
+import 'module_status_page.dart';
 import 'web_module_mount.dart';
 
 /// A module's destination when the app runs it as web content (mobile-apps task 25.5): the
@@ -87,31 +88,15 @@ class _HostedModulePageState extends State<HostedModulePage> {
     required String description,
     String icon = 'error',
     List<Widget> actions = const <Widget>[],
-  }) {
-    final tokens = Theme.of(context).extension<StubeTokens>()!;
-    return StubeEmptyState(
-      title: title,
-      icon: icon,
-      description: description,
-      action: actions.isEmpty
-          ? null
-          : Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: <Widget>[
-                for (final action in actions) ...<Widget>[
-                  action,
-                  SizedBox(height: tokens.space2),
-                ],
-              ],
-            ),
-    );
-  }
-
-  Widget _tryAgain(VoidCallback? onPressed) => FilledButton(
-    onPressed: onPressed,
-    style: touchTarget(),
-    child: const Text('Try again'),
+  }) => ModuleStatusPage(
+    title: title,
+    description: description,
+    icon: icon,
+    actions: actions,
   );
+
+  Widget _tryAgain(VoidCallback? onPressed) =>
+      ModuleTryAgain(onPressed: onPressed);
 
   Widget _status(
     BuildContext context,
