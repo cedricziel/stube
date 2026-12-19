@@ -138,16 +138,16 @@ final class LandingFolders {
   Future<LandingOutcome> prepare(String batchId) async {
     final batch =
         await queue.batch(batchId) ?? (throw const ImportUnknownBatch());
-    return _guarded(batch, () async {
+    return _guarded(batch, (checked) async {
       final root = await files.homeRoot();
-      final recorded = await queue.landingFolder(batch.householdId);
+      final recorded = checked.folderId;
       if (recorded != null) {
-        final info = await files.folder(recorded.folderId);
+        final info = await files.folder(recorded);
         if (info != null) {
-          return _check(batch, recorded.folderId, root);
+          return _check(batch, recorded, root);
         }
       }
-      return _createAndCheck(batch, root);
+      return _createAndCheck(batch, root, checked);
     });
   }
 
@@ -156,22 +156,28 @@ final class LandingFolders {
   Future<LandingOutcome> chooseNewFolder(String batchId) async {
     final batch =
         await queue.batch(batchId) ?? (throw const ImportUnknownBatch());
-    return _guarded(batch, () async {
-      return _createAndCheck(batch, await files.homeRoot());
+    return _guarded(batch, (checked) async {
+      return _createAndCheck(batch, await files.homeRoot(), checked);
     });
   }
 
   Future<LandingOutcome> _guarded(
     ImportBatchRow batch,
-    Future<LandingOutcome> Function() body,
+    Future<LandingOutcome> Function(_Checked checked) body,
   ) async {
     // A hold for another reason is neither read past nor replaced: no Files
     // call is made while it stands.
     final own = await _otherHold(batch.id);
     if (own != null) return own;
+    // The folder this check is about, as recorded when it began. It changes
+    // only when this very run records a new one. A result for any other folder
+    // than the one recorded when it is written is superseded, failure or not.
+    final checked = _Checked(
+      (await queue.landingFolder(batch.householdId))?.folderId,
+    );
     LandingOutcome outcome;
     try {
-      outcome = await body();
+      outcome = await body(checked);
     } on RemoteAccessDenied {
       outcome = const LandingOutcome._held('access');
     } on RemoteFailure {
@@ -185,7 +191,12 @@ final class LandingFolders {
             folderId: outcome.folderId!,
             verifiedAt: _now(),
           )
-        : await queue.holdBatch(batch.id, reason: outcome.reason!, now: _now());
+        : await queue.holdForLandingFolder(
+            batch.id,
+            checkedFolder: checked.folderId,
+            reason: outcome.reason!,
+            now: _now(),
+          );
     if (applied) return outcome;
     return await _otherHold(batch.id) ??
         const LandingOutcome._notApplied('superseded');
@@ -204,6 +215,7 @@ final class LandingFolders {
   Future<LandingOutcome> _createAndCheck(
     ImportBatchRow batch,
     String root,
+    _Checked checked,
   ) async {
     for (var n = 1; n <= _nameAttempts; n++) {
       final name = n == 1 ? _baseName : '$_baseName ($n)';
@@ -222,6 +234,7 @@ final class LandingFolders {
         name: name,
         now: _now(),
       );
+      checked.folderId = id;
       return _check(batch, id, root);
     }
     return const LandingOutcome._held('folder_unknown');
@@ -261,4 +274,12 @@ final class LandingFolders {
     }
     return LandingOutcome._ready(id);
   }
+}
+
+// The landing folder a check is about: the one recorded when it began, then the
+// one it records itself.
+final class _Checked {
+  _Checked(this.folderId);
+
+  String? folderId;
 }

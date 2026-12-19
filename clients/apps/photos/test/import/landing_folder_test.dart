@@ -1,6 +1,9 @@
+import 'dart:async';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:photos/import/import_queue.dart';
 import 'package:photos/import/landing_folder.dart';
+import 'package:photos/import/remote_access.dart';
 
 import 'landing_support.dart';
 import 'support.dart';
@@ -599,4 +602,253 @@ void main() {
       },
     );
   });
+
+  group('a late failure for a replaced folder', () {
+    // Each way a check fails, with the setup that makes folder [id] fail it.
+    final failures = <String, void Function(FakeFiles, String)>{
+      'folder_shared': (f, id) => f.shares[id] = 1,
+      'folder_unknown': (f, id) => f.linksFail.add(id),
+      'access': (f, id) => f.sharesForbidden.add(id),
+    };
+
+    for (final entry in failures.entries) {
+      final reason = entry.key;
+
+      test('a_late_${reason}_for_a_replaced_folder_changes_nothing', () async {
+        final a = files.addFolder('Shared to Stube');
+        await record(a);
+        entry.value(files, a);
+        final release = files.gateChain(a);
+        final late = landing.prepare('b1');
+        await files.chainEntered[a]!.future;
+        final replacement = await landing.chooseNewFolder('b1');
+        expect(replacement.isReady, isTrue);
+        final verified = (await queue.landingFolder('h1'))!;
+        release.complete();
+
+        final outcome = await late;
+
+        expect(outcome.isReady, isFalse);
+        expect(outcome.reason, 'superseded');
+        expect(outcome.importAnywayOffered, isFalse);
+        final b = (await queue.batch('b1'))!;
+        expect(b.state, 'staged');
+        expect(b.reason, isNull);
+        expect(b.attentionSince, isNull);
+        expect(b.landingFolder, replacement.folderId);
+        final recorded = (await queue.landingFolder('h1'))!;
+        expect(recorded.folderId, replacement.folderId);
+        expect(recorded.verifiedAt, verified.verifiedAt);
+      });
+
+      test(
+        'a_late_${reason}_for_a_replaced_new_folder_changes_nothing',
+        () async {
+          // The first choice is still being checked when the person chooses again.
+          entry.value(files, 'stube:files:folder:0');
+          final release = files.gateChain('stube:files:folder:0');
+          final late = landing.chooseNewFolder('b1');
+          await files.chainEntered['stube:files:folder:0']!.future;
+          final replacement = await landing.chooseNewFolder('b1');
+          expect(replacement.isReady, isTrue);
+          release.complete();
+
+          final outcome = await late;
+
+          expect(outcome.reason, 'superseded');
+          expect(outcome.importAnywayOffered, isFalse);
+          final b = (await queue.batch('b1'))!;
+          expect(b.state, 'staged');
+          expect(b.reason, isNull);
+          expect(b.landingFolder, replacement.folderId);
+        },
+      );
+    }
+
+    test(
+      'a_late_failure_while_the_replacement_is_still_checking_loses',
+      () async {
+        final a = files.addFolder('Shared to Stube');
+        await record(a);
+        files.shares[a] = 1;
+        final releaseA = files.gateChain(a);
+        final releaseB = files.gateChain('stube:files:folder:1');
+        final late = landing.prepare('b1');
+        await files.chainEntered[a]!.future;
+        final replacement = landing.chooseNewFolder('b1');
+        await files.chainEntered['stube:files:folder:1']!.future;
+
+        releaseA.complete();
+        final stale = await late;
+        expect(stale.reason, 'superseded');
+        expect((await queue.batch('b1'))!.state, 'staged');
+
+        releaseB.complete();
+        final fresh = await replacement;
+        expect(fresh.isReady, isTrue);
+        final b = (await queue.batch('b1'))!;
+        expect(b.state, 'staged');
+        expect(b.landingFolder, fresh.folderId);
+      },
+    );
+
+    test(
+      'an_ordinary_failure_still_holds_with_its_reason_and_first_time',
+      () async {
+        files.shares[files.root] = 1;
+        var clock = now;
+        landing = LandingFolders(queue: queue, files: files, now: () => clock);
+        await landing.prepare('b1');
+        final first = (await queue.batch('b1'))!.attentionSince;
+        clock = now.add(const Duration(hours: 2));
+        files.shares.clear();
+        files.sharesForbidden.add(files.root);
+
+        final outcome = await landing.prepare('b1');
+
+        expect(outcome.reason, 'access');
+        final b = (await queue.batch('b1'))!;
+        expect(b.state, 'held');
+        expect(b.reason, 'access');
+        expect(b.attentionSince, first);
+        expect(first, now.millisecondsSinceEpoch);
+      },
+    );
+
+    test('a_failure_with_no_folder_yet_holds_when_none_is_recorded', () async {
+      files.folderFails.add('unused');
+      files.sharesForbidden.add(files.root);
+
+      final outcome = await landing.prepare('b1');
+
+      expect(outcome.reason, 'access');
+      expect((await queue.batch('b1'))!.reason, 'access');
+    });
+
+    test(
+      'a_failure_with_no_folder_is_superseded_by_a_folder_recorded_since',
+      () async {
+        // Nothing recorded when the check starts; another run records a folder
+        // before this one reports that it could not create one.
+        final gate = Completer<void>();
+        final entered = Completer<void>();
+        final gated = _GatedRoot(files, entered, gate);
+        landing = LandingFolders(queue: queue, files: gated, now: () => now);
+        final late = landing.prepare('b1');
+        await entered.future;
+        await record(files.addFolder('Shared to Stube'));
+        gate.complete();
+
+        final outcome = await late;
+
+        expect(outcome.reason, 'superseded');
+        expect((await queue.batch('b1'))!.state, 'staged');
+      },
+    );
+  });
+
+  group('the queue guards a hold for the checked folder', () {
+    test('a_hold_for_the_recorded_folder_is_written', () async {
+      await record('stube:files:folder:a');
+
+      final held = await queue.holdForLandingFolder(
+        'b1',
+        checkedFolder: 'stube:files:folder:a',
+        reason: 'folder_shared',
+        now: now,
+      );
+
+      expect(held, isTrue);
+      expect((await queue.batch('b1'))!.reason, 'folder_shared');
+    });
+
+    test('a_hold_for_a_folder_that_is_no_longer_recorded_is_refused', () async {
+      await record('stube:files:folder:a');
+      await record('stube:files:folder:b');
+
+      final held = await queue.holdForLandingFolder(
+        'b1',
+        checkedFolder: 'stube:files:folder:a',
+        reason: 'folder_shared',
+        now: now,
+      );
+
+      expect(held, isFalse);
+      final b = (await queue.batch('b1'))!;
+      expect(b.state, 'staged');
+      expect(b.reason, isNull);
+    });
+
+    test('a_hold_without_a_folder_is_refused_once_one_is_recorded', () async {
+      await record('stube:files:folder:a');
+
+      final held = await queue.holdForLandingFolder(
+        'b1',
+        checkedFolder: null,
+        reason: 'folder_unknown',
+        now: now,
+      );
+
+      expect(held, isFalse);
+      expect((await queue.batch('b1'))!.state, 'staged');
+    });
+
+    test('a_hold_without_a_folder_is_written_while_none_is_recorded', () async {
+      final held = await queue.holdForLandingFolder(
+        'b1',
+        checkedFolder: null,
+        reason: 'folder_unknown',
+        now: now,
+      );
+
+      expect(held, isTrue);
+    });
+
+    test('a_hold_for_the_folder_never_replaces_another_reasons_hold', () async {
+      await record('stube:files:folder:a');
+      await queue.holdBatch('b1', reason: 'household_changed', now: t0);
+
+      final held = await queue.holdForLandingFolder(
+        'b1',
+        checkedFolder: 'stube:files:folder:a',
+        reason: 'access',
+        now: now,
+      );
+
+      expect(held, isFalse);
+      expect((await queue.batch('b1'))!.reason, 'household_changed');
+    });
+  });
+}
+
+/// Reads of the home root wait until released; everything else is [_inner].
+final class _GatedRoot implements LandingFiles {
+  _GatedRoot(this._inner, this._entered, this._gate);
+
+  final FakeFiles _inner;
+  final Completer<void> _entered;
+  final Completer<void> _gate;
+
+  @override
+  Future<String> homeRoot() async {
+    _entered.complete();
+    await _gate.future;
+    throw const RemoteFailure();
+  }
+
+  @override
+  Future<String> createFolder(NewFolderRequest request) =>
+      _inner.createFolder(request);
+
+  @override
+  Future<LandingFolderInfo?> folder(String id) => _inner.folder(id);
+
+  @override
+  Future<List<String>> chain(String id) => _inner.chain(id);
+
+  @override
+  Future<int> shareCount(String folderId) => _inner.shareCount(folderId);
+
+  @override
+  Future<int> linkCount(String folderId) => _inner.linkCount(folderId);
 }

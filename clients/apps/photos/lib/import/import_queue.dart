@@ -710,10 +710,18 @@ final class ImportQueue {
   }) => _tx(() async {
     final batch =
         await this.batch(batchId) ?? (throw const ImportUnknownBatch());
+    return _hold(batch, reason: reason, now: now);
+  });
+
+  Future<bool> _hold(
+    ImportBatchRow batch, {
+    required String reason,
+    required DateTime now,
+  }) async {
     if (_holdsForAnotherReason(batch)) return false;
     await (_db.update(
       _db.importBatches,
-    )..where((b) => b.id.equals(batchId))).write(
+    )..where((b) => b.id.equals(batch.id))).write(
       ImportBatchesCompanion(
         state: const Value('held'),
         reason: Value(reason),
@@ -721,6 +729,26 @@ final class ImportQueue {
       ),
     );
     return true;
+  }
+
+  /// Holds [batchId] because the check of [checkedFolder] failed with
+  /// [reason], only if [checkedFolder] is still the landing folder recorded for
+  /// the batch's household (null: none was recorded when the check began, and
+  /// none is now). A check that finished after the folder was replaced says
+  /// nothing about the replacement, so it writes nothing, exactly as a late
+  /// success is refused by [useLandingFolder]. A hold for another reason is
+  /// never replaced either. Returns whether the hold was written.
+  Future<bool> holdForLandingFolder(
+    String batchId, {
+    required String? checkedFolder,
+    required String reason,
+    required DateTime now,
+  }) => _tx(() async {
+    final batch =
+        await this.batch(batchId) ?? (throw const ImportUnknownBatch());
+    final recorded = await landingFolder(batch.householdId);
+    if (recorded?.folderId != checkedFolder) return false;
+    return _hold(batch, reason: reason, now: now);
   });
 
   /// Points [batchId] at its checked landing folder and stamps the recorded
