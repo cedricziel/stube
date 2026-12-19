@@ -20,6 +20,7 @@ class PhotosBackupStatusScreen extends StatelessWidget {
   const PhotosBackupStatusScreen({
     required this.status,
     required this.onRetryFailed,
+    this.onReload,
     this.now = DateTime.now,
     super.key,
   });
@@ -29,6 +30,9 @@ class PhotosBackupStatusScreen extends StatelessWidget {
 
   /// The person asked to try the failed items again.
   final VoidCallback onRetryFailed;
+
+  /// The person asked to read the backup state again; offered only when it could not be read.
+  final VoidCallback? onReload;
 
   /// The current time.
   final DateTime Function() now;
@@ -41,7 +45,12 @@ class PhotosBackupStatusScreen extends StatelessWidget {
         valueListenable: status,
         builder: (context, value, _) => value == null
             ? const StubeLoading(label: 'Reading the backup state')
-            : _Body(status: value, onRetryFailed: onRetryFailed, now: now),
+            : _Body(
+                status: value,
+                onRetryFailed: onRetryFailed,
+                onReload: onReload,
+                now: now,
+              ),
       ),
     ),
   );
@@ -51,11 +60,13 @@ class _Body extends StatelessWidget {
   const _Body({
     required this.status,
     required this.onRetryFailed,
+    required this.onReload,
     required this.now,
   });
 
   final PhotosBackupStatus status;
   final VoidCallback onRetryFailed;
+  final VoidCallback? onReload;
   final DateTime Function() now;
 
   @override
@@ -67,6 +78,10 @@ class _Body extends StatelessWidget {
         ? status.waiting.sublist(0, photosBackupListLimit)
         : status.waiting;
     final more = status.waitingCount - shown.length;
+    final failedShown = status.failed.length > photosBackupListLimit
+        ? status.failed.sublist(0, photosBackupListLimit)
+        : status.failed;
+    final failedMore = status.failedCount - failedShown.length;
     return Center(
       child: ConstrainedBox(
         constraints: BoxConstraints(maxWidth: tokens.breakpointCompact),
@@ -77,6 +92,16 @@ class _Body extends StatelessWidget {
               sliver: SliverList.list(
                 children: <Widget>[
                   _Headline(status: status, now: now),
+                  if (status.phase == PhotosBackupPhase.unreadable &&
+                      onReload != null)
+                    Align(
+                      alignment: AlignmentDirectional.centerStart,
+                      child: TextButton(
+                        key: const ValueKey('photos-backup-reload'),
+                        onPressed: onReload,
+                        child: const Text('Try again'),
+                      ),
+                    ),
                   if (status.phase == PhotosBackupPhase.backingUp)
                     _Progress(progress: status.progress!),
                   if (status.serverProcessing > 0) ...<Widget>[
@@ -90,12 +115,12 @@ class _Body extends StatelessWidget {
                 ],
               ),
             ),
-            if (status.failed.isNotEmpty) ...<Widget>[
+            if (status.failedCount > 0) ...<Widget>[
               SliverPadding(
                 padding: EdgeInsets.symmetric(horizontal: tokens.space4),
                 sliver: SliverToBoxAdapter(
                   child: _SectionHeader(
-                    title: 'Failed (${status.failed.length})',
+                    title: 'Failed (${status.failedCount})',
                     action: TextButton(
                       key: const ValueKey('photos-backup-retry-failed'),
                       onPressed: status.retryingFailed ? null : onRetryFailed,
@@ -106,10 +131,21 @@ class _Body extends StatelessWidget {
                   ),
                 ),
               ),
+              if (status.retryError)
+                SliverPadding(
+                  padding: EdgeInsets.symmetric(horizontal: tokens.space4),
+                  sliver: const SliverToBoxAdapter(
+                    child: StubeMessageBlock.error(
+                      message:
+                          'The failed items could not be queued again. '
+                          'Try again.',
+                    ),
+                  ),
+                ),
               SliverList.builder(
-                itemCount: status.failed.length,
+                itemCount: failedShown.length,
                 itemBuilder: (context, i) {
-                  final item = status.failed[i];
+                  final item = failedShown[i];
                   return ListTile(
                     key: ValueKey('photos-backup-failed-${item.id}'),
                     title: Text(item.name),
@@ -121,6 +157,19 @@ class _Body extends StatelessWidget {
                 },
               ),
             ],
+            if (failedMore > 0)
+              SliverPadding(
+                padding: EdgeInsets.symmetric(horizontal: tokens.space4),
+                sliver: SliverToBoxAdapter(
+                  child: Text(
+                    'and ${_items(failedMore)} more',
+                    key: const ValueKey('photos-backup-failed-more'),
+                    style: style.bodyMedium?.copyWith(
+                      color: scheme.onSurfaceVariant,
+                    ),
+                  ),
+                ),
+              ),
             if (status.waitingCount > 0) ...<Widget>[
               SliverPadding(
                 padding: EdgeInsets.symmetric(horizontal: tokens.space4),
@@ -137,7 +186,12 @@ class _Body extends StatelessWidget {
                   return ListTile(
                     key: ValueKey('photos-backup-waiting-${item.id}'),
                     title: Text(item.name),
-                    subtitle: Text(item.hold.itemLabel),
+                    subtitle: Text(
+                      item.retryAt == null
+                          ? item.hold.itemLabel
+                          : '${item.hold.itemLabel} · next try '
+                                '${_at(context, item.retryAt!, now())}',
+                    ),
                   );
                 },
               ),
@@ -178,6 +232,13 @@ class _Headline extends StatelessWidget {
     final lastRun = status.lastRun;
     final retryNotBefore = status.retryNotBefore;
     final Widget lead = switch (status.phase) {
+      PhotosBackupPhase.unknown => Text(
+        "Backup has not finished looking at this phone's photos yet",
+        style: style.titleMedium,
+      ),
+      PhotosBackupPhase.unreadable => const StubeMessageBlock.error(
+        message: 'The backup state could not be read.',
+      ),
       PhotosBackupPhase.idle => Text(
         _idleHeadline(status),
         style: style.titleMedium,
@@ -203,7 +264,8 @@ class _Headline extends StatelessWidget {
         children: <Widget>[
           lead,
           if (held &&
-              hold == PhotosBackupHold.serverBusy &&
+              hold != null &&
+              hold.hasNextTry &&
               retryNotBefore != null) ...<Widget>[
             SizedBox(height: tokens.space1),
             Text(
@@ -290,13 +352,13 @@ class _SectionHeader extends StatelessWidget {
 /// is never reported as success.
 String _idleHeadline(PhotosBackupStatus status) {
   if (status.isClean) return 'Backup is up to date';
-  final failed = status.failed.length;
+  final failed = status.failedCount;
   final waiting = status.waitingCount;
   if (failed > 0 && waiting > 0) {
-    return '${_items(failed)} failed, ${_items(waiting)} not backed up yet';
+    return '${_items(failed)} failed, ${_items(waiting)} not backed up';
   }
   if (failed > 0) return '${_items(failed)} failed to back up';
-  return '${_items(waiting)} not backed up yet';
+  return '${_items(waiting)} not backed up';
 }
 
 String _items(int n) => n == 1 ? '1 item' : '$n items';
