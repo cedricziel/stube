@@ -9,6 +9,7 @@ import 'package:stube_ui/stube_ui.dart';
 import 'app_root.dart';
 import 'app_storage.dart';
 import 'backup/backup_enrollment.dart' show OpenBackupLedger;
+import 'photos_backup_onboarding.dart' show PhotosBackupOnboardingPorts;
 import 'photos_browser_authenticator.dart';
 
 const _photosDefaultLocale = Locale('en', 'US');
@@ -41,6 +42,7 @@ class StubeApp extends StatefulWidget {
     this.now,
     this.libraryContentBuilder,
     this.openBackupLedger,
+    this.backupOnboarding,
     this.themeMode = ThemeMode.system,
     this.navigatorObservers = const <NavigatorObserver>[],
     super.key,
@@ -98,6 +100,10 @@ class StubeApp extends StatefulWidget {
   /// opens an existing ledger and never creates one. Tests inject their own.
   final OpenBackupLedger? openBackupLedger;
 
+  /// What the backup onboarding flow calls; none means the flow is not offered (production until
+  /// device registration and the first run exist).
+  final PhotosBackupOnboardingPorts? backupOnboarding;
+
   /// Which theme to show; a test pins one.
   final ThemeMode themeMode;
 
@@ -148,6 +154,7 @@ class _StubeAppState extends State<StubeApp> {
         now: widget.now,
         libraryContentBuilder: widget.libraryContentBuilder,
         openBackupLedger: widget.openBackupLedger,
+        backupOnboarding: widget.backupOnboarding,
       ),
     );
   }
