@@ -294,7 +294,7 @@ class _ShareConfirmationSheetState extends State<ShareConfirmationSheet> {
                     Padding(
                       padding: EdgeInsets.all(tokens.space4),
                       child: const StubeMessageBlock.info(
-                        message: 'Sign in to Stube Photos first. Nothing was copied or sent.',
+                        message: 'Sign in to Stube Photos first.',
                       ),
                     )
                   else ...<Widget>[
