@@ -81,8 +81,10 @@ final class BackupEnrollmentUnresolved extends BackupEnrollment {
   final BackupEnrollmentProblem reason;
 }
 
-/// Reads this installation's enrollment for [scope] from the ledger in [durable], read-only: a
-/// missing folder or file is [BackupNotEnrolled] and is not created, and no device is registered.
+/// Reads this installation's enrollment for [scope] from the ledger in [durable]: a missing
+/// folder or file is [BackupNotEnrolled] and is not created, and no device is registered. The
+/// resolution itself only reads rows; what opening a file may write (the in-place upgrade of an
+/// older schema, SQLite's journal rollback) is described at `openExistingBackupLedger`.
 ///
 /// A link or a folder at the ledger's path is [BackupEnrollmentProblem.unreadable], never followed.
 /// [openLedger] is how a ledger file is opened (production: `openExistingBackupLedger`); without

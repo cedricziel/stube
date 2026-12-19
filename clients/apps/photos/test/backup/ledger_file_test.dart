@@ -82,7 +82,7 @@ void main() {
 
   Future<Object?> refusal(Future<BackupLedger> Function() open) async {
     try {
-      (await open()).close();
+      await (await open()).close();
     } on Object catch (e) {
       return e;
     }
@@ -361,6 +361,26 @@ void main() {
         BackupEnrollmentProblem.unreadable,
       ),
     );
+  });
+
+  test('resolving_a_dangling_link_is_unreadable_not_set_up', () async {
+    Link('${dir.path}/ledger.sqlite').createSync('${dir.path}/nowhere.sqlite');
+
+    final result = await resolveBackupEnrollment(
+      durable: dir,
+      scope: _scope,
+      openLedger: openExistingBackupLedger,
+    );
+
+    expect(
+      result,
+      isA<BackupEnrollmentUnresolved>().having(
+        (r) => r.reason,
+        'reason',
+        BackupEnrollmentProblem.unreadable,
+      ),
+    );
+    expect(File('${dir.path}/nowhere.sqlite').existsSync(), isFalse);
   });
 
   test('resolving_a_vanishing_file_is_not_set_up', () async {

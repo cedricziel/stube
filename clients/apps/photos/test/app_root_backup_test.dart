@@ -10,15 +10,20 @@ import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
+import 'package:jose_plus/jose.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:photos/backup/backup_enrollment.dart';
 import 'package:photos/backup/backup_ledger.dart';
 import 'package:photos/main.dart';
 import 'package:photos/photos_backup_page.dart';
 import 'package:photos/photos_library_navigation.dart';
+import 'package:photos/signed_in_screen.dart';
+import 'package:sqlite3/sqlite3.dart' as sqlite;
 import 'package:stube_core/stube_core.dart';
+import 'package:stube_photos/stube_photos.dart';
 
 import 'support/app_fixture.dart';
+import 'support/identity_fixture.dart';
 
 const _secondServer = 'https://second.example.org';
 final _t0 = DateTime.utc(2026, 3, 1, 10);
@@ -127,21 +132,31 @@ void main() {
     await ledger.close();
   }
 
-  Future<void> start(WidgetTester tester, http.Client client) async {
+  Future<void> start(
+    WidgetTester tester,
+    http.Client client, {
+    bool production = false,
+    BrowserAuthenticator? browser,
+    bool realLibrary = false,
+  }) async {
     tester.view.physicalSize = const Size(390, 844);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
     await tester.pumpWidget(
       StubeApp(
         httpClient: client,
+        browser: browser,
         openStorage: phone.open,
         secrets: phone.secrets,
         createSessions: (base) => _Sessions(base, phone.secrets, [alex, bea]),
-        libraryContentBuilder: (s) => ListView(
-          key: const ValueKey<String>('photos-library-scroll'),
-          children: [Text('Library for ${s.record.name}')],
-        ),
-        openBackupLedger: opens.open,
+        libraryContentBuilder: realLibrary
+            ? null
+            : (s) => ListView(
+                key: const ValueKey<String>('photos-library-scroll'),
+                children: [Text('Library for ${s.record.name}')],
+              ),
+        // Production passes none: the app then opens ledgers itself, for real.
+        openBackupLedger: production ? null : opens.open,
       ),
     );
     await settle(
@@ -375,5 +390,345 @@ void main() {
       isTrue,
     );
     client.close();
+  });
+
+  group('the production opener, with no opener injected', () {
+    Map<String, int> statuses(File f) {
+      final db = sqlite.sqlite3.open(f.path, mode: sqlite.OpenMode.readOnly);
+      try {
+        return {
+          for (final r in db.select(
+            'SELECT status, count(*) AS n FROM asset GROUP BY status',
+          ))
+            r['status'] as String: r['n'] as int,
+        };
+      } finally {
+        db.close();
+      }
+    }
+
+    /// Whether this process holds [f] open, by `lsof`; null when it cannot be asked.
+    Future<bool?> held(File f) async {
+      try {
+        final r = await Process.run('lsof', ['-p', '$pid', '-Fn']);
+        if (r.exitCode != 0) return null;
+        final real = f.resolveSymbolicLinksSync();
+        return (r.stdout as String).split('\n').contains('n$real');
+      } on ProcessException {
+        return null;
+      }
+    }
+
+    testWidgets('reads the seeded ledger and Retry failed writes to its file', (
+      tester,
+    ) async {
+      await arrange(tester);
+      await tester.runAsync(() => enrol(alex, failed: 2));
+      final file = ledgerOf(alex);
+      await start(tester, silentNetwork(), production: true);
+
+      await openBackup(tester);
+      await real_(tester, const Duration(milliseconds: 100));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Failed (2)'), findsOneWidget);
+      expect(statuses(file), {'failed': 2});
+      expect(opens.files, isEmpty, reason: 'the injected opener is not used');
+
+      await tester.tap(find.text('Retry failed'));
+      await real_(tester, const Duration(milliseconds: 150));
+      await tester.pumpAndSettle();
+
+      expect(statuses(file), {'pending': 2});
+      expect(find.textContaining('Failed ('), findsNothing);
+    });
+
+    testWidgets('no ledger file is not set up and creates nothing', (
+      tester,
+    ) async {
+      await arrange(tester);
+      final before = phone.files();
+      await start(tester, silentNetwork(), production: true);
+
+      await openBackup(tester);
+
+      expect(find.text('Backup is not set up on this phone'), findsOneWidget);
+      expect(ledgerOf(alex).existsSync(), isFalse);
+      expect(ledgerOf(alex).parent.existsSync(), isFalse);
+      expect(phone.files(), before);
+    });
+
+    testWidgets('a ledger that vanished after it was seen stays missing', (
+      tester,
+    ) async {
+      await arrange(tester);
+      await tester.runAsync(() => enrol(alex, failed: 1));
+      final file = ledgerOf(alex);
+      await start(tester, silentNetwork(), production: true);
+      await openBackup(tester);
+      await real_(tester, const Duration(milliseconds: 100));
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      file.deleteSync();
+      final before = phone.files();
+
+      await openBackup(tester);
+
+      expect(find.text('Backup is not set up on this phone'), findsOneWidget);
+      expect(file.existsSync(), isFalse);
+      expect(phone.files(), before);
+    });
+
+    testWidgets('a link in the ledger’s place is refused and not followed', (
+      tester,
+    ) async {
+      await arrange(tester);
+      await tester.runAsync(() => enrol(alex, failed: 2));
+      final file = ledgerOf(alex);
+      final moved = File('${file.parent.path}/elsewhere.sqlite');
+      file.renameSync(moved.path);
+      Link(file.path).createSync(moved.path);
+      final before = moved.readAsBytesSync();
+      await start(tester, silentNetwork(), production: true);
+
+      await openBackup(tester);
+      await real_(tester, const Duration(milliseconds: 200));
+      await tester.pumpAndSettle();
+
+      expect(
+        find.text('The backup record on this phone could not be read.'),
+        findsOneWidget,
+      );
+      expect(find.textContaining('Failed ('), findsNothing);
+      expect(find.text('Backup is not set up on this phone'), findsNothing);
+      expect(moved.readAsBytesSync(), before);
+    });
+
+    testWidgets('a file that is not a ledger is refused and left alone', (
+      tester,
+    ) async {
+      await arrange(tester);
+      final file = ledgerOf(alex)..parent.createSync(recursive: true);
+      final junk = utf8.encode('this is a note, not a database. ' * 100);
+      file.writeAsBytesSync(junk);
+      await start(tester, silentNetwork(), production: true);
+
+      await openBackup(tester);
+      await real_(tester, const Duration(milliseconds: 200));
+      await tester.pumpAndSettle();
+
+      expect(
+        find.text('The backup record on this phone could not be read.'),
+        findsOneWidget,
+      );
+      expect(find.text('Backup is not set up on this phone'), findsNothing);
+      expect(file.readAsBytesSync(), junk);
+      expect(file.parent.listSync().map((e) => e.path), [file.path]);
+    });
+
+    testWidgets(
+      'the ledger is held while the page shows and released on leaving',
+      (tester) async {
+        await arrange(tester);
+        await tester.runAsync(() => enrol(alex, failed: 1));
+        final file = ledgerOf(alex);
+        await start(tester, silentNetwork(), production: true);
+
+        await openBackup(tester);
+        await real_(tester, const Duration(milliseconds: 100));
+        await tester.pumpAndSettle();
+        final during = await tester.runAsync(() => held(file));
+        expect(find.text('Failed (1)'), findsOneWidget);
+
+        await tester.pageBack();
+        await tester.pumpAndSettle();
+        final after = await tester.runAsync(() => held(file));
+
+        if (during == null) return;
+        expect(during, isTrue, reason: 'the page holds the ledger open');
+        expect(after, isFalse, reason: 'leaving closes it');
+      },
+    );
+
+    testWidgets('another account on the same phone starts with no ledger', (
+      tester,
+    ) async {
+      await arrange(tester);
+      await tester.runAsync(() => enrol(alex, failed: 2));
+      final alexFile = ledgerOf(alex);
+      await start(tester, silentNetwork(), production: true);
+      await openBackup(tester);
+      await real_(tester, const Duration(milliseconds: 100));
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      final before = alexFile.readAsBytesSync();
+
+      await tester.tap(find.byTooltip('Account'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Bea on $_secondServer'));
+      await settle(
+        tester,
+        done: () => find.text('Library for Bea').evaluate().isNotEmpty,
+      );
+      await elapse(tester);
+      await openBackup(tester);
+
+      expect(find.text('Backup is not set up on this phone'), findsOneWidget);
+      expect(ledgerOf(bea).existsSync(), isFalse);
+      expect(alexFile.readAsBytesSync(), before);
+      final held_ = await tester.runAsync(() => held(alexFile));
+      expect(held_ ?? false, isFalse);
+    });
+
+    testWidgets(
+      'a session ended by a 401 removes the page and releases the file',
+      (tester) async {
+        final albums = Completer<http.Response>();
+        final client = MockClient((request) async {
+          if (request.url.path == '/api/photos/v1/albums') return albums.future;
+          if (request.url.path == '/oauth/token') {
+            return http.Response(
+              jsonEncode({'error': 'invalid_grant'}),
+              400,
+              headers: {'content-type': 'application/json'},
+            );
+          }
+          return http.Response('{}', 404);
+        });
+        await arrange(tester, tokenClient: client);
+        await tester.runAsync(() => enrol(alex, failed: 1));
+        final file = ledgerOf(alex);
+        await start(tester, client, production: true);
+        await tester.tap(
+          find.descendant(
+            of: find.byType(NavigationBar),
+            matching: find.text('Albums'),
+          ),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Load albums'));
+        await tester.pump();
+        await tester.tap(
+          find.descendant(
+            of: find.byType(NavigationBar),
+            matching: find.text('Library'),
+          ),
+        );
+        await tester.pumpAndSettle();
+        await openBackup(tester);
+        await real_(tester, const Duration(milliseconds: 100));
+        expect(find.text('Failed (1)'), findsOneWidget);
+        final during = await tester.runAsync(() => held(file));
+
+        albums.complete(
+          http.Response(
+            jsonEncode({
+              'type': 'urn:stube:problem:unauthenticated',
+              'title': 'Sign in required',
+              'status': 401,
+            }),
+            401,
+            headers: {'content-type': 'application/problem+json'},
+          ),
+        );
+        await settle(
+          tester,
+          done: () => find.textContaining('Signed out').evaluate().isNotEmpty,
+        );
+        final after = await tester.runAsync(() => held(file));
+
+        expect(find.byType(PhotosBackupPage), findsNothing);
+        expect(
+          file.existsSync(),
+          isTrue,
+          reason: 'the history outlives sign-out',
+        );
+        if (during == null) return;
+        expect(during, isTrue);
+        expect(after, isFalse);
+        client.close();
+      },
+    );
+
+    testWidgets(
+      'a reauthentication of the same account keeps the page and its ledger',
+      (tester) async {
+        platform(TargetPlatform.android);
+        final browser = FakeBrowser()..answer = FakeBrowser.approveOwn;
+        final identity = FakeServer(
+          JsonWebKey.generate('RS256', keyBitLength: 2048),
+        )..browser = browser;
+        final client = MockClient((request) async {
+          final path = request.url.path;
+          if (path == '/api/photos/v1/timeline/buckets') {
+            return http.Response(
+              jsonEncode({'buckets': <Object>[]}),
+              200,
+              headers: {'content-type': 'application/json'},
+            );
+          }
+          if (path == '/api/photos/v1/albums') {
+            return http.Response(
+              jsonEncode({'items': <Object>[], 'next_cursor': null}),
+              200,
+              headers: {'content-type': 'application/json'},
+            );
+          }
+          final copy = http.Request(request.method, request.url)
+            ..headers.addAll(request.headers)
+            ..bodyBytes = request.bodyBytes;
+          return http.Response.fromStream(await identity.client.send(copy));
+        });
+        await arrange(tester);
+        await tester.runAsync(() => enrol(alex, failed: 2));
+        final file = ledgerOf(alex);
+        await start(
+          tester,
+          client,
+          production: true,
+          browser: browser,
+          realLibrary: true,
+        );
+        await openBackup(tester);
+        await real_(tester, const Duration(milliseconds: 100));
+        await tester.pumpAndSettle();
+        expect(find.text('Failed (2)'), findsOneWidget);
+        final before = tester
+            .widget<SignedInScreen>(
+              find.byType(SignedInScreen, skipOffstage: false),
+            )
+            .session;
+
+        tester
+            .widget<PhotosLibraryScreen>(
+              find.byType(PhotosLibraryScreen, skipOffstage: false),
+            )
+            .onReauthenticate!();
+        await tester.pumpAndSettle();
+        await tester.tap(find.widgetWithText(FilledButton, 'Sign in'));
+        await settle(
+          tester,
+          done: () => find
+              .text('Sign in again to view your library')
+              .evaluate()
+              .isEmpty,
+        );
+        final after = tester
+            .widget<SignedInScreen>(
+              find.byType(SignedInScreen, skipOffstage: false),
+            )
+            .session;
+
+        expect(identical(after, before), isFalse, reason: 'a new session');
+        expect(after.record.accountKey, before.record.accountKey);
+        expect(find.byType(PhotosBackupPage), findsOneWidget);
+        expect(find.text('Failed (2)'), findsOneWidget);
+        await tester.tap(find.text('Retry failed'));
+        await real_(tester, const Duration(milliseconds: 150));
+        await tester.pumpAndSettle();
+        expect(statuses(file), {'pending': 2});
+        client.close();
+      },
+    );
   });
 }
