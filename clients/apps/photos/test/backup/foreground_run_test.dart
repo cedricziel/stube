@@ -1,0 +1,1009 @@
+// One foreground run over the real ledger, scan-and-stage pass, staged copies and upload
+// pipeline, against the SDK's fake upload server and a scripted or fake Files side: the lock,
+// the folder check of every run, the order (newest first), the network and transfer limits,
+// waits and failures, and stopping on a cancel or an account switch.
+
+import 'dart:async';
+import 'dart:io';
+import 'dart:typed_data';
+
+import 'package:drift/drift.dart' show driftRuntimeOptions;
+import 'package:drift/native.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:photos/backup/backup_ledger.dart';
+import 'package:photos/backup/backup_policy.dart';
+import 'package:photos/backup/backup_problem.dart' show StorageScope;
+import 'package:photos/backup/backup_run.dart';
+import 'package:photos/backup/files_target.dart';
+import 'package:photos/backup/foreground_run.dart';
+import 'package:photos/backup/library_source.dart';
+import 'package:photos/backup/staged_copies.dart';
+import 'package:photos/backup/upload_pipeline.dart';
+import 'package:stube_api/stube_api.dart' show StubeClient;
+import 'package:stube_core/hashing.dart';
+import 'package:stube_core/stube_core.dart'
+    show FilesBackupClient, SharingClient;
+import 'package:stube_core/upload.dart';
+
+import '../../../../packages/stube_core/test/support/fake_upload_server.dart';
+import 'support/fake_files_server.dart';
+
+const _scope = AccountScope(server: 'https://home.example', account: 'ada');
+const _wifi = DeviceConditions(network: NetworkState(link: NetworkLink.wifi));
+const _cellular = DeviceConditions(
+  network: NetworkState(link: NetworkLink.cellular),
+);
+const _offline = DeviceConditions(
+  network: NetworkState(link: NetworkLink.none),
+);
+
+final _t0 = DateTime.utc(2026, 3, 1);
+
+/// Ten bytes that differ per [n], so every asset is its own content.
+Uint8List _bytes(int n) =>
+    Uint8List.fromList([for (var i = 0; i < 10; i++) (n * 7 + i) % 251]);
+
+String _hashOf(List<int> bytes) =>
+    (Blake3Hasher()..update(bytes)).finalizeHex();
+
+/// A library with content: assets `p<n>` / `v<n>` hold [_bytes] of `n`, newest first as given.
+final class _Library implements LibrarySource {
+  var assetList = <LibraryAsset>[];
+  var level = LibraryAccess.full;
+  final opened = <String>[];
+  var enumerations = 0;
+  Set<String> failOpen = {};
+  void Function(int opened)? onOpen;
+
+  @override
+  Future<LibraryAccess> access() async => level;
+
+  @override
+  Stream<LibraryAsset> assets() async* {
+    enumerations++;
+    for (final a in assetList) {
+      yield a;
+    }
+  }
+
+  @override
+  Stream<List<int>> open(String localId, String resource) {
+    opened.add('$localId/$resource');
+    onOpen?.call(opened.length);
+    if (failOpen.contains(localId)) return Stream.error(StateError('gone'));
+    return Stream.value(_bytes(int.parse(localId.substring(1))));
+  }
+}
+
+/// The Files side as the pipeline sees it: [answers] in order, then a link for everything.
+final class _Linker implements BackupLinker {
+  final requests = <LinkRequest>[];
+  final answers = <LinkResult>[];
+  void Function(int started)? onLink;
+  var _current = 0;
+  var maxConcurrent = 0;
+
+  @override
+  Future<LinkResult> link(LinkRequest request) async {
+    requests.add(request);
+    onLink?.call(requests.length);
+    _current++;
+    if (_current > maxConcurrent) maxConcurrent = _current;
+    try {
+      for (var i = 0; i < 5; i++) {
+        await Future<void>.delayed(Duration.zero);
+      }
+      return answers.isEmpty
+          ? Linked(
+              fileId: 'stube:files:file:${requests.length}',
+              fileName: request.name,
+            )
+          : answers.removeAt(0);
+    } finally {
+      _current--;
+    }
+  }
+}
+
+void main() {
+  driftRuntimeOptions.dontWarnAboutMultipleDatabases = true;
+  late Directory dir;
+  late Directory staging;
+  late BackupLedger ledger;
+  late StagedCopies copies;
+  late FakeUploadServer server;
+  late _Linker linker;
+  late _Library library;
+  late File lockFile;
+  late DeviceConditions now;
+  late DateTime clock;
+  late List<Duration> sleeps;
+  late BackupPolicy policy;
+  late int folderChecks;
+  void Function()? whenConditionsRead;
+  late Future<DeviceFolderResult> Function() verify;
+  var keyCount = 0;
+
+  LibraryAsset photo(int n, {String? paired}) => LibraryAsset(
+    localId: 'p$n',
+    kind: LibraryKind.photo,
+    originalName: 'IMG_$n.jpg',
+    modifiedAt: _t0.add(Duration(days: n)),
+    takenAt: _t0.add(Duration(days: n)),
+    pairedVideoName: paired,
+  );
+
+  LibraryAsset video(int n) => LibraryAsset(
+    localId: 'v$n',
+    kind: LibraryKind.video,
+    originalName: 'MOV_$n.mp4',
+    modifiedAt: _t0.add(Duration(days: n)),
+    takenAt: _t0.add(Duration(days: n)),
+  );
+
+  ResumableUploader uploaderOver(UploadStateStore store) => ResumableUploader(
+    client: StubeClient(
+      baseUrl: Uri.parse('https://home.example.org'),
+      bearerToken: () => 'tok',
+      httpClient: server.client,
+    ),
+    store: store,
+    chunkBytes: 4,
+    newIdempotencyKey: () => 'key-${++keyCount}',
+  );
+
+  UploadPipeline pipelineOver(BackupLinker linkWith) => UploadPipeline(
+    ledger: ledger,
+    deviceId: 'dev-1',
+    copies: copies,
+    linker: linkWith,
+    jitter: () => 0,
+    uploaderFor: uploaderOver,
+  );
+
+  ForegroundRun runner({
+    BackupLinker? linkWith,
+    int stagedAhead = 4,
+    int maxWaits = 3,
+    Future<int> Function()? free,
+    Future<DeviceFolderResult> Function()? verifyWith,
+  }) => ForegroundRun(
+    ledger: ledger,
+    deviceId: 'dev-1',
+    source: library,
+    copies: copies,
+    pipeline: pipelineOver(linkWith ?? linker),
+    verifyFolder: verifyWith ?? verify,
+    policy: policy,
+    conditions: () async {
+      whenConditionsRead?.call();
+      return now;
+    },
+    lockFile: lockFile,
+    freeBytes: free ?? () async => 100 << 30,
+    stagedAhead: stagedAhead,
+    maxWaits: maxWaits,
+    clock: () => clock,
+    sleep: (d) async {
+      sleeps.add(d);
+      clock = clock.add(d);
+    },
+  );
+
+  Future<RunEnded> runOnce({
+    ForegroundRun? with_,
+    RunOrigin origin = RunOrigin.explicit,
+    Future<void>? cancel,
+    Future<void>? accountSwitched,
+  }) async => (await (with_ ?? runner()).run(
+    origin: origin,
+    cancel: cancel,
+    accountSwitched: accountSwitched,
+  )) as RunEnded;
+
+  AssetKey key(String id, [String resource = 'photo']) =>
+      AssetKey(deviceId: 'dev-1', localId: id, resource: resource);
+
+  Future<String> status(String id, [String resource = 'photo']) async =>
+      (await ledger.asset(key(id, resource)))!.status;
+
+  List<String> linkedNames() => [for (final r in linker.requests) r.name];
+
+  int stagedFiles() => staging.listSync().whereType<File>().length;
+
+  Future<int> copiesHeld() async => [
+    for (final row in await ledger.uploadQueue('dev-1'))
+      if (await copies.find(row) != null) row,
+  ].length;
+
+  setUp(() async {
+    dir = Directory.systemTemp.createTempSync('run');
+    staging = Directory('${dir.path}/staging')..createSync();
+    lockFile = File('${dir.path}/backup.lock');
+    ledger = await BackupLedger.open(
+      NativeDatabase(File('${dir.path}/ledger.sqlite')),
+      _scope,
+    );
+    await ledger.registerDevice(
+      id: 'dev-1',
+      owner: _scope,
+      household: 'h1',
+      name: 'Pixel',
+      createdAt: _t0,
+    );
+    copies = StagedCopies(staging, deviceId: 'dev-1');
+    server = FakeUploadServer();
+    linker = _Linker();
+    library = _Library();
+    now = _wifi;
+    clock = DateTime.utc(2026, 4, 1);
+    sleeps = [];
+    policy = const BackupPolicy();
+    folderChecks = 0;
+    whenConditionsRead = null;
+    keyCount = 0;
+    verify = () async {
+      folderChecks++;
+      return const DeviceFolderDone();
+    };
+  });
+  tearDown(() async {
+    await ledger.close();
+    dir.deleteSync(recursive: true);
+  });
+
+  group('one run at a time', () {
+    test('a_second_run_exits_at_once_while_one_holds_the_lock', () async {
+      library.assetList = [photo(1)];
+      final held = await BackupRun.tryStart(lockFile);
+
+      final result = await runner().run(origin: RunOrigin.explicit);
+
+      expect(result, isA<RunNotStarted>());
+      expect(server.seen, isEmpty);
+      expect(library.enumerations, 0);
+      expect(folderChecks, 0);
+      expect(await ledger.run(1), isNull, reason: 'no run row either');
+      await held!.finish();
+
+      final later = await runOnce();
+      expect(later.uploaded, 1);
+    });
+
+    test('the_lock_is_released_when_the_run_fails', () async {
+      library.assetList = [photo(1)];
+      verify = () async => throw StateError('boom');
+
+      await expectLater(runOnce(), throwsStateError);
+      final again = await BackupRun.tryStart(lockFile);
+
+      expect(again, isNotNull);
+      await again!.finish();
+    });
+  });
+
+  group('the order and the pace', () {
+    test('a_run_backs_up_the_newest_first_and_cleans_up', () async {
+      library.assetList = [photo(3), photo(2), photo(1)];
+
+      final ended = await runOnce();
+
+      expect(linker.requests, hasLength(3));
+      expect(
+        (ended.uploaded, ended.failed, ended.skipped, ended.stopReason),
+        (3, 0, 0, null),
+      );
+      expect(ended.bytes, 30);
+      for (final id in ['p1', 'p2', 'p3']) {
+        expect(await status(id), 'done');
+      }
+      expect(stagedFiles(), 0);
+      final row = (await ledger.run(ended.runId))!;
+      expect((row.uploaded, row.bytes, row.stopReason), (3, 30, null));
+      expect((row.trigger, row.endedAt != null), ('explicit', true));
+    });
+
+    test('items_go_newest_first', () async {
+      policy = const BackupPolicy(cellular: CellularUse.photos);
+      now = _cellular;
+      library.assetList = [photo(3), photo(2), photo(1)];
+
+      await runOnce();
+
+      expect(linkedNames(), ['IMG_3.jpg', 'IMG_2.jpg', 'IMG_1.jpg']);
+    });
+
+    test('one_transfer_at_a_time_on_mobile_data_two_on_wifi', () async {
+      policy = const BackupPolicy(cellular: CellularUse.photos);
+      library.assetList = [for (var n = 6; n >= 1; n--) photo(n)];
+
+      now = _cellular;
+      final onMobile = await runOnce();
+      expect(onMobile.uploaded, 6);
+      expect(linker.maxConcurrent, 1);
+
+      linker = _Linker();
+      library.assetList = [for (var n = 12; n >= 7; n--) photo(n)];
+      now = _wifi;
+      await runOnce();
+      expect(linker.maxConcurrent, 2);
+    });
+
+    test('staging_stays_a_few_items_ahead_of_the_uploads', () async {
+      library.assetList = [for (var n = 8; n >= 1; n--) photo(n)];
+      var most = 0;
+      final watching = _Watching(linker, () async {
+        final waiting = (await ledger.uploadQueue('dev-1')).length;
+        if (waiting > most) most = waiting;
+      });
+
+      final ended = await runOnce(
+        with_: runner(linkWith: watching, stagedAhead: 2),
+      );
+
+      expect(ended.uploaded, 8);
+      expect(most, inInclusiveRange(1, 2));
+      expect(library.opened, hasLength(8));
+    });
+  });
+
+  group('what an earlier run left', () {
+    test('a_new_photo_goes_before_the_rows_an_earlier_run_left', () async {
+      // The earlier run staged the old photo and lost the network before it uploaded.
+      policy = const BackupPolicy(cellular: CellularUse.photos);
+      library
+        ..assetList = [photo(2)]
+        ..onOpen = (_) => now = _offline;
+      final earlier = await runOnce();
+      expect(earlier.stopReason, 'offline');
+      expect(await status('p2'), 'uploading');
+      expect(linker.requests, isEmpty);
+      library.onOpen = null;
+      now = _cellular;
+      library.assetList = [photo(9), photo(2)];
+
+      final ended = await runOnce(with_: runner(stagedAhead: 1));
+
+      expect(linkedNames().first, 'IMG_9.jpg');
+      expect(linker.requests, hasLength(2));
+      expect(ended.uploaded, 2);
+      expect(library.opened.where((o) => o.startsWith('p2')), hasLength(1));
+    });
+
+    test(
+      'leftovers_alone_are_taken_newest_first_when_nothing_is_new',
+      () async {
+        policy = const BackupPolicy(cellular: CellularUse.photos);
+        library
+          ..assetList = [photo(3), photo(2), photo(1)]
+          ..onOpen = (n) {
+            if (n == 3) now = _offline;
+          };
+        await runOnce(with_: runner(stagedAhead: 4));
+        library.onOpen = null;
+        now = _cellular;
+        library.assetList = [];
+        expect(await ledger.uploadQueue('dev-1'), hasLength(3));
+
+        await runOnce();
+
+        expect(linkedNames(), ['IMG_3.jpg', 'IMG_2.jpg', 'IMG_1.jpg']);
+      },
+    );
+  });
+
+  group('network and policy', () {
+    test('wifi_only_on_mobile_data_stops_before_anything_is_read', () async {
+      library.assetList = [photo(1)];
+      now = _cellular;
+
+      final ended = await runOnce();
+
+      expect(ended.stopReason, 'waiting-for-wifi');
+      expect(
+        folderChecks,
+        0,
+        reason: 'Files is not asked on a network that may not be used',
+      );
+      expect(library.enumerations, 0);
+      expect(library.opened, isEmpty);
+      expect(server.seen, isEmpty);
+      expect(linker.requests, isEmpty);
+      final row = (await ledger.run(ended.runId))!;
+      expect((row.stopReason, row.endedAt != null), ('waiting-for-wifi', true));
+    });
+
+    test('offline_and_roaming_stop_at_once_with_their_reason', () async {
+      library.assetList = [photo(1)];
+      policy = const BackupPolicy(cellular: CellularUse.photosAndVideos);
+
+      now = _offline;
+      expect((await runOnce()).stopReason, 'offline');
+      now = const DeviceConditions(
+        network: NetworkState(link: NetworkLink.cellular, roaming: true),
+      );
+      expect((await runOnce()).stopReason, 'roaming');
+      expect(library.enumerations, 0);
+    });
+
+    test(
+      'battery_saver_stops_a_scheduled_run_but_not_an_explicit_one',
+      () async {
+        library.assetList = [photo(1)];
+        now = const DeviceConditions(
+          network: NetworkState(link: NetworkLink.wifi),
+          batterySaver: true,
+        );
+
+        final scheduled = await runOnce(origin: RunOrigin.scheduled);
+        expect(scheduled.stopReason, 'battery-saver');
+        expect(library.enumerations, 0);
+
+        final explicit = await runOnce();
+        expect((explicit.stopReason, explicit.uploaded), (null, 1));
+      },
+    );
+
+    test('waiting_for_the_charger_stops_before_anything_is_read', () async {
+      policy = const BackupPolicy(onlyWhileCharging: true);
+      library.assetList = [photo(1)];
+
+      final ended = await runOnce();
+
+      expect(ended.stopReason, 'waiting-for-charger');
+      expect(library.enumerations, 0);
+    });
+
+    test('losing_the_network_mid_run_stops_after_the_item_under_way', () async {
+      policy = const BackupPolicy(cellular: CellularUse.photos);
+      now = _cellular;
+      library.assetList = [photo(3), photo(2), photo(1)];
+      linker.onLink = (n) {
+        if (n == 1) now = _offline;
+      };
+
+      final ended = await runOnce();
+
+      expect(ended.stopReason, 'offline');
+      expect(linker.requests, hasLength(1));
+      expect(ended.uploaded, 1);
+      expect(await status('p3'), 'done');
+      expect(await status('p2'), 'uploading');
+      expect(await ledger.uploadQueue('dev-1'), hasLength(2));
+    });
+
+    test('videos_wait_for_wifi_while_photos_go_on_mobile_data', () async {
+      // A video staged on Wi-Fi earlier, then a run on mobile data with photos only.
+      library
+        ..assetList = [video(2)]
+        ..onOpen = (_) => now = _offline;
+      await runOnce();
+      expect(await status('v2', 'video'), 'uploading');
+      library.onOpen = null;
+      policy = const BackupPolicy(cellular: CellularUse.photos);
+      now = _cellular;
+      library.assetList = [photo(3), video(2), photo(1)];
+      library.opened.clear();
+
+      final ended = await runOnce();
+
+      expect(ended.uploaded, 2);
+      expect(ended.stopReason, 'waiting-for-wifi');
+      expect(linkedNames(), ['IMG_3.jpg', 'IMG_1.jpg']);
+      expect(await status('v2', 'video'), 'uploading');
+      expect(await ledger.uploadQueue('dev-1'), hasLength(1));
+      expect(
+        await copiesHeld(),
+        1,
+        reason: 'the video keeps its copy for a run on Wi-Fi',
+      );
+      expect(library.opened, [
+        'p3/photo',
+        'p1/photo',
+      ], reason: 'no video is read');
+
+      now = _wifi;
+      final next = await runOnce();
+      expect(next.uploaded, 1);
+      expect(await status('v2', 'video'), 'done');
+    });
+
+    test(
+      'videos_that_cannot_go_now_do_not_hold_the_photos_behind_them',
+      () async {
+        policy = const BackupPolicy(cellular: CellularUse.photos);
+        now = _cellular;
+        library.assetList = [video(4), video(3), photo(2), photo(1)];
+
+        final ended = await runOnce(with_: runner(stagedAhead: 2));
+
+        expect((ended.uploaded, ended.stopReason), (2, null));
+        expect(library.opened, ['p2/photo', 'p1/photo']);
+        expect(linkedNames(), ['IMG_2.jpg', 'IMG_1.jpg']);
+      },
+    );
+
+    test(
+      'a_network_that_changes_after_staging_ends_the_run_instead_of_waiting',
+      () async {
+        policy = const BackupPolicy(cellular: CellularUse.photos);
+        library
+          ..assetList = [video(4), video(3), photo(2), photo(1)]
+          ..onOpen = (n) {
+            if (n == 2) now = _cellular;
+          };
+
+        final ended = await runOnce(with_: runner(stagedAhead: 2))
+            .timeout(const Duration(seconds: 20));
+
+        expect(ended.stopReason, 'waiting-for-wifi');
+        expect(ended.uploaded, 0);
+        expect(await status('v4', 'video'), 'uploading');
+        expect(await status('v3', 'video'), 'uploading');
+        expect(await copiesHeld(), 2);
+      },
+    );
+
+    test('a_left_over_video_with_videos_off_does_not_stall_the_pass', () async {
+      library
+        ..assetList = [video(9)]
+        ..onOpen = (_) => now = _offline;
+      await runOnce();
+      library.onOpen = null;
+      now = _wifi;
+      policy = const BackupPolicy(includeVideos: false);
+      library.assetList = [photo(3), photo(2), photo(1)];
+
+      final ended = await runOnce(with_: runner(stagedAhead: 1))
+          .timeout(const Duration(seconds: 20));
+
+      expect((ended.uploaded, ended.stopReason), (3, null));
+      expect(
+        await status('v9', 'video'),
+        'uploading',
+        reason: 'kept for a run with videos',
+      );
+    });
+
+    test('videos_the_person_left_out_are_never_staged', () async {
+      policy = const BackupPolicy(includeVideos: false);
+      library.assetList = [photo(3), video(2), photo(1, paired: 'IMG_1.mov')];
+
+      final ended = await runOnce();
+
+      expect(ended.uploaded, 2);
+      expect(library.opened, ['p3/photo', 'p1/photo']);
+      expect(linkedNames(), unorderedEquals(['IMG_3.jpg', 'IMG_1.jpg']));
+    });
+  });
+
+  group('the folder', () {
+    test('every_run_checks_the_folder_before_anything_is_read', () async {
+      library.assetList = [photo(2), photo(1)];
+
+      await runOnce();
+      await runOnce();
+
+      expect(folderChecks, 2);
+    });
+
+    test(
+      'a_blocked_folder_stops_the_run_before_any_staging_or_upload',
+      () async {
+        library.assetList = [photo(1)];
+        verify = () async => const DeviceFolderBlocked('backup-folder-shared');
+
+        final ended = await runOnce();
+
+        expect(ended.stopReason, 'backup-folder-shared');
+        expect(library.enumerations, 0);
+        expect(server.seen, isEmpty);
+        expect(linker.requests, isEmpty);
+        expect(stagedFiles(), 0);
+        expect(
+          (await ledger.run(ended.runId))!.stopReason,
+          'backup-folder-shared',
+        );
+      },
+    );
+
+    test('an_unreachable_files_server_ends_the_run_as_such', () async {
+      library.assetList = [photo(1)];
+      verify = () async => const DeviceFolderLater();
+
+      expect((await runOnce()).stopReason, 'files-unreachable');
+      expect(library.enumerations, 0);
+    });
+
+    test('a_resumed_run_stops_when_the_folder_was_shared_since', () async {
+      library
+        ..assetList = [photo(1)]
+        ..onOpen = (_) => now = _offline;
+      await runOnce();
+      library.onOpen = null;
+      now = _wifi;
+      expect(await status('p1'), 'uploading');
+      verify = () async => const DeviceFolderBlocked('backup-folder-shared');
+
+      final resumed = await runOnce();
+
+      expect(resumed.stopReason, 'backup-folder-shared');
+      expect(linker.requests, isEmpty);
+      expect(
+        await status('p1'),
+        'uploading',
+        reason: 'kept for when it is private again',
+      );
+      expect(await copiesHeld(), 1);
+    });
+  });
+
+  group('with the Files side', () {
+    late FakeFilesServer files;
+
+    FilesTarget? shared;
+
+    ForegroundRun filesRun({bool sameTarget = false}) {
+      if (sameTarget && shared != null) {
+        final target = shared!;
+        return runner(linkWith: target, verifyWith: target.verifyDeviceFolder);
+      }
+      final session = StubeClient(
+        baseUrl: Uri.parse('https://home.example.org'),
+        bearerToken: () => 'tok',
+        httpClient: files.client,
+      );
+      final target = FilesTarget(
+        files: FilesBackupClient(session),
+        sharing: SharingClient(session),
+        ledger: ledger,
+        deviceId: 'dev-1',
+      );
+      shared = target;
+      return runner(linkWith: target, verifyWith: target.verifyDeviceFolder);
+    }
+
+    setUp(() {
+      shared = null;
+      files = FakeFilesServer();
+      for (var n = 1; n <= 3; n++) {
+        files.claimed.add(_hashOf(_bytes(n)));
+      }
+    });
+
+    test('a_run_makes_the_private_folder_and_files_each_photo_in_it', () async {
+      library.assetList = [photo(2), photo(1)];
+
+      final ended = await runOnce(with_: filesRun());
+
+      expect((ended.uploaded, ended.stopReason), (2, null));
+      final folder = (await ledger.devices()).single.rootFolderId;
+      expect(folder, isNotNull);
+      expect([
+        for (final n in files.nodes.values)
+          if (n.kind == 'file' && n.live) n.name,
+      ], unorderedEquals(['IMG_2.jpg', 'IMG_1.jpg']));
+    });
+
+    test('a_run_stops_when_the_folder_was_shared_since_the_last_one', () async {
+      library.assetList = [photo(1)];
+      await runOnce(with_: filesRun());
+      final folder = (await ledger.devices()).single.rootFolderId!;
+      files.grants.add(folder);
+      library.assetList = [photo(2), photo(1)];
+      library.opened.clear();
+      final before = files.seen.where((r) => r.method == 'POST').length;
+
+      final ended = await runOnce(with_: filesRun());
+
+      expect(ended.stopReason, 'backup-folder-shared');
+      expect(library.opened, isEmpty, reason: 'nothing is read or copied');
+      expect(files.seen.where((r) => r.method == 'POST'), hasLength(before));
+      expect(stagedFiles(), 0);
+    });
+
+    test(
+      'one_target_serving_two_runs_asks_again_at_the_start_of_the_second',
+      () async {
+        library.assetList = [photo(1)];
+        await runOnce(with_: filesRun());
+        final folder = (await ledger.devices()).single.rootFolderId!;
+        files.grants.add(folder);
+        library.assetList = [photo(2), photo(1)];
+        library.opened.clear();
+        final posts = files.seen.where((r) => r.method == 'POST').length;
+
+        final ended = await runOnce(with_: filesRun(sameTarget: true));
+
+        expect(ended.stopReason, 'backup-folder-shared');
+        expect(library.opened, isEmpty);
+        expect(files.seen.where((r) => r.method == 'POST'), hasLength(posts));
+      },
+    );
+
+    test('a_folder_shared_before_the_first_upload_stops_the_run_with_nothing_filed', () async {
+      library.assetList = [photo(2), photo(1)];
+      final photos = files.addFolder('Photos', parent: files.root.id);
+      files.grants.add(photos.id);
+
+      final ended = await runOnce(with_: filesRun());
+
+      expect(ended.stopReason, 'backup-folder-shared');
+      expect(ended.uploaded, 0);
+      expect(files.nodes.values.where((n) => n.kind == 'file'), isEmpty);
+      expect(await status('p2'), anyOf('uploading', 'linking'));
+    });
+  });
+
+  group('waits and failures', () {
+    test('a_full_store_stops_the_run_with_storage_full', () async {
+      library.assetList = [photo(3), photo(2), photo(1)];
+      linker.answers.add(const LinkStorageFull(StorageScope.household));
+
+      final ended = await runOnce(with_: runner(stagedAhead: 1));
+
+      expect(ended.stopReason, 'storage-full');
+      expect(ended.uploaded, 0);
+      expect(linker.requests, hasLength(1));
+      expect(ended.storageFull!.scope, StorageScope.household);
+      expect(ended.storageFull!.recheckAfter, const Duration(hours: 6));
+    });
+
+    test('the_files_sides_own_recheck_time_is_kept', () async {
+      library.assetList = [photo(1)];
+      linker.answers.add(
+        const LinkStorageFull(
+          StorageScope.account,
+          recheckAfter: Duration(hours: 1),
+        ),
+      );
+
+      final ended = await runOnce();
+
+      expect(ended.storageFull!.scope, StorageScope.account);
+      expect(ended.storageFull!.recheckAfter, const Duration(hours: 1));
+    });
+
+    test(
+      'an_item_too_large_for_the_server_is_skipped_and_the_run_goes_on',
+      () async {
+        library.assetList = [photo(2), photo(1)];
+        server.failCreation(
+          'key-1',
+          413,
+          'urn:stube:problem:core:payload-too-large',
+        );
+
+        final ended = await runOnce(with_: runner(stagedAhead: 1));
+
+        expect((ended.skipped, ended.uploaded, ended.stopReason), (1, 1, null));
+      },
+    );
+
+    test('a_retry_after_parks_one_item_while_the_others_go_on', () async {
+      policy = const BackupPolicy(cellular: CellularUse.photos);
+      now = _cellular;
+      library.assetList = [photo(3), photo(2), photo(1)];
+      linker.answers.add(const LinkLater(wait: Duration(seconds: 30)));
+
+      final ended = await runOnce();
+
+      expect(ended.uploaded, 3);
+      expect(linkedNames(), [
+        'IMG_3.jpg',
+        'IMG_2.jpg',
+        'IMG_1.jpg',
+        'IMG_3.jpg',
+      ]);
+      expect(sleeps, isNotEmpty);
+      expect(sleeps.first, lessThanOrEqualTo(const Duration(seconds: 30)));
+    });
+
+    test('an_item_that_waits_too_often_is_left_for_the_next_run', () async {
+      library.assetList = [photo(1)];
+      linker.answers.addAll(
+        List.filled(10, const LinkLater(wait: Duration(seconds: 5))),
+      );
+
+      final ended = await runOnce(with_: runner(maxWaits: 2));
+
+      expect(linker.requests, hasLength(3));
+      expect((ended.uploaded, ended.stopReason), (0, null));
+      expect(await status('p1'), anyOf('uploading', 'linking'));
+      expect(
+        ended.retryNotBefore,
+        clock.add(const Duration(seconds: 5)),
+        reason: 'the last wait the server asked for, kept for whoever starts the next run',
+      );
+    });
+
+    test(
+      'a_long_retry_after_is_not_slept_through_and_its_deadline_is_reported',
+      () async {
+        library.assetList = [photo(2), photo(1)];
+        linker.answers.add(const LinkLater(wait: Duration(hours: 1)));
+        final started = clock;
+
+        final ended = await runOnce();
+
+        expect(
+          sleeps,
+          isEmpty,
+          reason: 'a foreground run does not idle for an hour',
+        );
+        expect(ended.uploaded, 1, reason: 'the other item went on');
+        expect(ended.retryNotBefore, started.add(const Duration(hours: 1)));
+        expect(
+          linker.requests,
+          hasLength(2),
+          reason: 'the parked item is not asked again',
+        );
+        expect(await ledger.uploadQueue('dev-1'), hasLength(1));
+      },
+    );
+
+    test('a_run_without_a_wait_left_reports_no_deadline', () async {
+      library.assetList = [photo(1)];
+
+      expect((await runOnce()).retryNotBefore, isNull);
+    });
+
+    test('a_failing_item_counts_and_the_run_goes_on', () async {
+      library.assetList = [photo(2), photo(1)];
+      library.failOpen = {'p2'};
+
+      final ended = await runOnce();
+
+      expect((ended.uploaded, ended.stopReason), (1, null));
+      expect((await ledger.asset(key('p2')))!.attempts, 1);
+    });
+  });
+
+  group('stopping', () {
+    test(
+      'a_cancel_stops_in_flight_work_and_keeps_every_row_and_copy',
+      () async {
+        library.assetList = [photo(3), photo(2), photo(1)];
+        final cancel = Completer<void>();
+        final reached = Completer<void>();
+        server.intercept = (r) async {
+          if (r.method == 'PATCH' && !reached.isCompleted) {
+            reached.complete();
+            await Completer<void>().future.timeout(
+              const Duration(milliseconds: 200),
+              onTimeout: () {},
+            );
+          }
+          return null;
+        };
+        final running = runOnce(cancel: cancel.future);
+        await reached.future;
+        cancel.complete();
+
+        final ended = await running;
+        final sent = server.seen.length;
+
+        expect(ended.stopReason, 'cancelled');
+        expect(ended.uploaded, 0);
+        expect(linker.requests, isEmpty);
+        final free = await BackupRun.tryStart(lockFile);
+        expect(free, isNotNull, reason: 'the lock is free');
+        await free!.finish();
+        for (final id in ['p3', 'p2', 'p1']) {
+          expect(await status(id), anyOf('uploading', 'hashing', 'pending'));
+        }
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+        expect(
+          server.seen.length,
+          sent,
+          reason: 'nothing is sent after the cancel',
+        );
+        expect((await ledger.run(ended.runId))!.stopReason, 'cancelled');
+
+        // A later run resumes and finishes.
+        server.intercept = null;
+        final later = await runOnce();
+        expect(later.uploaded, 3);
+      },
+    );
+
+    test('an_account_switch_stops_the_run_and_sends_nothing_more', () async {
+      policy = const BackupPolicy(cellular: CellularUse.photos);
+      now = _cellular;
+      library.assetList = [photo(3), photo(2), photo(1)];
+      final switched = Completer<void>();
+      linker.onLink = (n) {
+        if (n == 1) switched.complete();
+      };
+
+      final ended = await runOnce(accountSwitched: switched.future);
+
+      expect(ended.stopReason, 'account-switched');
+      expect(linker.requests, hasLength(1));
+      expect(await status('p1'), isNot('done'));
+    });
+
+    void expectNothingTouched() {
+      expect(folderChecks, 0, reason: 'Files is not asked');
+      expect(library.enumerations, 0);
+      expect(library.opened, isEmpty);
+      expect(server.seen, isEmpty);
+      expect(linker.requests, isEmpty);
+      expect(stagedFiles(), 0);
+    }
+
+    test('a_cancel_before_the_start_touches_nothing_but_the_run_row', () async {
+      library.assetList = [photo(1)];
+
+      final ended = await runOnce(cancel: Future<void>.value());
+
+      expect(ended.stopReason, 'cancelled');
+      expectNothingTouched();
+      expect((await ledger.run(ended.runId))!.stopReason, 'cancelled');
+    });
+
+    test('a_switch_before_the_start_touches_nothing', () async {
+      library.assetList = [photo(1)];
+
+      final ended = await runOnce(accountSwitched: Future<void>.value());
+
+      expect(ended.stopReason, 'account-switched');
+      expectNothingTouched();
+    });
+
+    test('a_signal_that_fails_counts_as_its_signal', () async {
+      library.assetList = [photo(1)];
+
+      final cancelled = await runOnce(
+        cancel: Future<void>.error(StateError('gone')),
+      );
+      final switched = await runOnce(
+        accountSwitched: Future<void>.error(StateError('gone')),
+      );
+
+      expect(cancelled.stopReason, 'cancelled');
+      expect(switched.stopReason, 'account-switched');
+      expectNothingTouched();
+    });
+
+    test('a_switch_while_the_conditions_are_read_touches_nothing', () async {
+      library.assetList = [photo(1)];
+      final switched = Completer<void>();
+      whenConditionsRead = () {
+        if (!switched.isCompleted) switched.complete();
+      };
+
+      final ended = await runOnce(accountSwitched: switched.future);
+
+      expect(ended.stopReason, 'account-switched');
+      expectNothingTouched();
+    });
+
+    test('a_cancel_while_the_conditions_are_read_touches_nothing', () async {
+      library.assetList = [photo(1)];
+      final cancel = Completer<void>();
+      whenConditionsRead = () {
+        if (!cancel.isCompleted) cancel.complete();
+      };
+
+      final ended = await runOnce(cancel: cancel.future);
+
+      expect(ended.stopReason, 'cancelled');
+      expectNothingTouched();
+    });
+  });
+}
+
+/// Calls [onLink] when a link starts, then lets [inner] answer.
+final class _Watching implements BackupLinker {
+  _Watching(this.inner, this.onLink);
+
+  final _Linker inner;
+  final Future<void> Function() onLink;
+
+  @override
+  Future<LinkResult> link(LinkRequest request) async {
+    await onLink();
+    return inner.link(request);
+  }
+}

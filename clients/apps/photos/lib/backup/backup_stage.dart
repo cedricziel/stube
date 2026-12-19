@@ -145,6 +145,10 @@ final class StageStopped extends StagePassOutcome {
 /// overlap. Nothing is marked linking or done, sent or scheduled. Rows `uploading` or later
 /// belong to the uploader; it recovers them.
 ///
+/// [onUploading] is told the key of each resource once its row is `uploading`, the moment the
+/// uploader can take it. It must not throw: an error from it ends the pass like any failure of the
+/// source.
+///
 /// Free space is checked by [freeBytes] before and while each copy ([stageResource]); when it
 /// falls short the pass stops with [StageStopReason.waitingForSpace]. Completing [cancel]
 /// is seen before the scan starts, between assets while it reads the library, and between and
@@ -160,6 +164,7 @@ Future<StagePassOutcome> stageBackup({
   required Directory directory,
   required Future<int> Function() freeBytes,
   required Future<void> Function(StagedBackupItem item) onStaged,
+  Future<void> Function(AssetKey key)? onUploading,
   Future<void>? cancel,
 }) async {
   final signal = _CancelSignal(cancel);
@@ -274,6 +279,7 @@ Future<StagePassOutcome> stageBackup({
                 // The receiver has it: from here the copy is not ours to discard.
                 await ledger.markUploading(key);
                 counts = counts.copy(staged: counts.staged + 1);
+                await onUploading?.call(key);
               case NotDecidable():
                 // recordHash just ran, so this cannot be reached; never keep a copy
                 // nobody can plan.
