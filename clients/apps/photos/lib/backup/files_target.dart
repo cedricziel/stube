@@ -153,9 +153,14 @@ final class FilesTarget implements BackupLinker {
   /// good, and queues everything that was backed up to be sent again into it.
   ///
   /// Without [confirmed] nothing is asked or changed ([DeviceFolderBlocked],
-  /// `confirmation-required`): recreating re-uploads the whole library, and it takes any
-  /// folder that already has the name. A folder that still exists is left as it is
-  /// ([DeviceFolderDone]).
+  /// `confirmation-required`): recreating re-uploads the whole library. A device with no
+  /// folder yet, or one whose folder still exists, is left as it is ([DeviceFolderDone]).
+  ///
+  /// The new folder is always created, never found: if `Photos/<device name>` already exists
+  /// (someone else's, maybe shared) the answer is `folder-name-taken` and nothing is bound,
+  /// so a backup is never sent into a folder the person did not just make. The ledger is
+  /// switched only if the device still names the folder that was found gone; a recreate that
+  /// finishes after another one rebound the device is `folder-changed` and changes nothing.
   Future<DeviceFolderResult> recreateDeviceFolder({
     required bool confirmed,
   }) async {
@@ -163,23 +168,34 @@ final class FilesTarget implements BackupLinker {
     try {
       final device = await _device();
       final known = device.rootFolderId;
-      if (known != null) {
-        if (!_folderId.hasMatch(known)) throw const _Unexpected();
-        try {
-          await files.getNode(known);
-          return const DeviceFolderDone();
-        } on StubeProblem catch (problem) {
-          if (problem.status != 404) rethrow;
-        }
+      if (known == null) return const DeviceFolderDone();
+      if (!_folderId.hasMatch(known)) throw const _Unexpected();
+      try {
+        await files.getNode(known);
+        return const DeviceFolderDone();
+      } on StubeProblem catch (problem) {
+        if (problem.status != 404) rethrow;
       }
-      final folder = await files.ensureHomeFolder(_folderPath(device.name));
-      await ledger.replaceRootFolder(deviceId, folder.id);
-      return const DeviceFolderDone();
+      final photos = await files.ensureHomeFolder(_photosPath);
+      final name = _folderName(device.name);
+      final folder = await files.createFolder(parent: photos.id, name: name);
+      if (!_sameName(folder.name, name)) throw const _Unexpected();
+      final requeued = await ledger.replaceRootFolder(
+        deviceId,
+        folder.id,
+        expectedOld: known,
+      );
+      return requeued == null
+          ? const DeviceFolderBlocked('folder-changed')
+          : const DeviceFolderDone();
     } on _Unexpected {
       return const DeviceFolderBlocked('files-unexpected-answer');
     } on FilesAnswerMalformed {
       return const DeviceFolderBlocked('files-unexpected-answer');
     } on StubeProblem catch (problem) {
+      if (problem.type == _nameConflict) {
+        return const DeviceFolderBlocked('folder-name-taken');
+      }
       return _folderAnswerTo(problem);
     } on http.ClientException {
       return const DeviceFolderLater();
@@ -203,8 +219,10 @@ final class FilesTarget implements BackupLinker {
   static String _folderName(String deviceName) =>
       deviceName.replaceAll('/', '-');
 
+  static const _photosPath = 'Photos';
+
   static String _folderPath(String deviceName) =>
-      'Photos/${_folderName(deviceName)}';
+      '$_photosPath/${_folderName(deviceName)}';
 
   /// The folder's id from the ledger, or the folder made (or found) and recorded.
   Future<String> _folder() async {

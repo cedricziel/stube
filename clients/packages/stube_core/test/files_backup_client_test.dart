@@ -148,7 +148,78 @@ void main() {
       'name': 'Pixel 9',
       'on_conflict': 'fail',
     });
-    expect(seen.single.headers.containsKey('if-match'), isFalse);
+    // The contract documents `If-Match` as required; `*` takes the folder as it is.
+    expect(seen.single.headers['if-match'], '*');
+  });
+
+  group('creating a folder', () {
+    const parent = 'stube:files:folder:00000000-0000-4000-8000-0000000000aa';
+
+    test('asks_for_a_child_by_parent_and_name_and_reads_the_201', () async {
+      status = 201;
+      answer = _node(
+        id: _folder,
+        kind: 'folder',
+        name: 'Pixel 8',
+        parent: parent,
+        blake3: null,
+      );
+
+      final made = await client().createFolder(parent: parent, name: 'Pixel 8');
+
+      expect(made.id, _folder);
+      expect(seen.single.method, 'POST');
+      expect(seen.single.url.path, '/api/files/v1/folders');
+      expect(jsonDecode(seen.single.body), {
+        'parent': parent,
+        'name': 'Pixel 8',
+      });
+    });
+
+    test('a_taken_name_is_a_problem_and_nothing_is_adopted', () async {
+      status = 409;
+      answer = {
+        'type': 'urn:stube:problem:files:name-conflict',
+        'title': 't',
+        'status': 409,
+        'existing': _folder,
+      };
+
+      await expectLater(
+        client().createFolder(parent: parent, name: 'Pixel 8'),
+        throwsA(
+          isA<StubeProblem>()
+              .having((p) => p.status, 'status', 409)
+              .having((p) => p.extensions['existing'], 'existing', _folder),
+        ),
+      );
+    });
+
+    test('an_answer_that_is_a_file_or_sits_elsewhere_is_malformed', () async {
+      for (final bad in [
+        _node(parent: parent),
+        _node(id: _folder, kind: 'folder', parent: _file, blake3: null),
+        _node(id: _folder, kind: 'folder', withParent: false, blake3: null),
+      ]) {
+        status = 201;
+        answer = bad;
+        await expectLater(
+          client().createFolder(parent: parent, name: 'Pixel 8'),
+          throwsA(isA<FilesAnswerMalformed>()),
+        );
+      }
+    });
+
+    test(
+      'a_parent_that_is_not_a_files_id_is_refused_before_any_request',
+      () async {
+        await expectLater(
+          client().createFolder(parent: 'Photos', name: 'x'),
+          throwsArgumentError,
+        );
+        expect(seen, isEmpty);
+      },
+    );
   });
 
   test(

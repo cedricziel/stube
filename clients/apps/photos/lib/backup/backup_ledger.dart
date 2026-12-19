@@ -174,33 +174,53 @@ final class BackupLedger {
     });
   }
 
-  /// Points [deviceId] at a new Files folder because the old one is gone, and makes every
-  /// resource of the device that was `done` (linked into the old folder) `pending` again, with
-  /// no Files link left, so the next run sends it all again. Resources that are not `done` are
-  /// not touched. Returns how many were made pending. One transaction: the folder and the
-  /// rows change together or not at all.
-  Future<int> replaceRootFolder(String deviceId, String folderId) =>
-      _tx(() async {
-        await _requireDevice(deviceId);
-        await (_db.update(_db.devices)..where((d) => d.id.equals(deviceId)))
-            .write(DevicesCompanion(rootFolderId: Value(folderId)));
-        return (_db.update(_db.assets)..where(
-              (a) => a.deviceId.equals(deviceId) & a.status.equals('done'),
-            ))
-            .write(
-              const AssetsCompanion(
-                status: Value('pending'),
-                attempts: Value(0),
-                lastProblem: Value(null),
-                blake3: Value(null),
-                size: Value(null),
-                fileId: Value(null),
-                fileName: Value(null),
-                fileBlake3: Value(null),
-                fileSize: Value(null),
-              ),
-            );
-      });
+  /// Points [deviceId] at a new Files folder because the old one, [expectedOld], is gone, and
+  /// drops every link into the old folder: each resource of the device loses its Files entry
+  /// (`file_id`, name, content hash, size), so no later same-content hash can be taken for a
+  /// backup that no longer exists, and the ones that were `done` become `pending` with
+  /// attempts and hash cleared so the next run sends them again. Every other status, an
+  /// upload in progress (URL, key, content) and a `skipped` verdict stay as they are. One
+  /// transaction: the folder and the rows change together or not at all.
+  ///
+  /// Only if the device still names [expectedOld] as its folder: a call that arrives after
+  /// another one already rebound the device changes nothing and returns `null`. Otherwise the
+  /// number of resources made `pending`.
+  Future<int?> replaceRootFolder(
+    String deviceId,
+    String folderId, {
+    required String? expectedOld,
+  }) => _tx(() async {
+    final device = await (_db.select(
+      _db.devices,
+    )..where((d) => d.id.equals(deviceId))).getSingleOrNull();
+    if (device == null) throw const LedgerUnknownDevice();
+    if (device.rootFolderId != expectedOld) return null;
+    await (_db.update(_db.devices)..where((d) => d.id.equals(deviceId))).write(
+      DevicesCompanion(rootFolderId: Value(folderId)),
+    );
+    final mine = _db.update(_db.assets)
+      ..where((a) => a.deviceId.equals(deviceId) & a.status.equals('done'));
+    final requeued = await mine.write(
+      const AssetsCompanion(
+        status: Value('pending'),
+        attempts: Value(0),
+        lastProblem: Value(null),
+        blake3: Value(null),
+        size: Value(null),
+      ),
+    );
+    await (_db.update(
+      _db.assets,
+    )..where((a) => a.deviceId.equals(deviceId))).write(
+      const AssetsCompanion(
+        fileId: Value(null),
+        fileName: Value(null),
+        fileBlake3: Value(null),
+        fileSize: Value(null),
+      ),
+    );
+    return requeued;
+  });
 
   /// Records what a scan of the library saw on [deviceId], newest first.
   ///

@@ -98,6 +98,30 @@ final class FilesBackupClient {
     return node;
   }
 
+  /// `POST /folders {parent, name}`: a new folder [name] in the folder [parent], never an
+  /// existing one: a name that is taken is `409 files:name-conflict` (a [StubeProblem]) and
+  /// the folder that holds it is not touched. A [parent] that is not a Files global id is an
+  /// [ArgumentError] before any request.
+  Future<FilesNode> createFolder({
+    required String parent,
+    required String name,
+  }) async {
+    if (!_globalId.hasMatch(parent)) {
+      throw ArgumentError.value(parent, 'parent', 'not a Files node id');
+    }
+    final node = FilesNode.parse(
+      await _client.post<Object?>(
+        '$_filesApi/folders',
+        body: {'parent': parent, 'name': name},
+      ),
+      'createFolder',
+    );
+    if (node.kind != 'folder' || node.parent != parent) {
+      throw const FilesAnswerMalformed('createFolder');
+    }
+    return node;
+  }
+
   /// `POST /files`: a file made from the blob [blob] the account holds a claim on, in the
   /// folder [parent]. [onConflict] is `fail` or `rename`. The same [idempotencyKey] with the
   /// same arguments replays the server's stored answer.
@@ -137,6 +161,7 @@ final class FilesBackupClient {
       await _client.patch<Object?>(
         '$_filesApi/nodes/${match.group(2)}',
         body: {'name': name, 'on_conflict': 'fail'},
+        ifMatch: '*',
       ),
       'renameNode',
     );

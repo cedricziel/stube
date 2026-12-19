@@ -59,6 +59,9 @@ class FakeFilesServer {
   /// Makes the server process a request and then drop the connection.
   bool Function(FilesSeen request)? loseResponse;
 
+  /// Runs before the server handles a request, so a test can act between a client's steps.
+  Future<void> Function(FilesSeen request)? before;
+
   /// Answers a request itself when it returns a response; null lets the server act.
   http.StreamedResponse? Function(FilesSeen request)? intercept;
 
@@ -196,6 +199,7 @@ class FakeFilesServer {
       body: decoded is Map<String, Object?> ? decoded : null,
     );
     seen.add(s);
+    await before?.call(s);
     final response = intercept?.call(s) ?? _route(s);
     if (loseResponse?.call(s) ?? false) {
       await response.stream.drain<void>();
@@ -206,7 +210,9 @@ class FakeFilesServer {
 
   http.StreamedResponse _route(FilesSeen s) {
     if (s.method == 'POST' && s.path == '/api/files/v1/folders') {
-      return _ensureFolder(s.body!);
+      return s.body!.containsKey('parent')
+          ? _createFolder(s.body!)
+          : _ensureFolder(s.body!);
     }
     if (s.method == 'POST' && s.path == '/api/files/v1/files') {
       return _createFile(s);
@@ -241,6 +247,28 @@ class FakeFilesServer {
     }
     n.name = name;
     return _json(200, _item(n));
+  }
+
+  /// `POST /folders {parent, name}`: 201, or a name conflict that names the folder that holds
+  /// the name (folders.rs `create_in`).
+  http.StreamedResponse _createFolder(Map<String, Object?> body) {
+    final parent = nodes[(body['parent']! as String).split(':').last];
+    if (parent == null || !parent.live) {
+      return _problem(404, 'urn:stube:problem:not-found');
+    }
+    final name = body['name']! as String;
+    final taken = _child(parent.id, name);
+    if (taken != null) {
+      return _problem(
+        409,
+        'urn:stube:problem:files:name-conflict',
+        extra: {'existing': taken.id},
+      );
+    }
+    return _json(
+      201,
+      _item(_add(kind: 'folder', name: name, parent: parent.id)),
+    );
   }
 
   http.StreamedResponse _ensureFolder(Map<String, Object?> body) {

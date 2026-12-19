@@ -676,6 +676,11 @@ void main() {
       final patch = server.requests('PATCH').single;
       expect(patch.path, '/api/files/v1/nodes/${folder.uuid}');
       expect(patch.body, {'name': "Ada's Pixel", 'on_conflict': 'fail'});
+      expect(
+        patch.headers['if-match'],
+        '*',
+        reason: 'the contract requires the header',
+      );
       expect(server.requests('POST', '/api/files/v1/folders'), hasLength(1));
       // The next link goes to the same folder.
       await target().link(request(id: 2, name: 'IMG_2.jpg'));
@@ -875,6 +880,73 @@ void main() {
 
         expect((await ledger.asset(k2))!.status, 'skipped');
         expect((await ledger.asset(k2))!.lastProblem, 'payload-too-large');
+      });
+
+      test('a_folder_already_holding_the_name_is_never_adopted', () async {
+        await target().link(request());
+        final old = server.folderAt('Photos/Pixel 8')!;
+        await backedUp(1);
+        server.delete(old);
+        // Someone else's folder, maybe shared, now sits where the backup folder was.
+        final theirs = server.addFolder(
+          'Pixel 8',
+          parent: server.folderAt('Photos')!.id,
+        );
+        final theirFile = server.addFile(
+          'theirs.jpg',
+          _hash,
+          parent: theirs.id,
+        );
+
+        final result = await target().recreateDeviceFolder(confirmed: true);
+
+        expect(result, blocked('folder-name-taken'));
+        expect(await storedFolder(), old.id);
+        expect((await ledger.asset(_key(1)))!.status, 'done');
+        expect(server.filesIn(theirs.id).single, same(theirFile));
+        expect(server.requests('POST', '/api/files/v1/files'), hasLength(1));
+        // The next backup does not go into it either: the folder is still the gone one.
+        final next = await target().link(request(id: 2, name: 'IMG_2.jpg'));
+        expect(next, isA<LinkPaused>());
+        expect(server.filesIn(theirs.id).single, same(theirFile));
+      });
+
+      test(
+        'a_delayed_recreate_cannot_reset_a_device_that_was_rebound_meanwhile',
+        () async {
+          await target().link(request());
+          final old = server.folderAt('Photos/Pixel 8')!;
+          await backedUp(1);
+          server.delete(old);
+          const other =
+              'stube:files:folder:00000000-0000-4000-8000-0000000000aa';
+          server.before = (r) async {
+            if (r.method == 'POST' &&
+                (r.body?.containsKey('parent') ?? false)) {
+              server.before = null;
+              await ledger.replaceRootFolder(
+                'dev-1',
+                other,
+                expectedOld: old.id,
+              );
+              await backedUp(2);
+            }
+          };
+
+          final result = await target().recreateDeviceFolder(confirmed: true);
+
+          expect(result, blocked('folder-changed'));
+          expect(await storedFolder(), other);
+          final fresh = (await ledger.asset(_key(2)))!;
+          expect((fresh.status, fresh.fileId), ('done', 'stube:files:file:2'));
+        },
+      );
+
+      test('a_device_without_a_folder_has_nothing_to_recreate', () async {
+        final result = await target().recreateDeviceFolder(confirmed: true);
+
+        expect(result, isA<DeviceFolderDone>());
+        expect(server.seen, isEmpty);
       });
 
       test(
