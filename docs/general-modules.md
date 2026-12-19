@@ -84,6 +84,23 @@ These keys work only on the items you selected in Files, and only for your own a
 
 Text fields keep their normal keys: Ctrl+C, X and V in the rename or new folder field copy, cut and paste text. Files you copy outside Stube, such as screenshots or files from your computer, still upload when you press Ctrl+V in Files.
 
+## Save shared files in Files
+
+When files are shared to Files from another app, Files opens **Save to Files** with the names and sizes of what you shared. Open the share screen by hand (without sharing anything) and it says "Nothing to save" and offers **Open Files**.
+
+1. Files starts in **Home**. Open folders, choose **Up** or pick another space until the folder you want is shown under **Destination**.
+2. Choose **Save here**. Each file uploads, then appears in that folder, and the screen says, for example, "2 files saved to Documents." **Open folder** shows the folder; **Done** closes the screen.
+
+**Cancel** before **Save here** closes the screen and uploads nothing.
+
+**Save here** is unavailable, with the reason beside the destination, for a folder you may only view, for a folder on an external disk (read-only in Files) and for a folder that cannot be opened. Files checks the folder and your permission again when you choose **Save here**. If the folder was deleted or your access ended in the meantime, nothing is uploaded and the screen says so; choose another folder.
+
+If a name is taken in the folder, or you shared two files with the same name, Files keeps both and numbers the new one, such as `scan (1).pdf`. It never replaces a file. Choosing **Save here** twice saves once.
+
+If the server refuses a file, that file shows the reason, and the files that were saved stay where they are. The upload keeps running if you close the screen, and the progress shows in the notification tray (Hub shows it above the tab bar).
+
+Files saves what the share hands over as files. Handing the share from Android to Files is a separate step; until it ships, this screen opens only from a window that supplies shared files.
+
 ## Open an app in the browser
 
 Choose the app's tab at the bottom of the screen. The page shows the app's icon and name and the server it is on (its name and address), under a large **Open in browser** button. Choose it to open the app in your browser at `https://<your server>/app/<app>`. Hub never puts a sign-in token in that address.
