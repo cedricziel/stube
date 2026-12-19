@@ -275,8 +275,12 @@ void main() {
       done: () => page().pages.any((p) => p.baseUrl != null),
     );
 
-    // The page queues a route it is pushed before it mounts, so it still arrives.
-    expect(routePushes().last, contains('"path":"/folder/$folderId"'));
+    expect(routePushes(), isEmpty, reason: 'the page may have no handler yet');
+    await mountFiles(tester);
+    expect(routePushes().single, contains('"path":"/folder/$folderId"'));
+    await tester.binding.handlePopRoute();
+    await tester.pump();
+    expect(routePushes().last, contains('"path":"/"'));
   });
 
   group('a link that is not opened says so, next to the text', () {
@@ -303,6 +307,11 @@ void main() {
       if (mounts) expect(routePushes(), hasLength(before));
       expect(launched, isEmpty);
     }
+
+    testWidgets('nothing_pasted', (tester) async {
+      await refused(tester, '', 'Paste a Files link first.');
+      expect(server.resolves, isEmpty);
+    });
 
     testWidgets('a_link_to_another_server_sends_nothing_anywhere', (
       tester,
@@ -347,12 +356,30 @@ void main() {
       expect(server.resolves, isEmpty);
     });
 
+    testWidgets('another_module_is_not_files', (tester) async {
+      await refused(
+        tester,
+        '$home/app/photos/asset/stube:photos:asset:${uuid}03',
+        'Only Files folder and file links',
+      );
+      expect(server.resolves, isEmpty);
+    });
+
     testWidgets('a_folder_the_household_cannot_see_is_not_found', (
       tester,
     ) async {
       server.objects[homeId] = {};
       await refused(tester, folderLink, "isn't available in Flat");
       expect(server.resolves.single.ids, [folderId]);
+    });
+
+    testWidgets('a_folder_of_another_household_is_not_found_here', (
+      tester,
+    ) async {
+      server.objects[cabinId] = {folderId: server.objects[homeId]![folderId]!};
+      server.objects[homeId] = {};
+      await refused(tester, folderLink, "isn't available in Flat");
+      expect(server.resolves.single.household, homeId);
     });
 
     testWidgets('files_the_session_may_not_read_is_denied_before_any_lookup', (
@@ -367,6 +394,66 @@ void main() {
       );
       expect(server.resolves, isEmpty);
     });
+
+    testWidgets('a_lookup_the_server_refuses_is_denied', (tester) async {
+      server.resolveStatus = 403;
+      await refused(tester, folderLink, "You don't have access to Files");
+    });
+
+    testWidgets('a_lookup_that_fails_offers_try_again', (tester) async {
+      server.resolveStatus = 503;
+      await refused(tester, folderLink, "Couldn't check that link");
+      server.resolveStatus = null;
+      await submit(tester);
+      expect(routePushes().last, contains('/folder/$folderId'));
+    });
+
+    testWidgets('a_server_whose_files_has_no_bundle_cannot_open_links', (
+      tester,
+    ) async {
+      server.filesBundleContract = null;
+      await refused(
+        tester,
+        folderLink,
+        "can't open this link in Hub yet",
+        mounts: false,
+      );
+      expect(server.resolves, isEmpty);
+    });
+  });
+
+  testWidgets('the_household_that_is_active_decides_what_is_visible', (
+    tester,
+  ) async {
+    server.objects[cabinId] = {};
+    await openShell(tester);
+    await tester.tap(inBar('Settings'));
+    await settle(
+      tester,
+      done: () => find.text('Household').evaluate().isNotEmpty,
+    );
+    await tester.tap(find.text('Household'));
+    await idle(tester);
+    await tester.tap(
+      find.descendant(
+        of: find.byType(StubeSheet),
+        matching: find.text('Cabin'),
+      ),
+    );
+    await settle(
+      tester,
+      done: () =>
+          find.textContaining('Switching to').evaluate().isEmpty &&
+          find.byType(StubeLoading).evaluate().isEmpty,
+    );
+    await idle(tester);
+    await openLinkScreen(tester);
+    await paste(tester, folderLink);
+    await submit(tester);
+
+    expect(refusal("isn't available in Cabin"), findsOneWidget);
+    expect(server.resolves.single.household, cabinId);
+    expect(server.manifestReads.last, cabinId);
   });
 
   testWidgets('an_answer_after_the_screen_closed_opens_nothing', (
@@ -434,5 +521,26 @@ void main() {
     await submit(tester);
 
     expect(clipboardReads, isEmpty);
+  });
+
+  testWidgets('the_screen_is_usable_by_name_target_size_and_large_text', (
+    tester,
+  ) async {
+    final handle = tester.ensureSemantics();
+    await openShell(tester, textScale: 2);
+    await mountFiles(tester);
+    await openLinkScreen(tester);
+    await paste(tester, 'https://other.example.net/app/files/folder/$folderId');
+    await submit(tester);
+
+    expect(tester.takeException(), isNull, reason: 'no overflow at 200 % text');
+    final field = tester.getSemantics(find.byType(TextField));
+    expect(field.label, contains('Link'));
+    expect(field.hint, contains('another server'));
+    expect(
+      tester.getSize(find.widgetWithText(FilledButton, 'Open')).height,
+      greaterThanOrEqualTo(48),
+    );
+    handle.dispose();
   });
 }

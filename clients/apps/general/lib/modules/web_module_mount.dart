@@ -92,6 +92,7 @@ final class WebModuleMount extends ChangeNotifier {
   WebViewController? _controller;
   HostTheme _theme = const HostTheme();
   final _routes = <String>['/'];
+  String? _pendingRoute;
   int _run = 0;
   bool _retired = false;
 
@@ -203,14 +204,22 @@ final class WebModuleMount extends ChangeNotifier {
   /// Shows the module-relative [path] as a step after the route the person is on, so Back returns
   /// to it.
   ///
-  /// A mounted page is told as for any route change. A page still opening, or one that fails and
-  /// is retried, loads [path] first. Does nothing for a retired mount.
+  /// A page still opening receives the link once its verified bridge is ready. A new host
+  /// starts on the last recorded route. Does nothing for a retired mount.
   Future<void> openRoute(String path) async {
     if (_retired) return;
     if (_routes.last != path) _routes.add(path);
     notifyListeners();
     final host = _host;
     if (host == null) return;
+    if (host.state != ModuleWebViewState.mounted) {
+      _pendingRoute = path;
+      return;
+    }
+    await _sendRoute(host, path);
+  }
+
+  Future<void> _sendRoute(ModuleWebViewHost host, String path) async {
     try {
       await host.routeChanged(path);
     } on Object {
@@ -318,7 +327,16 @@ final class WebModuleMount extends ChangeNotifier {
   }
 
   void _hostChanged() {
-    if (!_retired) notifyListeners();
+    if (_retired) return;
+    final host = _host;
+    final path = _pendingRoute;
+    if (path != null &&
+        host != null &&
+        host.state == ModuleWebViewState.mounted) {
+      _pendingRoute = null;
+      unawaited(_sendRoute(host, path));
+    }
+    notifyListeners();
   }
 
   void _navigated(int run, String path, bool replace) {
@@ -335,6 +353,7 @@ final class WebModuleMount extends ChangeNotifier {
     final host = _host;
     final handoff = _handoff;
     final controller = _controller;
+    _pendingRoute = null;
     _host = null;
     _handoff = null;
     _controller = null;
