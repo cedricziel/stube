@@ -39,8 +39,63 @@ class $ImportScopesTable extends ImportScopes
     type: DriftSqlType.string,
     requiredDuringInsert: true,
   );
+  static const VerificationMeta _signingOutMeta = const VerificationMeta(
+    'signingOut',
+  );
   @override
-  List<GeneratedColumn> get $columns => [id, server, account];
+  late final GeneratedColumn<bool> signingOut = GeneratedColumn<bool>(
+    'signing_out',
+    aliasedName,
+    false,
+    type: DriftSqlType.bool,
+    requiredDuringInsert: false,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'CHECK ("signing_out" IN (0, 1))',
+    ),
+    defaultValue: const Constant(false),
+  );
+  static const VerificationMeta _epochMeta = const VerificationMeta('epoch');
+  @override
+  late final GeneratedColumn<int> epoch = GeneratedColumn<int>(
+    'epoch',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(0),
+  );
+  static const VerificationMeta _teardownOwnerMeta = const VerificationMeta(
+    'teardownOwner',
+  );
+  @override
+  late final GeneratedColumn<String> teardownOwner = GeneratedColumn<String>(
+    'teardown_owner',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _teardownLeaseAtMeta = const VerificationMeta(
+    'teardownLeaseAt',
+  );
+  @override
+  late final GeneratedColumn<int> teardownLeaseAt = GeneratedColumn<int>(
+    'teardown_lease_at',
+    aliasedName,
+    true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+  );
+  @override
+  List<GeneratedColumn> get $columns => [
+    id,
+    server,
+    account,
+    signingOut,
+    epoch,
+    teardownOwner,
+    teardownLeaseAt,
+  ];
   @override
   String get aliasedName => _alias ?? actualTableName;
   @override
@@ -72,6 +127,36 @@ class $ImportScopesTable extends ImportScopes
     } else if (isInserting) {
       context.missing(_accountMeta);
     }
+    if (data.containsKey('signing_out')) {
+      context.handle(
+        _signingOutMeta,
+        signingOut.isAcceptableOrUnknown(data['signing_out']!, _signingOutMeta),
+      );
+    }
+    if (data.containsKey('epoch')) {
+      context.handle(
+        _epochMeta,
+        epoch.isAcceptableOrUnknown(data['epoch']!, _epochMeta),
+      );
+    }
+    if (data.containsKey('teardown_owner')) {
+      context.handle(
+        _teardownOwnerMeta,
+        teardownOwner.isAcceptableOrUnknown(
+          data['teardown_owner']!,
+          _teardownOwnerMeta,
+        ),
+      );
+    }
+    if (data.containsKey('teardown_lease_at')) {
+      context.handle(
+        _teardownLeaseAtMeta,
+        teardownLeaseAt.isAcceptableOrUnknown(
+          data['teardown_lease_at']!,
+          _teardownLeaseAtMeta,
+        ),
+      );
+    }
     return context;
   }
 
@@ -93,6 +178,22 @@ class $ImportScopesTable extends ImportScopes
         DriftSqlType.string,
         data['${effectivePrefix}account'],
       )!,
+      signingOut: attachedDatabase.typeMapping.read(
+        DriftSqlType.bool,
+        data['${effectivePrefix}signing_out'],
+      )!,
+      epoch: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}epoch'],
+      )!,
+      teardownOwner: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}teardown_owner'],
+      ),
+      teardownLeaseAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}teardown_lease_at'],
+      ),
     );
   }
 
@@ -111,10 +212,35 @@ class ImportScopeRow extends DataClass implements Insertable<ImportScopeRow> {
 
   /// The account's id on [server].
   final String account;
+
+  /// Set, in the transaction that stops every batch, while the account signs
+  /// out: no handle on this file takes a new batch, item or landing folder
+  /// until the sign-out has finished or the account signed in again.
+  final bool signingOut;
+
+  /// Advanced when a sign-out ends or the account signs in again: a handle
+  /// opened under an older epoch never writes again, so none revives silently.
+  final int epoch;
+
+  /// The one sign-out that is tearing the account down, by token. Taken in the
+  /// transaction that sets [signingOut], cleared when the sign-out ends or gives
+  /// up. Every destructive step of the teardown, and the end of the sign-out,
+  /// run only while this is still the caller's token, so a second sign-out, a
+  /// sign-in or a handle from before cannot undo or repeat it.
+  final String? teardownOwner;
+
+  /// When the owner last proved it was alive (milliseconds since the Unix epoch).
+  /// A teardown whose lease ran out was cut off (a crash): another sign-out may
+  /// take it over and finish it.
+  final int? teardownLeaseAt;
   const ImportScopeRow({
     required this.id,
     required this.server,
     required this.account,
+    required this.signingOut,
+    required this.epoch,
+    this.teardownOwner,
+    this.teardownLeaseAt,
   });
   @override
   Map<String, Expression> toColumns(bool nullToAbsent) {
@@ -122,6 +248,14 @@ class ImportScopeRow extends DataClass implements Insertable<ImportScopeRow> {
     map['id'] = Variable<int>(id);
     map['server'] = Variable<String>(server);
     map['account'] = Variable<String>(account);
+    map['signing_out'] = Variable<bool>(signingOut);
+    map['epoch'] = Variable<int>(epoch);
+    if (!nullToAbsent || teardownOwner != null) {
+      map['teardown_owner'] = Variable<String>(teardownOwner);
+    }
+    if (!nullToAbsent || teardownLeaseAt != null) {
+      map['teardown_lease_at'] = Variable<int>(teardownLeaseAt);
+    }
     return map;
   }
 
@@ -130,6 +264,14 @@ class ImportScopeRow extends DataClass implements Insertable<ImportScopeRow> {
       id: Value(id),
       server: Value(server),
       account: Value(account),
+      signingOut: Value(signingOut),
+      epoch: Value(epoch),
+      teardownOwner: teardownOwner == null && nullToAbsent
+          ? const Value.absent()
+          : Value(teardownOwner),
+      teardownLeaseAt: teardownLeaseAt == null && nullToAbsent
+          ? const Value.absent()
+          : Value(teardownLeaseAt),
     );
   }
 
@@ -142,6 +284,10 @@ class ImportScopeRow extends DataClass implements Insertable<ImportScopeRow> {
       id: serializer.fromJson<int>(json['id']),
       server: serializer.fromJson<String>(json['server']),
       account: serializer.fromJson<String>(json['account']),
+      signingOut: serializer.fromJson<bool>(json['signingOut']),
+      epoch: serializer.fromJson<int>(json['epoch']),
+      teardownOwner: serializer.fromJson<String?>(json['teardownOwner']),
+      teardownLeaseAt: serializer.fromJson<int?>(json['teardownLeaseAt']),
     );
   }
   @override
@@ -151,20 +297,49 @@ class ImportScopeRow extends DataClass implements Insertable<ImportScopeRow> {
       'id': serializer.toJson<int>(id),
       'server': serializer.toJson<String>(server),
       'account': serializer.toJson<String>(account),
+      'signingOut': serializer.toJson<bool>(signingOut),
+      'epoch': serializer.toJson<int>(epoch),
+      'teardownOwner': serializer.toJson<String?>(teardownOwner),
+      'teardownLeaseAt': serializer.toJson<int?>(teardownLeaseAt),
     };
   }
 
-  ImportScopeRow copyWith({int? id, String? server, String? account}) =>
-      ImportScopeRow(
-        id: id ?? this.id,
-        server: server ?? this.server,
-        account: account ?? this.account,
-      );
+  ImportScopeRow copyWith({
+    int? id,
+    String? server,
+    String? account,
+    bool? signingOut,
+    int? epoch,
+    Value<String?> teardownOwner = const Value.absent(),
+    Value<int?> teardownLeaseAt = const Value.absent(),
+  }) => ImportScopeRow(
+    id: id ?? this.id,
+    server: server ?? this.server,
+    account: account ?? this.account,
+    signingOut: signingOut ?? this.signingOut,
+    epoch: epoch ?? this.epoch,
+    teardownOwner: teardownOwner.present
+        ? teardownOwner.value
+        : this.teardownOwner,
+    teardownLeaseAt: teardownLeaseAt.present
+        ? teardownLeaseAt.value
+        : this.teardownLeaseAt,
+  );
   ImportScopeRow copyWithCompanion(ImportScopesCompanion data) {
     return ImportScopeRow(
       id: data.id.present ? data.id.value : this.id,
       server: data.server.present ? data.server.value : this.server,
       account: data.account.present ? data.account.value : this.account,
+      signingOut: data.signingOut.present
+          ? data.signingOut.value
+          : this.signingOut,
+      epoch: data.epoch.present ? data.epoch.value : this.epoch,
+      teardownOwner: data.teardownOwner.present
+          ? data.teardownOwner.value
+          : this.teardownOwner,
+      teardownLeaseAt: data.teardownLeaseAt.present
+          ? data.teardownLeaseAt.value
+          : this.teardownLeaseAt,
     );
   }
 
@@ -173,46 +348,82 @@ class ImportScopeRow extends DataClass implements Insertable<ImportScopeRow> {
     return (StringBuffer('ImportScopeRow(')
           ..write('id: $id, ')
           ..write('server: $server, ')
-          ..write('account: $account')
+          ..write('account: $account, ')
+          ..write('signingOut: $signingOut, ')
+          ..write('epoch: $epoch, ')
+          ..write('teardownOwner: $teardownOwner, ')
+          ..write('teardownLeaseAt: $teardownLeaseAt')
           ..write(')'))
         .toString();
   }
 
   @override
-  int get hashCode => Object.hash(id, server, account);
+  int get hashCode => Object.hash(
+    id,
+    server,
+    account,
+    signingOut,
+    epoch,
+    teardownOwner,
+    teardownLeaseAt,
+  );
   @override
   bool operator ==(Object other) =>
       identical(this, other) ||
       (other is ImportScopeRow &&
           other.id == this.id &&
           other.server == this.server &&
-          other.account == this.account);
+          other.account == this.account &&
+          other.signingOut == this.signingOut &&
+          other.epoch == this.epoch &&
+          other.teardownOwner == this.teardownOwner &&
+          other.teardownLeaseAt == this.teardownLeaseAt);
 }
 
 class ImportScopesCompanion extends UpdateCompanion<ImportScopeRow> {
   final Value<int> id;
   final Value<String> server;
   final Value<String> account;
+  final Value<bool> signingOut;
+  final Value<int> epoch;
+  final Value<String?> teardownOwner;
+  final Value<int?> teardownLeaseAt;
   const ImportScopesCompanion({
     this.id = const Value.absent(),
     this.server = const Value.absent(),
     this.account = const Value.absent(),
+    this.signingOut = const Value.absent(),
+    this.epoch = const Value.absent(),
+    this.teardownOwner = const Value.absent(),
+    this.teardownLeaseAt = const Value.absent(),
   });
   ImportScopesCompanion.insert({
     this.id = const Value.absent(),
     required String server,
     required String account,
+    this.signingOut = const Value.absent(),
+    this.epoch = const Value.absent(),
+    this.teardownOwner = const Value.absent(),
+    this.teardownLeaseAt = const Value.absent(),
   }) : server = Value(server),
        account = Value(account);
   static Insertable<ImportScopeRow> custom({
     Expression<int>? id,
     Expression<String>? server,
     Expression<String>? account,
+    Expression<bool>? signingOut,
+    Expression<int>? epoch,
+    Expression<String>? teardownOwner,
+    Expression<int>? teardownLeaseAt,
   }) {
     return RawValuesInsertable({
       if (id != null) 'id': id,
       if (server != null) 'server': server,
       if (account != null) 'account': account,
+      if (signingOut != null) 'signing_out': signingOut,
+      if (epoch != null) 'epoch': epoch,
+      if (teardownOwner != null) 'teardown_owner': teardownOwner,
+      if (teardownLeaseAt != null) 'teardown_lease_at': teardownLeaseAt,
     });
   }
 
@@ -220,11 +431,19 @@ class ImportScopesCompanion extends UpdateCompanion<ImportScopeRow> {
     Value<int>? id,
     Value<String>? server,
     Value<String>? account,
+    Value<bool>? signingOut,
+    Value<int>? epoch,
+    Value<String?>? teardownOwner,
+    Value<int?>? teardownLeaseAt,
   }) {
     return ImportScopesCompanion(
       id: id ?? this.id,
       server: server ?? this.server,
       account: account ?? this.account,
+      signingOut: signingOut ?? this.signingOut,
+      epoch: epoch ?? this.epoch,
+      teardownOwner: teardownOwner ?? this.teardownOwner,
+      teardownLeaseAt: teardownLeaseAt ?? this.teardownLeaseAt,
     );
   }
 
@@ -240,6 +459,18 @@ class ImportScopesCompanion extends UpdateCompanion<ImportScopeRow> {
     if (account.present) {
       map['account'] = Variable<String>(account.value);
     }
+    if (signingOut.present) {
+      map['signing_out'] = Variable<bool>(signingOut.value);
+    }
+    if (epoch.present) {
+      map['epoch'] = Variable<int>(epoch.value);
+    }
+    if (teardownOwner.present) {
+      map['teardown_owner'] = Variable<String>(teardownOwner.value);
+    }
+    if (teardownLeaseAt.present) {
+      map['teardown_lease_at'] = Variable<int>(teardownLeaseAt.value);
+    }
     return map;
   }
 
@@ -248,7 +479,11 @@ class ImportScopesCompanion extends UpdateCompanion<ImportScopeRow> {
     return (StringBuffer('ImportScopesCompanion(')
           ..write('id: $id, ')
           ..write('server: $server, ')
-          ..write('account: $account')
+          ..write('account: $account, ')
+          ..write('signingOut: $signingOut, ')
+          ..write('epoch: $epoch, ')
+          ..write('teardownOwner: $teardownOwner, ')
+          ..write('teardownLeaseAt: $teardownLeaseAt')
           ..write(')'))
         .toString();
   }
@@ -3086,12 +3321,20 @@ typedef $$ImportScopesTableCreateCompanionBuilder =
       Value<int> id,
       required String server,
       required String account,
+      Value<bool> signingOut,
+      Value<int> epoch,
+      Value<String?> teardownOwner,
+      Value<int?> teardownLeaseAt,
     });
 typedef $$ImportScopesTableUpdateCompanionBuilder =
     ImportScopesCompanion Function({
       Value<int> id,
       Value<String> server,
       Value<String> account,
+      Value<bool> signingOut,
+      Value<int> epoch,
+      Value<String?> teardownOwner,
+      Value<int?> teardownLeaseAt,
     });
 
 class $$ImportScopesTableFilterComposer
@@ -3115,6 +3358,26 @@ class $$ImportScopesTableFilterComposer
 
   ColumnFilters<String> get account => $composableBuilder(
     column: $table.account,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<bool> get signingOut => $composableBuilder(
+    column: $table.signingOut,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get epoch => $composableBuilder(
+    column: $table.epoch,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get teardownOwner => $composableBuilder(
+    column: $table.teardownOwner,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get teardownLeaseAt => $composableBuilder(
+    column: $table.teardownLeaseAt,
     builder: (column) => ColumnFilters(column),
   );
 }
@@ -3142,6 +3405,26 @@ class $$ImportScopesTableOrderingComposer
     column: $table.account,
     builder: (column) => ColumnOrderings(column),
   );
+
+  ColumnOrderings<bool> get signingOut => $composableBuilder(
+    column: $table.signingOut,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get epoch => $composableBuilder(
+    column: $table.epoch,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get teardownOwner => $composableBuilder(
+    column: $table.teardownOwner,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get teardownLeaseAt => $composableBuilder(
+    column: $table.teardownLeaseAt,
+    builder: (column) => ColumnOrderings(column),
+  );
 }
 
 class $$ImportScopesTableAnnotationComposer
@@ -3161,6 +3444,24 @@ class $$ImportScopesTableAnnotationComposer
 
   GeneratedColumn<String> get account =>
       $composableBuilder(column: $table.account, builder: (column) => column);
+
+  GeneratedColumn<bool> get signingOut => $composableBuilder(
+    column: $table.signingOut,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get epoch =>
+      $composableBuilder(column: $table.epoch, builder: (column) => column);
+
+  GeneratedColumn<String> get teardownOwner => $composableBuilder(
+    column: $table.teardownOwner,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get teardownLeaseAt => $composableBuilder(
+    column: $table.teardownLeaseAt,
+    builder: (column) => column,
+  );
 }
 
 class $$ImportScopesTableTableManager
@@ -3196,20 +3497,41 @@ class $$ImportScopesTableTableManager
               $$ImportScopesTableOrderingComposer($db: db, $table: table),
           createComputedFieldComposer: () =>
               $$ImportScopesTableAnnotationComposer($db: db, $table: table),
-          updateCompanionCallback: ({
-            Value<int> id = const Value.absent(),
-            Value<String> server = const Value.absent(),
-            Value<String> account = const Value.absent(),
-          }) => ImportScopesCompanion(id: id, server: server, account: account),
+          updateCompanionCallback:
+              ({
+                Value<int> id = const Value.absent(),
+                Value<String> server = const Value.absent(),
+                Value<String> account = const Value.absent(),
+                Value<bool> signingOut = const Value.absent(),
+                Value<int> epoch = const Value.absent(),
+                Value<String?> teardownOwner = const Value.absent(),
+                Value<int?> teardownLeaseAt = const Value.absent(),
+              }) => ImportScopesCompanion(
+                id: id,
+                server: server,
+                account: account,
+                signingOut: signingOut,
+                epoch: epoch,
+                teardownOwner: teardownOwner,
+                teardownLeaseAt: teardownLeaseAt,
+              ),
           createCompanionCallback:
               ({
                 Value<int> id = const Value.absent(),
                 required String server,
                 required String account,
+                Value<bool> signingOut = const Value.absent(),
+                Value<int> epoch = const Value.absent(),
+                Value<String?> teardownOwner = const Value.absent(),
+                Value<int?> teardownLeaseAt = const Value.absent(),
               }) => ImportScopesCompanion.insert(
                 id: id,
                 server: server,
                 account: account,
+                signingOut: signingOut,
+                epoch: epoch,
+                teardownOwner: teardownOwner,
+                teardownLeaseAt: teardownLeaseAt,
               ),
           withReferenceMapper: (p0) => p0
               .map(

@@ -110,7 +110,13 @@ final class ImportLinker {
       return const LinkOutcome(LinkResult.notDue);
     }
     final run = _Run(this, item, StepIdentity.of(item, batch), folder, blake3);
-    return run.start();
+    try {
+      return await run.start();
+    } on ImportStaleGeneration {
+      // The account signed out and in again while the step ran: the handle is
+      // from the old generation, so the late answer is dropped.
+      return const LinkOutcome(LinkResult.stale);
+    }
   }
 }
 

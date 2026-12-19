@@ -468,6 +468,31 @@ enum UploadSend {
 /// How often a create may find the blob missing before the item is held.
 const maxBlobMisses = 3;
 
+/// Why a sign-out was not given the teardown of the account.
+enum TeardownRefusal {
+  /// Another sign-out owns it and its lease has not run out.
+  active,
+
+  /// The handle was opened under an older epoch: the account signed out and in
+  /// again since, so a stop made through it would reach the new session's work.
+  stale,
+
+  /// The caller owned it and no longer does (a later step, not the first).
+  lost,
+}
+
+/// The teardown of an account, as one sign-out holds it.
+final class Teardown {
+  const Teardown._(this.token, this.stopped);
+
+  /// Proves ownership; every destructive step and the end of the sign-out
+  /// present it. Never logged.
+  final String token;
+
+  /// What each batch stopped, by batch id.
+  final Map<String, ({int items, List<String> uploadPaths})> stopped;
+}
+
 /// What the app has been asked to import and how far each file got
 /// (`photos-share-import` D3), for one [AccountScope].
 ///
@@ -479,7 +504,13 @@ const maxBlobMisses = 3;
 /// Drift's generated row classes print their field values in `toString`; do
 /// not log them. The queue's own exceptions print fixed codes only.
 final class ImportQueue {
-  ImportQueue._(this.scope, this._db, this._newKey, this._conditions);
+  ImportQueue._(
+    this.scope,
+    this._db,
+    this._newKey,
+    this._conditions,
+    this._epoch,
+  );
 
   /// The server and account this queue answers for.
   final AccountScope scope;
@@ -488,6 +519,89 @@ final class ImportQueue {
   final SendConditionsReader? _conditions;
 
   static const int _drawLimit = 16;
+
+  // The epoch of the scope row this handle was opened (or recovered) under.
+  int _epoch;
+  bool _closing = false;
+
+  /// Whether this handle is closed for the sign-out: it takes no new batch,
+  /// item or landing folder. This is the fast path of the fence; the fence
+  /// itself is in the database ([cancelAll]).
+  bool get isClosing => _closing;
+
+  /// The epoch this handle works under (see [recoverAfterSignIn]). The staging
+  /// area of the account is built with it, so a teardown of this epoch can only
+  /// delete this epoch's staging and older, never a later session's.
+  int get epoch => _epoch;
+
+  /// The account signs out through this handle: it takes no new batch, item or
+  /// landing folder from now on, even before the fence is written. One way for
+  /// the handle.
+  void closeForSignOut() => _closing = true;
+
+  // Whether a write may not go on: this handle is closed, the scope row says
+  // the account is signing out (set by any handle on the file, also one opened
+  // after it), or the row has moved on to another epoch (the sign-out ended or
+  // the account signed in again since this handle was opened). Asked inside
+  // the transaction of each write that makes new work.
+  Future<bool> _fenced() async {
+    if (_closing) return true;
+    final row = await _db
+        .customSelect('SELECT signing_out, epoch FROM import_scope')
+        .getSingle();
+    return row.read<int>('signing_out') != 0 ||
+        row.read<int>('epoch') != _epoch;
+  }
+
+  Future<void> _requireOpen() async {
+    if (await _fenced()) throw const ImportAccountClosing();
+  }
+
+  // Whether the teardown is still [teardown]'s, inside the transaction of the
+  // caller: the token is the one in the scope row and the row is still on the
+  // epoch this handle was opened under. A match changes nothing.
+  Future<void> _requireTeardown(String teardown) async {
+    final held = await _db.customUpdate(
+      'UPDATE import_scope SET id = id '
+      'WHERE teardown_owner = ?1 AND epoch = ?2',
+      variables: [Variable.withString(teardown), Variable.withInt(_epoch)],
+    );
+    if (held == 0) throw const ImportTeardownLost();
+  }
+
+  /// The sign-out ended: the fence is lifted, the epoch advanced and the
+  /// teardown released, so no handle opened before it writes again; one opened
+  /// after it does. Only the owner of the teardown ends it ([teardown] is its
+  /// token), and only when nothing of the account is left. Throws
+  /// [ImportTeardownLost] otherwise, and changes nothing. This handle stays
+  /// closed.
+  Future<void> endSignOut(String teardown) => _txOwn(() async {
+    await _requireTeardown(teardown);
+    await _db.customStatement(
+      'UPDATE import_scope SET signing_out = 0, epoch = epoch + 1, '
+      'teardown_owner = NULL, teardown_lease_at = NULL',
+    );
+  });
+
+  /// The account signed in again on this handle, after a sign-out that has
+  /// ended: the handle works under the current epoch from now on (it is the same
+  /// as opening a new one). Refused with [ImportAccountClosing] while a sign-out
+  /// is under way or did not finish (the fence stands, whether or not its
+  /// teardown is live): its cleanup runs to the end first, by signing out again,
+  /// so that nothing of it is ever mixed with the new session's work.
+  Future<void> recoverAfterSignIn() => _txOwn(() async {
+    final row = await _db
+        .customSelect('SELECT signing_out, epoch FROM import_scope')
+        .getSingle();
+    if (row.read<int>('signing_out') != 0) throw const ImportAccountClosing();
+    _epoch = row.read<int>('epoch');
+    _closing = false;
+  });
+
+  // A batch that was cancelled, or is gone, owns nothing that may still be
+  // written (design D12): every write, claim and send for it is refused.
+  static bool _ended(ImportBatchRow? owner) =>
+      owner == null || owner.state == 'cancelled';
 
   /// Opens (creating on first use) the queue on [executor].
   ///
@@ -529,7 +643,13 @@ final class ImportQueue {
       }
       rethrow;
     }
-    return ImportQueue._(scope, db, newKey ?? _randomKey, conditions);
+    final epoch = await _mapDriverErrors(
+      () async =>
+          (await db.customSelect('SELECT epoch FROM import_scope').getSingle())
+              .read<int>('epoch'),
+      (type) => ImportReadFailed(causeType: type),
+    );
+    return ImportQueue._(scope, db, newKey ?? _randomKey, conditions, epoch);
   }
 
   // The first open writes the scope; every open reads it back and refuses any
@@ -569,7 +689,8 @@ final class ImportQueue {
     bool cellularOk = false,
   }) async {
     if (owner != scope) throw const ImportScopeMismatch();
-    return _tx(() async {
+    return _txOwn(() async {
+      await _requireOpen();
       await _db
           .into(_db.importBatches)
           .insert(
@@ -597,8 +718,12 @@ final class ImportQueue {
   /// updated.
   Future<bool> allowCellular(String id, {required bool allowed}) => _tx(
     () async =>
-        await (_db.update(_db.importBatches)
-              ..where((b) => b.id.equals(id) & _ownBatch(b)))
+        await (_db.update(_db.importBatches)..where(
+              (b) =>
+                  b.id.equals(id) &
+                  _ownBatch(b) &
+                  b.state.equals('cancelled').not(),
+            ))
             .write(ImportBatchesCompanion(cellularOk: Value(allowed))) >
         0,
   );
@@ -615,18 +740,23 @@ final class ImportQueue {
     } on Object {
       return 'conditions_unavailable';
     }
-    return sendBlock(
+    final block = sendBlock(
       scope: scope,
       householdId: owner.householdId,
       cellularOk: owner.cellularOk,
       now: now,
     );
+    // A session reason comes first: whether a request of this batch may go out
+    // under the session is asked of the session, whatever state the batch is in.
+    if (block != null && sessionBlocks.contains(block)) return block;
+    return owner.state == 'cancelled' ? 'cancelled' : block;
   }
 
   /// Why batch [id] may make no request now (`account_mismatch`,
   /// `household_mismatch`, `offline`, `roaming`, `waiting_for_wifi`,
-  /// `no_conditions`, `conditions_unavailable`, or `batch_unknown` for a batch
-  /// that is missing, deleted or belongs to another account), or null. A step
+  /// `no_conditions`, `conditions_unavailable`, `cancelled` for a batch the
+  /// person cancelled, or `batch_unknown` for a batch that is missing, deleted
+  /// or belongs to another account), or null. A step
   /// that talks to the server for a whole batch (a plan, a folder check, a
   /// listing) asks this before each request; a step of one item is gated by its
   /// claim.
@@ -643,7 +773,8 @@ final class ImportQueue {
   );
 
   /// Runs [body] as one transaction: a failure leaves none of its writes.
-  Future<T> atomically<T>(Future<T> Function() body) => _tx(body);
+  Future<T> atomically<T>(Future<T> Function() body, {int? epoch}) =>
+      _tx(body, epoch: epoch);
 
   /// Every batch of this queue's scope, oldest first.
   Future<List<ImportBatchRow>> batches() => _read(
@@ -667,11 +798,13 @@ final class ImportQueue {
     required String mediaType,
     required int size,
     String? groupId,
-  }) => _tx(() async {
+  }) => _txOwn(() async {
     final batch = await (_db.select(
       _db.importBatches,
     )..where((b) => b.id.equals(batchId) & _ownBatch(b))).getSingleOrNull();
     if (batch == null) throw const ImportUnknownBatch();
+    if (batch.state == 'cancelled') throw const ImportBatchCancelled();
+    await _requireOpen();
     final createKey = await _freshKey(const {});
     final addKey = await _freshKey({createKey});
     await _db
@@ -775,8 +908,8 @@ final class ImportQueue {
     final current = await groupNameSnapshot(snapshot.batchId, snapshot.groupId);
     final owner = await batch(snapshot.batchId);
     if (current == null ||
-        owner == null ||
-        owner.state == 'held' ||
+        _ended(owner) ||
+        owner!.state == 'held' ||
         current.folder != snapshot.folder ||
         current.parts.length != snapshot.parts.length ||
         names.length != snapshot.parts.length) {
@@ -806,6 +939,8 @@ final class ImportQueue {
   /// Returns whether the item was moved.
   Future<bool> retryPart(String itemId) => _tx(() async {
     final row = await _requireItem(itemId);
+    // A cancelled batch is never taken up again.
+    if (_ended(await batch(row.batchId))) return false;
     // A file or an asset it already has is never made again: the item is
     // past the upload and the link, and an album hold is not a retry of them.
     if (!const ['held', 'failed'].contains(row.state) ||
@@ -855,12 +990,13 @@ final class ImportQueue {
   Future<int> holdUnfinished(
     DateTime now, {
     Duration after = const Duration(days: 7),
-  }) => _guard(
+  }) => _tx(
     () => _db.customUpdate(
       "UPDATE import_item SET state = 'held', reason = 'unfinished' "
       "WHERE state IN ('staged', 'hashing', 'waiting_network', 'uploading', "
       "'linking', 'waiting_asset', 'adding_to_album') AND batch_id IN "
       '(SELECT id FROM import_batch WHERE confirmed_at IS NOT NULL '
+      "AND state <> 'cancelled' "
       'AND confirmed_at <= ?1 AND server = ?2 AND account = ?3)',
       variables: [
         Variable.withInt(_ms(now.subtract(after))),
@@ -871,6 +1007,176 @@ final class ImportQueue {
     ),
   );
 
+  // The states an item no longer leaves on its own: finished, left out or
+  // stopped. A cancel leaves them as they are.
+  static const _settled = {'done', 'skipped', 'failed', 'cancelled'};
+
+  /// The person cancelled batch [id], or the account signed out: in one
+  /// transaction the batch and every unfinished item of it become `cancelled`
+  /// (a file already linked stays linked, its `file_id` and `asset_id` stay),
+  /// the upload key, path and every wait are forgotten, and nothing of the batch
+  /// is claimed again: a claim finds a state it does not serve, and a write of
+  /// a step that was in flight finds the item no longer in its state and writes
+  /// nothing. Returns how many items were stopped and the server paths of the
+  /// uploads they had open, or null when there is no such batch. A second call
+  /// stops nothing more.
+  Future<({int items, List<String> uploadPaths})?> cancelBatch(
+    String id, {
+    int? epoch,
+  }) => _tx(epoch: epoch, () async {
+    final owner = await batch(id);
+    if (owner == null) return null;
+    final open = [
+      for (final i in await items(id))
+        if (!_settled.contains(i.state)) i,
+    ];
+    for (final i in open) {
+      await _update(
+        i.id,
+        const ImportItemsCompanion(
+          state: Value('cancelled'),
+          reason: Value('cancelled'),
+          uploadKey: Value(null),
+          uploadPath: Value(null),
+          nextAttemptAt: Value(null),
+        ),
+      );
+    }
+    await (_db.update(_db.importBatches)..where((b) => b.id.equals(id))).write(
+      const ImportBatchesCompanion(
+        state: Value('cancelled'),
+        reason: Value('cancelled'),
+      ),
+    );
+    return (
+      items: open.length,
+      uploadPaths: [
+        for (final i in open)
+          if (i.uploadPath != null) i.uploadPath!,
+      ],
+    );
+  });
+
+  /// Takes the teardown of this account and stops every batch of it, in ONE
+  /// transaction ([cancelBatch] for each), so that no batch can still claim or
+  /// send while another one is being torn down. In the same transaction it
+  /// writes the fence of the sign-out into the scope row (`signing_out`), which
+  /// every write that makes new work reads again in its own transaction: a handle
+  /// opened before or after it, in this process or another, takes no batch, item
+  /// or landing folder until [endSignOut].
+  ///
+  /// One teardown runs per account. It is refused, and nothing is written, when
+  /// this handle was opened under an older epoch ([TeardownRefusal.stale]: the
+  /// account signed out and in again since) or when another teardown holds a
+  /// live lease ([TeardownRefusal.active]). A teardown whose lease ran out, or
+  /// that its owner released, is taken over. The caller renews its lease through
+  /// [holdTeardown] and releases it through [releaseTeardown].
+  Future<({Teardown? teardown, TeardownRefusal? refusal})> beginTeardown({
+    required DateTime now,
+    required Duration lease,
+    int? epoch,
+  }) => _txOwn(() async {
+    final row = await _db
+        .customSelect(
+          'SELECT epoch, teardown_owner, teardown_lease_at FROM import_scope',
+        )
+        .getSingle();
+    final current = row.read<int>('epoch');
+    if (current != _epoch || (epoch != null && current != epoch)) {
+      return (teardown: null, refusal: TeardownRefusal.stale);
+    }
+    final owner = row.read<String?>('teardown_owner');
+    final at = row.read<int?>('teardown_lease_at');
+    if (owner != null && at != null) {
+      // A clock moved back beyond the lease does not hold the account forever.
+      final age = (now.millisecondsSinceEpoch - at).abs();
+      if (age < lease.inMilliseconds) {
+        return (teardown: null, refusal: TeardownRefusal.active);
+      }
+    }
+    final token = _newTeardownToken();
+    await _db.customStatement(
+      'UPDATE import_scope SET signing_out = 1, teardown_owner = ?, '
+      'teardown_lease_at = ?',
+      [token, now.millisecondsSinceEpoch],
+    );
+    final stopped = <String, ({int items, List<String> uploadPaths})>{};
+    for (final b in await batches()) {
+      final one = await cancelBatch(b.id);
+      if (one != null) stopped[b.id] = one;
+    }
+    return (teardown: Teardown._(token, stopped), refusal: null);
+  });
+
+  /// Proves that [teardown] is still the owner's and renews its lease to [now].
+  /// False when it is not (another sign-out took it over, it ended, or the
+  /// account signed in again), and then nothing destructive may go on.
+  Future<bool> holdTeardown(String teardown, {required DateTime now}) =>
+      _txOwn(() async {
+        final held = await _db.customUpdate(
+          'UPDATE import_scope SET teardown_lease_at = ?1 '
+          'WHERE teardown_owner = ?2 AND epoch = ?3',
+          variables: [
+            Variable.withInt(now.millisecondsSinceEpoch),
+            Variable.withString(teardown),
+            Variable.withInt(_epoch),
+          ],
+        );
+        return held > 0;
+      });
+
+  /// Gives the teardown up without ending the sign-out (its cleanup did not
+  /// finish): the fence stays and the next sign-out takes over at once, without
+  /// waiting for the lease. Nothing happens if [teardown] is no longer the
+  /// owner's.
+  Future<void> releaseTeardown(String teardown) => _txOwn(
+    () => _db.customUpdate(
+      'UPDATE import_scope SET teardown_owner = NULL, teardown_lease_at = NULL '
+      'WHERE teardown_owner = ?1 AND epoch = ?2',
+      variables: [Variable.withString(teardown), Variable.withInt(_epoch)],
+    ),
+  );
+
+  static String _newTeardownToken() {
+    final random = Random.secure();
+    return [
+      for (var i = 0; i < 16; i++)
+        random.nextInt(256).toRadixString(16).padLeft(2, '0'),
+    ].join();
+  }
+
+  /// Deletes batch [id] and its items, only once it is `cancelled` (its staging
+  /// is gone). A batch in any other state is left alone. With [teardown] it runs
+  /// only while that teardown is still the owner's, else it throws
+  /// [ImportTeardownLost] and deletes nothing.
+  Future<void> forgetBatch(String id, {String? teardown}) {
+    Future<void> forget() async {
+      if (teardown != null) await _requireTeardown(teardown);
+      final owner = await batch(id);
+      if (owner == null || owner.state != 'cancelled') return;
+      await (_db.delete(
+        _db.importItems,
+      )..where((i) => i.batchId.equals(id))).go();
+      await (_db.delete(_db.importBatches)..where((b) => b.id.equals(id))).go();
+    }
+
+    // Without a token it is an ordinary write of this generation; with one it
+    // is the teardown's, checked by owner and epoch instead.
+    return teardown == null ? _tx(forget) : _txOwn(forget);
+  }
+
+  /// Deletes the landing folder records of this account (it signed out), only
+  /// while [teardown] is still the owner's: else it throws
+  /// [ImportTeardownLost] and deletes nothing.
+  Future<void> forgetLandingFolders(String teardown) => _txOwn(() async {
+    await _requireTeardown(teardown);
+    await (_db.delete(_db.landingFolders)..where(
+          (f) =>
+              f.server.equals(scope.server) & f.account.equals(scope.account),
+        ))
+        .go();
+  });
+
   /// The key for the rename-on-conflict create of [itemId].
   ///
   /// The first call draws and stores it; every later call, also after a
@@ -878,7 +1184,7 @@ final class ImportQueue {
   /// not check that the item is still the one a step began with: a step draws
   /// its key through [claimStep], which does.
   Future<String> renameKeyFor(String itemId) => _tx(() async {
-    final row = await _requireItem(itemId);
+    final row = await _requireLive(itemId);
     final existing = row.createKeyRename;
     if (existing != null) return existing;
     final key = await _freshKey(const {});
@@ -898,7 +1204,7 @@ final class ImportQueue {
   }) {
     if (!_hex64.hasMatch(blake3)) throw ArgumentError('blake3 is not hex');
     return _tx(() async {
-      final row = await _requireItem(itemId);
+      final row = await _requireLive(itemId);
       if (row.blake3 == null) {
         await _update(
           itemId,
@@ -947,7 +1253,10 @@ final class ImportQueue {
   }) {
     if (!_hex64.hasMatch(blake3)) throw ArgumentError('blake3 is not hex');
     return _tx(() async {
-      final row = await _requireItem(itemId);
+      final row = await _itemOrNull(itemId);
+      if (row == null || _ended(await batch(row.batchId))) {
+        return PlanWrite.stale;
+      }
       if (row.createKey != ifCreateKey) return PlanWrite.stale;
       if (row.blake3 == null) {
         await _update(
@@ -1004,7 +1313,10 @@ final class ImportQueue {
     required String ofItem,
     required String ofCreateKey,
   }) => _tx(() async {
-    final row = await _requireItem(itemId);
+    final row = await _itemOrNull(itemId);
+    if (row == null || _ended(await batch(row.batchId))) {
+      return PlanWrite.stale;
+    }
     if (row.createKey != ifCreateKey) return PlanWrite.stale;
     if (!_undecidedStates.contains(row.state)) return PlanWrite.alreadyDecided;
     if (row.blake3 != blake3) return PlanWrite.stale;
@@ -1040,18 +1352,19 @@ final class ImportQueue {
     required String ifCreateKey,
     required String assetId,
   }) => _tx(() async {
-    final row = await _requireItem(itemId);
+    final row = await _itemOrNull(itemId);
+    final batch = row == null ? null : await this.batch(row.batchId);
+    if (row == null || _ended(batch)) return PlanWrite.stale;
     if (row.createKey != ifCreateKey) return PlanWrite.stale;
     if (!const ['staged', 'hashing'].contains(row.state)) {
       return PlanWrite.alreadyDecided;
     }
-    final batch = await this.batch(row.batchId);
     await _update(
       itemId,
       ImportItemsCompanion(
         // A clip is not an album entry of its own (D9): it is never album work.
         state: Value(
-          batch?.albumId == null || row.part == 'motion'
+          batch!.albumId == null || row.part == 'motion'
               ? 'done'
               : 'adding_to_album',
         ),
@@ -1069,7 +1382,10 @@ final class ImportQueue {
     required String to,
     String? reason,
   }) => _tx(() async {
-    final row = await _requireItem(itemId);
+    final row = await _itemOrNull(itemId);
+    if (row == null || _ended(await batch(row.batchId))) {
+      return PlanWrite.stale;
+    }
     if (row.createKey != ifCreateKey) return PlanWrite.stale;
     if (!from.contains(row.state)) return PlanWrite.alreadyDecided;
     await _update(
@@ -1118,18 +1434,17 @@ final class ImportQueue {
     String? expectName,
     bool peek = false,
   }) => _tx(() async {
-    final row = await _requireItem(itemId);
+    final row = await _itemOrNull(itemId);
+    if (row == null) return const SendClaim._(SendClaimKind.stale);
     final owner = await batch(row.batchId);
-    if (!_sameItem(row, owner, identity) ||
+    if (_ended(owner) ||
+        !_sameItem(row, owner, identity) ||
         (body != null && expectName != null && row.displayName != expectName)) {
       return const SendClaim._(SendClaimKind.stale);
     }
     if (row.state != from) return const SendClaim._(SendClaimKind.notDue);
-    if (owner == null || owner.state == 'held') {
-      return SendClaim._(
-        SendClaimKind.blocked,
-        reason: owner?.reason ?? 'held',
-      );
+    if (owner!.state == 'held') {
+      return SendClaim._(SendClaimKind.blocked, reason: owner.reason);
     }
     final gate = _sendBlock(owner);
     if (gate != null) return SendClaim._(SendClaimKind.waiting, reason: gate);
@@ -1219,9 +1534,12 @@ final class ImportQueue {
     required StepIdentity identity,
     required String oldParent,
   }) => _tx(() async {
-    final row = await _requireItem(itemId);
+    final row = await _itemOrNull(itemId);
+    if (row == null) return null;
     final owner = await batch(row.batchId);
-    if (!_sameItem(row, owner, identity) || row.createParent != oldParent) {
+    if (_ended(owner) ||
+        !_sameItem(row, owner, identity) ||
+        row.createParent != oldParent) {
       return null;
     }
     final key = await _freshKey(const {});
@@ -1256,11 +1574,13 @@ final class ImportQueue {
 
   /// The account signed in again: every step of this account that waited for
   /// it may run, and the count of those is returned.
-  Future<int> resumeAfterSignIn() => _guard(
+  Future<int> resumeAfterSignIn() => _tx(
     () => _db.customUpdate(
       'UPDATE import_item SET reason = NULL WHERE reason = ?1 '
-      "AND state IN ('linking', 'uploading') AND batch_id IN "
-      '(SELECT id FROM import_batch WHERE server = ?2 AND account = ?3)',
+      "AND state IN ('linking', 'uploading', 'waiting_asset', "
+      "'adding_to_album') AND batch_id IN "
+      '(SELECT id FROM import_batch WHERE server = ?2 AND account = ?3 '
+      "AND state <> 'cancelled')",
       variables: [
         Variable.withString(signInWait),
         Variable.withString(scope.server),
@@ -1324,9 +1644,12 @@ final class ImportQueue {
     String itemId, {
     required StepIdentity identity,
   }) => _tx(() async {
-    final row = await _requireItem(itemId);
+    final row = await _itemOrNull(itemId);
+    if (row == null) return UploadSend.stale;
     final owner = await batch(row.batchId);
-    if (!_sameItem(row, owner, identity) || row.state != 'linking') {
+    if (_ended(owner) ||
+        !_sameItem(row, owner, identity) ||
+        row.state != 'linking') {
       return UploadSend.stale;
     }
     final held = row.blobMisses >= maxBlobMisses;
@@ -1408,7 +1731,7 @@ final class ImportQueue {
   /// item goes back to `linking`. The rename body is in play once its key
   /// exists.
   Future<void> retryUnconfirmed(String itemId) => _tx(() async {
-    final row = await _requireItem(itemId);
+    final row = await _requireLive(itemId);
     // A file that exists is never created again: an album hold (the item has
     // its `file_id`) is not an unconfirmed create.
     if (row.state != 'held' ||
@@ -1447,9 +1770,12 @@ final class ImportQueue {
     )
     change,
   }) => _tx(() async {
-    final row = await _requireItem(itemId);
+    final row = await _itemOrNull(itemId);
+    if (row == null) return PlanWrite.stale;
     final owner = await batch(row.batchId);
-    if (!_sameItem(row, owner, identity)) return PlanWrite.stale;
+    if (_ended(owner) || !_sameItem(row, owner, identity)) {
+      return PlanWrite.stale;
+    }
     if (!from.contains(row.state)) return PlanWrite.alreadyDecided;
     await _update(itemId, change(row, owner));
     return PlanWrite.applied;
@@ -1468,7 +1794,7 @@ final class ImportQueue {
   /// back to `staged` with its hash kept, and the next plan elects a new
   /// representative.
   Future<void> restage(String itemId, {required int size}) => _tx(() async {
-    final old = await _requireItem(itemId);
+    final old = await _requireLive(itemId);
     final createKey = await _freshKey(const {});
     final addKey = await _freshKey({createKey});
     await _update(
@@ -1536,7 +1862,7 @@ final class ImportQueue {
   /// Gives [itemId] a new key for the album add, for a changed destination (a
   /// new album). Nothing else of the row changes. Returns the new key.
   Future<String> replaceAddKey(String itemId) => _tx(() async {
-    await _requireItem(itemId);
+    await _requireLive(itemId);
     return _replaceAddKey(itemId);
   });
 
@@ -1566,6 +1892,7 @@ final class ImportQueue {
   }) => _tx(() async {
     final batch =
         await this.batch(batchId) ?? (throw const ImportUnknownBatch());
+    if (_ended(batch)) throw const ImportBatchCancelled();
     if (batch.albumId == albumId) return;
     await (_db.update(
       _db.importBatches,
@@ -1589,7 +1916,7 @@ final class ImportQueue {
     required CreateBody body,
     required CreateKeyReplacement reason,
   }) => _tx(() async {
-    await _requireItem(itemId);
+    await _requireLive(itemId);
     final key = await _freshKey(const {});
     final rename = body == CreateBody.rename;
     await _update(
@@ -1645,7 +1972,10 @@ final class ImportQueue {
         await (_db.select(_db.importItems)
               ..where((i) => i.createKey.equals(createKey) & _ownItem(i)))
             .getSingleOrNull();
-    if (row == null || row.blake3 != blake3 || row.size != size) {
+    if (row == null ||
+        _ended(await batch(row.batchId)) ||
+        row.blake3 != blake3 ||
+        row.size != size) {
       throw const ImportUploadStateMismatch();
     }
     if (key != row.uploadKey && await _keyInUse(key)) {
@@ -1665,7 +1995,7 @@ final class ImportQueue {
         await (_db.select(_db.importItems)
               ..where((i) => i.createKey.equals(createKey) & _ownItem(i)))
             .getSingleOrNull();
-    if (row == null) return;
+    if (row == null || _ended(await batch(row.batchId))) return;
     await _update(
       row.id,
       const ImportItemsCompanion(
@@ -1685,14 +2015,15 @@ final class ImportQueue {
     required DateTime now,
   }) async {
     if (owner != scope) throw const ImportScopeMismatch();
-    await _guard(
-      () => _upsertLandingFolder(
+    await _txOwn(() async {
+      await _requireOpen();
+      await _upsertLandingFolder(
         householdId: householdId,
         folderId: folderId,
         name: name,
         now: now,
-      ),
-    );
+      );
+    });
   }
 
   Future<void> _upsertLandingFolder({
@@ -1745,10 +2076,12 @@ final class ImportQueue {
     required String folderId,
     required String name,
     required DateTime now,
-  }) => _tx(() async {
+  }) => _txOwn(() async {
+    // Nothing is recorded while the account signs out, through any handle.
+    if (await _fenced()) return 'signing_out';
     final owner = await batch(batchId);
     if (owner == null) return 'batch_unknown';
-    if (owner.state == 'cancelled') return 'cancelled';
+    if (_ended(owner)) return 'cancelled';
     final block = _sendBlock(owner);
     if (block != null) return block;
     final recorded = await landingFolder(owner.householdId);
@@ -1865,9 +2198,10 @@ final class ImportQueue {
   });
 
   /// Whether [batch] is held for a reason the landing-folder check did not put
-  /// there, which the check must neither replace nor lift.
+  /// there, or was cancelled: the check must neither replace nor lift it.
   static bool _holdsForAnotherReason(ImportBatchRow batch) =>
-      batch.state == 'held' && !landingFolderHolds.contains(batch.reason);
+      batch.state == 'cancelled' ||
+      (batch.state == 'held' && !landingFolderHolds.contains(batch.reason));
 
   /// The reasons the landing-folder check holds a batch for.
   static const landingFolderHolds = {
@@ -1912,7 +2246,8 @@ final class ImportQueue {
     required bool shared,
     required DateTime now,
   }) => _tx(() async {
-    await batch(batchId) ?? (throw const ImportUnknownBatch());
+    final owner = await batch(batchId) ?? (throw const ImportUnknownBatch());
+    if (_ended(owner)) throw const ImportBatchCancelled();
     await (_db.update(
       _db.importBatches,
     )..where((b) => b.id.equals(batchId) & _ownBatch(b))).write(
@@ -2006,10 +2341,12 @@ final class ImportQueue {
     required DateTime now,
     bool wake = false,
   }) => _tx(() async {
-    final row = await _requireItem(itemId);
+    final row = await _itemOrNull(itemId);
+    if (row == null) return const AlbumClaim._(SendClaimKind.stale);
     final owner = await batch(row.batchId);
     final current = AlbumIdentity.of(row, owner);
-    if (current.addKey != identity.addKey ||
+    if (_ended(owner) ||
+        current.addKey != identity.addKey ||
         current.albumId != identity.albumId ||
         current.createKey != identity.createKey ||
         identity.albumId == null) {
@@ -2018,11 +2355,8 @@ final class ImportQueue {
     if (!_albumStates.contains(row.state)) {
       return const AlbumClaim._(SendClaimKind.notDue);
     }
-    if (owner == null || owner.state == 'held') {
-      return AlbumClaim._(
-        SendClaimKind.blocked,
-        reason: owner?.reason ?? 'held',
-      );
+    if (owner!.state == 'held') {
+      return AlbumClaim._(SendClaimKind.blocked, reason: owner.reason);
     }
     final gate = _sendBlock(owner);
     if (gate != null) return AlbumClaim._(SendClaimKind.waiting, reason: gate);
@@ -2184,10 +2518,12 @@ final class ImportQueue {
     required List<String> from,
     required ImportItemsCompanion Function(ImportItemRow row) change,
   }) => _tx(() async {
-    final row = await _requireItem(itemId);
+    final row = await _itemOrNull(itemId);
+    if (row == null) return PlanWrite.stale;
     final owner = await batch(row.batchId);
     final current = AlbumIdentity.of(row, owner);
-    if (current.addKey != identity.addKey ||
+    if (_ended(owner) ||
+        current.addKey != identity.addKey ||
         current.albumId != identity.albumId ||
         current.createKey != identity.createKey) {
       return PlanWrite.stale;
@@ -2195,7 +2531,7 @@ final class ImportQueue {
     if (!from.contains(row.state) || !at.matches(row)) {
       return PlanWrite.alreadyDecided;
     }
-    if (owner == null || owner.state == 'held') return PlanWrite.alreadyDecided;
+    if (owner!.state == 'held') return PlanWrite.alreadyDecided;
     await _update(itemId, change(row));
     return PlanWrite.applied;
   });
@@ -2230,6 +2566,18 @@ final class ImportQueue {
     _db.importItems,
   )..where((i) => i.id.equals(id) & _ownItem(i))).write(values);
 
+  Future<ImportItemRow?> _itemOrNull(String id) => (_db.select(
+    _db.importItems,
+  )..where((i) => i.id.equals(id) & _ownItem(i))).getSingleOrNull();
+
+  // The item, for a write that has no answer for a stale caller: unknown when
+  // it is gone, cancelled when its batch was cancelled.
+  Future<ImportItemRow> _requireLive(String id) async {
+    final row = await _requireItem(id);
+    if (_ended(await batch(row.batchId))) throw const ImportBatchCancelled();
+    return row;
+  }
+
   Future<ImportItemRow> _requireItem(String id) async =>
       await (_db.select(
         _db.importItems,
@@ -2256,8 +2604,37 @@ final class ImportQueue {
               .get())
           .isNotEmpty;
 
-  Future<T> _tx<T>(Future<T> Function() body) =>
+  // Every write of the queue is one of these: it reads the scope row first and
+  // refuses, before it touches a row, a handle of another generation of the
+  // account (a batch or item id may be the new session's by now).
+  //
+  // [epoch] is the generation the CALLER was bound to (a staging area, a
+  // cancellation): the row must be on it too, in this same transaction. The
+  // handle's own epoch is not enough for that, because
+  // [recoverAfterSignIn] moves it on the same handle, so a call queued before
+  // a recovery would run after it under the new epoch.
+  Future<T> _tx<T>(Future<T> Function() body, {int? epoch}) => _guard(
+    () => _db.transaction(() async {
+      await _requireGeneration(epoch);
+      return body();
+    }),
+  );
+
+  // For the writes that check the generation themselves and answer in their
+  // own terms: new work (the fence), the teardown (owner and epoch) and the
+  // explicit recovery.
+  Future<T> _txOwn<T>(Future<T> Function() body) =>
       _guard(() => _db.transaction(body));
+
+  Future<void> _requireGeneration([int? bound]) async {
+    final row = await _db
+        .customSelect('SELECT epoch FROM import_scope')
+        .getSingle();
+    final current = row.read<int>('epoch');
+    if (current != _epoch || (bound != null && current != bound)) {
+      throw const ImportStaleGeneration();
+    }
+  }
 
   Future<T> _guard<T>(Future<T> Function() write) =>
       _mapDriverErrors(write, (type) => ImportWriteFailed(causeType: type));

@@ -228,6 +228,9 @@ final class LandingFolders {
   Future<LandingOutcome?> _otherHold(String batchId) async {
     final current =
         await queue.batch(batchId) ?? (throw const ImportUnknownBatch());
+    if (current.state == 'cancelled') {
+      return const LandingOutcome._notApplied('cancelled');
+    }
     if (current.state != 'held' ||
         ImportQueue.landingFolderHolds.contains(current.reason)) {
       return null;
