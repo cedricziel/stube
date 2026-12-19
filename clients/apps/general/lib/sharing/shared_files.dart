@@ -138,7 +138,8 @@ final class PlatformSharedFiles implements SharedFilesSource {
 
 /// A share the person has not reviewed yet.
 final class SharedFilesOffer {
-  const SharedFilesOffer._(this.source, this.announcement);
+  /// An offer of the share [announcement] describes, held by [source].
+  const SharedFilesOffer(this.source, this.announcement);
 
   /// Where the files are, until the share is discarded.
   final SharedFilesSource source;
@@ -182,7 +183,7 @@ final class SharedFilesInbox extends ChangeNotifier {
       await source.discard();
       return;
     }
-    _offer = SharedFilesOffer._(source, announcement);
+    _offer = SharedFilesOffer(source, announcement);
     notifyListeners();
   }
 
