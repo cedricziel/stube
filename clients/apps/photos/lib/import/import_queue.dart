@@ -360,6 +360,77 @@ final class ImportQueue {
     )..where((i) => i.id.equals(id) & _ownItem(i))).getSingleOrNull(),
   );
 
+  /// The parts of group [groupId] in [batchId], in the order they were added.
+  Future<List<ImportItemRow>> groupItems(String batchId, String groupId) =>
+      _read(
+        () =>
+            (_db.select(_db.importItems)
+                  ..where(
+                    (i) =>
+                        i.batchId.equals(batchId) &
+                        i.groupId.equals(groupId) &
+                        _ownItem(i),
+                  )
+                  ..orderBy([(i) => OrderingTerm.asc(i.rowId)]))
+                .get(),
+      );
+
+  /// Renames the parts [names] (item id to file name) of a group, only those
+  /// that have not had a create claimed and are not finished: a name is part of
+  /// the create body and a body is fixed once it is sent. Returns the ids that
+  /// were renamed.
+  Future<List<String>> renameUnsentParts(Map<String, String> names) => _tx(
+    () async {
+      final renamed = <String>[];
+      for (final e in names.entries) {
+        final row = await item(e.key);
+        if (row == null ||
+            row.createParent != null ||
+            row.createKeyRename != null ||
+            !const [
+              'staged',
+              'hashing',
+              'waiting_network',
+              'uploading',
+              'linking',
+            ].contains(row.state)) {
+          continue;
+        }
+        await _update(e.key, ImportItemsCompanion(displayName: Value(e.value)));
+        renamed.add(e.key);
+      }
+      return renamed;
+    },
+  );
+
+  /// The person asked to retry [itemId]: an item that is `held` or `failed`
+  /// goes on from its own step. One the app could not confirm at the link
+  /// (`unconfirmed`) takes a new create key once ([retryUnconfirmed]); any other
+  /// goes back to `uploading` when it has its hash (the upload step finds out
+  /// whether the server already holds the bytes), else to `staged`. An item
+  /// that already has its Files entry, or is not held or failed, is left alone.
+  /// Returns whether the item was moved.
+  Future<bool> retryPart(String itemId) => _tx(() async {
+    final row = await _requireItem(itemId);
+    if (!const ['held', 'failed'].contains(row.state) || row.fileId != null) {
+      return false;
+    }
+    if (row.state == 'held' && row.reason == 'unconfirmed') {
+      await retryUnconfirmed(itemId);
+      return true;
+    }
+    await _update(
+      itemId,
+      ImportItemsCompanion(
+        state: Value(row.blake3 == null ? 'staged' : 'uploading'),
+        reason: const Value(null),
+        attempts: const Value(0),
+        nextAttemptAt: const Value(null),
+      ),
+    );
+    return true;
+  });
+
   /// The items of [batchId], in the order they were added.
   Future<List<ImportItemRow>> items(String batchId) => _read(
     () =>
@@ -629,13 +700,15 @@ final class ImportQueue {
   /// were claimed for. Only then does a claim say [SendClaimKind.go], and for a
   /// create it records the folder the body is addressed to and draws the rename
   /// key when the body needs one. Every request of a step, follow-ups included,
-  /// is claimed again.
+  /// is claimed again. With [peek] it only says whether the request would go
+  /// and writes nothing.
   Future<SendClaim> claimStep(
     String itemId, {
     required StepIdentity identity,
     required String from,
     required DateTime now,
     CreateBody? body,
+    bool peek = false,
   }) => _tx(() async {
     final row = await _requireItem(itemId);
     final owner = await batch(row.batchId);
@@ -672,10 +745,28 @@ final class ImportQueue {
       );
     }
     if (body == null) return const SendClaim._(SendClaimKind.go);
+    if (row.part == 'still' && row.groupId != null) {
+      // The still's ingestion looks for its clip, so the clip is linked first;
+      // a clip that needs the person no longer holds the still back (D9).
+      final motion =
+          await (_db.select(_db.importItems)..where(
+                (i) =>
+                    i.batchId.equals(row.batchId) &
+                    i.groupId.equals(row.groupId!) &
+                    i.part.equals('motion') &
+                    _ownItem(i),
+              ))
+              .getSingleOrNull();
+      if (motion != null && _beforeLinked.contains(motion.state)) {
+        return const SendClaim._(SendClaimKind.waiting, reason: 'motion_first');
+      }
+    }
     final claimed = row.createParent;
     if (claimed != null && claimed != identity.folder) {
       return SendClaim._(SendClaimKind.reconcile, oldParent: claimed);
     }
+    // A peek only asks whether a send would go, and writes nothing.
+    if (peek) return const SendClaim._(SendClaimKind.go);
     var key = body == CreateBody.fail ? row.createKey : row.createKeyRename;
     if (key == null) {
       key = await _freshKey(const {});
@@ -722,6 +813,16 @@ final class ImportQueue {
     return identity.withKeys(key);
   });
 
+  // The states in which an item has not got its Files entry and may still get
+  // one without the person.
+  static const _beforeLinked = {
+    'staged',
+    'hashing',
+    'waiting_network',
+    'uploading',
+    'linking',
+  };
+
   /// The reason an item waits for the account to sign in again.
   static const signInWait = 'sign_in_required';
 
@@ -754,7 +855,13 @@ final class ImportQueue {
     identity: identity,
     from: const ['linking'],
     change: (row, batch) => ImportItemsCompanion(
-      state: Value(batch?.albumId == null ? 'done' : 'waiting_asset'),
+      // A clip is not an album entry of its own: only a single item and the
+      // still of a Live Photo wait for their asset.
+      state: Value(
+        batch?.albumId == null || row.part == 'motion'
+            ? 'done'
+            : 'waiting_asset',
+      ),
       reason: const Value(null),
       fileId: Value(fileId),
       nextAttemptAt: const Value(null),

@@ -213,6 +213,16 @@ The app never decodes or re-encodes a media file. Metadata, including GPS, is ex
 - Link order: the motion part first, then the still, so the still's ingestion finds its clip. The album add names the still's asset only; a clip is not an album entry of its own. If the server leaves the two unpaired, both are still in the library as two items and the group is `done`.
 - Dedupe is per part: a part whose hash is already in the library is not imported again; the missing part alone is.
 
+**How groups are recorded (group 2.4).** `ImportGroups` reads a group as the rows that share `group_id`; nothing else links the parts.
+
+- *Shared suffix.* Before the first create of a group is claimed, the linker reads the landing folder once and, when any part's name is taken, renames every unsent part to the smallest ` (n)` (n from 2) that is free for all of them (`renameUnsentParts`). The read happens only after a peek claim says the step would go, so a held batch, a parked item or a waiting still reads nothing. Once any part has a claimed or linked create, the names are fixed: a body is fixed once it is sent, and a later conflict falls back to the per-part rename of D5.
+- *Clip first.* `claimStep` makes a still wait with the reason `motion_first` while its clip is anywhere before `linking` is finished (`staged` to `linking`). A clip that is `held`, `skipped`, `failed` or `done` no longer holds the still back, so a clip that needs the person does not strand the still.
+- *Clip is not an album entry.* `recordLinked` sends a clip to `done` even in an album batch; only a single item and a still go to `waiting_asset`. `albumTargets` is the list the album add (2.5) works through: every item but the clips.
+- *Retry.* `retryPart` moves one `held` or `failed` part that has no `file_id` back to its own step (`uploading` once it has its hash, else `staged`; `unconfirmed` keeps its one-time key replacement). A part that is `done` or running is not touched, so nothing finished is uploaded again. `ImportGroups.retry` applies it to each part.
+- *Done.* `GroupStatus.isDone` holds when every part is `done`, whether or not the server paired them.
+
+Spec amendment (2.4): D9 said a retry "skips the finished part (its `file_id` or upload completion is stored)". The queue already gives each part its own state, so the retry works on state alone: a finished part is simply not in a state `retryPart` moves.
+
 ### D10: Network, scheduling and the dependency on `mobile-apps`
 
 **Network policy.** A manual share does not get to spend mobile data silently. It follows the backup default from `mobile-apps` D7: Wi-Fi only, a metered Wi-Fi network counts as cellular, roaming never uploads, Low Data Mode and Android Data Saver wait. The sheet shows the batch's total size and, when the current network is not allowed, offers "Upload over mobile data for this share" as an explicit, per-share opt-in. When the backup policy settings of `mobile-apps` group 14 exist, a global opt-in there is honoured as the default and the per-share choice still overrides it for that share. Until then (the settings are unbuilt: no network-policy code exists under `clients/`) group 2 carries a minimal check with the same defaults and the per-share flag.

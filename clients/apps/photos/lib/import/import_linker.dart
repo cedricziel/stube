@@ -3,6 +3,7 @@ import 'dart:math';
 import 'package:stube_core/upload.dart';
 
 import 'files_links.dart';
+import 'import_groups.dart';
 import 'import_queue.dart';
 import 'landing_folder.dart';
 import 'remote_access.dart';
@@ -118,7 +119,7 @@ final class _Run {
   _Run(this.linker, this.item, this.identity, this.folder, this.blake3);
 
   final ImportLinker linker;
-  final ImportItemRow item;
+  ImportItemRow item;
   final String folder;
   final String blake3;
 
@@ -132,10 +133,51 @@ final class _Run {
   static const _stale = LinkOutcome(LinkResult.stale);
 
   Future<LinkOutcome> start() async {
+    final planned = await _planGroupNames();
+    if (planned != null) return planned;
     // Once the rename body has a key it is the body in play: the fail body was
     // answered with a conflict that the rename resolves.
     final rename = item.createKeyRename != null;
     return _send(rename ? OnConflict.rename : OnConflict.fail);
+  }
+
+  // A Live Photo's parts keep the same stem: when a name of the group is taken
+  // in the landing folder, every part takes the same ` (n)` suffix, decided
+  // once, before the first part is sent (D9). A part that is already claimed
+  // fixes the names: a body is fixed once it is sent.
+  Future<LinkOutcome?> _planGroupNames() async {
+    final groupId = item.groupId;
+    if (groupId == null) return null;
+    final parts = await queue.groupItems(item.batchId, groupId);
+    if (parts.any((p) => p.createParent != null || p.fileId != null)) {
+      return null;
+    }
+    // Nothing is read for a step that would not go: the claim says so first.
+    final peek = await queue.claimStep(
+      item.id,
+      identity: identity,
+      from: 'linking',
+      now: linker._now(),
+      body: item.createKeyRename == null ? CreateBody.fail : CreateBody.rename,
+      peek: true,
+    );
+    if (peek.kind != SendClaimKind.go) return null;
+    final List<LinkedNode> children;
+    try {
+      children = await files.children(folder);
+    } on RemoteAccessDenied {
+      return _hold('access');
+    } on RemoteFailure {
+      return _retry('unavailable');
+    }
+    final renamed = sharedSuffixNames(
+      {for (final p in parts) p.id: p.displayName},
+      {for (final c in children) c.name},
+    );
+    if (renamed == null) return null;
+    await queue.renameUnsentParts(renamed);
+    item = await queue.item(item.id) ?? item;
+    return null;
   }
 
   Future<LinkOutcome> _send(OnConflict mode) async {
