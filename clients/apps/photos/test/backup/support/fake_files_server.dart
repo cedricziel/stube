@@ -98,12 +98,16 @@ class FakeFilesServer {
   FakeNode addFolder(String name, {required String parent}) =>
       _add(kind: 'folder', name: name, parent: parent);
 
+  /// A plain JSON answer for [FakeFilesServer.intercept].
+  http.StreamedResponse answer(int status, Object body) => _json(status, body);
+
   /// A problem answer for [FakeFilesServer.intercept].
   http.StreamedResponse refuse(
     int status,
     String type, {
     Map<String, String> headers = const {},
-  }) => _problem(status, type, headers: headers);
+    Map<String, Object?> extra = const {},
+  }) => _problem(status, type, headers: headers, extra: extra);
 
   /// The live files under [parent].
   List<FakeNode> filesIn(String parent) => [
@@ -233,7 +237,7 @@ class FakeFilesServer {
     if (key != null && _stored.containsKey(key)) {
       final (sentBody, status, stored) = _stored[key]!;
       if (sentBody != fingerprint) {
-        return _problem(422, 'urn:stube:problem:idempotency-key-reuse');
+        return _problem(422, 'urn:stube:problem:idempotency-key-reused');
       }
       return _json(
         status,

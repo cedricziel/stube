@@ -7,6 +7,7 @@ import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:photos/backup/backup_ledger.dart';
+import 'package:photos/backup/backup_problem.dart' show StorageScope;
 import 'package:photos/backup/files_target.dart';
 import 'package:photos/backup/upload_pipeline.dart';
 import 'package:stube_api/stube_api.dart' show StubeClient;
@@ -262,6 +263,211 @@ void main() {
     });
   });
 
+  group('a request that is not this device\'s or not what it seems', () {
+    test('a_request_of_another_device_is_refused_before_any_io', () async {
+      final foreign = LinkRequest(
+        key: const AssetKey(
+          deviceId: 'dev-2',
+          localId: 'media/1',
+          resource: 'photo',
+        ),
+        name: 'IMG_1.jpg',
+        blake3: _hash,
+        size: 10,
+        modifiedAt: DateTime.utc(2026, 2, 3),
+      );
+
+      await expectLater(target().link(foreign), throwsArgumentError);
+
+      expect(server.seen, isEmpty);
+      expect(await storedFolder(), isNull);
+    });
+
+    test(
+      'the_same_bytes_with_a_new_modified_time_are_another_request_not_a_422',
+      () async {
+        final first = await target().link(request());
+        final second = await target().link(
+          LinkRequest(
+            key: _key(1),
+            name: 'IMG_1.jpg',
+            blake3: _hash,
+            size: 10,
+            modifiedAt: DateTime.utc(2026, 2, 9),
+          ),
+        );
+
+        expect(first, isA<Linked>());
+        expect(
+          second,
+          isA<Linked>().having(
+            (l) => l.fileId,
+            'the file already there',
+            (first as Linked).fileId,
+          ),
+        );
+        final keys = {
+          for (final p in server.requests('POST', '/api/files/v1/files'))
+            if (p.body!['on_conflict'] == 'fail') p.headers['idempotency-key'],
+        };
+        expect(keys, hasLength(2));
+      },
+    );
+
+    test('a_404_on_the_rename_request_is_the_same_deleted_folder', () async {
+      final folder = _ensure(server);
+      server.addFile('IMG_1.jpg', _other, parent: folder.id);
+      server.intercept = (r) {
+        if (r.body?['on_conflict'] == 'rename') server.delete(folder);
+        return null;
+      };
+
+      final result = await target().link(request());
+
+      expect(
+        result,
+        isA<LinkPaused>().having(
+          (p) => p.reason,
+          'reason',
+          'backup-folder-deleted',
+        ),
+      );
+    });
+  });
+
+  group('answers that cannot be trusted fail closed', () {
+    const unexpected = 'files-unexpected-answer';
+    Matcher paused(String reason) =>
+        isA<LinkPaused>().having((p) => p.reason, 'reason', reason);
+    const goodId = 'stube:files:file:00000000-0000-4000-8000-000000000042';
+
+    final bad = <String, Object>{
+      'an_empty_object': {},
+      'a_list': [1],
+      'a_folder_id_for_a_file': {
+        'id': 'stube:files:folder:00000000-0000-4000-8000-000000000042',
+        'kind': 'file',
+        'name': 'IMG_1.jpg',
+        'blake3': _hash,
+      },
+      'an_id_that_is_not_a_global_id': {
+        'id': 'file-42',
+        'kind': 'file',
+        'name': 'IMG_1.jpg',
+        'blake3': _hash,
+      },
+      'other_content_than_asked': {
+        'id': goodId,
+        'kind': 'file',
+        'name': 'IMG_1.jpg',
+        'blake3': _other,
+      },
+      'no_name': {'id': goodId, 'kind': 'file', 'blake3': _hash},
+    };
+    for (final entry in bad.entries) {
+      test('a_201_with_${entry.key}_is_not_a_link', () async {
+        await target().link(request());
+        server.intercept = (r) => r.path == '/api/files/v1/files'
+            ? server.answer(201, entry.value)
+            : null;
+
+        final result = await target().link(request(id: 2, name: 'IMG_2.jpg'));
+
+        expect(result, paused(unexpected));
+      });
+    }
+
+    test('a_folder_answer_that_is_not_a_folder_is_not_recorded', () async {
+      server.intercept = (r) => r.path == '/api/files/v1/folders'
+          ? server.answer(200, {
+              'id': 'stube:files:file:00000000-0000-4000-8000-000000000042',
+              'kind': 'file',
+              'name': 'Pixel 8',
+            })
+          : null;
+
+      final result = await target().link(request());
+
+      expect(result, paused(unexpected));
+      expect(await storedFolder(), isNull);
+      expect(server.requests('POST', '/api/files/v1/files'), isEmpty);
+    });
+
+    Future<LinkResult> conflictWith(Object? existing) {
+      final folder = _ensure(server);
+      server.addFile('IMG_1.jpg', _hash, parent: folder.id);
+      server.intercept = (r) => r.path == '/api/files/v1/files'
+          ? server.refuse(
+              409,
+              'urn:stube:problem:files:name-conflict',
+              extra: {'existing': existing},
+            )
+          : null;
+      return target().link(request());
+    }
+
+    for (final existing in <Object?>[
+      null,
+      7,
+      'IMG_1.jpg',
+      'stube:photos:asset:1',
+      'stube:files:file:nope',
+    ]) {
+      test(
+        'a_conflict_naming_${existing}_as_existing_is_not_guessed_at',
+        () async {
+          final result = await conflictWith(existing);
+
+          expect(result, paused(unexpected));
+          expect(
+            server
+                .requests('POST', '/api/files/v1/files')
+                .every((r) => r.body!['on_conflict'] == 'fail'),
+            isTrue,
+            reason: 'no rename and no link on a guess',
+          );
+        },
+      );
+    }
+
+    test(
+      'a_sibling_that_answers_as_another_node_is_not_the_same_file',
+      () async {
+        final folder = _ensure(server);
+        final there = server.addFile('IMG_1.jpg', _hash, parent: folder.id);
+        server.intercept = (r) =>
+            r.method == 'GET' && r.path.startsWith('/api/files/v1/nodes/')
+            ? server.answer(200, {
+                'id': goodId,
+                'kind': 'file',
+                'name': 'IMG_1.jpg',
+                'blake3': _hash,
+              })
+            : null;
+
+        final result = await target().link(request());
+
+        expect(there.live, isTrue);
+        expect(result, paused(unexpected));
+      },
+    );
+
+    test('a_sibling_that_is_gone_by_the_time_it_is_read_is_a_retry', () async {
+      final folder = _ensure(server);
+      final there = server.addFile('IMG_1.jpg', _hash, parent: folder.id);
+      server.intercept = (r) {
+        if (r.method == 'GET' && r.path.startsWith('/api/files/v1/nodes/')) {
+          server.delete(there);
+        }
+        return null;
+      };
+
+      final result = await target().link(request());
+
+      expect(result, isA<LinkLater>());
+    });
+  });
+
   group('what the refusals mean for the backup', () {
     test('deleted_device_folder_pauses_backup', () async {
       await target().link(request());
@@ -348,6 +554,41 @@ void main() {
       expect(
         result,
         isA<LinkPaused>().having((p) => p.reason, 'reason', 'sign-in-required'),
+      );
+    });
+
+    test('a_request_still_in_flight_is_retried_under_the_same_key', () async {
+      await target().link(request());
+      server.intercept = (r) => r.path == '/api/files/v1/files'
+          ? server.refuse(409, 'urn:stube:problem:conflict')
+          : null;
+
+      final result = await target().link(request(id: 2, name: 'IMG_2.jpg'));
+
+      expect(result, isA<LinkLater>().having((l) => l.wait, 'wait', isNull));
+      final posts = server.requests('POST', '/api/files/v1/files').skip(1);
+      expect({
+        for (final p in posts) p.headers['idempotency-key'],
+      }, hasLength(1));
+    });
+
+    test('a_full_store_pauses_with_its_scope_and_the_recheck', () async {
+      await target().link(request());
+      server.intercept = (r) => r.path == '/api/files/v1/files'
+          ? server.refuse(
+              507,
+              'urn:stube:problem:insufficient-storage',
+              extra: {'scope': 'household'},
+            )
+          : null;
+
+      final result = await target().link(request(id: 2, name: 'IMG_2.jpg'));
+
+      expect(
+        result,
+        isA<LinkStorageFull>()
+            .having((l) => l.scope, 'scope', StorageScope.household)
+            .having((l) => l.recheckAfter, 'recheck', const Duration(hours: 6)),
       );
     });
 
