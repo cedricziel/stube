@@ -20,10 +20,12 @@ final class World {
   StagingArea area(
     AccountScope scope, {
     StagingBounds bounds = const StagingBounds(),
+    int epoch = 0,
   }) => StagingArea(
     root: root,
     scope: scope,
     bounds: bounds,
+    epoch: epoch,
     now: () => now,
     freeSpace: () async => free - _written(),
   );

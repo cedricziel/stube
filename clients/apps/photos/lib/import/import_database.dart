@@ -236,6 +236,27 @@ class ImportScopes extends Table {
   /// The account's id on [server].
   TextColumn get account => text()();
 
+  /// Set, in the transaction that stops every batch, while the account signs
+  /// out: no handle on this file takes a new batch, item or landing folder
+  /// until the sign-out has finished or the account signed in again.
+  BoolColumn get signingOut => boolean().withDefault(const Constant(false))();
+
+  /// Advanced when a sign-out ends or the account signs in again: a handle
+  /// opened under an older epoch never writes again, so none revives silently.
+  IntColumn get epoch => integer().withDefault(const Constant(0))();
+
+  /// The one sign-out that is tearing the account down, by token. Taken in the
+  /// transaction that sets [signingOut], cleared when the sign-out ends or gives
+  /// up. Every destructive step of the teardown, and the end of the sign-out,
+  /// run only while this is still the caller's token, so a second sign-out, a
+  /// sign-in or a handle from before cannot undo or repeat it.
+  TextColumn get teardownOwner => text().nullable()();
+
+  /// When the owner last proved it was alive (milliseconds since the Unix epoch).
+  /// A teardown whose lease ran out was cut off (a crash): another sign-out may
+  /// take it over and finish it.
+  IntColumn get teardownLeaseAt => integer().nullable()();
+
   @override
   Set<Column<Object>> get primaryKey => {id};
 }

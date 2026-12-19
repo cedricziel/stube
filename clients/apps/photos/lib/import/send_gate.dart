@@ -38,6 +38,17 @@ final class SendDenied implements Exception {
   String toString() => 'SendDenied($reason)';
 }
 
+/// The reasons that say the session is not the batch's: a request of any kind
+/// (an abort included) must not be made under it. The network reasons are not
+/// among them: a tiny cleanup request may go where an upload may not.
+const Set<String> sessionBlocks = {
+  'account_mismatch',
+  'household_mismatch',
+  'no_conditions',
+  'conditions_unavailable',
+  'batch_unknown',
+};
+
 /// Reads the conditions now, synchronously: the claim that asks is inside a
 /// transaction and the answer must be the one it acts on.
 typedef SendConditionsReader = SendConditions Function();
