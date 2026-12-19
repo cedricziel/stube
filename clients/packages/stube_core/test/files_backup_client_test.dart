@@ -152,6 +152,80 @@ void main() {
     expect(seen.single.headers['if-match'], '*');
   });
 
+  group('the home root', () {
+    const home = 'stube:files:folder:00000000-0000-4000-8000-0000000000b0';
+    const shared = 'stube:files:folder:00000000-0000-4000-8000-0000000000b1';
+    Map<String, Object?> space(String kind, String root) => {
+      'id': '00000000-0000-4000-8000-0000000000c0',
+      'kind': kind,
+      'name': kind == 'home' ? null : 'Family',
+      'root': root,
+      'state': 's',
+    };
+
+    test('is_the_root_of_the_one_space_of_kind_home', () async {
+      answer = {
+        'items': [
+          space('shared', shared),
+          space('home', home),
+          space('orphaned', shared),
+        ],
+      };
+
+      expect(await client().homeRoot(), home);
+      expect(seen.single.method, 'GET');
+      expect(seen.single.url.path, '/api/files/v1/spaces');
+      expect(
+        seen.single.url.query,
+        isEmpty,
+        reason: 'the listing is not paged',
+      );
+    });
+
+    group('is malformed when', () {
+      final bad = <String, Object?>{
+        'not_an_object': [1],
+        'no_items': <String, Object?>{},
+        'no_home_space': {
+          'items': [space('shared', shared)],
+        },
+        'two_home_spaces': {
+          'items': [space('home', home), space('home', shared)],
+        },
+        'a_root_that_is_not_a_folder_id': {
+          'items': [space('home', _file)],
+        },
+        'a_root_that_is_not_text': {
+          'items': [space('home', '1')..['root'] = 1],
+        },
+        'an_item_that_is_not_an_object': {
+          'items': [1],
+        },
+      };
+      bad.forEach((name, body) {
+        test(name, () async {
+          answer = body;
+
+          await expectLater(
+            client().homeRoot(),
+            throwsA(isA<FilesAnswerMalformed>()),
+          );
+        });
+      });
+    });
+
+    test('a_refusal_is_a_problem', () async {
+      status = 403;
+      answer = {
+        'type': 'urn:stube:problem:forbidden',
+        'title': 't',
+        'status': 403,
+      };
+
+      await expectLater(client().homeRoot(), throwsA(isA<StubeProblem>()));
+    });
+  });
+
   group('the path of a node', () {
     const root = 'stube:files:folder:00000000-0000-4000-8000-0000000000a0';
     const photos = 'stube:files:folder:00000000-0000-4000-8000-0000000000a1';
@@ -161,10 +235,10 @@ void main() {
       String kind = 'folder',
     ]) => {'id': id, 'kind': kind, 'name': name};
 
-    test('reads_the_chain_outermost_first_and_knows_a_complete_one', () async {
+    test('reads_the_chain_outermost_first_and_tells_where_it_starts', () async {
       answer = {
         'items': [
-          item(root, ''),
+          item(root, 'Home'),
           item(photos, 'Photos'),
           item(_folder, 'Pixel 8'),
         ],
@@ -172,8 +246,8 @@ void main() {
 
       final path = await client().nodePath(_folder);
 
-      expect(path.items.map((i) => i.name), ['', 'Photos', 'Pixel 8']);
-      expect(path.complete, isTrue);
+      expect(path.items.map((i) => i.name), ['Home', 'Photos', 'Pixel 8']);
+      expect(path.startsAt(root), isTrue);
       expect(seen.single.method, 'GET');
       expect(
         seen.single.url.path,
@@ -181,12 +255,23 @@ void main() {
       );
     });
 
-    test('a_chain_that_starts_below_the_root_is_not_complete', () async {
+    test('a_chain_that_starts_below_the_root_does_not_start_at_it', () async {
       answer = {
         'items': [item(photos, 'Photos'), item(_folder, 'Pixel 8')],
       };
 
-      expect((await client().nodePath(_folder)).complete, isFalse);
+      expect((await client().nodePath(_folder)).startsAt(root), isFalse);
+    });
+
+    test('a_root_is_told_by_its_id_never_by_an_empty_name', () async {
+      answer = {
+        'items': [item(photos, ''), item(_folder, 'Pixel 8')],
+      };
+
+      final path = await client().nodePath(_folder);
+
+      expect(path.startsAt(photos), isTrue);
+      expect(path.startsAt(root), isFalse);
     });
 
     test('a_node_that_is_gone_is_a_404_problem', () async {
@@ -209,16 +294,17 @@ void main() {
         'no_items': <String, Object?>{},
         'empty': {'items': <Object?>[]},
         'the_last_step_is_not_the_node': {
-          'items': [item(root, ''), item(photos, 'Photos')],
+          'items': [item(root, 'Home'), item(photos, 'Photos')],
         },
         'a_file_above_the_node': {
           'items': [item(_file, 'x.jpg', 'file'), item(_folder, 'Pixel 8')],
         },
-        'a_second_unnamed_step': {
-          'items': [item(root, ''), item(photos, ''), item(_folder, 'Pixel 8')],
-        },
         'a_repeated_step': {
-          'items': [item(root, ''), item(root, ''), item(_folder, 'Pixel 8')],
+          'items': [
+            item(root, 'Home'),
+            item(root, 'Home'),
+            item(_folder, 'Pixel 8'),
+          ],
         },
         'an_id_of_another_module': {
           'items': [
@@ -231,7 +317,7 @@ void main() {
         },
         'a_name_that_is_not_text': {
           'items': [
-            item(root, ''),
+            item(root, 'Home'),
             {'id': _folder, 'kind': 'folder', 'name': 1},
           ],
         },

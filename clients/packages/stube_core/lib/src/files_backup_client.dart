@@ -63,17 +63,16 @@ final class FilesPath {
         throw const FilesAnswerMalformed('nodePath');
       }
     }
-    if (parsed.skip(1).any((p) => p.name.isEmpty)) {
-      throw const FilesAnswerMalformed('nodePath');
-    }
     return FilesPath._(List.unmodifiable(parsed));
   }
 
   /// The steps, outermost first; the node itself is last.
   final List<FilesPathItem> items;
 
-  /// Whether the chain starts at the home root, so nothing above it was cut off.
-  bool get complete => items.first.kind == 'folder' && items.first.name.isEmpty;
+  /// Whether the chain starts at the folder [root], so nothing above it was cut off. A chain
+  /// that starts anywhere else is cut, or lies in another space.
+  bool startsAt(String root) =>
+      items.first.kind == 'folder' && items.first.id == root;
 }
 
 /// A Files node as the backup reads it.
@@ -155,9 +154,32 @@ final class FilesBackupClient {
     return node;
   }
 
+  /// `GET /spaces`: the global id of the root folder of the account's own home space. The
+  /// listing is not paged and also holds shared and handed-over spaces; exactly one item is
+  /// the caller's `home`, anything else is [FilesAnswerMalformed]. The root folder's name is
+  /// `Home`, not an empty one, so a root is told by this id and never by its name.
+  Future<String> homeRoot() async {
+    final body = await _client.get<Object?>('$_filesApi/spaces');
+    final items = body is Map ? body['items'] : null;
+    if (items is! List) throw const FilesAnswerMalformed('homeRoot');
+    String? root;
+    for (final item in items) {
+      if (item is! Map) throw const FilesAnswerMalformed('homeRoot');
+      if (item['kind'] != 'home') continue;
+      final id = item['root'];
+      final match = id is String ? _globalId.firstMatch(id) : null;
+      if (match == null || match.group(1) != 'folder' || root != null) {
+        throw const FilesAnswerMalformed('homeRoot');
+      }
+      root = id! as String;
+    }
+    if (root == null) throw const FilesAnswerMalformed('homeRoot');
+    return root;
+  }
+
   /// `GET /nodes/{id}/path`: the chain from the highest ancestor the account may see down to
-  /// the folder or file [id], outermost first, [id] itself last. The chain is [complete] only
-  /// when it starts at the account's home root (a folder with an empty name); an ancestor the
+  /// the folder or file [id], outermost first, [id] itself last. It is whole only if it
+  /// [FilesPath.startsAt] the root of the space the node is in (see [homeRoot]); an ancestor the
   /// account cannot see cuts it, and nothing can be told about what is above the cut. An [id]
   /// that is not a Files global id is an [ArgumentError] before any request; a node that is
   /// gone or not visible is a [StubeProblem] with status 404.

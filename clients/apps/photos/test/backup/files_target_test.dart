@@ -847,11 +847,98 @@ void main() {
 
           expect(
             await target().link(request()),
-            paused('files-unexpected-answer'),
+            paused('backup-folder-unverified'),
           );
           expect(filePosts(), isEmpty);
         },
       );
+
+      for (final rootName in ['Family', '']) {
+        test(
+          'a_folder_in_another_space_with_root_named_"$rootName"_is_not_in_the_home',
+          () async {
+            final space = server.addSharedSpace('Family', rootName: rootName);
+            final folder = server.addFolder('Pixel 8', parent: space.id);
+            await ledger.bindRootFolder('dev-1', folder.id);
+
+            final result = await target().link(request());
+
+            expect(result, paused('backup-folder-unverified'));
+            expect(filePosts(), isEmpty);
+            expect(
+              await target().verifyDeviceFolder(),
+              isA<DeviceFolderBlocked>().having(
+                (b) => b.reason,
+                'reason',
+                'backup-folder-unverified',
+              ),
+            );
+          },
+        );
+      }
+
+      test(
+        'a_root_named_home_that_is_not_the_homes_root_is_not_trusted',
+        () async {
+          // Even a root with the home's own name: the id decides.
+          final fake = server.addSharedSpace('Home');
+          final folder = server.addFolder('Pixel 8', parent: fake.id);
+          await ledger.bindRootFolder('dev-1', folder.id);
+
+          expect(
+            await target().link(request()),
+            paused('backup-folder-unverified'),
+          );
+        },
+      );
+
+      for (final answer in <String, Object>{
+        'no_home_space': {'items': <Object?>[]},
+        'not_a_listing': {'spaces': 1},
+        'a_root_that_is_not_a_folder': {
+          'items': [
+            {
+              'kind': 'home',
+              'root': 'stube:files:file:00000000-0000-4000-8000-000000000001',
+            },
+          ],
+        },
+      }.entries) {
+        test('a_spaces_answer_with_${answer.key}_cannot_be_verified', () async {
+          await bound();
+          server.intercept = (r) => r.path == '/api/files/v1/spaces'
+              ? server.answer(200, answer.value)
+              : null;
+
+          expect(
+            await target().link(request()),
+            paused('backup-folder-unverified'),
+          );
+          expect(filePosts(), isEmpty);
+        });
+      }
+
+      test('a_refused_spaces_listing_cannot_be_verified', () async {
+        await bound();
+        server.intercept = (r) => r.path == '/api/files/v1/spaces'
+            ? server.refuse(403, 'urn:stube:problem:forbidden')
+            : null;
+
+        expect(
+          await target().link(request()),
+          paused('backup-folder-unverified'),
+        );
+      });
+
+      test('the_home_root_is_read_once_per_target', () async {
+        await bound();
+        final run = target();
+
+        await run.link(request());
+        await run.link(request(id: 2, name: 'IMG_2.jpg'));
+
+        expect(server.requests('GET', '/api/files/v1/spaces'), hasLength(1));
+      });
 
       test('a_folder_that_is_gone_is_the_deleted_folder', () async {
         final folder = await bound();

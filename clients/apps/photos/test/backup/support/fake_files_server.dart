@@ -47,7 +47,7 @@ class FakeNode {
 /// stored response; with another body it is a 422.
 class FakeFilesServer {
   FakeFilesServer() {
-    root = _add(kind: 'folder', name: 'home', parent: null);
+    root = _add(kind: 'folder', name: 'Home', parent: null);
   }
 
   final seen = <FilesSeen>[];
@@ -59,6 +59,9 @@ class FakeFilesServer {
 
   /// The objects (global ids) that a live public link points at, as `GET /share-links` lists.
   final publicLinks = <String>{};
+
+  /// The roots of the other spaces the account is in (shared, handed over), by kind.
+  final otherSpaces = <(String, FakeNode)>[];
 
   /// Folders (global ids) the account cannot see: a path is cut below the highest one.
   final invisible = <String>{};
@@ -106,6 +109,14 @@ class FakeFilesServer {
     blake3: blake3,
     size: 10,
   );
+
+  /// A shared space named [name]: a root folder with no parent, listed by `GET /spaces`. An
+  /// empty [rootName] gives the root folder no name at all.
+  FakeNode addSharedSpace(String name, {String? rootName}) {
+    final shared = _add(kind: 'folder', name: rootName ?? name, parent: null);
+    otherSpaces.add(('shared', shared));
+    return shared;
+  }
 
   /// A folder named [name] already in [parent].
   FakeNode addFolder(String name, {required String parent}) =>
@@ -225,6 +236,27 @@ class FakeFilesServer {
           ? _idempotent(s, () => _createFolder(s.body!))
           : _ensureFolder(s.body!);
     }
+    if (s.method == 'GET' && s.path == '/api/files/v1/spaces') {
+      return _json(200, {
+        'items': [
+          {
+            'id': '00000000-0000-4000-8000-0000000000f0',
+            'kind': 'home',
+            'name': null,
+            'root': root.id,
+            'state': 's1',
+          },
+          for (final (kind, space) in otherSpaces)
+            {
+              'id': '00000000-0000-4000-8000-0000000000f1',
+              'kind': kind,
+              'name': space.name,
+              'root': space.id,
+              'state': 's1',
+            },
+        ],
+      });
+    }
     if (s.method == 'GET' && s.path == '/api/v1/shares') {
       return _listed(s, grants);
     }
@@ -298,8 +330,7 @@ class FakeFilesServer {
     }
     return _json(200, {
       'items': [
-        for (final n in chain)
-          {'id': n.id, 'kind': n.kind, 'name': n == root ? '' : n.name},
+        for (final n in chain) {'id': n.id, 'kind': n.kind, 'name': n.name},
       ],
     });
   }

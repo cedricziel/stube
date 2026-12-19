@@ -106,6 +106,7 @@ final class FilesTarget implements BackupLinker {
   // The folder this instance found private; one instance serves one run, so every run asks
   // again, a resumed one included, before it puts a file anywhere.
   String? _privateFolder;
+  String? _homeRoot;
 
   @override
   Future<LinkResult> link(LinkRequest request) async {
@@ -305,11 +306,12 @@ final class FilesTarget implements BackupLinker {
     return 'folder-${hasher.finalizeHex().substring(0, 32)}';
   }
 
-  /// Fails unless nothing is shared on [folder] or on any folder above it up to the home
-  /// root, the root included: a share or a public link there reaches every file put below.
+  /// Fails unless nothing is shared on [folder] or on any folder above it up to the root of
+  /// the account's own home space (the id `GET /spaces` names, not a folder that merely looks
+  /// like a root), the root included: a share or a public link there reaches every file put below.
   /// Anything that cannot be told fails the same way, so the answer is "private" only when
   /// every step was read and held no share: a folder that is gone (`backup-folder-deleted`), a
-  /// path that does not start at the home root, an answer that is not the documented shape, and
+  /// path that does not start at that root, an answer that is not the documented shape, and
   /// a step the account may not ask about (`backup-folder-unverified`).
   Future<void> _requirePrivate(String folder) async {
     if (_privateFolder == folder) return;
@@ -318,9 +320,28 @@ final class FilesTarget implements BackupLinker {
       path = await files.nodePath(folder);
     } on StubeProblem catch (problem) {
       if (problem.status == 404) throw const _Blocked('backup-folder-deleted');
+      if (problem.status == 403) {
+        throw const _Blocked('backup-folder-unverified');
+      }
       rethrow;
+    } on FilesAnswerMalformed {
+      throw const _Blocked('backup-folder-unverified');
     }
-    if (!path.complete || path.items.last.kind != 'folder') {
+    final String home;
+    try {
+      home = _homeRoot ??= await files.homeRoot();
+    } on StubeProblem catch (problem) {
+      if (problem.status == 403 || problem.status == 404) {
+        throw const _Blocked('backup-folder-unverified');
+      }
+      rethrow;
+    } on FilesAnswerMalformed {
+      throw const _Blocked('backup-folder-unverified');
+    }
+    // The chain has to reach the root of the account's own home space: a cut path, and a
+    // path that ends at the root of another space (shared, handed-over), say nothing about
+    // who can see what is above.
+    if (!path.startsAt(home) || path.items.last.kind != 'folder') {
       throw const _Blocked('backup-folder-unverified');
     }
     for (final step in path.items) {
