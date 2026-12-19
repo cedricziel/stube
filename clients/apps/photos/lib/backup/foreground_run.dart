@@ -461,6 +461,11 @@ final class _Session {
         onUploading: (key) async {
           final row = await run.ledger.asset(key);
           if (row != null) {
+            // A row staged again replaces what an earlier run queued for the same key: that
+            // item is for content that is gone, and its wait (if any) is not this one's.
+            for (final old in _queue.where((i) => i.key == key).toList()) {
+              _drop(old);
+            }
             final item = _Item(row, fresh: true);
             _held.add(item);
             _queue.add(item);
@@ -584,6 +589,16 @@ final class _Session {
     }
   }
 
+  // The writes of the storage pause, one after the other, so a renewal and a clear that were
+  // asked for in one order are made in that order.
+  var _pauseWrites = Future<void>.value();
+
+  Future<void> _writePause(Future<void> Function() write) {
+    final next = _pauseWrites.then((_) => write());
+    _pauseWrites = next.then((_) {}, onError: (Object _) {});
+    return next;
+  }
+
   // An item leaves the queue for good (or for a later run): whoever waits for room is told.
   void _drop(_Item item) {
     _queue.remove(item);
@@ -624,24 +639,36 @@ final class _Session {
         item.key,
         attempt: item.waits,
         cancel: _halt.future,
+        ifGeneration: item.row.generation,
       );
       switch (outcome) {
         case ItemBackedUp():
           _uploaded++;
           _bytes += item.row.size ?? 0;
           if (_paused && _storage == null) {
-            // The store took a file: the pause is over.
+            // The store took a file: the pause is over, unless a 507 of this run says it is
+            // not (checked again when the write comes up, after any renewal queued before it).
             _paused = false;
-            await run.ledger.clearStoragePause(run.deviceId);
+            await _writePause(() async {
+              if (_storage == null) {
+                await run.ledger.clearStoragePause(run.deviceId);
+              }
+            });
           }
         case ItemWaiting(:final wait):
           final at = run.clock().add(wait);
           final generation = item.row.generation;
-          if (generation != null) {
-            // Kept in the ledger first: a run that ends or dies before the wait is over
-            // leaves it for the next one.
-            await run.ledger.deferItem(item.key, at, ifGeneration: generation);
-          }
+          // Kept in the ledger first: a run that ends or dies before the wait is over leaves it
+          // for the next one. A row that was replaced or finished meanwhile takes no wait, and
+          // then this item is not waiting for anything: it is dropped.
+          final kept =
+              generation != null &&
+              await run.ledger.deferItem(
+                item.key,
+                at,
+                ifGeneration: generation,
+              );
+          if (!kept) break;
           if (wait <= run.maxInRunWait && ++item.waits <= run.maxWaits) {
             item.notBefore = at;
             _queue.add(item);
@@ -650,10 +677,13 @@ final class _Session {
           }
         case ItemStorageFull(:final scope, :final recheckAfter):
           _storage ??= StorageFullStop(scope, recheckAfter);
-          await run.ledger.pauseForStorage(
-            run.deviceId,
-            scope,
-            recheckAt: run.clock().add(recheckAfter),
+          final recheckAt = run.clock().add(recheckAfter);
+          await _writePause(
+            () => run.ledger.pauseForStorage(
+              run.deviceId,
+              scope,
+              recheckAt: recheckAt,
+            ),
           );
           _stopWith('storage-full');
         case ItemSkipped():

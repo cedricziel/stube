@@ -630,13 +630,19 @@ final class BackupLedger {
   });
 
   /// Records that the server said the storage of [scope] is full: scheduled runs do not try
-  /// again before [recheckAt]. Replaces an earlier pause.
+  /// again before [recheckAt]. Replaces an earlier pause, but never with an earlier time: an
+  /// answer that asks for less than a pause already holds leaves it as it is.
   Future<void> pauseForStorage(
     String deviceId,
     StorageScope scope, {
     required DateTime recheckAt,
   }) => _tx(() async {
-    await _requireDevice(deviceId);
+    final device = await (_db.select(
+      _db.devices,
+    )..where((d) => d.id.equals(deviceId))).getSingleOrNull();
+    if (device == null) throw const LedgerUnknownDevice();
+    final held = device.storageRecheckAt;
+    if (held != null && held > recheckAt.toUtc().millisecondsSinceEpoch) return;
     await (_db.update(_db.devices)..where((d) => d.id.equals(deviceId))).write(
       DevicesCompanion(
         storageScope: Value(scope.name),

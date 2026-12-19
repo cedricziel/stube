@@ -79,13 +79,22 @@ final class _Library implements LibrarySource {
 final class _Linker implements BackupLinker {
   final requests = <LinkRequest>[];
   final answers = <LinkResult>[];
+
+  /// An answer for one name, whenever it comes.
+  final replies = <String, LinkResult>{};
   void Function(int started)? onLink;
+
+  /// Held before the answer, per request, so a test orders the answers of concurrent ones.
+  Future<void>? Function(LinkRequest request)? hold;
+  DateTime Function()? stamp;
+  final times = <DateTime>[];
   var _current = 0;
   var maxConcurrent = 0;
 
   @override
   Future<LinkResult> link(LinkRequest request) async {
     requests.add(request);
+    if (stamp != null) times.add(stamp!());
     onLink?.call(requests.length);
     _current++;
     if (_current > maxConcurrent) maxConcurrent = _current;
@@ -93,6 +102,10 @@ final class _Linker implements BackupLinker {
       for (var i = 0; i < 5; i++) {
         await Future<void>.delayed(Duration.zero);
       }
+      final held = hold?.call(request);
+      if (held != null) await held;
+      final reply = replies[request.name];
+      if (reply != null) return reply;
       return answers.isEmpty
           ? Linked(
               fileId: 'stube:files:file:${requests.length}',
@@ -122,6 +135,7 @@ void main() {
   late int folderChecks;
   void Function()? whenConditionsRead;
   void Function()? onSleep;
+  DateTime Function()? clockOverride;
   late Future<DeviceFolderResult> Function() verify;
   var keyCount = 0;
 
@@ -185,7 +199,7 @@ void main() {
     freeBytes: free ?? () async => 100 << 30,
     stagedAhead: stagedAhead,
     maxWaits: maxWaits,
-    clock: () => clock,
+    clock: () => clockOverride?.call() ?? clock,
     sleep: (d) async {
       sleeps.add(d);
       final hook = onSleep;
@@ -258,6 +272,7 @@ void main() {
     copies = StagedCopies(staging, deviceId: 'dev-1');
     server = FakeUploadServer();
     linker = _Linker();
+    linker.stamp = () => clock;
     library = _Library();
     now = _wifi;
     clock = DateTime.utc(2026, 4, 1);
@@ -266,6 +281,7 @@ void main() {
     folderChecks = 0;
     whenConditionsRead = null;
     onSleep = null;
+    clockOverride = null;
     keyCount = 0;
     verify = () async {
       folderChecks++;
@@ -1114,6 +1130,212 @@ void main() {
       expect(ended.stopReason, 'cancelled');
       expect(ended.storageFull, isNull);
     });
+  });
+
+  group('an item queued by an earlier run and the same key staged again', () {
+    late DateTime start;
+
+    setUp(() {
+      policy = const BackupPolicy(cellular: CellularUse.photos);
+      now = _cellular;
+      start = clock;
+    });
+
+    // The earlier run: p1 sent, its link asked to wait 30 s, the run stopped meanwhile.
+    Future<void> leaveAShortWait() async {
+      library.assetList = [photo(1)];
+      linker.answers.add(const LinkLater(wait: Duration(seconds: 30)));
+      final cancel = Completer<void>();
+      onSleep = cancel.complete;
+      await runOnce(cancel: cancel.future);
+      onSleep = null;
+      await restart();
+      sleeps.clear();
+    }
+
+    final edited = _t0.add(const Duration(days: 99));
+
+    test('the_old_item_is_not_sent_again_for_the_replacement', () async {
+      await leaveAShortWait();
+      clock = start.add(const Duration(seconds: 10));
+      library.assetList = [photo(1, modified: edited)];
+
+      final ended = await runOnce();
+
+      expect(ended.uploaded, 1, reason: 'once, not once for each queued item');
+      expect(linker.requests, hasLength(2), reason: 'one link in each run');
+      expect(sleeps, isEmpty, reason: 'the old 20 s wait is nobody\'s now');
+      expect(await status('p1'), 'done');
+      expect(await deadlineOf('p1'), isNull);
+    });
+
+    test(
+      'the_old_waits_time_does_not_release_a_replacement_that_must_wait_longer',
+      () async {
+        await leaveAShortWait();
+        clock = start.add(const Duration(seconds: 10));
+        library.assetList = [photo(1, modified: edited)];
+        // The replacement's first link is told to wait a minute.
+        linker.answers.add(const LinkLater(wait: Duration(minutes: 1)));
+        final at = clock;
+
+        final ended = await runOnce();
+
+        final deadline = at.add(const Duration(minutes: 1));
+        expect(ended.uploaded, 1);
+        expect(sleeps, [const Duration(minutes: 1)]);
+        expect(
+          linker.times.skip(1),
+          [at, deadline],
+          reason:
+              'the second link of the replacement waited for its own deadline, '
+              'not the old 30 s one',
+        );
+        expect(linker.requests, hasLength(3));
+      },
+    );
+
+    test('a_wait_that_the_ledger_refuses_parks_nothing', () async {
+      library.assetList = [photo(1)];
+      linker.answers.add(const LinkLater(wait: Duration(seconds: 30)));
+      var edit = false;
+      linker.onLink = (_) => edit = true;
+      final inner = clockOverride;
+      clockOverride = () {
+        // The edit is scanned between the pipeline's answer and the run's write of the wait.
+        if (edit) {
+          edit = false;
+          unawaited(
+            ledger.recordScan('dev-1', [
+              ScannedResource(
+                localId: 'p1',
+                resource: 'photo',
+                modifiedAt: edited,
+              ),
+            ]),
+          );
+        }
+        return inner?.call() ?? clock;
+      };
+
+      final ended = await runOnce();
+
+      expect(
+        sleeps,
+        isEmpty,
+        reason: 'nothing is parked for a row that is gone',
+      );
+      expect(ended.retryNotBefore, isNull);
+      expect(linker.requests, hasLength(1));
+      expect(await deadlineOf('p1'), isNull);
+    });
+  });
+
+  group('a full store and the items still in flight', () {
+    late DateTime start;
+
+    setUp(() {
+      start = clock;
+    });
+
+    Future<void> untilPausedAt(DateTime at) async {
+      for (var i = 0; i < 2000; i++) {
+        final pause = await ledger.storagePause('dev-1');
+        if (pause != null && pause.recheckAt == at) return;
+        await Future<void>.delayed(Duration.zero);
+      }
+      fail('the pause was never written');
+    }
+
+    test(
+      'a_sibling_that_finishes_after_a_507_does_not_end_the_renewed_pause',
+      () async {
+        library.assetList = [photo(2), photo(1)];
+        await ledger.pauseForStorage(
+          'dev-1',
+          StorageScope.account,
+          recheckAt: start.add(const Duration(hours: 1)),
+        );
+        final release = Completer<void>();
+        linker.replies['IMG_2.jpg'] = const LinkStorageFull(
+          StorageScope.household,
+        );
+        linker.hold = (r) => r.name == 'IMG_1.jpg' ? release.future : null;
+
+        final running =
+            runOnce(); // asked for by the person: tries the paused store
+        await untilPausedAt(start.add(const Duration(hours: 6)));
+        release.complete();
+        final ended = await running;
+
+        expect(ended.stopReason, 'storage-full');
+        expect(ended.uploaded, 1, reason: 'the sibling did finish');
+        final pause = (await ledger.storagePause('dev-1'))!;
+        expect(
+          (pause.scope, pause.recheckAt),
+          (StorageScope.household, start.add(const Duration(hours: 6))),
+        );
+      },
+    );
+
+    test('a_sibling_that_finishes_before_a_507_clears_the_old_pause_and_the_507_sets_the_new', () async {
+      library.assetList = [photo(2), photo(1)];
+      await ledger.pauseForStorage(
+        'dev-1',
+        StorageScope.account,
+        recheckAt: start.add(const Duration(hours: 1)),
+      );
+      final release = Completer<void>();
+      // The newest, p2, is answered 507 only once p1 has made the old pause end.
+      linker.replies['IMG_2.jpg'] = const LinkStorageFull(
+        StorageScope.household,
+      );
+      linker.hold = (r) => r.name == 'IMG_2.jpg' ? release.future : null;
+
+      final running = runOnce();
+      for (var i = 0; i < 2000; i++) {
+        if (await ledger.storagePause('dev-1') == null) break;
+        await Future<void>.delayed(Duration.zero);
+      }
+      expect(
+        await ledger.storagePause('dev-1'),
+        isNull,
+        reason: 'p1 went through',
+      );
+      release.complete();
+      final ended = await running;
+
+      expect(ended.stopReason, 'storage-full');
+      final pause = (await ledger.storagePause('dev-1'))!;
+      expect(
+        (pause.scope, pause.recheckAt),
+        (StorageScope.household, start.add(const Duration(hours: 6))),
+      );
+    });
+
+    test(
+      'a_second_507_that_asks_for_less_does_not_shorten_the_pause',
+      () async {
+        library.assetList = [photo(2), photo(1)];
+        linker.answers.addAll([
+          const LinkStorageFull(StorageScope.household),
+          const LinkStorageFull(
+            StorageScope.account,
+            recheckAfter: Duration(hours: 1),
+          ),
+        ]);
+
+        final ended = await runOnce();
+
+        expect(ended.stopReason, 'storage-full');
+        expect(ended.storageFull!.scope, StorageScope.household);
+        final pause = (await ledger.storagePause('dev-1'))!;
+        expect(
+          (pause.scope, pause.recheckAt),
+          (StorageScope.household, start.add(const Duration(hours: 6))),
+        );
+      },
+    );
   });
 
   group('stopping', () {

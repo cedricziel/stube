@@ -229,6 +229,32 @@ void main() {
       .where((r) => r.path != '/api/v1/blobs/check')
       .toList();
 
+  test('a_turn_for_an_older_generation_is_stale_and_touches_nothing', () async {
+    final k = await seed();
+    final old = (await row(k)).generation!;
+    // An edit is scanned and staged again under the same key.
+    await seed(modified: DateTime.utc(2026, 3, 2), bytes: [9, 9, 9, 9]);
+
+    final outcome = await pipeline().upload(k, ifGeneration: old);
+
+    expect(outcome, isA<ItemStale>());
+    expect(server.seen, isEmpty);
+    expect(linker.requests, isEmpty);
+    expect((await row(k)).status, 'uploading');
+    expect(await copies.find(await row(k)), isNotNull);
+  });
+
+  test('a_turn_for_the_current_generation_goes_on', () async {
+    final k = await seed();
+
+    final outcome = await pipeline().upload(
+      k,
+      ifGeneration: (await row(k)).generation,
+    );
+
+    expect(outcome, isA<ItemBackedUp>());
+  });
+
   test('present_hash_links_without_upload', () async {
     final k = await seed();
     server.present.add(_hash);
