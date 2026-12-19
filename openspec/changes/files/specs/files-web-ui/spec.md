@@ -109,6 +109,11 @@ Files SHALL offer a visible "Move to…" action while items are selected, in the
 - **WHEN** a user selects `a.pdf` and `b.pdf`, activates "Move to…", opens the folder `Archive` and activates "Move here"
 - **THEN** both files are moved into `Archive`, leave the list and the selection, and the user is told "2 items moved to Archive."
 
+#### Scenario: The destination stays fixed during a move
+
+- **WHEN** a person chooses Move here in Archive and the server is still processing the move
+- **THEN** the destination controls stay disabled until the reply and the confirmation names Archive
+
 #### Scenario: Cancel keeps the selection
 
 - **WHEN** a user closes the dialog with Cancel or Escape

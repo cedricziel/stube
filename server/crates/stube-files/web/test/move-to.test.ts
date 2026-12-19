@@ -44,7 +44,7 @@ afterEach(async () => {
  */
 function open(
   options: {
-    answer?: (sent: Sent) => Response | undefined;
+    answer?: (sent: Sent) => Response | Promise<Response> | undefined;
     denied?: readonly string[];
     archive?: typeof ARCHIVE;
     /** The folders in Docs; the list shows three rows in jsdom, so keep folders and files few. */
@@ -189,6 +189,33 @@ const status = () =>
   dialog().querySelector("[role=status]")?.textContent.trim();
 
 describe("Files Move to…", () => {
+  it("move_to_keeps_destination_during_request", async () => {
+    let finish!: (response: Response) => void;
+    const pending = new Promise<Response>((resolve) => {
+      finish = resolve;
+    });
+    const win = open({ answer: () => pending });
+    await select(win.el, A.id);
+    const sheet = await openMove(win.el);
+    fireEvent.click(await folderRow("Archive"));
+    const old = await folderRow("Old");
+    fireEvent.click(buttonIn(sheet, "Move here"));
+    await waitFor(() => {
+      expect(win.sent).toHaveLength(1);
+    });
+    try {
+      expect(buttonIn(sheet, "Up").disabled).toBe(true);
+      expect(old.disabled).toBe(true);
+      expect(win.sent[0]?.parent).toBe(ARCHIVE.id);
+    } finally {
+      finish(Response.json({}));
+    }
+    await waitFor(() => {
+      expect(document.querySelector("dialog[open]")).toBeNull();
+    });
+    expect(win.ctx.calls.toast.at(-1)?.message).toBe("a.pdf moved to Archive.");
+  });
+
   it("move_to_moves_selection_into_chosen_folder", async () => {
     const win = open();
     // Nothing selected: nothing to move.
