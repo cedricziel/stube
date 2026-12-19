@@ -44,6 +44,26 @@ final class ImportUnknownBatch extends ImportQueueException {
   String toString() => 'ImportUnknownBatch';
 }
 
+/// The batch was cancelled (or its account is signing out): it takes no
+/// further write, and nothing of it is sent.
+final class ImportBatchCancelled extends ImportQueueException {
+  /// The batch is cancelled for good.
+  const ImportBatchCancelled();
+
+  @override
+  String toString() => 'ImportBatchCancelled';
+}
+
+/// The account is signing out: the queue takes no new batch, item or landing
+/// folder.
+final class ImportAccountClosing extends ImportQueueException {
+  /// The queue handle was closed for the sign-out.
+  const ImportAccountClosing();
+
+  @override
+  String toString() => 'ImportAccountClosing';
+}
+
 /// The item is not in this queue.
 final class ImportUnknownItem extends ImportQueueException {
   /// No such item exists in this queue.

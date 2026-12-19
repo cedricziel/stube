@@ -622,6 +622,43 @@ final class StagingArea {
     }
   }
 
+  /// Deletes everything staged for this account, whatever its phase and
+  /// whether or not the app has a row for it: batch directories (an unadopted
+  /// confirmed, parked or unconfirmed one, one with no manifest), and any other
+  /// entry of the account directory. It touches nothing outside
+  /// `<root>/<server-key>/<account-key>`: other accounts and servers stay, and
+  /// no link is ever followed (a link is removed as a link; what it points at is
+  /// not touched). A link or a file in place of the server or account directory
+  /// throws [StagingUnsafePath]. One entry that cannot be deleted does not stop
+  /// the others: it is counted in `failed`, and a second call finds it again.
+  Future<({int deleted, int failed})> deleteAll() async {
+    _requireSafeDirectories();
+    if (FileSystemEntity.typeSync(accountDirectory.path, followLinks: false) !=
+        FileSystemEntityType.directory) {
+      return (deleted: 0, failed: 0);
+    }
+    var deleted = 0, failed = 0;
+    final entries = await accountDirectory.list(followLinks: false).toList();
+    for (final entry in entries) {
+      try {
+        switch (FileSystemEntity.typeSync(entry.path, followLinks: false)) {
+          case FileSystemEntityType.directory:
+            await Directory(entry.path).delete(recursive: true);
+          case FileSystemEntityType.link:
+            await Link(entry.path).delete();
+          case FileSystemEntityType.notFound:
+            continue;
+          default:
+            await File(entry.path).delete();
+        }
+        deleted++;
+      } on Object {
+        failed++;
+      }
+    }
+    return (deleted: deleted, failed: failed);
+  }
+
   /// Bytes staged for this account, temporary files and waiting items
   /// included. Links are neither followed nor counted.
   Future<int> stagedBytes() async {

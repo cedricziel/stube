@@ -1,240 +1,21 @@
 import 'dart:async';
 import 'dart:io';
 
-import 'package:drift/drift.dart' show QueryExecutor;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:photos/backup/backup_policy.dart';
 import 'package:photos/import/album_adder.dart';
 import 'package:photos/import/files_links.dart';
-import 'package:photos/import/import_cancellation.dart';
 import 'package:photos/import/import_linker.dart';
-import 'package:photos/import/import_planner.dart';
 import 'package:photos/import/import_queue.dart';
 import 'package:photos/import/import_uploader.dart';
-import 'package:photos/import/landing_folder.dart';
-import 'package:photos/import/staging_area.dart';
 import 'package:stube_core/upload.dart';
 
-import 'album_support.dart';
-import 'landing_support.dart';
+import 'cancel_support.dart';
 import 'link_support.dart';
-import 'planner_support.dart';
 import 'staging_support.dart' as staging;
 import 'support.dart';
 import 'upload_support.dart';
-
-final class Aborts implements UploadAborter {
-  Aborts(this.scope);
-
-  @override
-  AccountScope scope;
-  final List<String> paths = [];
-  bool fails = false;
-
-  /// Runs after an abort went out, with its path.
-  Future<void> Function(String path)? after;
-
-  @override
-  Future<void> abort(String uploadPath) async {
-    paths.add(uploadPath);
-    await after?.call(uploadPath);
-    if (fails) throw StateError('offline');
-  }
-}
-
-/// One account's import, run against the synthetic servers.
-final class Rig {
-  Rig._(this.queue, this.area, this.stagingWorld, this.shared, this._now);
-
-  final List<SendConditions> _now;
-
-  /// What the session and the network are now.
-  SendConditions get now => _now.single;
-  set now(SendConditions value) => _now[0] = value;
-
-  static Future<Rig> open({
-    QueryExecutor? executor,
-    Rig? restartOf,
-    AccountScope scope = ada,
-  }) async {
-    final stagingWorld = restartOf?.stagingWorld ?? staging.World();
-    final conditions = <SendConditions>[
-      SendConditions(
-        network: const NetworkState(link: NetworkLink.wifi),
-        session: scope,
-        household: 'h1',
-      ),
-    ];
-    final queue = await openQueue(
-      executor: executor,
-      scope: scope,
-      newKey: countingKeys(),
-      conditions: () => conditions.single,
-    );
-    final rig = Rig._(
-      queue,
-      stagingWorld.area(scope),
-      stagingWorld,
-      restartOf?.shared ?? Shared(),
-      conditions,
-    );
-    rig._wire(restartOf);
-    return rig;
-  }
-
-  final ImportQueue queue;
-  final StagingArea area;
-  final staging.World stagingWorld;
-  final Shared shared;
-  DateTime clock = DateTime.utc(2026, 4, 1, 12);
-
-  FakeFilesLinks get files => shared.files;
-  FakeFiles get landingFiles => shared.landingFiles;
-  FakeAlbums get albums => shared.albums;
-  late final FakeUploads uploads;
-  late final Aborts aborts = Aborts(queue.scope);
-  late final ImportUploader uploader;
-  late final ImportLinker linker;
-  late final LandingFolders landing;
-  late final AlbumAdder adder;
-  late final ImportPlanner planner;
-  late final FakeServer plannerServer = FakeServer();
-  late final ImportCancellation cancellation;
-  bool stagingDeleteFails = false;
-
-  void _wire(Rig? old) {
-    uploads = FakeUploads(queue, onStored: files.claims.add);
-    if (old != null) uploads.byKey.addAll(old.uploads.byKey);
-    uploader = ImportUploader(
-      queue: queue,
-      uploads: uploads,
-      sources: const NoSources(),
-      now: () => clock,
-      jitter: () => 1,
-    );
-    landing = LandingFolders(
-      queue: queue,
-      files: landingFiles,
-      now: () => clock,
-    );
-    linker = ImportLinker(
-      queue: queue,
-      files: files,
-      landing: landing,
-      now: () => clock,
-      jitter: () => 1,
-    );
-    adder = AlbumAdder(
-      queue: queue,
-      library: albums,
-      albums: albums,
-      now: () => clock,
-      jitter: () => 1,
-    );
-    planner = ImportPlanner(
-      queue: queue,
-      source: FakeSource(),
-      library: plannerServer,
-      blobs: plannerServer,
-    );
-    cancellation = ImportCancellation(
-      queue: queue,
-      uploads: aborts,
-      deleteStaging: (id) async {
-        if (stagingDeleteFails) throw const FileSystemException('busy');
-        await area.deleteBatch(id);
-      },
-    );
-  }
-
-  static String hashOf(int n) => blake3Of(bytesOf(n));
-
-  Future<void> shareBatch(
-    String id, {
-    String? album,
-    bool stageFiles = true,
-  }) async {
-    await queue.createBatch(
-      id: id,
-      owner: queue.scope,
-      householdId: 'h1',
-      createdAt: t0,
-      albumId: album,
-      albumRole: album == null ? null : 'owner',
-    );
-    if (album != null) {
-      await queue.acknowledgeAudience(
-        id,
-        albumId: album,
-        role: 'owner',
-        shared: false,
-        now: t0,
-      );
-    }
-    if (await queue.landingFolder('h1') == null) {
-      await queue.recordLandingFolder(
-        owner: queue.scope,
-        householdId: 'h1',
-        folderId: FakeFilesLinks.landing,
-        name: 'Shared to Stube',
-        now: t0,
-      );
-    }
-    await queue.useLandingFolder(
-      id,
-      folderId: FakeFilesLinks.landing,
-      verifiedAt: t0,
-    );
-    if (stageFiles) await staging.stage(area, id, ['$id-file']);
-  }
-
-  /// An item in [state] ('uploading', 'linking', or one with a file: 'linked').
-  Future<void> addItem(
-    String id,
-    String batchId,
-    String state, {
-    int n = 1,
-  }) async {
-    final data = bytesOf(n);
-    await queue.addItem(
-      id: id,
-      batchId: batchId,
-      part: 'single',
-      stagedName: '$id.bin',
-      displayName: 'IMG_$id.jpg',
-      mediaType: 'image/jpeg',
-      size: data.length,
-    );
-    await queue.recordHash(id, blake3: hashOf(n), size: data.length);
-    await queue.decide(
-      id,
-      ifCreateKey: (await queue.item(id))!.createKey,
-      state: 'uploading',
-    );
-    if (state == 'uploading') return;
-    await queue.recordUploaded(id, identity: await queue.identity(id));
-    if (state == 'linking') return;
-    await queue.recordLinked(
-      id,
-      identity: await queue.identity(id),
-      fileId: 'stube:files:file:$id',
-    );
-  }
-
-  Future<ImportItemRow> row(String id) async => (await queue.item(id))!;
-
-  Future<void> dispose() async {
-    await queue.close();
-  }
-}
-
-final class Shared {
-  final FakeFilesLinks files = FakeFilesLinks();
-  final FakeFiles landingFiles = FakeFiles()
-    ..adopt(FakeFilesLinks.landing, 'Shared to Stube');
-  final FakeAlbums albums = FakeAlbums();
-}
 
 void main() {
   late Rig r;
@@ -300,7 +81,7 @@ void main() {
       inFlight.complete();
       final outcome = await pending;
 
-      expect(outcome.step, UploadStep.notDue, reason: 'nothing revived');
+      expect(outcome.step, UploadStep.stale, reason: 'nothing revived');
       expect((await r.row('i1')).state, 'cancelled');
       expect((await r.linker.link('i1')).result, LinkResult.notDue);
       expect(r.files.sent, isEmpty);
@@ -690,7 +471,9 @@ void main() {
         'cancelled',
         'cancelled',
       ]);
-      expect(await r.queue.landingFolder('h1'), isNotNull);
+      // The landing records do not wait for the staging.
+      expect(first.landingCleared, isTrue);
+      expect(await r.queue.landingFolder('h1'), isNull);
       expect((await r.uploader.upload('i1')).step, UploadStep.notDue);
 
       r.stagingDeleteFails = false;
@@ -703,10 +486,19 @@ void main() {
     });
 
     test('a_signed_out_account_can_start_again_clean', () async {
+      final dir = Directory.systemTemp.createTempSync('stube-cancel-');
+      addTearDown(() => dir.deleteSync(recursive: true));
+      final file = File('${dir.path}/queue.db');
+      await r.dispose();
+      r = await Rig.open(executor: NativeDatabase(file), restartOf: r);
       await r.shareBatch('b1');
       await r.addItem('i1', 'b1', 'uploading');
       await r.cancellation.signOut();
+      final old = r;
+      await old.queue.close();
 
+      // The account signs in again: a new handle on the same file.
+      r = await Rig.open(executor: NativeDatabase(file), restartOf: old);
       await r.shareBatch('b1');
       await r.addItem('i1', 'b1', 'uploading');
 
