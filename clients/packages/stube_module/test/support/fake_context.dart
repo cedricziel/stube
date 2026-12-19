@@ -1,7 +1,6 @@
 import 'dart:async';
 
 import 'package:flutter/widgets.dart';
-import 'package:stube_api/stube_api.dart';
 import 'package:stube_module/stube_module.dart';
 
 /// A context that answers every member with an inert value.
