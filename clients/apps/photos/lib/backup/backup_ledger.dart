@@ -2,6 +2,7 @@ import 'package:drift/drift.dart';
 
 import 'account_scope.dart';
 import 'asset_model.dart';
+import 'backup_problem.dart' show StorageScope;
 import 'ledger_database.dart';
 import 'ledger_errors.dart';
 
@@ -44,6 +45,21 @@ final class AssetGeneration {
 
   @override
   String toString() => 'AssetGeneration';
+}
+
+/// A pause because the server said a store is full (507): which one, and when to look again.
+final class StoragePause {
+  /// A pause for the full storage of [scope] until [recheckAt].
+  const StoragePause(this.scope, this.recheckAt);
+
+  /// The exhausted quota level.
+  final StorageScope scope;
+
+  /// The first moment a scheduled run may try again.
+  final DateTime recheckAt;
+
+  @override
+  String toString() => 'StoragePause';
 }
 
 /// The generation of a row, or null while it has no fresh hash.
@@ -282,6 +298,7 @@ final class BackupLedger {
             uploadSize: const Value(null),
             attempts: const Value(0),
             lastProblem: const Value(null),
+            retryNotBefore: const Value(null),
           ),
         );
         changed++;
@@ -465,6 +482,7 @@ final class BackupLedger {
           status: Value(attempts >= maxAttempts ? 'failed' : 'pending'),
           attempts: Value(attempts),
           lastProblem: Value(code),
+          retryNotBefore: const Value(null),
         ),
       );
     });
@@ -502,6 +520,7 @@ final class BackupLedger {
           idemKey: const Value(null),
           uploadBlake3: const Value(null),
           uploadSize: const Value(null),
+          retryNotBefore: const Value(null),
         ),
       );
       return status;
@@ -563,6 +582,82 @@ final class BackupLedger {
         idemKey: Value(null),
         uploadBlake3: Value(null),
         uploadSize: Value(null),
+      ),
+    );
+  });
+
+  /// Records that the server asked not to be sent [key] before [until] (`Retry-After`, or the
+  /// backoff), so a run that starts later, after a restart, waits too.
+  ///
+  /// Only for the row the caller worked on: [ifGeneration] must still be its generation and it
+  /// must still be `uploading` or `linking`; otherwise nothing is written and the answer is
+  /// `false` (the row was replaced or finished meanwhile, and a wait never moves to a new
+  /// generation). Any later change of the row's state clears the time.
+  Future<bool> deferItem(
+    AssetKey key,
+    DateTime until, {
+    required AssetGeneration ifGeneration,
+  }) => _tx(() async {
+    final row = await _require(key);
+    if (row.generation != ifGeneration || !_waiting.contains(row.status)) {
+      return false;
+    }
+    await _update(
+      key,
+      AssetsCompanion(
+        retryNotBefore: Value(until.toUtc().millisecondsSinceEpoch),
+      ),
+    );
+    return true;
+  });
+
+  /// The pause for a full store that [deviceId] holds, or null.
+  Future<StoragePause?> storagePause(String deviceId) => _read(() async {
+    final device = await (_db.select(
+      _db.devices,
+    )..where((d) => d.id.equals(deviceId))).getSingleOrNull();
+    if (device == null) throw const LedgerUnknownDevice();
+    final at = device.storageRecheckAt;
+    if (at == null) return null;
+    final name = device.storageScope;
+    return StoragePause(
+      StorageScope.values.firstWhere(
+        (v) => v.name == name,
+        orElse: () => StorageScope.unknown,
+      ),
+      DateTime.fromMillisecondsSinceEpoch(at, isUtc: true),
+    );
+  });
+
+  /// Records that the server said the storage of [scope] is full: scheduled runs do not try
+  /// again before [recheckAt]. Replaces an earlier pause, but never with an earlier time: an
+  /// answer that asks for less than a pause already holds leaves it as it is.
+  Future<void> pauseForStorage(
+    String deviceId,
+    StorageScope scope, {
+    required DateTime recheckAt,
+  }) => _tx(() async {
+    final device = await (_db.select(
+      _db.devices,
+    )..where((d) => d.id.equals(deviceId))).getSingleOrNull();
+    if (device == null) throw const LedgerUnknownDevice();
+    final held = device.storageRecheckAt;
+    if (held != null && held > recheckAt.toUtc().millisecondsSinceEpoch) return;
+    await (_db.update(_db.devices)..where((d) => d.id.equals(deviceId))).write(
+      DevicesCompanion(
+        storageScope: Value(scope.name),
+        storageRecheckAt: Value(recheckAt.toUtc().millisecondsSinceEpoch),
+      ),
+    );
+  });
+
+  /// Ends the pause for a full store, if there is one.
+  Future<void> clearStoragePause(String deviceId) => _tx(() async {
+    await _requireDevice(deviceId);
+    await (_db.update(_db.devices)..where((d) => d.id.equals(deviceId))).write(
+      const DevicesCompanion(
+        storageScope: Value(null),
+        storageRecheckAt: Value(null),
       ),
     );
   });
@@ -639,6 +734,8 @@ final class BackupLedger {
 
   static const Set<String> _inFlight = {'hashing', 'uploading', 'linking'};
 
+  static const Set<String> _waiting = {'uploading', 'linking'};
+
   static const Map<String, Set<String>> _allowed = {
     'pending': {'hashing', 'skipped'},
     'hashing': {'uploading', 'linking', 'skipped', 'pending'},
@@ -714,7 +811,11 @@ final class BackupLedger {
             fileSize: Value(row.size),
           )
         : values;
-    await _update(key, linked.copyWith(status: Value(to)));
+    // Any change of state ends a wait the server asked for: it was for the state before.
+    await _update(
+      key,
+      linked.copyWith(status: Value(to), retryNotBefore: const Value(null)),
+    );
   });
 
   /// Closes the database.

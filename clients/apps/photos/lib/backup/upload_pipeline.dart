@@ -294,11 +294,17 @@ final class UploadPipeline {
   /// requests so far, for the backoff. A key of another device is refused first, before the
   /// ledger, the disk or the network is touched.
   ///
+  /// With [ifGeneration] the turn is only for that generation of the row: a row that was
+  /// replaced since (an edit scanned, a restage) is [ItemStale] before anything else is
+  /// looked at, so a caller that queued an item long ago never works on, or sends early, what
+  /// replaced it.
+  ///
   /// Completing [cancel] stops the request in flight and returns [ItemCancelled].
   Future<ItemOutcome> upload(
     AssetKey key, {
     int attempt = 0,
     Future<void>? cancel,
+    AssetGeneration? ifGeneration,
   }) async {
     if (key.deviceId != deviceId) return const ItemNotReady('wrong-device');
     final signal = _Cancel(cancel);
@@ -309,6 +315,9 @@ final class UploadPipeline {
     final row = await ledger.asset(key);
     if (row == null) return const ItemNotReady('unknown');
     final generation = row.generation;
+    if (ifGeneration != null && generation != ifGeneration) {
+      return const ItemStale();
+    }
     if (row.status != 'uploading' && row.status != 'linking') {
       return ItemNotReady(row.status);
     }
