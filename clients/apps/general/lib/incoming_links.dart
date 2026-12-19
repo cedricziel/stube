@@ -1,7 +1,7 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
-/// Links that reach the app from outside while it runs or starts (mobile-apps task 26.1b): one
+/// Links that reach the app from outside while it runs or starts (mobile-apps task 26.1d): one
 /// slot between the system and the signed-in shell.
 ///
 /// It keeps no history. The newest link replaces an older one that nobody took yet; a link equal

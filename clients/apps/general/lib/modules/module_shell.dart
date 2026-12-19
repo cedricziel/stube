@@ -79,7 +79,7 @@ class ModuleShell extends StatefulWidget {
   final Future<HostPageAssets> Function()? loadHostPage;
 
   /// Links that reach the app from outside (the iOS private-use link); the shell takes one only
-  /// once its household's modules are loaded and opens it as a pasted link is opened (task 26.1b).
+  /// once its household's modules are loaded and opens it as a pasted link is opened (task 26.1d).
   final IncomingLinks? incomingLinks;
 
   /// Where a link shared to the app waits (task 26.1b). The shell shows it for review once it
@@ -356,7 +356,7 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
   }
 
   /// Opens the link that waits in [IncomingLinks], once there is a household whose modules are
-  /// loaded to check it against and no account change is under way (task 26.1b).
+  /// loaded to check it against and no account change is under way (task 26.1d).
   void _takeIncomingLink() {
     final links = widget.incomingLinks;
     if (!mounted ||

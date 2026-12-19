@@ -5,7 +5,7 @@ import 'package:general/files_link.dart';
 import 'package:general/private_link.dart';
 import 'package:general/shared_link.dart';
 
-/// The private-use link's own shape (mobile-apps task 26.1b). Whether the web URL inside it names
+/// The private-use link's own shape (mobile-apps task 26.1d). Whether the web URL inside it names
 /// a Files object of the signed-in server is `FilesLink`'s decision, proven in files_link_test.dart.
 void main() {
   const id = 'stube:files:folder:0190aa00-0000-7000-8000-000000000001';
