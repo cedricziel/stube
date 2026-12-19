@@ -8,6 +8,7 @@ export 'src/account/sign_in_panel.dart';
 export 'src/account/sign_in_step.dart';
 export 'src/layout/stube_action_page.dart';
 export 'src/layout/stube_progress_row.dart';
+export 'src/layout/stube_progress_tray.dart';
 export 'src/layout/stube_scaffold.dart';
 export 'src/layout/stube_settings_tiles.dart';
 export 'src/layout/touch_target.dart';

@@ -5,7 +5,9 @@ import '../theme/tokens.dart';
 /// A task's progress: its label, how far it got and the bar (mobile-apps design D6).
 ///
 /// The bar is one semantics node with the label and the percentage as its value, so a screen
-/// reader announces "Backing up, 40%" and the visible text is not read twice.
+/// reader announces "Backing up, 40%" and the visible text is not read twice. A task whose size
+/// is not known ([total] null or zero) shows an indeterminate bar and no percentage, and a
+/// screen reader says its label alone.
 class StubeProgressRow extends StatelessWidget {
   /// Creates the row.
   const StubeProgressRow({
@@ -22,17 +24,23 @@ class StubeProgressRow extends StatelessWidget {
   /// The part that is done.
   final int done;
 
-  /// The whole.
-  final int total;
+  /// The whole, or null (or zero) while the size is unknown.
+  final int? total;
 
   /// A line under the bar, such as the current file's name.
   final String? detail;
 
-  /// How far along the task is, from 0 to 1.
-  double get fraction => total <= 0 ? 0 : (done / total).clamp(0, 1);
+  /// How far along the task is, from 0 to 1, or null while its size is unknown.
+  double? get fraction {
+    final whole = total;
+    return whole == null || whole <= 0 ? null : (done / whole).clamp(0, 1);
+  }
 
-  /// The percentage a screen reader announces.
-  String get percentage => '${(fraction * 100).round()}%';
+  /// The percentage a screen reader announces, or null while the size is unknown.
+  String? get percentage {
+    final share = fraction;
+    return share == null ? null : '${(share * 100).round()}%';
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -57,7 +65,8 @@ class StubeProgressRow extends StatelessWidget {
                   Row(
                     children: <Widget>[
                       Expanded(child: Text(label, style: style.bodyMedium)),
-                      Text(percentage, style: style.bodySmall),
+                      if (percentage != null)
+                        Text(percentage!, style: style.bodySmall),
                     ],
                   ),
                   SizedBox(height: tokens?.space1 ?? 0),
