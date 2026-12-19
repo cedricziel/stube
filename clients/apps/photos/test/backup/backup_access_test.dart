@@ -78,7 +78,9 @@ void main() {
       expect(access.canBackUpPhotos, isTrue);
       expect(access.canBackUpVideos, isTrue);
       expect(access.selectedOnly, isFalse);
+      expect(access.summary, contains('Allowed to read all photos and videos'));
       expect(access.summary, contains('as taken'));
+      expect(access.summary, isNot(contains('Backing up')));
     });
 
     test('partial_access_says_selected_only_and_how_many', () {
@@ -90,8 +92,9 @@ void main() {
 
       expect(access.selectedOnly, isTrue);
       expect(access.canBackUpPhotos, isTrue);
-      expect(access.summary, contains('12 selected items'));
+      expect(access.summary, contains('only the 12 selected items'));
       expect(access.summary, contains('allow all photos'));
+      expect(access.summary, isNot(contains('Backing up')));
     });
 
     test('partial_access_without_a_count_still_says_selected', () {
@@ -107,7 +110,7 @@ void main() {
 
         expect(access.canBackUpPhotos, isFalse, reason: '$media');
         expect(access.canBackUpVideos, isFalse, reason: '$media');
-        expect(access.summary, contains('nothing is backed up'));
+        expect(access.summary, contains('cannot be backed up'));
       }
     });
 
@@ -128,6 +131,7 @@ void main() {
       expect(access.canBackUpVideos, isTrue);
       expect(access.canBackUpPhotos, isFalse);
       expect(access.summary, contains('Photos wait'));
+      expect(access.summary, isNot(contains('Backing up')));
       expect(access.summary, contains('location'));
     });
 
@@ -196,7 +200,7 @@ void main() {
 
       expect(access.canBackUpPhotos, isFalse);
       expect(access.canBackUpVideos, isFalse);
-      expect(access.summary, contains('nothing is backed up'));
+      expect(access.summary, contains('cannot be backed up'));
     });
 
     test('a_refused_location_leaves_photos_waiting', () async {

@@ -37,26 +37,27 @@ final class BackupAccess {
   /// Only the items the person selected are visible.
   bool get selectedOnly => media == LibraryAccess.limited;
 
-  /// One honest sentence about the state.
+  /// One honest sentence about what the app is allowed to do. It speaks only of permission:
+  /// whether a backup is running, or has finished, is not known here.
   String get summary {
     switch (media) {
       case LibraryAccess.notDetermined:
         return 'Backup is not allowed to read your photos and videos yet.';
       case LibraryAccess.denied:
-        return 'Access to photos and videos is off, so nothing is backed up.';
+        return 'Access to photos and videos is off, so they cannot be backed up.';
       case LibraryAccess.restricted:
-        return 'A device policy blocks access to photos and videos, so '
-            'nothing is backed up.';
+        return 'A device policy blocks access to photos and videos, so they '
+            'cannot be backed up.';
       case LibraryAccess.full:
       case LibraryAccess.limited:
         final scope = selectedOnly
-            ? 'Backing up ${selectedCount == null ? 'only the' : '$selectedCount'} '
-                  'selected items; allow all photos to back up everything.'
-            : 'Backing up all photos and videos.';
+            ? 'Allowed to read ${selectedCount == null ? 'only the' : 'only the $selectedCount'} '
+                  'selected items; allow all photos to include everything.'
+            : 'Allowed to read all photos and videos.';
         return location
-            ? '$scope Photos are saved as taken, with their location.'
+            ? '$scope Photos can be backed up as taken, with their location.'
             : '$scope Photos wait until you allow access to their location, '
-                  'so they are saved as taken; videos are backed up.';
+                  'so they can be backed up as taken; videos do not wait.';
     }
   }
 }
