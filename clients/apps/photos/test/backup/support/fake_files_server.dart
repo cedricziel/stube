@@ -26,7 +26,7 @@ class FakeNode {
   final String uuid;
   final String kind;
   String name;
-  final String? parent;
+  String? parent;
   final String? blake3;
   final int? size;
   bool live = true;
@@ -138,7 +138,11 @@ class FakeFilesServer {
 
   FakeNode? _child(String parent, String name) {
     for (final n in nodes.values) {
-      if (n.live && n.parent == parent && n.name == name) return n;
+      if (n.live &&
+          n.parent == parent &&
+          n.name.toLowerCase() == name.toLowerCase()) {
+        return n;
+      }
     }
     return null;
   }

@@ -11,6 +11,7 @@ import 'package:photos/backup/backup_problem.dart' show StorageScope;
 import 'package:photos/backup/files_target.dart';
 import 'package:photos/backup/upload_pipeline.dart';
 import 'package:stube_api/stube_api.dart' show StubeClient;
+import 'package:stube_core/stube_core.dart' show FilesBackupClient;
 
 import 'support/fake_files_server.dart';
 
@@ -42,10 +43,12 @@ void main() {
   tearDown(() => ledger.close());
 
   FilesTarget target({http.Client? client}) => FilesTarget(
-    client: StubeClient(
-      baseUrl: Uri.parse('https://home.example.org'),
-      bearerToken: () => 'tok',
-      httpClient: client ?? server.client,
+    files: FilesBackupClient(
+      StubeClient(
+        baseUrl: Uri.parse('https://home.example.org'),
+        bearerToken: () => 'tok',
+        httpClient: client ?? server.client,
+      ),
     ),
     ledger: ledger,
     deviceId: 'dev-1',
@@ -449,6 +452,180 @@ void main() {
 
         expect(there.live, isTrue);
         expect(result, paused(unexpected));
+      },
+    );
+
+    Future<LinkResult> afterReading(FakeNode there, void Function() change) {
+      server.intercept = (r) {
+        if (r.method == 'GET' && r.path.startsWith('/api/files/v1/nodes/')) {
+          change();
+        }
+        return null;
+      };
+      return target().link(request());
+    }
+
+    test(
+      'a_sibling_moved_out_of_the_folder_is_not_a_backup_of_this_one',
+      () async {
+        final folder = _ensure(server);
+        final elsewhere = server.addFolder('Elsewhere', parent: server.root.id);
+        final there = server.addFile('IMG_1.jpg', _hash, parent: folder.id);
+
+        final result = await afterReading(
+          there,
+          () => there.parent = elsewhere.id,
+        );
+
+        expect(result, isA<Linked>());
+        final made = server.filesIn(folder.id).single;
+        expect((result as Linked).fileId, made.id);
+        expect(
+          made.id,
+          isNot(there.id),
+          reason: 'a file of its own in the folder',
+        );
+        expect(made.name, 'IMG_1.jpg');
+      },
+    );
+
+    test(
+      'a_sibling_renamed_after_the_conflict_is_not_a_backup_under_this_name',
+      () async {
+        final folder = _ensure(server);
+        final there = server.addFile('IMG_1.jpg', _hash, parent: folder.id);
+
+        final result = await afterReading(
+          there,
+          () => there.name = 'Holiday.jpg',
+        );
+
+        expect(result, isA<Linked>());
+        expect((result as Linked).fileId, isNot(there.id));
+        expect(server.filesIn(folder.id).map((n) => n.name).toSet(), {
+          'Holiday.jpg',
+          'IMG_1.jpg',
+        });
+      },
+    );
+
+    test('a_sibling_that_names_another_parent_is_not_a_backup', () async {
+      final folder = _ensure(server);
+      final there = server.addFile('IMG_1.jpg', _hash, parent: folder.id);
+      server.intercept = (r) =>
+          r.method == 'GET' && r.path.startsWith('/api/files/v1/nodes/')
+          ? server.answer(200, {
+              'id': there.id,
+              'kind': 'file',
+              'name': 'IMG_1.jpg',
+              'parent':
+                  'stube:files:folder:00000000-0000-4000-8000-0000000000aa',
+              'blake3': _hash,
+            })
+          : null;
+
+      final result = await target().link(request());
+
+      expect((result as Linked).fileId, isNot(there.id));
+    });
+
+    for (final parent in <String, Object?>{'a_null_parent': null}.entries) {
+      test('a_sibling_with_${parent.key}_is_not_a_backup', () async {
+        final folder = _ensure(server);
+        final there = server.addFile('IMG_1.jpg', _hash, parent: folder.id);
+        server.intercept = (r) =>
+            r.method == 'GET' && r.path.startsWith('/api/files/v1/nodes/')
+            ? server.answer(200, {
+                'id': there.id,
+                'kind': 'file',
+                'name': 'IMG_1.jpg',
+                'parent': parent.value,
+                'blake3': _hash,
+              })
+            : null;
+
+        final result = await target().link(request());
+
+        expect((result as Linked).fileId, isNot(there.id));
+      });
+    }
+
+    test('a_sibling_without_a_parent_member_is_a_malformed_node', () async {
+      final folder = _ensure(server);
+      final there = server.addFile('IMG_1.jpg', _hash, parent: folder.id);
+      server.intercept = (r) =>
+          r.method == 'GET' && r.path.startsWith('/api/files/v1/nodes/')
+          ? server.answer(200, {
+              'id': there.id,
+              'kind': 'file',
+              'name': 'IMG_1.jpg',
+              'blake3': _hash,
+            })
+          : null;
+
+      final result = await target().link(request());
+
+      expect(result, paused(unexpected));
+    });
+
+    test(
+      'a_sibling_that_differs_in_case_is_linked_under_its_own_name',
+      () async {
+        final folder = _ensure(server);
+        final there = server.addFile('img_1.JPG', _hash, parent: folder.id);
+
+        final result = await target().link(request());
+
+        expect(
+          result,
+          isA<Linked>()
+              .having((l) => l.fileId, 'id', there.id)
+              .having((l) => l.fileName, 'the actual name', 'img_1.JPG'),
+        );
+        expect(server.filesIn(folder.id), hasLength(1));
+      },
+    );
+
+    test('a_201_in_another_folder_is_not_a_link', () async {
+      await target().link(request());
+      server.intercept = (r) => r.path == '/api/files/v1/files'
+          ? server.answer(201, {
+              'id': goodId,
+              'kind': 'file',
+              'name': 'IMG_2.jpg',
+              'parent':
+                  'stube:files:folder:00000000-0000-4000-8000-0000000000aa',
+              'blake3': _hash,
+            })
+          : null;
+
+      final result = await target().link(request(id: 2, name: 'IMG_2.jpg'));
+
+      expect(result, paused(unexpected));
+    });
+
+    test(
+      'a_201_without_a_parent_or_under_another_name_is_not_a_link',
+      () async {
+        await target().link(request());
+        final folder = server.folderAt('Photos/Pixel 8')!;
+        for (final body in <Map<String, Object?>>[
+          {'id': goodId, 'kind': 'file', 'name': 'IMG_2.jpg', 'blake3': _hash},
+          {
+            'id': goodId,
+            'kind': 'file',
+            'name': 'Other.jpg',
+            'parent': folder.id,
+            'blake3': _hash,
+          },
+        ]) {
+          server.intercept = (r) =>
+              r.path == '/api/files/v1/files' ? server.answer(201, body) : null;
+
+          final result = await target().link(request(id: 2, name: 'IMG_2.jpg'));
+
+          expect(result, paused(unexpected));
+        }
       },
     );
 
