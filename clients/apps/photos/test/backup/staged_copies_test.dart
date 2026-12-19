@@ -15,6 +15,7 @@ import 'package:photos/backup/media_store_bridge.dart';
 import 'package:photos/backup/media_store_content.dart';
 import 'package:photos/backup/media_store_platform.dart';
 import 'package:photos/backup/photo_manager_library_source.dart';
+import 'package:photos/backup/resource_staging.dart';
 import 'package:photos/backup/staged_copies.dart';
 import 'package:stube_core/hashing.dart';
 
@@ -274,6 +275,127 @@ void main() {
       reason: 'the pass removed it',
     );
     expect((await ledger.asset(held.key))!.status, 'pending');
+  });
+
+  group('the handover is committed once the copy is renamed', () {
+    final stale = 'a' * 64;
+
+    String prefixOfKey1() => copies
+        .fileFor(_key(1), stale)
+        .path
+        .replaceFirst(RegExp('$stale\\.staged\$'), '');
+
+    test(
+      'a_stale_directory_under_an_old_content_name_does_not_fail_the_handover',
+      () async {
+        final staleDirs = [
+          Directory('${prefixOfKey1()}$stale.staged')..createSync(),
+          Directory('${prefixOfKey1()}$stale.staged.name')..createSync(),
+        ];
+        File('${staleDirs.first.path}/inner').writeAsStringSync('x');
+
+        await pass();
+
+        final r = await rowOf(_key(1));
+        expect(r.status, 'uploading', reason: 'the handover succeeded');
+        // After a restart the copy and its name are found again.
+        final found = await StagedCopies(staging, deviceId: 'dev-1').find(r);
+        expect(found!.uploadName, 'IMG_1.jpg');
+        expect(found.resource.file.readAsBytesSync(), _bytes(1, 30));
+        expect(staleDirs.every((d) => d.existsSync()), isTrue);
+        expect(File('${staleDirs.first.path}/inner').existsSync(), isTrue);
+      },
+    );
+
+    test('only_files_named_exactly_as_old_copies_are_removed', () async {
+      final oldCopy = File('${prefixOfKey1()}$stale.staged')
+        ..writeAsStringSync('old');
+      final oldName = File('${oldCopy.path}.name')..writeAsStringSync('{}');
+      final lookalikes = [
+        File('${prefixOfKey1()}$stale.staged.tmp'),
+        File('${prefixOfKey1()}notahash.staged'),
+        File('${prefixOfKey1()}$stale.part'),
+      ];
+      for (final f in lookalikes) {
+        f.writeAsStringSync('keep');
+      }
+
+      await pass();
+
+      expect(oldCopy.existsSync(), isFalse);
+      expect(oldName.existsSync(), isFalse);
+      expect(lookalikes.every((f) => f.existsSync()), isTrue);
+    });
+
+    test('a_listing_failure_after_the_rename_still_reports_the_copy', () async {
+      late StagedBackupItem held;
+      await pass(onStaged: (item) async => held = item);
+      // Writable but not listable: the rename works, the cleanup's listing cannot.
+      await Process.run('chmod', ['300', staging.path]);
+      try {
+        final accepted = await copies.accept(held);
+
+        expect(accepted.uploadName, held.uploadName);
+        expect(File(accepted.resource.file.path).existsSync(), isTrue);
+      } finally {
+        await Process.run('chmod', ['700', staging.path]);
+      }
+      final r = await rowOf(held.key);
+      expect((await copies.find(r))!.uploadName, held.uploadName);
+    });
+
+    test('a_linked_source_is_refused_before_the_name_is_written', () async {
+      await pass(onStaged: (item) async {});
+      final r = await rowOf(_key(1));
+      final secret = File('${outside.path}/secret.jpg')
+        ..writeAsBytesSync(_bytes(1, 30));
+      final link = Link('${staging.path}/source.part')..createSync(secret.path);
+      final item = StagedBackupItem(
+        key: _key(1),
+        uploadName: 'poison.jpg',
+        staged: StagedResource.existing(
+          File(link.path),
+          blake3: r.blake3!,
+          size: 30,
+        ),
+      );
+      final before = names();
+
+      await expectLater(
+        copies.accept(item),
+        throwsA(isA<StagedCopiesUnsafe>()),
+      );
+
+      expect(names(), before, reason: 'no copy and no name were written');
+      expect(link.existsSync(), isTrue, reason: 'still the caller\'s');
+      expect(secret.readAsBytesSync(), _bytes(1, 30));
+    });
+
+    test(
+      'a_directory_as_source_is_refused_before_the_name_is_written',
+      () async {
+        await pass(onStaged: (item) async {});
+        final r = await rowOf(_key(1));
+        final dir = Directory('${staging.path}/source.part')..createSync();
+        final item = StagedBackupItem(
+          key: _key(1),
+          uploadName: 'poison.jpg',
+          staged: StagedResource.existing(
+            File(dir.path),
+            blake3: r.blake3!,
+            size: 30,
+          ),
+        );
+        final before = names();
+
+        await expectLater(
+          copies.accept(item),
+          throwsA(isA<StagedCopiesUnsafe>()),
+        );
+
+        expect(names(), before);
+      },
+    );
   });
 
   group('links', () {
