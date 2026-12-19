@@ -78,6 +78,51 @@ gives a `WebViewController` a web session without a token reaching JavaScript
    platform store). The host calls `reportUnauthenticated()` when the webview
    sees 401 `urn:stube:problem:unauthenticated`.
 
+## The host page
+
+`assets/host/host.html` and `host.js` are the page a web module mounts in
+(mobile-apps task 24.1, design D9.2 to D9.4). `HostPageAssets.load()` reads them
+and `render(importMap:, config:)` fills the template: the server's import map,
+the module's bundle paths and the bridge script go inline, and the page's
+`Content-Security-Policy` meta lists the SHA-256 of exactly those two scripts. A
+test fails when the policy differs from `stube-web`'s `content_security_policy`
+other than in `script-src` and `frame-ancestors`.
+
+`host.js` mounts the bundle in a shadow root with the web `ModuleContext`. It
+talks to the app through the `StubeBridge` JavaScript channel; a service the app
+does not provide answers `unavailable`, so its promise rejects with
+`BridgeUnavailableError` and calls that return nothing are logged once per
+method. `ctx.api` is same-origin only and adds the CSRF header and an
+`Idempotency-Key` to unsafe requests. No token is a member of `ctx`.
+
+## Mounting a module
+
+`ModuleWebViewHost` (`package:stube_module/module_web_view.dart`, outside the
+main barrel like the handoff) follows a `ModuleWebViewHandoff` on one
+`WebViewController`:
+
+1. `open()` starts the handoff. Once it is `ready` the host reads the manifest
+   (`UiManifestClient`, the app's bearer, never given to the page), refuses a
+   module the session may not read, one without a bundle and one whose contract
+   range the bridge does not satisfy (`needsNewerApp`), renders the host page and
+   loads it with `<public_url>/` as base URL.
+2. The page reports `ready` (`mounted`) or `failed`; 30 s of silence is
+   `failed` (`timeout`). A 401 `urn:stube:problem:unauthenticated` to the
+   module's `ctx.api` ends the web session through the handoff.
+3. The host installs its own navigation delegate: only the page's own load and
+   `about:blank` pass, so links, downloads and other origins do nothing until
+   task 24.3 routes them.
+4. `ModuleBridge` answers the page's messages. `navigate` and the `window`
+   members reach the callbacks you pass; `events.subscribe`, `objects.*`,
+   `openModule`, `dnd.offer`, `progress`, `toast` and `background.*` answer
+   `unavailable` and are counted in `unavailableServices`.
+
+One host serves one handoff and one controller: after `ended` or a sign-in the
+app builds new ones.
+
+Test it in headless Chromium from the repository root:
+`pnpm exec vitest run --project module-host-page`.
+
 ## Confining a signed-in webview
 
 `ModuleWebViewNavigation` (`package:stube_module/webview_navigation.dart`, also

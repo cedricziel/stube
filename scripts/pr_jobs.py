@@ -30,6 +30,8 @@ def affected(path: str) -> set[str]:
         return {"architecture"}
     if path.endswith(".md") and not path.startswith(("web/", "server/")):
         return set()
+    if path.startswith(("clients/packages/stube_module/assets/host/", "clients/packages/stube_module/web/")):
+        return {"web", "dart", "architecture"}
     if path.startswith("clients/"):
         if "/test/" in path or "/tests/" in path:
             return {"dart"}
@@ -85,7 +87,7 @@ def affected(path: str) -> set[str]:
         jobs = SERVER | {"machete"}
         if path.startswith("server/crates/stube-sdk/"):
             jobs.add("semver")
-        if path == "server/crates/stube-sdk/src/web_contract.rs":
+        if path in {"server/crates/stube-sdk/src/web_contract.rs", "server/crates/stube-web/src/serve.rs"}:
             jobs.add("dart")
         if path == "server/crates/stube-sdk/src/icons.rs":
             jobs.add("web")
