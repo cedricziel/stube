@@ -1,52 +1,134 @@
 /// Why the backup is not sending, or why one item is not backed up yet.
 ///
 /// The words are the ones the person reads; the engine decides which hold applies, this file
-/// only names them.
+/// only names them. Each hold has the [code] a run reports as its stop reason, so the caller
+/// can look one up with [PhotosBackupHold.fromCode].
 enum PhotosBackupHold {
   /// Only unmetered Wi-Fi may be used and the phone is not on one.
-  waitingForWifi('Waiting for Wi-Fi', needsPerson: false),
+  waitingForWifi('waiting-for-wifi', 'Waiting for Wi-Fi', needsPerson: false),
 
   /// There is no network.
-  offline('Waiting for a network connection', needsPerson: false),
+  offline('offline', 'Waiting for a network connection', needsPerson: false),
 
   /// Mobile data while roaming, which never uploads.
-  roaming('Paused while roaming', needsPerson: false),
+  roaming('roaming', 'Paused while roaming', needsPerson: false),
 
   /// Battery saver or Low Power Mode is on.
-  batterySaver('Paused: battery saver', needsPerson: false),
+  batterySaver('battery-saver', 'Paused: battery saver', needsPerson: false),
 
   /// The person asked to back up only while charging.
-  waitingForCharger('Waiting for the charger', needsPerson: false),
+  waitingForCharger(
+    'waiting-for-charger',
+    'Waiting for the charger',
+    needsPerson: false,
+  ),
+
+  /// The server asked the app to slow down (`Retry-After` on a 429 or 503), or could not be
+  /// reached for now. The app asks again by itself.
+  serverBusy(
+    'server-busy',
+    'Waiting: the server is busy. The app asks again by itself.',
+    needsPerson: false,
+    shortMessage: 'Waiting for the server',
+  ),
 
   /// The server said a storage level is full.
-  storageFull('Paused: the storage on the server is full', needsPerson: true),
+  storageFull(
+    'storage-full',
+    'Paused: the storage on the server is full',
+    needsPerson: true,
+  ),
 
   /// The sign-in was rejected.
-  signInRequired('Sign in to continue backup', needsPerson: true),
+  signInRequired(
+    'sign-in-required',
+    'Sign in to continue backup',
+    needsPerson: true,
+  ),
 
   /// The phone no longer lets the app read the photo library.
   accessRequired(
+    'no-library-access',
     'Allow access to your photos to continue backup',
     needsPerson: true,
   ),
 
   /// The folder the photos go to was deleted.
-  folderMissing('The backup folder was deleted', needsPerson: true);
+  folderMissing(
+    'backup-folder-deleted',
+    'The backup folder was deleted',
+    needsPerson: true,
+  ),
 
-  const PhotosBackupHold(this.message, {required this.needsPerson});
+  /// The backup folder, or a folder above it, has a share or a public link. Nothing is sent
+  /// into it. The words say what to do and make no promise about who can see what.
+  folderShared(
+    'backup-folder-shared',
+    'Paused: the backup folder, or a folder above it, is shared. Remove the '
+        'share in Files to continue. Nothing is sent until then.',
+    needsPerson: true,
+    shortMessage: 'Backup folder is shared',
+  ),
+
+  /// The app could not check whether the backup folder is shared, so it sends nothing.
+  folderUnverified(
+    'backup-folder-unverified',
+    'Paused: the app could not check whether the backup folder is shared, so '
+        'nothing is sent. It checks again on the next run. If this stays, '
+        "check this account's access in Files.",
+    needsPerson: true,
+    shortMessage: 'Could not check the backup folder',
+  ),
+
+  /// A folder with the name of this phone's backup folder already exists, and the app never
+  /// uses a folder it did not make.
+  folderNameTaken(
+    'folder-name-taken',
+    "Paused: a folder with this phone's backup name already exists, and the "
+        'app does not use a folder it did not make. Rename or move it in '
+        'Files, then try again.',
+    needsPerson: true,
+    shortMessage: 'Backup folder name already exists',
+  );
+
+  const PhotosBackupHold(
+    this.code,
+    this.message, {
+    required this.needsPerson,
+    this.shortMessage,
+  });
+
+  /// The stop reason a run reports for this hold.
+  final String code;
 
   /// What the person reads.
   final String message;
 
+  /// A short form of [message], or null when [message] is short enough already.
+  final String? shortMessage;
+
+  /// The short form for a row in the "Not backed up" list, where a long [message] repeated
+  /// per item would bury the list. Most holds are short enough to be their own label.
+  String get itemLabel => shortMessage ?? message;
+
   /// Whether nothing changes until the person does something. A hold that passes by itself
-  /// (the network, the battery, the charger) is only mentioned.
+  /// (the network, the battery, the charger, a busy server) is only mentioned.
   final bool needsPerson;
+
+  /// The hold for a run's stop reason [code], or null when the screen has no words for it.
+  static PhotosBackupHold? fromCode(String code) {
+    for (final hold in values) {
+      if (hold.code == code) return hold;
+    }
+    return null;
+  }
 }
 
 /// What the backup is doing.
 enum PhotosBackupPhase {
-  /// Everything that should be backed up is.
-  upToDate,
+  /// No run is going and no hold applies. That is not "up to date" by itself: failed or
+  /// waiting items still count (see [PhotosBackupStatus.isClean]).
+  idle,
 
   /// A run is sending items.
   backingUp,
@@ -138,6 +220,7 @@ final class PhotosBackupStatus {
     this.progress,
     this.hold,
     this.lastRun,
+    this.retryNotBefore,
     int? waitingCount,
     this.waiting = const [],
     this.failed = const [],
@@ -171,6 +254,10 @@ final class PhotosBackupStatus {
   /// When the last run finished, or null if none has.
   final DateTime? lastRun;
 
+  /// When the server's wait ends, for [PhotosBackupHold.serverBusy], from `Retry-After` or the
+  /// backoff. Null when it is not known.
+  final DateTime? retryNotBefore;
+
   /// Items that are not backed up yet.
   final int waitingCount;
 
@@ -185,4 +272,9 @@ final class PhotosBackupStatus {
 
   /// Whether "Retry failed" was asked for and is being carried out.
   final bool retryingFailed;
+
+  /// Whether the backup can truthfully be called up to date: nothing is running or held, and
+  /// no item failed or waits. Only then does the screen say so.
+  bool get isClean =>
+      phase == PhotosBackupPhase.idle && failed.isEmpty && waitingCount == 0;
 }

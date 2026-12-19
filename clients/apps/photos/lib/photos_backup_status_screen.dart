@@ -137,7 +137,7 @@ class _Body extends StatelessWidget {
                   return ListTile(
                     key: ValueKey('photos-backup-waiting-${item.id}'),
                     title: Text(item.name),
-                    subtitle: Text(item.hold.message),
+                    subtitle: Text(item.hold.itemLabel),
                   );
                 },
               ),
@@ -176,9 +176,10 @@ class _Headline extends StatelessWidget {
     final scheme = Theme.of(context).colorScheme;
     final hold = status.hold;
     final lastRun = status.lastRun;
+    final retryNotBefore = status.retryNotBefore;
     final Widget lead = switch (status.phase) {
-      PhotosBackupPhase.upToDate => Text(
-        'Backup is up to date',
+      PhotosBackupPhase.idle => Text(
+        _idleHeadline(status),
         style: style.titleMedium,
       ),
       PhotosBackupPhase.backingUp => Text(
@@ -201,6 +202,15 @@ class _Headline extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: <Widget>[
           lead,
+          if (held &&
+              hold == PhotosBackupHold.serverBusy &&
+              retryNotBefore != null) ...<Widget>[
+            SizedBox(height: tokens.space1),
+            Text(
+              'Next try: ${_at(context, retryNotBefore, now())}',
+              style: style.bodyMedium?.copyWith(color: scheme.onSurfaceVariant),
+            ),
+          ],
           if (held && status.waitingCount > 0) ...<Widget>[
             SizedBox(height: tokens.space1),
             Text(
@@ -275,6 +285,20 @@ class _SectionHeader extends StatelessWidget {
   }
 }
 
+/// The words for a run that is not going and not held. "Up to date" is only for a backup with
+/// nothing failed and nothing waiting; every other combination says what is left, so a failure
+/// is never reported as success.
+String _idleHeadline(PhotosBackupStatus status) {
+  if (status.isClean) return 'Backup is up to date';
+  final failed = status.failed.length;
+  final waiting = status.waitingCount;
+  if (failed > 0 && waiting > 0) {
+    return '${_items(failed)} failed, ${_items(waiting)} not backed up yet';
+  }
+  if (failed > 0) return '${_items(failed)} failed to back up';
+  return '${_items(waiting)} not backed up yet';
+}
+
 String _items(int n) => n == 1 ? '1 item' : '$n items';
 
 String _bytes(int n) {
@@ -287,6 +311,18 @@ String _bytes(int n) {
     unit++;
   }
   return '${value >= 100 ? value.round() : value.toStringAsFixed(1)} ${units[unit]}';
+}
+
+/// A time in the future ("today at 14:05", "tomorrow at …" falls back to the date).
+String _at(BuildContext context, DateTime at, DateTime now) {
+  final l10n = MaterialLocalizations.of(context);
+  if (!at.isAfter(now)) return 'now';
+  final time = l10n.formatTimeOfDay(TimeOfDay.fromDateTime(at));
+  final today = DateTime(now.year, now.month, now.day);
+  final day = DateTime(at.year, at.month, at.day);
+  return today == day
+      ? 'today at $time'
+      : '${l10n.formatMediumDate(at)} at $time';
 }
 
 String _lastRun(BuildContext context, DateTime at, DateTime now) {

@@ -102,7 +102,7 @@ void main() {
       await show(
         tester,
         PhotosBackupStatus(
-          phase: PhotosBackupPhase.upToDate,
+          phase: PhotosBackupPhase.idle,
           lastRun: _now.subtract(const Duration(minutes: 5)),
         ),
       );
@@ -120,7 +120,7 @@ void main() {
     });
 
     testWidgets('a backup that never ran says no time', (tester) async {
-      await show(tester, PhotosBackupStatus(phase: PhotosBackupPhase.upToDate));
+      await show(tester, PhotosBackupStatus(phase: PhotosBackupPhase.idle));
 
       expect(find.textContaining('Last backup'), findsNothing);
     });
@@ -130,23 +130,297 @@ void main() {
     ) async {
       await show(
         tester,
-        PhotosBackupStatus(
-          phase: PhotosBackupPhase.upToDate,
-          serverProcessing: 7,
-        ),
+        PhotosBackupStatus(phase: PhotosBackupPhase.idle, serverProcessing: 7),
       );
       expect(find.text('Processing on the server: 7 items'), findsOneWidget);
 
       status.value = PhotosBackupStatus(
-        phase: PhotosBackupPhase.upToDate,
+        phase: PhotosBackupPhase.idle,
         serverProcessing: 1,
       );
       await tester.pump();
       expect(find.text('Processing on the server: 1 item'), findsOneWidget);
 
-      status.value = PhotosBackupStatus(phase: PhotosBackupPhase.upToDate);
+      status.value = PhotosBackupStatus(phase: PhotosBackupPhase.idle);
       await tester.pump();
       expect(find.textContaining('Processing'), findsNothing);
+    });
+  });
+
+  group('idle states are truthful', () {
+    final failed1 = [
+      const PhotosBackupFailedItem(
+        id: 'f1',
+        name: 'IMG_0001.HEIC',
+        reason: 'The photo could not be read',
+      ),
+    ];
+
+    Finder success() => find.textContaining('up to date');
+
+    testWidgets('failed only: no success, says what failed, offers retry', (
+      tester,
+    ) async {
+      final handle = tester.ensureSemantics();
+      await show(
+        tester,
+        PhotosBackupStatus(phase: PhotosBackupPhase.idle, failed: failed1),
+      );
+
+      expect(find.text('1 item failed to back up'), findsOneWidget);
+      expect(success(), findsNothing);
+      expect(retry, findsOneWidget);
+      expect(find.bySemanticsLabel(RegExp('up to date')), findsNothing);
+      expect(
+        tester.getSemantics(find.text('1 item failed to back up')),
+        matchesSemantics(label: '1 item failed to back up', isLiveRegion: true),
+      );
+      handle.dispose();
+    });
+
+    testWidgets('queued only: not backed up yet, no success, no retry', (
+      tester,
+    ) async {
+      final handle = tester.ensureSemantics();
+      await show(
+        tester,
+        PhotosBackupStatus(
+          phase: PhotosBackupPhase.idle,
+          waitingCount: 4,
+          waiting: waiting(2, PhotosBackupHold.offline),
+        ),
+      );
+
+      expect(find.text('4 items not backed up yet'), findsOneWidget);
+      expect(success(), findsNothing);
+      expect(retry, findsNothing);
+      expect(find.text('Not backed up (4)'), findsOneWidget);
+      expect(find.bySemanticsLabel(RegExp('up to date')), findsNothing);
+      expect(
+        tester.getSemantics(find.text('4 items not backed up yet')),
+        matchesSemantics(
+          label: '4 items not backed up yet',
+          isLiveRegion: true,
+        ),
+      );
+      handle.dispose();
+    });
+
+    testWidgets('queued only without a listed item still says so', (
+      tester,
+    ) async {
+      await show(
+        tester,
+        PhotosBackupStatus(phase: PhotosBackupPhase.idle, waitingCount: 1),
+      );
+
+      expect(find.text('1 item not backed up yet'), findsOneWidget);
+      expect(success(), findsNothing);
+    });
+
+    testWidgets('mixed: both counts, no success, retry for the failed', (
+      tester,
+    ) async {
+      final handle = tester.ensureSemantics();
+      await show(
+        tester,
+        PhotosBackupStatus(
+          phase: PhotosBackupPhase.idle,
+          failed: failed1,
+          waitingCount: 3,
+          waiting: waiting(3, PhotosBackupHold.waitingForWifi),
+        ),
+      );
+
+      expect(
+        find.text('1 item failed, 3 items not backed up yet'),
+        findsOneWidget,
+      );
+      expect(success(), findsNothing);
+      expect(retry, findsOneWidget);
+      expect(find.bySemanticsLabel(RegExp('up to date')), findsNothing);
+      handle.dispose();
+    });
+
+    testWidgets('only a clean backup says up to date', (tester) async {
+      await show(tester, PhotosBackupStatus(phase: PhotosBackupPhase.idle));
+      expect(find.text('Backup is up to date'), findsOneWidget);
+
+      status.value = PhotosBackupStatus(
+        phase: PhotosBackupPhase.idle,
+        failed: failed1,
+      );
+      await tester.pump();
+      expect(find.text('Backup is up to date'), findsNothing);
+
+      status.value = PhotosBackupStatus(
+        phase: PhotosBackupPhase.idle,
+        waitingCount: 1,
+      );
+      await tester.pump();
+      expect(find.text('Backup is up to date'), findsNothing);
+
+      status.value = PhotosBackupStatus(phase: PhotosBackupPhase.idle);
+      await tester.pump();
+      expect(find.text('Backup is up to date'), findsOneWidget);
+    });
+
+    test('isClean holds in release, with no assert involved', () {
+      expect(PhotosBackupStatus(phase: PhotosBackupPhase.idle).isClean, isTrue);
+      expect(
+        PhotosBackupStatus(
+          phase: PhotosBackupPhase.idle,
+          failed: failed1,
+        ).isClean,
+        isFalse,
+      );
+      expect(
+        PhotosBackupStatus(
+          phase: PhotosBackupPhase.idle,
+          waitingCount: 1,
+        ).isClean,
+        isFalse,
+      );
+      expect(
+        PhotosBackupStatus(
+          phase: PhotosBackupPhase.waiting,
+          hold: PhotosBackupHold.offline,
+        ).isClean,
+        isFalse,
+      );
+    });
+  });
+
+  group('folder and server holds', () {
+    Future<void> showHold(
+      WidgetTester tester,
+      PhotosBackupHold hold, {
+      DateTime? retryNotBefore,
+    }) => show(
+      tester,
+      PhotosBackupStatus(
+        phase: PhotosBackupPhase.paused,
+        hold: hold,
+        retryNotBefore: retryNotBefore,
+        waitingCount: 2,
+        waiting: waiting(2, hold),
+      ),
+    );
+
+    for (final hold in [
+      PhotosBackupHold.folderShared,
+      PhotosBackupHold.folderUnverified,
+      PhotosBackupHold.folderNameTaken,
+    ]) {
+      testWidgets('${hold.code} needs the person and claims no privacy', (
+        tester,
+      ) async {
+        await showHold(tester, hold);
+
+        expect(hold.needsPerson, isTrue);
+        expect(find.byType(StubeMessageBlock), findsOneWidget);
+        expect(find.text(hold.message), findsOneWidget);
+        expect(find.text(hold.itemLabel), findsNWidgets(2));
+        expect(hold.itemLabel.length, lessThan(hold.message.length));
+        final words = hold.message.toLowerCase();
+        for (final claim in ['private', 'safe', 'secure', 'protected']) {
+          expect(words, isNot(contains(claim)));
+        }
+        expect(find.text('2 items waiting'), findsOneWidget);
+      });
+    }
+
+    test('each reason is actionable and says what the app did', () {
+      expect(
+        PhotosBackupHold.folderShared.message,
+        contains('Remove the share'),
+      );
+      expect(
+        PhotosBackupHold.folderShared.message,
+        contains('Nothing is sent'),
+      );
+      expect(
+        PhotosBackupHold.folderUnverified.message,
+        contains('could not check'),
+      );
+      expect(
+        PhotosBackupHold.folderUnverified.message,
+        contains('nothing is sent'),
+      );
+      expect(
+        PhotosBackupHold.folderNameTaken.message,
+        contains('already exists'),
+      );
+      expect(
+        PhotosBackupHold.folderNameTaken.message,
+        contains('Rename or move'),
+      );
+    });
+
+    test('a run stop reason finds its hold', () {
+      expect(
+        PhotosBackupHold.fromCode('backup-folder-shared'),
+        PhotosBackupHold.folderShared,
+      );
+      expect(
+        PhotosBackupHold.fromCode('backup-folder-unverified'),
+        PhotosBackupHold.folderUnverified,
+      );
+      expect(
+        PhotosBackupHold.fromCode('folder-name-taken'),
+        PhotosBackupHold.folderNameTaken,
+      );
+      expect(
+        PhotosBackupHold.fromCode('waiting-for-wifi'),
+        PhotosBackupHold.waitingForWifi,
+      );
+      expect(
+        PhotosBackupHold.fromCode('storage-full'),
+        PhotosBackupHold.storageFull,
+      );
+      expect(PhotosBackupHold.fromCode('nonsense'), isNull);
+      final codes = PhotosBackupHold.values.map((h) => h.code);
+      expect(codes.toSet().length, codes.length);
+    });
+
+    testWidgets('a server wait passes by itself and says when it ends', (
+      tester,
+    ) async {
+      await showHold(
+        tester,
+        PhotosBackupHold.serverBusy,
+        retryNotBefore: _now.add(const Duration(minutes: 20)),
+      );
+
+      expect(PhotosBackupHold.serverBusy.needsPerson, isFalse);
+      expect(find.byType(StubeMessageBlock), findsNothing);
+      expect(find.text(PhotosBackupHold.serverBusy.message), findsOneWidget);
+      expect(
+        find.text(PhotosBackupHold.serverBusy.itemLabel),
+        findsNWidgets(2),
+      );
+      expect(find.text('Next try: today at 2:50 PM'), findsOneWidget);
+    });
+
+    testWidgets('a server wait with no known time shows no time', (
+      tester,
+    ) async {
+      await showHold(tester, PhotosBackupHold.serverBusy);
+
+      expect(find.textContaining('Next try'), findsNothing);
+    });
+
+    testWidgets('the next try is shown only for a server wait', (tester) async {
+      await show(
+        tester,
+        PhotosBackupStatus(
+          phase: PhotosBackupPhase.waiting,
+          hold: PhotosBackupHold.offline,
+          retryNotBefore: _now.add(const Duration(minutes: 20)),
+        ),
+      );
+
+      expect(find.textContaining('Next try'), findsNothing);
     });
   });
 
@@ -312,7 +586,7 @@ void main() {
     testWidgets('failed_items_list_reason_and_retry_requeues', (tester) async {
       await show(
         tester,
-        PhotosBackupStatus(phase: PhotosBackupPhase.upToDate, failed: failed),
+        PhotosBackupStatus(phase: PhotosBackupPhase.idle, failed: failed),
       );
 
       expect(find.text('Failed (3)'), findsOneWidget);
@@ -359,10 +633,10 @@ void main() {
     ) async {
       await show(
         tester,
-        PhotosBackupStatus(phase: PhotosBackupPhase.upToDate, failed: failed),
+        PhotosBackupStatus(phase: PhotosBackupPhase.idle, failed: failed),
       );
 
-      status.value = PhotosBackupStatus(phase: PhotosBackupPhase.upToDate);
+      status.value = PhotosBackupStatus(phase: PhotosBackupPhase.idle);
       await tester.pump();
 
       expect(find.textContaining('Failed'), findsNothing);
@@ -451,7 +725,7 @@ void main() {
     test('the listed items are part of the waiting ones', () {
       expect(
         () => PhotosBackupStatus(
-          phase: PhotosBackupPhase.upToDate,
+          phase: PhotosBackupPhase.idle,
           waitingCount: 1,
           waiting: waiting(2, PhotosBackupHold.offline),
         ),
@@ -459,7 +733,7 @@ void main() {
       );
       expect(
         PhotosBackupStatus(
-          phase: PhotosBackupPhase.upToDate,
+          phase: PhotosBackupPhase.idle,
           waiting: waiting(2, PhotosBackupHold.offline),
         ).waitingCount,
         2,
