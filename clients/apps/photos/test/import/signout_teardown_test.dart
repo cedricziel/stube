@@ -7,6 +7,7 @@ import 'package:photos/import/import_uploader.dart';
 import 'package:photos/import/staging_adoption.dart';
 
 import 'cancel_support.dart';
+import 'link_support.dart';
 import 'staging_support.dart' as staging;
 import 'support.dart';
 import 'upload_support.dart';
@@ -195,6 +196,79 @@ void main() {
       expect(report.uploadsNotAborted, 1);
       expect(report.batchesKept, 0);
       expect(await r.area.batch('b1'), isNull);
+    });
+  });
+
+  group('a folder created while the account signs out', () {
+    test('a_create_answering_after_the_sign_out_leaves_no_record', () async {
+      await open();
+      await r.shareBatch('b1');
+      await r.addItem('i1', 'b1', 'uploading');
+      // The recorded folder is gone from Files, so the run creates a new one.
+      r.landingFiles.trash(FakeFilesLinks.landing);
+      final reached = Completer<void>();
+      final release = Completer<void>();
+      r.landingFiles.afterCall = (c) async {
+        if (c != 'createFolder') return;
+        r.landingFiles.afterCall = null;
+        reached.complete();
+        await release.future;
+      };
+      final pending = r.landing.prepare('b1');
+      await reached.future;
+      final atAnswer = r.landingFiles.calls;
+
+      final report = await r.cancellation.signOut();
+      release.complete();
+      final out = await pending;
+
+      expect(report.clean, isTrue);
+      expect(out.isReady, isFalse);
+      expect(out.reason, isNotNull);
+      expect(r.landingFiles.calls, atAnswer, reason: 'no request after it');
+      expect(await r.queue.landingFolder('h1'), isNull, reason: 'no record');
+      expect(await r.queue.batches(), isEmpty);
+      expect(await r.queue.items('b1'), isEmpty);
+      expect(await r.area.batch('b1'), isNull);
+    });
+
+    test(
+      'a_closed_handle_records_no_created_folder_even_for_a_live_batch',
+      () async {
+        await open();
+        await r.shareBatch('b1');
+        await r.queue.database.customStatement('DELETE FROM landing_folder');
+        r.queue.closeForSignOut();
+
+        final refused = await r.queue.recordCreatedLandingFolder(
+          'b1',
+          expectedPrior: null,
+          folderId: 'stube:files:folder:late',
+          name: 'late',
+          now: t0,
+        );
+
+        expect(refused, 'signing_out');
+        expect(await r.queue.landingFolder('h1'), isNull);
+      },
+    );
+
+    test('a_cancelled_batch_records_no_created_folder', () async {
+      await open();
+      await r.shareBatch('b1');
+      await r.queue.database.customStatement('DELETE FROM landing_folder');
+      await r.queue.cancelBatch('b1');
+
+      final refused = await r.queue.recordCreatedLandingFolder(
+        'b1',
+        expectedPrior: null,
+        folderId: 'stube:files:folder:late',
+        name: 'late',
+        now: t0,
+      );
+
+      expect(refused, 'cancelled');
+      expect(await r.queue.landingFolder('h1'), isNull);
     });
   });
 

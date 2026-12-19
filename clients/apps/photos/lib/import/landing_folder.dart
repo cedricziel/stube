@@ -255,13 +255,19 @@ final class LandingFolders {
       } on FolderNameTaken {
         continue;
       }
-      await queue.recordLandingFolder(
-        owner: queue.scope,
-        householdId: batch.householdId,
+      // Written only if nothing changed while the create was in flight: the
+      // batch, the session and the network are read again, and the folder
+      // recorded must still be the one this run began with. A refusal records
+      // nothing, holds nothing and makes no further request; the folder just
+      // created is left unused.
+      final refused = await queue.recordCreatedLandingFolder(
+        batch.id,
+        expectedPrior: checked.folderId,
         folderId: id,
         name: name,
         now: _now(),
       );
+      if (refused != null) return LandingOutcome._notApplied(refused);
       checked.folderId = id;
       return _check(batch, id, root, gate);
     }
