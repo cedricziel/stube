@@ -592,34 +592,47 @@ final class ImportQueue {
   }
 
   /// The person allowed (or took back) mobile data for batch [id] only. No
-  /// other batch changes.
-  Future<void> allowCellular(String id, {required bool allowed}) => _tx(
-    () => (_db.update(_db.importBatches)..where((b) => b.id.equals(id))).write(
-      ImportBatchesCompanion(cellularOk: Value(allowed)),
-    ),
+  /// other batch changes, and a batch that is missing or belongs to another
+  /// account changes nothing: returns whether a batch of this account was
+  /// updated.
+  Future<bool> allowCellular(String id, {required bool allowed}) => _tx(
+    () async =>
+        await (_db.update(_db.importBatches)
+              ..where((b) => b.id.equals(id) & _ownBatch(b)))
+            .write(ImportBatchesCompanion(cellularOk: Value(allowed))) >
+        0,
   );
 
   // The request-level gate (design D10, D11): why [owner] may send nothing at
-  // this moment, from the conditions as they are now. Without a reader the
-  // queue has no conditions to enforce.
+  // this moment, from the conditions as they are now. It fails closed: a queue
+  // opened without a reader, or a reader that fails, sends nothing.
   String? _sendBlock(ImportBatchRow owner) {
     final read = _conditions;
-    if (read == null) return null;
+    if (read == null) return 'no_conditions';
+    final SendConditions now;
+    try {
+      now = read();
+    } on Object {
+      return 'conditions_unavailable';
+    }
     return sendBlock(
       scope: scope,
       householdId: owner.householdId,
       cellularOk: owner.cellularOk,
-      now: read(),
+      now: now,
     );
   }
 
   /// Why batch [id] may make no request now (`account_mismatch`,
-  /// `household_mismatch`, `offline`, `roaming` or `waiting_for_wifi`), or null.
-  /// A step that talks to the server for a whole batch (a plan, a folder check)
-  /// asks this before each request; a step of one item is gated by its claim.
+  /// `household_mismatch`, `offline`, `roaming`, `waiting_for_wifi`,
+  /// `no_conditions`, `conditions_unavailable`, or `batch_unknown` for a batch
+  /// that is missing, deleted or belongs to another account), or null. A step
+  /// that talks to the server for a whole batch (a plan, a folder check, a
+  /// listing) asks this before each request; a step of one item is gated by its
+  /// claim.
   Future<String?> sendBlockFor(String id) async {
     final owner = await batch(id);
-    return owner == null ? null : _sendBlock(owner);
+    return owner == null ? 'batch_unknown' : _sendBlock(owner);
   }
 
   /// The batch [id], or null.

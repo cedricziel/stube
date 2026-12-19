@@ -24,6 +24,20 @@ final class SendConditions {
   final String? household;
 }
 
+/// A request was not made because the conditions no longer allow the batch one
+/// ([reason]). Nothing was held or written for it.
+final class SendDenied implements Exception {
+  /// A denial for [reason].
+  const SendDenied(this.reason);
+
+  /// The named cause: a [sendBlock] reason, or `no_conditions`,
+  /// `conditions_unavailable`, `batch_unknown`.
+  final String reason;
+
+  @override
+  String toString() => 'SendDenied($reason)';
+}
+
 /// Reads the conditions now, synchronously: the claim that asks is inside a
 /// transaction and the answer must be the one it acts on.
 typedef SendConditionsReader = SendConditions Function();

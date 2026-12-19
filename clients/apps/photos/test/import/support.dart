@@ -1,5 +1,6 @@
 import 'package:drift/drift.dart';
 import 'package:drift/native.dart';
+import 'package:photos/backup/backup_policy.dart';
 import 'package:photos/import/import_queue.dart';
 
 const ada = AccountScope(server: 'https://home.example', account: 'ada');
@@ -20,6 +21,19 @@ Future<ImportQueue> openQueue({
   AccountScope scope = ada,
   String Function()? newKey,
   SendConditionsReader? conditions,
+}) => openQueueWith(
+  executor: executor,
+  scope: scope,
+  newKey: newKey,
+  conditions: conditions ?? allowing(scope),
+);
+
+/// A queue opened exactly as given: [conditions] null means no reader at all.
+Future<ImportQueue> openQueueWith({
+  QueryExecutor? executor,
+  AccountScope scope = ada,
+  String Function()? newKey,
+  SendConditionsReader? conditions,
 }) {
   driftRuntimeOptions.dontWarnAboutMultipleDatabases = true;
   return ImportQueue.open(
@@ -29,6 +43,15 @@ Future<ImportQueue> openQueue({
     conditions: conditions,
   );
 }
+
+/// The explicit fake every test queue gets unless it says otherwise: unmetered
+/// Wi-Fi, [scope]'s own session, household [household].
+SendConditionsReader allowing(AccountScope scope, {String household = 'h1'}) =>
+    () => SendConditions(
+      network: const NetworkState(link: NetworkLink.wifi),
+      session: scope,
+      household: household,
+    );
 
 Future<void> batch(
   ImportQueue q, {

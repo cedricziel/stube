@@ -289,7 +289,8 @@ final class ImportPlanner {
       if (!cancel.isCancelled) run.pausedFor = 'access';
     }
 
-    if (await blocked()) return;
+    // A cancel that came while the gate was read stops the run before the send.
+    if (await blocked() || cancel.isCancelled) return;
     final Map<String, String> found;
     try {
       found = await library.lookup(open.keys.toList());
@@ -317,7 +318,7 @@ final class ImportPlanner {
     }
     if (misses.isEmpty || cancel.isCancelled) return;
 
-    if (await blocked()) return;
+    if (await blocked() || cancel.isCancelled) return;
     final Set<String> present;
     try {
       present = await blobs.present(misses.keys.toList());

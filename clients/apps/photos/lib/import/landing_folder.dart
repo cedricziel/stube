@@ -144,16 +144,18 @@ final class LandingFolders {
   Future<LandingOutcome> prepare(String batchId, {ItemGuard? onlyFor}) async {
     final batch =
         await queue.batch(batchId) ?? (throw const ImportUnknownBatch());
-    return _guarded(batch, onlyFor: onlyFor, (checked) async {
+    return _guarded(batch, onlyFor: onlyFor, (checked, gate) async {
+      await gate.pass();
       final root = await files.homeRoot();
       final recorded = checked.folderId;
       if (recorded != null) {
+        await gate.pass();
         final info = await files.folder(recorded);
         if (info != null) {
-          return _check(batch, recorded, root);
+          return _check(batch, recorded, root, gate);
         }
       }
-      return _createAndCheck(batch, root, checked);
+      return _createAndCheck(batch, root, checked, gate);
     });
   }
 
@@ -162,14 +164,15 @@ final class LandingFolders {
   Future<LandingOutcome> chooseNewFolder(String batchId) async {
     final batch =
         await queue.batch(batchId) ?? (throw const ImportUnknownBatch());
-    return _guarded(batch, (checked) async {
-      return _createAndCheck(batch, await files.homeRoot(), checked);
+    return _guarded(batch, (checked, gate) async {
+      await gate.pass();
+      return _createAndCheck(batch, await files.homeRoot(), checked, gate);
     });
   }
 
   Future<LandingOutcome> _guarded(
     ImportBatchRow batch,
-    Future<LandingOutcome> Function(_Checked checked) body, {
+    Future<LandingOutcome> Function(_Checked checked, _Gate gate) body, {
     ItemGuard? onlyFor,
   }) async {
     // A hold for another reason is neither read past nor replaced: no Files
@@ -178,8 +181,11 @@ final class LandingFolders {
     if (own != null) return own;
     // No request while the network or the session does not allow this batch
     // one (design D10, D11): nothing is read and nothing is written, and the
-    // next run asks again.
-    final block = await queue.sendBlockFor(batch.id);
+    // next run asks again. The gate is asked again before every request below
+    // and before the result is written, so an account or network that changed
+    // while an answer was awaited never makes a follow-up request or a hold.
+    final gate = _Gate(queue, batch.id);
+    final block = await gate.reason();
     if (block != null) return LandingOutcome._notApplied(block);
     // The folder this check is about, as recorded when it began. It changes
     // only when this very run records a new one. A result for any other folder
@@ -189,12 +195,16 @@ final class LandingFolders {
     );
     LandingOutcome outcome;
     try {
-      outcome = await body(checked);
+      outcome = await body(checked, gate);
+    } on SendDenied catch (denied) {
+      return LandingOutcome._notApplied(denied.reason);
     } on RemoteAccessDenied {
       outcome = const LandingOutcome._held('access');
     } on RemoteFailure {
       outcome = const LandingOutcome._held('folder_unknown');
     }
+    final late = await gate.reason();
+    if (late != null) return LandingOutcome._notApplied(late);
     // The queue rechecks both conditions inside the write, because either may
     // have changed while the check was reading.
     final applied = outcome.isReady
@@ -229,11 +239,13 @@ final class LandingFolders {
     ImportBatchRow batch,
     String root,
     _Checked checked,
+    _Gate gate,
   ) async {
     for (var n = 1; n <= _nameAttempts; n++) {
       final name = n == 1 ? _baseName : '$_baseName ($n)';
       final String id;
       try {
+        await gate.pass();
         id = await files.createFolder(
           NewFolderRequest(parent: root, name: name),
         );
@@ -248,7 +260,7 @@ final class LandingFolders {
         now: _now(),
       );
       checked.folderId = id;
-      return _check(batch, id, root);
+      return _check(batch, id, root, gate);
     }
     return const LandingOutcome._held('folder_unknown');
   }
@@ -260,7 +272,9 @@ final class LandingFolders {
     ImportBatchRow batch,
     String id,
     String root,
+    _Gate gate,
   ) async {
+    await gate.pass();
     final chain = await files.chain(id);
     if (chain.isEmpty || chain.first != root || chain.last != id) {
       return const LandingOutcome._held('folder_unknown');
@@ -269,6 +283,7 @@ final class LandingFolders {
     String? unreadable;
     for (final node in chain) {
       for (final count in [files.shareCount, files.linkCount]) {
+        await gate.pass();
         try {
           if (await count(node) > 0) shared = true;
         } on RemoteAccessDenied {
@@ -295,4 +310,20 @@ final class _Checked {
   _Checked(this.folderId);
 
   String? folderId;
+}
+
+// The gate of one folder check: asked before every request it makes.
+final class _Gate {
+  _Gate(this._queue, this._batchId);
+
+  final ImportQueue _queue;
+  final String _batchId;
+
+  Future<String?> reason() => _queue.sendBlockFor(_batchId);
+
+  /// Returns when the request may go; throws [SendDenied] when it may not.
+  Future<void> pass() async {
+    final reason = await this.reason();
+    if (reason != null) throw SendDenied(reason);
+  }
 }
