@@ -31,6 +31,7 @@ dev_dependencies:
   jose_plus: ^1.0.1
   lints: ^6.0.0
   sqlite3: ^3.0.0
+  stube_api: ^0.1.0
 
 flutter:
   uses-material-design: true

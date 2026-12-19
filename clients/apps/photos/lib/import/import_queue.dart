@@ -500,6 +500,26 @@ final class ImportQueue {
     ),
   );
 
+  /// The server holds the bytes of [itemId] (the upload finished, or it already
+  /// had them): the item goes on to `linking`, and the upload's key and path,
+  /// which belong to a finished upload, are forgotten. Only from `uploading`.
+  Future<PlanWrite> recordUploaded(
+    String itemId, {
+    required String ifCreateKey,
+  }) => _step(
+    itemId,
+    ifCreateKey: ifCreateKey,
+    from: const ['uploading'],
+    change: (row, batch) => const ImportItemsCompanion(
+      state: Value('linking'),
+      reason: Value(null),
+      attempts: Value(0),
+      nextAttemptAt: Value(null),
+      uploadKey: Value(null),
+      uploadPath: Value(null),
+    ),
+  );
+
   /// The server holds no claim on the bytes: [itemId] goes back to `uploading`.
   Future<PlanWrite> sendToUpload(
     String itemId, {
