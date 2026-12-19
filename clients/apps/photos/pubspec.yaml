@@ -19,6 +19,7 @@ dependencies:
   photo_manager: ^3.12.0
   share_plus: ^13.3.1
   stube_core: ^0.1.0
+  stube_photos: ^0.1.0
   stube_ui: ^0.1.0
   unorm_dart: ^0.3.4
 

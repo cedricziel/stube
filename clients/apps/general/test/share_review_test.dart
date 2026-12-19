@@ -87,7 +87,7 @@ class FakeHost implements SharedUploadsHost {
   bool accepting = true;
 
   @override
-  bool accepts(String moduleId, String path) =>
+  bool accepts(Map<String, Object?> manifest, String moduleId, String path) =>
       takes.contains(moduleId) &&
       path == (moduleId == 'files' ? '/save' : '/attach');
 

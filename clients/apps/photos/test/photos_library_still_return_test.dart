@@ -8,14 +8,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart' as http_testing;
 import 'package:material_ui/material_ui.dart';
-import 'package:photos/photos_library_month_grid.dart';
-import 'package:photos/photos_library_month_loader.dart';
-import 'package:photos/photos_library_month_thumbnails.dart';
-import 'package:photos/photos_library_screen.dart';
-import 'package:photos/photos_library_still_preview.dart';
-import 'package:photos/photos_library_thumbnail_loader.dart';
-import 'package:photos/photos_library_tile_return.dart';
 import 'package:stube_core/stube_core.dart';
+import 'package:stube_photos/stube_photos.dart';
 import 'package:stube_ui/stube_ui.dart';
 
 import 'support/app_fixture.dart';

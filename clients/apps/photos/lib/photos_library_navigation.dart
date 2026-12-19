@@ -1,8 +1,7 @@
 import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:material_ui/material_ui.dart';
+import 'package:stube_photos/stube_photos.dart';
 import 'package:stube_ui/stube_ui.dart';
-
-import 'photos_library_visibility.dart';
 
 /// Photos' two destinations, Library first, with the Account avatar on the bar
 /// and the Library title beside it.

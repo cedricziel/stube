@@ -6,8 +6,8 @@ import 'dart:ui' show Rect;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
-import 'package:photos/photos_send_copy.dart';
 import 'package:stube_core/stube_core.dart';
+import 'package:stube_photos/stube_photos.dart';
 
 import 'support/jpeg_metadata_fixture.dart';
 import 'support/send_copy_fixture.dart';

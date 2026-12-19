@@ -1,5 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:photos/photos_search_retry_after.dart';
+import 'package:stube_photos/stube_photos.dart';
 
 void main() {
   test('retry_after_is_clamped_into_zero_through_the_cap', () {

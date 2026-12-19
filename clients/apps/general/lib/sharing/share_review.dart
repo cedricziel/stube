@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:math';
 
 import 'package:flutter/foundation.dart';
+import 'package:stube_module/stube_module.dart' show uploadClaimMargin;
 
 import 'share_targets.dart';
 import 'share_upload.dart';
@@ -57,6 +58,7 @@ final class ShareReview extends ChangeNotifier {
     required this.host,
     required this.uploader,
     required this.isCurrent,
+    this._now = DateTime.now,
   });
 
   /// The share, held by the platform.
@@ -76,6 +78,8 @@ final class ShareReview extends ChangeNotifier {
 
   /// Whether the account and household this review started for are still the active ones.
   final bool Function() isCurrent;
+
+  final DateTime Function() _now;
 
   ShareReviewStep _step = ShareReviewStep.loading;
   List<SharedFileInfo> _files = const [];
@@ -153,7 +157,7 @@ final class ShareReview extends ChangeNotifier {
       for (final target in shareTargets(manifest, [
         for (final file in files) file.type,
       ]))
-        if (host.accepts(target.moduleId, target.path)) target,
+        if (host.accepts(manifest, target.moduleId, target.path)) target,
     ];
     _files = files;
     if (targets.isEmpty) {
@@ -201,6 +205,16 @@ final class ShareReview extends ChangeNotifier {
         _retryable = retryable || problem == ShareProblem.quota;
         _end(ShareReviewStep.stopped, message, keepOpen: true);
       case ShareUploaded(:final uploads):
+        // A claim that lapsed while the module was busy cannot be used, and its copy is gone.
+        final usableUntil = _now().add(uploadClaimMargin);
+        if (uploads.any((u) => !u.claimExpiresAt.isAfter(usableUntil))) {
+          _retryable = false;
+          return _end(
+            ShareReviewStep.stopped,
+            'The upload expired before ${target.name} could take it. Share the file again.',
+            keepOpen: true,
+          );
+        }
         bool taken;
         try {
           taken = await host.receive(

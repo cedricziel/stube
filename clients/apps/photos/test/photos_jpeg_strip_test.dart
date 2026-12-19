@@ -5,7 +5,7 @@ import 'dart:ui' as ui;
 
 import 'package:crypto/crypto.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:photos/photos_jpeg_strip.dart';
+import 'package:stube_photos/stube_photos.dart';
 
 import 'support/jpeg_metadata_fixture.dart';
 
