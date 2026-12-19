@@ -103,8 +103,9 @@ final class FilesTarget implements BackupLinker {
   /// The device whose folder this is.
   final String deviceId;
 
-  // The folder this instance found private; one instance serves one run, so every run asks
-  // again, a resumed one included, before it puts a file anywhere.
+  // The folder this instance found private, for the links of one run: [verifyDeviceFolder]
+  // clears it, so an instance that serves several runs asks again at the start of each, a
+  // resumed one included, before it puts a file anywhere.
   String? _privateFolder;
   String? _homeRoot;
 
@@ -365,6 +366,10 @@ final class FilesTarget implements BackupLinker {
   /// Files: the device folder, if it has one yet, must be private (see [link]). A device
   /// without a folder has nothing to check; its first link makes the folder and checks it.
   Future<DeviceFolderResult> verifyDeviceFolder() async {
+    // A check is never answered from an earlier one: a share made since is seen, and so is a
+    // home root that changed. Only the links of this run reuse what this check finds.
+    _privateFolder = null;
+    _homeRoot = null;
     try {
       final known = (await _device()).rootFolderId;
       if (known == null) return const DeviceFolderDone();

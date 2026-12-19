@@ -32,6 +32,13 @@ void main() {
   Future<void> linked(ImportQueue q) async {
     await batch(q);
     await q.changeAlbum('b1', albumId: 'album-1', albumRole: 'owner');
+    await q.acknowledgeAudience(
+      'b1',
+      albumId: 'album-1',
+      role: 'owner',
+      shared: false,
+      now: t0,
+    );
     await q.addItem(
       id: 'i1',
       batchId: 'b1',
@@ -212,6 +219,20 @@ void main() {
       expect(server.adds, isEmpty);
     });
 
+    test('an_album_list_that_keeps_failing_does_not_outlive_it', () async {
+      await settle();
+      server.library[fileHash] = asset;
+      server.listFails = true;
+      expect((await adder.step('i1')).result, AlbumResult.retryLater);
+      expect((await row()).state, 'adding_to_album');
+
+      later(AlbumAdder.assetGiveUp);
+      final out = await adder.step('i1');
+
+      expect(out.result, AlbumResult.gaveUp);
+      expect(server.adds, isEmpty);
+    });
+
     // A clock that stands still until it is told to jump to [at] on its
     // [n]th reading after being armed.
     AlbumAdder adderWithJump(DateTime Function() armedJump) => AlbumAdder(
@@ -254,6 +275,41 @@ void main() {
         );
       },
     );
+
+    test(
+      'a_list_that_returns_at_the_deadline_is_not_followed_by_a_post',
+      () async {
+        await settle();
+        server.library[fileHash] = asset;
+        later(AlbumAdder.assetGiveUp - const Duration(seconds: 3));
+        server.afterList = () async {
+          server.afterList = null;
+          later(const Duration(seconds: 3));
+        };
+
+        final out = await adder.step('i1', wake: true);
+
+        expect(out.result, AlbumResult.gaveUp);
+        expect(server.adds, isEmpty, reason: 'zero POST');
+        final r = await row();
+        expect(
+          (r.state, r.reason, r.albumAdded),
+          ('done', 'not_added_to_album', false),
+        );
+      },
+    );
+
+    test('a_list_that_returns_just_in_time_is_followed_by_the_post', () async {
+      await settle();
+      server.library[fileHash] = asset;
+      later(AlbumAdder.assetGiveUp - const Duration(seconds: 5));
+      server.afterList = () async {
+        server.afterList = null;
+        later(const Duration(seconds: 2));
+      };
+
+      expect((await adder.step('i1', wake: true)).result, AlbumResult.added);
+    });
 
     test('a_post_sent_in_time_is_recorded_when_its_answer_is_late', () async {
       await begin();

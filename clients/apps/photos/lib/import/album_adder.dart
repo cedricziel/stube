@@ -2,6 +2,7 @@ import 'dart:math';
 
 import 'package:stube_core/upload.dart';
 
+import 'album_guard.dart';
 import 'import_planner.dart';
 import 'import_queue.dart';
 import 'remote_access.dart';
@@ -46,8 +47,9 @@ final class AlbumAddRejected extends AlbumAddResponse {
   final UploadFailure failure;
 }
 
-/// The album call the add step makes.
-abstract interface class AlbumAdds {
+/// The album calls the add step makes: the add, and the live list the guard
+/// reads before it.
+abstract interface class AlbumAdds implements AlbumList {
   /// `POST /api/photos/v1/albums/{albumId}/assets` with [idempotencyKey] in
   /// `Idempotency-Key`. Never throws for an expected answer.
   Future<AlbumAddResponse> add(
@@ -90,6 +92,16 @@ enum AlbumResult {
 
   /// The item is not in the album step.
   notDue,
+}
+
+/// One engine run: the live album list is read once for the first adds of a
+/// batch that show the same consent (design D7: before the first add of every
+/// run). A verdict is kept for exactly the consent it was made for: another
+/// server, account, album, role or acknowledgement reads the list again, and so
+/// does every retry of an item. It is never what lets an add go: that is the
+/// claim right before the request.
+final class AlbumRun {
+  final Map<AlbumConsent, AlbumVerdict> _verdicts = {};
 }
 
 /// The result of [AlbumAdder.step].
@@ -140,6 +152,7 @@ final class AlbumAdder {
 
   final DateTime Function() _now;
   final double Function() _jitter;
+  late final AlbumGuard _guardOf = AlbumGuard(albums);
 
   /// How long the app keeps polling for the asset before it parks the item.
   static const foregroundWait = Duration(minutes: 5);
@@ -156,10 +169,15 @@ final class AlbumAdder {
   static Duration assetBackoff(int attempts) =>
       Duration(seconds: min(32, 1 << min(attempts, 5)));
 
-  /// Runs the album step of [itemId]. An item parked for its asset is looked
-  /// for again only with [wake], the engine's own run; without it the step
-  /// returns `parked` and asks nothing.
-  Future<AlbumOutcome> step(String itemId, {bool wake = false}) async {
+  /// Runs the album step of [itemId]. Without a [run] the live album list is
+  /// read for this call alone, so every retry re-checks the album. An item
+  /// parked for its asset is looked for again only with [wake], the engine's
+  /// own run; without it the step returns `parked` and asks nothing.
+  Future<AlbumOutcome> step(
+    String itemId, {
+    AlbumRun? run,
+    bool wake = false,
+  }) async {
     final item = await queue.item(itemId);
     if (item == null ||
         !const ['waiting_asset', 'adding_to_album'].contains(item.state)) {
@@ -185,7 +203,66 @@ final class AlbumAdder {
       if (claim.kind != SendClaimKind.go) return _refused(claim);
       row = claim.item!;
     }
-    return _add(row, identity);
+    final guarded = await _guard(row, identity, run);
+    if (guarded.outcome != null) return guarded.outcome!;
+    // The list was read some time ago: the album, the consent, the item, its
+    // keys, its asset, its waits and the holds are decided again, in one
+    // transaction, by the claim that sends.
+    final send = await queue.claimAlbumAdd(
+      itemId,
+      identity: identity,
+      consent: guarded.consent,
+      at: AlbumSnapshot.of(row),
+      assetId: row.assetId!,
+      now: _now(),
+    );
+    if (send.kind != SendClaimKind.go) return _refused(send);
+    return _add(send.item!, identity);
+  }
+
+  // The album as the live list shows it: the add goes only when it is as the
+  // person confirmed. Otherwise the item is held, the file and asset stay.
+  Future<({AlbumOutcome? outcome, AlbumConsent consent})> _guard(
+    ImportItemRow row,
+    AlbumIdentity identity,
+    AlbumRun? run,
+  ) async {
+    final owner = await queue.batch(row.batchId);
+    if (owner == null) {
+      return (
+        outcome: const AlbumOutcome(AlbumResult.stale),
+        consent: AlbumConsent(
+          server: '',
+          account: '',
+          batchId: row.batchId,
+          householdId: '',
+          albumId: null,
+          albumRole: null,
+          ack: null,
+        ),
+      );
+    }
+    final consent = AlbumConsent.of(owner);
+    // A retry of an item reads the list again: rights may have changed while
+    // it waited. Only first adds of a run share one verdict.
+    final kept = row.attempts == 0 ? run?._verdicts[consent] : null;
+    final verdict = kept ?? await _guardOf.check(owner, now: _now());
+    // A list that could not be read is asked again, never kept.
+    if (verdict != AlbumVerdict.unavailable) run?._verdicts[consent] = verdict;
+    switch (verdict) {
+      case AlbumVerdict.ok:
+        return (outcome: null, consent: consent);
+      case AlbumVerdict.unavailable:
+        return (
+          outcome: await _retry(row, identity, verdict.reason!),
+          consent: consent,
+        );
+      default:
+        return (
+          outcome: await _hold(row, identity, verdict.reason!),
+          consent: consent,
+        );
+    }
   }
 
   Future<AlbumClaim> _claim(

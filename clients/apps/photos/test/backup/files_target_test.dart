@@ -714,6 +714,20 @@ void main() {
         },
       );
 
+      test('one_instance_checks_again_at_every_start', () async {
+        final both = target();
+        expect(await both.link(request()), isA<Linked>());
+        expect(await both.verifyDeviceFolder(), isA<DeviceFolderDone>());
+        server.grants.add((await storedFolder())!);
+        final posts = filePosts().length;
+
+        final result = await both.verifyDeviceFolder();
+
+        expect(result, isA<DeviceFolderBlocked>());
+        expect((result as DeviceFolderBlocked).reason, 'backup-folder-shared');
+        expect(filePosts(), hasLength(posts));
+      });
+
       test(
         'once_the_share_is_gone_the_same_folder_is_bound_and_used',
         () async {
