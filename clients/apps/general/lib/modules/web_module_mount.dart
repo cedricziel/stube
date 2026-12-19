@@ -9,6 +9,7 @@ import 'package:webview_flutter/webview_flutter.dart';
 
 import '../modules_index.dart';
 import '../web_session_cleanup.dart';
+import 'file_selection.dart';
 
 /// Where a [WebModuleMount] stands before and after its host exists.
 enum WebMountPhase {
@@ -279,6 +280,16 @@ final class WebModuleMount extends ChangeNotifier {
         },
       ),
       progress: openProgress?.call(moduleId, household),
+    );
+    attachFileSelection(
+      controller,
+      FileSelection(
+        isCurrent: () =>
+            _live(run) &&
+            identical(_host, host) &&
+            host.state == ModuleWebViewState.mounted &&
+            session.tokens.household == household,
+      ),
     );
     _controller = controller;
     _handoff = handoff;

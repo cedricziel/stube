@@ -1,4 +1,5 @@
 import 'library_source.dart';
+import 'media_store_content.dart';
 import 'photo_library_platform.dart';
 
 /// The device's photo and video library, read through a [PhotoLibraryPlatform]
@@ -29,10 +30,13 @@ import 'photo_library_platform.dart';
 /// harmless because a scan is idempotent and the next one catches up.
 final class PhotoManagerLibrarySource implements LibrarySource {
   /// A source over [platform] that reads [pageSize] assets at a time.
-  PhotoManagerLibrarySource(this._platform, {this.pageSize = 200})
+  PhotoManagerLibrarySource(this._platform, {this.pageSize = 200, this.content})
     : assert(pageSize > 0, 'pageSize must be positive');
 
   final PhotoLibraryPlatform _platform;
+
+  /// Reads content on Android; without it nothing can be opened.
+  final MediaStoreContent? content;
 
   /// How many assets one platform call returns.
   final int pageSize;
@@ -86,10 +90,14 @@ final class PhotoManagerLibrarySource implements LibrarySource {
     }
   }
 
-  /// Reading content is the hashing step's job (mobile-apps 12.2).
+  /// Reading content is the hashing step's job (mobile-apps 12.2). Only a
+  /// source given Android [MediaStoreContent] can open anything; the others
+  /// refuse.
   @override
-  Stream<List<int>> open(String localId, String resource) =>
-      throw const LibraryOpenUnsupported();
+  Stream<List<int>> open(String localId, String resource) => switch (content) {
+    final reader? => reader.open(localId, resource),
+    null => throw const LibraryOpenUnsupported(),
+  };
 }
 
 String _videoName(String stillName) {
