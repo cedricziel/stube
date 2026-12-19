@@ -308,6 +308,76 @@ void main() {
       expect(secret.readAsBytesSync(), _bytes(1, 30));
     });
 
+    for (final suffix in ['/', '//', '/.', '/./']) {
+      final spelled = suffix.replaceAll('/', 's').replaceAll('.', 'dot');
+
+      test('a_staging_directory_link_spelled_with_${spelled}_is_never_used', () async {
+        await pass();
+        final r = await rowOf(_key(1));
+        final item = StagedBackupItem(
+          key: _key(1),
+          uploadName: 'x.jpg',
+          staged: (await copies.find(r))!.resource,
+        );
+        // Decoys under the very names the real directory would use, outside it.
+        final decoy = File('${outside.path}/${copyOf(r).uri.pathSegments.last}')
+          ..writeAsBytesSync(_bytes(1, 30));
+        final decoyName = File('${decoy.path}.name')
+          ..writeAsStringSync('{"name": "decoy.jpg"}');
+        final linked = Link('${root.path}/linked')..createSync(outside.path);
+        final unsafe = StagedCopies(
+          Directory('${linked.path}$suffix'),
+          deviceId: 'dev-1',
+        );
+        final before = outside.listSync().map((e) => e.path).toSet();
+
+        await expectLater(
+          unsafe.accept(item),
+          throwsA(isA<StagedCopiesUnsafe>()),
+        );
+        await expectLater(unsafe.find(r), throwsA(isA<StagedCopiesUnsafe>()));
+        await expectLater(
+          unsafe.discard(_key(1), r.blake3!),
+          throwsA(isA<StagedCopiesUnsafe>()),
+        );
+        await expectLater(
+          unsafe.livePaths(),
+          throwsA(isA<StagedCopiesUnsafe>()),
+        );
+
+        expect(outside.listSync().map((e) => e.path).toSet(), before);
+        expect(decoy.readAsBytesSync(), _bytes(1, 30));
+        expect(decoyName.existsSync(), isTrue);
+        expect(
+          copyOf(r).existsSync(),
+          isTrue,
+          reason: 'the item is still held',
+        );
+      });
+
+      test(
+        'a_real_staging_directory_spelled_with_${spelled}_is_used_as_usual',
+        () async {
+          await pass();
+          final r = await rowOf(_key(1));
+          final spelledCopies = StagedCopies(
+            Directory('${staging.path}$suffix'),
+            deviceId: 'dev-1',
+          );
+
+          expect((await spelledCopies.find(r))?.uploadName, isNotNull);
+          expect(await spelledCopies.livePaths(), contains(copyOf(r).path));
+          expect(
+            spelledCopies.fileFor(_key(1), r.blake3!).path,
+            copyOf(r).path,
+          );
+
+          await spelledCopies.discard(_key(1), r.blake3!);
+          expect(copyOf(r).existsSync(), isFalse);
+        },
+      );
+    }
+
     test(
       'a_link_in_place_of_a_copy_is_not_read_and_is_replaced_by_the_real_one',
       () async {
