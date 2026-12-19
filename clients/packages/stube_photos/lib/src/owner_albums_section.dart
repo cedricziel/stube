@@ -90,7 +90,14 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection> {
     _deadlineTimer = Timer.periodic(const Duration(seconds: 1), (timer) {
       if (!mounted) return timer.cancel();
       setState(() {});
-      if (_remaining == null) timer.cancel();
+      if (_remaining == null) {
+        timer.cancel();
+        if (!_started &&
+            _needsRefresh &&
+            widget.isSessionActive(widget.session)) {
+          unawaited(_loadFirstPage());
+        }
+      }
     });
   }
 
@@ -126,6 +133,7 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection> {
     final generation = ++_generation;
     setState(() {
       _started = true;
+      _needsRefresh = false;
       _failedCursor = null;
       _failedFirstPage = false;
       _error = null;
@@ -285,7 +293,8 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection> {
         if (problem != null &&
             problem.status >= 400 &&
             problem.status < 500 &&
-            problem.status != 409) {
+            problem.status != 409 &&
+            problem.status != 429) {
           _creation = null;
         }
         _notice =
@@ -312,12 +321,16 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection> {
       _original = null;
       _busy = false;
     });
-    if (_needsRefresh && _remaining == null) {
+    if (_needsRefresh) {
       _albums.clear();
       _nextCursor = null;
-      unawaited(_loadFirstPage());
+      _started = false;
+      if (_remaining == null) {
+        unawaited(_loadFirstPage());
+      } else {
+        _watchDeadline();
+      }
     }
-    _needsRefresh = false;
   }
 
   Future<void> _edit(String id, {bool save = false}) async {

@@ -728,6 +728,49 @@ void main() {
     expect(find.text('Added to Summer'), findsOneWidget);
   });
 
+  Future<void> expireAlbumDeadline(WidgetTester tester) async {
+    final picker = tester.widget<OwnerAlbumsSection>(
+      find.byType(OwnerAlbumsSection),
+    );
+    expect(picker.retryDeadline(picker.session), isNotNull);
+    picker.onRetryAfter(picker.session, DateTime.utc(2000));
+    await tester.pump(const Duration(seconds: 1));
+    await idle(tester);
+  }
+
+  testWidgets('album_create_preserves_key_across_rate_limit', (tester) async {
+    await startAlbum(tester);
+    server.lostCreates = 2;
+    await tester.tap(find.text('Create and add'));
+    await idle(tester);
+    server.createStatus = 429;
+    await tester.tap(find.text('Retry'));
+    await idle(tester);
+    server.createStatus = null;
+    await expireAlbumDeadline(tester);
+    await tester.tap(find.text('Retry'));
+    await idle(tester);
+    expect(server.creates, hasLength(4));
+    expect(server.creates.map((r) => r.key).toSet().single, isNotEmpty);
+    expect(find.text('Added to Summer'), findsOneWidget);
+  });
+
+  testWidgets('album_create_refreshes_after_rate_limit', (tester) async {
+    server.emptyAlbums = true;
+    await startAlbum(tester);
+    server.addStatus = 429;
+    await tester.tap(find.text('Create and add'));
+    await idle(tester);
+    await tester.tap(find.text('Done'));
+    await idle(tester);
+    expect(server.count('/api/photos/v1/albums'), 2);
+    await expireAlbumDeadline(tester);
+    expect(server.count('/api/photos/v1/albums'), 3);
+    expect(find.text('Summer'), findsOneWidget);
+    expect(server.creates, hasLength(1));
+    expect(server.additions, hasLength(1));
+  });
+
   testWidgets('album_create_retry_only_adds', (tester) async {
     await startAlbum(tester);
     server.skipAddition = 'forbidden';

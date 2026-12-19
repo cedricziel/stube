@@ -385,7 +385,7 @@ class NativeServer extends http.BaseClient {
   ) => http.StreamedResponse(
     Stream.value(utf8.encode(body)),
     status,
-    headers: {'content-type': type},
+    headers: {'content-type': type, if (status == 429) 'retry-after': '30'},
     request: request,
   );
 }

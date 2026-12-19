@@ -122,6 +122,12 @@ The app SHALL list albums, create, rename and delete albums, and add and remove 
 - **THEN** the app creates one album and adds the displayed photo only after a matching owner response
 - **AND** cancellation before submission, denied creation and a retired session send no membership request
 
+#### Scenario: Rate limiting interrupts creation or addition
+
+- **WHEN** a retry after an uncertain creation receives a rate limit
+- **THEN** the next retry with the same name keeps the original creation key
+- **AND** if the member closes the editor during a retry delay, the active picker refreshes the list once the delay ends without resubmitting either change
+
 #### Scenario: The album exists but the addition failed
 
 - **WHEN** creation succeeds and the server skips or refuses the photo
