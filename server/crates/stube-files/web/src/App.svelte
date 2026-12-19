@@ -19,7 +19,7 @@
     Spinner,
     Toolbar,
   } from "@stube/ui";
-  import { untrack } from "svelte";
+  import { tick, untrack } from "svelte";
   import { MediaQuery } from "svelte/reactivity";
   import {
     DEFAULT_SETTINGS,
@@ -51,7 +51,16 @@
   } from "./format.ts";
   import Items from "./Items.svelte";
   import { followSpace } from "./live.ts";
-  import { ACCEPT, canReceive, dropInto, refOf } from "./moves.ts";
+  import { MARKER, claim, hold, keepOnly, nameList } from "./clipboard.ts";
+  import {
+    ACCEPT,
+    canReceive,
+    dropInto,
+    failureSentence,
+    isGone,
+    refOf,
+    transfer,
+  } from "./moves.ts";
   import { openersFor } from "./open.ts";
   import MountBanner from "./MountBanner.svelte";
   import MoveDialog from "./MoveDialog.svelte";
@@ -72,6 +81,7 @@
   import Sidebar from "./Sidebar.svelte";
   import { uploads } from "./upload.ts";
   import UploadPanel from "./UploadPanel.svelte";
+  import Viewer from "./Viewer.svelte";
 
   let { ctx }: { ctx: ModuleContext } = $props();
 
@@ -96,6 +106,19 @@
     };
   }
   const admin = untrack(() => isAdmin(ctx.session));
+  /** Lists `parent` again in place when it is the shown folder. */
+  function refreshFolder(parent: string): void {
+    if (view.kind !== "folder" || view.folder.id !== parent) return;
+    void listChildren(ctx.api, parent, ctx.signal)
+      .then(({ items, state }) => {
+        if (view.kind === "folder" && view.folder.id === parent)
+          view = { ...view, items, state };
+      })
+      .catch((error: unknown) => {
+        if (!ctx.signal.aborted) console.error(error);
+      });
+  }
+
   // Uploads go through the window that opened last; they keep going once it closes.
   untrack(() => {
     uploads.attach({
@@ -103,15 +126,7 @@
       progress: (taskId, state) => {
         ctx.progress(taskId, state);
       },
-      completed: (parent) => {
-        if (view.kind !== "folder" || view.folder.id !== parent) return;
-        void listChildren(ctx.api, parent, ctx.signal).then(({ items, state }) => {
-          if (view.kind === "folder" && view.folder.id === parent)
-            view = { ...view, items, state };
-        }).catch((error: unknown) => {
-          if (!ctx.signal.aborted) console.error(error);
-        });
-      },
+      completed: refreshFolder,
     });
   });
 
@@ -225,8 +240,11 @@
       leave.abort();
     };
     ctx.signal.addEventListener("abort", stop, { once: true });
+    // The rows that had focus are replaced by the new listing; focus stays in the window.
+    const hadFocus = focusInside();
     view = { kind: "loading" };
     selected = [];
+    previewing = null;
     moving = [];
     moveOpen = false;
     (at.kind === "folder"
@@ -239,6 +257,7 @@
         ctx.window.setTitle(
           next.kind === "folder" ? labelOf(next.folder) : next.title,
         );
+        if (hadFocus) void tick().then(movedFocus);
       },
       (error: unknown) => {
         if (!signal.aborted)
@@ -683,16 +702,175 @@
     );
   }
 
-  /** The button that opened the dialog may be gone with the selection; focus stays in the window. */
-  function movedFocus(): void {
+  /** Whether focus is on something in this window. */
+  function focusInside(): boolean {
     // The window may live in a shadow root, where `document.activeElement` is its host.
     const root = filesEl?.getRootNode();
     const active =
       root instanceof Document || root instanceof ShadowRoot
         ? root.activeElement
         : null;
-    if (active && filesEl?.contains(active)) return;
-    filesEl?.querySelector<HTMLElement>("[role=listbox]")?.focus();
+    return active !== null && filesEl?.contains(active) === true;
+  }
+
+  /**
+   * The button that opened a dialog, or the rows of a folder that was left, may be gone; focus
+   * stays in the window, on the list or, when there is none, the window itself, so that the
+   * clipboard keys reach it.
+   */
+  function movedFocus(): void {
+    if (focusInside()) return;
+    const list = filesEl?.querySelector<HTMLElement>("[role=listbox]");
+    (list ?? filesEl)?.focus({ preventScroll: true });
+  }
+
+  /** What `refs` are, as a sentence's subject: the one item by name, or how many. */
+  const subject = (refs: readonly ObjectRef[]): string =>
+    refs.length === 1
+      ? (refs[0]?.title ?? "1 item")
+      : `${String(refs.length)} items`;
+
+  /** A preview covers the folder. Fields and dialogs also keep their own clipboard commands. */
+  function leaveClipboardToBrowser(event: Event): boolean {
+    if (previewing) return true;
+    for (const el of event.composedPath()) {
+      if (el === filesEl) return false;
+      if (
+        el instanceof Element &&
+        el.matches(
+          'input, textarea, select, [contenteditable]:not([contenteditable="false"]), dialog, [role=dialog], [role=alertdialog]',
+        )
+      )
+        return true;
+    }
+    return false;
+  }
+
+  /** The selected items a copy or cut here would keep; none when the browser's own copy applies. */
+  function carried(event: Event): readonly FileNode[] {
+    if (view.kind !== "folder" || leaveClipboardToBrowser(event)) return [];
+    // Selected text, such as in the details, is the browser's to copy.
+    if (document.getSelection()?.toString()) return [];
+    const chosen = new Set(selected);
+    return shown.filter((item) => chosen.has(item.id));
+  }
+
+  // Chromium and Safari send copy and cut only for selected text, unless the matching "before"
+  // event is cancelled; without it Ctrl+C and Ctrl+X on a selected row would do nothing.
+  $effect(() => {
+    const el = filesEl;
+    if (!el) return;
+    const enable = (event: Event): void => {
+      if (carried(event).length > 0) event.preventDefault();
+    };
+    el.addEventListener("beforecopy", enable);
+    el.addEventListener("beforecut", enable);
+    return () => {
+      el.removeEventListener("beforecopy", enable);
+      el.removeEventListener("beforecut", enable);
+    };
+  });
+
+  /** Copy or cut: keeps the selected items of the shown folder for a paste, and nothing leaves the list. */
+  function carry(mode: "copy" | "cut", event: ClipboardEvent): void {
+    const data = event.clipboardData;
+    const items = carried(event);
+    if (!data || items.length === 0) return;
+    const takes =
+      mode === "cut" ? items.filter((item) => item.origin === "managed") : items;
+    if (takes.length === 0) {
+      ctx.toast(
+        `${items.length === 1 ? (items[0]?.name ?? "This item") : "These items"} ${items.length === 1 ? "is" : "are"} on an external disk, which is read-only here.`,
+        { kind: "error" },
+      );
+      return;
+    }
+    const refs = takes.map(refOf);
+    const token = hold(mode, refs, ctx.session);
+    if (token === undefined) return;
+    event.preventDefault();
+    data.setData(MARKER, token);
+    data.setData("text/plain", nameList(refs));
+    ctx.toast(
+      mode === "cut"
+        ? `${subject(refs)} cut. Open a folder and paste to move ${refs.length === 1 ? "it" : "them"}.`
+        : `${subject(refs)} copied. Open a folder and paste to add a copy.`,
+    );
+  }
+
+  /** Only one paste runs at a time; a second press while it runs would send the same items twice. */
+  let pasting = false;
+
+  /** Paste of what `carry` kept: moves or copies it into the shown folder. */
+  async function pasteHere(clip: NonNullable<ReturnType<typeof claim>>): Promise<void> {
+    const into = uploadTarget;
+    if (into.refusal !== null) {
+      ctx.toast(into.refusal, { kind: "error" });
+      return;
+    }
+    const folder = into.folder;
+    const effect = clip.mode === "cut" ? "move" : "copy";
+    const here = new Set(shown.map((node) => node.id));
+    const above = new Set(ancestorsOf(folder));
+    const items = clip.items.filter(
+      (item) =>
+        ACCEPT.includes(item.type) &&
+        !above.has(item.id) &&
+        !(effect === "move" && here.has(item.id)),
+    );
+    if (items.length === 0) {
+      ctx.toast(
+        effect === "move" && clip.items.every((item) => here.has(item.id))
+          ? "These items are already in this folder."
+          : `A folder cannot be ${effect === "move" ? "moved" : "copied"} into itself.`,
+        { kind: "error" },
+      );
+      return;
+    }
+    // The window can move on while the requests run; the message names where they went.
+    const where = view.kind === "folder" ? labelOf(view.folder) : "this folder";
+    pasting = true;
+    try {
+      const { done, failures } = await transfer(
+        ctx.api,
+        folder,
+        items,
+        effect,
+        ctx.signal,
+      );
+      if (ctx.signal.aborted) return;
+      // A cut is kept for what failed for a reason a second try could change; the rest is spent.
+      if (clip.mode === "cut")
+        keepOnly(
+          clip.token,
+          failures.filter(({ error }) => !isGone(error)).map(({ item }) => item),
+        );
+      refreshFolder(folder);
+      const failure = failureSentence(failures, effect === "move" ? "moved" : "copied");
+      if (failure) ctx.toast(failure, { kind: "error" });
+      if (done.length > 0)
+        ctx.toast(
+          `${subject(done)} ${effect === "move" ? "moved" : "copied"} to ${where}.`,
+        );
+    } finally {
+      pasting = false;
+    }
+  }
+
+  /** Paste: files from outside Stube upload; a paste of Stube's own copy or cut moves or copies it here. */
+  function pasted(event: ClipboardEvent): void {
+    const data = event.clipboardData;
+    if (!data || leaveClipboardToBrowser(event)) return;
+    if (data.files.length > 0) {
+      event.preventDefault();
+      void upload(uploadTarget, (parent) => fromDrop(data, parent));
+      return;
+    }
+    const token = data.getData(MARKER);
+    const clip = token ? claim(token, ctx.session) : undefined;
+    if (!clip) return;
+    event.preventDefault();
+    if (!pasting) void pasteHere(clip);
   }
 
   /** The window's regions in F6 order; a closed one is skipped. */
@@ -730,10 +908,53 @@
     regions[next]?.entry.focus();
   }
 
+  /**
+   * The file whose preview covers the window. The folder stays mounted beneath it, so closing
+   * returns to the same selection, scroll position and focused row.
+   */
+  let previewing = $state<FileNode | null>(null);
+
+  /** Plain Space on a selected file; a folder keeps toggling its selection. */
+  function previewFile(item: FileNode, event: KeyboardEvent): boolean {
+    // A held key repeats; it must neither reopen the preview nor flip the selection.
+    if (event.repeat) return true;
+    if (item.kind === "folder") return false;
+    if (!(naming || renameOpen || moveOpen || sheetOpen)) previewing = item;
+    return true;
+  }
+
+  function closePreview(): void {
+    previewing = null;
+    if (view.kind === "folder") ctx.window.setTitle(labelOf(view.folder));
+    void tick().then(() => {
+      filesEl
+        ?.querySelector<HTMLElement>("[role=listbox]")
+        ?.focus({ preventScroll: true });
+    });
+  }
+
+  /** Controls that use Space or typing themselves: buttons, links, fields and media. */
+  const OWN_KEYS =
+    "button, a[href], input, textarea, select, audio, video, iframe, [contenteditable], [role=button]";
+
+  /** Space or Escape in the preview closes it, unless the focused control owns the key. */
+  function onpreviewkey(event: KeyboardEvent): void {
+    if (event.defaultPrevented || event.ctrlKey || event.metaKey || event.altKey)
+      return;
+    const target = event.target instanceof Element ? event.target : null;
+    if (event.key === " ") {
+      if (event.shiftKey || target?.closest(OWN_KEYS)) return;
+    } else if (event.key !== "Escape" || target?.closest("input, textarea, select, [contenteditable]")) {
+      return;
+    }
+    event.preventDefault();
+    if (!event.repeat) closePreview();
+  }
+
   /** Keys anywhere in the window. */
   function onkeydown(event: KeyboardEvent & { currentTarget: HTMLElement }): void {
-    // A dialog's keys are its own.
-    if (naming || renameOpen) return;
+    // A dialog's keys are its own, and a preview's keys are the preview's.
+    if (naming || renameOpen || previewing) return;
     const mod = event.ctrlKey || event.metaKey;
     if (event.key === "F6") {
       event.preventDefault();
@@ -841,14 +1062,16 @@
 <div
   class="files"
   role="presentation"
+  tabindex="-1"
   bind:this={filesEl}
   {onkeydown}
-  onpaste={(event: ClipboardEvent) => {
-    const data = event.clipboardData;
-    if (!data || data.files.length === 0) return;
-    event.preventDefault();
-    void upload(uploadTarget, (parent) => fromDrop(data, parent));
+  oncopy={(event: ClipboardEvent) => {
+    carry("copy", event);
   }}
+  oncut={(event: ClipboardEvent) => {
+    carry("cut", event);
+  }}
+  onpaste={pasted}
   ondragenter={(event: DragEvent) => {
     if (!carriesFiles(event)) return;
     depth += 1;
@@ -872,7 +1095,7 @@
     void upload(uploadTarget, (parent) => fromDrop(data, parent));
   }}
 >
-<div class="layout" class:details>
+<div class="layout" class:details inert={previewing !== null}>
   <Sidebar
     {places}
     attach={(el: HTMLElement, place: Place) =>
@@ -1039,6 +1262,7 @@
           {descending}
           {onsort}
           onopen={open}
+          onpreview={previewFile}
           onkey={onitemkey}
           attach={attachRow}
           tapToOpen={touch.current}
@@ -1107,15 +1331,54 @@
     </Details>
   {/if}
 </div>
+{#if previewing}
+  <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+  <section
+    class="preview"
+    aria-label={`Preview of ${previewing.name}`}
+    tabindex="-1"
+    onkeydown={onpreviewkey}
+    {@attach (el: HTMLElement) => {
+      el.focus();
+    }}
+  >
+    <Viewer {ctx} id={previewing.id} onclose={closePreview} />
+  </section>
+{/if}
 </div>
 
 <style>
   /* The window's width, not the screen's, decides the layout. */
   .files {
+    /* The layout and a preview share one cell, the preview on top. */
+    display: grid;
+    grid-template: minmax(0, 1fr) / minmax(0, 1fr);
     container: files / inline-size;
     block-size: 100%;
     background: var(--surface);
     color: var(--ink);
+  }
+  /* Focus rests on the window only so that its clipboard keys work; the rows show their own focus. */
+  .files:focus {
+    outline: none;
+  }
+
+  /* The preview covers the window; the folder stays mounted and inert beneath it. */
+  .layout,
+  .preview {
+    grid-area: 1 / 1;
+  }
+
+  /* Positioned, so it paints above the list's absolutely positioned rows. */
+  .preview {
+    position: relative;
+    z-index: 1;
+    min-block-size: 0;
+    background: var(--surface);
+  }
+
+  .preview:focus {
+    outline: none;
   }
 
   .layout {

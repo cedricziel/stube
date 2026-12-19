@@ -160,7 +160,7 @@ The rules and the privacy invariants are in the [design-process spec](../../open
 | Web sign-in pages | Shipped: identity 6 (3 of 3), `server/crates/stube-identity/templates/login.html` | None | Retrofit once a board exists |
 | Public share page | Not built: client-architecture 38 (0 of 5) | None | Redemption is authorization 12 (3 of 3) |
 | Music web | Not built: music 26 (0 of 2), music 27 (0 of 2); no web source in `stube-music` | None | |
-| Files web | Partly built: `server/crates/stube-files/web/src` (`App.svelte`, `Sidebar.svelte`, `Items.svelte`, `LinkView.svelte`, `SharePanel.svelte`, `UploadPanel.svelte`); ticked are 28.1 to 28.3, 28.5, 29.1 to 29.3 and 30.1 to 30.5 (12 of 14); bundle embedding (28.4) and clipboard keys (29.4) are not | "Files and search"; retrofit deferred, no starts | Not mobile-apps 31 (iPad Files) |
+| Files web | Partly built: `server/crates/stube-files/web/src` (`App.svelte`, `Sidebar.svelte`, `Items.svelte`, `LinkView.svelte`, `SharePanel.svelte`, `UploadPanel.svelte`); ticked are 28.1 to 28.3, 28.5, 29.1 to 29.3, 29.5, 29.6 and 30.1 to 30.5 (14 of 16); bundle embedding (28.4) and clipboard keys (29.4) are not | "Files and search"; retrofit deferred, no starts | Not mobile-apps 31 (iPad Files) |
 
 ### Scope gaps
 
