@@ -44,15 +44,45 @@ Hub never reads your clipboard by itself. It only uses what you paste or share i
 
 ### Open a link shared from another app (Android)
 
-In your browser or any app that can share a link, choose **Share**, then **Stube Hub**. Hub appears for shared text only, not for files or pictures. It opens on the same **Open a link** screen with the shared text already in the field, and **nothing opens until you choose Open**. Every check above applies, and you can fix the text first: some apps add a title or a message to the link, and the field then says it isn't one whole link until you remove the extra words.
+With a Files link open in your browser, choose **Share → Stube Hub**. Hub accepts plain text. Review the address on **Open a link** and remove any title or message the other app added. If the text is longer than 2,048 characters, Hub leaves the field empty so you can paste just the link. Choose **Open** to check access and go to the file or folder.
 
-A shared link is only used while you are signed in. If you share while signed out, Hub does not keep it for later, and a link you closed without opening does not come back when you return to Hub. Switching households or signing out drops it too. If Files isn't turned on or can't be shown in Hub, Hub says so and opens nothing.
+Share while signed in. Hub discards the link if you’re signed out, switch households or close the review screen. If Files is unavailable in Hub, you’ll see a message.
 
 ### Open a link from a shortcut or another tool (Android)
 
 A shortcut, an automation app or another tool can start Hub with `dev.stube.general:/open?url=<web address>`, where the web address of the Files folder or file is percent-encoded (every `:` becomes `%3A` and every `/` becomes `%2F`). Hub shows that address on the same **Open a link** screen and **nothing opens until you choose Open**. Every check above applies.
 
 Hub drops a link that isn't exactly in this form: another path or host, a second parameter, an address that isn't encoded, text around it, or an address over 2048 characters. It shows nothing for such a link. Any app on the phone can send a link like this, so Hub never signs you in with it and never opens it by itself. Signing in always goes through your server's own page. The same rules as for a shared link apply when you are signed out, switch households or sign out.
+
+## Move and copy items in Files
+
+### Move items on a phone
+
+1. Hold a row until its actions open and choose **Move to…**. If you close the actions instead, the row stays selected and **Move to…** is in the toolbar. The current folder stays visible above the list.
+2. In the dialog, which names the items you are moving, open the folders until you reach the destination. **Up** goes to the parent folder, and the spaces list switches to another space.
+3. Choose **Move here**. The items leave the list and you are told, for example, "2 items moved to Archive."
+
+**Move here** is unavailable for a folder the items are already in, for a folder inside the item you are moving, and for a folder on an external disk, which is read-only in Files. If the server refuses a move, for example because you may not move that file or the folder already has an item with that name, the dialog says which item and why. The item stays where it was and stays selected. Choose **Try again** to repeat the move.
+
+There is no copy action on a phone. Copy and paste need a keyboard.
+
+### Preview, copy and move items with a keyboard
+
+Select a file and press **Space** to preview it. Press **Escape** or choose **Close preview** to return to the same selection and scroll position. Close the preview before copying, cutting or pasting items in the folder.
+
+| Keys | What happens |
+| --- | --- |
+| Ctrl+C (Cmd+C on a Mac) | Copies the selected items. Nothing changes until you paste. |
+| Ctrl+X (Cmd+X) | Cuts the selected items. They stay where they are and nothing is deleted until you paste. |
+| Ctrl+V (Cmd+V) | Pastes into the folder you are looking at. A cut moves the items, a copy adds a copy. |
+
+Open the destination folder, in the same Files window or in another one, and paste. A copy can be pasted as often as you like. A cut moves the items once. If a copy lands in a folder that already has an item with that name, the copy gets a number, such as `Report (1).pdf`, and nothing is replaced.
+
+Files tells you what happened, for example "Mine.pdf moved to Archive." When the server refuses an item, you see its name and the reason, the other items still move, and a refused cut stays ready to paste again. An item that was deleted or moved elsewhere in the meantime is reported and then forgotten. Pasting into the folder the items are already in, or into an external disk, does nothing and says why.
+
+These keys work only on the items you selected in Files, and only for your own account in the household you are signed in to. Files keeps the items in memory and puts just a random token on the system clipboard. Pasting in another app gives the item names as text, not the files. Reloading the page or signing out forgets a copy or cut. Other text or files you copy never choose what Files moves.
+
+Text fields keep their normal keys: Ctrl+C, X and V in the rename or new folder field copy, cut and paste text. Files you copy outside Stube, such as screenshots or files from your computer, still upload when you press Ctrl+V in Files.
 
 ## Open an app in the browser
 

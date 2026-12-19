@@ -13,6 +13,7 @@
     descending,
     onsort,
     onopen,
+    onpreview,
     onkey,
     tapToOpen = false,
     onlongpress,
@@ -31,6 +32,10 @@
     descending: boolean;
     onsort: (key: SortKey) => void;
     onopen: (item: FileNode) => void;
+    /** Plain Space on a selected item; true when taken, else it keeps toggling the selection. */
+    onpreview?:
+      | ((item: FileNode, event: KeyboardEvent) => boolean)
+      | undefined;
     /** A key the list leaves alone, with the item focus is on. */
     onkey?:
       ((event: KeyboardEvent, item: FileNode | undefined) => void) | undefined;
@@ -121,6 +126,7 @@
     key: (item: FileNode) => item.id,
     textOf: (item: FileNode) => item.name,
     onactivate: onopen,
+    onpreview,
     onkey,
     selection: "multiple" as const,
     dragSource: attach,
