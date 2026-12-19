@@ -94,10 +94,13 @@ enum AlbumResult {
   notDue,
 }
 
-/// One engine run: the live album list is read once per batch for all of its
-/// adds, not for each (design D7: before the first add of every run).
+/// One engine run: the live album list is read once for all the adds of a
+/// batch that show the same consent (design D7: before the first add of every
+/// run). A verdict is kept for exactly the consent it was made for: another
+/// album, role or acknowledgement of the batch reads the list again. It is
+/// never what lets an add go: that is the claim right before the request.
 final class AlbumRun {
-  final Map<String, AlbumVerdict> _verdicts = {};
+  final Map<AlbumConsent, AlbumVerdict> _verdicts = {};
 }
 
 /// The result of [AlbumAdder.step].
@@ -199,29 +202,62 @@ final class AlbumAdder {
       if (claim.kind != SendClaimKind.go) return _refused(claim);
       row = claim.item!;
     }
-    final held = await _guard(row, identity, run);
-    if (held != null) return held;
-    return _add(row, identity);
+    final guarded = await _guard(row, identity, run);
+    if (guarded.outcome != null) return guarded.outcome!;
+    // The list was read some time ago: the album, the consent, the item, its
+    // keys, its asset, its waits and the holds are decided again, in one
+    // transaction, by the claim that sends.
+    final send = await queue.claimAlbumAdd(
+      itemId,
+      identity: identity,
+      consent: guarded.consent,
+      at: AlbumSnapshot.of(row),
+      assetId: row.assetId!,
+      now: _now(),
+    );
+    if (send.kind != SendClaimKind.go) return _refused(send);
+    if (_expired(send.item!)) return _end(send.item!, identity);
+    return _add(send.item!, identity);
   }
 
   // The album as the live list shows it: the add goes only when it is as the
   // person confirmed. Otherwise the item is held, the file and asset stay.
-  Future<AlbumOutcome?> _guard(
+  Future<({AlbumOutcome? outcome, AlbumConsent consent})> _guard(
     ImportItemRow row,
     AlbumIdentity identity,
     AlbumRun? run,
   ) async {
     final owner = await queue.batch(row.batchId);
-    if (owner == null) return const AlbumOutcome(AlbumResult.stale);
-    final verdict = run?._verdicts[owner.id] ?? await _guardOf.check(owner);
-    run?._verdicts[owner.id] = verdict;
+    if (owner == null) {
+      return (
+        outcome: const AlbumOutcome(AlbumResult.stale),
+        consent: AlbumConsent(
+          batchId: row.batchId,
+          householdId: '',
+          albumId: null,
+          albumRole: null,
+          ack: null,
+        ),
+      );
+    }
+    final consent = AlbumConsent.of(owner);
+    final verdict =
+        run?._verdicts[consent] ?? await _guardOf.check(owner, now: _now());
+    // A list that could not be read is asked again, never kept.
+    if (verdict != AlbumVerdict.unavailable) run?._verdicts[consent] = verdict;
     switch (verdict) {
       case AlbumVerdict.ok:
-        return null;
+        return (outcome: null, consent: consent);
       case AlbumVerdict.unavailable:
-        return _retry(row, identity, verdict.reason!);
+        return (
+          outcome: await _retry(row, identity, verdict.reason!),
+          consent: consent,
+        );
       default:
-        return _hold(row, identity, verdict.reason!);
+        return (
+          outcome: await _hold(row, identity, verdict.reason!),
+          consent: consent,
+        );
     }
   }
 

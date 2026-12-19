@@ -36,6 +36,10 @@ final class FakeAlbums implements AlbumAdds, LibraryLookup {
   bool listDenied = false;
   bool listFails = false;
 
+  /// Runs after the list was read, before the answer is handed back: a test
+  /// changes the world while the answer is on its way.
+  Future<void> Function()? afterList;
+
   /// How often the list was read.
   int listReads = 0;
 
@@ -74,7 +78,9 @@ final class FakeAlbums implements AlbumAdds, LibraryLookup {
     listReads++;
     if (listDenied) throw const RemoteAccessDenied();
     if (listFails) throw const RemoteFailure();
-    return listings.values.toList();
+    final answer = listings.values.toList();
+    await afterList?.call();
+    return answer;
   }
 
   @override

@@ -228,6 +228,15 @@ final class AudienceAck {
   /// When it was acknowledged.
   final DateTime at;
 
+  /// How far ahead of the clock an acknowledgement may be dated.
+  static const clockSkew = Duration(minutes: 5);
+
+  /// Whether [at] can be a time the person acknowledged at: not after [now]
+  /// (allowing [clockSkew]) and not before the batch existed at [createdAt]. An
+  /// acknowledgement outside that is not trusted and is asked for again.
+  bool plausible(DateTime now, DateTime createdAt) =>
+      !at.isAfter(now.add(clockSkew)) && !at.isBefore(createdAt);
+
   /// The stored form.
   String encode() => jsonEncode({
     'album': albumId,
@@ -263,6 +272,58 @@ final class AudienceAck {
       return null;
     }
   }
+}
+
+/// Everything a verdict about an album's audience was made for: the batch, its
+/// household, the album, the role and the exact acknowledgement stored (value
+/// and timestamp). An add goes only while the batch still shows exactly this,
+/// so a verdict never outlives a change of album, role or acknowledgement.
+final class AlbumConsent {
+  /// A consent of the given parts.
+  const AlbumConsent({
+    required this.batchId,
+    required this.householdId,
+    required this.albumId,
+    required this.albumRole,
+    required this.ack,
+  });
+
+  /// The consent [batch] shows now.
+  factory AlbumConsent.of(ImportBatchRow batch) => AlbumConsent(
+    batchId: batch.id,
+    householdId: batch.householdId,
+    albumId: batch.albumId,
+    albumRole: batch.albumRole,
+    ack: batch.albumAck,
+  );
+
+  /// The batch.
+  final String batchId;
+
+  /// The household it is bound to.
+  final String householdId;
+
+  /// The album the batch points at.
+  final String? albumId;
+
+  /// The role the person confirmed.
+  final String? albumRole;
+
+  /// `album_ack` as stored.
+  final String? ack;
+
+  @override
+  bool operator ==(Object other) =>
+      other is AlbumConsent &&
+      other.batchId == batchId &&
+      other.householdId == householdId &&
+      other.albumId == albumId &&
+      other.albumRole == albumRole &&
+      other.ack == ack;
+
+  @override
+  int get hashCode =>
+      Object.hash(batchId, householdId, albumId, albumRole, ack);
 }
 
 /// An item as an album step began: the add key belongs to one album's request
@@ -667,7 +728,11 @@ final class ImportQueue {
   /// Returns whether the item was moved.
   Future<bool> retryPart(String itemId) => _tx(() async {
     final row = await _requireItem(itemId);
-    if (!const ['held', 'failed'].contains(row.state) || row.fileId != null) {
+    // A file or an asset it already has is never made again: the item is
+    // past the upload and the link, and an album hold is not a retry of them.
+    if (!const ['held', 'failed'].contains(row.state) ||
+        row.fileId != null ||
+        row.assetId != null) {
       return false;
     }
     if (row.state == 'held' && _retryableByKey.contains(row.reason)) {
@@ -1262,7 +1327,8 @@ final class ImportQueue {
     // its `file_id`) is not an unconfirmed create.
     if (row.state != 'held' ||
         !_retryableByKey.contains(row.reason) ||
-        row.fileId != null) {
+        row.fileId != null ||
+        row.assetId != null) {
       throw const ImportItemNotHeld();
     }
     await replaceCreateKey(
@@ -1745,8 +1811,8 @@ final class ImportQueue {
     await changeAlbum(batchId, albumId: albumId, albumRole: role);
     if (before?.albumId == albumId) return;
     for (final item in await items(batchId)) {
-      if (item.state == 'held' &&
-          item.fileId != null &&
+      if (_inAlbumStep(item) &&
+          item.state == 'held' &&
           albumReasons.contains(item.reason)) {
         await _update(
           item.id,
@@ -1756,11 +1822,16 @@ final class ImportQueue {
     }
   });
 
+  // Whether the item reached the album step: it has its Files entry, or (an
+  // item the library already held) only its asset.
+  static bool _inAlbumStep(ImportItemRow item) =>
+      item.fileId != null || item.assetId != null;
+
   Future<int> _releaseHeld(String batchId, List<String> reasons) async {
     var released = 0;
     for (final item in await items(batchId)) {
       if (item.state != 'held' ||
-          item.fileId == null ||
+          !_inAlbumStep(item) ||
           !reasons.contains(item.reason)) {
         continue;
       }
@@ -1907,6 +1978,43 @@ final class ImportQueue {
       nextAttemptAt: Value(null),
     ),
   );
+
+  /// The claim that decides to send the add, in one transaction, right before
+  /// the request: it is [claimAlbumStep] and, on top of it, the item is still
+  /// `adding_to_album` for [assetId] and shows what the step saw ([at]), and
+  /// the batch still shows exactly the [consent] the verdict was made for, with
+  /// an acknowledgement for this album and role that is dated plausibly. Any
+  /// difference answers `stale`: nothing is sent for a consent that changed
+  /// while the list was read.
+  Future<AlbumClaim> claimAlbumAdd(
+    String itemId, {
+    required AlbumIdentity identity,
+    required AlbumConsent consent,
+    required AlbumSnapshot at,
+    required String assetId,
+    required DateTime now,
+  }) => _tx(() async {
+    final claim = await claimAlbumStep(itemId, identity: identity, now: now);
+    if (claim.kind != SendClaimKind.go) return claim;
+    final row = claim.item!;
+    final owner = await batch(row.batchId);
+    final ack = AudienceAck.parse(owner?.albumAck);
+    if (owner == null ||
+        AlbumConsent.of(owner) != consent ||
+        row.state != 'adding_to_album' ||
+        row.assetId != assetId ||
+        !at.matches(row) ||
+        ack == null ||
+        ack.albumId != owner.albumId ||
+        ack.role != owner.albumRole ||
+        !ack.plausible(
+          now,
+          DateTime.fromMillisecondsSinceEpoch(owner.createdAt, isUtc: true),
+        )) {
+      return const AlbumClaim._(SendClaimKind.stale);
+    }
+    return claim;
+  });
 
   /// Ends the album step of [itemId] without an add, keeping the library file
   /// (`file_id` and `asset_id` stay): `held` for the person's decision, or

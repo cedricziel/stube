@@ -90,8 +90,13 @@ final class AlbumGuard {
 
   /// What the live list says about the album of [batch] against what it
   /// confirmed: listed, writable, the id and role confirmed, and the audience
-  /// acknowledged as the list shows it now.
-  Future<AlbumVerdict> check(ImportBatchRow batch) async {
+  /// acknowledged as the list shows it now. An acknowledgement dated after
+  /// [now] (allowing a little clock skew) or before the batch existed is not
+  /// trusted: the person is asked again.
+  Future<AlbumVerdict> check(
+    ImportBatchRow batch, {
+    required DateTime now,
+  }) async {
     final List<AlbumListing> listed;
     try {
       listed = await albums.list();
@@ -112,6 +117,11 @@ final class AlbumGuard {
     if (album.role != batch.albumRole || album.role != ack.role) {
       return AlbumVerdict.roleChanged;
     }
+    final created = DateTime.fromMillisecondsSinceEpoch(
+      batch.createdAt,
+      isUtc: true,
+    );
+    if (!ack.plausible(now, created)) return AlbumVerdict.unacknowledged;
     if (album.shared != ack.shared) return AlbumVerdict.audienceChanged;
     return AlbumVerdict.ok;
   }
