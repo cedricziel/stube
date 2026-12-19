@@ -40,6 +40,8 @@ Hub opens the link only when your account can see it in the household you are in
 
 Hub never reads your clipboard by itself. It only uses what you paste or share into the field, and it sends your sign-in only to your own server, never to the address in the link.
 
+On an iPhone or an Android phone, another app or a shortcut can build the link for you: see [Open a Files link in Hub from another app](general-links.md).
+
 **Settings → Modules** lists Files as "Web" only while it is open in Hub, and as "Browser" otherwise. Signing out or switching households closes Files and clears its notices. If someone turns Files off, Hub closes the page the next time it refreshes the app list, including when you return to Hub.
 
 ### Open a link shared from another app (Android)
@@ -50,9 +52,9 @@ Share while signed in. Hub discards the link if you’re signed out, switch hous
 
 ### Open a link from a shortcut or another tool (Android)
 
-A shortcut, an automation app or another tool can start Hub with `dev.stube.general:/open?url=<web address>`, where the web address of the Files folder or file is percent-encoded (every `:` becomes `%3A` and every `/` becomes `%2F`). Hub shows that address on the same **Open a link** screen and **nothing opens until you choose Open**. Every check above applies.
+A shortcut, an automation app or another tool can start Hub with `dev.stube.general:/open?url=<web address>`. [Open a Files link in Hub from another app](general-links.md) gives the exact form, with an example. Hub shows that address on the same **Open a link** screen and **nothing opens until you choose Open**. Every check above applies.
 
-Hub drops a link that isn't exactly in this form: another path or host, a second parameter, an address that isn't encoded, text around it, or an address over 2048 characters. It shows nothing for such a link. Any app on the phone can send a link like this, so Hub never signs you in with it and never opens it by itself. Signing in always goes through your server's own page. The same rules as for a shared link apply when you are signed out, switch households or sign out.
+Hub drops a link that isn't exactly in that form and shows nothing for it. Any app on the phone can send a link like this, so Hub never signs you in with it and never opens it by itself. Signing in always goes through your server's own page. The same rules as for a shared link apply when you are signed out, switch households or sign out.
 
 ### Open a Files link you tap (Android)
 

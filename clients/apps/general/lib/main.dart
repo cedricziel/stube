@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:http/http.dart' as http;
 import 'package:material_ui/material_ui.dart';
 import 'package:stube_core/flutter.dart';
@@ -8,6 +10,7 @@ import 'package:stube_ui/stube_ui.dart';
 import 'app_root.dart';
 import 'general_browser.dart';
 import 'general_storage.dart';
+import 'incoming_links.dart';
 import 'modules/platform_save_dialog.dart';
 import 'modules_index.dart';
 import 'shared_link.dart';
@@ -35,6 +38,7 @@ class StubeApp extends StatefulWidget {
     this.loadHostPage,
     this.saveDialog,
     this.debugServers,
+    this.linkSource,
     this.sharedText,
     this.themeMode = ThemeMode.system,
     super.key,
@@ -69,6 +73,9 @@ class StubeApp extends StatefulWidget {
   /// Whether plain-http servers on loopback are allowed; true in debug builds when null.
   final bool? debugServers;
 
+  /// Where links from outside the app come from; the platform's private-use link when null.
+  final LinkSource? linkSource;
+
   /// Where text another app shared arrives; the Android share intake when null.
   final SharedTextSource? sharedText;
 
@@ -82,6 +89,21 @@ class StubeApp extends StatefulWidget {
 class _StubeAppState extends State<StubeApp> {
   late final http.Client _http = widget.httpClient ?? http.Client();
   late final SecretStore _secrets = widget.secrets ?? FlutterSecretStore();
+  final IncomingLinks _links = IncomingLinks();
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(
+      (widget.linkSource ?? const PrivateLinkChannel()).listen(_links.offer),
+    );
+  }
+
+  @override
+  void dispose() {
+    _links.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -101,6 +123,7 @@ class _StubeAppState extends State<StubeApp> {
         loadHostPage: widget.loadHostPage,
         saveDialog: widget.saveDialog,
         debugServers: widget.debugServers,
+        incomingLinks: _links,
         sharedText: widget.sharedText,
       ),
     );
