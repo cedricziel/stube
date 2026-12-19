@@ -11,6 +11,7 @@ import 'package:stube_module/module_web_view.dart'
 import 'package:stube_module/stube_module.dart' show SaveDialog;
 import 'package:stube_ui/stube_ui.dart';
 
+import 'incoming_links.dart';
 import 'modules/module_shell.dart';
 import 'modules_index.dart';
 import 'shared_link.dart';
@@ -75,9 +76,13 @@ class AppRoot extends StatefulWidget {
     this.loadHostPage,
     this.saveDialog,
     this.debugServers,
+    this.incomingLinks,
     this.sharedText,
     super.key,
   });
+
+  /// Links from outside the app that the signed-in shell opens; none when null.
+  final IncomingLinks? incomingLinks;
 
   /// The client every server request goes through.
   final http.Client httpClient;
@@ -144,6 +149,7 @@ class _AppRootState extends State<AppRoot> with WidgetsBindingObserver {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     _arrivals = _shared.arrivals.listen((_) => unawaited(_receiveShared()));
+    widget.incomingLinks?.addListener(_dropLinkNobodyCanUse);
     unawaited(_receiveShared());
     unawaited(_start());
   }
@@ -152,6 +158,7 @@ class _AppRootState extends State<AppRoot> with WidgetsBindingObserver {
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     unawaited(_arrivals?.cancel());
+    widget.incomingLinks?.removeListener(_dropLinkNobodyCanUse);
     _inbox.dispose();
     _run++;
     _flow.dispose();
@@ -174,9 +181,21 @@ class _AppRootState extends State<AppRoot> with WidgetsBindingObserver {
     }
   }
 
+  /// An iOS link is held only while the app is still opening, like a shared text, so a cold start
+  /// finds it once the account is restored. Arriving with no one signed in, it is dropped on the
+  /// spot, so it cannot reach whoever signs in later.
+  void _dropLinkNobodyCanUse() {
+    if (_page is! _Opening && _page is! _SignedIn) {
+      widget.incomingLinks?.clear();
+    }
+  }
+
   void _show(_Page page) {
-    // Only an app that was opening may carry a shared text to the account it restored.
-    if (!(_page is _Opening && page is _SignedIn)) _inbox.clear();
+    // Only an app that was opening may carry a link to the account it restored.
+    if (!(_page is _Opening && page is _SignedIn)) {
+      _inbox.clear();
+      widget.incomingLinks?.clear();
+    }
     _choice++;
     setState(() => _page = page);
   }
@@ -331,6 +350,7 @@ class _AppRootState extends State<AppRoot> with WidgetsBindingObserver {
         webSession: _webSession,
         openInBrowser: widget.openInBrowser,
         loadHostPage: widget.loadHostPage,
+        incomingLinks: widget.incomingLinks,
         sharedLinks: _inbox,
         saveDialog: widget.saveDialog,
         onSignInAgain: () => _show(
