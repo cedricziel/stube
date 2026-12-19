@@ -147,6 +147,8 @@ When Hub on Android shares a file to Files, it uploads the file first and Files 
 
 Choose **Photos** to see your household's photo library, newest month first. Tap a photo to open it. To zoom in or reset, double-tap the photo, activate it with your screen reader, or focus it and press Enter or Space. With the photo focused, use Left and Right to browse within the month. When zoomed in, use all four arrow keys to pan. Hub only reads the library on your server: it does not look at the photos on your phone, start a backup or ask for access to them. To back up this phone, use the Stube Photos app.
 
+To find a photo by name, choose **Search** in Photos, type part of the name and press Enter. Tap a result to preview it. Back returns to the results, then to the library. Search appears after the library loads if your server confirms it can search photos. Hub keeps the query and results only while the search screen is open.
+
 Hub reads Photos the first time you open its tab, for the account and household you are signed in to. If you switch household or sign out, the library disappears at once and nothing it was still loading shows up.
 
 To send a photo to another app, open it and choose **Send copy**. The original can include where and when you took it. For supported JPEGs, turn on **Remove metadata** to leave that information out. If Hub cannot remove it, nothing is shared. Choose **Cancel** to go back without downloading the original, or confirm and pick a destination in your phone’s share sheet. This sends a file and grants no access to the rest of the library.

@@ -14,9 +14,6 @@ import 'app_storage.dart';
 import 'backup/backup_enrollment.dart';
 import 'backup/ledger_file.dart' show openExistingBackupLedger;
 import 'photos_backup_page.dart';
-import 'photos_search_gate.dart';
-import 'photos_search_offer.dart';
-import 'photos_search_screen.dart';
 import 'signed_in_screen.dart';
 
 /// What Photos asks the server for when it signs in: its own claimed callback and the scopes of

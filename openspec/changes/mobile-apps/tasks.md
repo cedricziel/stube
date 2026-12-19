@@ -138,7 +138,9 @@ Requires: photos group 10 ("Asset reads, originals and lookup"); photos group 12
 
 - [ ] 19.1 Timeline on the `BucketEtagTarget` with month layout from bucket `count`, buckets loaded within one viewport (at most 3 in flight), module-disabled state; failing tests `timeline_lays_out_months_from_counts`, `module_disabled_shows_turned_off_state`, `timeline_shows_only_bucket_items`.
 - [ ] 19.2 Timeline screen on `StubeMediaGrid` with `?v=` thumbnail caching and offline banner; failing widget tests `timeline_offline_shows_cached_thumbnails`, `empty_timeline_offers_backup_setup`; integration benchmark `timeline_scroll_60k_no_jank` (frame build p90 under 8 ms on the reference emulator).
-- [ ] 19.3 Search screen through core search restricted to `photos/asset`; failing widget tests `search_results_render_in_grid`, `search_forbidden_shows_problem`.
+- [x] 19.3 Search screen through core search restricted to `photos/asset`; failing widget tests `search_results_render_in_grid`, `search_forbidden_shows_problem`.
+- [x] 19.3a Share the existing Photos search implementation with Hub (A23). Keep `photos_search_uses_no_persistence_api` inspecting the moved sources and run the standalone search suite.
+- [x] 19.3b Offer Search in Hub Photos only after discovery and a Library read. Prove with `search_results_render_in_grid`, `search_forbidden_shows_problem`, `unconfirmed_search_is_hidden` and `retiring_photos_clears_search`.
 - [x] 19.4 Move the Library views (`PhotosLibraryScreen` and what it owns: month and thumbnail loaders, month grid, still preview, send-copy and save services) from `clients/apps/photos/lib` into `stube_photos`, exported from `package:stube_photos/stube_photos.dart`, unchanged in behavior (amendment A21). The Photos app imports them from the package and keeps its tests, now importing the package; the Search screens and the album views stay in the app. Proof: every existing `clients/apps/photos` test passes with only import changes, `dart analyze --fatal-infos` is clean and `scripts/check-client-boundaries.py` passes.
 
 ## 20. stube_photos: viewer and share (scope `app-photos`)
