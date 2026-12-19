@@ -232,7 +232,7 @@ Requires: mobile-apps group 4 ("stube_ui: layout and list components (scope `ui`
 Requires: mobile-apps group 24 ("stube_module: webview host, handoff and bridge (scope `sdk`)"); mobile-apps group 25 ("General app: shell, module index and household switcher (scope `ui`)"); mobile-apps group 30 ("Shared iPad layout and input (scope `ui`)").
 Requires: files group 28 ("Web UI: bundle, views and live updates"); files group 29 ("Web UI: upload, drag and drop, keyboard"); files group 30 ("Web UI: open-with, sharing, link mode, phone layout").
 
-- [ ] 31.1 Reflow the existing Files browser and details without remounting its webview. Prove with `files_resize_keeps_folder_selection_and_scroll` and `files_compact_details_returns_to_same_folder`.
+- [x] 31.1 Reflow the existing Files browser and details without remounting its webview. Prove with `files_resize_keeps_folder_selection_and_scroll` and `files_compact_details_returns_to_same_folder`.
 - [ ] 31.2 Exercise the browser's existing file actions with touch, keyboard, and pointer access. Prove with `files_resize_preserves_upload_and_move_retry_key` and `files_read_only_selection_cannot_move`.
 
 ## 32. iPad Photos grid and viewer (scope `app-photos`)
