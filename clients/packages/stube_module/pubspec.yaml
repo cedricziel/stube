@@ -21,6 +21,8 @@ dev_dependencies:
   flutter_test:
     sdk: flutter
   lints: ^6.0.0
+  material_ui: ^1.14.0
+  stube_ui: ^0.1.0
   webview_flutter_platform_interface: ^2.15.1
 
 flutter:
