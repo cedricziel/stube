@@ -394,6 +394,44 @@ final class BackupLedger {
     });
   }
 
+  /// Takes a `linking` row back to `uploading` because the server no longer holds the content
+  /// it was to be linked from: the saved upload (URL, key, content identity) is dropped, the
+  /// hash and size stay, and the attempt is counted under [problem]. The third attempt makes
+  /// the row `failed` instead, which only a manual retry leaves. Returns the status the row
+  /// has now, `uploading` or `failed`.
+  ///
+  /// Any other status is [LedgerInvalidTransition]; with [ifGeneration] only for that
+  /// generation of the row, else [LedgerRowReplaced].
+  Future<String> returnToUpload(
+    AssetKey key, {
+    required String problem,
+    AssetGeneration? ifGeneration,
+  }) async {
+    final code = requireProblemCode(problem);
+    return _tx(() async {
+      final row = await _require(key);
+      _requireGeneration(row, ifGeneration);
+      if (row.status != 'linking') {
+        throw LedgerInvalidTransition(from: row.status, to: 'uploading');
+      }
+      final attempts = row.attempts + 1;
+      final status = attempts >= maxAttempts ? 'failed' : 'uploading';
+      await _update(
+        key,
+        AssetsCompanion(
+          status: Value(status),
+          attempts: Value(attempts),
+          lastProblem: Value(code),
+          uploadUrl: const Value(null),
+          idemKey: const Value(null),
+          uploadBlake3: const Value(null),
+          uploadSize: const Value(null),
+        ),
+      );
+      return status;
+    });
+  }
+
   /// Saves the resumable upload of [key]: its idempotency key and, once the
   /// server created the upload, its URL, together with the content they belong
   /// to.
