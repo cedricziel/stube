@@ -16,11 +16,14 @@
     ctx,
     id,
     back,
+    onclose,
   }: {
     ctx: ModuleContext;
     id: string;
     /** Where Back goes; without it there is no Back. */
     back?: string | undefined;
+    /** Set when the viewer is a preview over a window: its button closes it instead of going Back. */
+    onclose?: (() => void) | undefined;
   } = $props();
 
   const formats = $derived(
@@ -132,7 +135,9 @@
 </script>
 
 {#snippet backButton()}
-  {#if back}
+  {#if onclose}
+    <IconButton label="Close preview" icon="close" onclick={onclose} />
+  {:else if back}
     {@const to = back}
     <IconButton
       label="Back"
@@ -148,7 +153,7 @@
   {#if shown.kind === "loading"}
     <div class="center"><Spinner label="Loading" /></div>
   {:else if shown.kind === "failed"}
-    {#if back}
+    {#if back !== undefined || onclose !== undefined}
       <header class="bar">{@render backButton()}</header>
     {/if}
     <ProblemView problem={shown.problem} />
