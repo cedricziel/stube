@@ -28,7 +28,7 @@ While Files uploads, Hub shows a row above the tab bar with what is uploading an
 
 ## Open a Files link
 
-If someone sends you a link to a folder or file in your household's Files, open it in Hub instead of the browser: choose **Settings**, then **Open a link**, paste the link and choose **Open**. The link has to look like `https://<your server>/app/files/folder/…` or `…/file/…`, copied from the address bar in Files on the server you are signed in to. Hub shows the folder or file in the **Files** tab, and Back returns to where you were in Files.
+If someone sends you a link to a folder or file in your household's Files, open it in Hub instead of the browser: choose **Settings**, then **Open a link**, paste the link and choose **Open**. The link has to look like `https://<your server>/app/files/folder/…` or `…/file/…`, copied from Files on the server you are signed in to (see [Copy a link to a folder or file](#copy-a-link-to-a-folder-or-file)). Hub shows the folder or file in the **Files** tab, and Back returns to where you were in Files.
 
 Hub opens the link only when your account can see it in the household you are in. Otherwise the screen says why next to the field and keeps what you pasted, so you can fix it:
 
@@ -67,6 +67,20 @@ This works only for links to Files folders and files on one domain, and only in 
 - **Everything else stays in the browser.** Links to Photos, Music, settings, sign-in pages and any other path of the domain, and links to other sites, never go to Hub.
 
 Like a shared link, a tapped link is discarded when you are signed out, switch households or close the review screen, and it never signs you in.
+
+## Copy a link to a folder or file
+
+Files has no address bar in Hub, so Files gives you the link instead.
+
+1. Hold a row until its actions open and choose **Details**. To link to the folder you are in, choose **Details** in the toolbar with nothing selected.
+2. Under **Link**, choose **Copy link**. Files says "Link copied."
+3. Paste the link in a message, a note or Hub's **Settings → Open a link**.
+
+The link looks like `https://<your server>/app/files/folder/<id>` or `…/file/<id>`. It carries no sign-in and no other part. It opens the item only for people who are signed in to your server and can already see it. Other people see that it isn't available. Copying the link **does not share the item or give anyone access**. To let someone else see it, or to make a link for people without an account, use **Sharing** in the same details. Those links are different: a sharing link works for whoever has it.
+
+Files writes to the clipboard only when you choose **Copy link**, and it never reads what is on the clipboard. If your phone refuses the copy, Files says "The link could not be copied" and shows the link in a field. Touch and hold the field to select it and copy it yourself. Choosing another item hides the link again.
+
+The public page of a sharing link offers no **Copy link**.
 
 ## Move and copy items in Files
 
@@ -111,9 +125,17 @@ When files are shared to Files from another app, Files opens **Save to Files** w
 
 If a name is taken in the folder, or you shared two files with the same name, Files keeps both and numbers the new one, such as `scan (1).pdf`. It never replaces a file. Choosing **Save here** twice saves once.
 
-If the server refuses a file, that file shows the reason, and the files that were saved stay where they are. The upload keeps running if you close the screen, and the progress shows in the notification tray (Hub shows it above the tab bar).
+If the server refuses a file, that file shows the reason, **Try again** and, for all refused files, **Choose another folder**. The files that were saved stay where they are. **Try again** continues from what the server already holds and creates the file once, even when the answer to an earlier try was lost. The upload keeps running if you close the screen, and the progress shows in the notification tray (Hub shows it above the tab bar).
 
-Files saves what the share hands over as files. Handing the share from Android to Files is a separate step; until it ships, this screen opens only from a window that supplies shared files.
+### Files that Hub already uploaded
+
+When Hub on Android shares a file to Files, it uploads the file first and Files saves that upload. Nothing is sent a second time, so saving is fast and the tray shows no upload for it. Hub keeps the upload for a limited time.
+
+- If the time ran out before you chose **Save here**, Files leaves that file out of the list and says "1 shared file expired. Share it to Files again from the other app." If every file expired, the screen says "Nothing left to save" and offers **Open Files**.
+- If it runs out while you choose, or the server no longer knows the upload, the file shows "The shared file expired" or "The shared file is no longer available". It has no **Try again** and **Choose another folder** does not take it along. Share the file to Files again from the other app.
+- A file the server refuses for another reason, such as a folder you may not add to, is handled as described above: **Try again** or **Choose another folder**. Retrying after a lost answer still creates the file once.
+
+Files saves what the share hands over as files or as uploads Hub already made. Handing the share from Android to Files is a separate step; until it ships, this screen opens only from a window that supplies them.
 
 ## Open an app in the browser
 

@@ -1,4 +1,4 @@
-import type { ApiAccess } from "@stube/sdk";
+import type { ApiAccess, Intent } from "@stube/sdk";
 import { fireEvent, waitFor } from "@testing-library/dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { mount } from "../src/index.ts";
@@ -23,6 +23,7 @@ const DISK = node(folderId(5), "Disk", { origin: "external" });
 
 const cleanup: (() => unknown)[] = [];
 afterEach(async () => {
+  vi.useRealTimers();
   for (const off of cleanup.splice(0)) await off();
   await uploads.idle();
   document.body.replaceChildren();
@@ -39,6 +40,8 @@ interface Options {
   readonly denied?: () => readonly string[];
   /** Answers the stat of Docs, as a folder that vanished does. */
   readonly docs?: () => Response | undefined;
+  /** What the host put in the share's `uploads`: files it already uploaded, as claims. */
+  readonly uploads?: readonly unknown[];
 }
 
 /** A Files window opened at its share target with `files`. */
@@ -50,7 +53,15 @@ function open(files: readonly File[] | null, options: Options = {}) {
   const checked: string[] = [];
   const base = filesContext({
     route: "/save",
-    ...(files ? { intent: { kind: "share", files } } : {}),
+    ...(files || options.uploads
+      ? {
+          intent: {
+            kind: "share",
+            ...(files ? { files } : {}),
+            ...(options.uploads ? { uploads: options.uploads } : {}),
+          } as Intent,
+        }
+      : {}),
     api: {
       ...SPACES,
       ...folder(ROOT, [DOCS, ARCHIVE, DISK]),
@@ -238,6 +249,43 @@ describe("Files saves shared files", () => {
     expect(server.log).toEqual([]);
   });
 
+  it("refused_file_offers_try_again_and_another_folder", async () => {
+    let refuse = true;
+    const { el, server } = open([PDF("a.pdf"), PDF("b.pdf")], {
+      create: (body) =>
+        refuse && body.name === "b.pdf"
+          ? problem(403, "urn:stube:problem:forbidden", "Forbidden")
+          : undefined,
+    });
+    await enter(el, "Docs");
+    await waitFor(() => {
+      expect(saveHere(el).disabled).toBe(false);
+    });
+    fireEvent.click(saveHere(el));
+    await settled(el, /1 file could not be saved to Docs/);
+    expect(server.files.map((f) => f.name)).toEqual(["a.pdf"]);
+    expect(el.textContent).toContain("Forbidden");
+    expect(button(el, "Try b.pdf again")).toBeTruthy();
+
+    refuse = false;
+    fireEvent.click(button(el, "Choose another folder"));
+    await waitFor(() => {
+      expect(el.textContent).toContain("1 file: b.pdf");
+    });
+    expect(el.textContent).toContain("1 file saved to Docs.");
+    fireEvent.click(button(el, "Up"));
+    await enter(el, "Archive");
+    await waitFor(() => {
+      expect(saveHere(el).disabled).toBe(false);
+    });
+    fireEvent.click(saveHere(el));
+    await settled(el, /1 file saved to Archive/);
+    expect(server.files.map((f) => [f.name, f.parent])).toEqual([
+      ["a.pdf", DOCS.id],
+      ["b.pdf", ARCHIVE.id],
+    ]);
+  });
+
   it("same_name_is_renamed_not_replaced", async () => {
     const { el, server, keys } = open([PDF(), PDF()]);
     await enter(el, "Docs");
@@ -249,6 +297,33 @@ describe("Files saves shared files", () => {
     expect(server.files.map((f) => f.on_conflict)).toEqual(["rename", "rename"]);
     // Two creates, two keys: the second file is not the first one's retry.
     expect(new Set(keys).size).toBe(2);
+  });
+
+  it("try_again_after_lost_create_makes_one_file", async () => {
+    const stored = new Map<string, Response>();
+    let lose = true;
+    const { el, server, keys } = open([PDF()], {
+      create: (body) => {
+        const key = body.key ?? "";
+        if (stored.has(key)) return stored.get(key)?.clone();
+        if (!lose) return undefined;
+        // The server creates the file; the answer never arrives.
+        lose = false;
+        server.files.push(body);
+        stored.set(key, Response.json({ id: "stube:files:file:x" }, { status: 201 }));
+        throw new TypeError("network down");
+      },
+    });
+    await enter(el, "Docs");
+    await waitFor(() => {
+      expect(saveHere(el).disabled).toBe(false);
+    });
+    fireEvent.click(saveHere(el));
+    fireEvent.click(await waitFor(() => button(el, "Try scan.pdf again")));
+    await settled(el, /1 file saved to Docs/);
+    expect(server.files).toHaveLength(1);
+    expect(keys).toHaveLength(2);
+    expect(keys[0]).toBe(keys[1]);
   });
 
   it("second_save_activation_is_ignored", async () => {
@@ -274,5 +349,226 @@ describe("Files saves shared files", () => {
     fireEvent.click(button(el, "Open Files"));
     expect(ctx.calls.navigate).toEqual([{ path: "/", replace: false }]);
     expect(server.log).toEqual([]);
+  });
+
+  describe("claimed uploads from the Android host", () => {
+    const HASH = "cd".repeat(32);
+    const claim = (name: string, expires = "2099-01-01T00:00:00Z") => ({
+      name,
+      type: "application/pdf",
+      blake3: HASH,
+      size: 2048,
+      claimExpiresAt: expires,
+    });
+    const ready = async (el: HTMLElement, name = "Docs") => {
+      await enter(el, name);
+      await waitFor(() => {
+        expect(saveHere(el).disabled).toBe(false);
+      });
+    };
+
+    it("shared_claim_is_saved_without_a_second_upload", async () => {
+      const { el, ctx, server } = open(null, { uploads: [claim("scan.pdf")] });
+      expect(el.textContent).toContain("scan.pdf");
+      await ready(el);
+      expect(await axeViolations(el)).toEqual([]);
+
+      fireEvent.click(saveHere(el));
+      await settled(el, /1 file saved to Docs\./);
+      expect(server.files).toEqual([
+        {
+          parent: DOCS.id,
+          name: "scan.pdf",
+          blob: HASH,
+          media_type: "application/pdf",
+          on_conflict: "rename",
+        },
+      ]);
+      expect(server.log).toEqual(["POST /api/files/v1/files"]);
+      expect(ctx.calls.progress).toEqual([]);
+    });
+
+    it("claim_cannot_be_saved_into_a_folder_the_person_may_not_edit", async () => {
+      const { el, server } = open(null, {
+        uploads: [claim("scan.pdf")],
+        denied: () => [`edit ${DOCS.id}`],
+      });
+      await enter(el, "Docs");
+      await waitFor(() => {
+        expect(el.textContent).toContain(
+          "You don't have permission to add files to Docs.",
+        );
+      });
+      expect(saveHere(el).disabled).toBe(true);
+      expect(server.log).toEqual([]);
+    });
+
+    it("refused_claim_is_retried_in_another_folder_and_files_and_claims_mix", async () => {
+      let refuse = true;
+      const { el, server } = open([PDF("a.pdf")], {
+        uploads: [claim("b.pdf")],
+        create: (body) =>
+          refuse && body.name === "b.pdf"
+            ? problem(403, "urn:stube:problem:forbidden", "Forbidden")
+            : undefined,
+      });
+      await ready(el);
+      fireEvent.click(saveHere(el));
+      await settled(el, /1 file could not be saved to Docs/);
+      expect(server.files.map((f) => f.name)).toEqual(["a.pdf"]);
+      expect(button(el, "Try b.pdf again")).toBeTruthy();
+
+      refuse = false;
+      fireEvent.click(button(el, "Choose another folder"));
+      await waitFor(() => {
+        expect(el.textContent).toContain("1 file: b.pdf");
+      });
+      fireEvent.click(button(el, "Up"));
+      await ready(el, "Archive");
+      fireEvent.click(saveHere(el));
+      await settled(el, /1 file saved to Archive/);
+      expect(server.files.map((f) => [f.name, f.parent, f.blob === HASH])).toEqual([
+        ["a.pdf", DOCS.id, false],
+        ["b.pdf", ARCHIVE.id, true],
+      ]);
+      // Only a.pdf's bytes went up.
+      expect(server.uploads.size).toBe(1);
+    });
+
+    it("double_activation_creates_each_claim_once", async () => {
+      const { el, server } = open(null, {
+        uploads: [claim("a.pdf"), claim("b.pdf")],
+      });
+      await ready(el);
+      const save = saveHere(el);
+      fireEvent.click(save);
+      fireEvent.click(save);
+      await settled(el, /2 files saved to Docs/);
+      expect(server.files.map((f) => f.name)).toEqual(["a.pdf", "b.pdf"]);
+    });
+
+    it("lost_claim_create_answer_makes_one_file", async () => {
+      const stored = new Map<string, Response>();
+      let lose = true;
+      const { el, server, keys } = open(null, {
+        uploads: [claim("scan.pdf")],
+        create: (body) => {
+          const key = body.key ?? "";
+          if (stored.has(key)) return stored.get(key)?.clone();
+          if (!lose) return undefined;
+          lose = false;
+          server.files.push(body);
+          stored.set(key, Response.json({ id: "stube:files:file:x" }, { status: 201 }));
+          throw new TypeError("network down");
+        },
+      });
+      await ready(el);
+      fireEvent.click(saveHere(el));
+      fireEvent.click(await waitFor(() => button(el, "Try scan.pdf again")));
+      await settled(el, /1 file saved to Docs/);
+      expect(server.files).toHaveLength(1);
+      expect(keys).toHaveLength(2);
+      expect(keys[0]).toBe(keys[1]);
+    });
+
+    it("expired_claims_are_left_out_and_say_to_share_again", async () => {
+      const { el, server } = open(null, {
+        uploads: [claim("new.pdf"), claim("old.pdf", "2020-01-01T00:00:00Z")],
+      });
+      expect(el.textContent).toContain("1 file: new.pdf");
+      expect(el.textContent).toContain(
+        "1 shared file expired. Share it to Files again from the other app.",
+      );
+      await ready(el);
+      fireEvent.click(saveHere(el));
+      await settled(el, /1 file saved to Docs/);
+      expect(server.files.map((f) => f.name)).toEqual(["new.pdf"]);
+    });
+
+    it("only_expired_claims_offer_nothing_to_save", () => {
+      const { el, ctx, server } = open(null, {
+        uploads: [claim("old.pdf", "2020-01-01T00:00:00Z")],
+      });
+      expect(el.textContent).toContain("Nothing left to save");
+      expect(el.textContent).toContain("Share it to Files again");
+      expect(el.querySelector("[data-dest]")).toBeNull();
+      fireEvent.click(button(el, "Open Files"));
+      expect(ctx.calls.navigate).toEqual([{ path: "/", replace: false }]);
+      expect(server.log).toEqual([]);
+    });
+
+    it("claim_that_ends_while_choosing_is_not_retried", async () => {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      vi.setSystemTime(Date.UTC(2026, 11, 19, 12));
+      const { el, server } = open(null, {
+        uploads: [claim("scan.pdf", "2026-12-19T13:00:00Z")],
+      });
+      await ready(el);
+      vi.setSystemTime(Date.UTC(2026, 11, 19, 14));
+
+      fireEvent.click(saveHere(el));
+      await settled(el, /1 file could not be saved to Docs/);
+      expect(el.textContent).toContain(
+        "The shared file expired. Share it to Files again.",
+      );
+      expect(server.log).toEqual([]);
+      const names = [...el.querySelectorAll("button")].map((b) => b.textContent.trim());
+      expect(names).not.toContain("Try again");
+      expect(names).not.toContain("Choose another folder");
+    });
+
+    it("another_folder_takes_only_the_claims_that_can_still_be_saved", async () => {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      vi.setSystemTime(Date.UTC(2026, 11, 19, 12));
+      const { el } = open(null, {
+        uploads: [
+          claim("gone.pdf", "2026-12-19T13:00:00Z"),
+          claim("refused.pdf"),
+        ],
+        create: () => problem(403, "urn:stube:problem:forbidden", "Forbidden"),
+      });
+      await ready(el);
+      vi.setSystemTime(Date.UTC(2026, 11, 19, 14));
+      fireEvent.click(saveHere(el));
+      await settled(el, /2 files could not be saved to Docs/);
+      expect(el.querySelector('[aria-label="Try gone.pdf again"]')).toBeNull();
+      expect(button(el, "Try refused.pdf again")).toBeTruthy();
+
+      fireEvent.click(button(el, "Choose another folder"));
+      await waitFor(() => {
+        expect(el.textContent).toContain("1 file: refused.pdf");
+      });
+      expect(el.textContent).toContain(
+        "1 shared file could not be saved. Share it to Files again from the other app.",
+      );
+    });
+
+    it("claim_the_server_does_not_know_says_to_share_again", async () => {
+      const { el } = open(null, {
+        uploads: [claim("scan.pdf")],
+        create: () => problem(404, "urn:stube:problem:not-found", "Not found"),
+      });
+      await ready(el);
+      fireEvent.click(saveHere(el));
+      await settled(el, /1 file could not be saved to Docs/);
+      expect(el.textContent).toContain(
+        "The shared file is no longer available. Share it to Files again.",
+      );
+      expect(el.querySelector('[aria-label="Try scan.pdf again"]')).toBeNull();
+    });
+
+    it("unreadable_claims_are_skipped_and_said", () => {
+      const { el } = open(null, {
+        uploads: [
+          claim("ok.pdf"),
+          { name: "bad.pdf", blake3: "xyz", size: 1, type: "", claimExpiresAt: "x" },
+          "nope",
+        ],
+      });
+      expect(el.textContent).toContain("1 file: ok.pdf");
+      expect(el.textContent).toContain(
+        "2 shared files could not be read. Share them to Files again from the other app.",
+      );
+    });
   });
 });

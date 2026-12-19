@@ -25,17 +25,40 @@
   import FolderPicker from "./FolderPicker.svelte";
   import { Formats } from "./format.ts";
   import { canReceive } from "./moves.ts";
-  import { type SaveRow, rowsOf, sharedFiles } from "./share.ts";
-  import { uploads } from "./upload.ts";
+  import {
+    type SaveRow,
+    type SharedItem,
+    isClaim,
+    rowsOf,
+    sharedItems,
+  } from "./share.ts";
+  import { claimEnded, uploads } from "./upload.ts";
 
   let { ctx }: { ctx: ModuleContext } = $props();
 
   const formats = untrack(
     () => new Formats(ctx.session.locale, ctx.session.timeZone),
   );
-  const shared = untrack(() => sharedFiles(ctx.intent));
+  const shared = untrack(() => sharedItems(ctx.intent));
+  // A claim that already ended is not offered; the server decides the others on save.
+  const ended = untrack(() => {
+    const now = Date.now();
+    return shared.items.filter((i) => isClaim(i) && claimEnded(i, now));
+  });
+  const usable = shared.items.filter((item) => !ended.includes(item));
   const plural = (n: number): string =>
     `${String(n)} ${n === 1 ? "file" : "files"}`;
+  /** `n` shared files that need sharing again, and why. */
+  const again = (n: number, why: string): string =>
+    n === 1
+      ? `1 shared file ${why}. Share it to Files again from the other app.`
+      : `${String(n)} shared files ${why}. Share them to Files again from the other app.`;
+  const skipped = [
+    ...(ended.length > 0 ? [again(ended.length, "expired")] : []),
+    ...(shared.unreadable > 0
+      ? [again(shared.unreadable, "could not be read")]
+      : []),
+  ];
 
   // Uploads go through the window that opened last; they keep going once it closes.
   untrack(() => {
@@ -61,13 +84,16 @@
   let notice = $state<string | undefined>();
 
   /** Files still to place: all of them, then those a refusal sent back to the picker. */
-  let remaining = $state.raw<readonly File[]>(shared);
+  let remaining = $state.raw<readonly SharedItem[]>(usable);
   let phase = $state<"choose" | "saving">("choose");
   /** The queue items of this attempt, with the file each carries. */
-  let queued = $state.raw<ReadonlyMap<string, File>>(new Map());
+  let queued = $state.raw<ReadonlyMap<string, SharedItem>>(new Map());
   let cancelled = $state.raw<ReadonlySet<string>>(new Set());
   let savedTo = $state.raw<FileNode | undefined>();
   let rows = $state.raw<readonly SaveRow[]>([]);
+  /** What earlier attempts saved, kept in view after "Choose another folder". */
+  let earlier = $state.raw<readonly string[]>([]);
+
   const destination = $derived(path?.at(-1));
   const labelOf = (node: FileNode): string =>
     node.name || (spaces.find((s) => s.root === node.id)?.name ?? "Home");
@@ -164,12 +190,18 @@
       notice = refused;
       return;
     }
-    const files = remaining;
-    const ids = uploads.add(files.map((file) => ({ file, parent: target.id })));
+    const items = remaining;
+    const ids = uploads.add(
+      items.map((item) =>
+        isClaim(item)
+          ? { claim: item, parent: target.id }
+          : { file: item, parent: target.id },
+      ),
+    );
     queued = new Map(
-      files.flatMap((file, i) => {
+      items.flatMap((item, i) => {
         const id = ids[i];
-        return id === undefined ? [] : [[id, file] as const];
+        return id === undefined ? [] : [[id, item] as const];
       }),
     );
     cancelled = new Set();
@@ -181,12 +213,30 @@
     row.state === "queued" || row.state === "uploading";
   const inFlight = $derived(rows.filter(active));
   const failed = $derived(rows.filter((row) => row.state === "failed"));
+  /** Failed rows another folder or another try can still help; the others need a new share. */
+  const retryable = $derived(failed.filter((row) => row.retryable));
   const saved = $derived(rows.filter((row) => row.state === "done"));
 
   function cancelRemaining(): void {
     const ids = rows.filter((row) => active(row) || row.state === "failed");
     cancelled = new Set([...cancelled, ...ids.map((row) => row.id)]);
     for (const row of ids) uploads.cancel(row.id);
+  }
+
+  /** Back to the picker with the files the server refused; the others stay saved. */
+  function another(): void {
+    if (savedTo && saved.length > 0)
+      earlier = [
+        ...earlier,
+        `${plural(saved.length)} saved to ${labelOf(savedTo)}.`,
+      ];
+    const lost = failed.length - retryable.length;
+    if (lost > 0) earlier = [...earlier, again(lost, "could not be saved")];
+    remaining = retryable.map((row) => row.item);
+    cancelRemaining();
+    rows = [];
+    queued = new Map();
+    phase = "choose";
   }
 
   const status = $derived.by((): string => {
@@ -202,7 +252,7 @@
 
 <main class="save">
   <h1>Save to Files</h1>
-  {#if shared.length === 0}
+  {#if shared.items.length === 0 && skipped.length === 0}
     <EmptyState
       icon="folder"
       title="Nothing to save"
@@ -219,10 +269,33 @@
         </Button>
       {/snippet}
     </EmptyState>
+  {:else if usable.length === 0}
+    <EmptyState
+      icon="folder"
+      title="Nothing left to save"
+      description={skipped.join(" ")}
+    >
+      {#snippet actions()}
+        <Button
+          variant="primary"
+          onclick={() => {
+            ctx.navigate("/");
+          }}
+        >
+          Open Files
+        </Button>
+      {/snippet}
+    </EmptyState>
   {:else if phase === "choose"}
     <p class="what">
       {plural(remaining.length)}: {formats.list(remaining.map((f) => f.name))}
     </p>
+    {#each skipped as line (line)}
+      <p class="note">{line}</p>
+    {/each}
+    {#each earlier as line (line)}
+      <p class="note">{line}</p>
+    {/each}
     {#if spacesRead === "loading"}
       <div class="center"><Spinner label="Loading" /></div>
     {:else if typeof spacesRead === "object"}
@@ -276,18 +349,30 @@
     <ul class="rows">
       {#each rows as row (row.id)}
         <li>
-          <span class="name">{row.file.name}</span>
-          <span class="size">{formats.size(row.file.size)}</span>
+          <span class="name">{row.item.name}</span>
+          <span class="size">{formats.size(row.item.size)}</span>
           {#if row.state === "failed"}
             <span class="failure">{row.error}</span>
+            {#if row.retryable}
+              <Button
+                variant="quiet"
+                size="sm"
+                aria-label={`Try ${row.item.name} again`}
+                onclick={() => {
+                  uploads.retry(row.id);
+                }}
+              >
+                Try again
+              </Button>
+            {/if}
           {:else if row.state === "done"}
             <span class="note">Saved</span>
           {:else if row.state === "cancelled"}
             <span class="note">Cancelled</span>
           {:else}
             <ProgressBar
-              label={`${row.file.name} uploaded`}
-              value={row.file.size === 0 ? 1 : row.sent / row.file.size}
+              label={`${row.item.name} uploaded`}
+              value={row.item.size === 0 ? 1 : row.sent / row.item.size}
             />
           {/if}
         </li>
@@ -297,6 +382,9 @@
       {#if inFlight.length > 0}
         <Button variant="quiet" onclick={cancelRemaining}>Cancel remaining</Button>
       {:else}
+        {#if retryable.length > 0}
+          <Button variant="quiet" onclick={another}>Choose another folder</Button>
+        {/if}
         <Button
           variant="quiet"
           onclick={() => {
@@ -305,7 +393,7 @@
         >
           Done
         </Button>
-        {#if savedTo && saved.length > 0 && failed.length === 0}
+        {#if savedTo && saved.length > 0 && retryable.length === 0}
           <Button
             variant="primary"
             onclick={() => {
