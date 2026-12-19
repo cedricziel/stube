@@ -101,11 +101,16 @@ final class StagedCopies {
   }
 
   /// Takes [item]'s copy over and returns it where it now lives. Throws what the file system
-  /// throws, or [StagedCopiesUnsafe]; the copy is then still where it was and still the
-  /// caller's.
+  /// throws, or [StagedCopiesUnsafe] (also for a source that is a link or not a regular file,
+  /// which is refused before anything is written); the copy is then still where it was and
+  /// still the caller's. Once the copy is renamed it is the receiver's: removing the copies of
+  /// older content afterwards is best effort and never fails the handover.
   Future<StagedCopy> accept(StagedBackupItem item) async {
     final target = fileFor(item.key, item.staged.blake3);
     await _requireRealDirectory();
+    if (!await _isRegularFile(item.staged.file)) {
+      throw const StagedCopiesUnsafe();
+    }
     final name = _nameFile(target);
     final pending = File('${name.path}.tmp');
     await _remove(
@@ -114,7 +119,11 @@ final class StagedCopies {
     await pending.writeAsString(jsonEncode({'name': item.uploadName}));
     await pending.rename(name.path);
     await item.staged.file.rename(target.path);
-    await _removeOtherContent(item.key, keep: target.path);
+    try {
+      await _removeOtherContent(item.key, keep: target.path);
+    } on FileSystemException {
+      // The new copy is held; an old one that stays is removed by a later handover.
+    }
     return StagedCopy(
       resource: StagedResource.existing(
         target,
@@ -189,18 +198,26 @@ final class StagedCopies {
     };
   }
 
+  /// Removes the copies of [key]'s older content: regular files named exactly as `accept`
+  /// names them. A directory, a link and any other name is left alone, and a file that cannot
+  /// be removed is skipped.
   Future<void> _removeOtherContent(AssetKey key, {required String keep}) async {
-    final prefix = '$_dir/${_keyHash(key)}-';
+    final owned = RegExp(
+      '^${RegExp.escape('$_dir/${_keyHash(key)}-')}[0-9a-f]{64}'
+      '${RegExp.escape(stagedSuffix)}(${RegExp.escape(_nameSuffix)})?\$',
+    );
     await for (final entry in Directory(_dir).list(followLinks: false)) {
       final path = entry.path;
-      if (!path.startsWith(prefix) ||
+      if (entry is! File ||
           path == keep ||
-          path == '$keep$_nameSuffix') {
+          path == '$keep$_nameSuffix' ||
+          !owned.hasMatch(path)) {
         continue;
       }
-      if (path.endsWith(stagedSuffix) ||
-          path.endsWith('$stagedSuffix$_nameSuffix')) {
-        await _remove(File(path));
+      try {
+        await _remove(entry);
+      } on FileSystemException {
+        // Left for a later handover.
       }
     }
   }
