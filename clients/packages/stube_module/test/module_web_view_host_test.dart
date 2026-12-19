@@ -5,7 +5,8 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:stube_api/stube_api.dart' show StubeProblem;
 import 'package:stube_module/module_web_view.dart';
-import 'package:stube_module/stube_module.dart' show ObjectRef;
+import 'package:stube_module/stube_module.dart'
+    show ObjectNotFound, ObjectNotSavable, ObjectRef;
 import 'package:webview_flutter/webview_flutter.dart';
 
 import 'support/host_webview_platform.dart';
@@ -53,6 +54,7 @@ void main() {
     void Function(String)? onTitle,
     void Function(String, ToastKind)? onToast,
     Future<List<ObjectRef>> Function(List<String> ids)? resolve,
+    Future<bool> Function(String id)? save,
     ModuleProgressSink? progress,
   }) => ModuleWebViewHost(
     moduleId: 'files',
@@ -72,6 +74,7 @@ void main() {
     onTitle: onTitle,
     onToast: onToast,
     resolveObjects: resolve,
+    saveObject: save,
     progress: progress,
     mountTimeout: mountTimeout,
     closeAnswerTimeout: closeAnswerTimeout,
@@ -622,6 +625,7 @@ void main() {
       (5, 'dnd.offer'),
       (6, 'window.setTitle'),
       (7, 'toast'),
+      (8, 'objects.save'),
     ]) {
       post({
         'id': id,
@@ -640,8 +644,10 @@ void main() {
       'dnd.offer': 1,
       'window.setTitle': 1,
       'toast': 1,
+      'objects.save': 1,
     });
     expect(reply('{"id":7}'), contains('"unavailable"'));
+    expect(reply('{"id":8}'), contains('"unavailable"'));
   });
 
   test('bridge_toast_reaches_the_app_with_its_kind', () async {
@@ -1016,6 +1022,202 @@ void main() {
 
       expect(navigations, isEmpty);
       expect(routes(), isEmpty);
+    });
+  });
+
+  group('objects.save', () {
+    const fileId = 'stube:files:file:0190aa00-0000-7000-8000-000000000003';
+
+    void saveRequest(int id, Object? object) => post({
+      'id': id,
+      'method': 'objects.save',
+      'args': {'object': object},
+    });
+
+    test('a_save_takes_only_the_id', () async {
+      final asked = <String>[];
+      final host = make(
+        save: (id) async {
+          asked.add(id);
+          return true;
+        },
+      );
+      await mount(host);
+
+      saveRequest(3, {
+        'id': fileId,
+        'title': 'passwd',
+        'url': 'https://evil.test/x',
+        'path': '/etc/passwd',
+        'bytes': 'AAAA',
+      });
+      await settle();
+
+      expect(asked, [fileId]);
+      expect(
+        reply('{"id":3}'),
+        'window.__stubeBridgeReply(3, {"result":{"saved":true}})',
+      );
+      expect(host.unavailableServices, isEmpty);
+    });
+
+    test('a_cancelled_save_resolves_false', () async {
+      final host = make(save: (id) async => false);
+      await mount(host);
+
+      saveRequest(3, fileId);
+      await settle();
+
+      expect(
+        reply('{"id":3}'),
+        'window.__stubeBridgeReply(3, {"result":{"saved":false}})',
+      );
+    });
+
+    test('malformed_saves_never_reach_the_handler', () async {
+      final asked = <String>[];
+      final host = make(
+        save: (id) async {
+          asked.add(id);
+          return true;
+        },
+      );
+      await mount(host);
+
+      final bad = <Object?>[
+        null,
+        7,
+        'https://evil.test/x',
+        '/etc/passwd',
+        '../files/x',
+        'stube:files:file:',
+        '${fileId}x' * 40,
+        {'url': fileId},
+        [fileId],
+      ];
+      for (var i = 0; i < bad.length; i++) {
+        saveRequest(10 + i, bad[i]);
+      }
+      await settle();
+
+      expect(asked, isEmpty);
+      for (var i = 0; i < bad.length; i++) {
+        expect(reply('{"id":${10 + i}}'), contains('"invalid-argument"'));
+      }
+    });
+
+    test('a_save_before_mount_is_refused', () async {
+      final asked = <String>[];
+      final host = make(
+        save: (id) async {
+          asked.add(id);
+          return true;
+        },
+      );
+      await host.open();
+      await settle();
+
+      saveRequest(1, fileId);
+      await settle();
+
+      expect(reply('{"id":1}'), contains('"out-of-order"'));
+      expect(asked, isEmpty);
+    });
+
+    test('a_save_without_a_handler_answers_unavailable', () async {
+      final host = make();
+      await mount(host);
+
+      saveRequest(3, fileId);
+      await settle();
+
+      expect(reply('{"id":3}'), contains('"unavailable"'));
+      expect(host.unavailableServices, {'objects.save': 1});
+    });
+
+    test('a_refused_save_answers_without_its_detail', () async {
+      final failures = <Object>[
+        const ObjectNotFound(fileId),
+        const ObjectNotSavable(fileId),
+        StateError('secret path /private/var/x'),
+      ];
+      final host = make(save: (id) async => throw failures.removeAt(0));
+      await mount(host);
+
+      for (var i = 0; i < 3; i++) {
+        saveRequest(10 + i, fileId);
+        await settle();
+      }
+
+      expect(reply('{"id":10}'), contains('"not-found"'));
+      expect(reply('{"id":11}'), contains('"unsupported"'));
+      expect(reply('{"id":12}'), contains('"failed"'));
+      expect(reply('{"id":12}'), isNot(contains('secret')));
+    });
+
+    test('a_second_save_while_one_is_open_is_refused', () async {
+      final answer = Completer<bool>();
+      final asked = <String>[];
+      final host = make(
+        save: (id) {
+          asked.add(id);
+          return answer.future;
+        },
+      );
+      await mount(host);
+
+      saveRequest(3, fileId);
+      saveRequest(4, fileId);
+      await settle();
+      expect(reply('{"id":4}'), contains('"busy"'));
+      answer.complete(true);
+      await settle();
+      saveRequest(5, fileId);
+      await settle();
+
+      expect(asked, [fileId, fileId]);
+      expect(reply('{"id":3}'), contains('"saved":true'));
+    });
+
+    test(
+      'a_save_that_ends_after_the_session_ended_tells_the_page_nothing',
+      () async {
+        final answer = Completer<bool>();
+        final host = make(save: (id) => answer.future);
+        await mount(host);
+
+        saveRequest(3, fileId);
+        await settle();
+        await handoff.end();
+        await settle();
+        answer.complete(true);
+        await settle();
+
+        expect(host.state, ModuleWebViewState.ended);
+        expect(
+          page.scripts.where(
+            (s) => s.startsWith('window.__stubeBridgeReply(3,'),
+          ),
+          isEmpty,
+        );
+      },
+    );
+
+    test('a_save_asked_after_dispose_reaches_nothing', () async {
+      final asked = <String>[];
+      final host = make(
+        save: (id) async {
+          asked.add(id);
+          return true;
+        },
+      );
+      await mount(host);
+      host.dispose();
+
+      saveRequest(3, fileId);
+      await settle();
+
+      expect(asked, isEmpty);
     });
   });
 
