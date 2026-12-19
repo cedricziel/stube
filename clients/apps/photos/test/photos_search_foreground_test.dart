@@ -7,8 +7,8 @@ import 'dart:async';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
-import 'package:photos/photos_search_screen.dart';
 import 'package:stube_core/stube_core.dart';
+import 'package:stube_photos/stube_photos.dart';
 import 'package:stube_ui/stube_ui.dart';
 
 import 'support/app_fixture.dart';

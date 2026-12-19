@@ -11,9 +11,6 @@ import 'package:stube_ui/stube_ui.dart';
 import 'account_labels.dart';
 import 'account_selection.dart';
 import 'app_storage.dart';
-import 'photos_search_gate.dart';
-import 'photos_search_offer.dart';
-import 'photos_search_screen.dart';
 import 'signed_in_screen.dart';
 
 /// What Photos asks the server for when it signs in: its own claimed callback and the scopes of

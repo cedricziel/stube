@@ -93,13 +93,13 @@ void main() {
     // The source of everything Search is made of reaches no file, preference, database or
     // keystore, so there is nothing for a query, a result or an image to be written to.
     final files = [
-      for (final f in Directory('lib').listSync())
-        if (f is File && RegExp(r'photos_search_.*\.dart$').hasMatch(f.path)) f,
-      for (final name in const [
-        'photos_library_thumbnail_loader',
-        'photos_search_retry_after',
-      ])
-        File('../../packages/stube_photos/lib/src/$name.dart'),
+      for (final root in ['lib', '../../packages/stube_photos/lib/src'])
+        for (final f in Directory(root).listSync())
+          if (f is File && RegExp(r'photos_search_.*\.dart$').hasMatch(f.path))
+            f,
+      File(
+        '../../packages/stube_photos/lib/src/photos_library_thumbnail_loader.dart',
+      ),
     ];
     expect(files.length, greaterThan(6));
     const forbidden = [

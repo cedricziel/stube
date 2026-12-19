@@ -1,14 +1,18 @@
 import 'dart:async';
 
-import 'package:flutter/widgets.dart';
 import 'package:http/http.dart' as http;
+import 'package:material_ui/material_ui.dart';
 import 'package:stube_core/stube_core.dart';
 import 'package:stube_module/stube_module.dart';
 import 'package:stube_ui/stube_ui.dart';
 
 import 'photos_library_month_loader.dart';
+import 'photos_library_read_signal.dart';
 import 'photos_library_screen.dart';
 import 'photos_library_thumbnail_loader.dart';
+import 'photos_search_gate.dart';
+import 'photos_search_offer.dart';
+import 'photos_search_screen.dart';
 import 'photos_send_copy.dart';
 
 /// The Photos module as a native module for the General app (mobile-apps task 21.2a).
@@ -26,6 +30,7 @@ final class PhotosNativeModule implements NativeModule {
     required this.httpClient,
     this.onSignInAgain,
     this.sendCopy,
+    this.discovery,
   }) : householdId = session.tokens.household;
 
   /// The account whose library is shown.
@@ -43,6 +48,9 @@ final class PhotosNativeModule implements NativeModule {
 
   /// Enables the shared viewer's copy actions when supplied by the app.
   final PhotosSendCopyService? sendCopy;
+
+  /// Availability coordinator dedicated to this mount. Without one Search stays hidden.
+  final DiscoveryAvailability? discovery;
 
   @override
   String get id => 'photos';
@@ -76,7 +84,8 @@ class _PhotosLibraryHost extends StatefulWidget {
   State<_PhotosLibraryHost> createState() => _PhotosLibraryHostState();
 }
 
-class _PhotosLibraryHostState extends State<_PhotosLibraryHost> {
+class _PhotosLibraryHostState extends State<_PhotosLibraryHost>
+    with WidgetsBindingObserver {
   var _ended = false;
 
   /// True once a context that was already over when it arrived has had its say, so the library
@@ -89,6 +98,7 @@ class _PhotosLibraryHostState extends State<_PhotosLibraryHost> {
   AccountSession get _session => _module.session;
 
   bool get _live =>
+      mounted &&
       !_ended &&
       _module._belongsTo(widget.ctx) &&
       _session.tokens.household == _module.householdId;
@@ -96,9 +106,12 @@ class _PhotosLibraryHostState extends State<_PhotosLibraryHost> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _read.addListener(_bindSearch);
     unawaited(
       widget.ctx.disposed.then((_) {
         _ended = true;
+        if (mounted) _endSearch();
         if (mounted) setState(() {});
       }),
     );
@@ -127,7 +140,8 @@ class _PhotosLibraryHostState extends State<_PhotosLibraryHost> {
       isCurrent: () => _live,
       refreshGeneration: () => _generation,
     );
-    return PhotosLibraryScreen(
+    final library = PhotosLibraryScreen(
+      readSucceeded: _read,
       sendCopy: _module.sendCopy,
       session: session,
       createLoader: (active) => PhotosLibraryMonthLoader(
@@ -166,5 +180,132 @@ class _PhotosLibraryHostState extends State<_PhotosLibraryHost> {
       },
       onReauthenticate: _module.onSignInAgain,
     );
+    final offer = _offer;
+    if (_module.discovery == null) return library;
+    return Column(
+      children: [
+        if (offer != null)
+          ValueListenableBuilder<bool>(
+            valueListenable: offer,
+            builder: (_, shown, _) => shown
+                ? Align(
+                    alignment: AlignmentDirectional.centerEnd,
+                    child: IconButton(
+                      tooltip: 'Search',
+                      icon: const StubeIcon('search'),
+                      onPressed: _openSearch,
+                    ),
+                  )
+                : const SizedBox.shrink(),
+          ),
+        Expanded(child: library),
+      ],
+    );
+  }
+
+  final _read = PhotosLibraryReadSignal();
+  final _gate = PhotosSearchGate();
+  final _started = StreamController<void>.broadcast(sync: true);
+  final _confirmed = StreamController<void>.broadcast();
+  PhotosSearchOffer? _offer;
+  Route<void>? _route;
+  late final _identity = DiscoveryIdentity(
+    origin: _session.server.origin,
+    accountKey: _session.record.accountKey,
+  );
+
+  void _bindSearch() {
+    final discovery = _module.discovery;
+    if (!_live || !_read.value || discovery == null || _offer != null) return;
+    _offer = PhotosSearchOffer(
+      identity: _identity,
+      snapshot: () => discovery.snapshot,
+      snapshots: discovery.snapshots,
+      libraryRead: _read,
+    );
+    setState(() {});
+    unawaited(discovery.bind(_identity, trigger: DiscoveryTrigger.launch));
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed && _live && _offer != null) {
+      _started.add(null);
+      unawaited(_refresh(DiscoveryTrigger.foreground));
+    }
+  }
+
+  Future<void> _refresh(DiscoveryTrigger reason) async {
+    final discovery = _module.discovery!;
+    final trigger = _gate.begin();
+    final result = await discovery.refresh(reason);
+    if (!_live) return;
+    final outcome = _gate.apply(
+      trigger,
+      result,
+      listed: photosSearchSupported(discovery.snapshot, _identity),
+    );
+    if (reason == DiscoveryTrigger.foreground &&
+        outcome == PhotosSearchGateOutcome.recovered) {
+      _confirmed.add(null);
+    }
+  }
+
+  Future<void> _openSearch() async {
+    final discovery = _module.discovery!;
+    if (!_live ||
+        _route != null ||
+        _offer?.value != true ||
+        !photosSearchSupported(discovery.snapshot, _identity)) {
+      return;
+    }
+    final route = MaterialPageRoute<void>(
+      builder: (_) => PhotosSearchScreen(
+        accountKey: _session.record.accountId,
+        identity: _identity,
+        snapshot: () => discovery.snapshot,
+        snapshots: discovery.snapshots,
+        gate: _gate,
+        foregroundStarted: _started.stream,
+        foregroundConfirmed: _confirmed.stream,
+        createClient: (generation) => PhotosSearchClient(
+          session: _session,
+          httpClient: _module.httpClient,
+          isCurrent: () => _live,
+          searchGeneration: generation,
+          snapshot: () => discovery.snapshot,
+        ),
+        onRetryAvailability: () => _refresh(DiscoveryTrigger.manualRetry),
+        onReauthenticate: () {
+          if (_live) _module.onSignInAgain?.call();
+        },
+      ),
+    );
+    _route = route;
+    await Navigator.of(context).push(route);
+    _route = null;
+  }
+
+  void _endSearch() {
+    final route = _route;
+    if (route != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (route.isActive) route.navigator?.removeRoute(route);
+      });
+    }
+    _offer?.dispose();
+    _offer = null;
+    _module.discovery?.unbind(reason: DiscoveryUnbind.signOut);
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _endSearch();
+    _read.dispose();
+    _gate.dispose();
+    unawaited(_started.close());
+    unawaited(_confirmed.close());
+    super.dispose();
   }
 }

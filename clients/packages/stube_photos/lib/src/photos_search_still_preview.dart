@@ -1,7 +1,9 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:stube_core/stube_core.dart';
-import 'package:stube_photos/stube_photos.dart';
 import 'package:stube_ui/stube_ui.dart';
+
+import 'photos_library_thumbnail_loader.dart';
+import 'photos_search_retry_after.dart';
 
 /// One still result of a Photos search, full screen, with Back and nothing else
 /// (photos-online-search group 8).
