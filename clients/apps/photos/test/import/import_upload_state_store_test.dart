@@ -20,6 +20,8 @@ UploadState _state({
 void main() {
   late ImportQueue q;
   late ImportUploadStateStore store;
+  // The uploader's item key is the item's create key (see the store).
+  const key = 'k0';
 
   setUp(() async {
     q = await openQueue();
@@ -30,14 +32,14 @@ void main() {
   tearDown(() => q.close());
 
   test('upload_state_round_trips_through_the_item_row', () async {
-    expect(await store.load('i1'), isNull);
+    expect(await store.load(key), isNull);
     await q.recordHash('i1', blake3: hash, size: 42);
 
     // The key is saved before the request that uses it, the path after.
-    await store.save('i1', _state());
-    expect(await store.load('i1'), _state());
-    await store.save('i1', _state(path: '/api/files/v1/uploads/u1'));
-    expect(await store.load('i1'), _state(path: '/api/files/v1/uploads/u1'));
+    await store.save(key, _state());
+    expect(await store.load(key), _state());
+    await store.save(key, _state(path: '/api/files/v1/uploads/u1'));
+    expect(await store.load(key), _state(path: '/api/files/v1/uploads/u1'));
 
     final row = (await q.item('i1'))!;
     expect(row.uploadKey, 'up-1');
@@ -45,26 +47,26 @@ void main() {
     // The upload's key is its own: the create and add keys are untouched.
     expect([row.createKey, row.addKey], ['k0', 'k1']);
 
-    await store.clear('i1');
-    expect(await store.load('i1'), isNull);
+    await store.clear(key);
+    expect(await store.load(key), isNull);
     expect((await q.item('i1'))!.uploadKey, isNull);
   });
 
   test('upload_state_belongs_to_the_hashed_content', () async {
     await expectLater(
-      store.save('i1', _state()),
+      store.save(key, _state()),
       throwsA(isA<ImportUploadStateMismatch>()),
     );
     await q.recordHash('i1', blake3: hash, size: 42);
     await expectLater(
-      store.save('i1', _state(blake3: otherHash)),
+      store.save(key, _state(blake3: otherHash)),
       throwsA(isA<ImportUploadStateMismatch>()),
     );
     await expectLater(
-      store.save('i1', _state(size: 43)),
+      store.save(key, _state(size: 43)),
       throwsA(isA<ImportUploadStateMismatch>()),
     );
-    await store.save('i1', _state(path: '/api/files/v1/uploads/u1'));
+    await store.save(key, _state(path: '/api/files/v1/uploads/u1'));
 
     // New content is refused; restaging drops the old upload with everything
     // else that came from the old bytes.
@@ -73,7 +75,8 @@ void main() {
       throwsA(isA<ImportContentChanged>()),
     );
     await q.restage('i1', size: 42);
-    expect(await store.load('i1'), isNull);
+    expect(await store.load(key), isNull, reason: 'the old key finds nothing');
+    expect(await store.load((await q.item('i1'))!.createKey), isNull);
     expect((await q.item('i1'))!.uploadPath, isNull);
   });
 
@@ -81,7 +84,7 @@ void main() {
     await q.recordHash('i1', blake3: hash, size: 42);
     // `k0` is the item's create key; the upload cannot take it.
     await expectLater(
-      store.save('i1', _state(key: 'k0')),
+      store.save(key, _state(key: 'k0')),
       throwsA(isA<ImportKeyReused>()),
     );
   });

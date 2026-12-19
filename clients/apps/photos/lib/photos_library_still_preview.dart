@@ -315,6 +315,7 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
   final _nextFocus = FocusNode(debugLabel: 'next still');
   final _resetFocus = FocusNode(debugLabel: 'reset zoom');
   final _sendFocus = FocusNode(debugLabel: 'send copy');
+  final _saveFocus = FocusNode(debugLabel: 'save to device');
   final _sendKey = GlobalKey();
   PhotosSendCopyController? _sendCopy;
   final _positionFocus = FocusNode(
@@ -849,6 +850,7 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
       _nextFocus,
       _resetFocus,
       _sendFocus,
+      _saveFocus,
       _positionFocus,
     ]) {
       node.dispose();
@@ -912,11 +914,31 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
                     key: const ValueKey('photos-library-still-send-copy'),
                     focusNode: _sendFocus,
                     tooltip: 'Send copy',
-                    onPressed: _sendCopy!.phase == PhotosSendCopyPhase.idle
-                        ? _sendCopy!.ask
-                        : null,
+                    onPressed: _sendCopy!.busy ? null : _sendCopy!.ask,
                     icon: StubeIcon('share', size: tokens.targetMin),
                   ),
+                ),
+              ),
+            if (showImage &&
+                _sendCopy != null &&
+                widget.sendCopy?.saver != null)
+              ListenableBuilder(
+                listenable: _sendCopy!,
+                builder: (context, _) => _control(
+                  tokens,
+                  key: const ValueKey('photos-library-still-save-to-device'),
+                  focusNode: _saveFocus,
+                  tooltip: 'Save to device',
+                  onPressed: _sendCopy!.busy
+                      ? null
+                      : () => _sendCopy!.ask(
+                          action: PhotosCopyAction.save,
+                          savedBefore: widget.sendCopy!.hasSaved(
+                            widget.session,
+                            widget.item.id,
+                          ),
+                        ),
+                  icon: StubeIcon('download', size: tokens.targetMin),
                 ),
               ),
           ],

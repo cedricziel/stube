@@ -2,9 +2,9 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:math';
 import 'dart:typed_data';
-import 'dart:ui' show Rect;
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:stube_core/stube_core.dart';
@@ -35,6 +35,18 @@ enum PhotosSendCopyStatus {
   /// The share sheet opened but the platform does not say whether anything was sent. The app
   /// does not claim it was.
   unconfirmed,
+
+  /// The copy was added to this device's photo library.
+  saved,
+
+  /// The device would not let the app add to its photo library.
+  permissionDenied,
+
+  /// The device has no room for the copy.
+  noSpace,
+
+  /// The device cannot store this kind of file as a photo.
+  unsupported,
 
   /// The person cancelled before the share sheet opened.
   cancelled,
@@ -131,6 +143,95 @@ class SharePlusCopySharer implements PhotosCopySharer {
   }
 }
 
+/// Why the device refused to store a copy.
+enum PhotosCopySaveFailure {
+  /// The app may not add to the photo library.
+  permissionDenied,
+
+  /// There is no room.
+  noSpace,
+
+  /// The file is not a photo the device can store.
+  unsupported,
+
+  /// Anything else.
+  other,
+}
+
+/// A saver's refusal.
+class PhotosCopySaveException implements Exception {
+  /// Creates the refusal for [failure].
+  const PhotosCopySaveException(this.failure);
+
+  /// Why the copy was not stored.
+  final PhotosCopySaveFailure failure;
+}
+
+/// The device's photo library, written to and never read.
+///
+/// Asking for access and saving are two steps, so the caller can look again at whether the
+/// person still wants the copy after a permission prompt and before the one step that cannot
+/// be undone.
+abstract interface class PhotosCopySaver {
+  /// Asks, if needed, for permission to add to the library, and says whether it was given.
+  /// It never asks to read.
+  Future<bool> requestAccess();
+
+  /// Adds the file's bytes, unchanged, to the photo library, all or nothing: a copy that
+  /// could not be stored completely is not left behind. Throws a [PhotosCopySaveException]
+  /// when the device refuses.
+  Future<void> save(PhotosCopyFile file);
+}
+
+/// The channel to the app's own photo library code on each platform.
+const photosSaveChannel = MethodChannel('dev.stube.photos/save');
+
+/// The photo library of Android and iOS, through the app's own native code.
+///
+/// iOS adds a `PHAssetCreationRequest` from the file under add-only access. Android inserts
+/// a pending `MediaStore` row, streams the file into it, publishes it only after the stream
+/// closed, and deletes the row if anything failed. The file is copied byte for byte, so its
+/// metadata stays in it.
+class PlatformCopySaver implements PhotosCopySaver {
+  /// Creates the saver over [channel].
+  const PlatformCopySaver({this.channel = photosSaveChannel});
+
+  /// The channel to the native code.
+  final MethodChannel channel;
+
+  @override
+  Future<bool> requestAccess() async {
+    try {
+      return await channel.invokeMethod<bool>('requestAccess') ?? false;
+    } on PlatformException {
+      return false;
+    } on MissingPluginException {
+      return false;
+    }
+  }
+
+  @override
+  Future<void> save(PhotosCopyFile file) async {
+    try {
+      await channel.invokeMethod<void>('save', {
+        'path': file.path,
+        'name': file.name,
+        'mimeType': file.mimeType,
+      });
+    } on MissingPluginException {
+      // No native side took the call, so nothing can have been stored.
+      throw const PhotosCopySaveException(PhotosCopySaveFailure.other);
+    } on PlatformException catch (error) {
+      throw PhotosCopySaveException(switch (error.code) {
+        'permission_denied' => PhotosCopySaveFailure.permissionDenied,
+        'no_space' => PhotosCopySaveFailure.noSpace,
+        'unsupported' => PhotosCopySaveFailure.unsupported,
+        _ => PhotosCopySaveFailure.other,
+      });
+    }
+  }
+}
+
 /// What a file's first bytes say it is.
 @immutable
 class PhotosCopyKind {
@@ -200,6 +301,7 @@ class PhotosSendCopyService {
   /// Creates the service. [tempRoot] is the app's temporary directory.
   PhotosSendCopyService({
     required this.sharer,
+    this.saver,
     Future<Directory> Function()? tempRoot,
     this.maxBytes = photosSendCopyMaxBytes,
     this.now = DateTime.now,
@@ -214,6 +316,20 @@ class PhotosSendCopyService {
 
   /// The system share sheet.
   final PhotosCopySharer sharer;
+
+  /// The device's photo library, or null where a copy cannot be saved.
+  final PhotosCopySaver? saver;
+
+  final _saved = <String>{};
+
+  String _savedKey(AccountSession session, String assetId) =>
+      '${session.record.server}|${session.record.accountId}|$assetId';
+
+  /// Whether this run of the app already saved the photo [assetId] for [session]'s account.
+  /// A second save adds a second copy, so the person is asked first; the library itself is
+  /// never read, and another account or server never sees the hint.
+  bool hasSaved(AccountSession session, String assetId) =>
+      _saved.contains(_savedKey(session, assetId));
 
   /// The most bytes a copy may hold.
   final int maxBytes;
@@ -290,6 +406,78 @@ class PhotosSendCopyService {
     required ThumbnailTransfer transfer,
     required bool Function() isCurrent,
     Rect? origin,
+  }) => _deliver(
+    client: client,
+    assetId: assetId,
+    transfer: transfer,
+    isCurrent: isCurrent,
+    deliver: (file, _) async =>
+        switch (await sharer.share(file, origin: origin)) {
+          PhotosCopyShareOutcome.completed => PhotosSendCopyStatus.shared,
+          PhotosCopyShareOutcome.dismissed => PhotosSendCopyStatus.dismissed,
+          PhotosCopyShareOutcome.unknown => PhotosSendCopyStatus.unconfirmed,
+        },
+  );
+
+  /// Fetches the original of [assetId] with [client] and adds it, unchanged, to the device's
+  /// photo library. It takes the same steps as [send], and only the last differs: nothing is
+  /// shared, and a photo whose type the device does not know is refused, not renamed.
+  ///
+  /// Until the library is asked to store the copy, a cancel, a changed account or a refused
+  /// permission stops everything. Just before it is asked, [onCommitting] runs, and from then
+  /// on the save cannot be undone: it is neither interrupted nor reported as not saved. An
+  /// answer that does not say whether the copy landed is [PhotosSendCopyStatus.unconfirmed].
+  Future<PhotosSendCopyResult> save({
+    required OwnerAlbumContentsClient client,
+    required String assetId,
+    required ThumbnailTransfer transfer,
+    required bool Function() isCurrent,
+    void Function()? onCommitting,
+  }) => _deliver(
+    client: client,
+    assetId: assetId,
+    transfer: transfer,
+    isCurrent: isCurrent,
+    deliver: (file, interrupted) async {
+      final target = saver;
+      if (target == null || file.name == 'Photo') {
+        return PhotosSendCopyStatus.unsupported;
+      }
+      if (!await target.requestAccess()) {
+        return PhotosSendCopyStatus.permissionDenied;
+      }
+      // The permission prompt takes as long as the person does.
+      final early = interrupted();
+      if (early != null) return early;
+      onCommitting?.call();
+      try {
+        await target.save(file);
+      } on PhotosCopySaveException catch (error) {
+        return switch (error.failure) {
+          PhotosCopySaveFailure.permissionDenied =>
+            PhotosSendCopyStatus.permissionDenied,
+          PhotosCopySaveFailure.noSpace => PhotosSendCopyStatus.noSpace,
+          PhotosCopySaveFailure.unsupported => PhotosSendCopyStatus.unsupported,
+          PhotosCopySaveFailure.other => PhotosSendCopyStatus.failed,
+        };
+      } on Object {
+        return PhotosSendCopyStatus.unconfirmed;
+      }
+      _saved.add(_savedKey(client.session, assetId));
+      return PhotosSendCopyStatus.saved;
+    },
+  );
+
+  Future<PhotosSendCopyResult> _deliver({
+    required OwnerAlbumContentsClient client,
+    required String assetId,
+    required ThumbnailTransfer transfer,
+    required bool Function() isCurrent,
+    required Future<PhotosSendCopyStatus> Function(
+      PhotosCopyFile file,
+      PhotosSendCopyStatus? Function() interrupted,
+    )
+    deliver,
   }) async {
     PhotosSendCopyStatus? interrupted() => transfer.isCancelled
         ? PhotosSendCopyStatus.cancelled
@@ -330,15 +518,9 @@ class PhotosSendCopyService {
       if (!isCurrent()) {
         return const PhotosSendCopyResult(PhotosSendCopyStatus.stale);
       }
-      final outcome = await sharer.share(
-        file as PhotosCopyFile,
-        origin: origin,
+      return PhotosSendCopyResult(
+        await deliver(file as PhotosCopyFile, interrupted),
       );
-      return PhotosSendCopyResult(switch (outcome) {
-        PhotosCopyShareOutcome.completed => PhotosSendCopyStatus.shared,
-        PhotosCopyShareOutcome.dismissed => PhotosSendCopyStatus.dismissed,
-        PhotosCopyShareOutcome.unknown => PhotosSendCopyStatus.unconfirmed,
-      });
     } on StubeProblem catch (problem) {
       return PhotosSendCopyResult(_statusOf(problem));
     } on Object {
