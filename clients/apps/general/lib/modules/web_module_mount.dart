@@ -1,0 +1,323 @@
+import 'dart:async';
+
+import 'package:flutter/foundation.dart';
+import 'package:http/http.dart' as http;
+import 'package:stube_core/stube_core.dart';
+import 'package:stube_module/module_web_view.dart';
+import 'package:webview_flutter/webview_flutter.dart';
+
+import '../modules_index.dart';
+import '../web_session_cleanup.dart';
+
+/// Where a [WebModuleMount] stands before and after its host exists.
+enum WebMountPhase {
+  /// Nothing started.
+  idle,
+
+  /// Settling the last web session's cleanup and loading the host page.
+  preparing,
+
+  /// The last web session could not be removed, so nothing was opened.
+  cleanupPending,
+
+  /// No host could be built: the token names no household, or the host page is missing.
+  unavailable,
+
+  /// A [ModuleWebViewHost] exists; its state is [ModuleWebViewHost.state].
+  hosted,
+}
+
+/// One module's web host for one account, household and web session (mobile-apps task 25.5).
+///
+/// The mount settles [WebSessionCleanup] before it opens a web session and loads nothing when
+/// that cannot finish. It is bound to the account and household of [session] when it is made:
+/// the host verifies the web session against them, and a token that moved to another household
+/// ends the mount's usefulness rather than its host's. The owner calls [retire] when the account
+/// signs out, the household changes, the module is turned off or the shell closes; a retired mount
+/// has no host, its page is blank, nothing it still has in flight reaches the app, and it cannot
+/// clear the cookie store, so a late end of an old mount cannot wipe the next sign-in's web
+/// session. A retired mount is never started again: the owner makes a new one.
+final class WebModuleMount extends ChangeNotifier {
+  /// Creates the mount of [moduleId] for [session].
+  WebModuleMount({
+    required this.moduleId,
+    required this.session,
+    required this.httpClient,
+    required this.webSession,
+    required this.loadHostPage,
+    required this.openLink,
+    required this.onToast,
+    required this.onAuthenticationFailure,
+  }) : expectedHouseholdId = session.tokens.household;
+
+  /// The module's id, such as `files`.
+  final String moduleId;
+
+  /// The account the mount is for.
+  final AccountSession session;
+
+  /// The household the mount is for; null when the token names none, which mounts nothing.
+  final String? expectedHouseholdId;
+
+  /// The client every server request goes through.
+  final http.Client httpClient;
+
+  /// Settles earlier cleanup before a web session opens and clears the cookie store.
+  final WebSessionCleanup webSession;
+
+  /// Reads the host page the app ships.
+  final Future<HostPageAssets> Function() loadHostPage;
+
+  /// Opens a link the page handed to the app in the platform browser.
+  final ModuleBrowserLauncher openLink;
+
+  /// Shows a message from the module.
+  final void Function(String message, ToastKind kind) onToast;
+
+  /// Ends the account when the server confirmed it no longer accepts it.
+  final Future<void> Function(AccountSession session) onAuthenticationFailure;
+
+  WebMountPhase _phase = WebMountPhase.idle;
+  ModuleWebViewHost? _host;
+  ModuleWebViewHandoff? _handoff;
+  WebViewController? _controller;
+  HostTheme _theme = const HostTheme();
+  final _routes = <String>['/'];
+  int _run = 0;
+  bool _retired = false;
+
+  /// Whether the owner ended this mount.
+  bool get retired => _retired;
+
+  /// Where the mount stands.
+  WebMountPhase get phase => _phase;
+
+  /// The host, once [phase] is [WebMountPhase.hosted].
+  ModuleWebViewHost? get host => _host;
+
+  /// The webview the host mounts the module in.
+  WebViewController? get controller => _controller;
+
+  /// What the app runs the module as right now: web only while its bundle is mounted.
+  ModuleHostMode get mode =>
+      !_retired && _host?.state == ModuleWebViewState.mounted
+      ? ModuleHostMode.web
+      : ModuleHostMode.browser;
+
+  /// Whether Back can return to an earlier module route.
+  bool get canGoBack =>
+      !_retired &&
+      _host?.state == ModuleWebViewState.mounted &&
+      _routes.length > 1;
+
+  /// The app's theme; the host follows it.
+  void updateTheme(HostTheme theme) {
+    if (theme.scheme == _theme.scheme &&
+        theme.contrast == _theme.contrast &&
+        theme.reducedMotion == _theme.reducedMotion) {
+      return;
+    }
+    _theme = theme;
+    final host = _host;
+    if (host != null && !_retired) unawaited(host.updateTheme(theme));
+  }
+
+  /// Opens the module once: settle, load the host page, build the host and start its handoff.
+  Future<void> start() async {
+    if (_retired || _phase != WebMountPhase.idle) return;
+    final run = ++_run;
+    final household = expectedHouseholdId;
+    if (household == null) {
+      _set(WebMountPhase.unavailable);
+      return;
+    }
+    _set(WebMountPhase.preparing);
+    var settled = false;
+    try {
+      settled = await webSession.settle();
+    } on Object {
+      settled = false;
+    }
+    if (!_live(run)) return;
+    if (!settled) {
+      _set(WebMountPhase.cleanupPending);
+      return;
+    }
+    HostPageAssets assets;
+    try {
+      assets = await loadHostPage();
+    } on Object {
+      if (_live(run)) _set(WebMountPhase.unavailable);
+      return;
+    }
+    if (!_live(run)) return;
+    if (session.tokens.household != household) {
+      _set(WebMountPhase.unavailable);
+      return;
+    }
+    _build(run, household, assets);
+  }
+
+  /// Starts over after a state the host cannot retry itself (cleanup pending, unavailable, denied
+  /// or ended): a new webview, a new handoff and a new host, on the route the person was on.
+  Future<void> restart() async {
+    if (_retired) return;
+    _run++;
+    _tearDownHost();
+    _phase = WebMountPhase.idle;
+    notifyListeners();
+    await start();
+  }
+
+  /// Tries again after the host failed or the web session ended: settle first, then ask the host
+  /// for a new handoff code, manifest and page.
+  Future<void> retry() async {
+    final host = _host;
+    if (_retired || host == null) return;
+    final run = _run;
+    var settled = false;
+    try {
+      settled = await webSession.settle();
+    } on Object {
+      settled = false;
+    }
+    if (!_live(run) || !identical(host, _host)) return;
+    if (!settled) {
+      _run++;
+      _tearDownHost();
+      _set(WebMountPhase.cleanupPending);
+      return;
+    }
+    await host.retry();
+  }
+
+  /// Goes back to the module route before the current one; false when there is none.
+  Future<bool> goBack() async {
+    final host = _host;
+    if (!canGoBack || host == null) return false;
+    _routes.removeLast();
+    notifyListeners();
+    await host.routeChanged(_routes.last);
+    return true;
+  }
+
+  /// Ends the mount: drops the host and the handoff, blanks the page and refuses everything that
+  /// is still in flight. It does not clear the cookie store; sign-out and a household switch do,
+  /// through [WebSessionCleanup].
+  void retire({bool notify = true}) {
+    if (_retired) return;
+    _retired = true;
+    _run++;
+    _tearDownHost();
+    if (notify) notifyListeners();
+  }
+
+  bool _live(int run) => !_retired && run == _run;
+
+  void _set(WebMountPhase phase) {
+    if (_phase == phase) return;
+    _phase = phase;
+    notifyListeners();
+  }
+
+  void _build(int run, String household, HostPageAssets assets) {
+    final controller = WebViewController();
+    final handoff = ModuleWebViewHandoff(
+      origin: session.server.origin,
+      codes: WebviewHandoffClient(
+        session: session,
+        httpClient: httpClient,
+        isCurrent: () => _live(run),
+        onAuthenticationFailure: (session) async {
+          if (_live(run)) await onAuthenticationFailure(session);
+        },
+      ),
+      controller: controller,
+      cookies: _MountCookies(webSession, () => _live(run)),
+    );
+    final host = ModuleWebViewHost(
+      moduleId: moduleId,
+      expectedAccountId: session.record.accountId,
+      expectedHouseholdId: household,
+      origin: session.server.origin,
+      controller: controller,
+      handoff: handoff,
+      readManifest: UiManifestClient.forSession(
+        session,
+        httpClient: httpClient,
+        isCurrent: () => _live(run),
+      ).read,
+      assets: assets,
+      theme: _theme,
+      route: _routes.last,
+      onNavigate: (path, {required replace}) => _navigated(run, path, replace),
+      openExternal: (uri) async {
+        if (!_live(run)) return;
+        try {
+          await openLink(uri);
+        } on Object {
+          // A browser that cannot open a link leaves the page where it was.
+        }
+      },
+      onToast: (message, kind) {
+        if (_live(run)) onToast(message, kind);
+      },
+    );
+    _controller = controller;
+    _handoff = handoff;
+    _host = host..addListener(_hostChanged);
+    _phase = WebMountPhase.hosted;
+    notifyListeners();
+    unawaited(host.open());
+  }
+
+  void _hostChanged() {
+    if (!_retired) notifyListeners();
+  }
+
+  void _navigated(int run, String path, bool replace) {
+    if (!_live(run)) return;
+    if (replace) {
+      _routes[_routes.length - 1] = path;
+    } else if (_routes.last != path) {
+      _routes.add(path);
+    }
+    notifyListeners();
+  }
+
+  void _tearDownHost() {
+    final host = _host;
+    final handoff = _handoff;
+    final controller = _controller;
+    _host = null;
+    _handoff = null;
+    _controller = null;
+    host
+      ?..removeListener(_hostChanged)
+      ..dispose();
+    handoff?.dispose();
+    if (controller != null) unawaited(_blank(controller));
+  }
+
+  static Future<void> _blank(WebViewController controller) async {
+    try {
+      await controller.loadHtmlString(ModuleWebViewHandoff.blankPage);
+    } on Object {
+      // The page goes with its controller.
+    }
+  }
+}
+
+/// The cookie store as the mount's handoff sees it: a clear goes through [WebSessionCleanup], one
+/// at a time and in order after a sign-out or switch clear, and does nothing once the mount ended.
+final class _MountCookies implements WebviewCookieStore {
+  const _MountCookies(this._cleanup, this._current);
+
+  final WebSessionCleanup _cleanup;
+  final bool Function() _current;
+
+  @override
+  Future<void> clear() async {
+    if (_current()) await _cleanup.clear();
+  }
+}

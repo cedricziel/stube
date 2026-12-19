@@ -10,6 +10,7 @@ List<StubeDestination> destinations(int count) => <StubeDestination>[
 ];
 
 void main() {
+  keepAliveTests();
   testWidgets('scaffold_shows_more_after_four_destinations', (tester) async {
     // A phone: narrower than the rail's breakpoint.
     tester.view.physicalSize = const Size(400, 800);
@@ -212,5 +213,94 @@ void main() {
       ),
       findsOneWidget,
     );
+  });
+}
+
+class _Counter extends StatefulWidget {
+  const _Counter();
+
+  @override
+  State<_Counter> createState() => _CounterState();
+}
+
+class _CounterState extends State<_Counter> {
+  int taps = 0;
+
+  @override
+  Widget build(BuildContext context) => TextButton(
+    onPressed: () => setState(() => taps++),
+    child: Text('Taps $taps'),
+  );
+}
+
+void keepAliveTests() {
+  Future<void> pump(WidgetTester tester, {required bool keepAlive}) async {
+    tester.view.physicalSize = const Size(400, 800);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    var current = 0;
+    await tester.pumpWidget(
+      app(
+        StatefulBuilder(
+          builder: (context, setState) => StubeScaffold(
+            destinations: <StubeDestination>[
+              StubeDestination(
+                label: 'Files',
+                icon: 'folder',
+                page: const _Counter(),
+                keepAlive: keepAlive,
+              ),
+              const StubeDestination(
+                label: 'Settings',
+                icon: 'settings',
+                page: Text('Settings page'),
+              ),
+            ],
+            current: current,
+            onSelected: (index) => setState(() => current = index),
+          ),
+        ),
+      ),
+    );
+  }
+
+  testWidgets('kept_destination_keeps_its_state_while_another_is_open', (
+    tester,
+  ) async {
+    await pump(tester, keepAlive: true);
+    await tester.tap(find.text('Taps 0'));
+    await tester.pump();
+
+    await tester.tap(find.text('Settings'));
+    await tester.pump();
+
+    expect(find.text('Settings page'), findsOneWidget);
+    expect(
+      find.text('Taps 1'),
+      findsNothing,
+      reason: 'a kept page is hidden, not shown, while another is open',
+    );
+    expect(find.text('Taps 1', skipOffstage: false), findsOneWidget);
+
+    await tester.tap(find.text('Files'));
+    await tester.pump();
+
+    expect(find.text('Taps 1'), findsOneWidget);
+  });
+
+  testWidgets('a_destination_that_is_not_kept_is_dropped_when_left', (
+    tester,
+  ) async {
+    await pump(tester, keepAlive: false);
+    await tester.tap(find.text('Taps 0'));
+    await tester.pump();
+
+    await tester.tap(find.text('Settings'));
+    await tester.pump();
+    expect(find.text('Taps 1', skipOffstage: false), findsNothing);
+
+    await tester.tap(find.text('Files'));
+    await tester.pump();
+    expect(find.text('Taps 0'), findsOneWidget);
   });
 }

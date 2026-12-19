@@ -1,12 +1,26 @@
-# Open your apps in the browser
+# Your apps in Hub
 
-Stube Hub shows the apps your household has turned on. To change households, go to **Settings → Household** and choose one. If you belong to one household, Settings shows its name without a chooser.
+Stube Hub shows the apps your household has turned on. **Files** opens inside Hub; every other app opens in your browser. To change households, go to **Settings → Household** and choose one. If you belong to one household, Settings shows its name without a chooser.
 
 **Open in browser** uses your browser’s own sign-in, which Hub does not share. The browser can be signed in to a different household than Hub. If you belong to several households, check the active household in the browser before you upload or change anything.
 
 The screens below are synthetic real-widget renders of the Hub UI. They use a fake account at `https://home.example.org` and synthetic modules, not a screenshot of a person's device or account.
 
-## Open an app
+## Use Files in Hub
+
+Choose the **Files** tab. Hub signs the page in for you, shows "Opening Files…" and then your household's files. Files uses Hub's colors, shows its messages as Hub notices and opens links to other sites in your browser. The Back button goes to the folder you came from before it leaves Hub, and switching to another tab keeps your place in Files.
+
+Hub opens Files only for the account and household it is signed in to. If something is wrong, the tab says so and loads nothing:
+
+- **Files couldn't be opened**: choose **Try again**, or **Open in browser**.
+- **No access to Files**: your account may not read Files in this household. Check which household you selected in Settings. Hub does not open a browser from this screen.
+- **Files wasn't opened**: the phone held a web sign-in for another account or household, or an earlier web sign-in could not be removed yet. Nothing was loaded. Choose **Try again**.
+- **Sign in again**: your sign-in ended.
+- When the server has no Files page Hub can run, or one that needs a newer app, the tab offers **Open in browser** instead.
+
+**Settings → Modules** lists Files as "Web" only while it is open in Hub, and as "Browser" otherwise. Signing out or switching households closes Files and clears its notices. If someone turns Files off, Hub closes the page the next time it refreshes the app list, including when you return to Hub.
+
+## Open an app in the browser
 
 Choose the app's tab at the bottom of the screen. The page shows the app's icon and name and the server it is on (its name and address), under a large **Open in browser** button. Choose it to open the app in your browser at `https://<your server>/app/<app>`. Hub never puts a sign-in token in that address.
 
