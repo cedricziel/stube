@@ -15,6 +15,17 @@ class SceneDelegate: FlutterSceneDelegate {
       url: { $0.url },
       inbox: .shared
     )
+    // A cold start by a universal link carries it here and does not call `continue` afterwards.
+    for activity in connectionOptions.userActivities {
+      _ = Self.claimedByHub(activity)
+    }
+  }
+
+  /// A web-browsing activity is Hub's own only when it is the sign-in callback of a running
+  /// attempt or a `/app/…` link for the inbox; the callback is asked first.
+  static func claimedByHub(_ activity: NSUserActivity) -> Bool {
+    AuthenticationMethodHandler.shared.handleUserActivity(activity)
+      || UniversalLinkRouter.claim(activity, inbox: .shared)
   }
 
   /// The private-use scheme is Hub's own; Flutter's deep linking is off (`Info.plist`), so a link
@@ -30,7 +41,7 @@ class SceneDelegate: FlutterSceneDelegate {
   override func scene(_ scene: UIScene, continue userActivity: NSUserActivity) {
     AuthenticationActivityRouter.forwardUnlessClaimed(
       userActivity,
-      handle: AuthenticationMethodHandler.shared.handleUserActivity,
+      handle: Self.claimedByHub,
       forward: { self.forwardToFlutter(scene, activity: $0) }
     )
   }

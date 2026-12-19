@@ -1,7 +1,7 @@
 import Foundation
 
-/// Holds the newest `dev.stube.general:` link the system handed to the app until Dart is
-/// listening (mobile-apps task 26.1d).
+/// Holds the newest `dev.stube.general:` link, or `/app/…` universal link, the system handed to
+/// the app until Dart is listening (mobile-apps tasks 26.1d and 26.1f).
 ///
 /// The inbox decides nothing about the link: Dart refuses everything but
 /// `dev.stube.general:/open?url=<web URL>` and checks the web URL against the signed-in server.
@@ -18,6 +18,9 @@ final class PrivateLinkInbox {
   /// three-byte `%XX` escape), so what Dart would refuse for length never reaches it.
   static let maxLength = 6172
 
+  /// The longest `/app/…` link Dart reads (`UniversalLink.maxLength`).
+  static let universalMaxLength = 4096
+
   private var pending: String?
   private var deliver: ((String) -> Void)?
 
@@ -28,16 +31,42 @@ final class PrivateLinkInbox {
     guard url.scheme?.lowercased() == Self.scheme else {
       return false
     }
-    let text = url.absoluteString
-    guard text.utf8.count <= Self.maxLength else {
-      return true
+    hold(url.absoluteString, limit: Self.maxLength)
+    return true
+  }
+
+  /// Claims `url` when it is a `https://<host>/app/…` link the system handed over for a domain the
+  /// app is associated with (mobile-apps task 26.1f): no sign-in in it, no other port, and a path
+  /// that starts with `/app/` as written, so an encoded separator never passes for one. Anything
+  /// else is left to its next handler. A claimed link is delivered like a private-use one; Dart
+  /// decides whether it opens in Files or goes to the browser.
+  @discardableResult
+  func acceptUniversal(_ url: URL) -> Bool {
+    guard
+      let parts = URLComponents(url: url, resolvingAgainstBaseURL: false),
+      parts.scheme?.lowercased() == "https",
+      let host = parts.host,
+      !host.isEmpty,
+      parts.user == nil,
+      parts.password == nil,
+      parts.port == nil || parts.port == 443,
+      parts.percentEncodedPath == "/app" || parts.percentEncodedPath.hasPrefix("/app/")
+    else {
+      return false
+    }
+    hold(url.absoluteString, limit: Self.universalMaxLength)
+    return true
+  }
+
+  private func hold(_ text: String, limit: Int) {
+    guard text.utf8.count <= limit else {
+      return
     }
     if let deliver {
       deliver(text)
     } else {
       pending = text
     }
-    return true
   }
 
   /// Starts delivering to `deliver` and returns the link that waited, if any. Dart calls this
@@ -51,6 +80,22 @@ final class PrivateLinkInbox {
   /// Stops delivering; later links wait for the next [attach].
   func detach() {
     deliver = nil
+  }
+}
+
+/// Claims the universal link of a web-browsing activity for the inbox (task 26.1f).
+enum UniversalLinkRouter {
+  /// True when `activity` carried a `/app/…` link on an associated domain and the inbox took it,
+  /// so it must not reach Flutter as a route as well. The sign-in callback is not a `/app/` path
+  /// and is claimed before this runs.
+  static func claim(_ activity: NSUserActivity, inbox: PrivateLinkInbox) -> Bool {
+    guard
+      activity.activityType == NSUserActivityTypeBrowsingWeb,
+      let url = activity.webpageURL
+    else {
+      return false
+    }
+    return inbox.acceptUniversal(url)
   }
 }
 
