@@ -609,7 +609,27 @@ On Android the General app SHALL receive `ACTION_SEND` and `ACTION_SEND_MULTIPLE
 #### Scenario: Files are copied once and uploaded once
 
 - **WHEN** the person chooses Send
-- **THEN** each file is copied once into the app's private cache, uploaded once and its copy deleted, and the module's share route is opened only through a host that says it can take completed uploads; with no such host the filter stays off and a share that arrives anyway is dropped before it is read
+- **THEN** each file is copied once into the app's private cache, uploaded once and its copy deleted, and the module's share route is opened only through a host that says it can take completed uploads (the shell's own host, for a web-hosted module whose bundle reads claims); with no such host the filter stays off and a share that arrives anyway is dropped before it is read
+
+#### Scenario: The hosted page takes the claims once
+
+- **WHEN** the uploads finished, the module is web-hosted and its bundle declares web contract `^1.3` or later, and its page is not busy
+- **THEN** the shell shows the module at the share target's route in a new page for the active account and household, which is told only that a share is pending and takes the claims (`name`, `type`, `blake3`, `size`, `claimExpiresAt`) once; no upload id, path or byte reaches the page, and a retry, a reload or another route never receives them again
+
+#### Scenario: A busy module page is never replaced
+
+- **WHEN** the finished uploads are ready but the module reports a running task through `ctx.progress`, or its close guard asks the person to stay
+- **THEN** the page is left as it is, the review says the module could not take the files and stays open, and sending again, once the module is free, hands over the same finished uploads without uploading again
+
+#### Scenario: A bundle that does not read claims takes no share
+
+- **WHEN** the module's bundle declares a contract range that starts below `1.3`
+- **THEN** it is not offered for the share, the app shows "No module accepts this type" and nothing is copied or uploaded
+
+#### Scenario: Claims that lapse are not handed over
+
+- **WHEN** a claim would lapse within 30 seconds of the hand-over, for instance after a wait for a busy module
+- **THEN** nothing is shown, the review asks the person to share the file again, and the module is not asked a second time
 
 #### Scenario: Share with no matching module
 
