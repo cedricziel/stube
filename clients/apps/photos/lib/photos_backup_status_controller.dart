@@ -1,8 +1,11 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 
 import 'backup/backup_ledger.dart';
 import 'backup/backup_problem.dart' show StorageScope;
 import 'backup/backup_status_reader.dart';
+import 'backup/run_progress.dart';
 import 'photos_backup_status.dart';
 import 'photos_backup_status_screen.dart' show photosBackupListLimit;
 
@@ -42,14 +45,57 @@ class PhotosBackupStatusController {
 
   final ValueNotifier<PhotosBackupStatus?> _status = ValueNotifier(null);
   var _retrying = false;
+  var _retryError = false;
   var _disposed = false;
+
+  // What the ledger said at the last read that was applied, and the newest run's last report.
+  PhotosBackupStatus? _ledgerStatus;
+  RunProgress? _run;
+
+  // Reads are numbered when they start. One that started before the last run ended saw the
+  // ledger with the run still going and is dropped; the read that follows the end replaces it.
+  var _reads = 0;
+  var _firstReadAfterRun = 0;
+
+  // Whether a run has ended and the read that follows it has not been applied yet.
+  var _awaitingRead = false;
 
   /// The state to show; null until the first [refresh] ends.
   ValueListenable<PhotosBackupStatus?> get status => _status;
 
-  /// Reads the ledger again. A read that ends after [dispose] is dropped.
+  /// Where the run of this session and device reports to. Hand it to the [ForegroundRun] of the
+  /// same ledger and device (`observer:`) and the status shows the run as it goes: items and
+  /// bytes done, unknown totals while the library is read, a wait, and how the run ended.
+  ///
+  /// A report only recomposes what is already held; it never reads the ledger, except that the
+  /// last report of a run reads it once, so the lists and counts are those after the run. A
+  /// report from an older run than the newest one seen, one after the last report of its run,
+  /// and anything after [dispose] is dropped.
+  RunObserver get runObserver => _onReport;
+
+  void _onReport(RunProgress report) {
+    if (_disposed) return;
+    final current = _run;
+    if (current != null &&
+        (report.runId < current.runId ||
+            (report.runId == current.runId && current.isFinal))) {
+      return;
+    }
+    _run = report;
+    if (report.isFinal) {
+      // Whatever the ledger said before the end, or is being read for now, predates it.
+      _awaitingRead = true;
+      _firstReadAfterRun = _reads + 1;
+    }
+    _publish();
+    if (report.isFinal) unawaited(refresh());
+  }
+
+  /// Reads the ledger again. A read that ends after [dispose], or that began before the last run
+  /// ended, is dropped.
   Future<void> refresh() async {
     if (_disposed) return;
+    final ticket = ++_reads;
     PhotosBackupStatus next;
     try {
       final snapshot = await _ledger.readStatus(
@@ -60,18 +106,21 @@ class PhotosBackupStatusController {
     } on Object {
       next = PhotosBackupStatus(phase: PhotosBackupPhase.unreadable);
     }
-    if (_disposed) return;
-    _status.value = next;
+    if (_disposed || ticket < _firstReadAfterRun) return;
+    _awaitingRead = false;
+    _retryError = false;
+    _ledgerStatus = next;
+    _publish();
   }
 
   /// Puts the failed items of this device back in the queue, once at a time, then reads again.
   /// A call while one is under way, or after [dispose], does nothing. If the ledger refuses,
   /// the status says so.
   Future<void> retryFailed() async {
-    final current = _status.value;
-    if (_disposed || _retrying || current == null) return;
+    if (_disposed || _retrying || _status.value == null) return;
     _retrying = true;
-    _status.value = current.withRetryState(retrying: true);
+    _retryError = false;
+    _publish();
     var failed = false;
     try {
       await _ledger.retryFailed(_deviceId);
@@ -81,9 +130,9 @@ class PhotosBackupStatusController {
     _retrying = false;
     if (_disposed) return;
     await refresh();
-    final latest = _status.value;
-    if (failed && !_disposed && latest != null) {
-      _status.value = latest.withRetryState(retrying: false, error: true);
+    if (failed && !_disposed) {
+      _retryError = true;
+      _publish();
     }
   }
 
@@ -92,6 +141,86 @@ class PhotosBackupStatusController {
     if (_disposed) return;
     _disposed = true;
     _status.dispose();
+  }
+
+  void _publish() {
+    final next = _compose();
+    if (next != null) _status.value = next;
+  }
+
+  // The ledger's status, with the run laid over it: a run that is going is what the person
+  // sees; one that ended says why it stopped. The ledger keeps lists and counts either way.
+  PhotosBackupStatus? _compose() {
+    final run = _run;
+    final base = _ledgerStatus;
+    PhotosBackupStatus? composed;
+    if (run == null) {
+      composed = base;
+    } else if (!run.isFinal) {
+      composed = _live(
+        run,
+        base ?? PhotosBackupStatus(phase: PhotosBackupPhase.idle),
+      );
+    } else if (base == null || _awaitingRead && run.stopReason == null) {
+      // Nothing that is true yet: what is shown stays until the read after the end says what is
+      // left.
+      return null;
+    } else {
+      composed = _ended(run, base);
+    }
+    if (composed == null) return null;
+    return composed.withRetryState(retrying: _retrying, error: _retryError);
+  }
+
+  PhotosBackupStatus _live(RunProgress run, PhotosBackupStatus base) {
+    final left =
+        run.itemsFound - run.itemsDone - run.itemsSkipped - run.itemsFailed;
+    final progress = PhotosBackupProgress(
+      doneItems: run.itemsDone,
+      totalItems: run.itemsTotal,
+      doneBytes: run.bytesDone,
+      totalBytes: run.bytesTotal,
+    );
+    // Every item that is left waits for the server and the library is read: nothing is being
+    // done until a wait ends.
+    final sleeping =
+        run.itemsTotal != null &&
+        run.itemsActive == 0 &&
+        run.itemsWaiting > 0 &&
+        left == run.itemsWaiting;
+    if (sleeping) {
+      return base.withRun(
+        phase: PhotosBackupPhase.waiting,
+        progress: progress,
+        hold: PhotosBackupHold.serverBusy,
+        waitingCount: [
+          base.waitingCount,
+          base.waiting.length,
+          run.itemsWaiting,
+        ].reduce((a, b) => a > b ? a : b),
+      );
+    }
+    return base.withRun(phase: PhotosBackupPhase.backingUp, progress: progress);
+  }
+
+  PhotosBackupStatus _ended(RunProgress run, PhotosBackupStatus base) {
+    final reason = run.stopReason;
+    if (reason == 'error') {
+      return base.withRun(
+        phase: base.phase,
+        hold: base.hold,
+        lastRunError: true,
+      );
+    }
+    final hold = reason == null ? null : PhotosBackupHold.fromCode(reason);
+    // A pause the ledger remembers (a full store, with its recheck time) says more than the code.
+    if (hold == null || base.phase == PhotosBackupPhase.paused) return base;
+    return base.withRun(
+      phase: hold.needsPerson
+          ? PhotosBackupPhase.paused
+          : PhotosBackupPhase.waiting,
+      hold: hold,
+    );
   }
 
   PhotosBackupStatus _statusOf(LedgerStatusSnapshot snapshot) {
