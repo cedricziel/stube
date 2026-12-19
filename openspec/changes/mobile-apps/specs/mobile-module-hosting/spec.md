@@ -378,10 +378,16 @@ Both layouts SHALL expose the same authorized Files operations and use the exist
 - **WHEN** a person who has permission to manage files opens a folder or selects an item in either layout
 - **THEN** they can create folders, upload, download, rename, move, or trash as applicable, and can preview or open supported files from their details
 
+#### Scenario: Move without a pointer drag
+
+- **WHEN** the hosted page runs with `ctx.dnd.pointerDrag` false and a person selects a file at a compact or wide width
+- **THEN** a visible "Move to…" action is offered, opens Files' destination browser, and moving through it changes only the file's parent
+- **AND** it needs no new endpoint, bridge member or per-app copy of the action
+
 #### Scenario: File operation retried across resize
 
 - **WHEN** the response to a move is lost and the app retries with the same `Idempotency-Key` after resizing
-- **THEN** Files shows one completed move and the request has one effect
+- **THEN** Files shows one completed move and the request has one effect, because the dialog kept the selection and the attempt's key through the resize
 
 #### Scenario: Selected file cannot be moved
 
