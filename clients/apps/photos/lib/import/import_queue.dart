@@ -480,6 +480,136 @@ final class ImportQueue {
     return PlanWrite.applied;
   });
 
+  /// The Files entry for [itemId]'s bytes exists as [fileId] (a created file,
+  /// or an existing one that holds the same bytes): `waiting_asset` when the
+  /// batch has an album, else `done`. Only from `linking`, and only while the
+  /// item still has [ifCreateKey].
+  Future<PlanWrite> recordLinked(
+    String itemId, {
+    required String ifCreateKey,
+    required String fileId,
+  }) => _step(
+    itemId,
+    ifCreateKey: ifCreateKey,
+    from: const ['linking'],
+    change: (row, batch) => ImportItemsCompanion(
+      state: Value(batch?.albumId == null ? 'done' : 'waiting_asset'),
+      reason: const Value(null),
+      fileId: Value(fileId),
+      nextAttemptAt: const Value(null),
+    ),
+  );
+
+  /// The server holds no claim on the bytes: [itemId] goes back to `uploading`.
+  Future<PlanWrite> sendToUpload(
+    String itemId, {
+    required String ifCreateKey,
+  }) => _step(
+    itemId,
+    ifCreateKey: ifCreateKey,
+    from: const ['linking'],
+    change: (row, batch) => const ImportItemsCompanion(
+      state: Value('uploading'),
+      reason: Value('blob_missing'),
+      nextAttemptAt: Value(null),
+    ),
+  );
+
+  /// Holds a step of [itemId] for the person's decision, naming the [reason].
+  Future<PlanWrite> holdStep(
+    String itemId, {
+    required String ifCreateKey,
+    required String reason,
+  }) => _step(
+    itemId,
+    ifCreateKey: ifCreateKey,
+    from: const ['linking', 'uploading'],
+    change: (row, batch) => ImportItemsCompanion(
+      state: const Value('held'),
+      reason: Value(reason),
+      nextAttemptAt: const Value(null),
+    ),
+  );
+
+  /// Leaves [itemId] out for [reason] (a file the server will not take).
+  Future<PlanWrite> skipStep(
+    String itemId, {
+    required String ifCreateKey,
+    required String reason,
+  }) => _step(
+    itemId,
+    ifCreateKey: ifCreateKey,
+    from: const ['linking', 'uploading'],
+    change: (row, batch) => ImportItemsCompanion(
+      state: const Value('skipped'),
+      reason: Value(reason),
+      nextAttemptAt: const Value(null),
+    ),
+  );
+
+  /// Makes [itemId] wait before its step is tried again: it keeps its state
+  /// (the step to resume), names the [reason], counts the attempt and is due
+  /// again at [retryAt] (null: until something else wakes it, like a sign-in).
+  Future<PlanWrite> parkStep(
+    String itemId, {
+    required String ifCreateKey,
+    required String reason,
+    required DateTime? retryAt,
+  }) => _step(
+    itemId,
+    ifCreateKey: ifCreateKey,
+    from: const ['linking', 'uploading'],
+    change: (row, batch) => ImportItemsCompanion(
+      reason: Value(reason),
+      attempts: Value(row.attempts + 1),
+      nextAttemptAt: Value(retryAt == null ? null : _ms(retryAt)),
+    ),
+  );
+
+  /// The person asked to try again an item the app could not confirm
+  /// (`held`, reason `unconfirmed`): the create key of the body in play is
+  /// replaced once, with the reason `userRetry`, and the item goes back to
+  /// `linking`. The rename body is in play once its key exists.
+  Future<void> retryUnconfirmed(String itemId) => _tx(() async {
+    final row = await _requireItem(itemId);
+    if (row.state != 'held' || row.reason != 'unconfirmed') {
+      throw const ImportItemNotHeld();
+    }
+    await replaceCreateKey(
+      itemId,
+      body: row.createKeyRename == null ? CreateBody.fail : CreateBody.rename,
+      reason: CreateKeyReplacement.userRetry,
+    );
+    await _update(
+      itemId,
+      const ImportItemsCompanion(
+        state: Value('linking'),
+        reason: Value(null),
+        attempts: Value(0),
+        nextAttemptAt: Value(null),
+      ),
+    );
+  });
+
+  // A write for one step of an item: only while the item still has
+  // [ifCreateKey] (not restaged) and is in one of the [from] states.
+  Future<PlanWrite> _step(
+    String itemId, {
+    required String ifCreateKey,
+    required List<String> from,
+    required ImportItemsCompanion Function(
+      ImportItemRow row,
+      ImportBatchRow? batch,
+    )
+    change,
+  }) => _tx(() async {
+    final row = await _requireItem(itemId);
+    if (row.createKey != ifCreateKey) return PlanWrite.stale;
+    if (!from.contains(row.state)) return PlanWrite.alreadyDecided;
+    await _update(itemId, change(row, await batch(row.batchId)));
+    return PlanWrite.applied;
+  });
+
   /// Takes [itemId] back to a staged copy of [size] bytes that is not hashed.
   ///
   /// In one transaction it drops everything that came from the old bytes: hash,
