@@ -45,7 +45,7 @@ import UIKit
     continue userActivity: NSUserActivity,
     restorationHandler: @escaping ([UIUserActivityRestoring]?) -> Void
   ) -> Bool {
-    if AuthenticationMethodHandler.shared.handleUserActivity(userActivity) {
+    if SceneDelegate.claimedByHub(userActivity) {
       return true
     }
     return super.application(

@@ -86,7 +86,7 @@ class StubeApp extends StatefulWidget {
   State<StubeApp> createState() => _StubeAppState();
 }
 
-class _StubeAppState extends State<StubeApp> {
+class _StubeAppState extends State<StubeApp> with WidgetsBindingObserver {
   late final http.Client _http = widget.httpClient ?? http.Client();
   late final SecretStore _secrets = widget.secrets ?? FlutterSecretStore();
   final IncomingLinks _links = IncomingLinks();
@@ -94,13 +94,23 @@ class _StubeAppState extends State<StubeApp> {
   @override
   void initState() {
     super.initState();
+    // Registered before the app's navigator, so it hears a system route first.
+    WidgetsBinding.instance.addObserver(this);
     unawaited(
       (widget.linkSource ?? const PrivateLinkChannel()).listen(_links.offer),
     );
   }
 
+  /// The system never navigates this app: a link reaches it only through [IncomingLinks], which
+  /// checks it, so a route the platform pushes for the same link opens nothing (task 26.1f).
+  @override
+  Future<bool> didPushRouteInformation(
+    RouteInformation routeInformation,
+  ) async => true;
+
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _links.dispose();
     super.dispose();
   }
@@ -112,20 +122,29 @@ class _StubeAppState extends State<StubeApp> {
       theme: StubeTheme.light(),
       darkTheme: StubeTheme.dark(),
       themeMode: widget.themeMode,
-      home: AppRoot(
-        httpClient: _http,
-        openStorage: widget.openStorage ?? openGeneralStorage,
-        secrets: _secrets,
-        browser: widget.browser ?? defaultGeneralBrowserAuthenticator(),
-        webviewCookies:
-            widget.webviewCookies ?? const PlatformWebviewCookieStore(),
-        openInBrowser: widget.openInBrowser ?? openInPlatformBrowser,
-        loadHostPage: widget.loadHostPage,
-        saveDialog: widget.saveDialog,
-        debugServers: widget.debugServers,
-        incomingLinks: _links,
-        sharedText: widget.sharedText,
-      ),
+      // Whatever route the platform starts with, the app starts on its own page and has no other
+      // named route.
+      onGenerateInitialRoutes: (_) => [_rootRoute()],
+      onGenerateRoute: (settings) => settings.name == '/' ? _rootRoute() : null,
     );
   }
+
+  Route<void> _rootRoute() => MaterialPageRoute<void>(
+    settings: const RouteSettings(name: '/'),
+    builder: (_) => _root(),
+  );
+
+  Widget _root() => AppRoot(
+    httpClient: _http,
+    openStorage: widget.openStorage ?? openGeneralStorage,
+    secrets: _secrets,
+    browser: widget.browser ?? defaultGeneralBrowserAuthenticator(),
+    webviewCookies: widget.webviewCookies ?? const PlatformWebviewCookieStore(),
+    openInBrowser: widget.openInBrowser ?? openInPlatformBrowser,
+    loadHostPage: widget.loadHostPage,
+    saveDialog: widget.saveDialog,
+    debugServers: widget.debugServers,
+    incomingLinks: _links,
+    sharedText: widget.sharedText,
+  );
 }
