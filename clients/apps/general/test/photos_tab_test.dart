@@ -569,6 +569,186 @@ void main() {
     await tester.pump();
   }
 
+  Future<void> confirmRemoval(WidgetTester tester) async {
+    await openAlbums(tester);
+    await tester.tap(find.text('Hillside'));
+    await idle(tester);
+    await tester.tap(find.byType(StubeMediaTile));
+    await idle(tester);
+    await tester.tap(find.text('Remove from album'));
+    await idle(tester);
+    expect(find.textContaining('Hillside'), findsOneWidget);
+    expect(find.textContaining('stays in your library'), findsOneWidget);
+    expect(server.removals, isEmpty);
+  }
+
+  testWidgets('remove_from_album_confirmed_once', (tester) async {
+    await confirmRemoval(tester);
+    server.holdRemoval = Completer<void>();
+    await tester.tap(find.text('Remove'));
+    await tester.tap(find.text('Remove'));
+    await idle(tester);
+    expect(server.removals.single.body, {
+      'assets': [photosAsset],
+    });
+    expect(server.removals.single.key, isNotEmpty);
+    server.holdRemoval!.complete();
+    await idle(tester);
+    expect(find.text('Removed from Hillside'), findsOneWidget);
+    expect(find.text('No photos in this album'), findsOneWidget);
+    expect(find.byType(StubeMediaTile), findsNothing);
+    await tester.tap(find.text('Back to Albums'));
+    await idle(tester);
+    expect(find.text('0 photos'), findsOneWidget);
+  });
+
+  testWidgets('remove_from_album_cancel', (tester) async {
+    await confirmRemoval(tester);
+    await tester.tap(find.text('Cancel'));
+    await idle(tester);
+    expect(find.text('Remove from album'), findsOneWidget);
+    await tester.tap(find.text('Back to album contents'));
+    await idle(tester);
+    expect(find.byType(StubeMediaTile), findsOneWidget);
+    expect(server.removals, isEmpty);
+  });
+
+  testWidgets('remove_from_album_denied', (tester) async {
+    await confirmRemoval(tester);
+    server.removeStatus = 403;
+    await tester.tap(find.text('Remove'));
+    await idle(tester);
+    expect(find.text('problem'), findsOneWidget);
+    expect(find.text('Removed from Hillside'), findsNothing);
+    expect(find.bySemanticsLabel('Photo preview'), findsNothing);
+    expect(server.removed, isFalse);
+  });
+
+  testWidgets('remove_from_album_skipped', (tester) async {
+    await confirmRemoval(tester);
+    server.skipRemoval = true;
+    await tester.tap(find.text('Remove'));
+    await idle(tester);
+    expect(
+      find.text('This photo is no longer available in this album.'),
+      findsOneWidget,
+    );
+    expect(find.text('Removed from Hillside'), findsNothing);
+    expect(find.byType(StubeMediaTile), findsNothing);
+  });
+
+  testWidgets('remove_from_album_motion_retry', (tester) async {
+    server.motionPhoto = true;
+    await confirmRemoval(tester);
+    expect(find.textContaining('paired clip'), findsOneWidget);
+    server.removeStatus = 503;
+    await tester.tap(find.text('Remove'));
+    await idle(tester);
+    expect(find.text('problem'), findsOneWidget);
+    expect(server.removed, isFalse);
+    server.removeStatus = null;
+    await tester.tap(find.text('Remove'));
+    await idle(tester);
+    expect(find.text('Removed from Hillside'), findsOneWidget);
+    expect(server.removals, hasLength(2));
+    expect(server.requests.where((r) => r.method == 'DELETE'), isEmpty);
+  });
+
+  testWidgets('remove_from_album_retired', (tester) async {
+    await confirmRemoval(tester);
+    server.holdRemoval = Completer<void>();
+    await tester.tap(find.text('Remove'));
+    await idle(tester);
+    expect(server.removals, hasLength(1));
+    await turnOffPhotos(tester);
+    server.holdRemoval!.complete();
+    await idle(tester);
+    expect(find.text('Removed from Hillside'), findsNothing);
+    expect(inBar('Photos'), findsNothing);
+  });
+
+  Future<void> pickAlbum(WidgetTester tester) async {
+    server.preview = preview;
+    await open(tester);
+    await previewPhoto(tester);
+    await settle(
+      tester,
+      done: () => find.byTooltip('Add to album').evaluate().isNotEmpty,
+    );
+    await tester.tap(find.byTooltip('Add to album'));
+    await idle(tester);
+    expect(server.albumFilter, 'owned');
+    expect(find.text('Hillside'), findsOneWidget);
+    expect(find.byTooltip('Rename Hillside'), findsNothing);
+    expect(server.additions, isEmpty);
+  }
+
+  testWidgets('add_to_album_posts_once', (tester) async {
+    await pickAlbum(tester);
+    server.holdAdd = Completer<void>();
+    await tester.tap(find.text('Add'));
+    await tester.tap(find.text('Add'));
+    await idle(tester);
+    expect(server.additions.single.key, isNotEmpty);
+    expect(server.additions.single.body, {
+      'assets': [photosAsset],
+    });
+    server.holdAdd!.complete();
+    await idle(tester);
+    expect(find.text('Added to Hillside'), findsOneWidget);
+    await tester.pageBack();
+    await idle(tester);
+    expect(find.text('Still preview'), findsOneWidget);
+  });
+
+  testWidgets('add_to_album_cancel', (tester) async {
+    await pickAlbum(tester);
+    await tester.binding.handlePopRoute();
+    await idle(tester);
+    expect(find.text('Still preview'), findsOneWidget);
+    expect(server.additions, isEmpty);
+  });
+
+  testWidgets('add_to_album_denied', (tester) async {
+    await pickAlbum(tester);
+    server.addStatus = 403;
+    await tester.tap(find.text('Add'));
+    await idle(tester);
+    expect(find.text('problem'), findsOneWidget);
+    expect(find.text('Added to Hillside'), findsNothing);
+  });
+
+  for (final reason in ['already-present', 'not-found', 'forbidden']) {
+    testWidgets('add_to_album_skipped $reason', (tester) async {
+      await pickAlbum(tester);
+      server.skipAddition = reason;
+      await tester.tap(find.text('Add'));
+      await idle(tester);
+      expect(
+        find.text(
+          reason == 'already-present'
+              ? 'Already in Hillside'
+              : 'Could not add this photo.',
+        ),
+        findsOneWidget,
+      );
+      expect(find.text('Added to Hillside'), findsNothing);
+    });
+  }
+
+  testWidgets('add_to_album_retired', (tester) async {
+    await pickAlbum(tester);
+    server.holdAdd = Completer<void>();
+    await tester.tap(find.text('Add'));
+    await idle(tester);
+    expect(server.additions, hasLength(1));
+    await turnOffPhotos(tester);
+    server.holdAdd!.complete();
+    await idle(tester);
+    expect(find.text('Added to Hillside'), findsNothing);
+    expect(find.text('Hillside'), findsNothing);
+  });
+
   testWidgets('rename_owned_album_uses_current_revision', (tester) async {
     await editAlbum(tester);
     await tester.tap(find.text('Save'));

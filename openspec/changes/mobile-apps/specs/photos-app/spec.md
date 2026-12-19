@@ -131,6 +131,18 @@ The app SHALL list albums, create, rename and delete albums, and add and remove 
 - **WHEN** the person tries to add a photo to an album shared with them for viewing only, and the server answers 403 `urn:stube:problem:forbidden`
 - **THEN** the app shows the problem title and the album is unchanged
 
+#### Scenario: Add a Library still in Photos or Hub
+
+- **WHEN** a member chooses Add to album on a loaded still
+- **THEN** the app lists owned albums and sends no mutation until Add is chosen for one album
+- **AND** one keyed request names only that photo and repeat taps while pending send nothing
+
+#### Scenario: Addition is skipped or refused
+
+- **WHEN** the server skips the photo or denies the addition
+- **THEN** the viewer distinguishes already present from unavailable or denied and never reports a new addition
+- **AND** a reply after leaving the picker or ending the session changes nothing on screen
+
 #### Scenario: Rename an owned album in Photos or Hub
 - **WHEN** an owner chooses Rename and saves a changed, nonblank title of at most 200 characters
 - **THEN** the app sends only the trimmed title with the revision it read for that album and refreshes the list on success
@@ -257,10 +269,24 @@ The app SHALL preview one still selected from current owner album contents by fe
 - **WHEN** preview response headers have arrived but the response body is still pending when the person activates Back
 - **THEN** the app cancels or discards that body and does not display, cache, or announce any late bytes or error in the album contents
 
+#### Scenario: Remove a photo from an owned album
+
+- **WHEN** a member confirms Remove from album for a loaded still in Photos or Hub
+- **THEN** the app sends one keyed membership request for that photo, leaving the library untouched
+- **AND** only a matching removal is confirmed, the grid refreshes and returning to Albums reloads the count
+
+#### Scenario: Cancelled, refused or stale removal
+
+- **WHEN** the person cancels confirmation
+- **THEN** the preview stays open and no write is sent
+- **WHEN** the server skips the asset or refuses the write
+- **THEN** the app reports the problem without claiming success and clears inaccessible content
+- **AND** a reply after session retirement cannot change the next view
+
 #### Scenario: Still preview does not open the full viewer
 
 - **WHEN** the person opens a still preview from owner album contents
-- **THEN** the surface presents only that selected still with Back and offers no adjacent-asset navigation, original download, zoom viewer, video playback, sharing, info sheet, or Files link
+- **THEN** the surface presents only that selected still with Back and an owner-only Remove from album action and offers no adjacent-asset navigation, original download, zoom viewer, video playback, sharing, info sheet, or Files link
 
 ### Requirement: Search
 
