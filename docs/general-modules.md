@@ -42,6 +42,44 @@ Hub never reads your clipboard by itself. It only uses what you paste into the f
 
 **Settings → Modules** lists Files as "Web" only while it is open in Hub, and as "Browser" otherwise. Signing out or switching households closes Files and clears its notices. If someone turns Files off, Hub closes the page the next time it refreshes the app list, including when you return to Hub.
 
+## For operators: let iPhones offer to open `/app` links in Hub
+
+This is off by default and only for a household that builds Hub itself and serves it from its own domain. A link such as `https://<your server>/app/files/folder/…` opens in the browser unless the phone has been told that your domain belongs to Hub. The App Store build of Hub cannot be told that for a domain chosen later, so it is not affected, and people using it keep pasting links under **Settings → Open a link**.
+
+What you need:
+
+- **A Hub you build and sign yourself**, with the build setting `APP_LINK_DOMAIN` in `clients/apps/general/ios/Flutter/Debug.xcconfig` and `Release.xcconfig` set to your server's host name instead of `stube.58lab.org`. The setting feeds the app's Associated Domains entitlement (`applinks:` and `webcredentials:`).
+- **Your server on that same domain**, reachable over HTTPS from the internet without a redirect on `/.well-known/apple-app-site-association`, which Apple's servers fetch.
+- **The Hub entry in `[identity.app_links]`**, with your Apple team ID and Hub's bundle ID, claiming the General callback path.
+
+Then add `deep_links = true`:
+
+```toml
+[identity.app_links]
+deep_links = true
+
+[[identity.app_links.app]]
+callback_path = "/oauth/app-callback/general"
+
+[identity.app_links.app.ios]
+team_id = "ABCDE12345"
+bundle_id = "dev.stube.general"
+```
+
+Restart the server and check the file:
+
+```sh
+curl -s https://<your server>/.well-known/apple-app-site-association
+```
+
+Under `applinks`, the entry for Hub lists `/oauth/app-callback/general` and `/app/*`. Without `deep_links`, or with it set to `false`, the file is the same as before: no entry lists `/app/*`. Photos, the Android file (`assetlinks.json`) and the sign-in callback paths never change. The server refuses the configuration when `deep_links = true` and no iOS app claims `/oauth/app-callback/general`, so a typo does not silently publish nothing.
+
+Current limits:
+
+- This only publishes the file. Hub does not yet read an `/app/…` link that iOS hands it, so turning this on does not by itself make a tapped link show the page in Hub. Until link handling ships in Hub, **Settings → Open a link** is the way to open a link in Hub.
+- It has not been checked on an iPhone. iOS reads the file when the app is installed or updated, not on every tap, so allow for a reinstall of your build after changing it.
+- Android is unchanged: its links are bound by the Android app's own intent filter, not by this setting.
+
 ## Move and copy items in Files
 
 ### On a phone: Move to…
