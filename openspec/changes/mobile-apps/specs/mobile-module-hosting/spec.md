@@ -149,7 +149,7 @@ The host page SHALL mount a module bundle with a `ctx` implementing every member
 
 ### Requirement: Module progress is shown in the app
 
-The bridge SHALL implement `ctx.progress(taskId, state)` by showing one native progress row per module and task id with the state's label and a progress bar, indeterminate when `total` is null, SHALL keep the row while the person uses other destinations, and SHALL remove it on `progress(taskId, null)`.
+The bridge SHALL implement `ctx.progress(taskId, state)` as one native row per module and task id (label and bar, indeterminate when `total` is null) that stays while the person uses other destinations and goes on `null`, on completion and when its webview is destroyed; rows SHALL belong to one household, read as label and percentage to assistive technology, and a malformed report SHALL be refused.
 
 #### Scenario: Upload from Files
 
@@ -165,6 +165,36 @@ The bridge SHALL implement `ctx.progress(taskId, state)` by showing one native p
 
 - **WHEN** a module reports a state with `total: null`
 - **THEN** the row shows an indeterminate bar
+
+#### Scenario: Real Files upload
+
+- **WHEN** the person starts an upload in the real files bundle and the bundle reports `ctx.progress('files-upload', {label: 'Uploading 1 file', done, total})` with byte counts
+- **THEN** a row "Uploading 1 file" shows the share of bytes sent, a screen reader says the label and the percentage, and the row is gone once the bundle reports `null`
+
+#### Scenario: Task completes
+
+- **WHEN** a module reports a state whose `total` is above zero and whose `done` reached it
+- **THEN** the row is removed, as it is for `null`, so a module that stops before it can report `null` leaves no full bar behind
+
+#### Scenario: Webview destroyed
+
+- **WHEN** the host of a module is disposed, ends, fails or starts its page again while the module has rows
+- **THEN** every row of that page is removed and a late `progress` message of the old page changes nothing
+
+#### Scenario: Another household
+
+- **WHEN** the household changes, or a host of another household offers a row to the store
+- **THEN** the old household's rows are gone, and the store refuses a source for a household other than its own
+
+#### Scenario: Malformed progress
+
+- **WHEN** a bundle posts `progress` with an empty or oversized task id, a label that is empty or longer than 200 characters, a negative, fractional or non-numeric `done` or `total`, a `state` that is not an object or `null`, or a new task id past the limit of 16 live rows for the module
+- **THEN** the bridge answers `invalid-argument` and no row appears or changes
+
+#### Scenario: App without a progress surface
+
+- **WHEN** the owner of the host passes no progress sink
+- **THEN** the bridge answers `unavailable` and counts the call, so the missing service stays visible
 
 ### Requirement: Module toasts are shown in the app
 
