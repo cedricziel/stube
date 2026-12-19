@@ -166,7 +166,7 @@ Requires: core-foundation group 17 ("Household modules: REST and MCP (`stube`)")
 
 Requires: identity group 10 ("Client registry and dynamic registration")
 
-- [ ] 23.1 `[identity.app_links] deep_links = true` adds `/app/*` to the General app's entry in `/.well-known/apple-app-site-association`; absent or `false` leaves the files unchanged; failing tests `pages::tests::aasa_lists_app_paths_for_general_when_deep_links_on`, `pages::tests::aasa_unchanged_without_deep_links`, `pages::tests::assetlinks_unchanged_by_deep_links`.
+- [x] 23.1 `[identity.app_links] deep_links = true` adds `/app/*` to the General app's entry in `/.well-known/apple-app-site-association`; absent or `false` leaves the files unchanged; failing tests `pages::tests::aasa_lists_app_paths_for_general_when_deep_links_on`, `pages::tests::aasa_unchanged_without_deep_links`, `pages::tests::assetlinks_unchanged_by_deep_links`. Only an iOS app on `/oauth/app-callback/general` receives the path, and `deep_links = true` without one is refused when the config loads (`pages::tests::deep_links_without_a_general_ios_app_are_refused`). Operator steps and limits: `docs/general-modules.md`.
 
 ## 24. stube_module: webview host, handoff and bridge (scope `sdk`)
 
