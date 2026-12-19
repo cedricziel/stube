@@ -62,15 +62,16 @@ final class SharedUploadsHandoff {
 
 /// The one place a finished share leaves the Android intake (mobile-apps task 26.2).
 ///
-/// A hosted bundle's `ctx.intent` is `{kind: "share", files: File[]}` today, browser files that
-/// cannot carry an upload claim, so no host takes claims yet and Hub offers no way to share a
-/// file until one does. A host that can, and a bundle that reads the claims, make that change
-/// together; this is the seam it plugs into. A host never receives bytes, a path or a URI.
+/// The shell's own host (`HostedUploadsHost`) hands the claims to a hosted module's page through
+/// web contract 1.3.0 (amendment A18); a test passes a fake. A host never receives bytes, a path
+/// or a URI.
 abstract interface class SharedUploadsHost {
-  /// Whether the module can take completed uploads at [path] right now. Asked before anything is
-  /// copied or uploaded, so a share is never uploaded for nothing.
-  bool accepts(String moduleId, String path);
+  /// Whether the module can take completed uploads at [path] in the household [manifest]
+  /// describes (`GET /ui/manifest`). Asked before anything is copied or uploaded, so a share is
+  /// never uploaded for nothing.
+  bool accepts(Map<String, Object?> manifest, String moduleId, String path);
 
-  /// Takes the finished [handoff] and shows the module's route; false when it could not.
+  /// Takes the finished [handoff] and shows the module's route; false when it could not, in which
+  /// case nothing was shown and the same uploads may be offered again.
   Future<bool> receive(SharedUploadsHandoff handoff);
 }

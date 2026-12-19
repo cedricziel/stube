@@ -88,8 +88,8 @@ class StubeApp extends StatefulWidget {
   /// Where PDFs other apps shared arrive; the Android share intake when null.
   final SharedFilesSource? sharedFiles;
 
-  /// The host that takes a finished share's uploads. No module has one yet, so null drops a
-  /// shared file unread.
+  /// The host that takes a finished share's uploads instead of the shell's own, which hands the
+  /// claims to the hosted Files page; a test passes a fake.
   final SharedUploadsHost? sharedUploads;
 
   /// Uploads one shared file; the account's resumable uploader when null. A test passes its own.

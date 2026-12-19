@@ -115,6 +115,9 @@ class HostWebViewPlatform extends FakeWebViewPlatform {
     controller.delegate.onPageFinished!(done);
   };
 
+  /// Called with every webview as it is made.
+  void Function(HostController controller)? onCreate;
+
   /// The webview of the newest host.
   HostController get page => controllers.last as HostController;
 
@@ -125,6 +128,7 @@ class HostWebViewPlatform extends FakeWebViewPlatform {
     final controller = HostController(params);
     controller.onLoad = (request) => answerLoad(controller, request);
     controllers.add(controller);
+    onCreate?.call(controller);
     return controller;
   }
 
@@ -149,6 +153,9 @@ class HostController extends FakeController {
   JavaScriptMode? javaScriptMode;
   final channels = <String, JavaScriptChannelParams>{};
   final scripts = <String>[];
+
+  /// Called with each script the host runs, as the page would see it.
+  void Function(String script)? onScript;
   final pages = <({String html, String? baseUrl})>[];
 
   /// The page posts [message] to the channel `name`, as `postMessage` does.
@@ -169,8 +176,10 @@ class HostController extends FakeController {
       channels.remove(javaScriptChannelName);
 
   @override
-  Future<void> runJavaScript(String javaScript) async =>
-      scripts.add(javaScript);
+  Future<void> runJavaScript(String javaScript) async {
+    scripts.add(javaScript);
+    onScript?.call(javaScript);
+  }
 
   @override
   Future<void> loadHtmlString(String html, {String? baseUrl}) async {
