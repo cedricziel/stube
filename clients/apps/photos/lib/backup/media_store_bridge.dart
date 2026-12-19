@@ -197,13 +197,13 @@ final class MethodChannelMediaStoreBridge implements MediaStoreBridge {
       'id': mediaId,
       'video': video,
     });
-    if (answer?['handle'] case final int handle) {
-      return MediaStoreOpened(handle);
-    }
-    if (answer?['original'] == false) {
+    if (answer == null) throw const MediaStoreBridgeFailure();
+    if (answer['handle'] case final int handle) return MediaStoreOpened(handle);
+    if (answer['changed'] == true) return const MediaStoreOpenVolumeChanged();
+    if (answer['original'] == false) {
       return const MediaStoreOriginalUnavailable();
     }
-    return const MediaStoreOpenVolumeChanged();
+    throw const MediaStoreBridgeFailure();
   }
 
   @override
@@ -212,9 +212,12 @@ final class MethodChannelMediaStoreBridge implements MediaStoreBridge {
       'handle': handle,
       'max': max,
     });
-    return answer?['bytes'] is Uint8List
-        ? answer!['bytes']! as Uint8List
-        : null;
+    if (answer == null) throw const MediaStoreBridgeFailure();
+    if (answer['changed'] == true) return null;
+    return switch (answer['bytes']) {
+      final Uint8List bytes => bytes,
+      _ => throw const MediaStoreBridgeFailure(),
+    };
   }
 
   @override

@@ -286,6 +286,39 @@ void main() {
     expect(await bridge.read(5, max: 1024), isNull);
   });
 
+  test('an_open_or_read_without_a_readable_reply_fails_closed', () async {
+    // No reply at all, and replies that are none of the known answers.
+    for (final reply in <Map<String, Object?>?>[
+      null,
+      {},
+      {'handle': 'x'},
+      {'changed': false},
+      {'original': true},
+    ]) {
+      answer = (_) async => reply;
+
+      await expectLater(
+        bridge.open(volume: 'v', version: '1', mediaId: 1, video: false),
+        throwsA(isA<MediaStoreBridgeFailure>()),
+        reason: '$reply',
+      );
+    }
+    for (final reply in <Map<String, Object?>?>[
+      null,
+      {},
+      {'bytes': 'abc'},
+      {'bytes': null},
+    ]) {
+      answer = (_) async => reply;
+
+      await expectLater(
+        bridge.read(5, max: 10),
+        throwsA(isA<MediaStoreBridgeFailure>()),
+        reason: '$reply',
+      );
+    }
+  });
+
   test('close_releases_the_handle', () async {
     await bridge.close(5);
 

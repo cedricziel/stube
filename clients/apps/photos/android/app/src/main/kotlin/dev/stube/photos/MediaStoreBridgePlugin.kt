@@ -37,9 +37,15 @@ class MediaStoreBridgePlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
     private var executor: ExecutorService? = null
     private val main = Handler(Looper.getMainLooper())
     private val open = ConcurrentHashMap<Int, OpenItem>()
+    private val lock = Any()
     private var nextHandle = 0
 
+    // Set once the engine lets go of the plugin. Work already queued or running then must
+    // neither open a stream nor keep one: nobody is left to close it.
+    private var detached = false
+
     override fun onAttachedToEngine(binding: FlutterPlugin.FlutterPluginBinding) {
+        synchronized(lock) { detached = false }
         context = binding.applicationContext
         executor = Executors.newSingleThreadExecutor()
         channel = MethodChannel(binding.binaryMessenger, CHANNEL).also {
@@ -50,9 +56,13 @@ class MediaStoreBridgePlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
     override fun onDetachedFromEngine(binding: FlutterPlugin.FlutterPluginBinding) {
         channel?.setMethodCallHandler(null)
         channel = null
-        open.values.forEach { it.stream.closeQuietly() }
-        open.clear()
-        executor?.shutdown()
+        synchronized(lock) {
+            detached = true
+            open.values.forEach { it.stream.closeQuietly() }
+            open.clear()
+        }
+        // Drops what is still queued; a task already running finds `detached` set.
+        executor?.shutdownNow()
         executor = null
         context = null
     }
@@ -65,6 +75,7 @@ class MediaStoreBridgePlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
             return
         }
         worker.execute {
+            if (synchronized(lock) { detached }) return@execute
             try {
                 val answer: Any = when (call.method) {
                     "volumes" -> volumes(app)
@@ -132,8 +143,15 @@ class MediaStoreBridgePlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
             stream.closeQuietly()
             return CHANGED
         }
-        val handle = synchronized(this) { ++nextHandle }
-        open[handle] = OpenItem(volume, version, stream)
+        val handle = synchronized(lock) {
+            if (detached) {
+                stream.closeQuietly()
+                throw IllegalStateException()
+            }
+            val next = ++nextHandle
+            open[next] = OpenItem(volume, version, stream)
+            next
+        }
         return mapOf("handle" to handle)
     }
 
