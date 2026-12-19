@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:general/main.dart';
 import 'package:jose_plus/jose.dart';
@@ -202,6 +204,53 @@ void main() {
     expect(server.moduleAuthorizations, hasLength(1), reason: 'one list');
   });
 
+  testWidgets('refresh_apps_updates_rows_and_tabs_once', (tester) async {
+    await connectAndSignIn(tester);
+    await openModulesFromSettings(tester);
+    final before = server.moduleAuthorizations.length;
+    final gate = Completer<void>();
+    server.modulesDelay = gate.future;
+    server.modules = [module('notes', name: 'Notes')];
+    final refresh = find.byTooltip('Refresh apps');
+    await tester.tap(refresh);
+    await tester.tap(refresh);
+    await tester.pump();
+    expect(server.moduleAuthorizations, hasLength(before + 1));
+    expect(find.bySemanticsLabel('Refreshing apps'), findsOneWidget);
+    expect(openButton('Files'), findsOneWidget);
+    gate.complete();
+    await tester.pumpAndSettle();
+    expect(openButton('Files'), findsNothing);
+    expect(openButton('Notes'), findsOneWidget);
+    expect(refresh, findsOneWidget);
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    expect(inBar('Notes'), findsOneWidget);
+    expect(inBar('Files'), findsNothing);
+  });
+
+  testWidgets('refresh_apps_recovers_from_an_empty_list', (tester) async {
+    server.modules = [];
+    await connectAndSignIn(tester);
+    await tester.tap(find.text('Modules'));
+    await tester.pumpAndSettle();
+    server.modules = [module('files', name: 'Files')];
+    await tester.tap(find.byTooltip('Refresh apps'));
+    await tester.pumpAndSettle();
+    expect(openButton('Files'), findsOneWidget);
+  });
+
+  testWidgets('refresh_apps_denied_closes_the_index', (tester) async {
+    await connectAndSignIn(tester);
+    await openModulesFromSettings(tester);
+    server.modulesStatus = 403;
+    await tester.tap(find.byTooltip('Refresh apps'));
+    await tester.pumpAndSettle();
+    expect(find.text('Modules'), findsNothing);
+    expect(openButton('Files'), findsNothing);
+    expect(find.text('Sign in again'), findsOneWidget);
+  });
+
   testWidgets('a_turned_off_module_loses_its_page_and_its_row_on_refresh', (
     tester,
   ) async {
@@ -308,6 +357,13 @@ void main() {
       Uri.parse('https://home.example.org/app/files'),
       Uri.parse('https://home.example.org/app/files'),
     ]);
+
+    server.modulesStatus = 200;
+    server.modules = [module('notes', name: 'Notes')];
+    await tester.tap(find.byTooltip('Refresh apps'));
+    await tester.pumpAndSettle();
+    expect(openButton('Notes'), findsOneWidget);
+    expect(openButton('Files'), findsNothing);
   });
 
   testWidgets('a_first_list_that_cannot_load_offers_retry_then_the_actions', (

@@ -12,6 +12,7 @@ import 'files_target.dart';
 import 'library_scan.dart' show LibraryScanFailed;
 import 'library_source.dart';
 import 'staged_copies.dart';
+import 'staging_sweep.dart';
 import 'upload_pipeline.dart';
 
 /// What a run that started reports once it is over.
@@ -113,6 +114,10 @@ final class StorageFullStop {
 /// once is [maxConcurrentTransfers] of the network read when the item starts: two on Wi-Fi, one
 /// on anything that counts as cellular. Videos the policy leaves out are never staged.
 ///
+/// **Staging directory.** Once the folder is verified and before anything is staged, the run
+/// removes the orphans a dead run left in its own staging directory ([sweepOrphans]); it never
+/// enters another directory, a link or a copy the uploader holds.
+///
 /// **Presence.** Before the next item goes, the items that are ready and have no answer yet
 /// are asked about in one request to the server (the distinct hashes, newest first, at most a
 /// thousand; whatever is ready now, never waiting for more), and an item the server holds
@@ -154,6 +159,7 @@ final class ForegroundRun {
     this.maxInRunWait = const Duration(minutes: 2),
     this.presenceMaxAge = const Duration(minutes: 10),
     this.presenceBatchLimit = maxPresenceHashes,
+    this.sweepOrphans = sweepStagingOrphans,
     DateTime Function()? clock,
     Future<void> Function(Duration)? sleep,
   }) : clock = clock ?? DateTime.now,
@@ -220,6 +226,13 @@ final class ForegroundRun {
   /// How many distinct hashes one presence request carries: the server's limit unless a test
   /// asks for fewer.
   final int presenceBatchLimit;
+
+  /// Removes the copies a dead run left half written; a parameter for tests.
+  final Future<StagingSweep> Function(
+    Directory directory, {
+    required DateTime now,
+  })
+  sweepOrphans;
 
   /// The time, a parameter for tests.
   final DateTime Function() clock;
@@ -355,6 +368,7 @@ final class _Session {
       if (!_halted) await _gate();
       if (!_halted) await _storagePause();
       if (!_halted) await _verify();
+      if (!_halted) await _sweep();
       if (!_halted) {
         await _loadLeftovers();
         producer = _produce();
@@ -408,6 +422,19 @@ final class _Session {
         _stopWith(reason);
       case DeviceFolderLater():
         _stopWith('files-unreachable');
+    }
+  }
+
+  // Under the lock, before anything is staged, the copies a dead run left half written (named
+  // as `stageResource` names them, a day without a write) are removed from this run's own
+  // staging directory. Copies the uploader accepted end in `.staged`, so the sweep cannot
+  // take them and needs no list of them; no other run writes here while this one holds the
+  // lock. A failed or throwing cleanup is housekeeping, never a reason to stop the backup.
+  Future<void> _sweep() async {
+    try {
+      await run.sweepOrphans(run.copies.directory, now: run.clock());
+    } on Object {
+      // The next run tries again.
     }
   }
 

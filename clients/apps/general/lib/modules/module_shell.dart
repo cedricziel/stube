@@ -152,7 +152,7 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
   /// A shared text taken from the inbox that waits for the household's modules; never kept across
   /// a household switch, a sign-out or a list that cannot be read.
   String? _sharedText;
-  bool _refreshPending = false;
+  final _refreshPending = ValueNotifier(false);
 
   /// Shared files taken from the inbox that wait for the household's modules; never kept across a
   /// household switch, a sign-out or a list that cannot be read.
@@ -234,6 +234,7 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
     }
     _retireMounts(notify: false, disposing: true);
     _mountChanges.dispose();
+    _refreshPending.dispose();
     _modules.dispose();
     super.dispose();
   }
@@ -377,7 +378,32 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
         builder: (context, _) {
           final modules = _modules.value;
           return Scaffold(
-            appBar: AppBar(title: const Text('Modules')),
+            appBar: AppBar(
+              title: const Text('Modules'),
+              actions: [
+                ValueListenableBuilder<bool>(
+                  valueListenable: _refreshPending,
+                  builder: (context, pending, _) => IconButton(
+                    tooltip: pending ? 'Refreshing apps' : 'Refresh apps',
+                    onPressed: pending
+                        ? null
+                        : () {
+                            if (!_refreshPending.value) unawaited(_refresh());
+                          },
+                    icon: pending
+                        ? SizedBox.square(
+                            dimension: Theme.of(context)
+                                .extension<StubeTokens>()!
+                                .iconMd,
+                            child: const CircularProgressIndicator(
+                              semanticsLabel: 'Refreshing apps',
+                            ),
+                          )
+                        : const Icon(Icons.refresh),
+                  ),
+                ),
+              ],
+            ),
             body: modules == null
                 ? const StubeLoading()
                 : ModulesIndex(
@@ -612,7 +638,7 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
     final modules = _modules.value;
     if (modules == null) {
       // Wait for a read that is running; with none, the list cannot be read and nothing is kept.
-      if (!_refreshPending) _sharedText = null;
+      if (!_refreshPending.value) _sharedText = null;
       return;
     }
     _sharedText = null;
@@ -650,7 +676,7 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
     }
     if (_modules.value == null) {
       // Wait for a read that is running; with none, the list cannot be read and nothing is kept.
-      if (!_refreshPending) _dropShares();
+      if (!_refreshPending.value) _dropShares();
       return;
     }
     _filesOffer = null;
@@ -790,7 +816,7 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
   }
 
   Future<void> _refresh() async {
-    _refreshPending = true;
+    _refreshPending.value = true;
     if (_switching != null || _signingOut) return;
     final generation = ++_generation;
     final client = HouseholdModulesClient(
@@ -817,7 +843,7 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
       );
       return;
     } finally {
-      if (generation == _generation) _refreshPending = false;
+      if (generation == _generation) _refreshPending.value = false;
     }
     if (!mounted || generation != _generation) return;
     _loaded(found);
@@ -874,7 +900,7 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
         }
     }
     // Resume any missed foreground refresh against the household that is active now.
-    if (outcome == HouseholdSwitch.switched || _refreshPending) {
+    if (outcome == HouseholdSwitch.switched || _refreshPending.value) {
       unawaited(_refresh());
     }
     return outcome;
@@ -981,7 +1007,7 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
         setState(() => _signingOut = busy);
         if (busy) {
           _generation++;
-        } else if (_refreshPending) {
+        } else if (_refreshPending.value) {
           WidgetsBinding.instance.addPostFrameCallback((_) {
             if (mounted) unawaited(_refresh());
           });

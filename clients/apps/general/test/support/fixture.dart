@@ -207,6 +207,7 @@ class FakeServer {
 
   /// The status the module list answers with; anything but 200 is a problem document.
   int modulesStatus = 200;
+  Future<void>? modulesDelay;
 
   /// The `Authorization` header of every module-list request, in order.
   final moduleAuthorizations = <String?>[];
@@ -254,6 +255,7 @@ class FakeServer {
         });
       case '/api/v1/household/modules':
         moduleAuthorizations.add(request.headers['authorization']);
+        if (modulesDelay != null) await modulesDelay;
         if (modulesStatus != 200) {
           final forbidden = modulesStatus == 403;
           return http.Response(
