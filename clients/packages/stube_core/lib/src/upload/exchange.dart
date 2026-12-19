@@ -11,6 +11,9 @@ import 'failure.dart';
 import 'upload_source.dart';
 import 'wire.dart';
 
+/// The `scope` member of a problem when it is a string; the failure keeps it only if known.
+String? _scopeOf(Object? value) => value is String ? value : null;
+
 /// A failure on its way out of the uploader.
 final class UploadStop implements Exception {
   /// Stops with [failure]; [unauthenticated] marks a `401` the server gave for a token.
@@ -59,10 +62,20 @@ Never refuseAnswer(http.Response response, {bool creation = false}) {
   };
   throw kind == UploadFailureKind.server
       ? UploadStop(
-          UploadServerFailure(status: status, problemType: problem.type),
+          UploadServerFailure(
+            status: status,
+            problemType: problem.type,
+            retryAfter: parseRetryAfter(response.headers['retry-after']),
+            scope: status == 507 ? _scopeOf(problem.extensions['scope']) : null,
+          ),
         )
       : UploadStop(
-          UploadFailed(kind),
+          UploadFailed(
+            kind,
+            maxSize: kind == UploadFailureKind.payloadTooLarge
+                ? parseMaxSize(response.headers['upload-limit'])
+                : null,
+          ),
           unauthenticated:
               status == 401 && problem.type == _unauthenticatedType,
         );
@@ -87,7 +100,11 @@ String verifyCreated(
   }
   final maxSize = parseMaxSize(response.headers['upload-limit']);
   if (maxSize == null) throw violation;
-  if (maxSize < size) throw _stop(UploadFailureKind.payloadTooLarge);
+  if (maxSize < size) {
+    throw UploadStop(
+      UploadFailed(UploadFailureKind.payloadTooLarge, maxSize: maxSize),
+    );
+  }
   return location;
 }
 
@@ -225,7 +242,12 @@ Future<T> callUpload<T>(
           : _stop(UploadFailureKind.timedOut);
     }
     throw switch (error) {
-      StubeProblem(:final status, :final type) =>
+      StubeProblem(
+        :final status,
+        :final type,
+        :final retryAfter,
+        :final extensions,
+      ) =>
         type == _unauthenticatedType
             ? const UploadStop(
                 UploadFailed(UploadFailureKind.authRetry),
@@ -236,7 +258,12 @@ Future<T> callUpload<T>(
             : status == 403
             ? _stop(UploadFailureKind.forbidden)
             : UploadStop(
-                UploadServerFailure(status: status, problemType: type),
+                UploadServerFailure(
+                  status: status,
+                  problemType: type,
+                  retryAfter: retryAfter,
+                  scope: status == 507 ? _scopeOf(extensions['scope']) : null,
+                ),
               ),
       // A sign-out the client started after a second `401` and the account could not
       // finish: a revocation the server confirmed is a signed-out account, anything else

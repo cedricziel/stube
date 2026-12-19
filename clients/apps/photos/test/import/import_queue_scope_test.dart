@@ -1,6 +1,6 @@
 import 'dart:io';
 
-import 'package:drift/drift.dart' show Variable, driftRuntimeOptions;
+import 'package:drift/drift.dart' show driftRuntimeOptions;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:photos/import/import_queue.dart';
@@ -131,12 +131,19 @@ void main() {
     await q.database.customStatement(
       "UPDATE import_batch SET confirmed_at = 1 WHERE id = 'fb'",
     );
+    // An unfinished item of that confirmed batch: the 7-day hold must skip it.
+    await q.database.customStatement(
+      'INSERT INTO import_item (id, batch_id, part, staged_name, display_name, '
+      'media_type, size, state, create_key, add_key, attempts, album_added) '
+      "VALUES ('fi2', 'fb', 'single', 's', 'd', 'm', 1, 'staged', 'fk3', 'fk4', "
+      '0, 0)',
+    );
     Future<List<Map<String, Object?>>> raw() async => [
       for (final r
           in await q.database
               .customSelect(
-                'SELECT * FROM import_item WHERE id = ?1',
-                variables: [Variable.withString('fi')],
+                "SELECT * FROM import_item WHERE id IN ('fi', 'fi2') "
+                'ORDER BY id',
               )
               .get())
         r.data,
@@ -147,6 +154,8 @@ void main() {
     expect(await q.batch('fb'), isNull);
     expect(await q.item('fi'), isNull);
     expect(await q.items('fb'), isEmpty);
+    expect(await q.heldItems(), isEmpty);
+    expect(await q.holdUnfinished(DateTime.utc(2030)), 0);
     await expectLater(
       item(q, id: 'x', batchId: 'fb'),
       throwsA(isA<ImportUnknownBatch>()),
