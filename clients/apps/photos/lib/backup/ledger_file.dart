@@ -143,6 +143,24 @@ Future<BackupLedger> openExistingBackupLedger(
   }
 }
 
+/// Opens the ledger at [file] for [scope], making it first when there is none: the one place a
+/// ledger file is created, used by the code that enrols a device and by nothing that only reads
+/// the status ([openExistingBackupLedger] never creates).
+///
+/// A file that is already there is opened exactly as [openExistingBackupLedger] opens it (and
+/// refused the same ways); a link or another entry that is not a plain file is
+/// [BackupLedgerRefused] and never followed. The folder must exist.
+Future<BackupLedger> createBackupLedger(File file, AccountScope scope) async {
+  switch (await FileSystemEntity.type(file.path, followLinks: false)) {
+    case FileSystemEntityType.notFound:
+      return BackupLedger.open(NativeDatabase(file), scope);
+    case FileSystemEntityType.file:
+      return openExistingBackupLedger(file, scope);
+    default:
+      throw const BackupLedgerRefused(BackupLedgerRefusal.notRegularFile);
+  }
+}
+
 Future<void> _requireRegularFile(String path) async {
   switch (await FileSystemEntity.type(path, followLinks: false)) {
     case FileSystemEntityType.file:
