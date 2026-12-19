@@ -234,7 +234,7 @@ Requires: mobile-apps group 24 ("stube_module: webview host, handoff and bridge 
 Requires: files group 28 ("Web UI: bundle, views and live updates"); files group 29 ("Web UI: upload, drag and drop, keyboard"); files group 30 ("Web UI: open-with, sharing, link mode, phone layout").
 
 - [x] 31.1 Reflow the existing Files browser and details without remounting its webview. Prove with `files_resize_keeps_folder_selection_and_scroll` and `files_compact_details_returns_to_same_folder`.
-- [ ] 31.2 Exercise the browser's existing file actions with touch, keyboard, and pointer access. Prove with `files_resize_preserves_upload_and_move_retry_key` and `files_read_only_selection_cannot_move`.
+- [ ] 31.2 Give the hosted Files browser a visible, accessible "Move to…" (files group 29.5), since the host cannot drag, and exercise it with touch, keyboard and pointer access in the real built bundle. Prove with `files_resize_preserves_upload_and_move_retry_key`, `files_read_only_selection_cannot_move`, `files_move_to_works_by_touch_and_keyboard_without_drag` and `files_move_to_refuses_invalid_destinations`.
 
 ## 32. iPad Photos grid and viewer (scope `app-photos`)
 
