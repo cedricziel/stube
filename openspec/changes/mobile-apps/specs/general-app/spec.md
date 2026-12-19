@@ -343,9 +343,14 @@ On iOS, General SHALL accept `dev.stube.general:/open?url=<percent-encoded web U
 - **WHEN** a different link arrives while an earlier one is being checked
 - **THEN** only the newer link can open anything
 
+#### Scenario: Link with no one signed in
+
+- **WHEN** the link arrives while nobody is signed in, or the app is showing a sign-in
+- **THEN** it is dropped on the spot, and signing in afterwards opens nothing
+
 #### Scenario: Link that waited too long
 
-- **WHEN** the link arrives while nobody is signed in, or before the shell exists, and is not taken within 60 seconds, or the person signs out or switches household first
+- **WHEN** the link arrives before the shell exists and is not taken within 60 seconds, or the person signs out or switches household first
 - **THEN** it is dropped and opens nothing
 
 ### Requirement: A pasted Files link opens in Files

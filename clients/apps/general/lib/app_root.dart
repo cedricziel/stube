@@ -149,6 +149,7 @@ class _AppRootState extends State<AppRoot> with WidgetsBindingObserver {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     _arrivals = _shared.arrivals.listen((_) => unawaited(_receiveShared()));
+    widget.incomingLinks?.addListener(_dropLinkNobodyCanUse);
     unawaited(_receiveShared());
     unawaited(_start());
   }
@@ -157,6 +158,7 @@ class _AppRootState extends State<AppRoot> with WidgetsBindingObserver {
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     unawaited(_arrivals?.cancel());
+    widget.incomingLinks?.removeListener(_dropLinkNobodyCanUse);
     _inbox.dispose();
     _run++;
     _flow.dispose();
@@ -179,9 +181,21 @@ class _AppRootState extends State<AppRoot> with WidgetsBindingObserver {
     }
   }
 
+  /// An iOS link is held only while the app is still opening, like a shared text, so a cold start
+  /// finds it once the account is restored. Arriving with no one signed in, it is dropped on the
+  /// spot, so it cannot reach whoever signs in later.
+  void _dropLinkNobodyCanUse() {
+    if (_page is! _Opening && _page is! _SignedIn) {
+      widget.incomingLinks?.clear();
+    }
+  }
+
   void _show(_Page page) {
-    // Only an app that was opening may carry a shared text to the account it restored.
-    if (!(_page is _Opening && page is _SignedIn)) _inbox.clear();
+    // Only an app that was opening may carry a link to the account it restored.
+    if (!(_page is _Opening && page is _SignedIn)) {
+      _inbox.clear();
+      widget.incomingLinks?.clear();
+    }
     _choice++;
     setState(() => _page = page);
   }
