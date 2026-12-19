@@ -1,7 +1,7 @@
 import 'package:http/http.dart' as http;
 import 'package:material_ui/material_ui.dart';
 import 'package:stube_core/flutter.dart';
-import 'package:stube_module/webview_handoff.dart';
+import 'package:stube_module/module_web_view.dart';
 import 'package:stube_ui/stube_ui.dart';
 
 import 'app_root.dart';
@@ -11,7 +11,7 @@ import 'modules_index.dart';
 
 /// The Stube General app (mobile-apps design D1): the shell that hosts every module, natively or as web content. Its destinations arrive with the groups that add them; it starts with an account.
 void main() {
-  runApp(const StubeApp());
+  runApp(StubeApp(loadHostPage: HostPageAssets.load));
 }
 
 /// The app's root, which owns the theme and the start.
@@ -24,6 +24,7 @@ class StubeApp extends StatefulWidget {
     this.browser,
     this.webviewCookies,
     this.openInBrowser,
+    this.loadHostPage,
     this.debugServers,
     this.themeMode = ThemeMode.system,
     super.key,
@@ -46,6 +47,10 @@ class StubeApp extends StatefulWidget {
 
   /// Opens a module's link in the platform browser; the external browser when null.
   final ModuleBrowserLauncher? openInBrowser;
+
+  /// Reads the host page that lets Files run as web content; null keeps every module in the
+  /// browser. [main] passes the page the app ships.
+  final Future<HostPageAssets> Function()? loadHostPage;
 
   /// Whether plain-http servers on loopback are allowed; true in debug builds when null.
   final bool? debugServers;
@@ -76,6 +81,7 @@ class _StubeAppState extends State<StubeApp> {
         webviewCookies:
             widget.webviewCookies ?? const PlatformWebviewCookieStore(),
         openInBrowser: widget.openInBrowser ?? openInPlatformBrowser,
+        loadHostPage: widget.loadHostPage,
         debugServers: widget.debugServers,
       ),
     );

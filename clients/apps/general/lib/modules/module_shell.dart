@@ -1,14 +1,19 @@
 import 'dart:async';
 
+import 'package:flutter/scheduler.dart' show SchedulerBinding, SchedulerPhase;
 import 'package:http/http.dart' as http;
 import 'package:material_ui/material_ui.dart';
 import 'package:stube_core/stube_core.dart';
+import 'package:stube_module/module_web_view.dart'
+    show HostPageAssets, ToastKind;
 import 'package:stube_ui/stube_ui.dart';
 
 import '../household_switcher.dart';
 import '../modules_index.dart';
 import '../signed_in_page.dart';
 import '../web_session_cleanup.dart';
+import 'hosted_module_page.dart';
+import 'web_module_mount.dart';
 
 /// What General shows for a signed-in account: the household's modules as destinations, sorted
 /// by name, and Settings last (mobile-apps task 25.1).
@@ -17,8 +22,8 @@ import '../web_session_cleanup.dart';
 /// returns to the foreground and when the person retries, feeds the bar, each module's page and
 /// Settings → Modules, so they cannot disagree. Every refresh replaces it whole, so a module that
 /// is turned off, a denied list or another account leaves no page, row or link behind. Live
-/// module-state events are task 25.3. Module pages are hosted by groups 22 and 24; until they
-/// ship, a module's page offers Open in browser (mobile-apps amendment A5).
+/// module-state events are task 25.3. Files is hosted as web content (task 25.5, amendment A7) when
+/// [loadHostPage] is given; every other module's page offers Open in browser (amendment A5).
 class ModuleShell extends StatefulWidget {
   /// Creates the shell for [session].
   const ModuleShell({
@@ -30,6 +35,7 @@ class ModuleShell extends StatefulWidget {
     required this.onSignedOut,
     this.openInBrowser = openInPlatformBrowser,
     this.onAuthenticationFailure,
+    this.loadHostPage,
     super.key,
   });
 
@@ -58,14 +64,18 @@ class ModuleShell extends StatefulWidget {
   /// shell signs the account out.
   final Future<void> Function(AccountSession session)? onAuthenticationFailure;
 
+  /// Reads the host page the app ships, which lets Files run as web content; null keeps every
+  /// module browser-only.
+  final Future<HostPageAssets> Function()? loadHostPage;
+
   @override
   State<ModuleShell> createState() => _ModuleShellState();
 }
 
 const _settingsId = 'settings';
 
-/// What the app can do for a module today: nothing native or web is hosted yet (groups 22, 24).
-ModuleHostMode _hostModeOf(ModuleItem module) => ModuleHostMode.browser;
+/// The modules the app runs as web content; every other module is browser-only.
+const _webModules = {'files'};
 
 class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
   /// The household's modules as last read, or null before the first read and after a list that
@@ -81,6 +91,12 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
   /// The household a switch is moving to; the page is covered until the exchange answers.
   MyHousehold? _switching;
   bool _signingOut = false;
+
+  /// The web mount of each hosted module for this account and household.
+  final _mounts = <String, WebModuleMount>{};
+
+  /// Changes whenever a mount's mode or route changes, for Settings → Modules.
+  final _mountChanges = ValueNotifier<int>(0);
 
   @override
   void initState() {
@@ -102,26 +118,97 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
         if (route.isActive) navigator.removeRoute(route);
       });
     }
+    _retireMounts(notify: false, disposing: true);
+    _mountChanges.dispose();
     _modules.dispose();
     super.dispose();
+  }
+
+  /// What the app runs [module] as right now: web only while its bundle is mounted.
+  ModuleHostMode _hostModeOf(ModuleItem module) =>
+      _mounts[module.id]?.mode ?? ModuleHostMode.browser;
+
+  WebModuleMount _mountFor(String id) {
+    final existing = _mounts[id];
+    if (existing != null && !existing.retired) return existing;
+    return _mounts[id] = WebModuleMount(
+      moduleId: id,
+      session: widget.session,
+      httpClient: widget.httpClient,
+      webSession: widget.webSession,
+      loadHostPage: widget.loadHostPage!,
+      openLink: widget.openInBrowser,
+      onToast: _toast,
+      onAuthenticationFailure: _endSession,
+    )..addListener(_mountChanged);
+  }
+
+  /// Ends the mounts of [ids], or of every module, so their pages are blank and nothing they
+  /// still have in flight reaches the app. Only sign-out and a household switch clear the
+  /// cookie store; this does not.
+  void _retireMounts({
+    Set<String>? ids,
+    bool notify = true,
+    bool disposing = false,
+  }) {
+    // The messenger outlives each page. A file name must not follow the
+    // person into another household or onto the sign-in screen.
+    if (!disposing && (ids == null || ids.isNotEmpty)) {
+      ScaffoldMessenger.maybeOf(context)
+        ?..clearSnackBars()
+        ..removeCurrentSnackBar();
+    }
+    for (final id in [..._mounts.keys]) {
+      if (ids != null && !ids.contains(id)) continue;
+      final mount = _mounts.remove(id)!;
+      mount.removeListener(_mountChanged);
+      mount.retire(notify: false);
+    }
+    if (notify && mounted) _mountChanged();
+  }
+
+  void _mountChanged() {
+    if (!mounted) return;
+    if (SchedulerBinding.instance.schedulerPhase ==
+        SchedulerPhase.persistentCallbacks) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _mountChanged());
+      return;
+    }
+    _mountChanges.value++;
+    setState(() {});
+  }
+
+  /// Shows a message of a hosted module in the app's current messenger.
+  void _toast(String message, ToastKind kind) {
+    if (!mounted) return;
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    if (messenger == null || !messenger.mounted) return;
+    showStubeToast(
+      messenger,
+      message,
+      kind: StubeToastKind.values.byName(kind.name),
+    );
   }
 
   void _openModules() {
     final navigator = _navigator = Navigator.of(context);
     final route = MaterialPageRoute<void>(
-      builder: (context) => ValueListenableBuilder<List<ModuleItem>?>(
-        valueListenable: _modules,
-        builder: (context, modules, _) => Scaffold(
-          appBar: AppBar(title: const Text('Modules')),
-          body: modules == null
-              ? const StubeLoading()
-              : ModulesIndex(
-                  modules: modules,
-                  serverOrigin: widget.session.server.origin,
-                  hostModeOf: _hostModeOf,
-                  openInBrowser: widget.openInBrowser,
-                ),
-        ),
+      builder: (context) => ListenableBuilder(
+        listenable: Listenable.merge([_modules, _mountChanges]),
+        builder: (context, _) {
+          final modules = _modules.value;
+          return Scaffold(
+            appBar: AppBar(title: const Text('Modules')),
+            body: modules == null
+                ? const StubeLoading()
+                : ModulesIndex(
+                    modules: modules,
+                    serverOrigin: widget.session.server.origin,
+                    hostModeOf: _hostModeOf,
+                    openInBrowser: widget.openInBrowser,
+                  ),
+          );
+        },
       ),
     );
     _modulesRoute = route;
@@ -146,6 +233,7 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
   }
 
   Future<void> _endSession(AccountSession session) async {
+    _retireMounts();
     final custom = widget.onAuthenticationFailure;
     if (custom != null) return custom(session);
     final outcome = await widget.sessions.signOut(session);
@@ -196,6 +284,7 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
   Future<HouseholdSwitch> _switchHousehold(MyHousehold target) async {
     if (_switching != null) return HouseholdSwitch.failed;
     _generation++;
+    _retireMounts(notify: false);
     setState(() => _switching = target);
     HouseholdSwitch outcome;
     try {
@@ -253,6 +342,7 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
       return;
     }
     _closeModules();
+    _retireMounts(notify: false);
     _modules.value = null;
     setState(() => _problem = problem);
   }
@@ -272,6 +362,14 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
       open = found.first.id;
     }
     _modules.value = items;
+    // A module that is no longer a destination (turned off) leaves no web page behind.
+    _retireMounts(
+      ids: {
+        for (final id in _mounts.keys)
+          if (!found.any((m) => m.id == id)) id,
+      },
+      notify: false,
+    );
     setState(() {
       _problem = null;
       _open = open;
@@ -322,6 +420,7 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
       sessions: widget.sessions,
       onSignedOut: widget.onSignedOut,
       onSigningOutChanged: (busy) {
+        if (busy) _retireMounts(notify: false);
         setState(() => _signingOut = busy);
         if (busy) {
           _generation++;
@@ -352,18 +451,35 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
     // A bar needs two destinations; a household with no apps has only Settings to show.
     if (modules.isEmpty) return _coverDuringAccountChange(settings);
     final byId = {for (final module in items) module.id: module};
+    final covered = _signingOut || _switching != null;
+    bool hosted(ModuleDestination module) =>
+        widget.loadHostPage != null && _webModules.contains(module.id);
     final destinations = <StubeDestination>[
       for (final module in modules)
         StubeDestination(
           label: module.name,
           icon: module.icon,
-          page: ModuleBrowserLanding(
-            key: ValueKey<String>(module.id),
-            module: byId[module.id]!,
-            serverName: widget.session.server.info.name,
-            serverOrigin: widget.session.server.origin,
-            openInBrowser: widget.openInBrowser,
-          ),
+          // A hosted module's webview stays mounted while another destination is open.
+          keepAlive: hosted(module),
+          page: hosted(module)
+              ? covered
+                    ? const SizedBox.shrink()
+                    : HostedModulePage(
+                        key: ValueKey<String>(module.id),
+                        mount: _mountFor(module.id),
+                        module: byId[module.id]!,
+                        serverName: widget.session.server.info.name,
+                        serverOrigin: widget.session.server.origin,
+                        openInBrowser: widget.openInBrowser,
+                        onSignInAgain: widget.onSignInAgain,
+                      )
+              : ModuleBrowserLanding(
+                  key: ValueKey<String>(module.id),
+                  module: byId[module.id]!,
+                  serverName: widget.session.server.info.name,
+                  serverOrigin: widget.session.server.origin,
+                  openInBrowser: widget.openInBrowser,
+                ),
         ),
       StubeDestination(
         label: 'Settings',
@@ -387,6 +503,18 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
   Widget _coverDuringAccountChange(Widget page) {
     final target = _switching;
     final covered = _signingOut || target != null;
+    final mount = _mounts[_open];
+    return PopScope(
+      // Back inside hosted Files goes to the previous folder before it leaves Hub (task 25.6).
+      canPop: !(mount?.canGoBack ?? false),
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) unawaited(mount?.goBack());
+      },
+      child: _coverStack(page, target, covered),
+    );
+  }
+
+  Widget _coverStack(Widget page, MyHousehold? target, bool covered) {
     return Stack(
       children: <Widget>[
         Positioned.fill(
