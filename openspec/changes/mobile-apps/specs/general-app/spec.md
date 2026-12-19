@@ -353,6 +353,50 @@ On iOS, General SHALL accept `dev.stube.general:/open?url=<percent-encoded web U
 - **WHEN** the link arrives before the shell exists and is not taken within 60 seconds, or the person signs out or switches household first
 - **THEN** it is dropped and opens nothing
 
+### Requirement: A tapped HTTPS link for the signed-in server opens in the app on iOS
+
+On iOS, in a build associated with the signed-in server's own domain, General SHALL open a tapped `https://<host>/app/…` link in Files when the active account's server, household manifest and lookup confirm it, as a pasted link is opened, and SHALL hand every other `/app/…` link to the platform browser unchanged. The link SHALL never be fetched, followed, logged or turned into a Flutter route, and SHALL share nothing with the sign-in callback, which is handled first.
+
+#### Scenario: Tap while the app is closed
+
+- **WHEN** the person is signed in, the app is not running, and they tap `https://home.example.org/app/files/folder/stube:files:folder:0190…` for the signed-in server
+- **THEN** the app starts, waits for the household's modules, and shows that folder in the Files tab once the manifest and lookup confirm it
+
+#### Scenario: Tap while the app is open
+
+- **WHEN** the same link is tapped while Hub is running, whichever screen it shows
+- **THEN** Hub closes Settings screens above the tabs and shows the folder or file in Files
+
+#### Scenario: Page that Hub does not handle
+
+- **WHEN** the link is `https://home.example.org/app/photos/…`, a Files place the server does not declare, a link with a query, or the server's Files has no page Hub can run
+- **THEN** Hub opens that exact URL in the platform browser, sends no request to the server first, and does not take the link back if the system returns it within ten seconds
+
+#### Scenario: Link on another server
+
+- **WHEN** the link's host is not the signed-in server
+- **THEN** Hub opens it in the platform browser and does not read Files, its manifest or its objects
+
+#### Scenario: Files link Hub may not open
+
+- **WHEN** the session may not read Files, the household cannot see the object, Files is off, the lookup fails or the sign-in ended
+- **THEN** Hub tells the person why, leaves Files where it was and does not open the browser, so a refusal is never hidden by sending the link elsewhere
+
+#### Scenario: Link that is not a plain app link
+
+- **WHEN** the link carries user information, a port other than 443, a scheme other than `https`, whitespace or a control character, is over-long, or its path is not `/app` or under `/app/`
+- **THEN** Hub opens nothing, sends nothing anywhere and says the link is not one Hub can open, without repeating it
+
+#### Scenario: Sign-in callback
+
+- **WHEN** the system delivers the claimed sign-in callback
+- **THEN** only the sign-in attempt receives it, and the link intake never sees it
+
+#### Scenario: Stale or superseded link
+
+- **WHEN** the link arrives while nobody is signed in or before the shell exists and is not taken within 60 seconds, or the person signs out or switches household while it is checked
+- **THEN** it is dropped and opens nothing, in Files or in the browser
+
 ### Requirement: A pasted Files link opens in Files
 
 While the app hosts Files, Settings SHALL offer "Open a link", where the person pastes a canonical Files folder or file link of the signed-in server (`<public_url>/app/files/folder/<global id>` or `/file/<global id>`) and the app opens it in the Files page, but only after the manifest and the active household's lookup confirm it. The app SHALL read no clipboard and send the token to no address but its own server.

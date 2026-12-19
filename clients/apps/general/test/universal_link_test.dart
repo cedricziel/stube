@@ -3,7 +3,7 @@ import 'package:general/files_link.dart';
 import 'package:general/private_link.dart';
 import 'package:general/universal_link.dart';
 
-/// The `/app/…` link iOS hands over for an associated domain (mobile-apps task 26.1c): what is a
+/// The `/app/…` link iOS hands over for an associated domain (mobile-apps task 26.1f): what is a
 /// universal link at all, and where a link that Files did not open goes.
 void main() {
   const uuid = '0190aa00-0000-7000-8000-0000000000';
