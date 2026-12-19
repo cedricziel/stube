@@ -13,6 +13,7 @@ import UIKit
   func didInitializeImplicitFlutterEngine(_ engineBridge: FlutterImplicitEngineBridge) {
     GeneratedPluginRegistrant.register(with: engineBridge.pluginRegistry)
     registerBackupExclusion(messenger: engineBridge.applicationRegistrar.messenger())
+    PhotoSaveChannel.register(messenger: engineBridge.applicationRegistrar.messenger())
     AuthenticationMethodHandler.shared.register(
       messenger: engineBridge.applicationRegistrar.messenger()
     )

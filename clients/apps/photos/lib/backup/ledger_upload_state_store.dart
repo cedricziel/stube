@@ -45,14 +45,23 @@ abstract final class ItemKeyCodec {
 /// did not hash. A refusal throws; the uploader reports it as
 /// `stateUnavailable`.
 ///
+/// With a [generation], the store is bound to one scan of the row: it answers `load` only for
+/// that generation, refuses `save` for another ([LedgerRowReplaced]), and ignores `clear`
+/// for another, so a call that outlived a replacement of its source (an edit, even one that
+/// kept the bytes) neither reads, overwrites nor wipes the replacement's upload. The check
+/// runs inside the ledger transaction that writes.
+///
 /// Opening the ledger (file location, isolate or background executor, bundled
 /// SQLite on a device) is the app wiring's job and is not decided here.
 final class LedgerUploadStateStore implements UploadStateStore {
   /// A store for the resources of [deviceId] in [ledger].
-  LedgerUploadStateStore(this._ledger, this._deviceId);
+  LedgerUploadStateStore(this._ledger, this._deviceId, {this.generation});
 
   final BackupLedger _ledger;
   final String _deviceId;
+
+  /// The scan of the row this store is bound to, or null for any.
+  final AssetGeneration? generation;
 
   AssetKey _asset(String itemKey) {
     final key = ItemKeyCodec.decode(itemKey);
@@ -71,6 +80,7 @@ final class LedgerUploadStateStore implements UploadStateStore {
   Future<UploadState?> load(String itemKey) async {
     final row = await _ledger.asset(_asset(itemKey));
     if (row == null) return null;
+    if (generation != null && row.generation != generation) return null;
     final blake3 = row.blake3;
     final size = row.size;
     final idemKey = row.idemKey;
@@ -92,9 +102,10 @@ final class LedgerUploadStateStore implements UploadStateStore {
         size: state.size,
         idemKey: state.idempotencyKey,
         uploadUrl: state.uploadPath,
+        ifGeneration: generation,
       );
 
   @override
   Future<void> clear(String itemKey) async =>
-      _ledger.clearUploadState(_asset(itemKey));
+      _ledger.clearUploadState(_asset(itemKey), ifGeneration: generation);
 }

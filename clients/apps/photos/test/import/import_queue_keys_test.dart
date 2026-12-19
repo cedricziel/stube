@@ -68,7 +68,7 @@ void main() {
       await item(q);
       await q.recordHash('i1', blake3: hash, size: 42);
       await q.saveUploadState(
-        'i1',
+        'k0',
         blake3: hash,
         size: 42,
         key: 'up-1',
@@ -95,7 +95,7 @@ void main() {
       addTearDown(q.close);
       await q.recordHash('i1', blake3: hash, size: 42);
       await q.saveUploadState(
-        'i1',
+        'k0',
         blake3: hash,
         size: 42,
         key: 'up-1',
@@ -200,8 +200,8 @@ void main() {
         // Every other operation, repeated, leaves the add key alone.
         await q.recordHash('i1', blake3: hash, size: 42);
         await q.renameKeyFor('i1');
-        await q.clearUploadState('i1');
-        await q.saveUploadState('i1', blake3: hash, size: 42, key: 'up-2');
+        await q.clearUploadState('k0');
+        await q.saveUploadState('k0', blake3: hash, size: 42, key: 'up-2');
         await q.replaceCreateKey(
           'i1',
           body: CreateBody.fail,
@@ -222,7 +222,7 @@ void main() {
         // A retry of any kind keeps both create keys.
         await q.recordHash('i1', blake3: hash, size: 42);
         await q.renameKeyFor('i1');
-        await q.clearUploadState('i1');
+        await q.clearUploadState('k0');
         final same = (await q.item('i1'))!;
         expect(
           [same.createKey, same.createKeyRename],
