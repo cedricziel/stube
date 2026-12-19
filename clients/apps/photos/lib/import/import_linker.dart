@@ -206,6 +206,7 @@ final class _Run {
       from: 'linking',
       now: linker._now(),
       body: rename ? CreateBody.rename : CreateBody.fail,
+      expectName: item.displayName,
     );
     switch (claim.kind) {
       case SendClaimKind.stale:
@@ -230,7 +231,7 @@ final class _Run {
     final response = await files.createFile(
       CreateFileRequest(
         parent: folder,
-        name: item.displayName,
+        name: claim.name!,
         blob: blake3,
         mediaType: item.mediaType,
         onConflict: mode,
