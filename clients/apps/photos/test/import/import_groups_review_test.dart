@@ -1,3 +1,6 @@
+import 'dart:io';
+
+import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:photos/import/import_groups.dart';
 import 'package:photos/import/import_linker.dart';
@@ -68,6 +71,19 @@ void main() {
   }
 
   Future<ImportItemRow> row(String id) async => (await queue.item(id))!;
+
+  // Another run of the linker over [q], as a second engine pass would be.
+  ImportLinker linkerOn(ImportQueue q, FakeFilesLinks files) => ImportLinker(
+    queue: q,
+    files: files,
+    landing: LandingFolders(
+      queue: q,
+      files: FakeFiles()..adopt(FakeFilesLinks.landing, 'Shared to Stube'),
+      now: () => clock,
+    ),
+    now: () => clock,
+    jitter: () => 1,
+  );
 
   Future<void> sql(String statement) =>
       queue.database.customStatement(statement);
@@ -455,6 +471,129 @@ void main() {
       expect((await linker.link('one')).result, LinkResult.linked);
 
       expect(server.sent.last.body['on_conflict'], 'rename');
+    });
+  });
+
+  group('a create body is the stored one, whatever an older listing said', () {
+    // Every body sent under one key.
+    Map<String, Set<String>> bodiesByKey() {
+      final out = <String, Set<String>>{};
+      for (final sent in server.sent) {
+        out.putIfAbsent(sent.key, () => {}).add(sent.body.toString());
+      }
+      return out;
+    }
+
+    Future<Set<String>> stems() async => {
+      for (final id in ['still', 'motion'])
+        (await row(id)).displayName.replaceAll(RegExp(r'\.[A-Z]+$'), ''),
+    };
+
+    test('a_listing_that_says_free_cannot_send_an_old_name', () async {
+      await linkingPair();
+      final other = linkerOn(queue, server);
+      server.afterListing = () async {
+        server.afterListing = null;
+        // Another run lists after the name was taken, commits the suffix and
+        // claims the key; its answer is lost.
+        server.addFile('IMG_1.MOV', blake3: blake3Of(bytesOf(98)));
+        server.loseNextAnswer = true;
+        expect((await other.link('motion')).result, LinkResult.waiting);
+        clock = clock.add(const Duration(days: 1));
+      };
+
+      final out = await linker.link('motion');
+
+      expect(out.result, LinkResult.stale, reason: 'the plan is replanned');
+      expect(server.sent, hasLength(1), reason: 'the old name is not sent');
+      expect(bodiesByKey().values.every((b) => b.length == 1), isTrue);
+      expect((await row('motion')).displayName, 'IMG_1 (2).MOV');
+      expect((await row('still')).displayName, 'IMG_1 (2).HEIC');
+
+      // The next run goes on under the same key with the same body.
+      expect((await linker.link('motion')).result, LinkResult.linked);
+      expect((await linker.link('still')).result, LinkResult.linked);
+      expect(bodiesByKey().values.every((b) => b.length == 1), isTrue);
+      expect(await stems(), {'IMG_1 (2)'});
+      expect(
+        {for (final n in server.nodes.values) n.name}
+            .where((n) => n.startsWith('IMG_1 (2)')),
+        hasLength(2),
+      );
+    });
+
+    test('a_name_that_changed_after_the_read_is_not_sent', () async {
+      await linkingPair();
+      final read = await row('motion');
+      final identity = await queue.identity('motion');
+      await queue.database.customStatement(
+        "UPDATE import_item SET display_name = 'IMG_1 (2).MOV' "
+        "WHERE id = 'motion'",
+      );
+
+      final claim = await queue.claimStep(
+        'motion',
+        identity: identity,
+        from: 'linking',
+        now: clock,
+        body: CreateBody.fail,
+        expectName: read.displayName,
+      );
+
+      expect(claim.kind, SendClaimKind.stale);
+      expect((await row('motion')).createParent, isNull, reason: 'no claim');
+      // The claim that goes names the stored name.
+      final go = await queue.claimStep(
+        'motion',
+        identity: identity,
+        from: 'linking',
+        now: clock,
+        body: CreateBody.fail,
+        expectName: 'IMG_1 (2).MOV',
+      );
+      expect((go.kind, go.name), (SendClaimKind.go, 'IMG_1 (2).MOV'));
+    });
+
+    test('a_restart_sends_the_same_body_under_the_same_key', () async {
+      final dir = Directory.systemTemp.createTempSync('name-race-');
+      addTearDown(() => dir.deleteSync(recursive: true));
+      final file = File('${dir.path}/queue.db');
+      await queue.close();
+      queue = await openQueue(executor: NativeDatabase(file));
+      await batch(queue);
+      await queue.recordLandingFolder(
+        owner: ada,
+        householdId: 'h1',
+        folderId: FakeFilesLinks.landing,
+        name: 'Shared to Stube',
+        now: t0,
+      );
+      await queue.useLandingFolder(
+        'b1',
+        folderId: FakeFilesLinks.landing,
+        verifiedAt: t0,
+      );
+      await linkingPair();
+      server.addFile('IMG_1.MOV', blake3: blake3Of(bytesOf(98)));
+      server.loseNextAnswer = true;
+      expect(
+        (await linkerOn(queue, server).link('motion')).result,
+        LinkResult.waiting,
+      );
+      final first = server.sent.single;
+      await queue.close();
+
+      queue = await openQueue(executor: NativeDatabase(file));
+      clock = clock.add(const Duration(days: 1));
+      final again = linkerOn(queue, server);
+      expect((await again.link('motion')).result, LinkResult.linked);
+      expect((await again.link('still')).result, LinkResult.linked);
+
+      expect(server.sent[1].key, first.key);
+      expect(server.sent[1].body.toString(), first.body.toString());
+      expect(first.body['name'], 'IMG_1 (2).MOV');
+      expect(await stems(), {'IMG_1 (2)'});
+      expect(bodiesByKey().values.every((b) => b.length == 1), isTrue);
     });
   });
 

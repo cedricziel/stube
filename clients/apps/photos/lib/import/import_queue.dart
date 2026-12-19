@@ -182,6 +182,7 @@ final class SendClaim {
   const SendClaim._(
     this.kind, {
     this.key,
+    this.name,
     this.reason,
     this.retryAt,
     this.oldParent,
@@ -192,6 +193,12 @@ final class SendClaim {
 
   /// The idempotency key to send under, for [SendClaimKind.go] of a create.
   final String? key;
+
+  /// The file name the create body carries, for [SendClaimKind.go] of a create:
+  /// the name stored for the item as the claim transaction read it. A body is
+  /// built from this and nothing read earlier, so the body of a key is always
+  /// the stored one.
+  final String? name;
 
   /// The named cause, when blocked or waiting.
   final String? reason;
@@ -1027,17 +1034,23 @@ final class ImportQueue {
   /// key when the body needs one. Every request of a step, follow-ups included,
   /// is claimed again. With [peek] it only says whether the request would go
   /// and writes nothing.
+  ///
+  /// A create is claimed for the name the step planned with ([expectName]): when
+  /// the stored name differs (another run committed a new group suffix after the
+  /// step read the item) the plan is stale and nothing is sent.
   Future<SendClaim> claimStep(
     String itemId, {
     required StepIdentity identity,
     required String from,
     required DateTime now,
     CreateBody? body,
+    String? expectName,
     bool peek = false,
   }) => _tx(() async {
     final row = await _requireItem(itemId);
     final owner = await batch(row.batchId);
-    if (!_sameItem(row, owner, identity)) {
+    if (!_sameItem(row, owner, identity) ||
+        (body != null && expectName != null && row.displayName != expectName)) {
       return const SendClaim._(SendClaimKind.stale);
     }
     if (row.state != from) return const SendClaim._(SendClaimKind.notDue);
@@ -1120,7 +1133,7 @@ final class ImportQueue {
         ImportItemsCompanion(createParent: Value(identity.folder)),
       );
     }
-    return SendClaim._(SendClaimKind.go, key: key);
+    return SendClaim._(SendClaimKind.go, key: key, name: row.displayName);
   });
 
   /// The landing folder changed after [oldParent] got a create of [itemId] and
