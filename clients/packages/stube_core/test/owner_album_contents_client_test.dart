@@ -94,6 +94,28 @@ void main() {
     }
   });
 
+  test('add_to_album_rejects_another_photos_result', () async {
+    final contents = client(
+      MockClient(
+        (_) async => http.Response(
+          jsonEncode({
+            'added': ['stube:photos:asset:$albumUuid'],
+            'skipped': <Object>[],
+          }),
+          200,
+          headers: {'content-type': 'application/json'},
+        ),
+      ),
+    );
+    await expectLater(
+      contents.addPhotoToAlbum(
+        globalAlbumId,
+        'stube:photos:asset:$localAssetUuid',
+      ),
+      throwsFormatException,
+    );
+  });
+
   test('owner_album_pages_and_thumbnails_use_active_session', () async {
     final requests = <http.Request>[];
     const assetUuid = '018f0f3e-8b2a-7c11-9a4d-6d10a2b3c4d5';
