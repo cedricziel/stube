@@ -447,6 +447,22 @@ void main() {
     expect((await row(k)).status, 'linking');
   });
 
+  test(
+    'a_full_store_at_the_link_pauses_with_its_scope_and_keeps_the_row',
+    () async {
+      final k = await seed();
+      linker.answers.add(const LinkStorageFull(StorageScope.instance));
+
+      final outcome = await pipeline().upload(k);
+
+      expect(outcome, isA<ItemStorageFull>());
+      expect((outcome as ItemStorageFull).scope, StorageScope.instance);
+      expect(outcome.recheckAfter, const Duration(hours: 6));
+      expect((await row(k)).status, 'linking');
+      expect(copies.fileFor(k, _hash).existsSync(), isTrue);
+    },
+  );
+
   test('a_refusal_pauses_the_backup_and_keeps_the_item_and_its_copy', () async {
     final k = await seed();
     server.failCreation('key-1', 403, 'urn:stube:problem:forbidden');

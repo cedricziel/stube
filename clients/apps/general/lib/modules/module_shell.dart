@@ -4,8 +4,14 @@ import 'package:flutter/scheduler.dart' show SchedulerBinding, SchedulerPhase;
 import 'package:http/http.dart' as http;
 import 'package:material_ui/material_ui.dart';
 import 'package:stube_core/stube_core.dart';
+import 'package:stube_core/upload.dart' show accountUploader, uploadHttpClient;
 import 'package:stube_module/module_web_view.dart'
-    show HostPageAssets, ModuleProgressSink, ModuleProgressStore, ToastKind;
+    show
+        HostPageAssets,
+        ModuleProgressSink,
+        ModuleProgressStore,
+        ToastKind,
+        UiManifestClient;
 import 'package:stube_module/stube_module.dart' show SaveDialog;
 import 'package:stube_ui/stube_ui.dart';
 
@@ -17,6 +23,11 @@ import '../modules_index.dart';
 import '../open_link_page.dart';
 import '../private_link.dart';
 import '../shared_link.dart';
+import '../sharing/share_review.dart';
+import '../sharing/share_review_page.dart';
+import '../sharing/share_upload.dart';
+import '../sharing/shared_files.dart';
+import '../sharing/shared_uploads_host.dart';
 import '../signed_in_page.dart';
 import '../universal_link.dart';
 import '../web_session_cleanup.dart';
@@ -46,6 +57,9 @@ class ModuleShell extends StatefulWidget {
     this.loadHostPage,
     this.incomingLinks,
     this.sharedLinks,
+    this.sharedFiles,
+    this.sharedUploads,
+    this.shareUpload,
     this.saveDialog,
     super.key,
   });
@@ -87,6 +101,16 @@ class ModuleShell extends StatefulWidget {
   /// knows the household's modules, and forgets it when the account or household changes.
   final SharedLinkInbox? sharedLinks;
 
+  /// Where PDFs shared to the app wait (task 26.2). The shell reviews one once it knows the
+  /// household's modules, and cancels it, with every copy, when the account or household changes.
+  final SharedFilesInbox? sharedFiles;
+
+  /// The host that takes a finished share's uploads; with none, no share is reviewed.
+  final SharedUploadsHost? sharedUploads;
+
+  /// Uploads one shared file; the account's resumable uploader when null. A test passes its own.
+  final UploadFile? shareUpload;
+
   /// Where a hosted module saves a downloaded file; null leaves `ctx.objects.save` unavailable.
   final SaveDialog? saveDialog;
 
@@ -118,6 +142,13 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
   String? _sharedText;
   bool _refreshPending = false;
 
+  /// Shared files taken from the inbox that wait for the household's modules; never kept across a
+  /// household switch, a sign-out or a list that cannot be read.
+  SharedFilesOffer? _filesOffer;
+  Route<void>? _shareRoute;
+  ShareReview? _share;
+  int _shareRun = 0;
+
   /// The household a switch is moving to; the page is covered until the exchange answers.
   MyHousehold? _switching;
   bool _signingOut = false;
@@ -145,6 +176,8 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
     unawaited(_refresh());
     widget.sharedLinks?.addListener(_takeShared);
     _takeShared();
+    widget.sharedFiles?.addListener(_takeSharedFiles);
+    _takeSharedFiles();
   }
 
   @override
@@ -153,11 +186,13 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
     widget.incomingLinks?.removeListener(_linksChanged);
     _modules.removeListener(_linksChanged);
     widget.sharedLinks?.removeListener(_takeShared);
+    widget.sharedFiles?.removeListener(_takeSharedFiles);
     _intakeRun++;
     _sharedText = null;
+    _dropShares();
     _generation++;
     final navigator = _navigator;
-    for (final route in [_modulesRoute, _linkRoute]) {
+    for (final route in [_modulesRoute, _linkRoute, _shareRoute]) {
       if (route == null || navigator == null) continue;
       // The tree is locked while this runs; take the screen off right after.
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -473,6 +508,25 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
     widget.incomingLinks?.clear();
     _sharedText = null;
     widget.sharedLinks?.clear();
+    _dropShares();
+  }
+
+  /// Cancels every shared file that waits, is under review or is being uploaded, and deletes every
+  /// copy: the household or account it was meant for is going away.
+  void _dropShares() {
+    _shareRun++;
+    final waiting = _filesOffer;
+    _filesOffer = null;
+    if (waiting != null) unawaited(waiting.source.discard());
+    widget.sharedFiles?.clear();
+    final review = _share;
+    final route = _shareRoute;
+    _share = null;
+    _shareRoute = null;
+    if (review != null) unawaited(review.cancel());
+    if (route != null && route.isActive && mounted) {
+      _navigator?.removeRoute(route);
+    }
   }
 
   /// Takes what was shared to the app and shows it as soon as the household's modules are known.
@@ -510,6 +564,105 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
       return;
     }
     _openLink(sharedText: text);
+  }
+
+  /// Takes the files shared to the app and reviews them as soon as the household's modules are
+  /// known (task 26.2d).
+  void _takeSharedFiles() {
+    final offer = widget.sharedFiles?.take();
+    if (offer == null) return;
+    final earlier = _filesOffer;
+    if (earlier != null) unawaited(earlier.source.discard());
+    _filesOffer = offer;
+    _deliverSharedFiles();
+  }
+
+  /// Opens the review of the shared files. It waits for the first list of modules, and is
+  /// dropped, never kept, when the account is being changed or no host takes uploads.
+  void _deliverSharedFiles() {
+    final offer = _filesOffer;
+    if (offer == null) return;
+    if (!mounted || _signingOut || _switching != null) {
+      _dropShares();
+      return;
+    }
+    if (_modules.value == null) {
+      // Wait for a read that is running; with none, the list cannot be read and nothing is kept.
+      if (!_refreshPending) _dropShares();
+      return;
+    }
+    _filesOffer = null;
+    final host = widget.sharedUploads;
+    final household = widget.session.tokens.household;
+    if (host == null || household == null) {
+      unawaited(offer.source.discard());
+      return;
+    }
+    _openShare(offer, host, household);
+  }
+
+  /// Shows the review of [offer]. Its answers belong to this screen: closing it, for any reason,
+  /// cancels a running upload and deletes every copy, and a newer share replaces it.
+  void _openShare(
+    SharedFilesOffer offer,
+    SharedUploadsHost host,
+    String household,
+  ) {
+    final navigator = _navigator = Navigator.of(context);
+    final earlier = _share;
+    final earlierRoute = _shareRoute;
+    _shareRun++;
+    final run = _shareRun;
+    _share = null;
+    _shareRoute = null;
+    if (earlier != null) unawaited(earlier.cancel());
+    if (earlierRoute != null && earlierRoute.isActive) {
+      navigator.removeRoute(earlierRoute);
+    }
+    bool current() =>
+        mounted &&
+        run == _shareRun &&
+        !_signingOut &&
+        _switching == null &&
+        widget.session.tokens.household == household;
+    final client = widget.shareUpload == null ? uploadHttpClient() : null;
+    final review = ShareReview(
+      offer: offer,
+      householdId: household,
+      readManifest: () => UiManifestClient.forSession(
+        widget.session,
+        httpClient: widget.httpClient,
+        isCurrent: current,
+      ).read(),
+      host: host,
+      uploader:
+          widget.shareUpload ??
+          accountUploader(
+            session: widget.session,
+            httpClient: client!,
+            isCurrent: current,
+            onAuthenticationFailure: _endSession,
+          ).upload,
+      isCurrent: current,
+    );
+    final route = MaterialPageRoute<void>(
+      builder: (context) => ShareReviewPage(
+        review: review,
+        serverHost: widget.session.server.origin.host,
+      ),
+    );
+    _share = review;
+    _shareRoute = route;
+    unawaited(
+      navigator.push(route).whenComplete(() {
+        client?.close();
+        if (_shareRoute == route) {
+          _shareRoute = null;
+          _share = null;
+          _shareRun++;
+        }
+      }),
+    );
   }
 
   /// Shows [path] in the Files page and selects it; false when Files is no longer a destination
@@ -654,6 +807,7 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
     _retireMounts(notify: false);
     _modules.value = null;
     _sharedText = null;
+    _dropShares();
     setState(() => _problem = problem);
   }
 
@@ -689,6 +843,7 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
           .showSnackBar(SnackBar(content: Text('$turnedOff was turned off')));
     }
     _deliverShared();
+    _deliverSharedFiles();
   }
 
   @override

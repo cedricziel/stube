@@ -1,0 +1,248 @@
+import 'dart:convert';
+
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+import 'package:stube_api/stube_api.dart' show StubeClient;
+import 'package:stube_core/stube_core.dart';
+import 'package:test/test.dart';
+
+const _folder = 'stube:files:folder:00000000-0000-4000-8000-000000000001';
+const _file = 'stube:files:file:00000000-0000-4000-8000-000000000002';
+const _hash =
+    '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef';
+
+Map<String, Object?> _node({
+  String id = _file,
+  String kind = 'file',
+  Object? name = 'IMG_1.jpg',
+  Object? parent = _folder,
+  bool withParent = true,
+  Object? blake3 = _hash,
+}) => {
+  'id': id,
+  'kind': kind,
+  'name': name,
+  if (withParent) 'parent': parent,
+  'blake3': blake3,
+};
+
+void main() {
+  final seen = <http.Request>[];
+  late Object? answer;
+  var status = 200;
+
+  FilesBackupClient client() => FilesBackupClient(
+    StubeClient(
+      baseUrl: Uri.parse('https://home.example.org'),
+      bearerToken: () => 'tok',
+      httpClient: MockClient((request) async {
+        seen.add(request);
+        return http.Response(
+          jsonEncode(answer),
+          status,
+          headers: {
+            'content-type': status >= 400
+                ? 'application/problem+json'
+                : 'application/json',
+          },
+        );
+      }),
+    ),
+  );
+
+  setUp(() {
+    seen.clear();
+    status = 200;
+    answer = _node();
+  });
+
+  test(
+    'ensure_home_folder_asks_for_a_path_below_home_and_reads_the_folder',
+    () async {
+      answer = _node(
+        id: _folder,
+        kind: 'folder',
+        name: 'Pixel 8',
+        parent: null,
+        blake3: null,
+      );
+
+      final folder = await client().ensureHomeFolder('Photos/Pixel 8');
+
+      expect(folder.id, _folder);
+      expect(folder.kind, 'folder');
+      expect(seen.single.method, 'POST');
+      expect(seen.single.url.path, '/api/files/v1/folders');
+      expect(jsonDecode(seen.single.body), {
+        'space': 'home',
+        'path': 'Photos/Pixel 8',
+        'ensure': true,
+      });
+    },
+  );
+
+  test('create_file_sends_the_body_and_the_key_it_is_given', () async {
+    status = 201;
+
+    final file = await client().createFile(
+      parent: _folder,
+      name: 'IMG_1.jpg',
+      blob: _hash,
+      onConflict: 'fail',
+      modifiedAt: DateTime.utc(2026, 2, 3, 4, 5, 6),
+      idempotencyKey: 'k-1',
+    );
+
+    expect(file.id, _file);
+    expect(file.parent, _folder);
+    expect(file.blake3, _hash);
+    expect(seen.single.url.path, '/api/files/v1/files');
+    expect(seen.single.headers['idempotency-key'], '"k-1"');
+    expect(jsonDecode(seen.single.body), {
+      'parent': _folder,
+      'name': 'IMG_1.jpg',
+      'blob': _hash,
+      'on_conflict': 'fail',
+      'modified_at': '2026-02-03T04:05:06.000Z',
+    });
+  });
+
+  test('get_node_asks_by_the_uuid_of_a_files_id', () async {
+    final node = await client().getNode(_file);
+
+    expect(node.id, _file);
+    expect(seen.single.method, 'GET');
+    expect(
+      seen.single.url.path,
+      '/api/files/v1/nodes/00000000-0000-4000-8000-000000000002',
+    );
+  });
+
+  test(
+    'get_node_refuses_an_id_that_is_not_a_files_node_before_any_request',
+    () async {
+      for (final id in [
+        'IMG_1.jpg',
+        '00000000-0000-4000-8000-000000000002',
+        'stube:photos:asset:00000000-0000-4000-8000-000000000002',
+        'stube:files:file:../../x',
+      ]) {
+        await expectLater(client().getNode(id), throwsArgumentError);
+      }
+      expect(seen, isEmpty);
+    },
+  );
+
+  test('a_node_answered_under_another_id_is_malformed', () async {
+    answer = _node(id: 'stube:files:file:00000000-0000-4000-8000-0000000000ff');
+
+    await expectLater(
+      client().getNode(_file),
+      throwsA(isA<FilesAnswerMalformed>()),
+    );
+  });
+
+  group('an answer that is not a node', () {
+    final bad = <String, Object?>{
+      'null': null,
+      'a_list': [1],
+      'no_id': {'kind': 'file', 'name': 'x'},
+      'an_id_of_another_module': _node(
+        id: 'stube:photos:asset:00000000-0000-4000-8000-000000000002',
+      ),
+      'a_kind_that_does_not_match_its_id': _node(kind: 'folder'),
+      'an_unknown_kind': _node(
+        id: 'stube:files:mount:00000000-0000-4000-8000-000000000002',
+        kind: 'mount',
+      ),
+      'an_id_with_upper_case_hex': _node(
+        id: 'stube:files:file:0000000A-0000-4000-8000-000000000002',
+      ),
+      'a_name_that_is_not_text': _node(name: 7),
+      'an_empty_name': _node(name: ''),
+      'a_parent_that_is_not_text': _node(parent: 7),
+      'a_hash_that_is_not_text': _node(blake3: 7),
+    };
+    for (final entry in bad.entries) {
+      test('${entry.key}_is_malformed', () async {
+        status = 201;
+        answer = entry.value;
+
+        await expectLater(
+          client().createFile(
+            parent: _folder,
+            name: 'IMG_1.jpg',
+            blob: _hash,
+            onConflict: 'fail',
+            modifiedAt: DateTime.utc(2026),
+            idempotencyKey: 'k',
+          ),
+          throwsA(isA<FilesAnswerMalformed>()),
+        );
+      });
+    }
+
+    test('a_file_for_a_folder_request_and_a_folder_for_a_file_request_are_malformed', () async {
+      await expectLater(
+        client().ensureHomeFolder('Photos/Pixel 8'),
+        throwsA(isA<FilesAnswerMalformed>()),
+      );
+      answer = _node(id: _folder, kind: 'folder');
+      await expectLater(
+        client().createFile(
+          parent: _folder,
+          name: 'IMG_1.jpg',
+          blob: _hash,
+          onConflict: 'fail',
+          modifiedAt: DateTime.utc(2026),
+          idempotencyKey: 'k',
+        ),
+        throwsA(isA<FilesAnswerMalformed>()),
+      );
+    });
+  });
+
+  test(
+    'a_node_without_a_parent_member_is_told_from_one_with_a_null_parent',
+    () async {
+      answer = _node(withParent: false);
+      final without = await client().getNode(_file);
+      answer = _node(parent: null);
+      final invisible = await client().getNode(_file);
+
+      expect(without.hasParent, isFalse);
+      expect(invisible.hasParent, isTrue);
+      expect(invisible.parent, isNull);
+    },
+  );
+
+  test('a_problem_keeps_its_type_and_extensions', () async {
+    status = 409;
+    answer = {
+      'type': 'urn:stube:problem:files:name-conflict',
+      'title': 't',
+      'status': 409,
+      'existing': _file,
+    };
+
+    await expectLater(
+      client().createFile(
+        parent: _folder,
+        name: 'IMG_1.jpg',
+        blob: _hash,
+        onConflict: 'fail',
+        modifiedAt: DateTime.utc(2026),
+        idempotencyKey: 'k',
+      ),
+      throwsA(
+        isA<StubeProblem>()
+            .having(
+              (p) => p.type,
+              'type',
+              'urn:stube:problem:files:name-conflict',
+            )
+            .having((p) => p.extensions['existing'], 'existing', _file),
+      ),
+    );
+  });
+}

@@ -594,19 +594,39 @@ When the account belongs to more than one household, the General app SHALL show 
 
 ### Requirement: Android share intents reach modules
 
-On Android the General app SHALL receive `ACTION_SEND` and `ACTION_SEND_MULTIPLE` for the MIME types in the enabled modules' `share_targets`, let the person choose the module when several match, upload shared files through the resumable upload client, and open the module's share target route with the shared items.
+On Android the General app SHALL receive `ACTION_SEND` and `ACTION_SEND_MULTIPLE` of `application/pdf` (the only file type its filter and intake name), let the person review the share and choose an eligible module, upload each file once through the resumable upload client and hand the completed uploads, never bytes or paths, to a host that can take them. Eligible means enabled, authorized, matching every type in `surface.share_targets`, with the route in `surface.routes`.
 
 #### Scenario: Share a PDF into Files
 
-- **WHEN** the person shares a PDF from another app to Stube and only files declares `application/pdf`
-- **THEN** the app uploads the PDF and opens the files share target route, where the person picks the folder
+- **WHEN** the person shares a PDF from another app to Stube and only files declares `application/pdf`, then reviews the share and chooses Send
+- **THEN** the app uploads the PDF once and hands the completed upload to the files share target route, where the person picks the folder
+
+#### Scenario: Nothing is read or sent before the review
+
+- **WHEN** a share arrives
+- **THEN** only `content:` streams the sender granted are kept, in memory and unread, the review names the household, the server, the files and the eligible modules, and nothing is copied or uploaded until the person chooses Send, choosing the module themselves when several are eligible
+
+#### Scenario: Files are copied once and uploaded once
+
+- **WHEN** the person chooses Send
+- **THEN** each file is copied once into the app's private cache, uploaded once and its copy deleted, and the module's share route is opened only through a host that says it can take completed uploads; with no such host the filter stays off and a share that arrives anyway is dropped before it is read
 
 #### Scenario: Share with no matching module
 
-- **WHEN** a shared MIME type matches no enabled module
+- **WHEN** a shared MIME type matches no enabled, authorized module
 - **THEN** the app shows "No module accepts this type" and uploads nothing
 
 #### Scenario: Upload rejected for quota
 
 - **WHEN** the shared file's upload answers 507 `urn:stube:problem:insufficient-storage`
-- **THEN** the app shows the problem title with the exhausted scope and does not open the module
+- **THEN** the app words the exhausted scope itself (the upload client keeps no server text), stays on the review and does not open the module
+
+#### Scenario: The share is dropped when the account or household changes
+
+- **WHEN** the person cancels, signs out or switches household while a share is waiting, copying or uploading
+- **THEN** the upload is cancelled, every private copy is deleted and the share does not reappear
+
+#### Scenario: An untrusted share is never read
+
+- **WHEN** an intent carries a `file:` address, a stream of the app's own package, another type, or an action other than the two above
+- **THEN** it is ignored and no file, name or address of it is read, logged or shown
