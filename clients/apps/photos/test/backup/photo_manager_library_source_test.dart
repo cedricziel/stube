@@ -43,6 +43,7 @@ void main() {
       ];
       final offenders = <String>[];
       var requests = 0;
+      var settingsCalls = 0;
       for (final file in Directory('lib').listSync(recursive: true)) {
         if (file is! File || !file.path.endsWith('.dart')) continue;
         // Comments may name what the code must not call.
@@ -54,6 +55,9 @@ void main() {
           if (!text.contains(call)) continue;
           if (call == 'requestPermissionExtend' && file.path == requester) {
             requests++;
+          } else if (call == 'openSetting' && file.path == requester) {
+            // The settings page is not a prompt; it is opened by one call, here.
+            settingsCalls += call.allMatches(text).length;
           } else {
             offenders.add('${file.path}: $call');
           }
@@ -61,19 +65,25 @@ void main() {
       }
       expect(offenders, isEmpty);
       expect(requests, 1);
+      expect(settingsCalls, 1);
     });
 
     test('the_request_is_made_only_after_the_explanation', () {
-      // `requestAfterExplanation` is defined once and called once, by the dialog that
-      // explains first and returns early on "Not now".
-      var mentions = 0;
+      // `requestAfterExplanation` is defined once and called by exactly two screens' own
+      // explanations: the dialog that returns early on "Not now", and the onboarding flow's
+      // adapter, which the flow calls only after "Allow access" under its own explanation.
+      final mentions = <String, int>{};
       for (final file in Directory('lib').listSync(recursive: true)) {
         if (file is! File || !file.path.endsWith('.dart')) continue;
-        mentions += 'requestAfterExplanation('
+        final count = 'requestAfterExplanation('
             .allMatches(file.readAsStringSync())
             .length;
+        if (count > 0) mentions[file.path] = count;
       }
-      expect(mentions, 2);
+      expect(mentions, {
+        'lib/backup/backup_access_request.dart': 2,
+        'lib/photos_backup_onboarding_library.dart': 1,
+      });
     });
   });
 
