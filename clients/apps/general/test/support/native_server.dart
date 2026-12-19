@@ -46,6 +46,9 @@ class NativeServer extends http.BaseClient {
   /// Answers every month read of the library only once this completes.
   Completer<void>? holdMonths;
 
+  List<int>? preview;
+  int originalStatus = 200;
+
   /// Every request with the household its token was bound to.
   final requests = <({String method, String path, String? household})>[];
 
@@ -146,6 +149,20 @@ class NativeServer extends http.BaseClient {
           },
         ],
       }, request);
+    }
+    final photo = preview;
+    final asset = '/api/photos/v1/assets/${photosAsset.split(':').last}';
+    if (photo != null &&
+        (path == '$asset/thumbnail/preview' || path == '$asset/original')) {
+      if (path == '$asset/original' && originalStatus != 200) {
+        return _problem(originalStatus, request);
+      }
+      return http.StreamedResponse(
+        Stream.value(photo),
+        200,
+        request: request,
+        headers: {'content-type': 'image/png'},
+      );
     }
     return households.client.send(request);
   }

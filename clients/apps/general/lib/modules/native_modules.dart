@@ -17,4 +17,5 @@ NativeModule _photos({
   session: session,
   httpClient: httpClient,
   onSignInAgain: onSignInAgain,
+  sendCopy: PhotosSendCopyService(sharer: const SharePlusCopySharer()),
 );
