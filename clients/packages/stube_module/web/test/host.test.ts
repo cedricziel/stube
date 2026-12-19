@@ -1,10 +1,12 @@
 import contractSource from "../../../../../web/packages/sdk/src/contract.ts?raw";
+import appAnswer from "../../test/fixtures/uploads_take_reply.json?raw";
 import { assertHostConformance } from "@stube/sdk/testing";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   BridgeUnavailableError,
   createTransport,
   isModulePath,
+  readUploadClaims,
   satisfiesContract,
   startHost,
 } from "../../assets/host/host.js";
@@ -474,6 +476,18 @@ describe("host page", () => {
       expect(methods.indexOf("session.verify")).toBeLessThan(methods.indexOf("uploads.take"));
       expect(run.sent("uploads.take")).toHaveLength(1);
       expect(run.sent("uploads.take")[0]!.args).toEqual({});
+    });
+
+    it("the_answer_the_app_sends_is_the_shape_the_page_reads", async () => {
+      // `module_web_view_uploads_test.dart` asserts the app's reply equals this file.
+      const answer = JSON.parse(appAnswer) as { uploads: unknown[] };
+      expect(readUploadClaims(answer.uploads)).toEqual(answer.uploads);
+
+      const run = await mountFiles({
+        config: { route: "/save", intent: PENDING },
+        answers: { "uploads.take": { result: answer } },
+      });
+      expect(run.ctx.intent).toEqual({ kind: "share", uploads: answer.uploads });
     });
 
     it("without_a_pending_share_nothing_is_asked_and_the_intent_stays_empty", async () => {

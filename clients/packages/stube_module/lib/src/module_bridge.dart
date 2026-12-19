@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'contract.dart';
 import 'module_routes.dart';
 import 'object_opener.dart';
+import 'upload_claims.dart';
 
 /// The name of the JavaScript channel the host page posts to.
 const bridgeChannelName = 'StubeBridge';
@@ -18,6 +19,8 @@ const pageFailureCodes = {
   'session-unverified',
   'session-mismatch',
   'mount-failed',
+  'uploads-denied',
+  'uploads-stale',
 };
 
 /// The longest toast message the app shows.
@@ -58,6 +61,7 @@ final class ModuleBridgeHandlers {
     this.onOpenObject,
     this.onSaveObject,
     this.onProgress,
+    this.onTakeUploads,
   });
 
   /// Whether the web session the page read from `GET /bff/session` belongs to
@@ -114,6 +118,17 @@ final class ModuleBridgeHandlers {
   /// the module ended the task (task 24.3b.2). Only a verified page's reports
   /// arrive.
   final void Function(String taskId, TaskProgress? state)? onProgress;
+
+  /// `uploads.take`: the claims of the share this page was mounted for, handed
+  /// over once (A17). The bridge asks only after the session is verified, before
+  /// the module is ready and once per page; the callback decides whether these
+  /// claims are for this page, account, household and module and whether they
+  /// are still usable.
+  ///
+  /// Throws [UploadsRefused] to answer `denied` or `stale`; any other failure
+  /// answers `failed`. A null callback answers `unavailable`, so a page never
+  /// believes it has claims.
+  final List<UploadClaim> Function()? onTakeUploads;
 }
 
 /// The app's end of the `StubeBridge` channel for one module.
@@ -151,6 +166,7 @@ final class ModuleBridge {
   var _ready = false;
   final _tasks = <String>{};
   var _saving = false;
+  var _uploadsAsked = false;
 
   /// Calls the app refused as `unavailable`, by method, since the page loaded.
   Map<String, int> get unavailable => Map.unmodifiable(_unavailable);
@@ -352,6 +368,27 @@ final class ModuleBridge {
           throw const _Refusal('out-of-order', 'The module is not mounted');
         }
         return _saveObject(save, _objectIdOf(args['object']));
+      case 'uploads.take':
+        final take = _window(_handlers.onTakeUploads, method);
+        if (!_verified || _ready || _uploadsAsked) {
+          throw const _Refusal(
+            'out-of-order',
+            'The claims are taken once, before the module mounts',
+          );
+        }
+        _uploadsAsked = true;
+        try {
+          return {
+            'uploads': [for (final claim in take()) claim.toJson()],
+          };
+        } on UploadsRefused catch (refused) {
+          throw _Refusal(
+            refused.refusal.name,
+            refused.refusal == UploadsRefusal.stale
+                ? 'The shared files can no longer be claimed'
+                : 'There are no shared files for this page',
+          );
+        }
       case 'progress':
         final report = _window(_handlers.onProgress, method);
         if (!_verified) {
