@@ -10,6 +10,7 @@ import { createApi } from "./api.ts";
 import { createModuleContext, type ModuleServices } from "./context.ts";
 import { createObjects } from "./objects.ts";
 import { createReauth, type ReauthRequest } from "./reauth.ts";
+import { Progress } from "./progress.ts";
 import { createServices, type ShellTheme } from "./services.ts";
 import { Toasts } from "./toasts.ts";
 import { Windows } from "./windows.ts";
@@ -60,6 +61,8 @@ export interface ShellAppearance extends AppearanceAccess {
 export interface Shell {
   readonly windows: Windows;
   readonly toasts: Toasts;
+  /** The tasks modules report through `ctx.progress`. */
+  readonly progress: Progress;
   readonly account: Account;
   readonly appearance: ShellAppearance;
   /** The re-authentication question waiting for an answer, if any. */
@@ -82,6 +85,7 @@ export interface Shell {
 
 export function createShell(booted: Booted, env: ShellEnv): Shell {
   const toasts = new Toasts();
+  const progress = new Progress();
   const windows = new Windows({
     area: env.area,
     compact: env.compact,
@@ -162,6 +166,7 @@ export function createShell(booted: Booted, env: ShellEnv): Shell {
     objects,
     openModule,
     toasts,
+    progress,
     theme: env.theme.state,
     locale: env.locale,
     timeZone: env.timeZone,
@@ -197,6 +202,7 @@ export function createShell(booted: Booted, env: ShellEnv): Shell {
   return {
     windows,
     toasts,
+    progress,
     appearance,
     account,
     reauthRequest: () => questions[0] ?? null,

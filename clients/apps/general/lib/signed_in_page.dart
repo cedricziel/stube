@@ -13,7 +13,10 @@ class SignedInPage extends StatefulWidget {
     required this.session,
     required this.sessions,
     required this.onSignedOut,
+    this.onSigningOutChanged,
     this.intro,
+    this.household,
+    this.extra,
     super.key,
   });
 
@@ -26,8 +29,17 @@ class SignedInPage extends StatefulWidget {
   /// Called once the account's secret is gone, with a quiet [notice] when something stayed behind.
   final void Function(Server server, String? notice) onSignedOut;
 
+  /// Keeps shell navigation locked while sign-out is in progress.
+  final ValueChanged<bool>? onSigningOutChanged;
+
   /// A sentence above the account, such as why the app has nothing else to show yet.
   final String? intro;
+
+  /// The row that shows and changes the household, between the account and Sign out.
+  final Widget? household;
+
+  /// A row below the account, such as the way to Settings → Modules.
+  final Widget? extra;
 
   @override
   State<SignedInPage> createState() => _SignedInPageState();
@@ -50,6 +62,7 @@ class _SignedInPageState extends State<SignedInPage> {
       _busy = true;
       _notice = null;
     });
+    widget.onSigningOutChanged?.call(true);
     String? said;
     var signedOut = false;
     try {
@@ -72,6 +85,7 @@ class _SignedInPageState extends State<SignedInPage> {
           "Signing out didn't finish. You may still be signed in. Try again.";
     }
     if (!mounted) return;
+    widget.onSigningOutChanged?.call(false);
     if (signedOut) {
       widget.onSignedOut(widget.session.server, said);
       return;
@@ -111,6 +125,14 @@ class _SignedInPageState extends State<SignedInPage> {
               canonicalOrigin(session.server.origin).toString(),
               style: text.bodyMedium,
             ),
+            if (widget.household case final household? when !_busy) ...<Widget>[
+              SizedBox(height: tokens.space4),
+              household,
+            ],
+            if (widget.extra case final extra? when !_busy) ...<Widget>[
+              SizedBox(height: tokens.space4),
+              extra,
+            ],
             if (_notice case final notice?) ...<Widget>[
               SizedBox(height: tokens.space4),
               Semantics(

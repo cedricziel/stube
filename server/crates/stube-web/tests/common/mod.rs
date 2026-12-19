@@ -22,6 +22,7 @@ use stube_db::sealer::{KeyRing, PgSealer};
 use stube_db::testing::TestDb;
 use stube_identity::authn::session::{Amr, NewSession, Sessions};
 use stube_identity::clock::{Clock as _, ManualClock};
+use stube_identity::tokens::verify::Resource;
 use stube_identity::{Identity, IdentityConfig, ServerSettings};
 use stube_sdk::sealer::Sealer;
 use stube_sdk::{AccountId, HouseholdId};
@@ -137,6 +138,7 @@ impl Harness {
             ORIGIN.parse().unwrap(),
             Vec::new(),
             clock.clone(),
+            identity.token_verifier(Resource::Api),
         );
         let router = identity
             .protocol_router()
@@ -149,6 +151,20 @@ impl Harness {
             identity,
             _dir: dir,
         }
+    }
+
+    /// The BFF's services with `verifier` in place of identity's.
+    #[must_use]
+    pub fn bff_with(&self, verifier: Arc<dyn stube_sdk::TokenVerifier>) -> BffServices {
+        BffServices::new(
+            self.bff.db.clone(),
+            self.bff.sealer.clone(),
+            self.bff.tokens.clone(),
+            self.bff.public_url.clone(),
+            self.bff.modules.clone(),
+            self.bff.clock.clone(),
+            verifier,
+        )
     }
 
     /// The database.
@@ -228,6 +244,17 @@ impl Harness {
         form: Option<String>,
     ) -> Answer {
         self.send_with(browser, method, uri, form, &[]).await
+    }
+
+    /// `GET uri` from `browser` with `headers`.
+    pub async fn get_with(
+        &self,
+        browser: &mut Browser,
+        uri: &str,
+        headers: &[(&str, &str)],
+    ) -> Answer {
+        self.send_with(browser, Method::GET, uri, None, headers)
+            .await
     }
 
     /// `POST uri` from `browser` with `headers` and no body.

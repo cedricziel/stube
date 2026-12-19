@@ -383,10 +383,11 @@ void main() {
       await tester.tap(find.widgetWithText(TextButton, 'Sign out'));
       await settleFrames(tester);
       await tester.tap(find.widgetWithText(FilledButton, 'Sign out'));
-      await settle(
+      await settleOrFail(
         tester,
         done: () =>
             find.widgetWithText(FilledButton, 'Sign in').evaluate().isNotEmpty,
+        what: 'the signed-out screen after the sign-out',
       );
       await elapse(tester);
 

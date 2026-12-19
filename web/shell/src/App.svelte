@@ -13,6 +13,7 @@
   import AccountMenu from "./dock/AccountMenu.svelte";
   import BottomBar from "./dock/BottomBar.svelte";
   import Dock from "./dock/Dock.svelte";
+  import ProgressTray from "./dock/ProgressTray.svelte";
   import { compactQuery } from "./desktop/compact.ts";
   import { syncLocation } from "./desktop/deeplink.ts";
   import { type LauncherApp, launcherApps } from "./launcher/apps.ts";
@@ -20,7 +21,7 @@
   import { ShellKeys } from "./keys/keys.ts";
   import { cycleRegion } from "./keys/regions.ts";
   import ShortcutOverview from "./keys/ShortcutOverview.svelte";
-  import { dockItems } from "./dock/dock.ts";
+  import { dockItems, nameOf } from "./dock/dock.ts";
   import { type LoaderOptions, ModuleLoader } from "./loader/loader.ts";
   import ModuleView from "./loader/ModuleView.svelte";
   import { systemModule } from "./system.ts";
@@ -75,6 +76,12 @@
       }),
     ),
   );
+
+  /** The name the dock shows for a module that reports progress. */
+  function moduleName(id: string): string {
+    const module = booted.manifest.modules.find((m) => m.id === id);
+    return module ? nameOf(module) : id;
+  }
 
   const apps = $derived(launcherApps(booted.manifest));
   let launcher = $state(false);
@@ -169,7 +176,8 @@
       {/snippet}
     </Desktop>
   </div>
-  {#snippet account()}
+  {#snippet end()}
+    <ProgressTray progress={shell.progress} {moduleName} />
     <AccountMenu
       account={shell.account}
       name={booted.session.display_name}
@@ -187,7 +195,7 @@
       onhome={() => {
         launcher = true;
       }}
-      end={account}
+      {end}
     />
   {:else}
     <Dock
@@ -196,7 +204,7 @@
       {pinned}
       {position}
       {apple}
-      end={account}
+      {end}
     >
       {#snippet start()}
         <IconButton

@@ -9,6 +9,19 @@ const MAX_LEN: usize = 2048;
 /// Where a refused return target sends the browser.
 pub(crate) const DEFAULT: &str = "/";
 
+/// The static page the General app watches for once a handoff is redeemed.
+pub(crate) const HANDOFF_DONE: &str = "/bff/handoff/done";
+
+/// [`validate_return_to`], which a handoff also lets name [`HANDOFF_DONE`],
+/// exactly and nothing else outside the shell.
+pub(crate) fn validate_handoff_return_to(candidate: &str) -> &str {
+    if candidate == HANDOFF_DONE {
+        candidate
+    } else {
+        validate_return_to(candidate)
+    }
+}
+
 /// `candidate` if it is a same-origin path into the shell, else `/`.
 pub(crate) fn validate_return_to(candidate: &str) -> &str {
     if is_valid(candidate) {
@@ -165,6 +178,22 @@ mod tests {
         ] {
             assert_eq!(validate_return_to(other), "/", "{other:?}");
         }
+    }
+
+    #[test]
+    fn only_a_handoff_may_return_to_its_done_page() {
+        assert_eq!(validate_return_to(HANDOFF_DONE), "/");
+        assert_eq!(validate_handoff_return_to(HANDOFF_DONE), HANDOFF_DONE);
+        for other in [
+            "/bff/handoff/done/",
+            "/bff/handoff/done?x=1",
+            "/bff/handoff/done/../logout",
+            "/bff/handoff",
+            "//bff/handoff/done",
+        ] {
+            assert_eq!(validate_handoff_return_to(other), "/", "{other:?}");
+        }
+        assert_eq!(validate_handoff_return_to("/app/files"), "/app/files");
     }
 
     #[test]
