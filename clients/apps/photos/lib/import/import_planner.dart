@@ -1,6 +1,7 @@
 import 'package:stube_core/hashing.dart';
 
 import 'import_queue.dart';
+import 'remote_access.dart';
 
 /// Reads a staged file in pieces. Each [read] returns the next piece, or null at
 /// the end of the file.
@@ -32,15 +33,6 @@ abstract interface class BlobPresence {
   ///
   /// Throws [RemoteAccessDenied] when the caller may not ask.
   Future<Set<String>> present(List<String> blake3);
-}
-
-/// The server answered 403 `urn:stube:problem:forbidden`.
-final class RemoteAccessDenied implements Exception {
-  /// A refusal carries no detail: a code is all a caller needs.
-  const RemoteAccessDenied();
-
-  @override
-  String toString() => 'RemoteAccessDenied';
 }
 
 /// Asks the planner to stop. It is checked between pieces, so a stop takes

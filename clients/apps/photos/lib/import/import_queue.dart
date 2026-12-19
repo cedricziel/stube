@@ -685,7 +685,12 @@ final class ImportQueue {
           .insert(
             row,
             onConflict: DoUpdate(
-              (_) => row,
+              (_) => LandingFoldersCompanion(
+                folderId: row.folderId,
+                name: row.name,
+                createdAt: row.createdAt,
+                verifiedAt: const Value(null),
+              ),
               target: [
                 _db.landingFolders.server,
                 _db.landingFolders.account,
@@ -695,6 +700,108 @@ final class ImportQueue {
           ),
     );
   }
+
+  /// Holds [batchId] for the person's decision with the named [reason]. The
+  /// time it first needed attention is kept across repeated holds.
+  Future<bool> holdBatch(
+    String batchId, {
+    required String reason,
+    required DateTime now,
+  }) => _tx(() async {
+    final batch =
+        await this.batch(batchId) ?? (throw const ImportUnknownBatch());
+    return _hold(batch, reason: reason, now: now);
+  });
+
+  Future<bool> _hold(
+    ImportBatchRow batch, {
+    required String reason,
+    required DateTime now,
+  }) async {
+    if (_holdsForAnotherReason(batch)) return false;
+    await (_db.update(
+      _db.importBatches,
+    )..where((b) => b.id.equals(batch.id))).write(
+      ImportBatchesCompanion(
+        state: const Value('held'),
+        reason: Value(reason),
+        attentionSince: Value(batch.attentionSince ?? _ms(now)),
+      ),
+    );
+    return true;
+  }
+
+  /// Holds [batchId] because the check of [checkedFolder] failed with
+  /// [reason], only if [checkedFolder] is still the landing folder recorded for
+  /// the batch's household (null: none was recorded when the check began, and
+  /// none is now). A check that finished after the folder was replaced says
+  /// nothing about the replacement, so it writes nothing, exactly as a late
+  /// success is refused by [useLandingFolder]. A hold for another reason is
+  /// never replaced either. Returns whether the hold was written.
+  Future<bool> holdForLandingFolder(
+    String batchId, {
+    required String? checkedFolder,
+    required String reason,
+    required DateTime now,
+  }) => _tx(() async {
+    final batch =
+        await this.batch(batchId) ?? (throw const ImportUnknownBatch());
+    final recorded = await landingFolder(batch.householdId);
+    if (recorded?.folderId != checkedFolder) return false;
+    return _hold(batch, reason: reason, now: now);
+  });
+
+  /// Points [batchId] at its checked landing folder and stamps the recorded
+  /// folder as verified at [verifiedAt]. A hold the folder check put on the
+  /// batch (`folder_shared`, `folder_unknown`, `access`) is lifted.
+  ///
+  /// Returns false and changes nothing when the batch carries a hold for any
+  /// other reason, or when [folderId] is not the folder now recorded for the
+  /// batch's household: a check that finished after the folder was replaced
+  /// says nothing about the replacement.
+  Future<bool> useLandingFolder(
+    String batchId, {
+    required String folderId,
+    required DateTime verifiedAt,
+  }) => _tx(() async {
+    final batch =
+        await this.batch(batchId) ?? (throw const ImportUnknownBatch());
+    if (_holdsForAnotherReason(batch)) return false;
+    final stamped =
+        await (_db.update(_db.landingFolders)..where(
+              (f) =>
+                  f.server.equals(scope.server) &
+                  f.account.equals(scope.account) &
+                  f.householdId.equals(batch.householdId) &
+                  f.folderId.equals(folderId),
+            ))
+            .write(LandingFoldersCompanion(verifiedAt: Value(_ms(verifiedAt))));
+    if (stamped == 0) return false;
+    final release = batch.state == 'held';
+    await (_db.update(
+      _db.importBatches,
+    )..where((b) => b.id.equals(batchId))).write(
+      ImportBatchesCompanion(
+        landingFolder: Value(folderId),
+        state: release ? const Value('staged') : const Value.absent(),
+        reason: release ? const Value(null) : const Value.absent(),
+        attentionSince: release ? const Value(null) : const Value.absent(),
+      ),
+    );
+    return true;
+  });
+
+  /// Whether [batch] is held for a reason the landing-folder check did not put
+  /// there, which the check must neither replace nor lift.
+  static bool _holdsForAnotherReason(ImportBatchRow batch) =>
+      batch.state == 'held' && !landingFolderHolds.contains(batch.reason);
+
+  /// The reasons the landing-folder check holds a batch for.
+  static const landingFolderHolds = {
+    'folder_shared',
+    'folder_unknown',
+    'access',
+  };
 
   /// The landing folder of this account in [householdId], or null.
   Future<LandingFolderRow?> landingFolder(String householdId) => _read(

@@ -1,15 +1,34 @@
 package dev.stube.general
 
 import android.content.Intent
+import android.os.Bundle
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 
 class MainActivity : FlutterActivity() {
     private var documentPicker: DocumentPicker? = null
+    private var sharedText: SharedText? = null
+
+    /** False when the system recreated the activity, whose intent is then an old one. */
+    private var launchedNow = false
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        launchedNow = savedInstanceState == null
+        super.onCreate(savedInstanceState)
+    }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         documentPicker = DocumentPicker(this, flutterEngine.dartExecutor.binaryMessenger)
+        val shared = SharedText(flutterEngine.dartExecutor.binaryMessenger)
+        sharedText = shared
+        if (launchedNow) shared.offer(intent, notify = false)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        // Taken first: it removes a link's data from the intent before the engine can see it.
+        sharedText?.offer(intent, notify = true)
+        super.onNewIntent(intent)
     }
 
     @Deprecated("The picker answers through the activity result.")
