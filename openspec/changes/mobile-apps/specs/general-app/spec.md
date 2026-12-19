@@ -296,7 +296,7 @@ The General app SHALL show the Photos destination as the household's real Photos
 
 #### Scenario: Photos is denied
 
-- **WHEN** the manifest says the session may not read Photos
+- **WHEN** the manifest says the session may not read Photos, or the token may not read the manifest or the session
 - **THEN** the page says the person has no access to Photos in this household, requests no photo, and offers no browser fallback
 
 #### Scenario: The manifest or session is not the app's
