@@ -357,6 +357,110 @@ void main() {
     });
   });
 
+  // The lease says nothing about a deletion already begun: a teardown paused
+  // inside one can resume after another sign-out took over, finished, and the
+  // account signed in again. What it deletes is its own epoch's staging, so the
+  // new session's files stay, whatever the lease said.
+  group('a file deletion held past the lease', () {
+    // Holds a's deletion at the first [step] of [pausedStep], lets c take the
+    // account over, finish and a new session stage and record work, and
+    // resumes a. Returns the new session and a's report.
+    Future<(Rig, CancelReport)> resumedAfterTakeover(
+      String pausedStep, {
+      String freshBatch = 'fresh',
+    }) async {
+      final gate = Completer<void>();
+      var reached = false;
+      a.area.onStep = (step) {
+        if (step != pausedStep || reached) return Future<void>.value();
+        reached = true;
+        return gate.future;
+      };
+      await staging.stage(a.area, 'orphan', ['o-file']);
+      final pending = a.cancellation.signOut();
+      await until(() => reached);
+      a.clock = a.clock.add(lease * 2);
+      final c = await another();
+      c.clock = a.clock;
+      expect((await c.cancellation.signOut()).clean, isTrue);
+      final fresh = await another();
+      fresh.clock = a.clock;
+      await fresh.shareBatch(freshBatch);
+      await fresh.openUpload('fi1', freshBatch);
+      await staging.stage(fresh.area, 'fresh-orphan', ['f-file']);
+      gate.complete();
+      return (fresh, await pending);
+    }
+
+    Future<void> expectFreshSessionIntact(Rig fresh, String batch) async {
+      expect((await fresh.queue.batch(batch))!.state, isNot('cancelled'));
+      expect((await fresh.queue.item('fi1'))!.state, isNot('cancelled'));
+      expect(await fresh.queue.landingFolder('h1'), isNotNull);
+      final names = [
+        for (final e in fresh.area.accountDirectory.listSync())
+          e.uri.pathSegments.where((s) => s.isNotEmpty).last,
+      ]..sort();
+      expect(names, [batch, 'fresh-orphan']);
+      expect(
+        File('${fresh.area.accountDirectory.path}/$batch/$batch-file')
+            .existsSync(),
+        isTrue,
+      );
+      expect((await scopeRow(fresh.queue))['signing_out'], 0);
+      expect((await scopeRow(fresh.queue))['epoch'], 1);
+    }
+
+    test('paused_before_the_sweep_reads_the_directory', () async {
+      final (fresh, report) = await resumedAfterTakeover('list');
+
+      expect(report.refused, TeardownRefusal.lost);
+      await expectFreshSessionIntact(fresh, 'fresh');
+    });
+
+    test('paused_inside_the_sweep_after_it_listed_the_entries', () async {
+      final (fresh, report) = await resumedAfterTakeover('delete');
+
+      expect(report.refused, isNotNull);
+      await expectFreshSessionIntact(fresh, 'fresh');
+    });
+
+    test('paused_deleting_a_batch_that_the_new_session_reuses_by_id', () async {
+      // a.area's first deletion step is the batch's own directory.
+      final (fresh, report) = await resumedAfterTakeover(
+        'delete',
+        freshBatch: 'b1',
+      );
+
+      expect(report.refused, isNotNull);
+      await expectFreshSessionIntact(fresh, 'b1');
+    });
+
+    test('a_later_sign_out_deletes_the_older_epochs_and_only_those', () async {
+      expect((await a.cancellation.signOut()).clean, isTrue);
+      final late = Directory('${a.area.accountDirectory.path}/late')
+        ..createSync(recursive: true);
+      final newer = Directory('${a.area.accountDirectory.path}-e2')
+        ..createSync(recursive: true);
+      final decoy = Directory('${a.area.accountDirectory.path}-x')
+        ..createSync(recursive: true);
+      final account = a.area.accountDirectory;
+      final prefixed = Directory(
+        '${account.parent.path}/zz${account.uri.pathSegments.where((s) => s.isNotEmpty).last}',
+      )..createSync(recursive: true);
+      final fresh = await another();
+      await fresh.shareBatch('fresh');
+
+      expect((await fresh.cancellation.signOut()).clean, isTrue);
+
+      expect(late.existsSync(), isFalse);
+      expect(a.area.accountDirectory.existsSync(), isFalse);
+      expect(newer.existsSync(), isTrue);
+      expect(decoy.existsSync(), isTrue);
+      expect(prefixed.existsSync(), isTrue);
+      expect(fresh.area.accountDirectory.listSync(), isEmpty);
+    });
+  });
+
   group('a teardown cut off by a crash', () {
     test('is_kept_until_its_lease_ran_out_and_then_taken_over', () async {
       final old = await crashed(a);

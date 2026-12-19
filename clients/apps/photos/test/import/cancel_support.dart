@@ -84,7 +84,7 @@ final class Rig {
     );
     final rig = Rig._(
       queue,
-      stagingWorld.area(scope),
+      stagingWorld.area(scope, epoch: queue.epoch),
       stagingWorld,
       restartOf?.shared ?? Shared(),
       conditions,

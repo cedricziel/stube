@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:crypto/crypto.dart';
+import 'package:flutter/foundation.dart' show visibleForTesting;
 
 import '../backup/account_scope.dart';
 
@@ -443,6 +444,13 @@ final class _Volume {
 /// An account's staging area (design D12): a directory per batch under
 /// `<root>/<server-key>/<account-key>/`, bounded, leased and swept.
 ///
+/// The directory belongs to one epoch of the account (the queue's epoch, which
+/// advances when a sign-out ends): epoch 0 is `<account-key>`, a later one
+/// `<account-key>-e<epoch>`. An area deletes only its own epoch's directory and
+/// those of older epochs, never a newer one, so a sign-out that is still
+/// deleting after the account signed in again (it was paused, or took over by
+/// mistake) cannot reach the new session's files, whatever it is slow to do.
+///
 /// Every operation stays inside the account's own directory and never follows a
 /// link. Platform copying (Kotlin, the iOS extension) writes the same layout;
 /// wiring the root and the free-space reading is the app's job.
@@ -453,13 +461,26 @@ final class StagingArea {
     required this.scope,
     required this._freeSpace,
     this.bounds = const StagingBounds(),
+    this.epoch = 0,
     DateTime Function()? now,
   }) : now = now ?? DateTime.now,
        _volumeKey = root.path,
        _owner = '${_key(scope.server)}/${_key(scope.account)}',
+       _server = Directory('${root.path}/${_key(scope.server)}'),
        accountDirectory = Directory(
-         '${root.path}/${_key(scope.server)}/${_key(scope.account)}',
+         '${root.path}/${_key(scope.server)}/${_key(scope.account)}'
+         '${epoch == 0 ? '' : '-e$epoch'}',
        );
+
+  /// The epoch of the account this area stages for ([ImportQueue.epoch] of the
+  /// handle it is used with). The platform side writes into [accountDirectory].
+  final int epoch;
+  final Directory _server;
+
+  /// Runs before a deletion step ('list' before the account's directories are
+  /// read, 'delete' before each entry or batch is removed); tests pause here.
+  @visibleForTesting
+  Future<void> Function(String step)? onStep;
 
   /// The server and account this area belongs to.
   final AccountScope scope;
@@ -470,7 +491,8 @@ final class StagingArea {
   /// The clock; tests move it.
   final DateTime Function() now;
 
-  /// `<root>/<server-key>/<account-key>`: the only place this area touches.
+  /// `<root>/<server-key>/<account-key>[-e<epoch>]`: where this area stages,
+  /// and (with the directories of older epochs) the only place it deletes.
   final Directory accountDirectory;
   final Future<int> Function() _freeSpace;
   final String _owner;
@@ -618,6 +640,7 @@ final class StagingArea {
     final path = _path(batchId);
     if (FileSystemEntity.typeSync(path, followLinks: false) ==
         FileSystemEntityType.directory) {
+      await onStep?.call('delete');
       await Directory(path).delete(recursive: true);
     }
   }
@@ -625,38 +648,82 @@ final class StagingArea {
   /// Deletes everything staged for this account, whatever its phase and
   /// whether or not the app has a row for it: batch directories (an unadopted
   /// confirmed, parked or unconfirmed one, one with no manifest), and any other
-  /// entry of the account directory. It touches nothing outside
-  /// `<root>/<server-key>/<account-key>`: other accounts and servers stay, and
+  /// entry of the account directory, and the directories of older epochs. It
+  /// touches nothing outside `<root>/<server-key>/<account-key>[-e<n>]` for an
+  /// epoch up to this area's: a newer epoch's staging, other accounts and
+  /// servers stay, and
   /// no link is ever followed (a link is removed as a link; what it points at is
   /// not touched). A link or a file in place of the server or account directory
   /// throws [StagingUnsafePath]. One entry that cannot be deleted does not stop
   /// the others: it is counted in `failed`, and a second call finds it again.
   Future<({int deleted, int failed})> deleteAll() async {
     _requireSafeDirectories();
+    await onStep?.call('list');
+    var deleted = 0, failed = 0;
+    // The directories of older epochs are dead: whatever the account staged
+    // before it last signed out. Never one of a newer epoch.
+    final older = await _olderDirectories();
+    for (final directory in older) {
+      await onStep?.call('delete');
+      if (await _remove(directory.path)) {
+        deleted++;
+      } else {
+        failed++;
+      }
+    }
     if (FileSystemEntity.typeSync(accountDirectory.path, followLinks: false) !=
         FileSystemEntityType.directory) {
-      return (deleted: 0, failed: 0);
+      return (deleted: deleted, failed: failed);
     }
-    var deleted = 0, failed = 0;
     final entries = await accountDirectory.list(followLinks: false).toList();
     for (final entry in entries) {
-      try {
-        switch (FileSystemEntity.typeSync(entry.path, followLinks: false)) {
-          case FileSystemEntityType.directory:
-            await Directory(entry.path).delete(recursive: true);
-          case FileSystemEntityType.link:
-            await Link(entry.path).delete();
-          case FileSystemEntityType.notFound:
-            continue;
-          default:
-            await File(entry.path).delete();
-        }
+      await onStep?.call('delete');
+      if (await _remove(entry.path)) {
         deleted++;
-      } on Object {
+      } else {
         failed++;
       }
     }
     return (deleted: deleted, failed: failed);
+  }
+
+  // The account's directories of epochs before [epoch], as the server
+  // directory holds them (`<account-key>` for epoch 0, `<account-key>-e<n>`).
+  Future<List<FileSystemEntity>> _olderDirectories() async {
+    if (epoch == 0 ||
+        FileSystemEntity.typeSync(_server.path, followLinks: false) !=
+            FileSystemEntityType.directory) {
+      return const [];
+    }
+    final key = _key(scope.account);
+    final name = RegExp('^${RegExp.escape(key)}(?:-e([0-9]+))?\$');
+    return [
+      for (final entry in await _server.list(followLinks: false).toList())
+        if (name.firstMatch(
+              entry.uri.pathSegments.where((s) => s.isNotEmpty).last,
+            )
+            case final m?)
+          if (int.parse(m.group(1) ?? '0') < epoch) entry,
+    ];
+  }
+
+  // Deletes one entry; a link is removed as a link. False when it could not be.
+  Future<bool> _remove(String path) async {
+    try {
+      switch (FileSystemEntity.typeSync(path, followLinks: false)) {
+        case FileSystemEntityType.directory:
+          await Directory(path).delete(recursive: true);
+        case FileSystemEntityType.link:
+          await Link(path).delete();
+        case FileSystemEntityType.notFound:
+          break;
+        default:
+          await File(path).delete();
+      }
+      return true;
+    } on Object {
+      return false;
+    }
   }
 
   /// Bytes staged for this account, temporary files and waiting items

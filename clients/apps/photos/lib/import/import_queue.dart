@@ -529,6 +529,11 @@ final class ImportQueue {
   /// itself is in the database ([cancelAll]).
   bool get isClosing => _closing;
 
+  /// The epoch this handle works under (see [recoverAfterSignIn]). The staging
+  /// area of the account is built with it, so a teardown of this epoch can only
+  /// delete this epoch's staging and older, never a later session's.
+  int get epoch => _epoch;
+
   /// The account signs out through this handle: it takes no new batch, item or
   /// landing folder from now on, even before the fence is written. One way for
   /// the handle.

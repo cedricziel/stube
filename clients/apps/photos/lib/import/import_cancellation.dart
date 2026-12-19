@@ -139,10 +139,11 @@ final class ImportCancellation {
   final Duration abortBudget;
 
   /// How long a sign-out keeps the teardown without renewing it. It is renewed
-  /// before every abort, every deletion of staging and every sweep, so it has to
-  /// outlast the longest one of those ([abortBudget] for the aborts). A
-  /// teardown idle for longer is taken for a crashed one and another sign-out
-  /// takes it over.
+  /// before every abort, every deletion of staging and every sweep. A teardown
+  /// idle for longer is taken for a crashed one and another sign-out takes it
+  /// over. This is only about who finishes the sign-out: what a paused one can
+  /// still delete is bounded by the epoch of the staging directory and the
+  /// owner check of the deleting transaction, not by this time.
   final Duration lease;
 
   final DateTime Function() _now;
