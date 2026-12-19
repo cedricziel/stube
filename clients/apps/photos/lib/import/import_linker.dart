@@ -164,10 +164,14 @@ final class _Run {
     if (peek.kind != SendClaimKind.go) return null;
     final List<LinkedNode> children;
     try {
-      children = await files.children(folder);
+      children = await allChildren(files, folder);
     } on RemoteAccessDenied {
       return _hold('access');
     } on RemoteFailure {
+      return _retry('unavailable');
+    } on ListingIncomplete {
+      // Names that are not all known cannot be avoided: nothing is renamed or
+      // sent on a partial listing.
       return _retry('unavailable');
     }
     final renamed = sharedSuffixNames(
