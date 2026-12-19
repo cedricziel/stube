@@ -161,7 +161,7 @@ The Files window SHALL be fully operable by keyboard, following the WAI-ARIA gri
 
 ### Requirement: Key bindings
 
-Arrow keys SHALL move focus, Home and End jump, Shift extend and Ctrl or Cmd toggle selection, Ctrl or Cmd+A select all, Enter open, Backspace or Alt+Up go to the parent, F2 rename (Enter commits, Escape cancels), Delete trash, Ctrl or Cmd+C, X and V copy, cut and paste, Space toggle the preview, typed letters jump to a matching name, Ctrl or Cmd+Shift+N create a folder, Escape clear, and F6 cycle sidebar, breadcrumbs, items and details.
+Arrow keys SHALL move focus, Home and End jump, Shift extend and Ctrl or Cmd toggle selection, Ctrl or Cmd+A select all, Enter open, Backspace or Alt+Up go to the parent, F2 rename (Enter commits, Escape cancels), Delete trash, Ctrl or Cmd+C, X and V copy, cut and paste, Space on a selected file toggle its preview, typed letters jump to a matching name, Ctrl or Cmd+Shift+N create a folder, Escape clear, and F6 cycle sidebar, breadcrumbs, items and details.
 
 #### Scenario: Rename by keyboard
 
@@ -172,6 +172,22 @@ Arrow keys SHALL move focus, Home and End jump, Shift extend and Ctrl or Cmd tog
 
 - **WHEN** a user types `inv` quickly in a folder with `invoice.pdf`
 - **THEN** focus moves to `invoice.pdf`
+
+#### Scenario: Space toggles the preview
+
+- **WHEN** a user has `notes.txt` selected and focused in a scrolled folder and presses Space, then presses Space again, or Escape
+- **THEN** the first press shows the file's preview over the window, and the second returns to the same folder with the same selection, scroll position and focused item, without listing the folder again
+
+#### Scenario: Space keeps its other jobs
+
+- **WHEN** Space is pressed on an item that is not selected, on a selected folder, together with Ctrl, Cmd or Shift, or in the middle of type-ahead
+- **THEN** it toggles that item's selection or continues the typed name, and no preview opens
+- **AND** a name field, a dialog or a media control in the preview keeps its own Space
+
+#### Scenario: Preview of a file the caller cannot read
+
+- **WHEN** the caller presses Space on a selected file and the server answers 403 `urn:stube:problem:forbidden`
+- **THEN** the preview shows the problem's title instead of the content, Space closes it, and the file stays selected in place
 
 ### Requirement: Open with
 

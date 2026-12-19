@@ -19,7 +19,7 @@
     Spinner,
     Toolbar,
   } from "@stube/ui";
-  import { untrack } from "svelte";
+  import { tick, untrack } from "svelte";
   import { MediaQuery } from "svelte/reactivity";
   import {
     DEFAULT_SETTINGS,
@@ -72,6 +72,7 @@
   import Sidebar from "./Sidebar.svelte";
   import { uploads } from "./upload.ts";
   import UploadPanel from "./UploadPanel.svelte";
+  import Viewer from "./Viewer.svelte";
 
   let { ctx }: { ctx: ModuleContext } = $props();
 
@@ -227,6 +228,7 @@
     ctx.signal.addEventListener("abort", stop, { once: true });
     view = { kind: "loading" };
     selected = [];
+    previewing = null;
     moving = [];
     moveOpen = false;
     (at.kind === "folder"
@@ -730,10 +732,53 @@
     regions[next]?.entry.focus();
   }
 
+  /**
+   * The file whose preview covers the window. The folder stays mounted beneath it, so closing
+   * returns to the same selection, scroll position and focused row.
+   */
+  let previewing = $state<FileNode | null>(null);
+
+  /** Plain Space on a selected file; a folder keeps toggling its selection. */
+  function previewFile(item: FileNode, event: KeyboardEvent): boolean {
+    // A held key repeats; it must neither reopen the preview nor flip the selection.
+    if (event.repeat) return true;
+    if (item.kind === "folder") return false;
+    if (!(naming || renameOpen || moveOpen || sheetOpen)) previewing = item;
+    return true;
+  }
+
+  function closePreview(): void {
+    previewing = null;
+    if (view.kind === "folder") ctx.window.setTitle(labelOf(view.folder));
+    void tick().then(() => {
+      filesEl
+        ?.querySelector<HTMLElement>("[role=listbox]")
+        ?.focus({ preventScroll: true });
+    });
+  }
+
+  /** Controls that use Space or typing themselves: buttons, links, fields and media. */
+  const OWN_KEYS =
+    "button, a[href], input, textarea, select, audio, video, iframe, [contenteditable], [role=button]";
+
+  /** Space or Escape in the preview closes it, unless the focused control owns the key. */
+  function onpreviewkey(event: KeyboardEvent): void {
+    if (event.defaultPrevented || event.ctrlKey || event.metaKey || event.altKey)
+      return;
+    const target = event.target instanceof Element ? event.target : null;
+    if (event.key === " ") {
+      if (event.shiftKey || target?.closest(OWN_KEYS)) return;
+    } else if (event.key !== "Escape" || target?.closest("input, textarea, select, [contenteditable]")) {
+      return;
+    }
+    event.preventDefault();
+    if (!event.repeat) closePreview();
+  }
+
   /** Keys anywhere in the window. */
   function onkeydown(event: KeyboardEvent & { currentTarget: HTMLElement }): void {
-    // A dialog's keys are its own.
-    if (naming || renameOpen) return;
+    // A dialog's keys are its own, and a preview's keys are the preview's.
+    if (naming || renameOpen || previewing) return;
     const mod = event.ctrlKey || event.metaKey;
     if (event.key === "F6") {
       event.preventDefault();
@@ -872,7 +917,7 @@
     void upload(uploadTarget, (parent) => fromDrop(data, parent));
   }}
 >
-<div class="layout" class:details>
+<div class="layout" class:details inert={previewing !== null}>
   <Sidebar
     {places}
     attach={(el: HTMLElement, place: Place) =>
@@ -1039,6 +1084,7 @@
           {descending}
           {onsort}
           onopen={open}
+          onpreview={previewFile}
           onkey={onitemkey}
           attach={attachRow}
           tapToOpen={touch.current}
@@ -1107,15 +1153,50 @@
     </Details>
   {/if}
 </div>
+{#if previewing}
+  <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+  <section
+    class="preview"
+    aria-label={`Preview of ${previewing.name}`}
+    tabindex="-1"
+    onkeydown={onpreviewkey}
+    {@attach (el: HTMLElement) => {
+      el.focus();
+    }}
+  >
+    <Viewer {ctx} id={previewing.id} onclose={closePreview} />
+  </section>
+{/if}
 </div>
 
 <style>
   /* The window's width, not the screen's, decides the layout. */
   .files {
+    /* The layout and a preview share one cell, the preview on top. */
+    display: grid;
+    grid-template: minmax(0, 1fr) / minmax(0, 1fr);
     container: files / inline-size;
     block-size: 100%;
     background: var(--surface);
     color: var(--ink);
+  }
+
+  /* The preview covers the window; the folder stays mounted and inert beneath it. */
+  .layout,
+  .preview {
+    grid-area: 1 / 1;
+  }
+
+  /* Positioned, so it paints above the list's absolutely positioned rows. */
+  .preview {
+    position: relative;
+    z-index: 1;
+    min-block-size: 0;
+    background: var(--surface);
+  }
+
+  .preview:focus {
+    outline: none;
   }
 
   .layout {
