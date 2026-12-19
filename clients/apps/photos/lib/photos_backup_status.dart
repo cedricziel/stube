@@ -32,10 +32,48 @@ enum PhotosBackupHold {
     shortMessage: 'Waiting for the server',
   ),
 
+  /// The item has not had its turn yet. Not a reason to worry; it is what "not backed up"
+  /// means for most of a new library.
+  queued('queued', 'Waiting for its turn', needsPerson: false),
+
+  /// The item had a problem and is tried again by itself.
+  retrying(
+    'retrying',
+    'Had a problem, will be tried again',
+    needsPerson: false,
+  ),
+
+  /// The server refused the item as too large, so it is left out.
+  tooLarge('payload-too-large', 'Too large for the server', needsPerson: true),
+
+  /// The backup left the item out for a reason it has no words for here.
+  leftOut('left-out', 'Left out of the backup', needsPerson: true),
+
   /// The server said a storage level is full.
   storageFull(
     'storage-full',
     'Paused: the storage on the server is full',
+    needsPerson: true,
+  ),
+
+  /// The person's own storage on the server is full (507 with scope `account`).
+  storageFullAccount(
+    'storage-full-account',
+    'Paused: your storage on the server is full',
+    needsPerson: true,
+  ),
+
+  /// The household's storage is full (507 with scope `household`).
+  storageFullHousehold(
+    'storage-full-household',
+    "Paused: the household's storage on the server is full",
+    needsPerson: true,
+  ),
+
+  /// The whole server's storage is full (507 with scope `instance`).
+  storageFullInstance(
+    'storage-full-instance',
+    "Paused: the server's storage is full",
     needsPerson: true,
   ),
 
@@ -115,6 +153,15 @@ enum PhotosBackupHold {
   /// (the network, the battery, the charger, a busy server) is only mentioned.
   final bool needsPerson;
 
+  /// Whether this hold ends at a time the app knows (the server's wait, a full store's recheck),
+  /// so the screen may say when it asks again.
+  bool get hasNextTry =>
+      this == serverBusy ||
+      this == storageFull ||
+      this == storageFullAccount ||
+      this == storageFullHousehold ||
+      this == storageFullInstance;
+
   /// The hold for a run's stop reason [code], or null when the screen has no words for it.
   static PhotosBackupHold? fromCode(String code) {
     for (final hold in values) {
@@ -126,6 +173,13 @@ enum PhotosBackupHold {
 
 /// What the backup is doing.
 enum PhotosBackupPhase {
+  /// The backup has not finished looking at this phone's photos, so nothing is known about
+  /// what is or is not backed up. Never "up to date".
+  unknown,
+
+  /// The backup's record could not be read. Nothing is known; the screen says so.
+  unreadable,
+
   /// No run is going and no hold applies. That is not "up to date" by itself: failed or
   /// waiting items still count (see [PhotosBackupStatus.isClean]).
   idle,
@@ -189,11 +243,12 @@ final class PhotosBackupFailedItem {
 
 /// A local item that is not backed up yet, and why.
 final class PhotosBackupWaitingItem {
-  /// An item waiting for [hold].
+  /// An item waiting for [hold], until [retryAt] if that is known.
   const PhotosBackupWaitingItem({
     required this.id,
     required this.name,
     required this.hold,
+    this.retryAt,
   });
 
   /// A stable key for the row.
@@ -204,6 +259,10 @@ final class PhotosBackupWaitingItem {
 
   /// What it waits for.
   final PhotosBackupHold hold;
+
+  /// When the item may be sent again, for a wait the server asked for or the backoff set; null
+  /// when it waits for nothing in time.
+  final DateTime? retryAt;
 }
 
 /// Everything the backup screen shows, read once (mobile-apps 18.1).
@@ -222,11 +281,14 @@ final class PhotosBackupStatus {
     this.lastRun,
     this.retryNotBefore,
     int? waitingCount,
+    int? failedCount,
     this.waiting = const [],
     this.failed = const [],
     this.serverProcessing = 0,
     this.retryingFailed = false,
+    this.retryError = false,
   }) : waitingCount = waitingCount ?? waiting.length,
+       failedCount = failedCount ?? failed.length,
        assert(
          phase != PhotosBackupPhase.backingUp || progress != null,
          'a run in progress has progress',
@@ -240,6 +302,10 @@ final class PhotosBackupStatus {
        assert(
          (waitingCount ?? waiting.length) >= waiting.length,
          'the listed items are part of the waiting ones',
+       ),
+       assert(
+         (failedCount ?? failed.length) >= failed.length,
+         'the listed failures are part of the failed ones',
        );
 
   /// What the backup is doing.
@@ -261,10 +327,13 @@ final class PhotosBackupStatus {
   /// Items that are not backed up yet.
   final int waitingCount;
 
+  /// Items that failed; [failed] is the part of them the caller lists.
+  final int failedCount;
+
   /// The waiting items the caller lists.
   final List<PhotosBackupWaitingItem> waiting;
 
-  /// Items that failed.
+  /// The failed items the caller lists.
   final List<PhotosBackupFailedItem> failed;
 
   /// Items the server has and is still processing (`GET /api/photos/v1/status`).
@@ -273,8 +342,31 @@ final class PhotosBackupStatus {
   /// Whether "Retry failed" was asked for and is being carried out.
   final bool retryingFailed;
 
+  /// This status with the state of "Retry failed" replaced: [retrying] while it is carried out,
+  /// [error] when it could not be.
+  PhotosBackupStatus withRetryState({
+    required bool retrying,
+    bool error = false,
+  }) => PhotosBackupStatus(
+    phase: phase,
+    progress: progress,
+    hold: hold,
+    lastRun: lastRun,
+    retryNotBefore: retryNotBefore,
+    waitingCount: waitingCount,
+    failedCount: failedCount,
+    waiting: waiting,
+    failed: failed,
+    serverProcessing: serverProcessing,
+    retryingFailed: retrying,
+    retryError: error,
+  );
+
+  /// Whether the last "Retry failed" could not be carried out.
+  final bool retryError;
+
   /// Whether the backup can truthfully be called up to date: nothing is running or held, and
   /// no item failed or waits. Only then does the screen say so.
   bool get isClean =>
-      phase == PhotosBackupPhase.idle && failed.isEmpty && waitingCount == 0;
+      phase == PhotosBackupPhase.idle && failedCount == 0 && waitingCount == 0;
 }
