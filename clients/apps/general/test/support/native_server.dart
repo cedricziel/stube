@@ -35,6 +35,9 @@ class NativeServer extends http.BaseClient {
   int? sessionStatus;
   final creates = <({String? key, Map<String, dynamic> body})>[];
   int lostCreates = 0;
+  List<String> libraryIds = [photosAsset];
+  String? existingAsset;
+  String? unavailableAsset;
   bool emptyAlbums = false;
   int? createStatus;
   Completer<void>? holdCreate;
@@ -227,9 +230,18 @@ class NativeServer extends http.BaseClient {
           ));
           await holdAdd?.future;
           if (addStatus != null) return _problem(addStatus!, request);
+          final ids = (additions.last.body as Map)['assets'] as List;
           return _json({
-            'added': [if (skipAddition == null) photosAsset],
+            'added': [
+              if (skipAddition == null)
+                for (final id in ids)
+                  if (id != unavailableAsset && id != existingAsset) id,
+            ],
             'skipped': [
+              if (existingAsset != null)
+                {'id': existingAsset, 'reason': 'already-present'},
+              if (unavailableAsset != null)
+                {'id': unavailableAsset, 'reason': 'not-found'},
               if (skipAddition != null)
                 {'id': photosAsset, 'reason': skipAddition},
             ],
@@ -308,7 +320,11 @@ class NativeServer extends http.BaseClient {
         libraryTokens.add(bearer);
         return _json({
           'buckets': [
-            {'count': 1, 'etag': 'july-$household', 'key': '2026-07'},
+            {
+              'count': libraryIds.length,
+              'etag': 'july-$household',
+              'key': '2026-07',
+            },
           ],
         }, request);
     }
@@ -318,22 +334,23 @@ class NativeServer extends http.BaseClient {
       if (gate != null) await gate.future;
       return _json({
         'items': [
-          {
-            'archived': false,
-            'favourite': false,
-            'has_motion': false,
-            'id': photosAsset,
-            'kind': 'photo',
-            'taken_local': '2026-07-05T10:00:00',
-            'thumb_v': 'v1',
-          },
+          for (final id in libraryIds)
+            {
+              'archived': false,
+              'favourite': false,
+              'has_motion': false,
+              'id': id,
+              'kind': 'photo',
+              'taken_local': '2026-07-05T10:00:00',
+              'thumb_v': 'v1',
+            },
         ],
       }, request);
     }
     final photo = preview;
     final asset = '/api/photos/v1/assets/${photosAsset.split(':').last}';
     if (photo != null &&
-        (path == '$asset/thumbnail/thumb' ||
+        (path.endsWith('/thumbnail/thumb') ||
             path == '$asset/thumbnail/preview' ||
             path == '$asset/original')) {
       if (path == '$asset/original' && originalStatus != 200) {

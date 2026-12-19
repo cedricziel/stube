@@ -667,6 +667,113 @@ void main() {
     expect(inBar('Photos'), findsNothing);
   });
 
+  Future<void> selectPhotos(WidgetTester tester, {int count = 2}) async {
+    server.preview = preview;
+    server.libraryIds = [
+      for (var i = 0; i < count; i++)
+        '${photosAsset.substring(0, photosAsset.length - 1)}${i.toRadixString(16)}',
+    ];
+    await open(tester);
+    await openPhotos(tester);
+    await tester.tap(find.text('Select'));
+    await idle(tester);
+    for (final id in server.libraryIds) {
+      final tile = find.byKey(ValueKey('photos-library-item-$id'));
+      await tester.ensureVisible(tile);
+      await tester.tap(tile);
+      await tester.pump();
+    }
+    expect(find.text('$count selected'), findsOneWidget);
+  }
+
+  Future<void> chooseDestination(WidgetTester tester) async {
+    await tester.tap(find.text('Add to album'));
+    await idle(tester);
+  }
+
+  Future<void> newDestination(WidgetTester tester) async {
+    await chooseDestination(tester);
+    await tester.tap(find.text('New album'));
+    await idle(tester);
+    await tester.enterText(find.byType(EditableText), 'Summer');
+    await tester.pump();
+    await tester.tap(find.text('Create and add'));
+    await idle(tester);
+  }
+
+  testWidgets('create_album_from_selection', (tester) async {
+    server.emptyAlbums = true;
+    await selectPhotos(tester, count: 12);
+    await newDestination(tester);
+    expect(server.creates.single.body, {'title': 'Summer'});
+    expect(server.additions.single.body, {'assets': server.libraryIds});
+    expect(find.text('12 photos in Summer'), findsOneWidget);
+    await tester.tap(find.text('Done'));
+    await idle(tester);
+    expect(find.text('Summer'), findsOneWidget);
+  });
+
+  testWidgets('selection_partial_retry', (tester) async {
+    await selectPhotos(tester);
+    server.unavailableAsset = server.libraryIds.last;
+    await newDestination(tester);
+    expect(find.text('1 of 2 in Summer. 1 unavailable.'), findsOneWidget);
+    server.existingAsset = server.libraryIds.first;
+    server.unavailableAsset = null;
+    await tester.tap(find.text('Retry'));
+    await idle(tester);
+    expect(server.creates, hasLength(1));
+    expect(server.additions, hasLength(2));
+    expect(find.text('2 photos in Summer'), findsOneWidget);
+  });
+
+  testWidgets('selection_denied', (tester) async {
+    await selectPhotos(tester);
+    await chooseDestination(tester);
+    server.addStatus = 403;
+    await tester.tap(find.text('Add'));
+    await idle(tester);
+    expect(find.text('problem'), findsOneWidget);
+    expect(find.text('2 photos in Hillside'), findsNothing);
+  });
+
+  testWidgets('selection_back_preserves_checked_photos', (tester) async {
+    await selectPhotos(tester);
+    await chooseDestination(tester);
+    await tester.tap(find.text('Back'));
+    await idle(tester);
+    expect(find.text('2 selected'), findsOneWidget);
+    await tester.tap(find.byType(StubeMediaTile).first);
+    await tester.pump();
+    expect(find.text('1 selected'), findsOneWidget);
+    await chooseDestination(tester);
+    await tester.tap(find.text('Add'));
+    await idle(tester);
+    expect(server.additions.single.body, {
+      'assets': [server.libraryIds.last],
+    });
+  });
+
+  testWidgets('selection_cancel', (tester) async {
+    await selectPhotos(tester);
+    await tester.tap(find.text('Cancel'));
+    await idle(tester);
+    expect(find.text('Select'), findsOneWidget);
+    expect(server.additions, isEmpty);
+    expect(server.creates, isEmpty);
+  });
+
+  testWidgets('selection_retired', (tester) async {
+    await selectPhotos(tester);
+    server.holdCreate = Completer<void>();
+    await newDestination(tester);
+    expect(server.creates, hasLength(1));
+    await turnOffPhotos(tester);
+    server.holdCreate!.complete();
+    await idle(tester);
+    expect(server.additions, isEmpty);
+  });
+
   Future<void> pickAlbum(WidgetTester tester) async {
     server.preview = preview;
     await open(tester);
