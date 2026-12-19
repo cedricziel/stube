@@ -166,6 +166,35 @@ The bridge SHALL implement `ctx.progress(taskId, state)` by showing one native p
 - **WHEN** a module reports a state with `total: null`
 - **THEN** the row shows an indeterminate bar
 
+### Requirement: Module toasts are shown in the app
+
+The bridge SHALL implement `ctx.toast(message, {kind})` by showing the message as a native notice in the app's theme, with the kind (`info`, `success` or `error`) shown by an icon and spoken to screen readers, and SHALL refuse a malformed toast.
+
+#### Scenario: Failure in Files reaches the person
+
+- **WHEN** the person opens a file in the files bundle and the app cannot open it, so the bundle calls `ctx.toast('report.pdf could not be opened.', {kind: 'error'})`
+- **THEN** the app shows "report.pdf could not be opened." with an error icon, a screen reader announces "Error: report.pdf could not be opened.", and the toast stays until dismissed or for eight seconds
+
+#### Scenario: Confirmation in Files
+
+- **WHEN** the person creates a folder named `.archive` in Files while hidden items are off
+- **THEN** the bundle's toast ".archive was created. Hidden items are not shown here." is shown
+
+#### Scenario: Toasts do not stack
+
+- **WHEN** a module calls `ctx.toast` twice within a second
+- **THEN** only the second message is shown, every toast has a dismiss button and is announced without taking focus, and an action passed to `ctx.toast` is not shown because it cannot cross the bridge
+
+#### Scenario: Malformed toast
+
+- **WHEN** a bundle posts a toast whose message is empty or longer than 500 characters, or whose kind is `fatal`
+- **THEN** the bridge answers `invalid-argument` and the app shows no toast
+
+#### Scenario: App without a toast surface
+
+- **WHEN** the owner of the host passes no toast callback
+- **THEN** the bridge answers `unavailable` and counts the call, so the missing service stays visible
+
 ### Requirement: Contract versions are checked before mounting
 
 The app SHALL compare the bundle's `contract` range from the UI manifest with the bridge's contract version before loading the bundle, and SHALL NOT mount a bundle whose range the bridge does not satisfy.
@@ -175,6 +204,30 @@ The app SHALL compare the bundle's `contract` range from the UI manifest with th
 - **WHEN** the server's files bundle declares `^2` and the bridge implements `1.0.0`
 - **THEN** the app shows "This module needs a newer app" with "Open in browser"
 
+### Requirement: A module mounts only in the session it was opened for
+
+The host SHALL be opened for one account and household and SHALL NOT let a bundle load until the manifest it read and the web session cookie, as `GET /bff/session` reports it, both belong to them. A web session that is not theirs SHALL end with its cookies cleared.
+
+#### Scenario: Webview holds another household's session
+
+- **WHEN** the web session cookie in the webview belongs to another household than the one the host was opened for
+- **THEN** the page reports `session-mismatch`, no bundle is requested, the webview's cookies are cleared and its page is blank
+
+#### Scenario: Manifest for another household
+
+- **WHEN** the manifest the app reads names another household than the host was opened for
+- **THEN** nothing of it is rendered, the web session ends and the host fails with `session-mismatch`
+
+#### Scenario: Module signals ready without a verdict
+
+- **WHEN** the page posts `ready` before the app confirmed the web session
+- **THEN** the app refuses it and the module does not count as mounted, and a second verdict request from the same page is refused too
+
+#### Scenario: Retry after a failure
+
+- **WHEN** a mount failed or the web session ended and the person retries
+- **THEN** the host asks for a new handoff code, reads the manifest again, loads a new page and answers only that page's messages
+
 ### Requirement: The webview is confined to the server
 
 The webview SHALL load only same-origin content from the server's `public_url`, SHALL open other origins in the platform browser, SHALL open the server's `/login`, `/oauth/`, `/account/` and `/bff/login` pages in the platform browser, SHALL expose no native API beyond the bridge's `ModuleContext` members, and SHALL ask the person per module before granting camera, microphone or location access to web content.
@@ -183,6 +236,11 @@ The webview SHALL load only same-origin content from the server's `public_url`, 
 
 - **WHEN** a module page links to `https://example.com/help`
 - **THEN** the link opens in the platform browser and the webview stays on the module
+
+#### Scenario: Link to another page of the server
+
+- **WHEN** the module's page follows a link to a same-origin page, or to the host page itself
+- **THEN** the webview stays on the host page and nothing replaces the mounted module
 
 #### Scenario: Camera request
 

@@ -1,0 +1,265 @@
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { chromium, type Browser, type Page } from "playwright";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { type Api, type Backend, CSRF_TOKEN, FILES_DIST, SESSION, SHELL_DIST, startBackend } from "./backend.ts";
+import { hostScript, renderHostPage } from "./render-host-page.ts";
+
+const id = (kind: string, n: number): string =>
+  `stube:files:${kind}:0190aa00-0000-7000-8000-${String(n).padStart(12, "0")}`;
+const HOME = id("folder", 1);
+const REPORTS = id("folder", 2);
+const REPORT = id("file", 3);
+
+/** Files' REST paths take a node's local UUID, not its global id. */
+const local = (globalId: string): string => globalId.split(":").at(-1)!;
+
+const node = (nodeId: string, name: string, extra: Record<string, unknown> = {}) => ({
+  id: nodeId,
+  kind: nodeId.includes(":folder:") ? "folder" : "file",
+  name,
+  size: nodeId.includes(":folder:") ? null : 52_428,
+  media_type: nodeId.includes(":folder:") ? null : "application/pdf",
+  modified_at: "2026-11-30T10:00:00Z",
+  modified_by: "stube:core:account:0190c1c2-0000-7000-8000-000000000001",
+  version: 1,
+  origin: "managed",
+  blake3: null,
+  available: true,
+  ...extra,
+});
+
+const created: ReturnType<typeof node>[] = [];
+
+/** Synthetic household data in the shapes the Files spec describes. */
+const api: Api = ({ method, path, body }) => {
+  const { pathname } = new URL(path, "http://stube.test");
+  if (pathname === "/api/files/v1/spaces")
+    return { body: { items: [{ id: "sp_home", kind: "home", name: null, root: HOME, state: "s1" }] } };
+  if (pathname === `/api/files/v1/nodes/${local(HOME)}`) return { body: node(HOME, "Home") };
+  if (pathname.endsWith("/path")) return { body: { items: [] } };
+  if (pathname === `/api/files/v1/folders/${local(HOME)}/children`)
+    return {
+      body: {
+        items: [node(REPORTS, "Reports"), node(REPORT, "Quarterly report.pdf"), ...created],
+        next_cursor: null,
+        state: "s1",
+      },
+    };
+  if (method === "POST" && pathname === "/api/files/v1/folders") {
+    const { name } = JSON.parse(body) as { name: string };
+    const folder = node(id("folder", 10 + created.length), name);
+    created.push(folder);
+    return { status: 201, body: folder };
+  }
+  if (pathname === "/api/v1/settings/files") return { body: { account: {} } };
+  if (method === "GET" && pathname.startsWith("/api/")) return { body: { items: [], next_cursor: null } };
+  return undefined;
+};
+
+type Posted = { id: number; method: string; args: Record<string, unknown> };
+
+let browser: Browser;
+let backend: Backend;
+let page: Page;
+const posted: Posted[] = [];
+const violations: string[] = [];
+const warnings: string[] = [];
+const errors: string[] = [];
+
+/** The page `HostPage.render` builds for the real shell import map and the real Files bundle. */
+function hostPage(): string {
+  const importMap = (JSON.parse(readFileSync(join(SHELL_DIST, "importmap.json"), "utf8")) as { imports: Record<string, string> }).imports;
+  const bundle = JSON.parse(readFileSync(join(FILES_DIST, "stube-bundle.json"), "utf8")) as {
+    contract: string;
+    entry: string;
+    css: string[];
+  };
+  const at = (file: string): string => `/ui/modules/files/${file}`;
+  return renderHostPage({
+    bridge: hostScript(),
+    importMap,
+    config: {
+      contractVersion: "1.1.0",
+      module: { id: "files", version: "0.1.0" },
+      bundle: { entry: at(bundle.entry), css: bundle.css.map(at), contract: bundle.contract },
+      route: "/",
+      theme: { scheme: "light", contrast: "normal", reducedMotion: false },
+    },
+  }).html;
+}
+
+// What the app still answers `unavailable` (24.3); `toast` is the app's since 24.3b.
+const UNAVAILABLE = new Set(["events.subscribe", "objects.open", "objects.resolve", "progress", "dnd.offer"]);
+
+beforeAll(async () => {
+  if (!existsSync(join(SHELL_DIST, "importmap.json")) || !existsSync(join(FILES_DIST, "stube-bundle.json")))
+    throw new Error("The shell and the Files bundle are not built: run `make web` first");
+  backend = await startBackend({ hostPage: hostPage(), api });
+  browser = await chromium.launch();
+  page = await browser.newPage();
+  page.on("console", (message) => {
+    if (message.text().includes("Content Security Policy")) violations.push(message.text());
+    if (message.type() === "warning") warnings.push(message.text());
+  });
+  page.on("pageerror", (error) => errors.push(error.message));
+  // The app's `StubeBridge` channel; the Dart side answers a service it lacks as `unavailable`.
+  await page.exposeFunction("__stubeOut", (raw: string) => {
+    const message = JSON.parse(raw) as Posted;
+    posted.push(message);
+    // The app opened the module for the synthetic session's account and household.
+    const verified =
+      message.args["accountId"] === SESSION.account_id && message.args["householdId"] === SESSION.household_id;
+    const reply = UNAVAILABLE.has(message.method)
+      ? { error: { code: "unavailable", message: "no" } }
+      : message.method === "session.verify"
+        ? verified
+          ? { result: { verified: true } }
+          : { error: { code: "session-mismatch", message: "no" } }
+        : { result: null };
+    void page.evaluate(([reply_id, answer]) => (window as any).__stubeBridgeReply(reply_id, answer), [message.id, reply] as const);
+  });
+  await page.addInitScript(() => {
+    (window as any).StubeBridge = { postMessage: (raw: string) => (window as any).__stubeOut(raw) };
+  });
+  await page.goto(`${backend.origin}/__host`);
+  await page.getByText("Quarterly report.pdf").waitFor();
+});
+
+afterAll(async () => {
+  await browser?.close();
+  await backend?.close();
+});
+
+describe("the real Files bundle in the host page", () => {
+  it("lists the synthetic folder through the same-origin API", async () => {
+    expect(await page.getByText("Reports").first().isVisible()).toBe(true);
+    expect(await page.getByText("Quarterly report.pdf").first().isVisible()).toBe(true);
+    expect(posted.map((m) => m.method)).toContain("ready");
+    expect(posted.filter((m) => m.method === "failed")).toEqual([]);
+    expect(errors).toEqual([]);
+    const listing = backend.requests.filter((r) => r.path.includes("/children"));
+    expect(listing.length).toBeGreaterThan(0);
+    for (const request of listing) expect(request.status).toBe(200);
+  });
+
+  it("styles Files with the shell's tokens and the bundle's own stylesheet", async () => {
+    const loaded = backend.requests.filter((r) => r.path.endsWith(".css")).map((r) => r.path);
+    expect(loaded.some((path) => path.startsWith("/assets/"))).toBe(true);
+    expect(loaded.some((path) => path.startsWith("/ui/modules/files/"))).toBe(true);
+    const font = await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue("--font-sans"));
+    expect(font.trim()).not.toBe("");
+  });
+
+  it("enforces the page's content security policy", async () => {
+    expect(violations).toEqual([]);
+    const outcome = await page.evaluate(() => {
+      const inline = document.createElement("script");
+      inline.textContent = "window.__injected = 'inline'";
+      document.head.append(inline);
+      const external = document.createElement("script");
+      external.src = "https://elsewhere.example/x.js";
+      document.head.append(external);
+      return (window as unknown as { __injected?: string }).__injected ?? null;
+    });
+    // A bundle's inline script does not run, nor does one from another origin.
+    expect(outcome).toBeNull();
+    await expect.poll(() => violations.length).toBeGreaterThanOrEqual(2);
+  });
+
+  it("sends a mutation that passes the gateway's CSRF rule", async () => {
+    await page.getByRole("button", { name: "New folder" }).first().click();
+    await page.getByRole("textbox").fill("Invoices");
+    await page.keyboard.press("Enter");
+    await page.getByText("Invoices").first().waitFor();
+
+    const create = backend.requests.find((r) => r.method === "POST" && r.path === "/api/files/v1/folders")!;
+    expect(create.status).toBe(201);
+    expect(create.headers["sec-fetch-site"]).toBe("same-origin");
+    expect(create.headers["x-stube-csrf"]).toBe(CSRF_TOKEN);
+    expect(create.headers["idempotency-key"]).toMatch(/^"[0-9a-f-]{36}"$/);
+    expect(JSON.parse(create.body)).toMatchObject({ name: "Invoices" });
+  });
+
+  it("a_files_failure_posts_an_error_toast", async () => {
+    // Opening a file needs `objects.open`, which the app does not provide yet: Files says so.
+    await page.getByText("Quarterly report.pdf").first().dblclick();
+    await expect
+      .poll(() => posted.filter((m) => m.method === "toast").map((m) => m.args))
+      .toContainEqual({ message: "Quarterly report.pdf could not be opened.", kind: "error" });
+  });
+
+  it("a_files_confirmation_posts_a_toast", async () => {
+    await page.getByRole("button", { name: "New folder" }).first().click();
+    await page.getByRole("textbox").fill(".archive");
+    await page.keyboard.press("Enter");
+    await expect
+      .poll(() => posted.filter((m) => m.method === "toast").map((m) => m.args))
+      .toContainEqual({ message: ".archive was created. Hidden items are not shown here.", kind: "info" });
+    // The app accepted both: no toast was refused as unavailable.
+    expect(warnings.filter((text) => text.startsWith("toast "))).toEqual([]);
+  });
+
+  it("refuses a mutation without the CSRF token", async () => {
+    const status = await page.evaluate(async () => (await fetch("/api/files/v1/folders", { method: "POST", body: "{}" })).status);
+    expect(status).toBe(403);
+  });
+
+  it("reports navigation to the app as a module-relative route", async () => {
+    await page.getByText("Reports").first().dblclick();
+    await expect.poll(() => posted.filter((m) => m.method === "navigate").length).toBeGreaterThan(0);
+    const path = posted.filter((m) => m.method === "navigate").at(-1)!.args["path"] as string;
+    expect(path).toBe(`/folder/${REPORTS}`);
+  });
+
+  it("names the services the app does not provide, and does not fake them", () => {
+    const refused = posted.map((m) => m.method).filter((m) => UNAVAILABLE.has(m));
+    expect(refused).toContain("events.subscribe");
+    expect(warnings).toContain("events.subscribe is not available in this app yet");
+  });
+
+  it("follows the app's theme", async () => {
+    await page.evaluate(() =>
+      (window as any).__stubeBridgePush("theme", { scheme: "dark", contrast: "more", reducedMotion: true }),
+    );
+    await expect
+      .poll(() => page.evaluate(() => ({ ...document.documentElement.dataset })))
+      .toMatchObject({ theme: "dark", contrast: "more", motion: "reduce" });
+  });
+
+  it("gives the module and the app no token", async () => {
+    expect(JSON.stringify(posted)).not.toContain(CSRF_TOKEN);
+    const stored = await page.evaluate(() => ({
+      cookie: document.cookie,
+      local: JSON.stringify({ ...localStorage }),
+      session: JSON.stringify({ ...sessionStorage }),
+    }));
+    expect(stored.cookie).toBe("");
+    expect(stored.local + stored.session).not.toContain(CSRF_TOKEN);
+  });
+
+  it("never loads Files into a session the app did not open it for", async () => {
+    const other = await browser.newPage();
+    const importedBundles: string[] = [];
+    const answers: Posted[] = [];
+    other.on("request", (request) => {
+      if (request.url().includes("/ui/modules/files/")) importedBundles.push(request.url());
+    });
+    await other.exposeFunction("__stubeOut", (raw: string) => {
+      const message = JSON.parse(raw) as Posted;
+      answers.push(message);
+      const reply = { error: { code: "session-mismatch", message: "no" } };
+      void other.evaluate(([id, answer]) => (window as any).__stubeBridgeReply(id, answer), [message.id, reply] as const);
+    });
+    await other.addInitScript(() => {
+      (window as any).StubeBridge = { postMessage: (raw: string) => (window as any).__stubeOut(raw) };
+    });
+    await other.goto(`${backend.origin}/__host`);
+    await expect.poll(() => answers.map((m) => m.method)).toContain("failed");
+    expect(answers.find((m) => m.method === "failed")!.args).toMatchObject({ code: "session-mismatch" });
+    expect(answers.map((m) => m.method)).not.toContain("ready");
+    expect(importedBundles).toEqual([]);
+    expect(await other.getByText("Quarterly report.pdf").count()).toBe(0);
+    await other.close();
+  });
+});

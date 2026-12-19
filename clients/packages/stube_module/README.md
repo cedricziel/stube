@@ -78,11 +78,131 @@ gives a `WebViewController` a web session without a token reaching JavaScript
    platform store). The host calls `reportUnauthenticated()` when the webview
    sees 401 `urn:stube:problem:unauthenticated`.
 
+## The host page
+
+`assets/host/host.html` and `host.js` are the page a web module mounts in
+(mobile-apps task 24.1, design D9.2 to D9.4). `HostPageAssets.load()` reads them
+and `render(importMap:, config:)` fills the template: the server's import map,
+the module's bundle paths and the bridge script go inline, and the page's
+`Content-Security-Policy` meta lists the SHA-256 of exactly those two scripts. A
+test fails when the policy differs from `stube-web`'s `content_security_policy`
+other than in `script-src` and `frame-ancestors`.
+
+`host.js` mounts the bundle in a shadow root with the web `ModuleContext`. It
+talks to the app through the `StubeBridge` JavaScript channel; a service the app
+does not provide answers `unavailable`, so its promise rejects with
+`BridgeUnavailableError` and calls that return nothing are logged once per
+method. `ctx.api` is same-origin only and adds the CSRF header and an
+`Idempotency-Key` to unsafe requests. No token is a member of `ctx`.
+
+## Mounting a module
+
+`ModuleWebViewHost` (`package:stube_module/module_web_view.dart`, outside the
+main barrel like the handoff) follows a `ModuleWebViewHandoff` on one
+`WebViewController`. It is opened for one account and household:
+
+```dart
+final controller = WebViewController();
+final handoff = ModuleWebViewHandoff(
+  origin: server, codes: handoffClient, controller: controller,
+  cookies: const PlatformWebviewCookieStore(),
+);
+final host = ModuleWebViewHost(
+  moduleId: 'files',
+  expectedAccountId: session.record.accountId, // stube:core:account:<uuid>
+  expectedHouseholdId: session.tokens.household!, // stube:core:household:<uuid>
+  origin: server,
+  controller: controller,
+  handoff: handoff,
+  readManifest: UiManifestClient.forSession(session, httpClient: http, isCurrent: isCurrent).read,
+  assets: await HostPageAssets.load(),
+  onNavigate: (path, {required replace}) => /* record /app/files$path */,
+  openExternal: (uri) => launchUrl(uri, mode: LaunchMode.externalApplication),
+);
+await host.open();
+// In the tree: ModuleWebViewHostView(host: host, controller: controller,
+//   statusBuilder: (context, state, failureCode, retry) => /* the app's own status */)
+```
+
+1. `open()` starts the handoff. Once it is `ready` the host reads the manifest
+   (`UiManifestClient`, the app's bearer, never given to the page) and
+   `ModuleMountPlan` maps it: `household.id`, `import_map.imports`, the module's
+   `version`, `authorized` and `bundle.entry`, `css` and `contract`. It refuses a
+   manifest for another household, a module the session may not read
+   (`forbidden`), one without a bundle (`noBundle`) and one whose contract range
+   the bridge does not satisfy (`needsNewerApp`); otherwise it renders the host
+   page and loads it with `<public_url>/` as base URL.
+2. Before the page imports the bundle it posts `session.verify` with the
+   `account_id` and `household_id` of `GET /bff/session` (global IDs, as the
+   server serializes them). The app answers `{verified: true}` only when both are
+   the expected ones, once per page. Anything else (another account or household,
+   no answer, a page that skips it) mounts nothing: a mismatch ends the web
+   session (cookies cleared, page blank) and fails with `session-mismatch`.
+3. The page reports `ready` (`mounted`, accepted only after the verdict) or
+   `failed`; 30 s of silence is `failed` (`timeout`). A page that did not mount
+   is blanked. A 401 `urn:stube:problem:unauthenticated` to the module's
+   `ctx.api`, or one the Android webview reports for the server's origin, ends
+   the web session through the handoff (`signInRequired`).
+4. Navigation goes through `ModuleWebViewNavigation`: the page's own load and
+   `about:blank` load; other origins and `/login`, `/oauth/`, `/account/` and
+   `/bff/login` go to `openExternal` as a bare URL; same-origin pages, subframes,
+   other schemes and the handoff are refused, so nothing replaces the module.
+5. `ModuleBridge` answers the page's messages. `navigate` and the `window`
+   members reach the callbacks you pass; `events.subscribe`, `objects.*`,
+   `openModule`, `dnd.offer`, `progress` and `background.*` answer
+   `unavailable` and are counted in `unavailableServices`, as does `toast` until
+   you pass `onToast` (below). Nothing pretends they worked.
+6. `retry()` after `failed` or `signInRequired` takes a new handoff code, reads
+   the manifest again and loads a new page; late replies and messages of the
+   page it replaces are dropped. `ModuleWebViewHostView` shows the webview with
+   the app's `statusBuilder` over it until the module mounted, and passes `retry`
+   only in those two states.
+
+`ctx.toast` shows the person what a module did or could not do. Pass the app's
+messenger to the shared notice (`stube_ui`):
+
+```dart
+ModuleWebViewHost(
+  // ...
+  onToast: (message, kind) => showStubeToast(
+    messengerKey.currentState!, // MaterialApp(scaffoldMessengerKey: messengerKey)
+    message,
+    kind: StubeToastKind.values.byName(kind.name),
+  ),
+)
+```
+
+A toast's `action` cannot cross the bridge, so none is shown. A message that is
+empty or longer than 500 characters, or a kind other than `info`, `success` and
+`error`, is refused with `invalid-argument` and never reaches `onToast`.
+
+One host serves one account and household: after `ended`, or when either
+changes, the app builds a new controller, handoff and host and calls
+`dispose()` on the old ones. General wires all of this for Files
+(`clients/apps/general/lib/modules/web_module_mount.dart`, task 25.5); its
+toast needs `ModuleWebViewHost.onToast` and `showStubeToast` (task 24.3b.1). Left
+open: the services above, mounting a `backgrounds` entry, and the session
+cookie and gateway CSRF behaviour on a device.
+
+Test it in headless Chromium from the repository root (`make web` builds the
+shell and the Files bundle first):
+
+- `pnpm exec vitest run --project module-host-page` drives `host.js` with a fake
+  channel.
+- `pnpm exec vitest run --project module-host-page-e2e` renders the page with the
+  real shell import map and the real built Files bundle, serves them with
+  synthetic household data and the gateway's CSRF rule from a local server, and
+  loads the page in Chromium with the policy enforced. `test/fixtures/host_page.golden.html`
+  keeps that renderer equal to `HostPage.render` (`UPDATE_GOLDEN=1 flutter test
+  test/host_page_test.dart` rewrites it).
+
 ## Confining a signed-in webview
 
 `ModuleWebViewNavigation` (`package:stube_module/webview_navigation.dart`, also
 outside the main barrel; mobile-apps task 24.3a) puts a navigation delegate on
-the controller once the handoff is `ready`:
+the controller once the handoff is `ready`. `ModuleWebViewHost` uses it for the
+page it loads (with `ownPage`, see above); on its own it serves a webview that
+follows the server's pages:
 
 ```dart
 await handoff.start();

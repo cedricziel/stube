@@ -83,6 +83,7 @@ class MediaStoreBridgePlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
                     "open" -> openItem(app, call)
                     "read" -> readItem(app, call)
                     "close" -> closeItem(call)
+                    "mediaLocation" -> mediaLocationGranted(app)
                     else -> {
                         main.post { result.notImplemented() }
                         return@execute
@@ -167,6 +168,11 @@ class MediaStoreBridgePlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
         if (versionOf(app, item.volume) != item.version) return CHANGED
         return mapOf("bytes" to if (count <= 0) ByteArray(0) else buffer.copyOf(count))
     }
+
+    /** Whether ACCESS_MEDIA_LOCATION is held. It only checks; the request is Dart's, after an explanation. */
+    private fun mediaLocationGranted(app: Context): Boolean =
+        app.checkSelfPermission(Manifest.permission.ACCESS_MEDIA_LOCATION) ==
+            PackageManager.PERMISSION_GRANTED
 
     private fun closeItem(call: MethodCall): Map<String, Any> {
         val handle = call.argument<Int>("handle") ?: throw IllegalArgumentException()

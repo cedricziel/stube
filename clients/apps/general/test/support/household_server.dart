@@ -72,6 +72,58 @@ class HouseholdServer {
   /// A problem status for `GET /household/modules`, or null to list them.
   int? modulesStatus;
 
+  /// Whether the manifest authorizes the session for Files.
+  bool filesAuthorized = true;
+
+  /// The web contract range of Files' bundle in the manifest, or null for a module with no bundle.
+  String? filesBundleContract = '^1';
+
+  /// A problem status for `POST /bff/handoff`, or null to issue a code.
+  int? handoffStatus;
+
+  /// The handoff codes issued so far, each with the household its bearer was bound to.
+  final handoffs = <String?>[];
+
+  /// The household each `GET /ui/manifest` was read for.
+  final manifestReads = <String?>[];
+
+  /// Answers the next `POST /bff/handoff` only once this completes.
+  Completer<void>? holdNextHandoff;
+
+  /// The manifest as the server serves it to [household].
+  Map<String, Object?> manifestFor(String? household) => {
+    'build': 'b1',
+    'contract': '1.1.0',
+    'household': {'id': household, 'name': members[household] ?? 'Home'},
+    'import_map': {'imports': <String, Object?>{}},
+    'modules': [
+      {
+        'id': 'files',
+        'version': '0.1.0',
+        'authorized': filesAuthorized,
+        'surface': {
+          'nav': {'name': 'Files', 'icon': 'folder'},
+          'routes': <String>[],
+          'open_with': <Object>[],
+          'share_targets': <Object>[],
+        },
+        'bundle': filesBundleContract == null
+            ? null
+            : {
+                'entry': '/ui/modules/files/index.js',
+                'css': <String>[],
+                'contract': filesBundleContract,
+                'runtime': 'shared',
+                'windows': {'multi': true},
+                'backgrounds': <Object>[],
+                'accepts': <String>[],
+              },
+        'content_reads': <String>[],
+      },
+    ],
+    'system_apps': <String>[],
+  };
+
   int modulesRequests() =>
       requests.where((r) => r.path.endsWith('/modules')).length;
 
@@ -80,6 +132,21 @@ class HouseholdServer {
     final household = _claim(bearer);
     requests.add((path: request.url.path, household: household));
     switch (request.url.path) {
+      case '/api/v1/ui/manifest':
+        manifestReads.add(household);
+        return _json(manifestFor(household));
+      case '/bff/handoff':
+        final gate = holdNextHandoff;
+        holdNextHandoff = null;
+        if (gate != null) await gate.future;
+        final status = handoffStatus;
+        if (status != null) return _problem(status);
+        handoffs.add(household);
+        return http.Response(
+          jsonEncode({'code': 'code-${handoffs.length}'}),
+          201,
+          headers: {'content-type': 'application/json'},
+        );
       case '/oauth/token':
         return _exchange(request);
       case '/api/v1/me/households':

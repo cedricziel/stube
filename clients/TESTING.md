@@ -137,6 +137,15 @@ verification remains **PENDING**.
 - **Order.** Items come newest first. On Android the order is by when each item
   entered MediaStore, so it is approximate; check a photo taken long ago and
   saved today.
+- **Android permission flow (PENDING, never run on a device).** Nothing prompts
+  on launch or during a scan. From the explanation dialog, "Not now" raises no
+  system prompt; "Continue" raises the media prompt and then the location one.
+  Check: allow all plus location (photos back up with their GPS EXIF intact:
+  compare a backed-up file's bytes and BLAKE3 with the original); allow selected
+  items only on Android 14 or newer (only those are listed and the summary says
+  so); allow media but refuse location (videos back up, photos wait and the
+  summary says so); deny (nothing backs up and the summary says so); on Android
+  12 and older the storage prompt appears instead of the media prompts.
 - **Android volumes (PENDING, nothing here has been compiled or run on a
   device).** `MediaStoreBridgePlugin.kt` lists `getExternalVolumeNames` with
   `getVersion(volume)` and reads each volume's photos and videos. With an SD
@@ -191,6 +200,18 @@ The Photos app starts sign-in from its onboarding (group 17); the General app st
 - [ ] **Android browser without Auth Tab** — on a device whose default browser
       lacks Auth Tab support, sign-in still completes through Custom Tabs and
       the verified App Link.
+
+## General Files tab (mobile-apps 25.5, 25.6)
+
+The widget tests cover the host with a fake webview platform and a fake server (`clients/apps/general/test/files_tab_test.dart`). These need a real device and a server with the Files bundle built (`make web`):
+
+- [ ] **Files mounts** — sign in to General, open the Files tab: "Opening Files…", then the household's folders. The platform webview keeps the `__Host-stube_web` cookie, and a create-folder request passes the gateway's CSRF rule.
+- [ ] **Back** — open two nested folders, press Back (Android) or use the back gesture: Files goes to the parent folder, and only the last Back leaves Hub.
+- [ ] **Tabs** — switch to Settings and back: Files keeps its folder and scroll position, with no new "Opening Files…".
+- [ ] **Toast** — rename a file to an existing name: the error appears as a Hub notice and is read out by TalkBack and VoiceOver.
+- [ ] **Sign-out and household switch** — with Files open, sign out, then sign in as another account: Files shows only that account's household. Repeat with a household switch.
+- [ ] **Links** — a link in Files that leaves the server opens the platform browser, not the webview.
+- [ ] **Upload files (Android, 25.7)** — tap "Upload files": the system document picker opens with no storage-permission prompt. Pick one file, then several (including one from a cloud provider): each reaches Files and uploads. Cancel: nothing uploads and the button works again. Open the picker, then sign out or switch households from another path and return: nothing uploads. `adb shell dumpsys package <package>` lists no storage or camera permission.
 
 ## Getting an internal Photos build
 
