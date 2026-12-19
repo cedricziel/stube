@@ -96,6 +96,14 @@ final class LinkPaused extends LinkResult {
   final String reason;
 }
 
+/// The server no longer holds the content the file was to be made from (the account's claim
+/// on it lapsed), with the folder still there. The content has to be sent again from the
+/// staged copy; the pipeline counts it as an attempt and gives up after the third.
+final class LinkClaimLost extends LinkResult {
+  /// A lapsed claim.
+  const LinkClaimLost();
+}
+
 /// How one item's turn through the pipeline ended. Nothing here is thrown: the caller decides
 /// what to do next.
 sealed class ItemOutcome {
@@ -372,6 +380,31 @@ final class UploadPipeline {
   Future<bool> _replaced(AssetKey key, AssetGeneration generation) async =>
       (await ledger.asset(key))?.generation != generation;
 
+  /// The claim lapsed: the row goes back to `uploading` with its copy, to send the content
+  /// again, or is given up after the attempts. Only a copy that is gone sends the row to be
+  /// staged again, and that is the next turn's `copies.find`.
+  Future<ItemOutcome> _claimLost(
+    AssetKey key,
+    AssetGeneration generation,
+    int attempt,
+  ) async {
+    final String status;
+    try {
+      status = await ledger.returnToUpload(
+        key,
+        problem: 'claim-lost',
+        ifGeneration: generation,
+      );
+    } on LedgerRowReplaced {
+      return const ItemStale();
+    }
+    if (status == 'failed') {
+      await _dropCopy(key, generation);
+      return ItemFailed('claim-lost', (await ledger.asset(key))!);
+    }
+    return ItemWaiting(backoff.delay(attempt, jitter: _jitter));
+  }
+
   /// Removes the copy of a row whose outcome is already in the ledger. A copy that cannot be
   /// removed is not an outcome: what was committed is reported as it is, and the copy is
   /// left for a later cleanup.
@@ -463,6 +496,8 @@ final class UploadPipeline {
       case LinkPaused(:final reason):
         if (await _replaced(key, generation)) return const ItemStale();
         return ItemPaused(reason);
+      case LinkClaimLost():
+        return _claimLost(key, generation, attempt);
     }
   }
 
