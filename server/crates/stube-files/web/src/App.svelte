@@ -1020,6 +1020,8 @@
   .layout {
     display: grid;
     grid-template-columns: 13rem minmax(0, 1fr);
+    /* One row the window's height: the list scrolls inside it instead of growing the page. */
+    grid-template-rows: minmax(0, 1fr);
     block-size: 100%;
   }
 
