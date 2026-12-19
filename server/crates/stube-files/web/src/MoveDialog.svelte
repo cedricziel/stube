@@ -173,32 +173,35 @@
   }
 
   async function enterSpace(space: Space): Promise<void> {
+    const mine = opening;
     listing = { kind: "loading" };
     try {
-      goto([await getNode(api, space.root, signal)]);
+      const root = await getNode(api, space.root, signal);
+      if (mine === opening && !signal.aborted && !path) goto([root]);
     } catch (error) {
-      if (!signal.aborted)
+      if (mine === opening && !signal.aborted && !path)
         listing = { kind: "failed", message: toProblem(error).title };
     }
   }
 
   async function submit(): Promise<void> {
     if (!destination || reason !== undefined || busy) return;
-    if (keys?.destination !== destination.id)
-      keys = new MoveKeys(destination.id);
+    const target = destination;
+    if (keys?.destination !== target.id)
+      keys = new MoveKeys(target.id);
     const mine = opening;
     busy = true;
     failure = undefined;
     try {
       const { moved, failure: text } = await moveItems(
         api,
-        destination.id,
+        target.id,
         items,
         keys,
         signal,
       );
       // What moved is reported even when the dialog was closed meanwhile.
-      if (moved.length > 0) onmoved(moved, destination);
+      if (moved.length > 0) onmoved(moved, target);
       if (mine !== opening || signal.aborted) return;
       if (text) failure = text;
       else open = false;
@@ -221,7 +224,7 @@
       {#if reason && path}<span class="reason">{reason}</span>{/if}
     </p>
     {#if path && (path.length > 1 || spaces.length > 1)}
-      <div class="up"><Button variant="quiet" onclick={up}>Up</Button></div>
+      <div class="up"><Button variant="quiet" disabled={busy} onclick={up}>Up</Button></div>
     {/if}
     <div class="folders" bind:this={list}>
       {#if path === null}
@@ -247,7 +250,7 @@
           <button
             type="button"
             data-dest
-            disabled={movingIds.has(folder.id)}
+            disabled={busy || movingIds.has(folder.id)}
             onclick={() => {
               if (path) goto([...path, folder]);
             }}
