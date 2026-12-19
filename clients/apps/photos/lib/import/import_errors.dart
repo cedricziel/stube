@@ -53,6 +53,15 @@ final class ImportUnknownItem extends ImportQueueException {
   String toString() => 'ImportUnknownItem';
 }
 
+/// A retry was asked for an item that is not waiting on the person for it.
+final class ImportItemNotHeld extends ImportQueueException {
+  /// The item is not held for a reason the person can retry.
+  const ImportItemNotHeld();
+
+  @override
+  String toString() => 'ImportItemNotHeld';
+}
+
 /// Upload state was offered for content that is not the item's hashed content,
 /// or for an item that has none.
 final class ImportUploadStateMismatch extends ImportQueueException {
