@@ -180,7 +180,7 @@ describe("host page", () => {
     expect(run.sent("navigate")[1]!.args).toEqual({ path: "/other", replace: true });
 
     // A module cannot leave its prefix, and nothing reaches the app for a refused path.
-    for (const path of ["relative", "/a/../b", "/a//b", "/./x"])
+    for (const path of ["relative", "/a/../b", "/a//b", "/./x", "/a/%2e%2e/b", "/a%2F..%2Fb", "/a#x"])
       expect(() => run.ctx.navigate(path), path).toThrow(TypeError);
     expect(run.sent("navigate")).toHaveLength(2);
 

@@ -23,6 +23,32 @@ const hostPolicyTemplate =
     "worker-src 'self'; manifest-src 'self'; frame-src 'none'; "
     "base-uri 'none'; form-action 'self'; object-src 'none'";
 
+/// What the page's `ctx.theme` shows.
+final class HostTheme {
+  /// Creates a theme.
+  const HostTheme({
+    this.scheme = 'light',
+    this.contrast = 'normal',
+    this.reducedMotion = false,
+  });
+
+  /// `light` or `dark`.
+  final String scheme;
+
+  /// `normal` or `more`.
+  final String contrast;
+
+  /// Whether the person asked for less motion.
+  final bool reducedMotion;
+
+  /// The JSON the page reads and the bridge pushes.
+  Map<String, Object?> toJson() => {
+    'scheme': scheme,
+    'contrast': contrast,
+    'reducedMotion': reducedMotion,
+  };
+}
+
 /// What the page needs to mount one module bundle.
 final class HostPageConfig {
   /// Describes the mount of the bundle of [moduleId].
@@ -33,9 +59,7 @@ final class HostPageConfig {
     required this.bundleCss,
     required this.bundleContract,
     this.route = '/',
-    this.scheme = 'light',
-    this.contrast = 'normal',
-    this.reducedMotion = false,
+    this.theme = const HostTheme(),
   });
 
   /// The module id, such as `files`.
@@ -56,14 +80,8 @@ final class HostPageConfig {
   /// The module-relative route to open.
   final String route;
 
-  /// `light` or `dark`.
-  final String scheme;
-
-  /// `normal` or `more`.
-  final String contrast;
-
-  /// Whether the person asked for less motion.
-  final bool reducedMotion;
+  /// The theme to start with.
+  final HostTheme theme;
 
   /// The JSON the page reads: nothing in it is a secret.
   Map<String, Object?> toJson() => {
@@ -75,11 +93,7 @@ final class HostPageConfig {
       'contract': bundleContract,
     },
     'route': route,
-    'theme': {
-      'scheme': scheme,
-      'contrast': contrast,
-      'reducedMotion': reducedMotion,
-    },
+    'theme': theme.toJson(),
   };
 }
 
