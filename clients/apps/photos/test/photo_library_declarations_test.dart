@@ -49,6 +49,13 @@ void main() {
         'android:name',
       ], reason: '$name has no SDK limit');
     }
+    // The original bytes of a photo carry their location; without this permission Android
+    // returns them with it removed (`setRequireOriginal`, mobile-apps 12.2 and 15.2). It is
+    // asked for together with the media permissions, after an explanation.
+    expect(permissions, contains('ACCESS_MEDIA_LOCATION'));
+    expect(permissions['ACCESS_MEDIA_LOCATION']!.keys, [
+      'android:name',
+    ], reason: 'no SDK limit');
     expect(permissions, contains('READ_EXTERNAL_STORAGE'));
     expect(
       permissions['READ_EXTERNAL_STORAGE']!['android:maxSdkVersion'],
@@ -56,10 +63,8 @@ void main() {
       reason: 'only before the Android 13 media permissions',
     );
 
-    // Not asked for here: location belongs to 12.2 and 15.2, and the rest are
-    // broader than backup needs.
+    // Not asked for: broader than backup needs.
     for (final name in [
-      'ACCESS_MEDIA_LOCATION',
       'READ_MEDIA_AUDIO',
       'MANAGE_MEDIA',
       'MANAGE_EXTERNAL_STORAGE',

@@ -1,0 +1,122 @@
+import 'dart:async';
+
+import 'package:flutter/semantics.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:stube_ui/stube_ui.dart';
+
+/// Settings → Open a link (mobile-apps task 26.1a): the person pastes a Files folder or file link
+/// from their own server and Hub opens it in the Files page.
+///
+/// The page reads nothing the person did not type or paste into its field: no clipboard read, no
+/// automatic paste. [open] decides everything and returns null when the link was shown, in which
+/// case the page closes, or the words that say why not, which stay beside the field with the
+/// text still there to correct. Needs the Stube theme above it.
+class OpenLinkPage extends StatefulWidget {
+  /// Creates the page for the server at [serverHost].
+  const OpenLinkPage({required this.serverHost, required this.open, super.key});
+
+  /// The signed-in server's host, named in the intro.
+  final String serverHost;
+
+  /// Opens the pasted text; null on success, else the message to show.
+  final Future<String?> Function(String text) open;
+
+  @override
+  State<OpenLinkPage> createState() => _OpenLinkPageState();
+}
+
+class _OpenLinkPageState extends State<OpenLinkPage> {
+  final _link = TextEditingController();
+  final _focus = FocusNode();
+  String? _error;
+  bool _busy = false;
+
+  @override
+  void dispose() {
+    _link.dispose();
+    _focus.dispose();
+    super.dispose();
+  }
+
+  Future<void> _submit() async {
+    if (_busy) return;
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    String? message;
+    try {
+      message = await widget.open(_link.text);
+    } on Object {
+      message = "Couldn't open that link. Try again.";
+    }
+    if (!mounted) return;
+    if (message == null) {
+      Navigator.of(context).pop();
+      return;
+    }
+    setState(() {
+      _busy = false;
+      _error = message;
+    });
+    _focus.requestFocus();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = Theme.of(context).extension<StubeTokens>()!;
+    final text = Theme.of(context).textTheme;
+    final error = _error;
+    return Scaffold(
+      appBar: AppBar(title: const Text('Open a link')),
+      body: StubeActionPage(
+        body: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: <Widget>[
+            Text(
+              'Paste a link to a Files folder or file on ${widget.serverHost}.',
+              style: text.bodyLarge,
+            ),
+            SizedBox(height: tokens.space6),
+            Semantics(
+              hint: error,
+              validationResult: error == null
+                  ? SemanticsValidationResult.none
+                  : SemanticsValidationResult.invalid,
+              child: TextField(
+                controller: _link,
+                focusNode: _focus,
+                readOnly: _busy,
+                keyboardType: TextInputType.url,
+                autocorrect: false,
+                enableSuggestions: false,
+                textInputAction: TextInputAction.go,
+                onChanged: (_) {
+                  if (_error != null) setState(() => _error = null);
+                },
+                onSubmitted: (_) => unawaited(_submit()),
+                decoration: InputDecoration(
+                  labelText: 'Link',
+                  hintText: 'https://${widget.serverHost}/app/files/…',
+                  error: error == null
+                      ? null
+                      // Visual only: the field carries the message as its hint and says it is
+                      // invalid, so a screen reader reads it once, where focus lands.
+                      : ExcludeSemantics(
+                          child: StubeMessageBlock.error(message: error),
+                        ),
+                ),
+              ),
+            ),
+          ],
+        ),
+        actions: <Widget>[
+          FilledButton(
+            onPressed: _busy ? null : () => unawaited(_submit()),
+            child: Text(_busy ? 'Opening…' : 'Open'),
+          ),
+        ],
+      ),
+    );
+  }
+}

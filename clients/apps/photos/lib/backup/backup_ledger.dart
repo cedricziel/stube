@@ -183,6 +183,16 @@ final class BackupLedger {
     const AssetsCompanion(blake3: Value(null), size: Value(null)),
   );
 
+  /// `hashing` back to `pending` for a resource whose staged copy nobody holds any more
+  /// (a handover that failed, or a run that died after [recordHash] and before the copy was
+  /// accepted): the fresh hash and size are dropped, no attempt is counted, and a stored
+  /// upload is kept for [recordHash] to judge. [markHashing] and a new read follow.
+  Future<void> releaseHash(AssetKey key) => _transition(
+    key,
+    'pending',
+    const AssetsCompanion(blake3: Value(null), size: Value(null)),
+  );
+
   /// Stores the fresh hash and size of the content read while `hashing`.
   ///
   /// A stored upload stays only when it belongs to exactly this content;
@@ -410,7 +420,7 @@ final class BackupLedger {
 
   static const Map<String, Set<String>> _allowed = {
     'pending': {'hashing', 'skipped'},
-    'hashing': {'uploading', 'linking', 'skipped'},
+    'hashing': {'uploading', 'linking', 'skipped', 'pending'},
     'uploading': {'linking'},
     'linking': {'done'},
   };

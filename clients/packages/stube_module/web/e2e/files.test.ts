@@ -416,6 +416,21 @@ describe("the real Files bundle in the host page", () => {
     expect(stored.local + stored.session).not.toContain(CSRF_TOKEN);
   });
 
+  it("opens a pasted folder after ready and returns home on Back", async () => {
+    const start = posted.length;
+    history.splice(0, history.length, "/");
+    await page.reload({ waitUntil: "domcontentloaded" });
+    await expect.poll(() => posted.slice(start).some((message) => message.method === "ready")).toBe(true);
+    const path = `/folder/${REPORTS}`;
+    history.push(path);
+    await page.evaluate((to) => (window as any).__stubeBridgePush("route", { path: to }), path);
+    await page.getByText("notes.txt").first().waitFor();
+    await back();
+    await page.getByText("Quarterly report.pdf").first().waitFor();
+    expect(history).toEqual(["/"]);
+    expect(errors).toEqual([]);
+  });
+
   it("never loads Files into a session the app did not open it for", async () => {
     const other = await browser.newPage();
     const importedBundles: string[] = [];

@@ -10,6 +10,8 @@ The screens below are synthetic real-widget renders of the Hub UI. They use a fa
 
 Choose the **Files** tab. Hub signs the page in for you, shows "Opening Files…" and then your household's files. Files uses Hub's colors, shows its messages as Hub notices and opens links to other sites in your browser. Opening a file from a folder shows it in Files, and Back returns to that folder. The Back button goes to the folder you came from before it leaves Hub, and switching to another tab keeps your place in Files.
 
+On Android, **Upload files** opens the system document picker. Choose one or several files; Hub passes only the files you chose to Files, asks for no storage permission and cannot see the rest of your phone. Cancelling, or signing out or switching households while the picker is open, uploads nothing. Files cannot ask Hub to open the camera.
+
 Hub opens Files only for the account and household it is signed in to. If something is wrong, the tab says so and loads nothing:
 
 - **Files couldn't be opened**: choose **Try again**, or **Open in browser**.
@@ -21,6 +23,20 @@ Hub opens Files only for the account and household it is signed in to. If someth
 While Files uploads, Hub shows a row above the tab bar with what is uploading and how far it is, whichever tab you are on. The upload keeps running when you switch tabs, and the row goes when the upload ends. It also goes when you sign out, switch households, or someone turns Files off, so a row never carries over to another household. A file that your household can no longer see, or that another app would show, is not opened.
 
 ![Hub on another tab, with an upload row above the tab bar](images/general-modules/upload-progress.png)
+
+## Open a Files link
+
+If someone sends you a link to a folder or file in your household's Files, open it in Hub instead of the browser: choose **Settings**, then **Open a link**, paste the link and choose **Open**. The link has to look like `https://<your server>/app/files/folder/…` or `…/file/…`, copied from the address bar in Files on the server you are signed in to. Hub shows the folder or file in the **Files** tab, and Back returns to where you were in Files.
+
+Hub opens the link only when your account can see it in the household you are in. Otherwise the screen says why next to the field and keeps what you pasted, so you can fix it:
+
+- **That link is for another server**: Hub opens links to the server you are signed in to only.
+- **Only Files folder and file links open here for now**: links to other apps, and to Files places such as Shared, aren't opened in Hub yet. Use your browser for those.
+- **That folder or file isn't available in <household>**: it was removed, isn't shared with you, or is in another household. Switch household in Settings and try again.
+- **You don't have access to Files in <household>**: ask a household admin.
+- A link that contains a sign-in or a password, or whose address Hub can't make sense of, is not opened.
+
+Hub never reads your clipboard by itself. It only uses what you paste into the field, and it sends your sign-in only to your own server, never to the address in the link.
 
 **Settings → Modules** lists Files as "Web" only while it is open in Hub, and as "Browser" otherwise. Signing out or switching households closes Files and clears its notices. If someone turns Files off, Hub closes the page the next time it refreshes the app list, including when you return to Hub.
 

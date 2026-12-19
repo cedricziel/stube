@@ -9,6 +9,7 @@ import 'package:webview_flutter/webview_flutter.dart';
 
 import '../modules_index.dart';
 import '../web_session_cleanup.dart';
+import 'file_selection.dart';
 
 /// Where a [WebModuleMount] stands before and after its host exists.
 enum WebMountPhase {
@@ -91,6 +92,7 @@ final class WebModuleMount extends ChangeNotifier {
   WebViewController? _controller;
   HostTheme _theme = const HostTheme();
   final _routes = <String>['/'];
+  String? _pendingRoute;
   int _run = 0;
   bool _retired = false;
 
@@ -199,6 +201,32 @@ final class WebModuleMount extends ChangeNotifier {
     await host.retry();
   }
 
+  /// Shows the module-relative [path] as a step after the route the person is on, so Back returns
+  /// to it.
+  ///
+  /// A page still opening receives the link once its verified bridge is ready. A new host
+  /// starts on the last recorded route. Does nothing for a retired mount.
+  Future<void> openRoute(String path) async {
+    if (_retired) return;
+    if (_routes.last != path) _routes.add(path);
+    notifyListeners();
+    final host = _host;
+    if (host == null) return;
+    if (host.state != ModuleWebViewState.mounted) {
+      _pendingRoute = path;
+      return;
+    }
+    await _sendRoute(host, path);
+  }
+
+  Future<void> _sendRoute(ModuleWebViewHost host, String path) async {
+    try {
+      await host.routeChanged(path);
+    } on Object {
+      // The page keeps its place; the recorded step is where a retry opens.
+    }
+  }
+
   /// Goes back to the module route before the current one; false when there is none.
   Future<bool> goBack() async {
     final host = _host;
@@ -280,6 +308,16 @@ final class WebModuleMount extends ChangeNotifier {
       ),
       progress: openProgress?.call(moduleId, household),
     );
+    attachFileSelection(
+      controller,
+      FileSelection(
+        isCurrent: () =>
+            _live(run) &&
+            identical(_host, host) &&
+            host.state == ModuleWebViewState.mounted &&
+            session.tokens.household == household,
+      ),
+    );
     _controller = controller;
     _handoff = handoff;
     _host = host..addListener(_hostChanged);
@@ -289,7 +327,16 @@ final class WebModuleMount extends ChangeNotifier {
   }
 
   void _hostChanged() {
-    if (!_retired) notifyListeners();
+    if (_retired) return;
+    final host = _host;
+    final path = _pendingRoute;
+    if (path != null &&
+        host != null &&
+        host.state == ModuleWebViewState.mounted) {
+      _pendingRoute = null;
+      unawaited(_sendRoute(host, path));
+    }
+    notifyListeners();
   }
 
   void _navigated(int run, String path, bool replace) {
@@ -306,6 +353,7 @@ final class WebModuleMount extends ChangeNotifier {
     final host = _host;
     final handoff = _handoff;
     final controller = _controller;
+    _pendingRoute = null;
     _host = null;
     _handoff = null;
     _controller = null;
