@@ -8,7 +8,7 @@ it("renders the page the Dart HostPage renders", () => {
     bridge: "/*bridge*/",
     importMap: { svelte: "/assets/rt/svelte-abc.js" },
     config: {
-      contractVersion: "1.1.0",
+      contractVersion: "1.2.0",
       module: { id: "files", version: "0.1.0" },
       bundle: { entry: "/ui/modules/files/index.js", css: ["/ui/modules/files/index.css"], contract: "^1.1" },
       route: "/",

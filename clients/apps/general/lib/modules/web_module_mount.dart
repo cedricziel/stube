@@ -4,7 +4,8 @@ import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 import 'package:stube_core/stube_core.dart';
 import 'package:stube_module/module_web_view.dart';
-import 'package:stube_module/stube_module.dart' show sessionObjectResolver;
+import 'package:stube_module/stube_module.dart'
+    show ObjectSaver, SaveDialog, sessionContentOpener, sessionObjectResolver;
 import 'package:webview_flutter/webview_flutter.dart';
 
 import '../modules_index.dart';
@@ -51,6 +52,7 @@ final class WebModuleMount extends ChangeNotifier {
     required this.onToast,
     required this.onAuthenticationFailure,
     this.openProgress,
+    this.saveDialog,
   }) : expectedHouseholdId = session.tokens.household;
 
   /// The module's id, such as `files`.
@@ -86,12 +88,16 @@ final class WebModuleMount extends ChangeNotifier {
   final ModuleProgressSink? Function(String moduleId, String householdId)?
   openProgress;
 
+  /// Where `ctx.objects.save` puts a file the person chose; null answers it `unavailable`.
+  final SaveDialog? saveDialog;
+
   WebMountPhase _phase = WebMountPhase.idle;
   ModuleWebViewHost? _host;
   ModuleWebViewHandoff? _handoff;
   WebViewController? _controller;
   HostTheme _theme = const HostTheme();
   final _routes = <String>['/'];
+  String? _pendingRoute;
   int _run = 0;
   bool _retired = false;
 
@@ -203,14 +209,22 @@ final class WebModuleMount extends ChangeNotifier {
   /// Shows the module-relative [path] as a step after the route the person is on, so Back returns
   /// to it.
   ///
-  /// A mounted page is told as for any route change. A page still opening, or one that fails and
-  /// is retried, loads [path] first. Does nothing for a retired mount.
+  /// A page still opening receives the link once its verified bridge is ready. A new host
+  /// starts on the last recorded route. Does nothing for a retired mount.
   Future<void> openRoute(String path) async {
     if (_retired) return;
     if (_routes.last != path) _routes.add(path);
     notifyListeners();
     final host = _host;
     if (host == null) return;
+    if (host.state != ModuleWebViewState.mounted) {
+      _pendingRoute = path;
+      return;
+    }
+    await _sendRoute(host, path);
+  }
+
+  Future<void> _sendRoute(ModuleWebViewHost host, String path) async {
     try {
       await host.routeChanged(path);
     } on Object {
@@ -262,6 +276,31 @@ final class WebModuleMount extends ChangeNotifier {
       controller: controller,
       cookies: _MountCookies(webSession, () => _live(run)),
     );
+    bool current() => _live(run) && session.tokens.household == household;
+    Future<void> endAccount(AccountSession ended) async {
+      if (_live(run)) await onAuthenticationFailure(ended);
+    }
+
+    final resolve = sessionObjectResolver(
+      session,
+      httpClient: httpClient,
+      isCurrent: () => _live(run),
+      onAuthenticationFailure: endAccount,
+    );
+    final dialog = saveDialog;
+    final saver = dialog == null
+        ? null
+        : ObjectSaver(
+            resolve: resolve,
+            openContent: sessionContentOpener(
+              session,
+              httpClient: httpClient,
+              isCurrent: () => _live(run),
+              onAuthenticationFailure: endAccount,
+            ),
+            dialog: dialog,
+            isCurrent: current,
+          );
     final host = ModuleWebViewHost(
       moduleId: moduleId,
       expectedAccountId: session.record.accountId,
@@ -289,14 +328,8 @@ final class WebModuleMount extends ChangeNotifier {
       onToast: (message, kind) {
         if (_live(run)) onToast(message, kind);
       },
-      resolveObjects: sessionObjectResolver(
-        session,
-        httpClient: httpClient,
-        isCurrent: () => _live(run),
-        onAuthenticationFailure: (session) async {
-          if (_live(run)) await onAuthenticationFailure(session);
-        },
-      ),
+      resolveObjects: resolve,
+      saveObject: saver?.save,
       progress: openProgress?.call(moduleId, household),
     );
     attachFileSelection(
@@ -318,7 +351,16 @@ final class WebModuleMount extends ChangeNotifier {
   }
 
   void _hostChanged() {
-    if (!_retired) notifyListeners();
+    if (_retired) return;
+    final host = _host;
+    final path = _pendingRoute;
+    if (path != null &&
+        host != null &&
+        host.state == ModuleWebViewState.mounted) {
+      _pendingRoute = null;
+      unawaited(_sendRoute(host, path));
+    }
+    notifyListeners();
   }
 
   void _navigated(int run, String path, bool replace) {
@@ -335,6 +377,7 @@ final class WebModuleMount extends ChangeNotifier {
     final host = _host;
     final handoff = _handoff;
     final controller = _controller;
+    _pendingRoute = null;
     _host = null;
     _handoff = null;
     _controller = null;

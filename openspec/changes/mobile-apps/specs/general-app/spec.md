@@ -318,6 +318,11 @@ While the app hosts Files, Settings SHALL offer "Open a link", where the person 
 - **WHEN** the person pastes `https://home.example.org/app/files/folder/stube:files:folder:0190…` for the signed-in server and the household can see that folder
 - **THEN** the Files tab shows that folder and Back returns to the folder Files showed before
 
+#### Scenario: Files is still opening
+
+- **WHEN** a verified link arrives after the host page was rendered but before Files is ready
+- **THEN** Hub waits for the verified page to be ready before sending the route, and Back returns to the previous folder
+
 #### Scenario: Folder the household cannot see
 
 - **WHEN** the lookup does not return the object, because it is missing, private to another member or in another household

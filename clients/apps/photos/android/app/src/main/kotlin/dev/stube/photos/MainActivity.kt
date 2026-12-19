@@ -8,5 +8,6 @@ class MainActivity : FlutterActivity() {
         super.configureFlutterEngine(flutterEngine)
         flutterEngine.plugins.add(MediaStoreBridgePlugin())
         flutterEngine.plugins.add(PhotoSavePlugin())
+        flutterEngine.plugins.add(StagingSpacePlugin())
     }
 }

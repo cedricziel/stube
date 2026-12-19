@@ -161,6 +161,13 @@ verification remains **PENDING**.
   product decision. Confirm that and note any change.
 - **No writes.** The library's contents, favourites and albums are unchanged
   after a scan.
+- **Android free space and leftover copies.** `StagingSpacePlugin` reports the free
+  bytes of the volume holding the staging directory (inside the app's cache or files
+  folder; any other path is refused). Compare its figure with Settings > Storage on a
+  phone with little free space, with the folder missing, and on a device with an SD card
+  as the app's external cache. Kill the app during a copy, wait past the sweep's age (or
+  set it to a minute in a debug build), run `sweepStagingOrphans` and confirm that only
+  the orphaned `<16 hex>.part` file goes, and that a copy still queued for upload stays.
 
 ## Screen readers on the start screens (mobile-apps group 17)
 

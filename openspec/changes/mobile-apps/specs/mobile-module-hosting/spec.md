@@ -269,6 +269,50 @@ The bridge SHALL implement `ctx.objects.open` for an object the module itself sh
 - **WHEN** a bundle calls `ctx.objects.open` before it reported `ready`, or the owner of the host passes no lookup
 - **THEN** the bridge answers `out-of-order`, or `unavailable` and counts the call
 
+### Requirement: A module saves a file through the platform save dialog
+
+The bridge SHALL implement `ctx.objects.save` for a `files/file` object, so the hosted Files viewer's existing Download control saves where the person chooses in the platform's own save dialog. The page SHALL supply only the global id. The app SHALL read the content with its own session into a temporary cache file, never through the page, and delete that file after every outcome.
+
+#### Scenario: Same-named files stay separate
+
+- **WHEN** a download has the same name as another temporary file
+- **THEN** the save dialog exports the named file directly from its own private directory and leaves the other file untouched
+
+#### Scenario: Save a file
+
+- **WHEN** the person opens `notes.txt` in the hosted Files viewer and chooses Download, and the platform dialog saves it
+- **THEN** the dialog offers the name `notes.txt`, the saved file has the server's bytes, the page receives `{ saved: true }`, Files toasts "Saved notes.txt" and no temporary file remains
+
+#### Scenario: Cancel
+
+- **WHEN** the person dismisses the dialog
+- **THEN** the page receives `{ saved: false }`, Files shows no toast and no error, and no temporary file remains
+
+#### Scenario: Denied or missing
+
+- **WHEN** the object lookup does not report the id, or the content request answers 403 `urn:stube:problem:forbidden` or 404 `urn:stube:problem:not-found`
+- **THEN** no dialog opens, the call rejects `not-found` or `failed`, Files toasts "<name> could not be downloaded." and no temporary file remains
+
+#### Scenario: The page supplies more than an id
+
+- **WHEN** a bundle passes a URL, a path, a name or bytes, or an id that is not a global `files/file` id
+- **THEN** only a valid id is used, the name comes from the lookup, and anything else is refused as `invalid-argument` or `unsupported` before any request
+
+#### Scenario: One save at a time
+
+- **WHEN** a bundle asks to save a second file while the first save is still downloading or its dialog is open
+- **THEN** the second call rejects `busy`, no second dialog opens and the first save is unaffected
+
+#### Scenario: The session changes during the transfer
+
+- **WHEN** the household changes, the account signs out, the module is turned off or the host is disposed while the content downloads or the dialog is not yet shown
+- **THEN** no dialog opens, the temporary file is deleted and the page receives no result
+
+#### Scenario: The host has no save dialog
+
+- **WHEN** the owner of the host passes no save service
+- **THEN** the bridge answers `unavailable` and counts the call, no dialog opens, and Files toasts "<name> could not be downloaded." instead of pretending it saved
+
 ### Requirement: Contract versions are checked before mounting
 
 The app SHALL compare the bundle's `contract` range from the UI manifest with the bridge's contract version before loading the bundle, and SHALL NOT mount a bundle whose range the bridge does not satisfy.

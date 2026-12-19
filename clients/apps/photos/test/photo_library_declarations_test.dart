@@ -164,6 +164,10 @@ void main() {
       contains('flutterEngine.plugins.add(MediaStoreBridgePlugin())'),
     );
     expect(activity, contains('flutterEngine.plugins.add(PhotoSavePlugin())'));
+    expect(
+      activity,
+      contains('flutterEngine.plugins.add(StagingSpacePlugin())'),
+    );
     expect(plugin, contains('FlutterPlugin'));
 
     // Created on attach, released on detach: handler cleared, worker shut down, no late reply.

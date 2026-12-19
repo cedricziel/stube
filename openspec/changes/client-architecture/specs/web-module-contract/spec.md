@@ -114,6 +114,20 @@ The web shell, the share page and the mobile General app SHALL implement every `
 - **WHEN** a module opens the id of a file the member may not view
 - **THEN** no window opens and a toast says the item was not found
 
+### Requirement: A host may offer to save an object's file
+
+`ctx.objects.save(idOrRef)` MAY be present from contract 1.2.0. A host with it SHALL take only the object's global id, read the bytes itself with the person's session, let the person choose where to save them, and resolve `{ saved: boolean }`, false on cancel. A host without a place to save SHALL leave it out.
+
+#### Scenario: Desktop keeps its own download
+
+- **WHEN** the web shell hosts Files and the person chooses Download
+- **THEN** `ctx.objects.save` is absent and the browser downloads the file as before
+
+#### Scenario: Cancel is not a result
+
+- **WHEN** a host that has `ctx.objects.save` shows its save dialog and the person dismisses it
+- **THEN** the call resolves `{ saved: false }`, and the bundle shows neither a success nor an error
+
 ### Requirement: API access is same-origin and carries protections
 
 `ctx.api.fetch` SHALL send requests to the same origin with the host's credentials, add the CSRF header for unsafe methods on the web, add a fresh `Idempotency-Key` to every unsafe request, and retry a network failure of such a request at most twice with the same key.

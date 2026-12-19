@@ -128,7 +128,7 @@ function hostPage(): string {
     bridge: hostScript(),
     importMap,
     config: {
-      contractVersion: "1.1.0",
+      contractVersion: "1.2.0",
       module: { id: "files", version: "0.1.0" },
       bundle: { entry: at(bundle.entry), css: bundle.css.map(at), contract: bundle.contract },
       route: "/",
@@ -148,7 +148,7 @@ const VISIBLE = new Set([REPORT, NOTES, PHOTO]);
 /** The app's route history (`/app/files/...`, module-relative here); back pops it. */
 const history: string[] = ["/"];
 
-type Answer = { result: null } | { error: { code: string; message: string } };
+type Answer = { result: null | { saved: boolean } } | { error: { code: string; message: string } };
 
 /**
  * `ModuleWebViewHost`'s answer to `objects.open` (Dart: `module_web_view_host_test.dart`, group
@@ -198,6 +198,8 @@ beforeAll(async () => {
     }
     const reply: Answer | { result: { verified: true } } = UNAVAILABLE.has(message.method)
       ? { error: { code: "unavailable", message: "no" } }
+      : message.method === "objects.save"
+        ? { result: { saved: true } }
       : message.method === "objects.open"
         ? openObject(message.args)
         : message.method === "session.verify"
@@ -381,6 +383,19 @@ describe("the real Files bundle in the host page", () => {
     expect(await page.getByRole("img", { name: "photo.png" }).count()).toBe(0);
   });
 
+  it("passes only the file id to Hub when Download is tapped", async () => {
+    await page.getByText("notes.txt").first().dblclick();
+    await page.getByText(NOTES_TEXT).waitFor();
+    const start = posted.length;
+    const before = backend.requests.filter((r) => r.path.includes("/content")).length;
+    await page.getByRole("button", { name: "Download", exact: true }).click();
+    await expect.poll(() => posted.slice(start).find((m) => m.method === "toast")?.args["message"]).toBe("Saved notes.txt.");
+    expect(posted.slice(start).filter((m) => m.method === "objects.save").map((m) => m.args)).toEqual([{ object: NOTES }]);
+    expect(backend.requests.filter((r) => r.path.includes("/content"))).toHaveLength(before);
+    await back();
+    await page.getByText("photo.png").first().waitFor();
+  });
+
   it("the_viewer_reads_through_the_session_and_puts_no_token_in_a_url", async () => {
     const reads = backend.requests.filter((r) => r.path.includes("/content"));
     expect(reads.length).toBeGreaterThan(0);
@@ -414,6 +429,21 @@ describe("the real Files bundle in the host page", () => {
     }));
     expect(stored.cookie).toBe("");
     expect(stored.local + stored.session).not.toContain(CSRF_TOKEN);
+  });
+
+  it("opens a pasted folder after ready and returns home on Back", async () => {
+    const start = posted.length;
+    history.splice(0, history.length, "/");
+    await page.reload({ waitUntil: "domcontentloaded" });
+    await expect.poll(() => posted.slice(start).some((message) => message.method === "ready")).toBe(true);
+    const path = `/folder/${REPORTS}`;
+    history.push(path);
+    await page.evaluate((to) => (window as any).__stubeBridgePush("route", { path: to }), path);
+    await page.getByText("notes.txt").first().waitFor();
+    await back();
+    await page.getByText("Quarterly report.pdf").first().waitFor();
+    expect(history).toEqual(["/"]);
+    expect(errors).toEqual([]);
   });
 
   it("never loads Files into a session the app did not open it for", async () => {

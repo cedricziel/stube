@@ -2,16 +2,23 @@ import 'package:http/http.dart' as http;
 import 'package:material_ui/material_ui.dart';
 import 'package:stube_core/flutter.dart';
 import 'package:stube_module/module_web_view.dart';
+import 'package:stube_module/stube_module.dart' show SaveDialog;
 import 'package:stube_ui/stube_ui.dart';
 
 import 'app_root.dart';
 import 'general_browser.dart';
 import 'general_storage.dart';
+import 'modules/platform_save_dialog.dart';
 import 'modules_index.dart';
 
 /// The Stube General app (mobile-apps design D1): the shell that hosts every module, natively or as web content. Its destinations arrive with the groups that add them; it starts with an account.
 void main() {
-  runApp(StubeApp(loadHostPage: HostPageAssets.load));
+  runApp(
+    StubeApp(
+      loadHostPage: HostPageAssets.load,
+      saveDialog: const PlatformSaveDialog(),
+    ),
+  );
 }
 
 /// The app's root, which owns the theme and the start.
@@ -25,6 +32,7 @@ class StubeApp extends StatefulWidget {
     this.webviewCookies,
     this.openInBrowser,
     this.loadHostPage,
+    this.saveDialog,
     this.debugServers,
     this.themeMode = ThemeMode.system,
     super.key,
@@ -51,6 +59,10 @@ class StubeApp extends StatefulWidget {
   /// Reads the host page that lets Files run as web content; null keeps every module in the
   /// browser. [main] passes the page the app ships.
   final Future<HostPageAssets> Function()? loadHostPage;
+
+  /// Where a hosted module saves a file the person downloads; null leaves a module's save
+  /// unavailable. [main] passes the platform dialog.
+  final SaveDialog? saveDialog;
 
   /// Whether plain-http servers on loopback are allowed; true in debug builds when null.
   final bool? debugServers;
@@ -82,6 +94,7 @@ class _StubeAppState extends State<StubeApp> {
             widget.webviewCookies ?? const PlatformWebviewCookieStore(),
         openInBrowser: widget.openInBrowser ?? openInPlatformBrowser,
         loadHostPage: widget.loadHostPage,
+        saveDialog: widget.saveDialog,
         debugServers: widget.debugServers,
       ),
     );
