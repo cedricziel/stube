@@ -19,3 +19,20 @@ bool satisfiesContract(String range, String version) {
   if (minor != wantMinor) return minor > wantMinor;
   return patch >= wantPatch;
 }
+
+/// Whether every version [range] admits is at least [version] and has its
+/// major, so a bundle that declares `^1.3` needs what 1.3.0 added and `^1` does
+/// not. A range that cannot be read does not match.
+bool contractStartsAt(String range, String version) {
+  final want = RegExp(r'^\^(\d+)(?:\.(\d+))?(?:\.(\d+))?$').firstMatch(range);
+  final have = RegExp(r'^(\d+)\.(\d+)\.(\d+)$').firstMatch(version);
+  if (want == null || have == null) return false;
+  int part(RegExpMatch m, int i) => int.parse(m.group(i) ?? '0');
+  if (part(want, 1) != part(have, 1)) return false;
+  final floor = [part(want, 1), part(want, 2), part(want, 3)];
+  final needed = [part(have, 1), part(have, 2), part(have, 3)];
+  for (var i = 0; i < 3; i++) {
+    if (floor[i] != needed[i]) return floor[i] > needed[i];
+  }
+  return true;
+}

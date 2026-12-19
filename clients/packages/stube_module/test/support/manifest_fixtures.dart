@@ -5,6 +5,7 @@ Map<String, Object?> manifestModule(
   bool authorized = true,
   List<Map<String, String>> openWith = const [],
   List<String> routes = const [],
+  List<Map<String, String>> shareTargets = const [],
 }) => {
   'id': id,
   'version': '0.1.0',
@@ -13,7 +14,7 @@ Map<String, Object?> manifestModule(
     'nav': {'name': id, 'icon': id},
     'routes': routes,
     'open_with': openWith,
-    'share_targets': <Object?>[],
+    'share_targets': shareTargets,
   },
   'bundle': bundleContract == null
       ? null
