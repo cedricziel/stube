@@ -21,6 +21,12 @@ final class FakeLibrarySource implements LibrarySource {
   int opens = 0;
   int enumerations = 0;
 
+  /// Assets the stream has yielded, over every enumeration.
+  int yielded = 0;
+
+  /// Called after each asset is yielded, with the count so far.
+  void Function(int yielded)? onYield;
+
   @override
   Future<LibraryAccess> access() async {
     final f = accessFailure;
@@ -31,12 +37,14 @@ final class FakeLibrarySource implements LibrarySource {
   @override
   Stream<LibraryAsset> assets() async* {
     enumerations++;
-    var yielded = 0;
+    var inThisOne = 0;
     for (final asset in library) {
       final f = failure;
-      if (f != null && yielded >= failAfter) throw f;
+      if (f != null && inThisOne >= failAfter) throw f;
       yield asset;
+      inThisOne++;
       yielded++;
+      onYield?.call(yielded);
     }
   }
 
