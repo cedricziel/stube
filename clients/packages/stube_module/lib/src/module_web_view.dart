@@ -16,6 +16,7 @@ import 'module_web_view_navigation.dart';
 import 'object_opener.dart';
 import 'ui_manifest.dart';
 import 'ui_manifest_client.dart';
+import 'upload_claims.dart';
 
 /// Where a [ModuleWebViewHost] stands.
 enum ModuleWebViewState {
@@ -100,6 +101,8 @@ final class ModuleWebViewHost extends ChangeNotifier {
     this.resolveObjects,
     this.saveObject,
     this.progress,
+    this._uploads,
+    this._now = DateTime.now,
     this.mountTimeout = const Duration(seconds: 30),
     this.closeAnswerTimeout = const Duration(seconds: 5),
   });
@@ -173,6 +176,9 @@ final class ModuleWebViewHost extends ChangeNotifier {
   final ExternalLinkOpener _openExternal;
   HostTheme _theme;
   String _route;
+  UploadsHandoff? _uploads;
+  final DateTime Function() _now;
+  bool _uploadsDelivered = false;
   List<ModuleHost> _hosts = const [];
 
   ModuleWebViewState _state = ModuleWebViewState.idle;
@@ -193,6 +199,15 @@ final class ModuleWebViewHost extends ChangeNotifier {
   /// For [ModuleWebViewState.failed]: `session-unavailable`, `mount-failed`,
   /// `manifest`, `timeout` or `load-failed`. Never holds a token.
   String? get failureCode => _failureCode;
+
+  /// Whether completed uploads still wait for a page: they were handed to this
+  /// host and no page has taken them, and the route has not left their path.
+  bool get uploadsPending => _uploads != null;
+
+  /// Whether a page took the completed uploads. They are never offered again,
+  /// not to a retried page and not to another route; a person who still wants
+  /// the share starts it again.
+  bool get uploadsDelivered => _uploadsDelivered;
 
   /// Calls the module made to services the app does not provide yet, by method.
   Map<String, int> get unavailableServices =>
@@ -236,6 +251,7 @@ final class ModuleWebViewHost extends ChangeNotifier {
   /// module-relative.
   Future<void> routeChanged(String path) async {
     _route = path;
+    _forgetUploadsOutside(path);
     await _bridge?.pushRoute(path);
   }
 
@@ -245,6 +261,7 @@ final class ModuleWebViewHost extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    _uploads = null;
     _run++;
     _handoff.removeListener(_onHandoff);
     _teardown();
@@ -321,11 +338,24 @@ final class ModuleWebViewHost extends ChangeNotifier {
     if (!satisfiesContract(plan.bundleContract, webContractVersion)) {
       return _finish(ModuleWebViewState.needsNewerApp);
     }
+    // Claims are offered only to a page this host may give them to: a module,
+    // household, account and route they were meant for, and a bundle that says it
+    // reads them. A refusal drops them; nothing is rendered.
+    final uploads = _uploads;
+    if (uploads != null && !_mayOffer(uploads, plan.bundleContract)) {
+      _uploads = null;
+      return _fail('uploads-denied');
+    }
     final HostPage page;
     try {
       page = _assets.render(
         importMap: plan.importMap,
-        config: plan.config(moduleId, route: _route, theme: _theme),
+        config: plan.config(
+          moduleId,
+          route: _route,
+          theme: _theme,
+          uploadsPending: uploads != null,
+        ),
       );
     } on FormatException {
       return _fail('manifest');
@@ -356,7 +386,9 @@ final class ModuleWebViewHost extends ChangeNotifier {
           if (_live(run)) unawaited(_handoff.reportUnauthenticated());
         },
         onNavigate: (path, {required replace}) {
-          if (_live(run)) _onNavigate(path, replace: replace);
+          if (!_live(run)) return;
+          _forgetUploadsOutside(path);
+          _onNavigate(path, replace: replace);
         },
         onTitle: onTitle,
         onBadge: onBadge,
@@ -371,6 +403,7 @@ final class ModuleWebViewHost extends ChangeNotifier {
             : (taskId, state) {
                 if (_live(run)) progress!.report(taskId, state);
               },
+        onTakeUploads: () => _takeUploads(run),
       ),
     );
     _bridge = bridge;
@@ -403,6 +436,44 @@ final class ModuleWebViewHost extends ChangeNotifier {
     } on Object {
       if (_live(run)) _fail('load-failed');
     }
+  }
+
+  bool _mayOffer(UploadsHandoff uploads, String bundleContract) =>
+      uploads.moduleId == moduleId &&
+      uploads.accountId == expectedAccountId &&
+      uploads.householdId == expectedHouseholdId &&
+      uploads.path == _pathOf(_route) &&
+      uploads.claims.isNotEmpty &&
+      satisfiesContract(bundleContract, webContractVersion) &&
+      contractStartsAt(bundleContract, uploadsContractVersion);
+
+  static String _pathOf(String route) {
+    final cut = route.indexOf('?');
+    return cut < 0 ? route : route.substring(0, cut);
+  }
+
+  /// Forgets claims that wait for a page when the route is not theirs any more.
+  void _forgetUploadsOutside(String path) {
+    final uploads = _uploads;
+    if (uploads != null && _pathOf(path) != uploads.path) _uploads = null;
+  }
+
+  /// `uploads.take` of the page of [run]: the claims, once, to the page this
+  /// host offered them to and only while the web session is still the one it was
+  /// verified as. They are forgotten at this first ask, whether or not it is
+  /// answered with them, so a retry or a later page cannot replay them.
+  List<UploadClaim> _takeUploads(int run) {
+    final uploads = _uploads;
+    if (!_live(run) || uploads == null) {
+      throw const UploadsRefused(UploadsRefusal.denied);
+    }
+    _uploads = null;
+    _uploadsDelivered = true;
+    final usableUntil = _now().add(uploadClaimMargin);
+    if (uploads.claims.any((c) => !c.claimExpiresAt.isAfter(usableUntil))) {
+      throw const UploadsRefused(UploadsRefusal.stale);
+    }
+    return uploads.claims;
   }
 
   /// `ctx.objects.open` for [id], in the session of [run].

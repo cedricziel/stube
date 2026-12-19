@@ -8,6 +8,7 @@ import 'package:http/testing.dart';
 typedef FilesSeen = ({
   String method,
   String path,
+  Map<String, String> query,
   Map<String, String> headers,
   Map<String, Object?>? body,
 });
@@ -46,18 +47,33 @@ class FakeNode {
 /// stored response; with another body it is a 422.
 class FakeFilesServer {
   FakeFilesServer() {
-    root = _add(kind: 'folder', name: 'home', parent: null);
+    root = _add(kind: 'folder', name: 'Home', parent: null);
   }
 
   final seen = <FilesSeen>[];
   final nodes = <String, FakeNode>{};
   late final FakeNode root;
 
+  /// The objects (global ids) that hold a share role for someone, as `GET /shares` lists.
+  final grants = <String>{};
+
+  /// The objects (global ids) that a live public link points at, as `GET /share-links` lists.
+  final publicLinks = <String>{};
+
+  /// The roots of the other spaces the account is in (shared, handed over), by kind.
+  final otherSpaces = <(String, FakeNode)>[];
+
+  /// Folders (global ids) the account cannot see: a path is cut below the highest one.
+  final invisible = <String>{};
+
   /// The BLAKE3 hashes the account holds a claim on (uploaded, not yet linked).
   final claimed = <String>{};
 
   /// Makes the server process a request and then drop the connection.
   bool Function(FilesSeen request)? loseResponse;
+
+  /// Runs before the server handles a request, so a test can act between a client's steps.
+  Future<void> Function(FilesSeen request)? before;
 
   /// Answers a request itself when it returns a response; null lets the server act.
   http.StreamedResponse? Function(FilesSeen request)? intercept;
@@ -93,6 +109,14 @@ class FakeFilesServer {
     blake3: blake3,
     size: 10,
   );
+
+  /// A shared space named [name]: a root folder with no parent, listed by `GET /spaces`. An
+  /// empty [rootName] gives the root folder no name at all.
+  FakeNode addSharedSpace(String name, {String? rootName}) {
+    final shared = _add(kind: 'folder', name: rootName ?? name, parent: null);
+    otherSpaces.add(('shared', shared));
+    return shared;
+  }
 
   /// A folder named [name] already in [parent].
   FakeNode addFolder(String name, {required String parent}) =>
@@ -192,10 +216,12 @@ class FakeFilesServer {
     final s = (
       method: request.method,
       path: request.url.path,
+      query: request.url.queryParameters,
       headers: request.headers,
       body: decoded is Map<String, Object?> ? decoded : null,
     );
     seen.add(s);
+    await before?.call(s);
     final response = intercept?.call(s) ?? _route(s);
     if (loseResponse?.call(s) ?? false) {
       await response.stream.drain<void>();
@@ -206,8 +232,40 @@ class FakeFilesServer {
 
   http.StreamedResponse _route(FilesSeen s) {
     if (s.method == 'POST' && s.path == '/api/files/v1/folders') {
-      return _ensureFolder(s.body!);
+      return s.body!.containsKey('parent')
+          ? _idempotent(s, () => _createFolder(s.body!))
+          : _ensureFolder(s.body!);
     }
+    if (s.method == 'GET' && s.path == '/api/files/v1/spaces') {
+      return _json(200, {
+        'items': [
+          {
+            'id': '00000000-0000-4000-8000-0000000000f0',
+            'kind': 'home',
+            'name': null,
+            'root': root.id,
+            'state': 's1',
+          },
+          for (final (kind, space) in otherSpaces)
+            {
+              'id': '00000000-0000-4000-8000-0000000000f1',
+              'kind': kind,
+              'name': space.name,
+              'root': space.id,
+              'state': 's1',
+            },
+        ],
+      });
+    }
+    if (s.method == 'GET' && s.path == '/api/v1/shares') {
+      return _listed(s, grants);
+    }
+    if (s.method == 'GET' && s.path == '/api/v1/share-links') {
+      return _listed(s, publicLinks);
+    }
+    final pathOf = RegExp(r'^/api/files/v1/nodes/([0-9a-f-]{36})/path$')
+        .firstMatch(s.path);
+    if (s.method == 'GET' && pathOf != null) return _path(pathOf.group(1)!);
     if (s.method == 'POST' && s.path == '/api/files/v1/files') {
       return _createFile(s);
     }
@@ -219,7 +277,115 @@ class FakeFilesServer {
           ? _problem(404, 'urn:stube:problem:not-found')
           : _json(200, _item(n));
     }
+    if (s.method == 'PATCH' && node != null) {
+      return _rename(node.group(1)!, s.body!);
+    }
     return _problem(404, 'urn:stube:problem:not-found');
+  }
+
+  http.StreamedResponse _rename(String uuid, Map<String, Object?> body) {
+    final n = nodes[uuid];
+    if (n == null || !n.live) {
+      return _problem(404, 'urn:stube:problem:not-found');
+    }
+    final name = body['name'] as String;
+    final taken = _child(n.parent!, name);
+    if (taken != null && taken.uuid != uuid) {
+      return _problem(
+        409,
+        'urn:stube:problem:files:name-conflict',
+        extra: {'existing': taken.id},
+      );
+    }
+    n.name = name;
+    return _json(200, _item(n));
+  }
+
+  /// `GET /shares` or `/share-links` with `object` and `limit`: one page of the objects' items.
+  http.StreamedResponse _listed(FilesSeen s, Set<String> shared) {
+    final object = s.query['object'];
+    if (object == null) return _problem(422, 'urn:stube:problem:validation');
+    final items = [
+      if (shared.contains(object))
+        {'id': 'stube:core:share:1', 'role': 'viewer'},
+    ];
+    return _json(200, {'items': items, 'next_cursor': null});
+  }
+
+  /// `GET /nodes/{id}/path`: the chain from the highest visible ancestor to the node; the
+  /// home root is named `""` there.
+  http.StreamedResponse _path(String uuid) {
+    final node = nodes[uuid];
+    if (node == null || !node.live || invisible.contains(node.id)) {
+      return _problem(404, 'urn:stube:problem:not-found');
+    }
+    final chain = <FakeNode>[];
+    for (
+      FakeNode? n = node;
+      n != null;
+      n = n.parent == null ? null : nodes[n.parent!.split(':').last]
+    ) {
+      if (invisible.contains(n.id)) break;
+      chain.insert(0, n);
+    }
+    return _json(200, {
+      'items': [
+        for (final n in chain) {'id': n.id, 'kind': n.kind, 'name': n.name},
+      ],
+    });
+  }
+
+  /// Replays a stored answer for a repeated `Idempotency-Key` (a 422 for another body).
+  http.StreamedResponse _idempotent(
+    FilesSeen s,
+    (int, Map<String, Object?>) Function() compute,
+  ) {
+    final key = s.headers['idempotency-key'];
+    final fingerprint = jsonEncode(s.body);
+    if (key != null && _stored.containsKey(key)) {
+      final (sentBody, status, stored) = _stored[key]!;
+      if (sentBody != fingerprint) {
+        return _problem(422, 'urn:stube:problem:idempotency-key-reused');
+      }
+      return _json(
+        status,
+        stored,
+        headers: {'idempotent-replayed': '?1'},
+        type: status >= 400 ? 'application/problem+json' : 'application/json',
+      );
+    }
+    final (status, answer) = compute();
+    if (key != null) _stored[key] = (fingerprint, status, answer);
+    return _json(
+      status,
+      answer,
+      type: status >= 400 ? 'application/problem+json' : 'application/json',
+    );
+  }
+
+  /// `POST /folders {parent, name}`: 201, or a name conflict that names the folder that holds
+  /// the name (folders.rs `create_in`).
+  (int, Map<String, Object?>) _createFolder(Map<String, Object?> body) {
+    Map<String, Object?> problem(
+      int status,
+      String type, [
+      Map<String, Object?>? extra,
+    ]) => {'type': type, 'title': 't', 'status': status, ...?extra};
+    final parent = nodes[(body['parent']! as String).split(':').last];
+    if (parent == null || !parent.live) {
+      return (404, problem(404, 'urn:stube:problem:not-found'));
+    }
+    final name = body['name']! as String;
+    final taken = _child(parent.id, name);
+    if (taken != null) {
+      return (
+        409,
+        problem(409, 'urn:stube:problem:files:name-conflict', {
+          'existing': taken.id,
+        }),
+      );
+    }
+    return (201, _item(_add(kind: 'folder', name: name, parent: parent.id)));
   }
 
   http.StreamedResponse _ensureFolder(Map<String, Object?> body) {
@@ -235,29 +401,8 @@ class FakeFilesServer {
     return _json(200, _item(current));
   }
 
-  http.StreamedResponse _createFile(FilesSeen s) {
-    final key = s.headers['idempotency-key'];
-    final fingerprint = jsonEncode(s.body);
-    if (key != null && _stored.containsKey(key)) {
-      final (sentBody, status, stored) = _stored[key]!;
-      if (sentBody != fingerprint) {
-        return _problem(422, 'urn:stube:problem:idempotency-key-reused');
-      }
-      return _json(
-        status,
-        stored,
-        headers: {'idempotent-replayed': '?1'},
-        type: status >= 400 ? 'application/problem+json' : 'application/json',
-      );
-    }
-    final (status, answer) = _create(s.body!);
-    if (key != null) _stored[key] = (fingerprint, status, answer);
-    return _json(
-      status,
-      answer,
-      type: status >= 400 ? 'application/problem+json' : 'application/json',
-    );
-  }
+  http.StreamedResponse _createFile(FilesSeen s) =>
+      _idempotent(s, () => _create(s.body!));
 
   (int, Map<String, Object?>) _create(Map<String, Object?> body) {
     Map<String, Object?> problem(

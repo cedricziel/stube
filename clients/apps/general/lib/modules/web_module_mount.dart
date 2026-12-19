@@ -5,7 +5,12 @@ import 'package:http/http.dart' as http;
 import 'package:stube_core/stube_core.dart';
 import 'package:stube_module/module_web_view.dart';
 import 'package:stube_module/stube_module.dart'
-    show ObjectSaver, SaveDialog, sessionContentOpener, sessionObjectResolver;
+    show
+        ObjectSaver,
+        SaveDialog,
+        UploadsHandoff,
+        sessionContentOpener,
+        sessionObjectResolver;
 import 'package:webview_flutter/webview_flutter.dart';
 
 import '../modules_index.dart';
@@ -53,6 +58,7 @@ final class WebModuleMount extends ChangeNotifier {
     required this.onAuthenticationFailure,
     this.openProgress,
     this.saveDialog,
+    this.isBusy,
   }) : expectedHouseholdId = session.tokens.household;
 
   /// The module's id, such as `files`.
@@ -91,6 +97,10 @@ final class WebModuleMount extends ChangeNotifier {
   /// Where `ctx.objects.save` puts a file the person chose; null answers it `unavailable`.
   final SaveDialog? saveDialog;
 
+  /// Whether the module is running a task that a new page would end, such as an upload it
+  /// reports through `ctx.progress`; null means it never is.
+  final bool Function()? isBusy;
+
   WebMountPhase _phase = WebMountPhase.idle;
   ModuleWebViewHost? _host;
   ModuleWebViewHandoff? _handoff;
@@ -98,6 +108,7 @@ final class WebModuleMount extends ChangeNotifier {
   HostTheme _theme = const HostTheme();
   final _routes = <String>['/'];
   String? _pendingRoute;
+  UploadsHandoff? _pendingUploads;
   int _run = 0;
   bool _retired = false;
 
@@ -224,6 +235,54 @@ final class WebModuleMount extends ChangeNotifier {
     await _sendRoute(host, path);
   }
 
+  /// Opens the module at the handoff's route and gives that page its completed uploads, once
+  /// (web contract 1.3.0). False, with nothing shown and nothing kept, when the mount is not for
+  /// this account, household and module, or when the page is busy: a running task, or a
+  /// `ctx.window` close guard that says the person should stay. A busy page is never replaced,
+  /// so an upload that is going on in it is not lost; the same claims may be offered again.
+  ///
+  /// A page that is showing is replaced by a new one, because only a new page is given claims;
+  /// a mount that has not opened yet opens on the route with them.
+  Future<bool> offerUploads(UploadsHandoff handoff) async {
+    if (_retired ||
+        handoff.moduleId != moduleId ||
+        handoff.accountId != session.record.accountId ||
+        handoff.householdId != expectedHouseholdId ||
+        session.tokens.household != expectedHouseholdId ||
+        handoff.claims.isEmpty) {
+      return false;
+    }
+    final host = _host;
+    if (host != null && host.state == ModuleWebViewState.mounted) {
+      if (isBusy?.call() ?? false) return false;
+      final run = _run;
+      bool mayLeave;
+      try {
+        mayLeave = await host.requestClose();
+      } on Object {
+        mayLeave = false;
+      }
+      if (!mayLeave ||
+          !_live(run) ||
+          !identical(host, _host) ||
+          (isBusy?.call() ?? false)) {
+        return false;
+      }
+    }
+    _pendingUploads = handoff;
+    if (_routes.last != handoff.path) _routes.add(handoff.path);
+    if (host == null &&
+        (_phase == WebMountPhase.idle || _phase == WebMountPhase.preparing)) {
+      // The page that is about to open takes them.
+      notifyListeners();
+      return true;
+    }
+    await restart();
+    final shown = !_retired && _phase == WebMountPhase.hosted;
+    if (!shown) _pendingUploads = null;
+    return shown;
+  }
+
   Future<void> _sendRoute(ModuleWebViewHost host, String path) async {
     try {
       await host.routeChanged(path);
@@ -331,7 +390,9 @@ final class WebModuleMount extends ChangeNotifier {
       resolveObjects: resolve,
       saveObject: saver?.save,
       progress: openProgress?.call(moduleId, household),
+      uploads: _pendingUploads,
     );
+    _pendingUploads = null;
     attachFileSelection(
       controller,
       FileSelection(

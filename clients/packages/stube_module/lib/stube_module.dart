@@ -9,3 +9,4 @@ export 'src/object_opener.dart';
 export 'src/object_saver.dart';
 export 'src/session_api_client.dart';
 export 'src/ui_manifest.dart';
+export 'src/upload_claims.dart';

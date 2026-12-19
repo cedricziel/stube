@@ -15,6 +15,7 @@ import 'package:http/http.dart' as http;
 import 'package:photos/backup/backup_ledger.dart';
 import 'package:photos/backup/backup_problem.dart' show StorageScope;
 import 'package:photos/backup/backup_stage.dart';
+import 'package:photos/backup/files_target.dart';
 import 'package:photos/backup/ledger_upload_state_store.dart';
 import 'package:photos/backup/library_identity.dart';
 import 'package:photos/backup/media_store_bridge.dart';
@@ -26,9 +27,12 @@ import 'package:photos/backup/staged_copies.dart';
 import 'package:photos/backup/upload_pipeline.dart';
 import 'package:stube_api/stube_api.dart' show StubeClient;
 import 'package:stube_core/hashing.dart';
+import 'package:stube_core/stube_core.dart'
+    show FilesBackupClient, SharingClient;
 import 'package:stube_core/upload.dart';
 
 import '../../../../packages/stube_core/test/support/fake_upload_server.dart';
+import 'support/fake_files_server.dart';
 import 'support/fake_media_store.dart';
 import 'support/fake_photo_library_platform.dart';
 
@@ -1068,6 +1072,201 @@ void main() {
           hasLength(3),
           reason: 'no byte was sent again',
         );
+      },
+    );
+  });
+
+  group('a claim the server no longer holds at the link', () {
+    test('the_row_goes_back_to_upload_with_its_copy_and_then_links', () async {
+      final k = await seed();
+      linker.answers.add(const LinkClaimLost());
+
+      final lost = await pipeline().upload(k);
+
+      expect(lost, isA<ItemWaiting>());
+      final back = await row(k);
+      expect(back.status, 'uploading');
+      expect(back.attempts, 1);
+      expect(back.lastProblem, 'claim-lost');
+      expect(
+        back.idemKey,
+        isNull,
+        reason: 'the finished upload is not resumed',
+      );
+      expect(back.uploadUrl, isNull);
+      expect(copies.fileFor(k, _hash).existsSync(), isTrue);
+
+      final again = await pipeline().upload(k);
+
+      expect(again, isA<ItemBackedUp>());
+      expect(creations(), hasLength(2), reason: 'the content was sent again');
+      expect((await row(k)).status, 'done');
+    });
+
+    test('a_files_target_that_never_holds_the_claim_is_tried_three_times_and_gives_up', () async {
+      final files = FakeFilesServer();
+      final session = StubeClient(
+        baseUrl: Uri.parse('https://home.example.org'),
+        bearerToken: () => 'tok',
+        httpClient: files.client,
+      );
+      final target = FilesTarget(
+        files: FilesBackupClient(session),
+        sharing: SharingClient(session),
+        ledger: ledger,
+        deviceId: 'dev-1',
+      );
+      final k = await seed();
+
+      final outcomes = <ItemOutcome>[
+        await pipeline(linkWith: target).upload(k),
+        await pipeline(linkWith: target).upload(k),
+        await pipeline(linkWith: target).upload(k),
+      ];
+
+      expect(outcomes[0], isA<ItemWaiting>());
+      expect(outcomes[1], isA<ItemWaiting>());
+      expect((outcomes[2] as ItemFailed).problem, 'claim-lost');
+      expect((await row(k)).status, 'failed');
+      expect(copies.fileFor(k, _hash).existsSync(), isFalse);
+      expect(
+        files.requests('POST', '/api/files/v1/files'),
+        hasLength(3),
+        reason: 'one link request per attempt, no fourth try',
+      );
+      expect(
+        creations(),
+        hasLength(3),
+        reason: 'the content was sent each time',
+      );
+    });
+
+    test('a_claim_that_keeps_going_is_given_up_after_the_attempts', () async {
+      final k = await seed();
+      linker.answers.addAll([
+        const LinkClaimLost(),
+        const LinkClaimLost(),
+        const LinkClaimLost(),
+      ]);
+
+      final outcomes = <ItemOutcome>[
+        await pipeline().upload(k),
+        await pipeline().upload(k),
+        await pipeline().upload(k),
+      ];
+
+      expect(outcomes[0], isA<ItemWaiting>());
+      expect(outcomes[1], isA<ItemWaiting>());
+      expect(outcomes[2], isA<ItemFailed>());
+      expect((outcomes[2] as ItemFailed).problem, 'claim-lost');
+      final done = await row(k);
+      expect(done.status, 'failed');
+      expect(done.attempts, BackupLedger.maxAttempts);
+      expect(copies.fileFor(k, _hash).existsSync(), isFalse);
+      expect(linker.requests, hasLength(3), reason: 'no fourth try');
+    });
+
+    test(
+      'a_copy_that_is_gone_is_staged_again_not_uploaded_from_nothing',
+      () async {
+        final k = await seed();
+        linker.answers.add(const LinkClaimLost());
+        await pipeline().upload(k);
+        copies.fileFor(k, _hash).deleteSync();
+        server.seen.clear();
+
+        final outcome = await pipeline().upload(k);
+
+        expect(outcome, isA<ItemRestage>());
+        expect(server.seen, isEmpty);
+        expect((await row(k)).status, 'pending');
+      },
+    );
+
+    test(
+      'a_replacement_during_the_link_keeps_its_row_when_the_claim_is_lost',
+      () async {
+        final k = await seed();
+        final replacing = _ReplacingLinker(
+          () => seed(modified: DateTime.utc(2026, 3, 5)),
+          answer: const LinkClaimLost(),
+        );
+
+        final outcome = await pipeline(linkWith: replacing).upload(k);
+
+        expect(outcome, isA<ItemStale>());
+        final now = await row(k);
+        expect(now.status, 'uploading');
+        expect(now.attempts, 0);
+        expect(now.lastProblem, isNull);
+      },
+    );
+
+    test(
+      'the_ledger_takes_only_a_linking_row_of_the_asked_generation_back',
+      () async {
+        final k = await seed();
+        final generation = (await row(k)).generation!;
+
+        await expectLater(
+          ledger.returnToUpload(k, problem: 'claim-lost'),
+          throwsA(isA<LedgerInvalidTransition>()),
+        );
+        await seed(modified: DateTime.utc(2026, 3, 5));
+        await ledger.markLinking(k);
+        await expectLater(
+          ledger.returnToUpload(
+            k,
+            problem: 'claim-lost',
+            ifGeneration: generation,
+          ),
+          throwsA(isA<LedgerRowReplaced>()),
+        );
+
+        expect((await row(k)).status, 'linking');
+        expect((await row(k)).attempts, 0);
+      },
+    );
+
+    test('the_ledger_drops_a_saved_upload_when_it_takes_a_row_back', () async {
+      final k = await seed();
+      await ledger.saveUploadState(
+        k,
+        blake3: _hash,
+        size: 10,
+        idemKey: 'old-key',
+        uploadUrl: '/api/v1/uploads/old',
+      );
+      await ledger.markLinking(k);
+
+      final status = await ledger.returnToUpload(k, problem: 'claim-lost');
+
+      final back = await row(k);
+      expect(status, 'uploading');
+      expect(back.status, 'uploading');
+      expect(back.blake3, _hash, reason: 'the content is still known');
+      expect(back.idemKey, isNull);
+      expect(back.uploadUrl, isNull);
+      expect(back.uploadBlake3, isNull);
+    });
+
+    test(
+      'a_copy_that_cannot_be_removed_does_not_change_the_given_up_outcome',
+      () async {
+        final k = await seed();
+        linker.answers.addAll([const LinkClaimLost(), const LinkClaimLost()]);
+        await pipeline().upload(k);
+        await pipeline().upload(k);
+        final locking = _ReplacingLinker(
+          () => Process.run('chmod', ['500', staging.path]),
+          answer: const LinkClaimLost(),
+        );
+
+        final outcome = await pipeline(linkWith: locking).upload(k);
+        await Process.run('chmod', ['700', staging.path]);
+
+        expect(outcome, isA<ItemFailed>());
+        expect((await row(k)).status, 'failed');
       },
     );
   });

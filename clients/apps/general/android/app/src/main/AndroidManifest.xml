@@ -84,6 +84,24 @@
                 android:name="flutter_deeplinking_enabled"
                 android:value="false"/>
         </activity>
+        <!-- The share sheet knows the MIME type. Hub checks the account, household and
+             compatible destinations before reading any PDF contents. -->
+        <activity-alias
+            android:name=".ShareFilesAlias"
+            android:enabled="true"
+            android:exported="true"
+            android:targetActivity=".MainActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.SEND"/>
+                <category android:name="android.intent.category.DEFAULT"/>
+                <data android:mimeType="application/pdf"/>
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.SEND_MULTIPLE"/>
+                <category android:name="android.intent.category.DEFAULT"/>
+                <data android:mimeType="application/pdf"/>
+            </intent-filter>
+        </activity-alias>
         <!-- The app's own claimed sign-in callback (mobile-apps design D2,
              amendment A1). flutter_web_auth_2 hands the URL back through this
              activity, so the filter lives here, not on MainActivity; the

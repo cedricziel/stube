@@ -73,9 +73,13 @@ void main() {
             .allMatches(sends.single)
             .map((m) => m[1]),
         ['text/plain'],
-        reason: 'files and other types are group 26.2',
+        reason: 'PDFs use a separate alias',
       );
-      expect(manifest, isNot(contains('SEND_MULTIPLE')));
+      expect(
+        main,
+        isNot(contains('SEND_MULTIPLE')),
+        reason: 'multiple PDFs use the file share alias',
+      );
       expect(sends.single, contains('android.intent.category.DEFAULT'));
       expect(sends.single, isNot(contains('BROWSABLE')));
     });

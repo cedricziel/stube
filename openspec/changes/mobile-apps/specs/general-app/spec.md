@@ -507,7 +507,7 @@ On Android Hub SHALL accept plain text only from the Share sheet. It MAY hold te
 #### Scenario: Extra words, another server or another type
 
 - **WHEN** the shared text carries more than one link or words around it, names another origin, or the person shares a file or image
-- **THEN** the text stays in the field with the pasted-link message and nothing opens, and Hub is not offered for files or images
+- **THEN** the text stays in the field with the pasted-link message and nothing opens, and the text filter does not accept file streams
 
 ### Requirement: The app's own link is reviewed before it opens
 
@@ -638,19 +638,65 @@ When the account belongs to more than one household, the General app SHALL show 
 
 ### Requirement: Android share intents reach modules
 
-On Android the General app SHALL receive `ACTION_SEND` and `ACTION_SEND_MULTIPLE` for the MIME types in the enabled modules' `share_targets`, let the person choose the module when several match, upload shared files through the resumable upload client, and open the module's share target route with the shared items.
+On Android the General app SHALL receive `ACTION_SEND` and `ACTION_SEND_MULTIPLE` of `application/pdf` (the only file type its filter and intake name), let the person review the share and choose an eligible module, upload each file once through the resumable upload client and hand the completed uploads, never bytes or paths, to a host that can take them. Eligible means enabled, authorized, matching every type in `surface.share_targets`, with the route in `surface.routes`.
+
+#### Scenario: Android offers Hub for one or more PDFs
+
+- **WHEN** another app shares one or more files with the type `application/pdf`
+- **THEN** Android can offer Stube Hub for both SEND and SEND_MULTIPLE, with no storage permission or app-wide file access
+- **AND** if the signed-in server has no compatible target, the review explains this before any file is copied or uploaded
 
 #### Scenario: Share a PDF into Files
 
-- **WHEN** the person shares a PDF from another app to Stube and only files declares `application/pdf`
-- **THEN** the app uploads the PDF and opens the files share target route, where the person picks the folder
+- **WHEN** the person shares a PDF from another app to Stube and only files declares `application/pdf`, then reviews the share and chooses Send
+- **THEN** the app uploads the PDF once and hands the completed upload to the files share target route, where the person picks the folder
+
+#### Scenario: Nothing is read or sent before the review
+
+- **WHEN** a share arrives
+- **THEN** only `content:` streams the sender granted are kept, in memory and unread, the review names the household, the server, the files and the eligible modules, and nothing is copied or uploaded until the person chooses Send, choosing the module themselves when several are eligible
+
+#### Scenario: Files are copied once and uploaded once
+
+- **WHEN** the person chooses Send
+- **THEN** each file is copied once into the app's private cache, uploaded once and its copy deleted, and the module's share route is opened only through a host that says it can take completed uploads (the shell's own host, for a web-hosted module whose bundle reads claims); with no such host the app drops the share before reading the file contents
+
+#### Scenario: The hosted page takes the claims once
+
+- **WHEN** the uploads finished, the module is web-hosted and its bundle declares web contract `^1.3` or later, and its page is not busy
+- **THEN** the shell shows the module at the share target's route in a new page for the active account and household, which is told only that a share is pending and takes the claims (`name`, `type`, `blake3`, `size`, `claimExpiresAt`) once; no upload id, path or byte reaches the page, and a retry, a reload or another route never receives them again
+
+#### Scenario: A busy module page is never replaced
+
+- **WHEN** the finished uploads are ready but the module reports a running task through `ctx.progress`, or its close guard asks the person to stay
+- **THEN** the page is left as it is, the review says the module could not take the files and stays open, and sending again, once the module is free, hands over the same finished uploads without uploading again
+
+#### Scenario: A bundle that does not read claims takes no share
+
+- **WHEN** the module's bundle declares a contract range that starts below `1.3`
+- **THEN** it is not offered for the share, the app shows "No module accepts this type" and nothing is copied or uploaded
+
+#### Scenario: Claims that lapse are not handed over
+
+- **WHEN** a claim would lapse within 30 seconds of the hand-over, for instance after a wait for a busy module
+- **THEN** nothing is shown, the review asks the person to share the file again, and the module is not asked a second time
 
 #### Scenario: Share with no matching module
 
-- **WHEN** a shared MIME type matches no enabled module
+- **WHEN** a shared MIME type matches no enabled, authorized module
 - **THEN** the app shows "No module accepts this type" and uploads nothing
 
 #### Scenario: Upload rejected for quota
 
 - **WHEN** the shared file's upload answers 507 `urn:stube:problem:insufficient-storage`
-- **THEN** the app shows the problem title with the exhausted scope and does not open the module
+- **THEN** the app words the exhausted scope itself (the upload client keeps no server text), stays on the review and does not open the module
+
+#### Scenario: The share is dropped when the account or household changes
+
+- **WHEN** the person cancels, signs out or switches household while a share is waiting, copying or uploading
+- **THEN** the upload is cancelled, every private copy is deleted and the share does not reappear
+
+#### Scenario: An untrusted share is never read
+
+- **WHEN** an intent carries a `file:` address, a stream of the app's own package, another type, or an action other than the two above
+- **THEN** it is ignored and no file, name or address of it is read, logged or shown

@@ -9,6 +9,7 @@ import io.flutter.embedding.engine.FlutterEngine
 class MainActivity : FlutterActivity() {
     private var documentPicker: DocumentPicker? = null
     private var sharedText: SharedText? = null
+    private var sharedFiles: SharedFiles? = null
 
     /** False when the system recreated the activity, whose intent is then an old one. */
     private var launchedNow = false
@@ -24,11 +25,15 @@ class MainActivity : FlutterActivity() {
         val shared = SharedText(flutterEngine.dartExecutor.binaryMessenger, appLinkDomain())
         sharedText = shared
         if (launchedNow) shared.offer(intent, notify = false)
+        val files = SharedFiles(applicationContext, flutterEngine.dartExecutor.binaryMessenger)
+        sharedFiles = files
+        if (launchedNow) files.offer(intent, notify = false)
     }
 
     override fun onNewIntent(intent: Intent) {
         // Taken first: it removes a link's data from the intent before the engine can see it.
         sharedText?.offer(intent, notify = true)
+        sharedFiles?.offer(intent, notify = true)
         super.onNewIntent(intent)
     }
 

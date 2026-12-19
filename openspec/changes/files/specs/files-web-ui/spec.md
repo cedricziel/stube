@@ -261,6 +261,44 @@ The details panel SHALL show a node's shares and links and let users with `share
 - **WHEN** a member without `share` opens the details of a file in a shared space
 - **THEN** the panel shows existing shares read-only and offers no create action
 
+### Requirement: Copy a signed-in link
+
+The details panel of a signed-in member's selected file or folder (the open folder when nothing is selected), also on a phone through the item's actions, SHALL offer "Copy link" for its canonical address, `<origin>/app/files/{folder|file}/<global id>`, built from the window's origin, `basePath` and the module's routes. The link SHALL carry no query, fragment or credential, and the panel says it shares nothing. A link-mode window SHALL offer none.
+
+#### Scenario: Copy a folder's link
+
+- **WHEN** a member opens the details of a folder and chooses "Copy link"
+- **THEN** the clipboard holds exactly `<origin>/app/files/folder/stube:files:folder:<uuid>` and the panel says "Link copied."
+
+#### Scenario: Copy a file's link on a phone
+
+- **WHEN** a member on a phone holds a file's row, chooses Details in its actions and then "Copy link"
+- **THEN** the clipboard holds that file's `<origin>/app/files/file/stube:files:file:<uuid>` link and nothing else changes in the folder
+
+#### Scenario: A share link visitor
+
+- **WHEN** a visitor opens a folder through a public share link
+- **THEN** the window offers no "Copy link" and no signed-in address
+
+### Requirement: Copying a link is the member's own act
+
+Only the member's own activation of "Copy link" SHALL write to the clipboard, once, with the link and nothing else, and Files SHALL never read the clipboard for it or create a share. When the browser refuses the write, the panel SHALL say the link could not be copied and show it in a read-only, selectable field labelled with the item's name. Changing the selection or the folder, or closing the panel, SHALL drop any shown link and ignore a result that arrives late.
+
+#### Scenario: Nothing is written or created until asked
+
+- **WHEN** a member selects items, opens and closes details and browses folders without choosing "Copy link"
+- **THEN** Files has written nothing to the clipboard, read nothing from it and sent no request that creates a share or a share link
+
+#### Scenario: The browser refuses the clipboard
+
+- **WHEN** the clipboard write is refused after the member chose "Copy link"
+- **THEN** the panel says the link could not be copied and shows it in a read-only field that selects the whole link when focused, so the member can copy it by hand
+
+#### Scenario: Selection changes before the answer
+
+- **WHEN** the member selects another item while the clipboard write is pending or after a link was shown for manual copy
+- **THEN** no message or link for the earlier item is shown, and the panel offers the new item's own "Copy link"
+
 ### Requirement: Save shared files
 
 When Files opens at its share target `/save` with `ctx.intent = {kind: "share", files}`, it SHALL list the shared files by name and size, let the person browse the same spaces and folders as "Move to…" and save every file into the chosen folder through the upload queue (resumable upload, then `POST /api/files/v1/files` with `on_conflict: "rename"`). Without a share intent, or with no files in it, `/save` SHALL say there is nothing to save and offer to open Files.
@@ -299,6 +337,44 @@ When Files opens at its share target `/save` with `ctx.intent = {kind: "share", 
 
 - **WHEN** `/save` opens without a share intent, or with no files
 - **THEN** the window says there is nothing to save and offers "Open Files"
+
+### Requirement: Files declares the contract that reads upload claims
+
+Files SHALL declare the web contract range `^1.3` in its bundle manifest, because `/save` also reads `ctx.intent.uploads` (`UploadClaim[]`, `@stube/sdk` 1.3.0): files a host such as the mobile app already uploaded.
+
+#### Scenario: The manifest says what Files reads
+
+- **WHEN** the Files bundle is built
+- **THEN** its `stube-bundle.json` declares `contract: "^1.3"`, so a host can tell before it uploads anything that Files takes claims
+
+#### Scenario: An older host
+
+- **WHEN** a host that speaks web contract 1.2.0 or older opens Files
+- **THEN** it reports that the app needs an update and neither takes claims nor runs the bundle
+
+### Requirement: Save a share that was already uploaded
+
+Files SHALL save each valid claim in `ctx.intent.uploads` into the chosen folder by creating the file from its blob, with no upload request. A claim that has ended SHALL be left out with a line saying to share the file again, and a claim the server no longer knows SHALL fail for good with no "Try again".
+
+#### Scenario: Save a claim without sending bytes
+
+- **WHEN** the mobile host verified the page, handed over two claims once with `uploads.take`, and the member opens `Reports` and chooses "Save here"
+- **THEN** each file is created in `Reports` from its BLAKE3 with `on_conflict: "rename"` and an `Idempotency-Key`, no upload is started and no byte is sent
+
+#### Scenario: A claim ended before saving
+
+- **WHEN** one claim's `claimExpiresAt` has passed when `/save` opens
+- **THEN** it is not listed, the screen says to share it to Files again, the other claims are saved, and a screen with only ended claims says "Nothing left to save" and sends nothing
+
+#### Scenario: The server does not know the claim
+
+- **WHEN** the create answers 404
+- **THEN** the file shows "The shared file is no longer available. Share it to Files again." with no "Try again"
+
+#### Scenario: The host refuses the handoff
+
+- **WHEN** the app answers `uploads.take` as `denied` or `stale`, or a reloaded page asks again
+- **THEN** the page reports `uploads-denied` or `uploads-stale` and does not import the bundle, so Files sends no request
 
 ### Requirement: Save only into a folder that takes files
 

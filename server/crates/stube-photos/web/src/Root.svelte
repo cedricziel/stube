@@ -5,10 +5,12 @@
   import { ProblemError } from "@stube/sdk";
   import { Button, EmptyState, Icon, ProblemView, RadioGroup, Spinner, Toolbar } from "@stube/ui";
   import Albums from "./Albums.svelte";
+  import AssetLink from "./AssetLink.svelte";
   import PhotoTile from "./PhotoTile.svelte";
   import PhotosNav from "./PhotosNav.svelte";
   import Viewer from "./Viewer.svelte";
   import { ALBUMS_PATH, addBlock, canUseAlbums, parseAlbumRoute } from "./albums.ts";
+  import { parseAssetRoute } from "./routes.ts";
   import {
     bulkBody,
     bulkFailure,
@@ -62,11 +64,15 @@
 
   let { ctx }: { ctx: ModuleContext } = $props();
   /**
-   * The route of the timeline: the last one that was not the Albums screen. The timeline keeps
-   * working from it while the Albums screen is on top, so it is neither reset nor reloaded.
+   * The route of the timeline: the last one that was not the Albums screen or a single asset. The
+   * timeline keeps working from it while either is on top, so it is neither reset nor reloaded.
    */
   let route: Route = $state(
-    untrack(() => (parseAlbumRoute(ctx.route.path) ? { path: "/", query: new URLSearchParams() } : ctx.route)),
+    untrack(() =>
+      parseAlbumRoute(ctx.route.path) || parseAssetRoute(ctx.route.path)
+        ? { path: "/", query: new URLSearchParams() }
+        : ctx.route,
+    ),
   );
   /** The route on screen. */
   let current: Route = $state(untrack(() => ctx.route));
@@ -75,6 +81,10 @@
   /** What the route asks of the Albums section, `null` outside it and for a session without albums. */
   const albumRoute = $derived(albumsAllowed ? parseAlbumRoute(current.path) : null);
   const onAlbums = $derived(albumRoute !== null);
+  /** What the route asks of the single-asset viewer, `null` outside `/asset`. */
+  const assetRoute = $derived(parseAssetRoute(current.path));
+  /** Whether the single asset is up; the timeline stays hidden until then. */
+  let assetStatus: "loading" | "ready" | "unavailable" | "error" = $state("loading");
   function selectSection(section: "timeline" | "albums"): void {
     if (section === "albums") ctx.navigate(ALBUMS_PATH);
     else ctx.navigate(timelineQuery ? `${route.path}?${timelineQuery}` : route.path);
@@ -1093,9 +1103,15 @@
         redirected = null;
         if (next.path === mine.path && next.query.toString() === "") return;
       }
-      const cameFromAlbums = onAlbums;
+      const cameFromAlbums = onAlbums || assetRoute !== null;
       current = next;
       if (leaveAlbumsWithoutAccess(next)) return;
+      if (parseAssetRoute(next.path) !== null) {
+        // Like Albums: the timeline stays as it is, and its own viewer may not stay open under it.
+        viewerOpen = false;
+        endScrub();
+        return;
+      }
       if (albumsAllowed && parseAlbumRoute(next.path) !== null) {
         // The timeline stays as it is, but nothing of it may stay open or running under Albums: an
         // open viewer is a modal dialog, which would leave the visible page inert.
@@ -1195,7 +1211,21 @@
       }}
     />
   {/if}
-  <div class="pane" hidden={onAlbums}>
+  {#if assetRoute}
+    <AssetLink
+      id={assetRoute.kind === "detail" ? assetRoute.id : null}
+      api={ctx.api}
+      signal={ctx.signal}
+      bind:status={assetStatus}
+      openFile={(id: string) => ctx.objects.open(id)}
+      canDownload={ctx.session.kind !== "link"}
+      canAddToAlbum={albumsAllowed}
+      onclose={() => {
+        ctx.navigate("/", { replace: true });
+      }}
+    />
+  {/if}
+  <div class="pane" hidden={onAlbums || (assetRoute !== null && assetStatus !== "ready")}>
   <header class="topbar">
     <h1>Photos</h1>
     {#if members}

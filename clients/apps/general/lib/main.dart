@@ -14,6 +14,9 @@ import 'incoming_links.dart';
 import 'modules/platform_save_dialog.dart';
 import 'modules_index.dart';
 import 'shared_link.dart';
+import 'sharing/share_upload.dart' show UploadFile;
+import 'sharing/shared_files.dart';
+import 'sharing/shared_uploads_host.dart';
 
 /// The Stube General app (mobile-apps design D1): the shell that hosts every module, natively or as web content. Its destinations arrive with the groups that add them; it starts with an account.
 void main() {
@@ -40,6 +43,9 @@ class StubeApp extends StatefulWidget {
     this.debugServers,
     this.linkSource,
     this.sharedText,
+    this.sharedFiles,
+    this.sharedUploads,
+    this.shareUpload,
     this.themeMode = ThemeMode.system,
     super.key,
   });
@@ -78,6 +84,16 @@ class StubeApp extends StatefulWidget {
 
   /// Where text another app shared arrives; the Android share intake when null.
   final SharedTextSource? sharedText;
+
+  /// Where PDFs other apps shared arrive; the Android share intake when null.
+  final SharedFilesSource? sharedFiles;
+
+  /// The host that takes a finished share's uploads instead of the shell's own, which hands the
+  /// claims to the hosted Files page; a test passes a fake.
+  final SharedUploadsHost? sharedUploads;
+
+  /// Uploads one shared file; the account's resumable uploader when null. A test passes its own.
+  final UploadFile? shareUpload;
 
   /// Which theme to show; a test pins one.
   final ThemeMode themeMode;
@@ -146,5 +162,8 @@ class _StubeAppState extends State<StubeApp> with WidgetsBindingObserver {
     debugServers: widget.debugServers,
     incomingLinks: _links,
     sharedText: widget.sharedText,
+    sharedFiles: widget.sharedFiles,
+    sharedUploads: widget.sharedUploads,
+    shareUpload: widget.shareUpload,
   );
 }
