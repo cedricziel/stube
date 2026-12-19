@@ -193,7 +193,7 @@ void main() {
       expect(callback, contains('android:scheme="https"'));
       expect(callback, contains('android:path="/oauth/app-callback/general"'));
       expect(
-        RegExp(r'<activity\b').allMatches(manifest),
+        RegExp(r'<activity(?!-)\b').allMatches(manifest),
         hasLength(2),
         reason: 'no activity was added for a scheme link',
       );

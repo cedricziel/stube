@@ -84,6 +84,31 @@
                 android:name="flutter_deeplinking_enabled"
                 android:value="false"/>
         </activity>
+        <!-- PDF files shared from another app (mobile-apps 26.2c), on an alias of MainActivity
+             that is OFF: with it off Hub is not offered for a PDF at all. It is turned on in
+             the change that gives a hosted module a way to take completed uploads (the web SDK's
+             share intent carries browser `File`s, which cannot hold an upload claim), and not
+             before. MainActivity is exported, so an app can still send it a PDF share
+             explicitly; the Dart side drops a share it has no host for before reading a byte,
+             and SharedFiles.kt re-checks the action, the type, the scheme, the authority and the
+             count. PDF only, so Hub is offered for nothing else, and no storage permission: the
+             sender grants read access to each stream. -->
+        <activity-alias
+            android:name=".ShareFilesAlias"
+            android:enabled="false"
+            android:exported="true"
+            android:targetActivity=".MainActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.SEND"/>
+                <category android:name="android.intent.category.DEFAULT"/>
+                <data android:mimeType="application/pdf"/>
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.SEND_MULTIPLE"/>
+                <category android:name="android.intent.category.DEFAULT"/>
+                <data android:mimeType="application/pdf"/>
+            </intent-filter>
+        </activity-alias>
         <!-- The app's own claimed sign-in callback (mobile-apps design D2,
              amendment A1). flutter_web_auth_2 hands the URL back through this
              activity, so the filter lives here, not on MainActivity; the
