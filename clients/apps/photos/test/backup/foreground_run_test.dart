@@ -20,6 +20,7 @@ import 'package:photos/backup/files_target.dart';
 import 'package:photos/backup/foreground_run.dart';
 import 'package:photos/backup/library_source.dart';
 import 'package:photos/backup/staged_copies.dart';
+import 'package:photos/backup/staging_sweep.dart';
 import 'package:photos/backup/upload_pipeline.dart';
 import 'package:stube_api/stube_api.dart' show StubeClient;
 import 'package:stube_core/hashing.dart';
@@ -196,6 +197,8 @@ void main() {
     int maxWaits = 3,
     Duration presenceMaxAge = const Duration(minutes: 10),
     int presenceBatchLimit = maxPresenceHashes,
+    Future<StagingSweep> Function(Directory, {required DateTime now})?
+    sweepOrphans,
     Future<int> Function()? free,
     Future<DeviceFolderResult> Function()? verifyWith,
   }) => ForegroundRun(
@@ -216,6 +219,7 @@ void main() {
     maxWaits: maxWaits,
     presenceMaxAge: presenceMaxAge,
     presenceBatchLimit: presenceBatchLimit,
+    sweepOrphans: sweepOrphans ?? sweepStagingOrphans,
     clock: () => clockOverride?.call() ?? clock,
     sleep: (d) async {
       sleeps.add(d);
@@ -1910,6 +1914,227 @@ void main() {
         expect(linker.requests, isEmpty);
       },
     );
+  });
+
+  group('orphans in the staging directory', () {
+    var counter = 0;
+
+    // A copy a dead run left: named as `stageResource` names it, last written [age] ago.
+    File orphan(Directory in_, {Duration age = const Duration(days: 2)}) {
+      final name = (++counter).toRadixString(16).padLeft(16, '0');
+      return File('${in_.path}/$name.part')
+        ..writeAsStringSync('half a photo')
+        ..setLastModifiedSync(clock.subtract(age));
+    }
+
+    test('an_old_orphan_is_removed_before_anything_is_staged', () async {
+      final old = orphan(staging);
+      library.assetList = [photo(1)];
+      var seenAtFirstOpen = true;
+      library.onOpen = (_) => seenAtFirstOpen = old.existsSync();
+
+      final ended = await runOnce();
+
+      expect(old.existsSync(), isFalse);
+      expect(
+        seenAtFirstOpen,
+        isFalse,
+        reason: 'swept before the first original is read',
+      );
+      expect(ended.uploaded, 1);
+    });
+
+    test('live_and_unrelated_entries_stay', () async {
+      final young = orphan(staging, age: const Duration(hours: 1));
+      final other = File('${staging.path}/notes.txt')
+        ..writeAsStringSync('mine');
+      final tree = Directory('${staging.path}/${'a' * 16}.part')..createSync();
+      final target = File('${dir.path}/outside.txt')..writeAsStringSync('x');
+      final link = Link('${staging.path}/${'b' * 16}.part')
+        ..createSync(target.path);
+      final outsideOld = orphan(dir);
+      library.assetList = [photo(1)];
+
+      final ended = await runOnce();
+
+      expect(ended.uploaded, 1);
+      for (final kept in [young, other, target, outsideOld]) {
+        expect(kept.existsSync(), isTrue, reason: kept.path);
+      }
+      expect(tree.existsSync(), isTrue);
+      expect(link.existsSync(), isTrue);
+      expect(target.readAsStringSync(), 'x');
+    });
+
+    test(
+      'a_copy_an_earlier_run_accepted_survives_the_sweep_and_is_uploaded',
+      () async {
+        // The earlier run staged p1 and lost the network before it uploaded it, and a
+        // copy of another died half written.
+        library
+          ..assetList = [photo(1)]
+          ..onOpen = (_) => now = _offline;
+        await runOnce();
+        library.onOpen = null;
+        now = _wifi;
+        expect(await status('p1'), 'uploading');
+        expect(await copiesHeld(), 1);
+        final dead = orphan(staging);
+        final accepted = staging
+            .listSync()
+            .whereType<File>()
+            .where((f) => f.path.endsWith('.staged'))
+            .toList();
+        // Old by the age rule alone, as after a long stop: only its name protects it.
+        for (final f in staging.listSync().whereType<File>()) {
+          if (!f.path.endsWith('.part')) {
+            f.setLastModifiedSync(clock.subtract(const Duration(days: 9)));
+          }
+        }
+        library.opened.clear();
+
+        final ended = await runOnce();
+
+        expect(dead.existsSync(), isFalse);
+        expect(accepted, isNotEmpty);
+        expect((ended.uploaded, ended.stopReason), (1, null));
+        expect(
+          library.opened,
+          isEmpty,
+          reason: 'the copy was kept, not read again',
+        );
+        expect(await status('p1'), 'done');
+      },
+    );
+
+    test('a_run_that_was_interrupted_is_cleaned_up_by_the_next', () async {
+      library.assetList = [photo(2), photo(1)];
+      final cancel = Completer<void>();
+      library.onOpen = (n) {
+        if (n == 1) {
+          orphan(staging); // the copy that was being written when the app died
+          cancel.complete();
+        }
+      };
+      final interrupted = await runOnce(cancel: cancel.future);
+      expect(interrupted.stopReason, 'cancelled');
+      library.onOpen = null;
+      final left = staging
+          .listSync()
+          .whereType<File>()
+          .where((f) => f.path.endsWith('.part'))
+          .toList();
+      expect(left, hasLength(1));
+
+      final next = await runOnce();
+
+      expect(left.single.existsSync(), isFalse);
+      expect(next.stopReason, isNull);
+      expect(await status('p1'), 'done');
+      expect(await status('p2'), 'done');
+    });
+
+    test('a_sweep_that_fails_or_throws_does_not_stop_the_run', () async {
+      library.assetList = [photo(1)];
+
+      final failed = await runOnce(
+        with_: runner(
+          sweepOrphans: (d, {required now}) async =>
+              const StagingSweep(failed: 3),
+        ),
+      );
+      expect((failed.uploaded, failed.stopReason), (1, null));
+
+      library.assetList = [photo(2), photo(1)];
+      final thrown = await runOnce(
+        with_: runner(
+          sweepOrphans: (d, {required now}) async =>
+              throw const FileSystemException('denied'),
+        ),
+      );
+      expect((thrown.uploaded, thrown.stopReason), (1, null));
+    });
+
+    test('a_competing_run_does_not_sweep_and_the_owner_does', () async {
+      final old = orphan(staging);
+      library.assetList = [photo(1)];
+      final held = await BackupRun.tryStart(lockFile);
+
+      final competing = await runner().run(origin: RunOrigin.explicit);
+
+      expect(competing, isA<RunNotStarted>());
+      expect(
+        old.existsSync(),
+        isTrue,
+        reason: 'not its lock, not its directory',
+      );
+      await held!.finish();
+
+      await runOnce();
+
+      expect(old.existsSync(), isFalse);
+    });
+
+    test('only_the_runs_own_staging_directory_is_swept', () async {
+      final other = Directory('${dir.path}/other-account-staging')
+        ..createSync();
+      final theirs = orphan(other);
+      final mine = orphan(staging);
+      library.assetList = [photo(1)];
+
+      await runOnce();
+
+      expect(mine.existsSync(), isFalse);
+      expect(theirs.existsSync(), isTrue);
+    });
+
+    test('a_staging_directory_that_is_a_link_is_not_entered', () async {
+      final real = Directory('${dir.path}/real')..createSync();
+      final old = orphan(real);
+      final linked = Directory('${dir.path}/linked-staging');
+      Link(linked.path).createSync(real.path);
+      library.assetList = const [];
+      final run = ForegroundRun(
+        ledger: ledger,
+        deviceId: 'dev-1',
+        source: library,
+        copies: StagedCopies(linked, deviceId: 'dev-1'),
+        pipeline: pipelineOver(linker),
+        verifyFolder: verify,
+        policy: policy,
+        conditions: () async => now,
+        lockFile: lockFile,
+        freeBytes: () async => 100 << 30,
+        clock: () => clock,
+      );
+
+      await runOnce(with_: run);
+
+      expect(old.existsSync(), isTrue);
+    });
+
+    test('a_cancel_before_the_sweep_leaves_the_orphan', () async {
+      final old = orphan(staging);
+      final cancel = Completer<void>();
+      whenConditionsRead = () {
+        if (!cancel.isCompleted) cancel.complete();
+      };
+
+      final ended = await runOnce(cancel: cancel.future);
+
+      expect(ended.stopReason, 'cancelled');
+      expect(old.existsSync(), isTrue);
+    });
+
+    test('a_stopped_policy_does_not_sweep', () async {
+      final old = orphan(staging);
+      now = _offline;
+
+      final ended = await runOnce();
+
+      expect(ended.stopReason, 'offline');
+      expect(old.existsSync(), isTrue);
+    });
   });
 
   group('stopping', () {
