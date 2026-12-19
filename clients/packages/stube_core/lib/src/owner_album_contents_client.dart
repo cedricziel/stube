@@ -232,6 +232,30 @@ class OwnerAlbumContentsClient {
     throw const FormatException('Unexpected album membership response');
   }
 
+  /// Removes only membership. False means the server skipped this asset.
+  Future<bool> removePhotoFromAlbum(String albumId, String assetId) async {
+    final id = _localId(albumId, 'album');
+    final asset = 'stube:photos:asset:${_localId(assetId, 'asset')}';
+    await _prepareRequest();
+    final api = PhotosApi(_client(transport: _guardedTransport(isCurrent)));
+    final result = await api.removeAlbumAssets(
+      id: id,
+      body: PhotosRemoveAssets(assets: [asset]),
+    );
+    _checkCurrent();
+    if (result.removed.length == 1 &&
+        result.removed.single == asset &&
+        result.skipped.isEmpty) {
+      return true;
+    }
+    if (result.removed.isEmpty &&
+        result.skipped.length == 1 &&
+        result.skipped.single.id == asset) {
+      return false;
+    }
+    throw const FormatException('Unexpected album removal response');
+  }
+
   /// Changes only the title, conditional on the revision the owner saw.
   Future<void> renameAlbum(String albumId, String title, int revision) async {
     final id = _localId(albumId, 'album');

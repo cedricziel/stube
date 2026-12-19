@@ -269,10 +269,24 @@ The app SHALL preview one still selected from current owner album contents by fe
 - **WHEN** preview response headers have arrived but the response body is still pending when the person activates Back
 - **THEN** the app cancels or discards that body and does not display, cache, or announce any late bytes or error in the album contents
 
+#### Scenario: Remove a photo from an owned album
+
+- **WHEN** a member confirms Remove from album for a loaded still in Photos or Hub
+- **THEN** the app sends one keyed membership request for that photo, leaving the library untouched
+- **AND** only a matching removal is confirmed, the grid refreshes and returning to Albums reloads the count
+
+#### Scenario: Cancelled, refused or stale removal
+
+- **WHEN** the person cancels confirmation
+- **THEN** the preview stays open and no write is sent
+- **WHEN** the server skips the asset or refuses the write
+- **THEN** the app reports the problem without claiming success and clears inaccessible content
+- **AND** a reply after session retirement cannot change the next view
+
 #### Scenario: Still preview does not open the full viewer
 
 - **WHEN** the person opens a still preview from owner album contents
-- **THEN** the surface presents only that selected still with Back and offers no adjacent-asset navigation, original download, zoom viewer, video playback, sharing, info sheet, or Files link
+- **THEN** the surface presents only that selected still with Back and an owner-only Remove from album action and offers no adjacent-asset navigation, original download, zoom viewer, video playback, sharing, info sheet, or Files link
 
 ### Requirement: Search
 

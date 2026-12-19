@@ -141,6 +141,13 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection> {
 
   void _returnToAlbums() {
     setState(() => _openAlbum = null);
+    if (_needsRefresh) {
+      _needsRefresh = false;
+      _albums.clear();
+      _nextCursor = null;
+      _started = false;
+      if (_remaining == null) unawaited(_loadFirstPage());
+    }
   }
 
   Future<void> _loadNextPage() async {
@@ -421,6 +428,7 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection> {
         retryDeadline: widget.retryDeadline,
         onRetryAfter: widget.onRetryAfter,
         now: widget.now,
+        onMembershipChanged: () => _needsRefresh = true,
         onBack: _returnToAlbums,
       );
     }
