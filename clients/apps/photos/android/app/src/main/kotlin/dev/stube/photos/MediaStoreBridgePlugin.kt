@@ -1,7 +1,11 @@
 package dev.stube.photos
 
+import android.Manifest
 import android.content.ContentResolver
 import android.content.Context
+import android.content.pm.PackageManager
+import java.io.InputStream
+import java.util.concurrent.ConcurrentHashMap
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
@@ -32,8 +36,16 @@ class MediaStoreBridgePlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
     private var channel: MethodChannel? = null
     private var executor: ExecutorService? = null
     private val main = Handler(Looper.getMainLooper())
+    private val open = ConcurrentHashMap<Int, OpenItem>()
+    private val lock = Any()
+    private var nextHandle = 0
+
+    // Set once the engine lets go of the plugin. Work already queued or running then must
+    // neither open a stream nor keep one: nobody is left to close it.
+    private var detached = false
 
     override fun onAttachedToEngine(binding: FlutterPlugin.FlutterPluginBinding) {
+        synchronized(lock) { detached = false }
         context = binding.applicationContext
         executor = Executors.newSingleThreadExecutor()
         channel = MethodChannel(binding.binaryMessenger, CHANNEL).also {
@@ -44,7 +56,13 @@ class MediaStoreBridgePlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
     override fun onDetachedFromEngine(binding: FlutterPlugin.FlutterPluginBinding) {
         channel?.setMethodCallHandler(null)
         channel = null
-        executor?.shutdown()
+        synchronized(lock) {
+            detached = true
+            open.values.forEach { it.stream.closeQuietly() }
+            open.clear()
+        }
+        // Drops what is still queued; a task already running finds `detached` set.
+        executor?.shutdownNow()
         executor = null
         context = null
     }
@@ -57,10 +75,14 @@ class MediaStoreBridgePlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
             return
         }
         worker.execute {
+            if (synchronized(lock) { detached }) return@execute
             try {
                 val answer: Any = when (call.method) {
                     "volumes" -> volumes(app)
                     "page" -> page(app, call)
+                    "open" -> openItem(app, call)
+                    "read" -> readItem(app, call)
+                    "close" -> closeItem(call)
                     else -> {
                         main.post { result.notImplemented() }
                         return@execute
@@ -90,6 +112,76 @@ class MediaStoreBridgePlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
         val rows = read(app, volume, offset, limit)
         if (versionOf(app, volume) != version) return CHANGED
         return mapOf("rows" to rows)
+    }
+
+    /**
+     * Opens one item through its own volume's content URI. An image is opened
+     * with `setRequireOriginal` so its location metadata is not redacted; that
+     * needs ACCESS_MEDIA_LOCATION, which the manifest does not declare yet, so
+     * without it an image is refused (`original: false`) instead of being
+     * read as a redacted copy. Videos carry no such redaction.
+     */
+    private fun openItem(app: Context, call: MethodCall): Map<String, Any> {
+        val volume = call.argument<String>("volume") ?: throw IllegalArgumentException()
+        val version = call.argument<String>("version") ?: throw IllegalArgumentException()
+        val id = call.argument<Number>("id")?.toLong() ?: throw IllegalArgumentException()
+        val video = call.argument<Boolean>("video") ?: throw IllegalArgumentException()
+        if (versionOf(app, volume) != version) return CHANGED
+        var uri = if (video) {
+            MediaStore.Video.Media.getContentUri(volume, id)
+        } else {
+            MediaStore.Images.Media.getContentUri(volume, id)
+        }
+        if (!video) {
+            val held = app.checkSelfPermission(Manifest.permission.ACCESS_MEDIA_LOCATION) ==
+                PackageManager.PERMISSION_GRANTED
+            if (!held) return mapOf("original" to false)
+            uri = MediaStore.setRequireOriginal(uri)
+        }
+        val stream = app.contentResolver.openInputStream(uri) ?: throw IllegalStateException()
+        if (versionOf(app, volume) != version) {
+            stream.closeQuietly()
+            return CHANGED
+        }
+        val handle = synchronized(lock) {
+            if (detached) {
+                stream.closeQuietly()
+                throw IllegalStateException()
+            }
+            val next = ++nextHandle
+            open[next] = OpenItem(volume, version, stream)
+            next
+        }
+        return mapOf("handle" to handle)
+    }
+
+    private fun readItem(app: Context, call: MethodCall): Map<String, Any> {
+        val handle = call.argument<Int>("handle") ?: throw IllegalArgumentException()
+        val max = call.argument<Int>("max") ?: throw IllegalArgumentException()
+        val item = open[handle] ?: throw IllegalStateException()
+        if (max <= 0) throw IllegalArgumentException()
+        val buffer = ByteArray(max)
+        val count = item.stream.read(buffer)
+        // A version that moved while reading means the bytes may be another
+        // file's: say so instead of returning them.
+        if (versionOf(app, item.volume) != item.version) return CHANGED
+        return mapOf("bytes" to if (count <= 0) ByteArray(0) else buffer.copyOf(count))
+    }
+
+    private fun closeItem(call: MethodCall): Map<String, Any> {
+        val handle = call.argument<Int>("handle") ?: throw IllegalArgumentException()
+        open.remove(handle)?.stream?.closeQuietly()
+        return emptyMap()
+    }
+
+    private class OpenItem(val volume: String, val version: String, val stream: InputStream)
+
+    private fun InputStream.closeQuietly() {
+        try {
+            close()
+        } catch (e: Exception) {
+            // Nothing to do for a stream that will not close.
+        }
     }
 
     private fun versionOf(app: Context, volume: String): String? = try {
