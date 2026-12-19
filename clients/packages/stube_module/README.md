@@ -120,8 +120,17 @@ main barrel like the handoff) follows a `ModuleWebViewHandoff` on one
 One host serves one handoff and one controller: after `ended` or a sign-in the
 app builds new ones.
 
-Test it in headless Chromium from the repository root:
-`pnpm exec vitest run --project module-host-page`.
+Test it in headless Chromium from the repository root (`make web` builds the
+shell and the Files bundle first):
+
+- `pnpm exec vitest run --project module-host-page` drives `host.js` with a fake
+  channel.
+- `pnpm exec vitest run --project module-host-page-e2e` renders the page with the
+  real shell import map and the real built Files bundle, serves them with
+  synthetic household data and the gateway's CSRF rule from a local server, and
+  loads the page in Chromium with the policy enforced. `test/fixtures/host_page.golden.html`
+  keeps that renderer equal to `HostPage.render` (`UPDATE_GOLDEN=1 flutter test
+  test/host_page_test.dart` rewrites it).
 
 ## Confining a signed-in webview
 
