@@ -212,6 +212,86 @@ void main() {
       expect(server.adds, isEmpty);
     });
 
+    // A clock that stands still until it is told to jump to [at] on its
+    // [n]th reading after being armed.
+    AlbumAdder adderWithJump(DateTime Function() armedJump) => AlbumAdder(
+      queue: queue,
+      library: server,
+      albums: server,
+      now: armedJump,
+      jitter: () => 1,
+    );
+
+    test(
+      'the_awaits_before_the_post_cannot_carry_it_past_the_deadline',
+      () async {
+        await begin();
+        server.library[fileHash] = asset;
+        later(AlbumAdder.assetGiveUp - const Duration(seconds: 1));
+        var readings = -1;
+        final jumped = adderWithJump(() {
+          if (readings < 0) return clock;
+          readings++;
+          // The lookup's own check is the first reading; the claim after the
+          // asset was recorded is the second: the time is up from there.
+          return readings >= 2
+              ? start.add(AlbumAdder.assetGiveUp + const Duration(seconds: 7))
+              : clock;
+        });
+        server.afterLookup = () async {
+          server.afterLookup = null;
+          readings = 0;
+        };
+
+        final out = await jumped.step('i1', wake: true);
+
+        expect(out.result, AlbumResult.gaveUp);
+        expect(server.adds, isEmpty, reason: 'zero POST');
+        final r = await row();
+        expect(
+          (r.state, r.reason, r.albumAdded),
+          ('done', 'not_added_to_album', false),
+        );
+      },
+    );
+
+    test('a_post_sent_in_time_is_recorded_when_its_answer_is_late', () async {
+      await begin();
+      server.library[fileHash] = asset;
+      later(AlbumAdder.assetGiveUp - const Duration(seconds: 1));
+      server.afterAdd = () async {
+        server.afterAdd = null;
+        later(const Duration(minutes: 5));
+      };
+
+      final out = await adder.step('i1', wake: true);
+
+      expect(out.result, AlbumResult.added);
+      expect(server.adds, hasLength(1));
+      final r = await row();
+      expect((r.state, r.albumAdded), ('done', true));
+      expect(server.members['album-1'], {asset});
+    });
+
+    test('a_post_at_the_exact_deadline_is_not_sent', () async {
+      await begin();
+      server.library[fileHash] = asset;
+      later(AlbumAdder.assetGiveUp - const Duration(seconds: 1));
+      var readings = -1;
+      final jumped = adderWithJump(() {
+        if (readings < 0) return clock;
+        readings++;
+        return readings >= 2 ? start.add(AlbumAdder.assetGiveUp) : clock;
+      });
+      server.afterLookup = () async {
+        server.afterLookup = null;
+        readings = 0;
+      };
+
+      expect((await jumped.step('i1', wake: true)).result, AlbumResult.gaveUp);
+      expect(server.adds, isEmpty);
+    });
+
     test('a_retrying_add_does_not_outlive_the_deadline', () async {
       await begin();
       server.library[fileHash] = asset;

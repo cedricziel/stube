@@ -287,7 +287,12 @@ final class AlbumAdder {
     );
   }
 
+  // The last thing before the request: no await lies between this check and
+  // the POST, so nothing is sent once the wait is over, however long the awaits
+  // before it took. A request sent in time is another matter: its answer, late
+  // or not, is recorded, since the server may have added the asset.
   Future<AlbumOutcome> _add(ImportItemRow row, AlbumIdentity identity) async {
+    if (_expired(row)) return _end(row, identity);
     final response = await albums.add(identity.albumId!, [
       row.assetId!,
     ], idempotencyKey: identity.addKey);
