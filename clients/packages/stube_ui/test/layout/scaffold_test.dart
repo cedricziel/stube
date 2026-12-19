@@ -214,6 +214,107 @@ void main() {
       findsOneWidget,
     );
   });
+
+  testWidgets('a_tray_sits_above_the_bar_and_stays_across_destinations', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(400, 800);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    var current = 0;
+    await tester.pumpWidget(
+      app(
+        StatefulBuilder(
+          builder: (context, setState) => StubeScaffold(
+            destinations: destinations(2),
+            current: current,
+            onSelected: (index) => setState(() => current = index),
+            aboveNavigation: const Text('Tray'),
+          ),
+        ),
+      ),
+    );
+
+    expect(
+      tester.getBottomLeft(find.text('Tray')).dy,
+      lessThanOrEqualTo(tester.getTopLeft(find.byType(NavigationBar)).dy),
+      reason: 'the tray is above the navigation bar',
+    );
+    expect(
+      tester.getBottomLeft(find.text('Page 0')).dy,
+      lessThanOrEqualTo(tester.getTopLeft(find.text('Tray')).dy),
+      reason: 'the page ends where the tray begins',
+    );
+
+    await tester.tap(find.text('App 1'));
+    await tester.pump();
+    expect(find.text('Page 1'), findsOneWidget);
+    expect(find.text('Tray'), findsOneWidget);
+  });
+
+  testWidgets('a_tray_sits_at_the_foot_of_the_window_beside_the_rail', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(900, 700);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(
+      app(
+        StubeScaffold(
+          destinations: destinations(2),
+          onSelected: (_) {},
+          aboveNavigation: const Text('Tray'),
+        ),
+      ),
+    );
+
+    expect(find.byType(NavigationRail), findsOneWidget);
+    expect(find.text('Tray'), findsOneWidget);
+    expect(
+      tester.getBottomLeft(find.text('Page 0')).dy,
+      lessThanOrEqualTo(tester.getTopLeft(find.text('Tray')).dy),
+    );
+  });
+
+  testWidgets('a_page_keeps_its_state_when_a_tray_appears', (tester) async {
+    tester.view.physicalSize = const Size(400, 800);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    var withTray = false;
+    late StateSetter set;
+    await tester.pumpWidget(
+      app(
+        StatefulBuilder(
+          builder: (context, setState) {
+            set = setState;
+            return StubeScaffold(
+              destinations: <StubeDestination>[
+                const StubeDestination(
+                  label: 'Files',
+                  icon: 'folder',
+                  page: _Counter(),
+                ),
+                const StubeDestination(
+                  label: 'Settings',
+                  icon: 'settings',
+                  page: Text('Settings page'),
+                ),
+              ],
+              onSelected: (_) {},
+              aboveNavigation: withTray ? const Text('Tray') : null,
+            );
+          },
+        ),
+      ),
+    );
+    await tester.tap(find.text('Taps 0'));
+    await tester.pump();
+    set(() => withTray = true);
+    await tester.pump();
+
+    expect(find.text('Tray'), findsOneWidget);
+    expect(find.text('Taps 1'), findsOneWidget);
+  });
 }
 
 class _Counter extends StatefulWidget {

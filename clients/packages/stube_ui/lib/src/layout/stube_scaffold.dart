@@ -52,6 +52,7 @@ class StubeScaffold extends StatefulWidget {
     required this.onSelected,
     this.current = 0,
     this.actions = const <Widget>[],
+    this.aboveNavigation,
     super.key,
   });
 
@@ -66,6 +67,11 @@ class StubeScaffold extends StatefulWidget {
 
   /// Actions for the top bar, such as the account menu.
   final List<Widget> actions;
+
+  /// What sits across the bottom of every destination, directly above the bar on a phone and at
+  /// the foot of the window beside the rail on a wide screen, such as a [StubeProgressTray]. It
+  /// stays while the person changes destination and takes no space while it is empty.
+  final Widget? aboveNavigation;
 
   /// How many destinations the bottom bar shows before "More".
   static const barSlots = 4;
@@ -241,45 +247,11 @@ class _StubeScaffoldState extends State<StubeScaffold> {
     // remounted when the window changes width.
     return Scaffold(
       appBar: bar,
-      body: Row(
+      body: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: <Widget>[
-          if (wide) ...<Widget>[
-            Focus(
-              key: _navigation,
-              focusNode: _navigationFocus,
-              child: LayoutBuilder(
-                builder: (context, constraints) => SingleChildScrollView(
-                  child: ConstrainedBox(
-                    constraints: BoxConstraints(
-                      minHeight: constraints.maxHeight,
-                    ),
-                    child: IntrinsicHeight(
-                      child: NavigationRail(
-                        selectedIndex: widget.current,
-                        onDestinationSelected: widget.onSelected,
-                        labelType: NavigationRailLabelType.all,
-                        destinations: <NavigationRailDestination>[
-                          for (final (index, destination)
-                              in destinations.indexed)
-                            NavigationRailDestination(
-                              icon: _Slot(
-                                this,
-                                index,
-                                StubeIcon(destination.icon),
-                              ),
-                              label: Text(destination.label),
-                            ),
-                        ],
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-            ),
-            const VerticalDivider(width: 1),
-          ],
-          Expanded(child: page),
+          Expanded(child: _frame(wide, destinations, page)),
+          if (widget.aboveNavigation != null) widget.aboveNavigation!,
         ],
       ),
       bottomNavigationBar: wide
@@ -314,6 +286,47 @@ class _StubeScaffoldState extends State<StubeScaffold> {
                 ],
               ),
             ),
+    );
+  }
+
+  Widget _frame(bool wide, List<StubeDestination> destinations, Widget page) {
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: <Widget>[
+        if (wide) ...<Widget>[
+          Focus(
+            key: _navigation,
+            focusNode: _navigationFocus,
+            child: LayoutBuilder(
+              builder: (context, constraints) => SingleChildScrollView(
+                child: ConstrainedBox(
+                  constraints: BoxConstraints(minHeight: constraints.maxHeight),
+                  child: IntrinsicHeight(
+                    child: NavigationRail(
+                      selectedIndex: widget.current,
+                      onDestinationSelected: widget.onSelected,
+                      labelType: NavigationRailLabelType.all,
+                      destinations: <NavigationRailDestination>[
+                        for (final (index, destination) in destinations.indexed)
+                          NavigationRailDestination(
+                            icon: _Slot(
+                              this,
+                              index,
+                              StubeIcon(destination.icon),
+                            ),
+                            label: Text(destination.label),
+                          ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+          const VerticalDivider(width: 1),
+        ],
+        Expanded(child: page),
+      ],
     );
   }
 

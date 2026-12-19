@@ -636,6 +636,252 @@ void main() {
     expect(server.manifestReads, [homeId]);
   });
 
+  /// What Files' queue posts for a running upload; a null [done] ends the task.
+  void filesProgress(
+    HostController from,
+    int? done, {
+    int total = 4194304,
+    String label = 'Uploading 2 files',
+    int id = 20,
+  }) => from.post(
+    bridgeChannelName,
+    jsonEncode({
+      'id': id,
+      'method': 'progress',
+      'args': {
+        'taskId': 'files-upload',
+        'state': done == null
+            ? null
+            : {'label': label, 'done': done, 'total': total},
+      },
+    }),
+  );
+
+  Finder tray() => find.byType(StubeProgressTray);
+  Finder trayRows() => find.descendant(
+    of: find.byType(StubeProgressTray),
+    matching: find.byType(StubeProgressRow),
+  );
+
+  testWidgets(
+    'files_upload_progress_survives_switching_tabs_and_clears_on_household_switch',
+    (tester) async {
+      await open(tester);
+      await mountFiles(tester);
+      final old = page();
+
+      filesProgress(old, 1048576);
+      await tester.pump();
+
+      expect(find.text('Uploading 2 files'), findsOneWidget);
+      expect(trayRows(), findsOneWidget);
+      expect(
+        tester.getBottomLeft(tray()).dy,
+        lessThanOrEqualTo(tester.getTopLeft(find.byType(NavigationBar)).dy),
+        reason: 'the tray sits above the navigation',
+      );
+
+      // The upload keeps running, and stays on screen, in every other tab.
+      await tester.tap(inBar('Notes'));
+      await idle(tester);
+      expect(opened(), isFalse, reason: 'Files is hidden');
+      expect(find.text('Uploading 2 files'), findsOneWidget);
+      filesProgress(old, 2097152);
+      await tester.pump();
+      expect(
+        tester
+            .widget<LinearProgressIndicator>(
+              find.byType(LinearProgressIndicator),
+            )
+            .value,
+        0.5,
+        reason: 'a hidden Files page still reports',
+      );
+      await openSettings(tester);
+      expect(find.text('Uploading 2 files'), findsOneWidget);
+      await openFiles(tester);
+      expect(find.text('Uploading 2 files'), findsOneWidget);
+      expect(platform.controllers, hasLength(1), reason: 'no second webview');
+
+      // Another household starts with an empty tray; the old page's late reports show nothing.
+      await openSettings(tester);
+      await tester.tap(find.text('Household'));
+      await idle(tester);
+      await tester.tap(
+        find.descendant(
+          of: find.byType(StubeSheet),
+          matching: find.text('Cabin'),
+        ),
+      );
+      await tester.pump();
+      await settle(
+        tester,
+        done: () =>
+            find.textContaining('Switching to').evaluate().isEmpty &&
+            find.byType(StubeLoading).evaluate().isEmpty,
+      );
+      await idle(tester);
+
+      expect(find.text('Uploading 2 files'), findsNothing);
+      expect(trayRows(), findsNothing);
+      filesProgress(old, 3145728, id: 21);
+      await tester.pump();
+      expect(find.text('Uploading 2 files'), findsNothing);
+
+      await openFiles(tester);
+      await mountFiles(tester, household: cabinId);
+      expect(trayRows(), findsNothing, reason: 'nothing carried over');
+      filesProgress(old, 3145728, id: 22);
+      await tester.pump();
+      expect(
+        find.text('Uploading 2 files'),
+        findsNothing,
+        reason: 'the old page still cannot report into the new household',
+      );
+      filesProgress(page(), 1024, label: 'Uploading 1 file');
+      await tester.pump();
+      expect(find.text('Uploading 1 file'), findsOneWidget);
+      expect(trayRows(), findsOneWidget);
+    },
+  );
+
+  testWidgets('a_finished_upload_leaves_the_tray', (tester) async {
+    await open(tester);
+    await mountFiles(tester);
+
+    filesProgress(page(), 100, total: 400);
+    await tester.pump();
+    expect(trayRows(), findsOneWidget);
+
+    filesProgress(page(), 400, total: 400, id: 21);
+    await tester.pump();
+    expect(trayRows(), findsNothing);
+
+    filesProgress(page(), 10, total: 400, id: 22);
+    await tester.pump();
+    filesProgress(page(), null, id: 23);
+    await tester.pump();
+    expect(trayRows(), findsNothing);
+  });
+
+  testWidgets('progress_before_the_session_is_verified_shows_nothing', (
+    tester,
+  ) async {
+    await open(tester);
+    await waitForPage(tester);
+
+    filesProgress(page(), 1024);
+    await tester.pump();
+    expect(trayRows(), findsNothing);
+
+    // A page of another household is never verified, so it cannot report either.
+    post('session.verify', {'accountId': subject, 'householdId': cabinId});
+    post('failed', {'code': 'session-mismatch', 'message': 'not yours'}, id: 2);
+    await settle(
+      tester,
+      done: () => find.text("Files wasn't opened").evaluate().isNotEmpty,
+    );
+    filesProgress(page(), 1024, id: 21);
+    await tester.pump();
+    expect(trayRows(), findsNothing);
+  });
+
+  testWidgets('a_malformed_progress_report_shows_no_row', (tester) async {
+    await open(tester);
+    await mountFiles(tester);
+
+    filesProgress(page(), 1024, label: '');
+    filesProgress(page(), -1, id: 21);
+    filesProgress(page(), 5, total: -2, id: 22);
+    await tester.pump();
+
+    expect(trayRows(), findsNothing);
+  });
+
+  testWidgets('sign_out_removes_the_progress_rows', (tester) async {
+    await open(tester);
+    await mountFiles(tester);
+    final files = page();
+    filesProgress(files, 1024);
+    await tester.pump();
+    expect(trayRows(), findsOneWidget);
+
+    await openSettings(tester);
+    await tester.tap(find.widgetWithText(OutlinedButton, 'Sign out'));
+    await idle(tester);
+    await tester.tap(find.widgetWithText(FilledButton, 'Sign out'));
+    await settle(tester, done: () => signedOut.isNotEmpty);
+    await idle(tester);
+
+    expect(trayRows(), findsNothing);
+    filesProgress(files, 2048, id: 21);
+    await tester.pump();
+    expect(trayRows(), findsNothing);
+  });
+
+  testWidgets('a_blocked_sign_out_leaves_no_upload_row_behind', (tester) async {
+    await open(tester);
+    await mountFiles(tester);
+    filesProgress(page(), 1024);
+    await tester.pump();
+    phone.secrets.failDeletes = true;
+
+    await openSettings(tester);
+    await tester.tap(find.widgetWithText(OutlinedButton, 'Sign out'));
+    await idle(tester);
+    await tester.tap(find.widgetWithText(FilledButton, 'Sign out'));
+    await settle(
+      tester,
+      done: () => find.textContaining('Try again').evaluate().isNotEmpty,
+    );
+    await idle(tester);
+
+    expect(signedOut, isEmpty);
+    expect(trayRows(), findsNothing, reason: 'its page is blank');
+  });
+
+  testWidgets('disabled_files_removes_its_progress_rows', (tester) async {
+    await open(tester);
+    await mountFiles(tester);
+    final files = page();
+    filesProgress(files, 1024);
+    await tester.pump();
+    expect(trayRows(), findsOneWidget);
+    server.modules[homeId] = [navModule('notes', 'Notes', icon: 'file-text')];
+
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await settle(
+      tester,
+      done: () => find.text('Files was turned off').evaluate().isNotEmpty,
+    );
+    await idle(tester);
+
+    expect(trayRows(), findsNothing);
+    filesProgress(files, 2048, id: 21);
+    await tester.pump();
+    expect(trayRows(), findsNothing);
+  });
+
+  testWidgets('closing_the_shell_disposes_the_progress_store', (tester) async {
+    await open(tester);
+    await mountFiles(tester);
+    final files = page();
+    filesProgress(files, 1024);
+    await tester.pump();
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    filesProgress(files, 2048, id: 21);
+    await tester.pump();
+
+    expect(tester.takeException(), isNull);
+    expect(trayRows(), findsNothing);
+  });
+
   testWidgets('files_back_returns_to_the_previous_folder_before_leaving_hub', (
     tester,
   ) async {

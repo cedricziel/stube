@@ -5,7 +5,7 @@ import 'package:http/http.dart' as http;
 import 'package:material_ui/material_ui.dart';
 import 'package:stube_core/stube_core.dart';
 import 'package:stube_module/module_web_view.dart'
-    show HostPageAssets, ToastKind;
+    show HostPageAssets, ModuleProgressSink, ModuleProgressStore, ToastKind;
 import 'package:stube_ui/stube_ui.dart';
 
 import '../household_switcher.dart';
@@ -95,6 +95,13 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
   /// The web mount of each hosted module for this account and household.
   final _mounts = <String, WebModuleMount>{};
 
+  /// The running tasks of the hosted modules of this household, shown above the navigation.
+  ///
+  /// Made when the first host opens a source and ended with every mount: on sign-out, a household
+  /// switch, a turned-off module list and disposal, so no row outlives the household it was
+  /// reported for and the next household starts with none.
+  ModuleProgressStore? _progress;
+
   /// Changes whenever a mount's mode or route changes, for Settings → Modules.
   final _mountChanges = ValueNotifier<int>(0);
 
@@ -140,7 +147,37 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
       openLink: widget.openInBrowser,
       onToast: _toast,
       onAuthenticationFailure: _endSession,
+      openProgress: _openProgress,
     )..addListener(_mountChanged);
+  }
+
+  /// A new sink for one host of [moduleId], or null when the household is not the one the store
+  /// shows rows for, so a host of another household can feed nothing.
+  ModuleProgressSink? _openProgress(String moduleId, String householdId) {
+    if (!mounted) return null;
+    final store = _progress ??= ModuleProgressStore(householdId: householdId);
+    if (store.householdId != householdId) return null;
+    return store.openSource(moduleId: moduleId, householdId: householdId);
+  }
+
+  /// The tray of the household's running tasks, or nothing while there are none.
+  Widget? _progressTray() {
+    final store = _progress;
+    if (store == null) return null;
+    return ListenableBuilder(
+      listenable: store,
+      builder: (context, _) => StubeProgressTray(
+        rows: [
+          for (final entry in store.entries)
+            StubeProgressRow(
+              key: ValueKey((entry.moduleId, entry.taskId)),
+              label: entry.label,
+              done: entry.done,
+              total: entry.total,
+            ),
+        ],
+      ),
+    );
   }
 
   /// Ends the mounts of [ids], or of every module, so their pages are blank and nothing they
@@ -152,6 +189,11 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
       final mount = _mounts.remove(id)!;
       mount.removeListener(_mountChanged);
       mount.retire(notify: false);
+    }
+    // With the hosts gone no row can be left; the next household starts with a store of its own.
+    if (ids == null) {
+      _progress?.dispose();
+      _progress = null;
     }
     if (notify && mounted) _mountChanged();
   }
@@ -484,6 +526,7 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
         destinations: destinations,
         current: current,
         onSelected: (index) => setState(() => _open = ids[index]),
+        aboveNavigation: _progressTray(),
       ),
     );
   }

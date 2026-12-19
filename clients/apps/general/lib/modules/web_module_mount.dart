@@ -48,6 +48,7 @@ final class WebModuleMount extends ChangeNotifier {
     required this.openLink,
     required this.onToast,
     required this.onAuthenticationFailure,
+    this.openProgress,
   }) : expectedHouseholdId = session.tokens.household;
 
   /// The module's id, such as `files`.
@@ -76,6 +77,12 @@ final class WebModuleMount extends ChangeNotifier {
 
   /// Ends the account when the server confirmed it no longer accepts it.
   final Future<void> Function(AccountSession session) onAuthenticationFailure;
+
+  /// Opens the sink one host reports its running tasks to, for [moduleId] and the household the
+  /// mount is for; null (or a null answer) leaves `ctx.progress` unavailable to the page. The
+  /// host closes the sink when its page ends, so every host gets its own.
+  final ModuleProgressSink? Function(String moduleId, String householdId)?
+  openProgress;
 
   WebMountPhase _phase = WebMountPhase.idle;
   ModuleWebViewHost? _host;
@@ -262,6 +269,7 @@ final class WebModuleMount extends ChangeNotifier {
       onToast: (message, kind) {
         if (_live(run)) onToast(message, kind);
       },
+      progress: openProgress?.call(moduleId, household),
     );
     _controller = controller;
     _handoff = handoff;
