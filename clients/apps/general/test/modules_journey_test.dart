@@ -4,6 +4,7 @@ import 'package:jose_plus/jose.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:stube_ui/stube_ui.dart';
 
+import 'support/cookie_store.dart';
 import 'support/fixture.dart';
 
 /// The whole path a person takes, from the app's real root: connect, sign in, reach a module the
@@ -16,6 +17,7 @@ void main() {
   late FakeServer server;
   late JsonWebKey key;
   late List<Uri> launched;
+  late FakeCookieStore cookies;
   late bool Function(Uri url) launcherAccepts;
 
   setUpAll(() => key = JsonWebKey.generate('RS256', keyBitLength: 2048));
@@ -33,6 +35,7 @@ void main() {
         module('notes', enabled: false),
       ];
     launched = [];
+    cookies = FakeCookieStore();
     launcherAccepts = (_) => true;
   });
 
@@ -69,6 +72,7 @@ void main() {
         openStorage: phone.open,
         secrets: phone.secrets,
         browser: signInBrowser,
+        webviewCookies: cookies,
         openInBrowser: (url) async {
           launched.add(url);
           return launcherAccepts(url);
@@ -365,5 +369,27 @@ void main() {
     expect(find.text('Open in browser'), findsNothing);
     expect(find.byType(NavigationBar), findsNothing);
     expect(find.text('Modules'), findsNothing);
+    expect(cookies.clears, 1, reason: 'the web session ends with the account');
+  });
+
+  testWidgets('a_web_session_that_cannot_be_cleared_is_named_after_sign_out', (
+    tester,
+  ) async {
+    cookies.failures = 2;
+    await connectAndSignIn(tester);
+    await tester.tap(inBar('Settings'));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.widgetWithText(OutlinedButton, 'Sign out'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(FilledButton, 'Sign out'));
+    await settle(
+      tester,
+      done: () =>
+          find.widgetWithText(FilledButton, 'Sign in').evaluate().isNotEmpty,
+    );
+
+    expect(find.byType(NavigationBar), findsNothing);
+    expect(find.textContaining("Web sign-in data couldn't"), findsOneWidget);
   });
 }

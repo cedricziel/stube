@@ -14,6 +14,7 @@ dependencies:
   http: ^1.7.0
   material_ui: ^1.14.0
   stube_core: ^0.1.0
+  stube_module: ^0.1.0
   stube_ui: ^0.1.0
   url_launcher: ^6.3.3
 
