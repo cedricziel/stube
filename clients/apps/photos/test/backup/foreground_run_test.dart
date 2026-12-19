@@ -1366,6 +1366,11 @@ void main() {
         ((jsonDecode(utf8.decode(r.body)) as Map)['hashes'] as List).cast();
     String hashOfAsset(int n) => _hashOf(_bytes(n));
 
+    // The Files side as the server would have it: a link is refused as a lost claim until
+    // the content really is stored for the account, and a link then stores it for good.
+    BackupLinker truthful({bool lapse = false}) =>
+        _Truthful(server, lapse: lapse);
+
     http.StreamedResponse problem(
       int status,
       String type, {
@@ -1414,16 +1419,25 @@ void main() {
       expect(linker.requests, hasLength(4));
     });
 
-    test('items_with_the_same_content_are_asked_about_once', () async {
+    test('items_with_the_same_content_are_in_a_batch_once', () async {
+      policy = const BackupPolicy(cellular: CellularUse.photos);
+      now = _cellular; // one after the other, so the order is exact
       library
         ..assetList = [photo(3), photo(2), photo(1)]
         ..sameContentAs['p3'] = 1;
 
-      final ended = await runOnce(with_: runner(stagedAhead: 3));
+      final ended = await runOnce(
+        with_: runner(stagedAhead: 3, linkWith: truthful()),
+      );
 
       expect(ended.uploaded, 3);
-      expect(asked(checks().single), [hashOfAsset(1), hashOfAsset(2)]);
-      expect(checks(), hasLength(1));
+      expect(asked(checks().first), [hashOfAsset(1), hashOfAsset(2)]);
+      expect(
+        creations(),
+        hasLength(2),
+        reason:
+            'the duplicate is found stored by its own check, not sent again',
+      );
     });
 
     test(
@@ -1702,6 +1716,109 @@ void main() {
       expect(creations(), isEmpty);
     });
 
+    group('an answer that turned out wrong', () {
+      setUp(() {
+        policy = const BackupPolicy(cellular: CellularUse.photos);
+        now = _cellular; // one transfer at a time: the items go one after the other
+      });
+
+      test(
+        'a_lost_claim_is_asked_about_again_and_the_content_is_sent',
+        () async {
+          library.assetList = [photo(1)];
+          final h = hashOfAsset(1);
+          server.present.add(h);
+          // The claim lapses between the batch answer and the link.
+          final linker = truthful(lapse: true);
+
+          final ended = await runOnce(with_: runner(linkWith: linker));
+
+          expect(
+            (ended.uploaded, ended.failed, ended.stopReason),
+            (1, 0, null),
+          );
+          expect(await status('p1'), 'done');
+          expect(
+            checks().length,
+            2,
+            reason: 'the stale positive is not used twice',
+          );
+          expect(
+            creations(),
+            hasLength(1),
+            reason: 'sent once the check said absent',
+          );
+        },
+      );
+
+      test(
+        'a_sibling_with_the_same_content_does_not_reuse_the_lost_claim',
+        () async {
+          library
+            ..assetList = [photo(2), photo(1)]
+            ..sameContentAs['p2'] = 1;
+          final h = hashOfAsset(1);
+          server.present.add(h);
+          final linker = truthful(lapse: true);
+
+          final ended = await runOnce(with_: runner(linkWith: linker));
+
+          expect(
+            (ended.uploaded, ended.failed, ended.stopReason),
+            (2, 0, null),
+          );
+          expect(await status('p1'), 'done');
+          expect(await status('p2'), 'done');
+          expect(
+            creations(),
+            hasLength(1),
+            reason: 'stored once, linked twice',
+          );
+          expect(
+            [for (final r in checks()) asked(r)],
+            everyElement([h]),
+            reason: 'one hash, whichever batch asks',
+          );
+          expect(checks().length, greaterThan(1));
+        },
+      );
+
+      test('a_positive_the_link_confirmed_serves_the_sibling_with_the_same_content', () async {
+        library
+          ..assetList = [photo(2), photo(1)]
+          ..sameContentAs['p2'] = 1;
+        server.present.add(hashOfAsset(1));
+
+        final ended = await runOnce(with_: runner(linkWith: truthful()));
+
+        expect((ended.uploaded, ended.failed), (2, 0));
+        expect(checks(), hasLength(1), reason: 'one batch, no second look');
+        expect(creations(), isEmpty);
+      });
+
+      test(
+        'an_absence_is_not_used_for_a_later_item_once_the_content_is_stored',
+        () async {
+          library
+            ..assetList = [photo(2), photo(1)]
+            ..sameContentAs['p2'] = 1;
+          // Absent for both when the batch asks; stored by the first one's upload.
+          final linker = truthful();
+
+          final ended = await runOnce(with_: runner(linkWith: linker));
+
+          expect((ended.uploaded, ended.failed), (2, 0));
+          expect(
+            creations(),
+            hasLength(1),
+            reason: 'the second is a duplicate, not sent again',
+          );
+          expect(await status('p1'), 'done');
+          expect(await status('p2'), 'done');
+        },
+      );
+    });
+
     test('a_later_run_does_not_reuse_an_earlier_answer', () async {
       library.assetList = [photo(1)];
       final cancel = Completer<void>();
@@ -1941,5 +2058,34 @@ final class _Watching implements BackupLinker {
   Future<LinkResult> link(LinkRequest request) async {
     await onLink();
     return inner.link(request);
+  }
+}
+
+/// A Files side that is as the server would have it: a link is refused as a lost claim
+/// unless the account holds the content (the check says present, or it was uploaded), and a
+/// link makes the account hold it. [lapse] lets the first claim lapse before its link.
+final class _Truthful implements BackupLinker {
+  _Truthful(this._server, {required this.lapse});
+
+  final FakeUploadServer _server;
+  bool lapse;
+
+  @override
+  Future<LinkResult> link(LinkRequest request) async {
+    if (lapse) {
+      lapse = false;
+      _server.present.remove(request.blake3);
+    }
+    final stored = _server.seen.any(
+      (r) =>
+          r.method == 'POST' &&
+          r.path.endsWith('/uploads') &&
+          r.headers['stube-blake3'] == request.blake3,
+    );
+    if (!stored && !_server.present.contains(request.blake3)) {
+      return const LinkClaimLost();
+    }
+    _server.present.add(request.blake3);
+    return Linked(fileId: 'stube:files:file:x', fileName: request.name);
   }
 }

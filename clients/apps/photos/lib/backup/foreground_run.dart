@@ -117,8 +117,9 @@ final class StorageFullStop {
 /// are asked about in one request to the server (the distinct hashes, newest first, at most a
 /// thousand; whatever is ready now, never waiting for more), and an item the server holds
 /// is linked without a check of its own. An answer is used for [presenceMaxAge] and only for
-/// the content it was given for: an item edited since asks again. The request is under the
-/// same account and the same stop as the uploads. A refusal that holds for every item ends the run
+/// the content it was given for. A turn that ends in anything but a link the answer predicted
+/// (a lapsed claim, a wait, a failure) or after it sent the content, an item edited since, and
+/// a later item with that content ask again. The request is under the same account and the same stop as the uploads. A refusal that holds for every item ends the run
 /// as it would for one, the server's `Retry-After` parks the batch's items like any wait, and
 /// any other failure leaves every item to ask for itself, as does the rest of the run.
 ///
@@ -761,16 +762,23 @@ final class _Session {
   }
 
   Future<void> _upload(_Item item) async {
+    final given = _presenceFor(item);
+    final hash = item.row.generation?.blake3;
+    // Only a positive answer that the link then confirmed is still right for the next item
+    // with the same content.
+    var confirmed = false;
     try {
       final outcome = await run.pipeline.upload(
         item.key,
         attempt: item.waits,
         cancel: _halt.future,
         ifGeneration: item.row.generation,
-        presence: _presenceFor(item),
+        presence: given,
       );
       switch (outcome) {
         case ItemBackedUp():
+          confirmed =
+              hash != null && (given?.present.containsKey(hash) ?? false);
           _uploaded++;
           _bytes += item.row.size ?? 0;
           if (_paused && _storage == null) {
@@ -812,6 +820,10 @@ final class _Session {
     } on Object catch (error, stack) {
       _fail(error, stack);
     }
+    // What the turn found out (a claim that lapsed, content that is stored now, a wait) can
+    // make the answer wrong for the next turn of this content, so that one, and a sibling with
+    // the same content, ask the server again.
+    if (hash != null && !confirmed) _known.remove(hash);
     if (!_queue.contains(item)) _held.remove(item);
   }
 }
