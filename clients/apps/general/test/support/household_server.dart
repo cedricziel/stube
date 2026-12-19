@@ -99,6 +99,19 @@ class HouseholdServer {
   /// Answers the next `POST /objects/resolve` only once this completes.
   Completer<void>? holdNextResolve;
 
+  /// The file content each household can read, by module-local file UUID.
+  final contents = <String, Map<String, List<int>>>{};
+
+  /// Every `GET /api/files/v1/files/{id}/content`: the file, the household its token was bound to
+  /// and whether it carried a bearer token.
+  final contentReads = <({String id, String? household, bool bearer})>[];
+
+  /// A problem status for the content route, or null to answer.
+  int? contentStatus;
+
+  /// Answers the next content request only once this completes.
+  Completer<void>? holdNextContent;
+
   /// Answers the next `POST /bff/handoff` only once this completes.
   Completer<void>? holdNextHandoff;
 
@@ -145,6 +158,23 @@ class HouseholdServer {
     final bearer = request.headers['authorization']?.split(' ').last ?? '';
     final household = _claim(bearer);
     requests.add((path: request.url.path, household: household));
+    final content = RegExp(r'^/api/files/v1/files/([^/]+)/content$')
+        .firstMatch(request.url.path);
+    if (content != null) {
+      final id = content.group(1)!;
+      contentReads.add((
+        id: id,
+        household: household,
+        bearer: request.headers['authorization'] != null,
+      ));
+      final gate = holdNextContent;
+      holdNextContent = null;
+      if (gate != null) await gate.future;
+      final status = contentStatus;
+      if (status != null) return _problem(status);
+      final bytes = contents[household]?[id];
+      return bytes == null ? _problem(404) : http.Response.bytes(bytes, 200);
+    }
     switch (request.url.path) {
       case '/api/v1/ui/manifest':
         manifestReads.add(household);

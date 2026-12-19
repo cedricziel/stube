@@ -4,7 +4,8 @@ import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 import 'package:stube_core/stube_core.dart';
 import 'package:stube_module/module_web_view.dart';
-import 'package:stube_module/stube_module.dart' show sessionObjectResolver;
+import 'package:stube_module/stube_module.dart'
+    show ObjectSaver, SaveDialog, sessionContentOpener, sessionObjectResolver;
 import 'package:webview_flutter/webview_flutter.dart';
 
 import '../modules_index.dart';
@@ -50,6 +51,7 @@ final class WebModuleMount extends ChangeNotifier {
     required this.onToast,
     required this.onAuthenticationFailure,
     this.openProgress,
+    this.saveDialog,
   }) : expectedHouseholdId = session.tokens.household;
 
   /// The module's id, such as `files`.
@@ -84,6 +86,9 @@ final class WebModuleMount extends ChangeNotifier {
   /// host closes the sink when its page ends, so every host gets its own.
   final ModuleProgressSink? Function(String moduleId, String householdId)?
   openProgress;
+
+  /// Where `ctx.objects.save` puts a file the person chose; null answers it `unavailable`.
+  final SaveDialog? saveDialog;
 
   WebMountPhase _phase = WebMountPhase.idle;
   ModuleWebViewHost? _host;
@@ -243,6 +248,31 @@ final class WebModuleMount extends ChangeNotifier {
       controller: controller,
       cookies: _MountCookies(webSession, () => _live(run)),
     );
+    bool current() => _live(run) && session.tokens.household == household;
+    Future<void> endAccount(AccountSession ended) async {
+      if (_live(run)) await onAuthenticationFailure(ended);
+    }
+
+    final resolve = sessionObjectResolver(
+      session,
+      httpClient: httpClient,
+      isCurrent: () => _live(run),
+      onAuthenticationFailure: endAccount,
+    );
+    final dialog = saveDialog;
+    final saver = dialog == null
+        ? null
+        : ObjectSaver(
+            resolve: resolve,
+            openContent: sessionContentOpener(
+              session,
+              httpClient: httpClient,
+              isCurrent: () => _live(run),
+              onAuthenticationFailure: endAccount,
+            ),
+            dialog: dialog,
+            isCurrent: current,
+          );
     final host = ModuleWebViewHost(
       moduleId: moduleId,
       expectedAccountId: session.record.accountId,
@@ -270,14 +300,8 @@ final class WebModuleMount extends ChangeNotifier {
       onToast: (message, kind) {
         if (_live(run)) onToast(message, kind);
       },
-      resolveObjects: sessionObjectResolver(
-        session,
-        httpClient: httpClient,
-        isCurrent: () => _live(run),
-        onAuthenticationFailure: (session) async {
-          if (_live(run)) await onAuthenticationFailure(session);
-        },
-      ),
+      resolveObjects: resolve,
+      saveObject: saver?.save,
       progress: openProgress?.call(moduleId, household),
     );
     _controller = controller;

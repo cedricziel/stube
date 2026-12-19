@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:stube_core/stube_core.dart';
 import 'package:stube_module/module_web_view.dart'
     show HostPageAssets, ModuleProgressSink, ModuleProgressStore, ToastKind;
+import 'package:stube_module/stube_module.dart' show SaveDialog;
 import 'package:stube_ui/stube_ui.dart';
 
 import '../household_switcher.dart';
@@ -36,6 +37,7 @@ class ModuleShell extends StatefulWidget {
     this.openInBrowser = openInPlatformBrowser,
     this.onAuthenticationFailure,
     this.loadHostPage,
+    this.saveDialog,
     super.key,
   });
 
@@ -67,6 +69,9 @@ class ModuleShell extends StatefulWidget {
   /// Reads the host page the app ships, which lets Files run as web content; null keeps every
   /// module browser-only.
   final Future<HostPageAssets> Function()? loadHostPage;
+
+  /// Where a hosted module saves a downloaded file; null leaves `ctx.objects.save` unavailable.
+  final SaveDialog? saveDialog;
 
   @override
   State<ModuleShell> createState() => _ModuleShellState();
@@ -148,6 +153,7 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
       onToast: _toast,
       onAuthenticationFailure: _endSession,
       openProgress: _openProgress,
+      saveDialog: widget.saveDialog,
     )..addListener(_mountChanged);
   }
 

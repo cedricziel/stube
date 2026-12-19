@@ -11,8 +11,10 @@ environment:
 dependencies:
   flutter:
     sdk: flutter
+  flutter_file_dialog: ^3.3.8
   http: ^1.7.0
   material_ui: ^1.14.0
+  path_provider: ^2.1.6
   stube_core: ^0.1.0
   stube_module: ^0.1.0
   stube_ui: ^0.1.0
