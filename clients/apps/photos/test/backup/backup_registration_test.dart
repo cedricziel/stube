@@ -7,7 +7,9 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:drift/drift.dart' show driftRuntimeOptions;
+import 'package:drift/drift.dart'
+    show QueryExecutor, QueryInterceptor, ApplyInterceptor, driftRuntimeOptions;
+import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -18,6 +20,7 @@ import 'package:photos/backup/backup_policy.dart';
 import 'package:photos/backup/backup_registration.dart';
 import 'package:photos/backup/backup_registration_port.dart';
 import 'package:photos/backup/backup_run.dart';
+import 'package:photos/backup/device_folder_name.dart';
 import 'package:photos/backup/foreground_backup.dart';
 import 'package:photos/backup/ledger_file.dart';
 import 'package:photos/backup/library_source.dart' show LibraryAccess;
@@ -47,6 +50,7 @@ void main() {
   var current = true;
   String? household = _household;
   var ids = 0;
+  var tokens = 0;
 
   Future<AccountSession> sessionFor({String? bound = _household}) async {
     final tokens = TokenManager.forAccount(
@@ -86,16 +90,19 @@ void main() {
     Future<String?> Function()? currentHousehold,
     CreateBackupLedger? createLedger,
     AccountSession? as,
+    bool Function()? isCurrent,
+    String Function()? temporaryToken,
   }) => BackupRegistrar(
     session: as ?? session,
     directories: directories,
-    isCurrent: () => current,
+    isCurrent: isCurrent ?? () => current,
     onAuthenticationFailure: (_) async {},
     httpClient: network,
     currentHousehold: currentHousehold ?? () async => household,
     newDeviceId: () => 'dev-${++ids}',
     clock: () => _t0,
     createLedger: createLedger ?? createBackupLedger,
+    temporaryToken: temporaryToken ?? () => 'tmp${++tokens}x',
   );
 
   BackupRegistrationRequest request({
@@ -153,6 +160,7 @@ void main() {
     current = true;
     household = _household;
     ids = 0;
+    tokens = 0;
   });
   tearDown(() => dir.delete(recursive: true));
 
@@ -612,12 +620,26 @@ void main() {
       expectUntouched();
     });
 
-    test('a_session_not_yet_bound_takes_the_households_current_one', () async {
-      final unbound = await sessionFor(bound: null);
+    test('a_session_not_bound_to_a_household_is_refused', () async {
+      for (final bound in [null, '', '   ']) {
+        final unbound = await sessionFor(bound: bound);
 
-      await registrar(as: unbound).register(request());
+        final failure = await failureOf(
+          () => registrar(as: unbound).register(request()),
+        );
 
-      expect((await devicesOnDisk()).single.household, _household);
+        expect(failure.problem, BackupRegistrationProblem.householdUnknown);
+        expectUntouched();
+      }
+    });
+
+    test('a_household_that_is_only_blank', () async {
+      final failure = await failureOf(
+        () => registrar(currentHousehold: () async => '  ').register(request()),
+      );
+
+      expect(failure.problem, BackupRegistrationProblem.householdUnknown);
+      expectUntouched();
     });
 
     test('an_account_other_than_the_session_s', () async {
@@ -646,7 +668,19 @@ void main() {
       expectUntouched();
     });
 
-    for (final name in ['', '   ', 'a/b', '.', '..', 'a\u0000b']) {
+    for (final name in [
+      '',
+      '   ',
+      'a/b',
+      r'a\b',
+      '.',
+      '..',
+      'a\u0000b',
+      'a\u0085b',
+      'a\u007fb',
+      'é' * 128,
+      'e\u0301' * 128,
+    ]) {
       test('a_name_that_is_not_a_folder_name: ${jsonEncode(name)}', () async {
         final failure = await failureOf(
           () => registrar().register(request(name: name)),
@@ -656,6 +690,17 @@ void main() {
         expectUntouched();
       });
     }
+
+    test('a_name_at_the_byte_limit_is_a_folder_name_in_nfc_form', () async {
+      expect(isDeviceFolderName('a${'é' * 127}'), isTrue, reason: '255 bytes');
+      expect(isDeviceFolderName('é' * 128), isFalse, reason: '256 bytes');
+      expect(
+        isDeviceFolderName('e\u0301' * 127),
+        isTrue,
+        reason: 'counted once composed: 254 bytes',
+      );
+      expect(isDeviceFolderName(' Pixel'), isFalse);
+    });
 
     test('a_session_that_ends_after_the_ledger_but_before_files', () async {
       final failure = await failureOf(
@@ -787,4 +832,399 @@ void main() {
       expect(await devicesOnDisk(), hasLength(1));
     });
   });
+  group('a ledger that is not the one of this setup', () {
+    File setupFile() => File('${durable.path}/backup-setup.json');
+
+    Future<void> pendingSetup({
+      String id = 'dev-1',
+      String household = _household,
+      Map<String, Object?> extra = const {},
+    }) async {
+      await durable.create(recursive: true);
+      setupFile().writeAsStringSync(
+        jsonEncode({
+          'version': 1,
+          'state': 'pending',
+          'server': scope.server,
+          'account': scope.account,
+          'deviceId': id,
+          'deviceName': 'Pixel 8',
+          'household': household,
+          'policy': {
+            'cellular': 'never',
+            'pauseOnBatterySaver': true,
+            'onlyWhileCharging': false,
+            'includeVideos': true,
+          },
+          'since': null,
+          'confirmedAt': _t0.millisecondsSinceEpoch,
+          ...extra,
+        }),
+      );
+    }
+
+    test(
+      'the_same_id_in_another_household_is_refused_before_any_write',
+      () async {
+        await pendingSetup();
+        final ledger = await createBackupLedger(
+          File('${durable.path}/$backupLedgerFileName'),
+          scope,
+        );
+        await ledger.registerDevice(
+          id: 'dev-1',
+          owner: scope,
+          household: 'stube:core:household:someone-else',
+          name: 'Pixel 8',
+          createdAt: _t0,
+        );
+        await ledger.close();
+        final record = setupFile().readAsStringSync();
+
+        final failure = await failureOf(() => registrar().register(request()));
+
+        expect(failure.problem, BackupRegistrationProblem.householdChanged);
+        expect(requests, isEmpty, reason: 'nothing was asked of Files');
+        expect(setupFile().readAsStringSync(), record, reason: 'not rewritten');
+        final devices = await devicesOnDisk();
+        expect(devices.single.household, 'stube:core:household:someone-else');
+        expect(devices.single.rootFolderId, isNull);
+      },
+    );
+  });
+
+  group('a session that ends while the setup is under way', () {
+    File setupFile() => File('${durable.path}/backup-setup.json');
+
+    List<File> temporaries() => durable.existsSync()
+        ? durable
+              .listSync()
+              .whereType<File>()
+              .where((f) => f.path.endsWith('.tmp'))
+              .toList()
+        : [];
+
+    test('while_the_devices_are_read_nothing_is_inserted', () async {
+      final gate = _Gate();
+      final running = failureOf(
+        () => registrar(
+          createLedger: (file, scope) async {
+            final ledger = await BackupLedger.open(
+              NativeDatabase(file).interceptWith(gate),
+              scope,
+            );
+            gate.holdSelects = (sql) => sql.contains('"device"');
+            return ledger;
+          },
+        ).register(request()),
+      );
+      await gate.reached.future;
+
+      current = false;
+      gate.release.complete();
+      final failure = await running;
+
+      expect(failure.problem, BackupRegistrationProblem.sessionEnded);
+      expect(await devicesOnDisk(), isEmpty, reason: 'no device was inserted');
+      expect(requests, isEmpty);
+      expect(
+        (await readBackupSetup(durable, scope))!.state,
+        BackupSetupState.pending,
+      );
+    });
+
+    test(
+      'while_the_record_is_replaced_the_old_one_stays_and_no_temporary',
+      () async {
+        var sawTemporary = false;
+        final failure = await failureOf(
+          () => registrar(
+            isCurrent: () {
+              if (temporaries().isNotEmpty) {
+                sawTemporary = true;
+                return false;
+              }
+              return current;
+            },
+          ).register(request()),
+        );
+
+        expect(failure.problem, BackupRegistrationProblem.sessionEnded);
+        expect(
+          sawTemporary,
+          isTrue,
+          reason: 'checked between write and rename',
+        );
+        expect(setupFile().existsSync(), isFalse, reason: 'nothing published');
+        expect(temporaries(), isEmpty);
+        expect(requests, isEmpty);
+      },
+    );
+
+    test(
+      'before_the_final_publish_a_finished_setup_is_never_recorded',
+      () async {
+        var sawSecondWrite = false;
+        final failure = await failureOf(
+          () => registrar(
+            isCurrent: () {
+              // The first write found no record; the second one replaces the pending one.
+              if (setupFile().existsSync() && temporaries().isNotEmpty) {
+                sawSecondWrite = true;
+                return false;
+              }
+              return current;
+            },
+          ).register(request()),
+        );
+
+        expect(failure.problem, BackupRegistrationProblem.sessionEnded);
+        expect(sawSecondWrite, isTrue);
+        final setup = (await readBackupSetup(durable, scope))!;
+        expect(setup.state, BackupSetupState.pending, reason: 'not complete');
+        expect(temporaries(), isEmpty);
+        expect(files.folderAt('Photos/Pixel 8'), isNotNull, reason: 'made');
+
+        final done = await registrar().register(request());
+        expect(done.deviceId, setup.deviceId);
+        expect(done.resumed, isTrue);
+        expect(await devicesOnDisk(), hasLength(1));
+        expect(
+          (await readBackupSetup(durable, scope))!.state,
+          BackupSetupState.complete,
+        );
+      },
+    );
+
+    test('while_the_folder_is_made_the_setup_is_not_completed', () async {
+      files.before = (seen) async {
+        if (seen.method == 'POST' && seen.path == '/api/files/v1/folders') {
+          current = false;
+        }
+      };
+
+      final failure = await failureOf(() => registrar().register(request()));
+
+      expect(failure.problem, BackupRegistrationProblem.sessionEnded);
+      expect(
+        (await readBackupSetup(durable, scope))!.state,
+        BackupSetupState.pending,
+      );
+    });
+  });
+
+  group('the setup record is written safely', () {
+    test('a_link_at_a_temporary_name_is_not_written_through', () async {
+      await durable.create(recursive: true);
+      final outside = File('${dir.path}/outside.txt')
+        ..writeAsStringSync('sentinel');
+      Link('${durable.path}/backup-setup.json.tmp').createSync(outside.path);
+      Link('${durable.path}/backup-setup.json.0000.tmp')
+          .createSync(outside.path);
+
+      await registrar().register(request());
+
+      expect(outside.readAsStringSync(), 'sentinel');
+      expect(
+        durable.listSync().map((e) => e.path.split('/').last).toList()..sort(),
+        ['backup-setup.json', backupLedgerFileName],
+        reason: 'the planted links are gone, nothing else is left',
+      );
+    });
+
+    test('a_link_planted_after_the_clean_up_is_not_written_through', () async {
+      final outside = File('${dir.path}/outside.txt')
+        ..writeAsStringSync('sentinel');
+      var planted = false;
+      final failure = await failureOf(
+        () => registrar(
+          temporaryToken: () => 'fixed',
+          isCurrent: () {
+            // After the leftovers were swept, before the record is written.
+            if (!planted && durable.existsSync()) {
+              planted = true;
+              Link('${durable.path}/backup-setup.json.fixed.tmp')
+                  .createSync(outside.path);
+              Link('${durable.path}/backup-setup.json.tmp')
+                  .createSync(outside.path);
+            }
+            return current;
+          },
+        ).register(request()),
+      );
+
+      expect(failure.problem, BackupRegistrationProblem.storage);
+      expect(outside.readAsStringSync(), 'sentinel');
+      expect(File('${durable.path}/backup-setup.json').existsSync(), isFalse);
+      expect(requests, isEmpty);
+    });
+
+    test('a_leftover_of_an_interrupted_write_is_removed', () async {
+      await durable.create(recursive: true);
+      File('${durable.path}/backup-setup.json.1234.tmp')
+          .writeAsStringSync('{"half');
+
+      await registrar().register(request());
+
+      expect(
+        File('${durable.path}/backup-setup.json.1234.tmp').existsSync(),
+        isFalse,
+      );
+      expect(
+        (await readBackupSetup(durable, scope))!.state,
+        BackupSetupState.complete,
+      );
+    });
+  });
+
+  group('a setup record that is not one this build wrote', () {
+    Future<Map<String, Object?>> finished() async {
+      await registrar().register(request());
+      return jsonDecode(
+        File('${durable.path}/backup-setup.json').readAsStringSync(),
+      ) as Map<String, Object?>;
+    }
+
+    final tampered = <String, void Function(Map<String, Object?>)>{
+      'no since key': (m) => m.remove('since'),
+      'since text': (m) => m['since'] = 'today',
+      'device id with a slash': (m) => m['deviceId'] = 'a/b',
+      'device id that climbs': (m) => m['deviceId'] = '../x',
+      'device id with a space': (m) => m['deviceId'] = 'a b',
+      'device id too long': (m) => m['deviceId'] = 'x' * 65,
+      'blank device id': (m) => m['deviceId'] = ' ',
+      'name that climbs': (m) => m['deviceName'] = '..',
+      'name with a slash': (m) => m['deviceName'] = 'a/b',
+      'name with a backslash': (m) => m['deviceName'] = r'a\b',
+      'name with a control character': (m) => m['deviceName'] = 'a\u0085b',
+      'name with spaces around it': (m) => m['deviceName'] = ' Pixel 8',
+      'name over 255 bytes': (m) => m['deviceName'] = 'é' * 128,
+      'blank household': (m) => m['household'] = '  ',
+      'unknown state': (m) => m['state'] = 'done',
+      'no policy': (m) => m.remove('policy'),
+    };
+    tampered.forEach((what, change) {
+      test('is_refused_and_kept: $what', () async {
+        final record = await finished();
+        change(record);
+        final file = File('${durable.path}/backup-setup.json')
+          ..writeAsStringSync(jsonEncode(record));
+        final bytes = file.readAsStringSync();
+        requests.clear();
+
+        await expectLater(
+          readBackupSetup(durable, scope),
+          throwsA(isA<BackupSetupUnreadable>()),
+        );
+        final failure = await failureOf(() => registrar().register(request()));
+
+        expect(failure.problem, BackupRegistrationProblem.setupUnreadable);
+        expect(file.readAsStringSync(), bytes);
+        expect(requests, isEmpty);
+      });
+    });
+
+    test('an_explicit_null_since_is_all_time', () async {
+      await registrar().register(request());
+
+      final record = jsonDecode(
+        File('${durable.path}/backup-setup.json').readAsStringSync(),
+      ) as Map<String, Object?>;
+      expect(record.containsKey('since'), isTrue);
+      expect(record['since'], isNull);
+      expect((await readBackupSetup(durable, scope))!.since, isNull);
+    });
+  });
+
+  group('a database that fails', () {
+    test(
+      'writing_the_device_leaves_a_pending_setup_that_a_restart_finishes',
+      () async {
+        final gate = _Gate()..failInsert = (sql) => sql.contains('"device"');
+        final failure = await failureOf(
+          () => registrar(
+            createLedger: (file, scope) => BackupLedger.open(
+              NativeDatabase(file).interceptWith(gate),
+              scope,
+            ),
+          ).register(request()),
+        );
+
+        expect(failure.problem, BackupRegistrationProblem.ledgerUnreadable);
+        expect(requests, isEmpty);
+        final pending = (await readBackupSetup(durable, scope))!;
+        expect(pending.state, BackupSetupState.pending);
+        expect(await devicesOnDisk(), isEmpty);
+
+        final done = await registrar().register(request());
+
+        expect(done.deviceId, pending.deviceId);
+        expect(done.resumed, isTrue);
+        expect(ids, 1, reason: 'one id was ever drawn');
+        expect((await devicesOnDisk()).single.rootFolderId, isNotNull);
+        expect(
+          (await readBackupSetup(durable, scope))!.state,
+          BackupSetupState.complete,
+        );
+      },
+    );
+
+    test(
+      'reading_the_devices_is_a_failure_of_the_ledger_and_changes_nothing',
+      () async {
+        await registrar().register(request());
+        File('${durable.path}/backup-setup.json').deleteSync();
+        final gate = _Gate()..failSelect = (sql) => sql.contains('"device"');
+
+        final failure = await failureOf(
+          () => registrar(
+            createLedger: (file, scope) => BackupLedger.open(
+              NativeDatabase(file).interceptWith(gate),
+              scope,
+            ),
+          ).register(request()),
+        );
+
+        expect(failure.problem, BackupRegistrationProblem.ledgerUnreadable);
+        expect(
+          File('${durable.path}/backup-setup.json').existsSync(),
+          isFalse,
+          reason: 'no record was written before the ledger was understood',
+        );
+      },
+    );
+  });
+}
+
+final class _Gate extends QueryInterceptor {
+  bool Function(String sql)? failSelect;
+  bool Function(String sql)? failInsert;
+  bool Function(String sql)? holdSelects;
+  final reached = Completer<void>();
+  final release = Completer<void>();
+
+  @override
+  Future<List<Map<String, Object?>>> runSelect(
+    QueryExecutor executor,
+    String statement,
+    List<Object?> args,
+  ) async {
+    if (failSelect?.call(statement) ?? false) throw StateError('disk read');
+    if (holdSelects?.call(statement) ?? false) {
+      holdSelects = null;
+      reached.complete();
+      await release.future;
+    }
+    return super.runSelect(executor, statement, args);
+  }
+
+  @override
+  Future<int> runInsert(
+    QueryExecutor executor,
+    String statement,
+    List<Object?> args,
+  ) {
+    if (failInsert?.call(statement) ?? false) throw StateError('disk write');
+    return super.runInsert(executor, statement, args);
+  }
 }

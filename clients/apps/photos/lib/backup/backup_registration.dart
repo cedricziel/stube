@@ -9,6 +9,7 @@ import 'backup_enrollment.dart';
 import 'backup_ledger.dart';
 import 'backup_policy.dart';
 import 'backup_run.dart';
+import 'device_folder_name.dart';
 import 'files_target.dart';
 import 'foreground_backup.dart' show backupLockFile;
 import 'ledger_file.dart';
@@ -218,7 +219,7 @@ BackupSetup _parseSetup(Object? json, AccountScope scope) {
 
   String text(String key) {
     final value = field<String>(key);
-    if (value.isEmpty) throw const BackupSetupUnreadable();
+    if (value.trim().isEmpty) throw const BackupSetupUnreadable();
     return value;
   }
 
@@ -241,12 +242,18 @@ BackupSetup _parseSetup(Object? json, AccountScope scope) {
       videos is! bool) {
     throw const BackupSetupUnreadable();
   }
+  if (!json.containsKey('since')) throw const BackupSetupUnreadable();
   final since = json['since'];
   if (since != null && since is! int) throw const BackupSetupUnreadable();
+  final deviceId = text('deviceId');
+  final deviceName = text('deviceName');
+  if (!isDeviceId(deviceId) || !isDeviceFolderName(deviceName)) {
+    throw const BackupSetupUnreadable();
+  }
   return BackupSetup(
     state: state,
-    deviceId: text('deviceId'),
-    deviceName: text('deviceName'),
+    deviceId: deviceId,
+    deviceName: deviceName,
     household: text('household'),
     policy: BackupPolicy(
       cellular: cellular,
@@ -300,6 +307,7 @@ final class BackupRegistrar {
     this.newDeviceId = _randomDeviceId,
     this.clock = DateTime.now,
     this.createLedger = createBackupLedger,
+    this.temporaryToken = _randomToken,
   });
 
   /// The signed-in account.
@@ -329,6 +337,9 @@ final class BackupRegistrar {
 
   /// How the ledger is made or opened.
   final CreateBackupLedger createLedger;
+
+  /// A unique token for the name of the setup record's temporary file.
+  final String Function() temporaryToken;
 
   /// The onboarding's submit port: registers the device as confirmed.
   Future<void> registerDevice(BackupRegistrationRequest request) async {
@@ -363,13 +374,18 @@ final class BackupRegistrar {
       );
     }
     requireActive();
-    if (household.isEmpty) {
+    if (household.trim().isEmpty) {
       throw const BackupRegistrationFailure(
         BackupRegistrationProblem.householdUnknown,
       );
     }
     final bound = record.household;
-    if (bound != null && bound != household) {
+    if (bound == null || bound.trim().isEmpty) {
+      throw const BackupRegistrationFailure(
+        BackupRegistrationProblem.householdUnknown,
+      );
+    }
+    if (bound != household) {
       throw const BackupRegistrationFailure(
         BackupRegistrationProblem.householdChanged,
       );
@@ -415,6 +431,7 @@ final class BackupRegistrar {
     required void Function() requireActive,
   }) async {
     final scope = request.scope;
+    await _sweepTemporaries(durable);
     BackupSetup? earlier;
     try {
       earlier = await readBackupSetup(durable, scope);
@@ -443,10 +460,16 @@ final class BackupRegistrar {
           FileSystemEntityType.notFound;
       if (exists) {
         ledger = await _open(ledgerFile, scope);
-        final held = await ledger.devices();
-        _requireOurs(held, earlier);
+        final before = await _ledger(ledger.devices);
+        requireActive();
+        _requireOurs(before, earlier, household);
       }
       final id = earlier?.deviceId ?? newDeviceId();
+      if (!isDeviceId(id)) {
+        throw const BackupRegistrationFailure(
+          BackupRegistrationProblem.storage,
+        );
+      }
       requireActive();
       await _writeSetup(
         durable,
@@ -456,21 +479,26 @@ final class BackupRegistrar {
         name: name,
         household: household,
         request: request,
+        requireActive: requireActive,
       );
       requireActive();
       ledger ??= await _open(ledgerFile, scope);
       requireActive();
-      final held = await ledger.devices();
-      _requireOurs(held, earlier);
+      final held = await _ledger(ledger.devices);
+      requireActive();
+      _requireOurs(held, earlier, household);
       var resumed = earlier != null;
       var row = held.isEmpty ? null : held.single;
       if (row == null) {
-        row = await ledger.registerDevice(
-          id: id,
-          owner: scope,
-          household: household,
-          name: name,
-          createdAt: clock(),
+        final created = ledger;
+        row = await _ledger<DeviceRow>(
+          () => created.registerDevice(
+            id: id,
+            owner: scope,
+            household: household,
+            name: name,
+            createdAt: clock(),
+          ),
         );
       } else {
         resumed = true;
@@ -505,6 +533,7 @@ final class BackupRegistrar {
         name: name,
         household: household,
         request: request,
+        requireActive: requireActive,
       );
       return BackupRegistered(
         deviceId: id,
@@ -525,6 +554,34 @@ final class BackupRegistrar {
     }
   }
 
+  /// A ledger call whose failure (a database that cannot be read or written) is
+  /// [BackupRegistrationProblem.ledgerUnreadable], not an exception of the database.
+  Future<T> _ledger<T>(Future<T> Function() call) async {
+    try {
+      return await call();
+    } on Object {
+      throw const BackupRegistrationFailure(
+        BackupRegistrationProblem.ledgerUnreadable,
+      );
+    }
+  }
+
+  /// Removes what an interrupted write of the setup record left (only names this code gives its
+  /// temporary files; a link is removed itself, never followed).
+  Future<void> _sweepTemporaries(Directory durable) async {
+    try {
+      await for (final entry in durable.list(followLinks: false)) {
+        final name = entry.uri.pathSegments.lastWhere((p) => p.isNotEmpty);
+        if (name.startsWith('$backupSetupFileName.') &&
+            name.endsWith(_setupTemporarySuffix)) {
+          await entry.delete();
+        }
+      }
+    } on FileSystemException {
+      // Left for the next attempt; the record itself is never at risk.
+    }
+  }
+
   Future<BackupLedger> _open(File file, AccountScope scope) async {
     try {
       return await createLedger(file, scope);
@@ -537,9 +594,13 @@ final class BackupRegistrar {
     }
   }
 
-  /// The ledger may hold at most the device of this setup: another device, or any device with
-  /// no record of a setup, is somebody's and stays.
-  void _requireOurs(List<DeviceRow> held, BackupSetup? earlier) {
+  /// The ledger may hold at most the device of this setup, in this household: another device, a
+  /// device with no record of a setup and a device of another household are somebody's and stay.
+  void _requireOurs(
+    List<DeviceRow> held,
+    BackupSetup? earlier,
+    String household,
+  ) {
     if (held.length > 1) {
       throw const BackupRegistrationFailure(
         BackupRegistrationProblem.severalDevices,
@@ -549,6 +610,11 @@ final class BackupRegistrar {
     if (earlier == null || held.single.id != earlier.deviceId) {
       throw const BackupRegistrationFailure(
         BackupRegistrationProblem.alreadySetUp,
+      );
+    }
+    if (held.single.household != household) {
+      throw const BackupRegistrationFailure(
+        BackupRegistrationProblem.householdChanged,
       );
     }
   }
@@ -579,6 +645,7 @@ final class BackupRegistrar {
     required String name,
     required String household,
     required BackupRegistrationRequest request,
+    required void Function() requireActive,
   }) async {
     final path = '${durable.path}/$backupSetupFileName';
     final type = await FileSystemEntity.type(path, followLinks: false);
@@ -605,25 +672,49 @@ final class BackupRegistrar {
       'since': request.since?.toUtc().millisecondsSinceEpoch,
       'confirmedAt': clock().toUtc().millisecondsSinceEpoch,
     };
-    final temporary = File('$path.tmp');
-    await temporary.writeAsString(jsonEncode(record), flush: true);
-    await temporary.rename(path);
+    // A file of its own name, made only if nothing is there (never through a link), so a
+    // leftover or planted name is never written through; it replaces the record in one step
+    // and is removed on every other way out.
+    final temporary = File('$path.${temporaryToken()}$_setupTemporarySuffix');
+    try {
+      await temporary.create(exclusive: true);
+      await temporary.writeAsString(jsonEncode(record), flush: true);
+      requireActive();
+      await temporary.rename(path);
+    } on Object {
+      try {
+        if (await FileSystemEntity.type(temporary.path, followLinks: false) !=
+            FileSystemEntityType.notFound) {
+          await temporary.delete();
+        }
+      } on Object {
+        // The registration's own outcome is the one to report.
+      }
+      rethrow;
+    }
   }
 
-  /// The trimmed name, or [BackupRegistrationProblem.invalidName] when it cannot be a folder's.
+  /// The trimmed name, or [BackupRegistrationProblem.invalidName] when it cannot be a folder's
+  /// (the rules of the setup form, [isDeviceFolderName]).
   static String _folderNameOf(String deviceName) {
     final name = deviceName.trim();
-    if (name.isEmpty ||
-        name == '.' ||
-        name == '..' ||
-        name.contains('/') ||
-        name.runes.any((r) => r < 0x20 || r == 0x7f)) {
+    if (!isDeviceFolderName(name)) {
       throw const BackupRegistrationFailure(
         BackupRegistrationProblem.invalidName,
       );
     }
     return name;
   }
+}
+
+const _setupTemporarySuffix = '.tmp';
+
+String _randomToken() {
+  final random = Random.secure();
+  return [
+    for (var i = 0; i < 8; i++)
+      random.nextInt(256).toRadixString(16).padLeft(2, '0'),
+  ].join();
 }
 
 String _randomDeviceId() {
