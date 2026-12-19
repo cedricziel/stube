@@ -22,14 +22,23 @@ const pageFailureCodes = {
 /// The longest toast message the app shows.
 const _maxToastLength = 500;
 
+/// The longest task id and progress label the app shows, and how many tasks a
+/// page may have live at once.
+const _maxTaskIdLength = 128;
+const _maxProgressLabelLength = 200;
+const _maxLiveTasks = 16;
+
+/// Whole numbers a JSON page can state exactly.
+const _maxCount = 9007199254740991;
+
 /// What the app does for the members of the module's context that a bundle can
 /// call without any user interface of the app's own.
 ///
 /// Every service the bridge answers with `unavailable` is missing here on
-/// purpose: `events.subscribe`, `objects.*`, `openModule`, `dnd.offer`,
-/// `progress` and `background.*` need the app's event stream, object opener,
-/// sheets and progress rows (mobile-apps task 24.3). A window member or `toast`
-/// whose callback is null answers `unavailable` too.
+/// purpose: `events.subscribe`, `objects.*`, `openModule`, `dnd.offer` and
+/// `background.*` need the app's event stream, object opener and sheets
+/// (mobile-apps task 24.3). A window member, `toast` or `progress` whose
+/// callback is null answers `unavailable` too.
 final class ModuleBridgeHandlers {
   /// Creates the handlers of one mounted module.
   const ModuleBridgeHandlers({
@@ -42,6 +51,7 @@ final class ModuleBridgeHandlers {
     this.onBadge,
     this.onClose,
     this.onToast,
+    this.onProgress,
   });
 
   /// Whether the web session the page read from `GET /bff/session` belongs to
@@ -75,6 +85,11 @@ final class ModuleBridgeHandlers {
   /// `ctx.toast`: show [message] as a transient notice. The toast's `action`
   /// closure cannot cross the channel, so only the kind arrives (task 24.3b).
   final void Function(String message, ToastKind kind)? onToast;
+
+  /// `ctx.progress`: [state] is the validated state of [taskId], or null when
+  /// the module ended the task (task 24.3b.2). Only a verified page's reports
+  /// arrive.
+  final void Function(String taskId, TaskProgress? state)? onProgress;
 }
 
 /// The app's end of the `StubeBridge` channel for one module.
@@ -110,6 +125,7 @@ final class ModuleBridge {
   var _verifyAsked = false;
   var _verified = false;
   var _ready = false;
+  final _tasks = <String>{};
 
   /// Calls the app refused as `unavailable`, by method, since the page loaded.
   Map<String, int> get unavailable => Map.unmodifiable(_unavailable);
@@ -124,7 +140,6 @@ final class ModuleBridge {
     'dnd.offer',
     'background.start',
     'background.stop',
-    'progress',
   };
 
   /// Handles one page message; never throws.
@@ -300,6 +315,12 @@ final class ModuleBridge {
           throw const _Refusal('invalid-argument', 'A toast needs a message');
         }
         show(message, kind);
+      case 'progress':
+        final report = _window(_handlers.onProgress, method);
+        if (!_verified) {
+          throw const _Refusal('out-of-order', 'The session is not verified');
+        }
+        _progress(args, report);
       default:
         if (!_notYetProvided.contains(method)) {
           throw _Refusal('unknown-method', 'Unknown method');
@@ -309,6 +330,64 @@ final class ModuleBridge {
           'unavailable',
           '$method is not available in this app yet',
         );
+    }
+    return null;
+  }
+
+  void _progress(
+    Map<String, Object?> args,
+    void Function(String taskId, TaskProgress? state) report,
+  ) {
+    final taskId = _text(args, 'taskId', max: _maxTaskIdLength);
+    if (taskId.isEmpty) {
+      throw const _Refusal('invalid-argument', 'A task needs an id');
+    }
+    final raw = args['state'];
+    if (raw == null && args.containsKey('state')) {
+      _tasks.remove(taskId);
+      report(taskId, null);
+      return;
+    }
+    if (raw is! Map<String, Object?>) {
+      throw const _Refusal(
+        'invalid-argument',
+        'state must be an object or null',
+      );
+    }
+    final label = _text(raw, 'label', max: _maxProgressLabelLength);
+    if (label.trim().isEmpty) {
+      throw const _Refusal('invalid-argument', 'A task needs a label');
+    }
+    final done = _count(raw, 'done');
+    final total = raw['total'] == null ? null : _count(raw, 'total');
+    if (done == null) {
+      throw const _Refusal('invalid-argument', 'done must be a whole count');
+    }
+    if (raw['total'] != null && total == null) {
+      throw const _Refusal('invalid-argument', 'total must be a whole count');
+    }
+    if (!_tasks.contains(taskId) && _tasks.length >= _maxLiveTasks) {
+      throw const _Refusal('invalid-argument', 'Too many tasks are running');
+    }
+    final state = TaskProgress(label: label, done: done, total: total);
+    if (total != null && total > 0 && done >= total) {
+      _tasks.remove(taskId);
+    } else {
+      _tasks.add(taskId);
+    }
+    report(taskId, state);
+  }
+
+  /// A whole, non-negative count, or null.
+  int? _count(Map<String, Object?> args, String key) {
+    final value = args[key];
+    if (value is int) return value >= 0 && value <= _maxCount ? value : null;
+    if (value is double &&
+        value.isFinite &&
+        value >= 0 &&
+        value <= _maxCount &&
+        value == value.truncateToDouble()) {
+      return value.toInt();
     }
     return null;
   }
