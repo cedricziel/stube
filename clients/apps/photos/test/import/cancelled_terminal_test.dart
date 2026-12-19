@@ -26,6 +26,8 @@ void main() {
     r = await Rig.open();
     await r.shareBatch('b1', album: 'album-1');
     await r.addItem('i1', 'b1', 'uploading');
+    // The same bytes, for the duplicate verdict to name as its representative.
+    await r.addItem('twin', 'b1', 'uploading');
   });
   tearDown(() async {
     await r.dispose();
@@ -76,6 +78,7 @@ void main() {
   // Every write that answers a [PlanWrite], with the state its item is in.
   late StepIdentity step;
   late AlbumIdentity album;
+  var twinKey = 'none';
   final writes =
       <({String name, String state, Future<Object?> Function(String id) call})>[
         (
@@ -146,7 +149,7 @@ void main() {
             ifCreateKey: step.createKey,
             blake3: Rig.hashOf(1),
             ofItem: 'twin',
-            ofCreateKey: 'twin-key',
+            ofCreateKey: twinKey,
           ),
         ),
         (
@@ -204,6 +207,7 @@ void main() {
 
   Future<void> captureIdentities() async {
     step = await q.identity('i1');
+    twinKey = (await q.item('twin'))?.createKey ?? 'none';
     album = AlbumIdentity.of((await q.item('i1'))!, await q.batch('b1'));
   }
 

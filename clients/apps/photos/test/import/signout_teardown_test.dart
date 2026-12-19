@@ -264,6 +264,18 @@ void main() {
       expect(await r.queue.batches(), isEmpty);
     });
 
+    test('a_closed_handle_takes_no_item_even_for_a_live_batch', () async {
+      await open();
+      await r.shareBatch('b1');
+      r.queue.closeForSignOut();
+
+      await expectLater(
+        r.addItem('i9', 'b1', 'uploading', n: 9),
+        throwsA(isA<ImportAccountClosing>()),
+      );
+      expect(await r.queue.item('i9'), isNull);
+    });
+
     test(
       'an_item_cannot_be_added_to_a_batch_that_is_being_torn_down',
       () async {
