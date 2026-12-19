@@ -46,9 +46,36 @@ async fn resolve_pdf_returns_title_mime_and_deep_link() {
     assert_eq!(summary.title, "report.pdf");
     assert_eq!(summary.r#type, "files/file");
     assert_eq!(summary.mime.as_deref(), Some("application/pdf"));
-    assert_eq!(summary.deep_link, format!("/files/file/{file}"));
+    assert_eq!(
+        summary.deep_link,
+        format!("/files/file/stube:files:file:{file}")
+    );
     assert_eq!(summary.icon, "file-text");
     assert_eq!(summary.subtitle.as_deref(), Some("Home"));
+}
+
+#[tokio::test]
+async fn resolve_folder_matches_copied_link() {
+    let db = migrated().await;
+    let h = household(db.db(), "A").await;
+    let alice = member(db.db(), h, "member").await;
+    let ctx = context(db.db());
+    let (space, root) = home(&ctx, &alice).await;
+    let mut tx = begin(db.db(), h).await;
+    let folder = linked_folder(&mut tx, &alice, space, root, "Reports").await;
+    tx.commit().await.unwrap();
+
+    let scope = TxScope::from_principal(&alice).unwrap();
+    let summaries = stube_files::resolvers::FolderResolver
+        .resolve(&ctx, &scope, &[gid("folder", folder)])
+        .await
+        .unwrap();
+
+    assert_eq!(summaries.len(), 1);
+    assert_eq!(
+        summaries[0].deep_link,
+        format!("/files/folder/stube:files:folder:{folder}")
+    );
 }
 
 #[tokio::test]

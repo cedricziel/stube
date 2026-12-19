@@ -322,5 +322,6 @@ Requires: files group 12 ("Events and snapshot source"), files group 7 ("Listing
 - [ ] 38.1 Publish folder event data with `old_path` and `old_parent` on moves and renames; prove with `folder_move_event_carries_old_path_and_old_parent`, `folder_rename_event_carries_old_path` and `ancestor_move_publishes_no_file_events`
 - [ ] 38.2 Add `blake3` to file items in listings, stat and batch stat; prove with `listing_items_carry_blake3_for_managed_files` and `external_items_have_null_blake3`
 - [ ] 38.3 Add `on_conflict: "skip_if_same"`; prove with `skip_if_same_returns_existing_identical_file`, `skip_if_same_with_other_hash_is_name_conflict`, `skip_if_same_by_viewer_is_forbidden` and `skip_if_same_retry_returns_stored_200`
-- [ ] 38.4 Set resolver `deep_link` to the module-qualified route and `web_url` to `<public_url>/app<deep_link>`; prove with `web_url_uses_app_path`
+- [x] 38.4a Use the global ID in file and folder resolver routes so Hub can open copied links. Prove with `resolve_pdf_returns_title_mime_and_deep_link`, `resolve_folder_matches_copied_link` and `resolve_trashed_node_is_not_found`.
+- [ ] 38.4b Set resolver `web_url` to `<public_url>/app<deep_link>`; prove with `web_url_uses_app_path`
 - [ ] 38.5 Regenerate `server/openapi.json` and the Dart client for the new fields and routes, then run `make check` and the `verify` skill; prove with `make api-check` passing
