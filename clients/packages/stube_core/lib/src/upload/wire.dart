@@ -52,6 +52,14 @@ int? parseMaxSize(String? value) {
   return (min: min.value, max: max.value);
 }
 
+/// A `Retry-After` of whole seconds (the HTTP-date form is not read), or null when it is
+/// missing, zero, not a plain number or too large to be one.
+Duration? parseRetryAfter(String? value) {
+  if (value == null || !RegExp(r'^[0-9]{1,9}$').hasMatch(value)) return null;
+  final seconds = int.parse(value);
+  return seconds > 0 ? Duration(seconds: seconds) : null;
+}
+
 /// The largest size the client declares: what [parseUploadInt] reads back.
 const maxUploadSize = 999999999999999;
 
