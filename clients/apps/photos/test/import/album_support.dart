@@ -42,6 +42,10 @@ final class FakeAlbums implements AlbumAdds, LibraryLookup {
   bool lookupDenied = false;
   bool lookupFails = false;
 
+  /// Runs inside an add after it was answered, before the answer is handed
+  /// back: a test lets another run act while this request is in flight.
+  Future<void> Function()? afterAdd;
+
   /// Runs inside a lookup after it was answered, before the answer is handed
   /// back: a test moves the world on here.
   Future<void> Function()? afterLookup;
@@ -51,8 +55,10 @@ final class FakeAlbums implements AlbumAdds, LibraryLookup {
   @override
   Future<Map<String, String>> lookup(List<String> blake3) async {
     lookups++;
-    if (lookupDenied) throw const RemoteAccessDenied();
-    if (lookupFails) throw const RemoteFailure();
+    if (lookupDenied || lookupFails) {
+      await afterLookup?.call();
+      throw lookupDenied ? const RemoteAccessDenied() : const RemoteFailure();
+    }
     final found = {
       for (final h in blake3)
         if (library.containsKey(h)) h: library[h]!,
@@ -67,6 +73,16 @@ final class FakeAlbums implements AlbumAdds, LibraryLookup {
     List<String> assetIds, {
     required String idempotencyKey,
   }) async {
+    final answer = await _answer(albumId, assetIds, idempotencyKey);
+    await afterAdd?.call();
+    return answer;
+  }
+
+  Future<AlbumAddResponse> _answer(
+    String albumId,
+    List<String> assetIds,
+    String idempotencyKey,
+  ) async {
     adds.add((album: albumId, assets: assetIds, key: idempotencyKey));
     if (script.isNotEmpty) return script.removeAt(0);
     final body = '$albumId $assetIds';
@@ -87,7 +103,11 @@ final class FakeAlbums implements AlbumAdds, LibraryLookup {
         UploadServerFailure(
           status: status,
           problemType:
-              '$problemPrefix${status == 404 ? 'not-found' : 'forbidden'}',
+              '$problemPrefix${switch (status) {
+                404 => 'not-found',
+                409 => 'photos:album-limit',
+                _ => 'forbidden',
+              }}',
         ),
       );
     }
