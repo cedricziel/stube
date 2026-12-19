@@ -56,6 +56,18 @@ A shortcut, an automation app or another tool can start Hub with `dev.stube.gene
 
 Hub drops a link that isn't exactly in that form and shows nothing for it. Any app on the phone can send a link like this, so Hub never signs you in with it and never opens it by itself. Signing in always goes through your server's own page. The same rules as for a shared link apply when you are signed out, switch households or sign out.
 
+### Open a Files link you tap (Android)
+
+When you tap a link to a Files folder or file in another app, for example `https://home.example.org/app/files/folder/…`, Android can offer it to Hub instead of the browser. Hub shows the address on the same **Open a link** screen and **nothing opens until you choose Open**. Every check above applies, so a link for another server, another household or something you can't see is refused.
+
+This works only for links to Files folders and files on one domain, and only in some builds:
+
+- **The domain is fixed when the app is built.** The default build uses `stube.58lab.org`. For a self-built app, set `manifestPlaceholders["filesLinkDomain"]` in `clients/apps/general/android/app/build.gradle.kts` to your server’s host name. Keep `appLinkDomain` unchanged for sign-in. If your Stube is on another domain, a link to it opens in the browser, and you share or paste it into Hub instead.
+- **Android has to verify the domain.** Your server must publish the app's `assetlinks.json` (the server's `[identity.app_links]` setting, the same one sign-in uses). Until Android has verified it, links open in the browser. On Android 12 and later, **Settings → Apps → Stube Hub → Open by default** shows whether Hub may open the domain's links.
+- **Everything else stays in the browser.** Links to Photos, Music, settings, sign-in pages and any other path of the domain, and links to other sites, never go to Hub.
+
+Like a shared link, a tapped link is discarded when you are signed out, switch households or close the review screen, and it never signs you in.
+
 ## Move and copy items in Files
 
 ### Move items on a phone
