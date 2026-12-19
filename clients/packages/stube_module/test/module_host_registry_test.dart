@@ -121,4 +121,84 @@ void main() {
       expect(satisfiesContract('1', '1.1.0'), isFalse);
     });
   });
+
+  group('contractStartsAt', () {
+    test('a range starts at the version it names, in its own major', () {
+      expect(contractStartsAt('^1.3', '1.3.0'), isTrue);
+      expect(contractStartsAt('^1.3.0', '1.3.0'), isTrue);
+      expect(contractStartsAt('^1.4', '1.3.0'), isTrue);
+      expect(contractStartsAt('^1.2', '1.3.0'), isFalse);
+      expect(contractStartsAt('^1', '1.3.0'), isFalse);
+      expect(contractStartsAt('^1.3', '1.3.1'), isFalse);
+      expect(contractStartsAt('^2', '1.3.0'), isFalse);
+      expect(contractStartsAt('^2.3', '1.3.0'), isFalse);
+      expect(contractStartsAt('>=1.3', '1.3.0'), isFalse);
+      expect(contractStartsAt('^1.3', 'latest'), isFalse);
+    });
+  });
+
+  group('acceptsUploads', () {
+    const save = {'mime': '*/*', 'route': '/files/save'};
+    UiManifest files({
+      String? bundleContract = '^1.3',
+      bool authorized = true,
+      List<Map<String, String>> shareTargets = const [save],
+    }) => _manifest([
+      manifestModule(
+        'files',
+        bundleContract: bundleContract,
+        authorized: authorized,
+        shareTargets: shareTargets,
+      ),
+    ]);
+
+    test('a_web_bundle_that_reads_claims_and_lists_the_route_accepts', () {
+      expect(
+        ModuleHostRegistry([]).acceptsUploads(files(), 'files', '/save'),
+        isTrue,
+      );
+    });
+
+    test('a_bundle_needing_a_newer_app_than_this_one_is_not_accepted', () {
+      expect(
+        ModuleHostRegistry([])
+            .acceptsUploads(files(bundleContract: '^1.4'), 'files', '/save'),
+        isFalse,
+      );
+    });
+
+    for (final denied in {
+      'a_bundle_declaring_^1': files(bundleContract: '^1'),
+      'a_bundle_declaring_^1.2': files(bundleContract: '^1.2'),
+      'a_bundle_of_another_major': files(bundleContract: '^2.3'),
+      'a_module_without_a_bundle': files(bundleContract: null),
+      'a_module_the_session_may_not_read': files(authorized: false),
+      'a_module_with_no_share_target': files(shareTargets: const []),
+      'a_module_listing_another_route': files(
+        shareTargets: const [
+          {'mime': '*/*', 'route': '/files/import'},
+        ],
+      ),
+    }.entries) {
+      test('${denied.key}_does_not_accept', () {
+        expect(
+          ModuleHostRegistry([]).acceptsUploads(denied.value, 'files', '/save'),
+          isFalse,
+        );
+      });
+    }
+
+    test('another_route_or_module_or_an_unsafe_path_is_not_accepted', () {
+      final registry = ModuleHostRegistry([]);
+      expect(registry.acceptsUploads(files(), 'files', '/other'), isFalse);
+      expect(registry.acceptsUploads(files(), 'photos', '/save'), isFalse);
+      expect(registry.acceptsUploads(files(), 'files', '/../save'), isFalse);
+      expect(registry.acceptsUploads(files(), 'files', 'save'), isFalse);
+    });
+
+    test('a_compiled_in_native_module_takes_no_claims', () {
+      final registry = ModuleHostRegistry([const FakeNativeModule('files')]);
+      expect(registry.acceptsUploads(files(), 'files', '/save'), isFalse);
+    });
+  });
 }

@@ -782,6 +782,27 @@ final class ImportQueue {
     ),
   );
 
+  /// The server holds the bytes of [itemId] (the upload finished, or it already
+  /// had them): the item goes on to `linking`, and the upload's key and path,
+  /// which belong to a finished upload, are forgotten. Only from `uploading`, and only while the item is still the one [identity]
+  /// names.
+  Future<PlanWrite> recordUploaded(
+    String itemId, {
+    required StepIdentity identity,
+  }) => _step(
+    itemId,
+    identity: identity,
+    from: const ['uploading'],
+    change: (row, batch) => const ImportItemsCompanion(
+      state: Value('linking'),
+      reason: Value(null),
+      attempts: Value(0),
+      nextAttemptAt: Value(null),
+      uploadKey: Value(null),
+      uploadPath: Value(null),
+    ),
+  );
+
   /// The server holds no claim on the bytes: [itemId] goes back to `uploading`
   /// and the miss is counted. The [maxBlobMisses]th further miss holds the item
   /// (`blob_missing`) instead, so a blob the server keeps losing cannot loop.
@@ -807,15 +828,17 @@ final class ImportQueue {
     return held ? UploadSend.held : UploadSend.sent;
   });
 
-  /// Holds a step of [itemId] for the person's decision, naming the [reason].
+  /// Holds the [step] (`linking` or `uploading`) of [itemId] for the person's
+  /// decision, naming the [reason]; only while the item is still in that step.
   Future<PlanWrite> holdStep(
     String itemId, {
     required StepIdentity identity,
+    required String step,
     required String reason,
   }) => _step(
     itemId,
     identity: identity,
-    from: const ['linking', 'uploading'],
+    from: [step],
     change: (row, batch) => ImportItemsCompanion(
       state: const Value('held'),
       reason: Value(reason),
@@ -823,15 +846,17 @@ final class ImportQueue {
     ),
   );
 
-  /// Leaves [itemId] out for [reason] (a file the server will not take).
+  /// Leaves [itemId] out for [reason] (a file the server will not take); only
+  /// while the item is still in [step].
   Future<PlanWrite> skipStep(
     String itemId, {
     required StepIdentity identity,
+    required String step,
     required String reason,
   }) => _step(
     itemId,
     identity: identity,
-    from: const ['linking', 'uploading'],
+    from: [step],
     change: (row, batch) => ImportItemsCompanion(
       state: const Value('skipped'),
       reason: Value(reason),
@@ -839,19 +864,20 @@ final class ImportQueue {
     ),
   );
 
-  /// Makes [itemId] wait before its step is tried again: it keeps its state
+  /// Makes [itemId] wait before its [step] is tried again: it keeps its state
   /// (the step to resume), names the [reason], counts the attempt and is due
   /// again at [retryAt]. A wait without a time is the sign-in wait
   /// ([signInWait]); [claimStep] refuses every send of an item that waits.
   Future<PlanWrite> parkStep(
     String itemId, {
     required StepIdentity identity,
+    required String step,
     required String reason,
     required DateTime? retryAt,
   }) => _step(
     itemId,
     identity: identity,
-    from: const ['linking', 'uploading'],
+    from: [step],
     change: (row, batch) => ImportItemsCompanion(
       reason: Value(reason),
       attempts: Value(row.attempts + 1),
@@ -1057,33 +1083,69 @@ final class ImportQueue {
     return key;
   });
 
-  /// Saves the uploader's [key] (and [path] once known) for [itemId]'s hashed
-  /// content. Refused for other content, and for a key another request uses.
+  /// The item whose current create key is [createKey], or null: no such item
+  /// in this account, or it was restaged since the key was taken.
+  Future<ImportItemRow?> itemByCreateKey(String createKey) => _read(
+    () =>
+        (_db.select(_db.importItems)
+              ..where((i) => i.createKey.equals(createKey) & _ownItem(i)))
+            .getSingleOrNull(),
+  );
+
+  /// The resumable upload's saved key and path for the item that has
+  /// [createKey], or null when that item is gone (restaged) or has none.
+  ///
+  /// The upload state is addressed by the item's create key, not its id: a
+  /// restage draws a new create key and drops the state, so a call that began
+  /// before it finds nothing, and writes nothing, on the replacement.
+  Future<({String key, String? path, String blake3, int size})?> uploadStateFor(
+    String createKey,
+  ) async {
+    final row = await itemByCreateKey(createKey);
+    final blake3 = row?.blake3;
+    final key = row?.uploadKey;
+    if (row == null || blake3 == null || key == null) return null;
+    return (key: key, path: row.uploadPath, blake3: blake3, size: row.size);
+  }
+
+  /// Saves the uploader's [key] (and [path] once known) for the item that has
+  /// [createKey], in one transaction with that check. Refused
+  /// ([ImportUploadStateMismatch]) when no item has it any more, for other
+  /// content than the item's hash, and for a key another request uses.
   Future<void> saveUploadState(
-    String itemId, {
+    String createKey, {
     required String blake3,
     required int size,
     required String key,
     String? path,
   }) => _tx(() async {
-    final row = await _requireItem(itemId);
-    if (row.blake3 != blake3 || row.size != size) {
+    final row =
+        await (_db.select(_db.importItems)
+              ..where((i) => i.createKey.equals(createKey) & _ownItem(i)))
+            .getSingleOrNull();
+    if (row == null || row.blake3 != blake3 || row.size != size) {
       throw const ImportUploadStateMismatch();
     }
     if (key != row.uploadKey && await _keyInUse(key)) {
       throw const ImportKeyReused();
     }
     await _update(
-      itemId,
+      row.id,
       ImportItemsCompanion(uploadKey: Value(key), uploadPath: Value(path)),
     );
   });
 
-  /// Forgets the upload key and path of [itemId].
-  Future<void> clearUploadState(String itemId) => _tx(() async {
-    await _requireItem(itemId);
+  /// Forgets the upload key and path of the item that has [createKey]. Nothing
+  /// happens when no item has it any more: a late clear for a restaged item
+  /// cannot reach the replacement.
+  Future<void> clearUploadState(String createKey) => _tx(() async {
+    final row =
+        await (_db.select(_db.importItems)
+              ..where((i) => i.createKey.equals(createKey) & _ownItem(i)))
+            .getSingleOrNull();
+    if (row == null) return;
     await _update(
-      itemId,
+      row.id,
       const ImportItemsCompanion(
         uploadKey: Value(null),
         uploadPath: Value(null),

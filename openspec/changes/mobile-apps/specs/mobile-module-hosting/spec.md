@@ -30,6 +30,49 @@ For each module enabled for the household, the General app SHALL use a compiled-
 - **WHEN** `GET /api/v1/ui/manifest` answers 403 `urn:stube:problem:forbidden`
 - **THEN** web modules show the problem view and native modules keep working
 
+### Requirement: Support for completed uploads is known before uploading
+
+`ModuleHostRegistry.acceptsUploads(manifest, moduleId, path)` SHALL be true only for an authorized module the app hosts on the web whose bundle declares a contract range that starts at `^1.3` and whose manifest lists the module-qualified route as a share target, so that nothing is uploaded for a module that cannot take it.
+
+#### Scenario: A bundle that reads claims is accepted
+
+- **WHEN** Files declares `^1.3` and lists `/files/save` as a share target
+- **THEN** `acceptsUploads(manifest, 'files', '/save')` is true
+
+#### Scenario: Nothing to deliver to
+
+- **WHEN** a bundle declares `^1.2`, has no share target for the route, is not authorized or is a native module
+- **THEN** `acceptsUploads` is false and the app uploads nothing
+
+### Requirement: A module takes completed uploads once, for its own share
+
+`ModuleWebViewHost` SHALL deliver completed upload claims only through `uploads.take`, once per share, after the page verified the session and before it imports the bundle, and only to the module, household, account and route they were made for. No claim SHALL appear in the page configuration, a URL or a log, and `ModuleHostRegistry.acceptsUploads` SHALL say before any upload whether the app can deliver.
+
+#### Scenario: A verified page takes its claims
+
+- **WHEN** the host was given claims for `files` at `/save`, the page loads at `/save` and the app verified its session
+- **THEN** `uploads.take` answers the claims once and `ctx.intent` is `{ kind: "share", uploads }` with five fields per claim
+
+#### Scenario: Other account, household, module or route
+
+- **WHEN** the claims were made for another account, household, module or route than the host's
+- **THEN** no page loads and the host fails with `uploads-denied`
+
+#### Scenario: Not twice
+
+- **WHEN** a page asks `uploads.take` a second time, asks after `ready`, or a retried page asks after the first ask
+- **THEN** the answer is a refusal and no claim is sent
+
+#### Scenario: Leaving the route forgets them
+
+- **WHEN** the route changes to another path before the page took the claims
+- **THEN** the claims are forgotten and `uploads.take` answers `denied`
+
+#### Scenario: Lapsed claims
+
+- **WHEN** a claim has lapsed, or lapses within 30 seconds of the ask
+- **THEN** `uploads.take` answers `stale`, the page fails with `uploads-stale` and the bundle is not imported
+
 ### Requirement: Webview sessions come from the handoff, not from tokens
 
 `ModuleWebView` SHALL obtain a webview session by redeeming a single-use code from `POST /bff/handoff` through `GET /bff/handoff` in the webview, which sets the session cookie in the webview's own cookie store. The web session SHALL be a separate token family linked to the app's, so the app's refresh token is never shared. No token or session cookie value SHALL be available to JavaScript. Signing out SHALL clear the webview cookie store.
