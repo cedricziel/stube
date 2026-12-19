@@ -148,10 +148,12 @@ await host.open();
    `/bff/login` go to `openExternal` as a bare URL; same-origin pages, subframes,
    other schemes and the handoff are refused, so nothing replaces the module.
 5. `ModuleBridge` answers the page's messages. `navigate` and the `window`
-   members reach the callbacks you pass; `events.subscribe`, `objects.*`,
+   members reach the callbacks you pass; `events.subscribe`,
    `openModule`, `dnd.offer` and `background.*` answer
-   `unavailable` and are counted in `unavailableServices`, as do `toast` and
-   `progress` until you pass `onToast` and `progress` (below). Nothing pretends they worked.
+   `unavailable` and are counted in `unavailableServices`, as do `progress` without a sink, `toast` until
+   you pass `onToast` and `objects.open` until you pass `resolveObjects`
+   (below). `objects.resolve` stays `unavailable`. Nothing pretends they
+   worked.
 6. `retry()` after `failed` or `signInRequired` takes a new handoff code, reads
    the manifest again and loads a new page; late replies and messages of the
    page it replaces are dropped. `ModuleWebViewHostView` shows the webview with
@@ -175,6 +177,32 @@ ModuleWebViewHost(
 A toast's `action` cannot cross the bridge, so none is shown. A message that is
 empty or longer than 500 characters, or a kind other than `info`, `success` and
 `error`, is refused with `invalid-argument` and never reaches `onToast`.
+
+`ctx.objects.open` shows an object in the module that asked, so a person can
+open a file from a folder and come back to it. Pass the lookup of the visible
+objects:
+
+```dart
+ModuleWebViewHost(
+  // ...
+  resolveObjects: (ids) => resolveObjects(client, ids), // POST /objects/resolve
+)
+```
+
+The page's request is only an id: a reference, media type, deep link or window
+request it adds is ignored, and the server decides what the object is. The
+host chooses among its own manifest entry's `open_with` handlers and deep links
+(never another module's, whatever matches more closely), then moves the page as
+`routeChanged` does and calls `onNavigate` with the route, so the app's back
+stack holds the folder and then the file. The app's back gesture calls
+`host.routeChanged(path)` with the previous route, which shows the folder again.
+Refusals reject the page's call and open nothing: `not-found` for an object
+the household cannot see, `unsupported` for one another module shows (the app's
+router opens those, mobile-apps task 24.3), `out-of-order` before the module
+mounted, `invalid-argument` for something that is not a global id, and
+`failed`, without the lookup's detail, for anything else. A lookup that answers
+after the session ended, the household changed or the host was disposed opens
+nothing.
 
 `ctx.progress` shows a running task, such as a Files upload, in the app, so the
 person sees it while using any other destination. Three parts, none of which

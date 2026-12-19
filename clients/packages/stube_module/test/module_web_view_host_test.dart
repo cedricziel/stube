@@ -3,7 +3,9 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:stube_api/stube_api.dart' show StubeProblem;
 import 'package:stube_module/module_web_view.dart';
+import 'package:stube_module/stube_module.dart' show ObjectRef;
 import 'package:webview_flutter/webview_flutter.dart';
 
 import 'support/host_webview_platform.dart';
@@ -25,8 +27,21 @@ void main() {
   late List<String> navigations;
   late List<Uri> opened;
 
-  Map<String, Object?> manifestFor({String bundleContract = '^1.1'}) => {
-    ...manifestJson([manifestModule('files', bundleContract: bundleContract)]),
+  Map<String, Object?> manifestFor({
+    String bundleContract = '^1.1',
+    List<Map<String, Object?>> others = const [],
+    List<Map<String, String>> openWith = const [
+      {'mime': '*/*', 'route': '/files/file/{id}'},
+    ],
+  }) => {
+    ...manifestJson([
+      manifestModule(
+        'files',
+        bundleContract: bundleContract,
+        openWith: openWith,
+      ),
+      ...others,
+    ]),
     'import_map': {
       'imports': {'svelte': '/assets/rt/svelte-abc.js'},
     },
@@ -37,6 +52,7 @@ void main() {
     Duration closeAnswerTimeout = const Duration(seconds: 5),
     void Function(String)? onTitle,
     void Function(String, ToastKind)? onToast,
+    Future<List<ObjectRef>> Function(List<String> ids)? resolve,
     ModuleProgressSink? progress,
   }) => ModuleWebViewHost(
     moduleId: 'files',
@@ -55,6 +71,7 @@ void main() {
         navigations.add('$path replace=$replace'),
     onTitle: onTitle,
     onToast: onToast,
+    resolveObjects: resolve,
     progress: progress,
     mountTimeout: mountTimeout,
     closeAnswerTimeout: closeAnswerTimeout,
@@ -688,6 +705,318 @@ void main() {
       );
     }
     expect(host.unavailableServices, isEmpty);
+  });
+
+  group('objects.open', () {
+    const fileId = 'stube:files:file:0190aa00-0000-7000-8000-000000000003';
+    const photoId = 'stube:photos:asset:0190bb00-0000-7000-8000-000000000004';
+
+    ObjectRef file({String? mime = 'text/plain', String? deepLink}) =>
+        ObjectRef(
+          id: fileId,
+          type: 'files/file',
+          mime: mime,
+          deepLink: deepLink ?? '/files/file/$fileId',
+        );
+
+    void open(int id, Object? object, {Object? mime}) => post({
+      'id': id,
+      'method': 'objects.open',
+      'args': {'object': object, 'mime': mime, 'newWindow': false},
+    });
+
+    const pushPrefix = 'window.__stubeBridgePush("route", ';
+
+    /// The route pushes the page was sent, in order.
+    List<String> routes() => [
+      for (final script in page.scripts)
+        if (script.startsWith(pushPrefix))
+          (jsonDecode(script.substring(pushPrefix.length, script.length - 1))
+                  as Map)['path']!
+              as String,
+    ];
+
+    test('opens_a_file_in_the_viewer_and_back_returns_to_the_folder', () async {
+      final asked = <List<String>>[];
+      final host = make(
+        resolve: (ids) async {
+          asked.add(ids);
+          return [file()];
+        },
+      );
+      await mount(host);
+
+      open(3, fileId, mime: 'application/pdf');
+      await settle();
+
+      // The page's media type is a hint the app ignores: the server says what
+      // the object is.
+      expect(asked, [
+        [fileId],
+      ]);
+      expect(
+        reply('{"id":3}'),
+        'window.__stubeBridgeReply(3, {"result":null})',
+      );
+      // The app records the step as it does for the module's own navigation,
+      // and the page shows the viewer.
+      expect(navigations, ['/file/$fileId replace=false']);
+      expect(routes(), ['/file/$fileId']);
+      expect(host.unavailableServices, isEmpty);
+
+      // Back is the app's gesture: the module hears it as any route change.
+      await host.routeChanged('/folder/stube:files:folder:2');
+      expect(routes(), ['/file/$fileId', '/folder/stube:files:folder:2']);
+    });
+
+    test('a_ref_the_page_supplies_is_never_trusted', () async {
+      manifest = manifestFor(
+        others: [
+          manifestModule(
+            'photos',
+            openWith: [
+              {'mime': 'image/*', 'route': '/photos/asset/{id}'},
+            ],
+          ),
+        ],
+      );
+      final asked = <List<String>>[];
+      final host = make(
+        resolve: (ids) async {
+          asked.add(ids);
+          return [file(mime: 'image/png')];
+        },
+      );
+      await mount(host);
+
+      // The page claims a deep link into another module and a photo's type.
+      open(3, {
+        'id': fileId,
+        'type': 'photos/asset',
+        'mime': 'image/png',
+        'deepLink': '/photos/asset/$photoId',
+      }, mime: 'image/png');
+      await settle();
+
+      expect(asked, [
+        [fileId],
+      ]);
+      // Photos handles `image/*`, but only this module's viewer is chosen.
+      expect(navigations, ['/file/$fileId replace=false']);
+      expect(routes(), ['/file/$fileId']);
+      expect(reply('{"id":3}'), contains('"result":null'));
+    });
+
+    test('an_object_the_household_cannot_see_opens_nothing', () async {
+      final host = make(resolve: (ids) async => []);
+      await mount(host);
+
+      open(3, fileId);
+      await settle();
+
+      expect(reply('{"id":3}'), contains('"not-found"'));
+      expect(navigations, isEmpty);
+      expect(routes(), isEmpty);
+    });
+
+    test('a_lookup_the_server_rejects_as_invalid_is_not_found', () async {
+      final host = make(
+        resolve: (ids) async => throw StubeProblem(
+          type: 'urn:stube:problem:validation',
+          title: 'Invalid',
+          detail: 'bearer secret-token for $fileId',
+          status: 400,
+        ),
+      );
+      await mount(host);
+
+      open(3, fileId);
+      await settle();
+
+      expect(reply('{"id":3}'), contains('"not-found"'));
+      expect(page.scripts.join(), isNot(contains('secret-token')));
+      expect(navigations, isEmpty);
+    });
+
+    test('a_failing_lookup_answers_failed_without_its_detail', () async {
+      final host = make(
+        resolve: (ids) async => throw StubeProblem(
+          type: 'urn:stube:problem:internal',
+          title: 'Boom',
+          detail: 'bearer secret-token',
+          status: 500,
+        ),
+      );
+      await mount(host);
+
+      open(3, fileId);
+      await settle();
+
+      expect(reply('{"id":3}'), contains('"failed"'));
+      expect(page.scripts.join(), isNot(contains('secret-token')));
+      expect(navigations, isEmpty);
+      expect(routes(), isEmpty);
+    });
+
+    test('an_object_of_another_module_is_not_opened_here', () async {
+      manifest = manifestFor(others: [manifestModule('photos')]);
+      final host = make(
+        resolve: (ids) async => [
+          const ObjectRef(
+            id: photoId,
+            type: 'photos/asset',
+            deepLink: '/photos/asset/$photoId',
+          ),
+        ],
+      );
+      await mount(host);
+
+      open(3, photoId);
+      await settle();
+
+      expect(reply('{"id":3}'), contains('"unsupported"'));
+      expect(navigations, isEmpty);
+      expect(routes(), isEmpty);
+      expect(host.state, ModuleWebViewState.mounted);
+    });
+
+    test('a_deep_link_that_climbs_out_of_the_module_is_refused', () async {
+      final host = make(
+        resolve: (ids) async => [
+          const ObjectRef(
+            id: fileId,
+            type: 'files/folder',
+            deepLink: '/files/../photos/asset/x',
+          ),
+        ],
+      );
+      await mount(host);
+
+      open(3, fileId);
+      await settle();
+
+      expect(reply('{"id":3}'), contains('"failed"'));
+      expect(navigations, isEmpty);
+      expect(routes(), isEmpty);
+    });
+
+    test('a_handler_route_in_another_module_is_refused', () async {
+      manifest = manifestFor(
+        openWith: [
+          {'mime': '*/*', 'route': '/photos/asset/{id}'},
+        ],
+      );
+      final host = make(resolve: (ids) async => [file()]);
+      await mount(host);
+
+      open(3, fileId);
+      await settle();
+
+      expect(reply('{"id":3}'), contains('"failed"'));
+      expect(navigations, isEmpty);
+      expect(routes(), isEmpty);
+    });
+
+    test('malformed_requests_never_reach_the_lookup', () async {
+      final asked = <List<String>>[];
+      final host = make(
+        resolve: (ids) async {
+          asked.add(ids);
+          return [file()];
+        },
+      );
+      await mount(host);
+
+      var id = 3;
+      for (final object in <Object?>[
+        null,
+        7,
+        '',
+        'not-an-id',
+        'stube:files:file',
+        'stube:files:file:${'x' * 300}',
+        '/files/file/$fileId',
+        {'type': 'files/file'},
+        {'id': 7},
+        [fileId],
+      ]) {
+        open(id, object);
+        await settle();
+        expect(
+          reply('{"id":$id}'),
+          contains('"invalid-argument"'),
+          reason: '$object',
+        );
+        id++;
+      }
+
+      expect(asked, isEmpty);
+      expect(navigations, isEmpty);
+      expect(routes(), isEmpty);
+    });
+
+    test('an_open_before_the_module_mounted_is_refused', () async {
+      final asked = <List<String>>[];
+      final host = make(
+        resolve: (ids) async {
+          asked.add(ids);
+          return [file()];
+        },
+      );
+      await host.open();
+      await settle();
+
+      open(1, fileId);
+      await settle();
+
+      expect(reply('{"id":1}'), contains('"out-of-order"'));
+      expect(asked, isEmpty);
+      expect(navigations, isEmpty);
+    });
+
+    test('an_open_without_a_resolver_answers_unavailable', () async {
+      final host = make();
+      await mount(host);
+
+      open(3, fileId);
+      await settle();
+
+      expect(reply('{"id":3}'), contains('"unavailable"'));
+      expect(host.unavailableServices, {'objects.open': 1});
+      expect(navigations, isEmpty);
+    });
+
+    test('a_lookup_that_ends_after_the_session_ended_opens_nothing', () async {
+      final answer = Completer<List<ObjectRef>>();
+      final host = make(resolve: (ids) => answer.future);
+      await mount(host);
+
+      open(3, fileId);
+      await settle();
+      await handoff.end();
+      await settle();
+      answer.complete([file()]);
+      await settle();
+
+      expect(host.state, ModuleWebViewState.ended);
+      expect(navigations, isEmpty);
+      expect(routes(), isEmpty);
+    });
+
+    test('a_lookup_that_ends_after_dispose_opens_nothing', () async {
+      final answer = Completer<List<ObjectRef>>();
+      final host = make(resolve: (ids) => answer.future);
+      await mount(host);
+
+      open(3, fileId);
+      await settle();
+      host.dispose();
+      answer.complete([file()]);
+      await settle();
+
+      expect(navigations, isEmpty);
+      expect(routes(), isEmpty);
+    });
   });
 
   test('bridge_progress_reaches_the_sink_with_a_valid_state', () async {

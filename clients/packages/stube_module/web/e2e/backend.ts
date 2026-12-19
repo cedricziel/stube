@@ -42,7 +42,7 @@ export interface Api {
     path: string;
     body: string;
     headers: IncomingMessage["headers"];
-  }): { status?: number; body?: unknown; headers?: Record<string, string> } | undefined;
+  }): { status?: number; body?: unknown; type?: string; headers?: Record<string, string> } | undefined;
 }
 
 export interface Backend {
@@ -90,7 +90,7 @@ export async function startBackend(options: { hostPage: string; api: Api }): Pro
       ): void => {
         requests.push({ method, path, headers: request.headers, body, status });
         response.writeHead(status, { "content-type": type, ...headers });
-        response.end(typeof payload === "string" ? payload : JSON.stringify(payload));
+        response.end(typeof payload === "string" || Buffer.isBuffer(payload) ? payload : JSON.stringify(payload));
       };
 
       if (pathname === "/__host") return finish(200, options.hostPage, "text/html; charset=utf-8");
@@ -108,7 +108,7 @@ export async function startBackend(options: { hostPage: string; api: Api }): Pro
           return finish(403, { type: "urn:stube:problem:web:csrf-failed", title: "CSRF check failed", status: 403 }, "application/problem+json");
       }
       const answer = options.api({ method, path, body, headers: request.headers });
-      if (answer) return finish(answer.status ?? 200, answer.body ?? {}, "application/json", answer.headers);
+      if (answer) return finish(answer.status ?? 200, answer.body ?? {}, answer.type, answer.headers);
       finish(404, { type: "urn:stube:problem:not-found", title: "Not found", status: 404 }, "application/problem+json");
     });
   });

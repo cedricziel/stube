@@ -3,6 +3,7 @@ import 'dart:convert';
 
 import 'contract.dart';
 import 'module_routes.dart';
+import 'object_opener.dart';
 
 /// The name of the JavaScript channel the host page posts to.
 const bridgeChannelName = 'StubeBridge';
@@ -22,6 +23,9 @@ const pageFailureCodes = {
 /// The longest toast message the app shows.
 const _maxToastLength = 500;
 
+/// A global object id, `stube:<module>:<type>:<uuid>`, as the page may name one.
+final _objectId = RegExp(r'^stube:[a-z0-9_-]+:[a-z0-9_-]+:[A-Za-z0-9-]+$');
+
 /// The longest task id and progress label the app shows, and how many tasks a
 /// page may have live at once.
 const _maxTaskIdLength = 128;
@@ -35,9 +39,9 @@ const _maxCount = 9007199254740991;
 /// call without any user interface of the app's own.
 ///
 /// Every service the bridge answers with `unavailable` is missing here on
-/// purpose: `events.subscribe`, `objects.*`, `openModule`, `dnd.offer` and
-/// `background.*` need the app's event stream, object opener and sheets
-/// (mobile-apps task 24.3). A window member, `toast` or `progress` whose
+/// purpose: `events.subscribe`, `objects.resolve`, `openModule`, `dnd.offer` and
+/// `background.*` need the app's event stream and sheets
+/// (mobile-apps task 24.3). A window member, `objects.open`, `toast` or `progress` whose
 /// callback is null answers `unavailable` too.
 final class ModuleBridgeHandlers {
   /// Creates the handlers of one mounted module.
@@ -51,6 +55,7 @@ final class ModuleBridgeHandlers {
     this.onBadge,
     this.onClose,
     this.onToast,
+    this.onOpenObject,
     this.onProgress,
   });
 
@@ -85,6 +90,14 @@ final class ModuleBridgeHandlers {
   /// `ctx.toast`: show [message] as a transient notice. The toast's `action`
   /// closure cannot cross the channel, so only the kind arrives (task 24.3b).
   final void Function(String message, ToastKind kind)? onToast;
+
+  /// `ctx.objects.open`: shows the object with global id `id`. Only the id
+  /// arrives: whatever else the page says about the object is not trusted.
+  ///
+  /// Throws [ObjectNotFound] when the household cannot see it and
+  /// [NoModuleForObject] when nothing here shows it; any other failure answers
+  /// `failed` without its detail.
+  final Future<void> Function(String id)? onOpenObject;
 
   /// `ctx.progress`: [state] is the validated state of [taskId], or null when
   /// the module ended the task (task 24.3b.2). Only a verified page's reports
@@ -134,7 +147,6 @@ final class ModuleBridge {
   static const _notYetProvided = {
     'events.subscribe',
     'events.unsubscribe',
-    'objects.open',
     'objects.resolve',
     'openModule',
     'dnd.offer',
@@ -220,7 +232,8 @@ final class ModuleBridge {
   Future<void> _answer(int id, String method, Map<String, Object?> args) async {
     Map<String, Object?> reply;
     try {
-      reply = {'result': _dispatch(method, args)};
+      final result = _dispatch(method, args);
+      reply = {'result': result is Future ? await result : result};
     } on _Refusal catch (refusal) {
       reply = {
         'error': {'code': refusal.code, 'message': refusal.message},
@@ -315,6 +328,12 @@ final class ModuleBridge {
           throw const _Refusal('invalid-argument', 'A toast needs a message');
         }
         show(message, kind);
+      case 'objects.open':
+        final open = _window(_handlers.onOpenObject, method);
+        if (!_ready) {
+          throw const _Refusal('out-of-order', 'The module is not mounted');
+        }
+        return _openObject(open, _objectIdOf(args['object']));
       case 'progress':
         final report = _window(_handlers.onProgress, method);
         if (!_verified) {
@@ -330,6 +349,30 @@ final class ModuleBridge {
           'unavailable',
           '$method is not available in this app yet',
         );
+    }
+    return null;
+  }
+
+  /// The id the page named: a global id, or a reference carrying one. Nothing
+  /// else of a reference is read.
+  String _objectIdOf(Object? object) {
+    final id = object is Map<String, Object?> ? object['id'] : object;
+    if (id is! String || id.length > 200 || !_objectId.hasMatch(id)) {
+      throw const _Refusal('invalid-argument', 'Not a global object id');
+    }
+    return id;
+  }
+
+  Future<Object?> _openObject(
+    Future<void> Function(String id) open,
+    String id,
+  ) async {
+    try {
+      await open(id);
+    } on ObjectNotFound {
+      throw const _Refusal('not-found', 'The object cannot be opened');
+    } on NoModuleForObject {
+      throw const _Refusal('unsupported', 'No module here shows this object');
     }
     return null;
   }

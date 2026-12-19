@@ -7,10 +7,14 @@ import 'contract.dart';
 import 'contract_range.dart';
 import 'host_page.dart';
 import 'module_bridge.dart';
+import 'module_host_registry.dart';
 import 'module_mount_plan.dart';
 import 'module_progress.dart';
+import 'module_routes.dart';
 import 'module_web_view_handoff.dart';
 import 'module_web_view_navigation.dart';
+import 'object_opener.dart';
+import 'ui_manifest.dart';
 import 'ui_manifest_client.dart';
 
 /// Where a [ModuleWebViewHost] stands.
@@ -93,6 +97,7 @@ final class ModuleWebViewHost extends ChangeNotifier {
     this.onBadge,
     this.onClose,
     this.onToast,
+    this.resolveObjects,
     this.progress,
     this.mountTimeout = const Duration(seconds: 30),
     this.closeAnswerTimeout = const Duration(seconds: 5),
@@ -122,6 +127,18 @@ final class ModuleWebViewHost extends ChangeNotifier {
   /// `showStubeToast`; null answers it `unavailable`, so nothing is hidden.
   final void Function(String message, ToastKind kind)? onToast;
 
+  /// Looks up the objects among the ids that the household can see, as
+  /// `POST /objects/resolve` does (`resolveObjects`); null answers
+  /// `ctx.objects.open` `unavailable`.
+  ///
+  /// `ctx.objects.open` shows an object in this module's own viewer through the
+  /// manifest's `open_with` handlers and deep links: the object is looked up by
+  /// its id alone, only this module's handlers are considered, and the route is
+  /// pushed to the page as [routeChanged] does while `onNavigate` records the
+  /// step for the app's back stack. An object another module would show is
+  /// refused as `unsupported`; the app's own router owns that (task 24.3).
+  final Future<List<ObjectRef>> Function(List<String> ids)? resolveObjects;
+
   /// Where `ctx.progress` reports go, for example
   /// `ModuleProgressStore.openSource`; null answers it `unavailable`.
   ///
@@ -144,6 +161,7 @@ final class ModuleWebViewHost extends ChangeNotifier {
   final ExternalLinkOpener _openExternal;
   HostTheme _theme;
   String _route;
+  List<ModuleHost> _hosts = const [];
 
   ModuleWebViewState _state = ModuleWebViewState.idle;
   String? _failureCode;
@@ -250,8 +268,17 @@ final class ModuleWebViewHost extends ChangeNotifier {
   Future<void> _load() async {
     final run = ++_run;
     final ModuleMountPlan plan;
+    final List<ModuleHost> hosts;
     try {
-      plan = ModuleMountPlan.fromManifest(await _readManifest(), moduleId);
+      final json = await _readManifest();
+      plan = ModuleMountPlan.fromManifest(json, moduleId);
+      // Only this module's own entry: the page can open what it shows itself.
+      hosts = [
+        for (final host in ModuleHostRegistry(
+          const [],
+        ).select(UiManifest.fromJson(json)))
+          if (host.module.id == moduleId) host,
+      ];
     } on ModuleMountRefused catch (refused) {
       if (!_live(run)) return;
       return _finish(switch (refused.refusal) {
@@ -291,6 +318,7 @@ final class ModuleWebViewHost extends ChangeNotifier {
     } on FormatException {
       return _fail('manifest');
     }
+    _hosts = hosts;
     await _install(page, run);
   }
 
@@ -322,6 +350,9 @@ final class ModuleWebViewHost extends ChangeNotifier {
         onBadge: onBadge,
         onClose: onClose,
         onToast: onToast,
+        onOpenObject: resolveObjects == null
+            ? null
+            : (id) => _openObject(run, id),
         onProgress: progress == null
             ? null
             : (taskId, state) {
@@ -359,6 +390,27 @@ final class ModuleWebViewHost extends ChangeNotifier {
     } on Object {
       if (_live(run)) _fail('load-failed');
     }
+  }
+
+  /// `ctx.objects.open` for [id], in the session of [run].
+  Future<void> _openObject(int run, String id) => ObjectOpener(
+    hosts: () => _hosts,
+    resolve: resolveObjects!,
+    onOpen: (target) => _show(run, target),
+  ).open(ObjectRef.unresolved(id));
+
+  /// Shows [target] in this module: the page is told as for any route change,
+  /// and the app records the step as it does for the module's own navigation.
+  void _show(int run, ObjectTarget target) {
+    // The lookup took time: the session, household or page it was asked in may
+    // be gone, and then nothing is shown.
+    if (!_live(run)) throw StateError('The module was closed');
+    final path = target.moduleId == moduleId
+        ? modulePath(moduleId, target.appRoute)
+        : null;
+    if (path == null) throw NoModuleForObject(target.route);
+    _onNavigate(path, replace: false);
+    unawaited(routeChanged(path).catchError((Object _) {}));
   }
 
   Future<void> _installNavigation(Uri base) async {
