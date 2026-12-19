@@ -65,6 +65,10 @@ final class FakeFilesLinks implements FilesLinks {
   /// here while the world moves on.
   Future<void> Function(String call)? afterCall;
 
+  /// Runs after a children page was built and before it is handed back: the
+  /// folder changes after the listing was read.
+  Future<void> Function()? afterListing;
+
   final Set<String> nodeForbidden = {};
   final Set<String> nodeFails = {};
   bool childrenForbidden = false;
@@ -196,6 +200,7 @@ final class FakeFilesLinks implements FilesLinks {
     final to = size == null ? all.length : (from + size).clamp(0, all.length);
     final nodes0 = all.sublist(from.clamp(0, all.length), to);
     final more = endlessPages || (size != null && to < all.length);
+    await afterListing?.call();
     return ChildrenPage(
       nodes0,
       next: more ? '${page + 1}' : null,

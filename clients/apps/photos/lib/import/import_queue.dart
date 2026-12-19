@@ -128,6 +128,30 @@ final class ItemGuard {
   final String state;
 }
 
+/// The names of a Live Photo group's unsent parts as a plan read them, and the
+/// folder and keys they belonged to ([ImportQueue.commitGroupNames] checks
+/// them again before it writes anything).
+final class GroupNameSnapshot {
+  const GroupNameSnapshot._({
+    required this.batchId,
+    required this.groupId,
+    required this.folder,
+    required this.parts,
+  });
+
+  /// The batch.
+  final String batchId;
+
+  /// The group.
+  final String groupId;
+
+  /// The landing folder the batch pointed at.
+  final String? folder;
+
+  /// The parts by item id: their create key and name.
+  final Map<String, ({String createKey, String displayName})> parts;
+}
+
 /// What stands between a step and its request.
 enum SendClaimKind {
   /// Send; [SendClaim.key] is the key of the body.
@@ -511,33 +535,87 @@ final class ImportQueue {
                 .get(),
       );
 
-  /// Renames the parts [names] (item id to file name) of a group, only those
-  /// that have not had a create claimed and are not finished: a name is part of
-  /// the create body and a body is fixed once it is sent. Returns the ids that
-  /// were renamed.
-  Future<List<String>> renameUnsentParts(Map<String, String> names) => _tx(
-    () async {
-      final renamed = <String>[];
-      for (final e in names.entries) {
-        final row = await item(e.key);
-        if (row == null ||
-            row.createParent != null ||
-            row.createKeyRename != null ||
-            !const [
-              'staged',
-              'hashing',
-              'waiting_network',
-              'uploading',
-              'linking',
-            ].contains(row.state)) {
-          continue;
-        }
-        await _update(e.key, ImportItemsCompanion(displayName: Value(e.value)));
-        renamed.add(e.key);
+  static const _unsentGroupStates = [
+    'staged',
+    'hashing',
+    'waiting_network',
+    'uploading',
+    'linking',
+    'held',
+    'failed',
+  ];
+
+  /// The names of the live, unsent parts of group [groupId] as they stand now
+  /// (a part that is `held` or `failed` and has not been claimed counts: it
+  /// will be sent after a retry and must keep the stem of the others), or null
+  /// when the names are fixed because some part has a claimed or linked body.
+  /// The snapshot is what [commitGroupNames] checks again.
+  Future<GroupNameSnapshot?> groupNameSnapshot(
+    String batchId,
+    String groupId,
+  ) => _tx(() async {
+    final owner = await batch(batchId);
+    if (owner == null) return null;
+    final parts = await groupItems(batchId, groupId);
+    // A body in play (claimed, renamed or linked) fixes every name of the group.
+    if (parts.any(
+      (p) =>
+          p.createParent != null ||
+          p.createKeyRename != null ||
+          p.fileId != null,
+    )) {
+      return null;
+    }
+    final live = [
+      for (final p in parts)
+        if (_unsentGroupStates.contains(p.state)) p,
+    ];
+    if (live.isEmpty) return null;
+    return GroupNameSnapshot._(
+      batchId: batchId,
+      groupId: groupId,
+      folder: owner.landingFolder,
+      parts: {
+        for (final p in live)
+          p.id: (createKey: p.createKey, displayName: p.displayName),
+      },
+    );
+  });
+
+  /// Renames the parts of [snapshot] to [names] (item id to file name), all
+  /// together, only if nothing the plan was made from has changed: the same
+  /// folder, a batch that is not held, the same parts with the same keys and
+  /// names, none of them claimed, renamed or linked meanwhile. Otherwise
+  /// nothing is written and the plan is dropped. Returns whether it was
+  /// committed.
+  Future<bool> commitGroupNames(
+    GroupNameSnapshot snapshot,
+    Map<String, String> names,
+  ) => _tx(() async {
+    final current = await groupNameSnapshot(snapshot.batchId, snapshot.groupId);
+    final owner = await batch(snapshot.batchId);
+    if (current == null ||
+        owner == null ||
+        owner.state == 'held' ||
+        current.folder != snapshot.folder ||
+        current.parts.length != snapshot.parts.length ||
+        names.length != snapshot.parts.length) {
+      return false;
+    }
+    for (final e in snapshot.parts.entries) {
+      final now = current.parts[e.key];
+      if (now == null ||
+          now.createKey != e.value.createKey ||
+          now.displayName != e.value.displayName ||
+          !names.containsKey(e.key)) {
+        return false;
       }
-      return renamed;
-    },
-  );
+    }
+    for (final e in names.entries) {
+      await _update(e.key, ImportItemsCompanion(displayName: Value(e.value)));
+    }
+    return true;
+  });
 
   /// The person asked to retry [itemId]: an item that is `held` or `failed`
   /// goes on from its own step. One the app could not confirm at the link
@@ -551,7 +629,7 @@ final class ImportQueue {
     if (!const ['held', 'failed'].contains(row.state) || row.fileId != null) {
       return false;
     }
-    if (row.state == 'held' && row.reason == 'unconfirmed') {
+    if (row.state == 'held' && _retryableByKey.contains(row.reason)) {
       await retryUnconfirmed(itemId);
       return true;
     }
@@ -787,7 +865,12 @@ final class ImportQueue {
     await _update(
       itemId,
       ImportItemsCompanion(
-        state: Value(batch?.albumId == null ? 'done' : 'adding_to_album'),
+        // A clip is not an album entry of its own (D9): it is never album work.
+        state: Value(
+          batch?.albumId == null || row.part == 'motion'
+              ? 'done'
+              : 'adding_to_album',
+        ),
         reason: const Value('in_library'),
         assetId: Value(assetId),
       ),
@@ -881,20 +964,37 @@ final class ImportQueue {
       );
     }
     if (body == null) return const SendClaim._(SendClaimKind.go);
-    if (row.part == 'still' && row.groupId != null) {
-      // The still's ingestion looks for its clip, so the clip is linked first;
-      // a clip that needs the person no longer holds the still back (D9).
-      final motion =
+    if (row.groupId != null) {
+      final siblings =
           await (_db.select(_db.importItems)..where(
                 (i) =>
                     i.batchId.equals(row.batchId) &
                     i.groupId.equals(row.groupId!) &
-                    i.part.equals('motion') &
+                    i.id.equals(row.id).not() &
                     _ownItem(i),
               ))
-              .getSingleOrNull();
-      if (motion != null && _beforeLinked.contains(motion.state)) {
-        return const SendClaim._(SendClaimKind.waiting, reason: 'motion_first');
+              .get();
+      // Another part of the group needs a decision about its name: no part is
+      // linked under a name that could split the stem until it is made.
+      if (siblings.any(
+        (p) => p.state == 'held' && p.reason == 'name_conflict',
+      )) {
+        return const SendClaim._(
+          SendClaimKind.waiting,
+          reason: 'name_conflict',
+        );
+      }
+      // Link order only: the still's ingestion looks for its clip, so the clip
+      // is linked first; a clip that needs the person no longer holds the still
+      // back (D9). Uploads are claimed without a body and never wait here.
+      if (row.part == 'still') {
+        final motion = siblings.where((p) => p.part == 'motion').firstOrNull;
+        if (motion != null && _beforeLinked.contains(motion.state)) {
+          return const SendClaim._(
+            SendClaimKind.waiting,
+            reason: 'motion_first',
+          );
+        }
       }
     }
     final claimed = row.createParent;
@@ -1107,6 +1207,8 @@ final class ImportQueue {
     ),
   );
 
+  static const _retryableByKey = ['unconfirmed', 'name_conflict'];
+
   /// The person asked to try again an item the app could not confirm
   /// (`held`, reason `unconfirmed`): the create key of the body in play is
   /// replaced once, with the reason `userRetry`, the claim of a folder is
@@ -1115,7 +1217,7 @@ final class ImportQueue {
   /// exists.
   Future<void> retryUnconfirmed(String itemId) => _tx(() async {
     final row = await _requireItem(itemId);
-    if (row.state != 'held' || row.reason != 'unconfirmed') {
+    if (row.state != 'held' || !_retryableByKey.contains(row.reason)) {
       throw const ImportItemNotHeld();
     }
     await replaceCreateKey(

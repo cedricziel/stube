@@ -2,18 +2,63 @@ import 'import_queue.dart';
 
 /// How far a Live Photo group (or a single item) got.
 final class GroupStatus {
-  /// The status of [parts], the rows of one group in the order they were added.
-  const GroupStatus(this.parts);
+  /// The status of [parts], the rows of one group in the order they were added,
+  /// among the [batchItems] of their batch.
+  const GroupStatus(this.parts, [this.batchItems = const []]);
 
   /// The parts of the group.
   final List<ImportItemRow> parts;
 
-  /// How many parts are `done`.
-  int get doneCount => parts.where((p) => p.state == 'done').length;
+  /// The items of the batch, to find what covers a part left out as a copy.
+  final List<ImportItemRow> batchItems;
 
-  /// Whether the group is done: only when every part is. Whether the server
-  /// paired the parts is its own business and changes nothing here (design D9).
+  /// Whether [part] is covered: it is `done` (imported, or already in the
+  /// library), or it was left out as a copy of an item of the batch that is
+  /// `done`. A part that failed, is held, was refused or is too large is not.
+  bool covered(ImportItemRow part) {
+    if (part.state == 'done') return true;
+    if (part.state != 'skipped' || part.reason != 'duplicate') return false;
+    return batchItems.any(
+      (i) =>
+          i.id != part.id &&
+          i.blake3 != null &&
+          i.blake3 == part.blake3 &&
+          i.state == 'done',
+    );
+  }
+
+  /// How many parts are covered.
+  int get doneCount => parts.where(covered).length;
+
+  /// Whether the group is done: only when every part is covered. Whether the
+  /// server paired the parts is its own business and changes nothing here
+  /// (design D9).
   bool get isDone => parts.isNotEmpty && doneCount == parts.length;
+
+  /// Whether the group is done because every part is a copy of an earlier item
+  /// (the same Live Photo shared twice): terminal, and nothing is lost.
+  bool get isDuplicate => isDone && parts.every((p) => p.state == 'skipped');
+
+  /// Whether a part needs the person: held, failed, cancelled, or left out for
+  /// a reason that is not a covered copy (too large, refused, unreadable).
+  bool get needsAttention => parts.any(
+    (p) => !covered(p) && !_awaitsRepresentative(p) && _needy.contains(p.state),
+  );
+
+  static const _needy = ['held', 'failed', 'cancelled', 'skipped'];
+
+  // A copy whose representative is still on its way is neither covered nor in
+  // need of the person: it is covered when the representative is done.
+  bool _awaitsRepresentative(ImportItemRow part) =>
+      part.state == 'skipped' &&
+      part.reason == 'duplicate' &&
+      batchItems.any(
+        (i) =>
+            i.id != part.id &&
+            i.blake3 != null &&
+            i.blake3 == part.blake3 &&
+            !_needy.contains(i.state),
+      );
 }
 
 /// The names of a group's parts after a conflict is avoided (design D9: if
@@ -53,7 +98,10 @@ final class ImportGroups {
 
   /// The status of group [groupId] in [batchId].
   Future<GroupStatus> status(String batchId, String groupId) async =>
-      GroupStatus(await queue.groupItems(batchId, groupId));
+      GroupStatus(
+        await queue.groupItems(batchId, groupId),
+        await queue.items(batchId),
+      );
 
   /// The items of [batchId] whose asset the album add names: a single item and
   /// the still of a Live Photo, never a motion clip (it is not an album entry
