@@ -317,18 +317,28 @@ The app SHALL let the person save the original of a photo open in the Library vi
 
 #### Scenario: Saving again
 
-- **WHEN** the person already saved this photo in this run of the app and chooses it again
-- **THEN** the app says another copy will be added and adds it only after they agree; the photo library is not read to find out
+- **WHEN** the person already saved this photo with this account in this run of the app and chooses it again
+- **THEN** the app says another copy will be added and adds it only after they agree; the photo library is not read to find out, and another account or server is not told
 
 #### Scenario: Device refuses
 
 - **WHEN** the device refuses the copy because adding is not allowed, there is no space, or the file type cannot be stored
 - **THEN** nothing is saved, no smaller rendition is saved instead, the app says why, and the temporary file is deleted
 
-#### Scenario: Save interrupted
+#### Scenario: Save interrupted before the hand-over
 
-- **WHEN** the person cancels, leaves the photo, or the signed-in account changes before the copy lands
-- **THEN** nothing is saved and the partial temporary file is deleted
+- **WHEN** the person cancels, leaves the photo, or the signed-in account changes while the original is downloaded or the permission is asked
+- **THEN** nothing is saved, the freshness of the request is checked again after the permission answer and before the copy is handed to the device, and the temporary file is deleted
+
+#### Scenario: Copy handed to the device
+
+- **WHEN** the copy has been handed to the device's photo library
+- **THEN** Cancel and a second save are not offered until the device answers, and the app never reports "nothing saved" for an answer that does not say whether it landed
+
+#### Scenario: No partial photo
+
+- **WHEN** the device runs out of space or a write fails while the copy is stored
+- **THEN** no partial photo is left visible in the library: the platform stores the whole original or nothing
 
 #### Scenario: Add-only access
 

@@ -599,6 +599,83 @@ void main() {
       expect(find.text('Still preview'), findsOneWidget);
     });
 
+    testWidgets(
+      'save_to_device_while_the_device_stores_it_offers_no_cancel_and_no_second_action',
+      (tester) async {
+        saver.gate = Completer<void>();
+        await open(tester, sendCopy: savingService);
+
+        await chooseSave(tester);
+        await settleOrFail(
+          tester,
+          done: () => saver.saved.isNotEmpty,
+          what: 'the copy to reach the device',
+        );
+
+        expect(find.text('Saving to your Photos library'), findsOneWidget);
+        expect(
+          find.byKey(const ValueKey('photos-send-copy-cancel')),
+          findsNothing,
+          reason: 'the device may already have stored it',
+        );
+        expect(
+          find.byKey(const ValueKey('photos-send-copy-dismiss')),
+          findsNothing,
+        );
+        for (final key in const [
+          'photos-library-still-save-to-device',
+          'photos-library-still-send-copy',
+        ]) {
+          expect(
+            tester.widget<IconButton>(find.byKey(ValueKey(key))).onPressed,
+            isNull,
+            reason: key,
+          );
+        }
+        expect(find.textContaining('Nothing was saved'), findsNothing);
+
+        saver.gate!.complete();
+        await untilSaved(tester);
+
+        expect(saver.saved, hasLength(1));
+        expect(find.text('Saving to your Photos library'), findsNothing);
+        expect(
+          tester
+              .widget<IconButton>(
+                find.byKey(
+                  const ValueKey('photos-library-still-save-to-device'),
+                ),
+              )
+              .onPressed,
+          isNotNull,
+        );
+      },
+    );
+
+    testWidgets(
+      'save_to_device_leaving_the_viewer_while_storing_says_nothing',
+      (tester) async {
+        saver.gate = Completer<void>();
+        await open(tester, sendCopy: savingService);
+        await chooseSave(tester);
+        await settleOrFail(
+          tester,
+          done: () => saver.saved.isNotEmpty,
+          what: 'the copy to reach the device',
+        );
+
+        await tester.tap(find.byTooltip('Back to Library'));
+        await tester.pumpAndSettle();
+        saver.gate!.complete();
+        await elapse(tester);
+
+        expect(find.text('Still preview'), findsNothing);
+        expect(find.textContaining('Nothing was saved'), findsNothing);
+        expect(saver.saved, hasLength(1));
+        expect(Directory('${root.path}/stube-send-copy').listSync(), isEmpty);
+      },
+    );
+
     testWidgets('save_to_device_cancel_while_preparing_saves_nothing', (
       tester,
     ) async {

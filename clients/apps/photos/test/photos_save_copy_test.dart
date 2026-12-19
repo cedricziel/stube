@@ -115,10 +115,10 @@ void main() {
   );
 
   test('save_twice_remembers_it_and_adds_a_second_copy_when_asked', () async {
-    expect(service.hasSaved(_assetId), isFalse);
+    expect(service.hasSaved(session, _assetId), isFalse);
 
     await save(clientOver((_) async => ok(_jpegWithMetadata())));
-    expect(service.hasSaved(_assetId), isTrue);
+    expect(service.hasSaved(session, _assetId), isTrue);
     await save(clientOver((_) async => ok(_jpegWithMetadata())));
 
     expect(saver.saved, hasLength(2));
@@ -140,10 +140,167 @@ void main() {
       );
 
       expect(result.status, entry.value, reason: '${entry.key}');
-      expect(service.hasSaved(_assetId), isFalse);
+      expect(service.hasSaved(session, _assetId), isFalse);
       expect(leftoverFolders(), isEmpty);
     }
   });
+
+  test('save_remembers_a_photo_for_its_own_account_only', () async {
+    await save(clientOver((_) async => ok(_jpegWithMetadata())));
+    final other = AccountSession(
+      record: AccountRecord(
+        server: session.record.server,
+        accountId: 'stube:identity:user:someone-else',
+        name: 'Synthetic Sam',
+      ),
+      server: session.server,
+      tokens: session.tokens,
+    );
+    final otherServer = AccountSession(
+      record: AccountRecord(
+        server: Uri.parse('https://other.example'),
+        accountId: session.record.accountId,
+        name: 'Synthetic Alex',
+      ),
+      server: session.server,
+      tokens: session.tokens,
+    );
+
+    expect(service.hasSaved(session, _assetId), isTrue);
+    expect(service.hasSaved(other, _assetId), isFalse);
+    expect(service.hasSaved(otherServer, _assetId), isFalse);
+  });
+
+  test('save_without_permission_hands_nothing_to_the_device', () async {
+    saver.allowed = false;
+    var committing = 0;
+
+    final result = await service.save(
+      client: clientOver((_) async => ok(_jpegWithMetadata())),
+      assetId: _assetId,
+      transfer: ThumbnailTransfer(),
+      isCurrent: () => true,
+      onCommitting: () => committing++,
+    );
+
+    expect(result.status, PhotosSendCopyStatus.permissionDenied);
+    expect(saver.saved, isEmpty);
+    expect(committing, 0, reason: 'nothing was handed to the device');
+    expect(leftoverFolders(), isEmpty);
+  });
+
+  test('save_hands_over_exactly_once_and_only_after_permission', () async {
+    final order = <String>[];
+    saver.accessGate = Completer<void>();
+    final pending = service.save(
+      client: clientOver((_) async => ok(_jpegWithMetadata())),
+      assetId: _assetId,
+      transfer: ThumbnailTransfer(),
+      isCurrent: () => true,
+      onCommitting: () => order.add('committing:${saver.saved.length}'),
+    );
+    while (saver.accessRequests == 0) {
+      await Future<void>.delayed(const Duration(milliseconds: 5));
+    }
+    expect(order, isEmpty, reason: 'still waiting for the permission prompt');
+
+    saver.accessGate!.complete();
+    final result = await pending;
+
+    expect(result.status, PhotosSendCopyStatus.saved);
+    expect(order, ['committing:0'], reason: 'before the library was asked');
+    expect(saver.accessRequests, 1);
+  });
+
+  test('save_cancelled_during_the_permission_prompt_saves_nothing', () async {
+    final transfer = ThumbnailTransfer();
+    saver.accessGate = Completer<void>();
+    var committing = 0;
+    final pending = service.save(
+      client: clientOver((_) async => ok(_jpegWithMetadata())),
+      assetId: _assetId,
+      transfer: transfer,
+      isCurrent: () => true,
+      onCommitting: () => committing++,
+    );
+    while (saver.accessRequests == 0) {
+      await Future<void>.delayed(const Duration(milliseconds: 5));
+    }
+
+    transfer.cancel();
+    saver.accessGate!.complete();
+    final result = await pending;
+
+    expect(result.status, PhotosSendCopyStatus.cancelled);
+    expect(saver.saved, isEmpty);
+    expect(committing, 0);
+    expect(service.hasSaved(session, _assetId), isFalse);
+    expect(leftoverFolders(), isEmpty);
+  });
+
+  test('save_for_an_account_that_changed_during_the_permission_prompt_saves_nothing', () async {
+    var current = true;
+    saver.accessGate = Completer<void>();
+    final pending = save(
+      clientOver((_) async => ok(_jpegWithMetadata())),
+      isCurrent: () => current,
+    );
+    while (saver.accessRequests == 0) {
+      await Future<void>.delayed(const Duration(milliseconds: 5));
+    }
+
+    current = false;
+    saver.accessGate!.complete();
+    final result = await pending;
+
+    expect(result.status, PhotosSendCopyStatus.stale);
+    expect(saver.saved, isEmpty);
+    expect(leftoverFolders(), isEmpty);
+  });
+
+  test(
+    'save_that_cannot_be_cancelled_once_handed_over_reports_what_landed',
+    () async {
+      final transfer = ThumbnailTransfer();
+      saver.gate = Completer<void>();
+      final pending = save(
+        clientOver((_) async => ok(_jpegWithMetadata())),
+        transfer: transfer,
+        isCurrent: () => true,
+      );
+      while (saver.saved.isEmpty) {
+        await Future<void>.delayed(const Duration(milliseconds: 5));
+      }
+
+      // The device is storing the copy; a cancel or a changed account now changes nothing.
+      transfer.cancel();
+      saver.gate!.complete();
+      final result = await pending;
+
+      expect(result.status, PhotosSendCopyStatus.saved);
+      expect(service.hasSaved(session, _assetId), isTrue);
+      expect(
+        leftoverFolders(),
+        isEmpty,
+        reason: 'the file went only after the library read it',
+      );
+    },
+  );
+
+  test(
+    'save_whose_answer_is_lost_after_handover_is_unconfirmed_not_failed',
+    () async {
+      saver.error = StateError('channel closed');
+
+      final result = await save(
+        clientOver((_) async => ok(_jpegWithMetadata())),
+      );
+
+      expect(result.status, PhotosSendCopyStatus.unconfirmed);
+      expect(service.hasSaved(session, _assetId), isFalse);
+      expect(leftoverFolders(), isEmpty);
+    },
+  );
 
   test('save_of_an_unknown_type_is_refused_not_renamed', () async {
     final result = await save(

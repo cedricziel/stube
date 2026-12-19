@@ -45,12 +45,37 @@ class FakeSaver implements PhotosCopySaver {
   /// What each call was offered.
   final saved = <({PhotosCopyFile file, List<int> bytes})>[];
 
+  /// Whether adding is allowed.
+  var allowed = true;
+
+  /// Holds the permission prompt open until completed, when set.
+  Completer<void>? accessGate;
+
+  /// How many times permission was asked for.
+  var accessRequests = 0;
+
   /// The refusal to throw instead of saving, when set.
   PhotosCopySaveFailure? failure;
+
+  /// Thrown instead of answering after the file was read, as a channel that died would.
+  Object? error;
+
+  /// Holds the save open (the device is storing the copy) until completed, when set.
+  Completer<void>? gate;
+
+  @override
+  Future<bool> requestAccess() async {
+    accessRequests++;
+    await accessGate?.future;
+    return allowed;
+  }
 
   @override
   Future<void> save(PhotosCopyFile file) async {
     saved.add((file: file, bytes: await File(file.path).readAsBytes()));
+    await gate?.future;
+    final lost = error;
+    if (lost != null) throw lost;
     final refusal = failure;
     if (refusal != null) throw PhotosCopySaveException(refusal);
   }

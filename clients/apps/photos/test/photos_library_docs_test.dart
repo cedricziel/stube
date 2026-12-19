@@ -160,6 +160,9 @@ void main() {
     expect(section, contains('only adds'));
     expect(section, contains('Save again'));
     expect(section, contains('never saves the smaller preview'));
+    expect(section, contains('until the app hands the photo to your phone'));
+    expect(section, contains('stores the whole photo or nothing'));
+    expect(section, contains('for the account you are signed in with'));
   });
 
   test(

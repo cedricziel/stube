@@ -7,6 +7,7 @@
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:photos/photos_send_copy.dart' show photosSaveChannel;
 
 String _read(String path) => File(path).readAsStringSync();
 
@@ -91,6 +92,59 @@ void main() {
     expect(reason, isNotNull);
     expect(reason, contains('you choose to save'));
     expect(reason, contains('does not read your library'));
+  });
+
+  test('save_to_device_native_code_is_all_or_nothing_and_add_only', () {
+    final swift = _read('ios/Runner/PhotoLibrarySaver.swift');
+    final kotlin = _read(
+      'android/app/src/main/kotlin/dev/stube/photos/PhotoSaver.kt',
+    );
+
+    // iOS adds the file as the original resource, under add-only access, and never asks to
+    // read; the optional-returning image request that gal force-unwrapped is not used.
+    expect(swift, contains('.addOnly'));
+    expect(swift, isNot(contains('.readWrite')));
+    expect(swift, contains('PHAssetCreationRequest.forAsset()'));
+    expect(swift, contains('addResource(with: .photo, fileURL: url'));
+    expect(swift, isNot(contains('creationRequestForAssetFromImage')));
+    expect(
+      swift,
+      isNot(RegExp(r'\)!\s')),
+      reason: 'no force unwrap of a result',
+    );
+
+    // Android inserts pending, publishes only after the stream closed, and deletes a failed
+    // row, so no partial photo becomes visible.
+    final pending = kotlin.indexOf('IS_PENDING, 1');
+    final streamed = kotlin.indexOf('input.copyTo(out)');
+    final published = kotlin.indexOf('IS_PENDING, 0');
+    final deleted = kotlin.indexOf('resolver.delete(uri');
+    expect(pending, isNonNegative);
+    expect(streamed, greaterThan(pending));
+    expect(published, greaterThan(streamed));
+    expect(deleted, greaterThan(published));
+  });
+
+  test('save_to_device_dart_and_native_sides_share_one_channel', () {
+    final channel = photosSaveChannel.name;
+
+    expect(_read('ios/Runner/PhotoLibrarySaver.swift'), contains('"$channel"'));
+    expect(
+      _read('android/app/src/main/kotlin/dev/stube/photos/PhotoSaveChannel.kt'),
+      contains('"$channel"'),
+    );
+    expect(
+      _read('ios/Runner/AppDelegate.swift'),
+      contains('PhotoSaveChannel.register'),
+    );
+    expect(
+      _read('android/app/src/main/kotlin/dev/stube/photos/MainActivity.kt'),
+      contains('PhotoSaveChannel'),
+    );
+    expect(
+      _read('ios/Runner.xcodeproj/project.pbxproj'),
+      contains('PhotoLibrarySaver.swift in Sources'),
+    );
   });
 
   test('android_manifest_adds_no_write_permission_for_save_to_device', () {

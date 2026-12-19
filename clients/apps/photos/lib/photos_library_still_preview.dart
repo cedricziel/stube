@@ -914,9 +914,7 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
                     key: const ValueKey('photos-library-still-send-copy'),
                     focusNode: _sendFocus,
                     tooltip: 'Send copy',
-                    onPressed: _sendCopy!.phase == PhotosSendCopyPhase.idle
-                        ? _sendCopy!.ask
-                        : null,
+                    onPressed: _sendCopy!.busy ? null : _sendCopy!.ask,
                     icon: StubeIcon('share', size: tokens.targetMin),
                   ),
                 ),
@@ -931,14 +929,15 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
                   key: const ValueKey('photos-library-still-save-to-device'),
                   focusNode: _saveFocus,
                   tooltip: 'Save to device',
-                  onPressed: _sendCopy!.phase == PhotosSendCopyPhase.idle
-                      ? () => _sendCopy!.ask(
+                  onPressed: _sendCopy!.busy
+                      ? null
+                      : () => _sendCopy!.ask(
                           action: PhotosCopyAction.save,
                           savedBefore: widget.sendCopy!.hasSaved(
+                            widget.session,
                             widget.item.id,
                           ),
-                        )
-                      : null,
+                        ),
                   icon: StubeIcon('download', size: tokens.targetMin),
                 ),
               ),

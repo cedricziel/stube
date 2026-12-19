@@ -72,9 +72,10 @@ If the photo you are looking at is no longer available to you, or your session o
 
 - On iOS the first save asks for permission to add photos. The app only adds: it never reads your library for this. If you said no, the app says so and saves nothing; you can allow it later in Settings.
 - Android needs no permission to add a photo.
-- The app does not read your library, so it cannot tell if the photo is already on your phone. It remembers only what it saved in this run, and then asks again with **Save again**, which adds another copy.
+- The app does not read your library, so it cannot tell if the photo is already on your phone. It remembers only what it saved in this run, for the account you are signed in with, and then asks again with **Save again**, which adds another copy.
 - If your phone has no room, or cannot store this kind of photo, the app says so and saves nothing. It never saves the smaller preview instead.
-- **Cancel**, leaving the photo or changing the account stops the save and deletes its temporary file.
+- **Cancel**, leaving the photo or changing the account stops the save and deletes its temporary file, until the app hands the photo to your phone. From then on the bar says it is saving, **Cancel** and a second save are not offered, and the app waits for your phone to answer. The phone stores the whole photo or nothing, so a full disk never leaves half a photo in your library.
+- If your phone does not say whether the photo was saved, the app says so and asks you to check your library; it never claims that nothing was saved in that case.
 
 There is no share link, selection, video playback or next and previous photo across months. The preview is not stored; it is dropped when you go back, and the months you already loaded stay on screen without being requested again.
 

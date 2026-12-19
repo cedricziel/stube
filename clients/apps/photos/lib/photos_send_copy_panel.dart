@@ -14,8 +14,12 @@ enum PhotosSendCopyPhase {
   /// The person is reading what a copy contains and has not agreed yet.
   confirming,
 
-  /// The original is being fetched into a temporary file.
+  /// The original is being fetched into a temporary file. This can be cancelled.
   preparing,
+
+  /// The copy has been handed to the device's photo library. The device may already be
+  /// storing it, so this can no longer be cancelled.
+  committing,
 }
 
 /// What the person asked a copy for.
@@ -48,6 +52,9 @@ String? photosSendCopyFailureMessage(
           'Settings, then try again.',
     PhotosSendCopyStatus.noSpace =>
       'There is not enough space on this device. $nothing',
+    PhotosSendCopyStatus.unconfirmed when action == PhotosCopyAction.save =>
+      'The device did not say whether the photo was saved. Check your Photos '
+          'library before you try again.',
     PhotosSendCopyStatus.unsupported =>
       'This device cannot store this kind of photo. $nothing',
     _ => null,
@@ -94,6 +101,11 @@ class PhotosSendCopyController extends ChangeNotifier {
   String? _notice;
   ThumbnailTransfer? _transfer;
   var _disposed = false;
+  var _committing = false;
+
+  /// Whether a send is going on, in any phase, or a save handed to the device has not
+  /// answered yet, even if the viewer moved on. No second action starts meanwhile.
+  bool get busy => _phase != PhotosSendCopyPhase.idle || _committing;
 
   /// Where the send stands.
   PhotosSendCopyPhase get phase => _phase;
@@ -117,7 +129,7 @@ class PhotosSendCopyController extends ChangeNotifier {
     PhotosCopyAction action = PhotosCopyAction.send,
     bool savedBefore = false,
   }) {
-    if (_phase != PhotosSendCopyPhase.idle) return;
+    if (busy) return;
     _failure = null;
     _notice = null;
     _action = action;
@@ -128,7 +140,10 @@ class PhotosSendCopyController extends ChangeNotifier {
 
   /// Goes back without sending anything, and forgets a failure shown.
   void dismiss() {
-    if (_phase == PhotosSendCopyPhase.preparing) return;
+    if (_phase == PhotosSendCopyPhase.preparing ||
+        _phase == PhotosSendCopyPhase.committing) {
+      return;
+    }
     _failure = null;
     _notice = null;
     _phase = PhotosSendCopyPhase.idle;
@@ -137,6 +152,7 @@ class PhotosSendCopyController extends ChangeNotifier {
 
   /// Cancels the fetch, or goes back from the question, and says so.
   void cancel() {
+    if (_phase == PhotosSendCopyPhase.committing) return;
     final changed =
         _phase != PhotosSendCopyPhase.idle ||
         _failure != null ||
@@ -151,7 +167,8 @@ class PhotosSendCopyController extends ChangeNotifier {
   void stop() {
     final transfer = _transfer;
     _transfer = null;
-    transfer?.cancel();
+    // A copy handed to the device is not taken back; its answer is dropped, not reported.
+    if (_phase != PhotosSendCopyPhase.committing) transfer?.cancel();
     _phase = PhotosSendCopyPhase.idle;
     _failure = null;
     _notice = null;
@@ -165,7 +182,9 @@ class PhotosSendCopyController extends ChangeNotifier {
     required bool Function() isCurrent,
     Rect? origin,
   }) async {
-    if (_phase != PhotosSendCopyPhase.confirming || _disposed) return;
+    if (_phase != PhotosSendCopyPhase.confirming || _disposed || _committing) {
+      return;
+    }
     final transfer = ThumbnailTransfer();
     _transfer = transfer;
     _phase = PhotosSendCopyPhase.preparing;
@@ -185,6 +204,13 @@ class PhotosSendCopyController extends ChangeNotifier {
               assetId: assetId,
               transfer: transfer,
               isCurrent: () => isCurrent() && !transfer.isCancelled,
+              onCommitting: () {
+                _committing = true;
+                if (identical(_transfer, transfer) && !_disposed) {
+                  _phase = PhotosSendCopyPhase.committing;
+                  notifyListeners();
+                }
+              },
             )
           : await service.send(
               client: client,
@@ -196,8 +222,14 @@ class PhotosSendCopyController extends ChangeNotifier {
     } on Object {
       result = const PhotosSendCopyResult(PhotosSendCopyStatus.failed);
     }
+    _committing = false;
     // A cancelled or replaced send has already left the screen.
-    if (!identical(_transfer, transfer) || _disposed) return;
+    if (!identical(_transfer, transfer) || _disposed) {
+      // The answer is dropped, but a save that was still being stored no longer holds the
+      // actions back.
+      if (!_disposed) notifyListeners();
+      return;
+    }
     _transfer = null;
     _phase = PhotosSendCopyPhase.idle;
     _failure = photosSendCopyFailureMessage(result.status, action: _action);
@@ -215,7 +247,7 @@ class PhotosSendCopyController extends ChangeNotifier {
     _disposed = true;
     final transfer = _transfer;
     _transfer = null;
-    transfer?.cancel();
+    if (_phase != PhotosSendCopyPhase.committing) transfer?.cancel();
     super.dispose();
   }
 }
@@ -245,6 +277,7 @@ class PhotosSendCopyPanel extends StatelessWidget {
       final content = switch (controller.phase) {
         PhotosSendCopyPhase.confirming => _question(tokens),
         PhotosSendCopyPhase.preparing => _progress(tokens),
+        PhotosSendCopyPhase.committing => _committingNow(tokens),
         PhotosSendCopyPhase.idle when failure != null => _failed(
           tokens,
           failure,
@@ -321,6 +354,17 @@ class PhotosSendCopyPanel extends StatelessWidget {
         onPressed: controller.cancel,
         child: const Text('Cancel'),
       ),
+    ],
+  );
+
+  Widget _committingNow(StubeTokens tokens) => Row(
+    children: [
+      SizedBox.square(
+        dimension: tokens.iconSm,
+        child: const CircularProgressIndicator(strokeWidth: 2),
+      ),
+      SizedBox(width: tokens.space3),
+      const Expanded(child: Text('Saving to your Photos library')),
     ],
   );
 
