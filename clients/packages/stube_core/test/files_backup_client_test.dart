@@ -133,6 +133,44 @@ void main() {
     },
   );
 
+  test('rename_node_patches_the_name_of_the_node_by_its_uuid', () async {
+    answer = _node(id: _folder, kind: 'folder', name: 'Pixel 9', parent: null);
+
+    final renamed = await client().renameNode(_folder, 'Pixel 9');
+
+    expect(renamed.name, 'Pixel 9');
+    expect(seen.single.method, 'PATCH');
+    expect(
+      seen.single.url.path,
+      '/api/files/v1/nodes/00000000-0000-4000-8000-000000000001',
+    );
+    expect(jsonDecode(seen.single.body), {
+      'name': 'Pixel 9',
+      'on_conflict': 'fail',
+    });
+    expect(seen.single.headers.containsKey('if-match'), isFalse);
+  });
+
+  test(
+    'rename_node_refuses_an_id_that_is_not_a_files_node_before_any_request',
+    () async {
+      await expectLater(
+        client().renameNode('x', 'Pixel 9'),
+        throwsArgumentError,
+      );
+      expect(seen, isEmpty);
+    },
+  );
+
+  test('a_rename_answered_as_another_node_is_malformed', () async {
+    answer = _node(id: _file);
+
+    await expectLater(
+      client().renameNode(_folder, 'Pixel 9'),
+      throwsA(isA<FilesAnswerMalformed>()),
+    );
+  });
+
   test('a_node_answered_under_another_id_is_malformed', () async {
     answer = _node(id: 'stube:files:file:00000000-0000-4000-8000-0000000000ff');
 

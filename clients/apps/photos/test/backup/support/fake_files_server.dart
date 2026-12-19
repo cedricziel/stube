@@ -219,7 +219,28 @@ class FakeFilesServer {
           ? _problem(404, 'urn:stube:problem:not-found')
           : _json(200, _item(n));
     }
+    if (s.method == 'PATCH' && node != null) {
+      return _rename(node.group(1)!, s.body!);
+    }
     return _problem(404, 'urn:stube:problem:not-found');
+  }
+
+  http.StreamedResponse _rename(String uuid, Map<String, Object?> body) {
+    final n = nodes[uuid];
+    if (n == null || !n.live) {
+      return _problem(404, 'urn:stube:problem:not-found');
+    }
+    final name = body['name'] as String;
+    final taken = _child(n.parent!, name);
+    if (taken != null && taken.uuid != uuid) {
+      return _problem(
+        409,
+        'urn:stube:problem:files:name-conflict',
+        extra: {'existing': taken.id},
+      );
+    }
+    n.name = name;
+    return _json(200, _item(n));
   }
 
   http.StreamedResponse _ensureFolder(Map<String, Object?> body) {

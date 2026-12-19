@@ -645,6 +645,259 @@ void main() {
     });
   });
 
+  group('the device folder', () {
+    Matcher blocked(String reason) =>
+        isA<DeviceFolderBlocked>().having((b) => b.reason, 'reason', reason);
+
+    Future<String> deviceName() async => (await ledger.devices()).single.name;
+
+    test('rename_device_renames_folder', () async {
+      await target().link(request());
+      final folder = server.folderAt('Photos/Pixel 8')!;
+      final file = server.filesIn(folder.id).single;
+
+      final result = await target().renameDevice('Ada\'s Pixel');
+
+      expect(result, isA<DeviceFolderDone>());
+      expect(folder.name, "Ada's Pixel");
+      expect(folder.live, isTrue);
+      expect(server.folderAt("Photos/Ada's Pixel"), same(folder));
+      expect(
+        server.filesIn(folder.id).single,
+        same(file),
+        reason: 'files stay where they are',
+      );
+      expect(
+        await storedFolder(),
+        folder.id,
+        reason: 'tracked by id, not by name',
+      );
+      expect(await deviceName(), "Ada's Pixel");
+      final patch = server.requests('PATCH').single;
+      expect(patch.path, '/api/files/v1/nodes/${folder.uuid}');
+      expect(patch.body, {'name': "Ada's Pixel", 'on_conflict': 'fail'});
+      expect(server.requests('POST', '/api/files/v1/folders'), hasLength(1));
+      // The next link goes to the same folder.
+      await target().link(request(id: 2, name: 'IMG_2.jpg'));
+      expect(server.filesIn(folder.id), hasLength(2));
+    });
+
+    test('a_rename_before_any_folder_exists_only_changes_the_ledger', () async {
+      final result = await target().renameDevice('Pixel 9');
+
+      expect(result, isA<DeviceFolderDone>());
+      expect(server.seen, isEmpty);
+      expect(await deviceName(), 'Pixel 9');
+      await target().link(request());
+      expect(server.folderAt('Photos/Pixel 9'), isNotNull);
+    });
+
+    test(
+      'a_slash_in_the_new_name_becomes_a_dash_in_the_folder_not_in_the_device',
+      () async {
+        await target().link(request());
+
+        await target().renameDevice('Ada/Pixel');
+
+        expect(server.folderAt('Photos/Ada-Pixel'), isNotNull);
+        expect(await deviceName(), 'Ada/Pixel');
+      },
+    );
+
+    test(
+      'a_name_another_folder_holds_blocks_the_rename_and_changes_nothing',
+      () async {
+        await target().link(request());
+        final photos = server.folderAt('Photos')!;
+        server.addFolder('Pixel 9', parent: photos.id);
+
+        final result = await target().renameDevice('Pixel 9');
+
+        expect(result, blocked('folder-name-taken'));
+        expect(server.folderAt('Photos/Pixel 8'), isNotNull);
+        expect(await deviceName(), 'Pixel 8');
+      },
+    );
+
+    test(
+      'a_rename_that_already_reached_files_is_finished_not_blocked',
+      () async {
+        await target().link(request());
+        final folder = server.folderAt('Photos/Pixel 8')!;
+        folder.name = 'Pixel 9';
+
+        final result = await target().renameDevice('Pixel 9');
+
+        expect(result, isA<DeviceFolderDone>());
+        expect(await deviceName(), 'Pixel 9');
+      },
+    );
+
+    test('a_deleted_folder_blocks_the_rename', () async {
+      await target().link(request());
+      server.delete(server.folderAt('Photos/Pixel 8')!);
+
+      final result = await target().renameDevice('Pixel 9');
+
+      expect(result, blocked('backup-folder-deleted'));
+      expect(await deviceName(), 'Pixel 8');
+    });
+
+    test('a_rename_answered_as_another_node_changes_nothing', () async {
+      await target().link(request());
+      server.intercept = (r) => r.method == 'PATCH'
+          ? server.answer(200, {
+              'id': 'stube:files:folder:00000000-0000-4000-8000-0000000000ee',
+              'kind': 'folder',
+              'name': 'Pixel 9',
+              'parent': null,
+            })
+          : null;
+
+      final result = await target().renameDevice('Pixel 9');
+
+      expect(result, blocked('files-unexpected-answer'));
+      expect(await deviceName(), 'Pixel 8');
+    });
+
+    test('a_lost_connection_or_a_refusal_keeps_the_old_name', () async {
+      await target().link(request());
+      server.loseResponse = (r) => r.method == 'PATCH';
+      final later = await target().renameDevice('Pixel 9');
+      server.loseResponse = null;
+      server.intercept = (r) => r.method == 'PATCH'
+          ? server.refuse(403, 'urn:stube:problem:forbidden')
+          : null;
+      final refused = await target().renameDevice('Pixel 9');
+
+      expect(later, isA<DeviceFolderLater>());
+      expect(refused, blocked('files-access-denied'));
+      expect(await deviceName(), 'Pixel 8');
+    });
+
+    test('an_empty_name_is_refused_before_any_request', () async {
+      await expectLater(target().renameDevice('  /'), completes);
+      await expectLater(target().renameDevice(''), throwsArgumentError);
+    });
+
+    group('recreating a deleted folder', () {
+      Future<void> backedUp(int id) async {
+        final k = _key(id);
+        await ledger.recordScan('dev-1', [
+          ScannedResource(
+            localId: k.localId,
+            resource: 'photo',
+            modifiedAt: DateTime.utc(2026, 3, 1),
+          ),
+        ]);
+        await ledger.markHashing(k);
+        await ledger.recordHash(k, blake3: _hash, size: 10);
+        await ledger.markUploading(k);
+        await ledger.markLinking(k);
+        await ledger.markDone(
+          k,
+          fileId: 'stube:files:file:$id',
+          fileName: 'IMG_$id.jpg',
+        );
+      }
+
+      test('without_confirmation_nothing_is_asked_or_changed', () async {
+        await target().link(request());
+        server.delete(server.folderAt('Photos/Pixel 8')!);
+        server.seen.clear();
+
+        final result = await target().recreateDeviceFolder(confirmed: false);
+
+        expect(result, blocked('confirmation-required'));
+        expect(server.seen, isEmpty);
+      });
+
+      test('a_folder_that_still_exists_is_left_as_it_is', () async {
+        await target().link(request());
+        server.seen.clear();
+
+        final result = await target().recreateDeviceFolder(confirmed: true);
+
+        expect(result, isA<DeviceFolderDone>());
+        expect(server.requests('POST'), isEmpty);
+      });
+
+      test('a_confirmed_recreate_makes_the_folder_and_queues_what_was_backed_up_again', () async {
+        await target().link(request());
+        final old = server.folderAt('Photos/Pixel 8')!;
+        await backedUp(1);
+        await backedUp(2);
+        final k3 = _key(3);
+        await ledger.recordScan('dev-1', [
+          ScannedResource(
+            localId: k3.localId,
+            resource: 'photo',
+            modifiedAt: DateTime.utc(2026, 3, 1),
+          ),
+        ]);
+        server.delete(old);
+
+        final result = await target().recreateDeviceFolder(confirmed: true);
+
+        expect(result, isA<DeviceFolderDone>());
+        final fresh = server.folderAt('Photos/Pixel 8')!;
+        expect(fresh.id, isNot(old.id));
+        expect(await storedFolder(), fresh.id);
+        for (final id in [1, 2]) {
+          final r = (await ledger.asset(_key(id)))!;
+          expect(r.status, 'pending');
+          expect(r.fileId, isNull);
+          expect(r.fileBlake3, isNull);
+          expect(r.blake3, isNull);
+        }
+        expect((await ledger.asset(k3))!.status, 'pending');
+        // The next link goes to the new folder.
+        await target().link(request(id: 4, name: 'IMG_4.jpg'));
+        expect(server.filesIn(fresh.id), hasLength(1));
+      });
+
+      test('rows_that_are_not_done_are_not_touched', () async {
+        await target().link(request());
+        server.delete(server.folderAt('Photos/Pixel 8')!);
+        await backedUp(1);
+        final k2 = _key(2);
+        await ledger.recordScan('dev-1', [
+          ScannedResource(
+            localId: k2.localId,
+            resource: 'photo',
+            modifiedAt: DateTime.utc(2026, 3, 1),
+          ),
+        ]);
+        await ledger.markHashing(k2);
+        await ledger.markSkipped(k2, problem: 'payload-too-large');
+
+        await target().recreateDeviceFolder(confirmed: true);
+
+        expect((await ledger.asset(k2))!.status, 'skipped');
+        expect((await ledger.asset(k2))!.lastProblem, 'payload-too-large');
+      });
+
+      test(
+        'a_failed_folder_request_leaves_the_old_folder_and_every_row',
+        () async {
+          await target().link(request());
+          final old = server.folderAt('Photos/Pixel 8')!;
+          await backedUp(1);
+          server.delete(old);
+          server.intercept = (r) => r.path == '/api/files/v1/folders'
+              ? server.refuse(403, 'urn:stube:problem:forbidden')
+              : null;
+
+          final result = await target().recreateDeviceFolder(confirmed: true);
+
+          expect(result, blocked('files-access-denied'));
+          expect(await storedFolder(), old.id);
+          expect((await ledger.asset(_key(1)))!.status, 'done');
+        },
+      );
+    });
+  });
+
   group('what the refusals mean for the backup', () {
     test('deleted_device_folder_pauses_backup', () async {
       await target().link(request());

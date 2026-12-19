@@ -163,6 +163,45 @@ final class BackupLedger {
             .write(DevicesCompanion(rootFolderId: Value(folderId)));
       });
 
+  /// Gives [deviceId] the name [name], the one its Files folder is renamed to. A device the
+  /// ledger does not hold is [LedgerUnknownDevice].
+  Future<void> renameDevice(String deviceId, String name) {
+    if (name.trim().isEmpty) throw ArgumentError.value(name, 'name', 'empty');
+    return _tx(() async {
+      await _requireDevice(deviceId);
+      await (_db.update(_db.devices)..where((d) => d.id.equals(deviceId)))
+          .write(DevicesCompanion(name: Value(name)));
+    });
+  }
+
+  /// Points [deviceId] at a new Files folder because the old one is gone, and makes every
+  /// resource of the device that was `done` (linked into the old folder) `pending` again, with
+  /// no Files link left, so the next run sends it all again. Resources that are not `done` are
+  /// not touched. Returns how many were made pending. One transaction: the folder and the
+  /// rows change together or not at all.
+  Future<int> replaceRootFolder(String deviceId, String folderId) =>
+      _tx(() async {
+        await _requireDevice(deviceId);
+        await (_db.update(_db.devices)..where((d) => d.id.equals(deviceId)))
+            .write(DevicesCompanion(rootFolderId: Value(folderId)));
+        return (_db.update(_db.assets)..where(
+              (a) => a.deviceId.equals(deviceId) & a.status.equals('done'),
+            ))
+            .write(
+              const AssetsCompanion(
+                status: Value('pending'),
+                attempts: Value(0),
+                lastProblem: Value(null),
+                blake3: Value(null),
+                size: Value(null),
+                fileId: Value(null),
+                fileName: Value(null),
+                fileBlake3: Value(null),
+                fileSize: Value(null),
+              ),
+            );
+      });
+
   /// Records what a scan of the library saw on [deviceId], newest first.
   ///
   /// A new resource becomes `pending`. A changed `modified_at` makes the

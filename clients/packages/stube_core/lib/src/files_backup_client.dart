@@ -125,6 +125,25 @@ final class FilesBackupClient {
     return node;
   }
 
+  /// `PATCH /nodes/{id}`: renames the node with the global id [id] to [name], refusing a
+  /// name that is taken (`409 files:name-conflict`, a [StubeProblem]). An [id] that is not a
+  /// Files global id is an [ArgumentError] before any request.
+  Future<FilesNode> renameNode(String id, String name) async {
+    final match = _globalId.firstMatch(id);
+    if (match == null) {
+      throw ArgumentError.value(id, 'id', 'not a Files node id');
+    }
+    final node = FilesNode.parse(
+      await _client.patch<Object?>(
+        '$_filesApi/nodes/${match.group(2)}',
+        body: {'name': name, 'on_conflict': 'fail'},
+      ),
+      'renameNode',
+    );
+    if (node.id != id) throw const FilesAnswerMalformed('renameNode');
+    return node;
+  }
+
   /// `GET /nodes/{id}`: the node with the global id [id]; a [StubeProblem] with status 404
   /// when it is gone or not visible. An [id] that is not a Files global id is an
   /// [ArgumentError] before any request.

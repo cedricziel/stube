@@ -18,6 +18,36 @@ final _uuid = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
 final _fileId = RegExp('^stube:files:file:($_uuid)\$');
 final _folderId = RegExp('^stube:files:folder:($_uuid)\$');
 
+/// How a change to the device folder ended.
+sealed class DeviceFolderResult {
+  const DeviceFolderResult();
+}
+
+/// Done (or there was nothing to do).
+final class DeviceFolderDone extends DeviceFolderResult {
+  /// A finished change.
+  const DeviceFolderDone();
+}
+
+/// Not done, and the person has to act or the backup has to change something first;
+/// [reason] is a fixed code such as `backup-folder-deleted` or `folder-name-taken`.
+final class DeviceFolderBlocked extends DeviceFolderResult {
+  /// A change that cannot go on for [reason].
+  const DeviceFolderBlocked(this.reason);
+
+  /// A fixed code.
+  final String reason;
+}
+
+/// Not now (a lost connection, a busy server); asking again later may work.
+final class DeviceFolderLater extends DeviceFolderResult {
+  /// Try again, after [wait] when the server said how long.
+  const DeviceFolderLater({this.wait});
+
+  /// How long, when known.
+  final Duration? wait;
+}
+
 /// An answer that is not what `stube-files` documents. Nothing is guessed from it.
 final class _Unexpected implements Exception {
   const _Unexpected();
@@ -73,17 +103,118 @@ final class FilesTarget implements BackupLinker {
     }
   }
 
+  /// Renames the device to [newName] and its Files folder with it, by the folder's id, so
+  /// the files in it stay where they are. The ledger's name changes only after Files has
+  /// the new one. A device that has no folder yet only changes its name here: the folder is
+  /// made under the new name at the first link. A name that another folder of `Photos`
+  /// holds is [DeviceFolderBlocked] (`folder-name-taken`) and nothing changes.
+  Future<DeviceFolderResult> renameDevice(String newName) async {
+    final name = _folderName(newName);
+    if (name.isEmpty) throw ArgumentError.value(newName, 'newName', 'empty');
+    try {
+      final device = await _device();
+      final id = device.rootFolderId;
+      if (id != null && name != _folderName(device.name)) {
+        if (!_folderId.hasMatch(id)) throw const _Unexpected();
+        try {
+          final renamed = await files.renameNode(id, name);
+          if (renamed.kind != 'folder' || !_sameName(renamed.name, name)) {
+            throw const _Unexpected();
+          }
+        } on StubeProblem catch (problem) {
+          if (problem.status != 409 ||
+              problem.type != _nameConflict ||
+              problem.extensions['existing'] != id) {
+            rethrow;
+          }
+          // The folder already has that name: an earlier rename got as far as Files.
+        }
+      }
+      await ledger.renameDevice(deviceId, newName);
+      return const DeviceFolderDone();
+    } on _Unexpected {
+      return const DeviceFolderBlocked('files-unexpected-answer');
+    } on FilesAnswerMalformed {
+      return const DeviceFolderBlocked('files-unexpected-answer');
+    } on StubeProblem catch (problem) {
+      if (problem.type == _nameConflict) {
+        return const DeviceFolderBlocked('folder-name-taken');
+      }
+      if (problem.status == 404) {
+        return const DeviceFolderBlocked('backup-folder-deleted');
+      }
+      return _folderAnswerTo(problem);
+    } on http.ClientException {
+      return const DeviceFolderLater();
+    }
+  }
+
+  /// Makes the device folder again after the person confirmed that the old one is gone for
+  /// good, and queues everything that was backed up to be sent again into it.
+  ///
+  /// Without [confirmed] nothing is asked or changed ([DeviceFolderBlocked],
+  /// `confirmation-required`): recreating re-uploads the whole library, and it takes any
+  /// folder that already has the name. A folder that still exists is left as it is
+  /// ([DeviceFolderDone]).
+  Future<DeviceFolderResult> recreateDeviceFolder({
+    required bool confirmed,
+  }) async {
+    if (!confirmed) return const DeviceFolderBlocked('confirmation-required');
+    try {
+      final device = await _device();
+      final known = device.rootFolderId;
+      if (known != null) {
+        if (!_folderId.hasMatch(known)) throw const _Unexpected();
+        try {
+          await files.getNode(known);
+          return const DeviceFolderDone();
+        } on StubeProblem catch (problem) {
+          if (problem.status != 404) rethrow;
+        }
+      }
+      final folder = await files.ensureHomeFolder(_folderPath(device.name));
+      await ledger.replaceRootFolder(deviceId, folder.id);
+      return const DeviceFolderDone();
+    } on _Unexpected {
+      return const DeviceFolderBlocked('files-unexpected-answer');
+    } on FilesAnswerMalformed {
+      return const DeviceFolderBlocked('files-unexpected-answer');
+    } on StubeProblem catch (problem) {
+      return _folderAnswerTo(problem);
+    } on http.ClientException {
+      return const DeviceFolderLater();
+    }
+  }
+
+  DeviceFolderResult _folderAnswerTo(StubeProblem problem) {
+    switch (_answerTo(problem)) {
+      case LinkLater(:final wait):
+        return DeviceFolderLater(wait: wait);
+      case LinkPaused(:final reason):
+        return DeviceFolderBlocked(reason);
+      case _:
+        return const DeviceFolderBlocked('files-refused');
+    }
+  }
+
+  Future<DeviceRow> _device() async =>
+      (await ledger.devices()).firstWhere((d) => d.id == deviceId);
+
+  static String _folderName(String deviceName) =>
+      deviceName.replaceAll('/', '-');
+
+  static String _folderPath(String deviceName) =>
+      'Photos/${_folderName(deviceName)}';
+
   /// The folder's id from the ledger, or the folder made (or found) and recorded.
   Future<String> _folder() async {
-    final device = (await ledger.devices()).firstWhere((d) => d.id == deviceId);
+    final device = await _device();
     final known = device.rootFolderId;
     if (known != null) {
       if (!_folderId.hasMatch(known)) throw const _Unexpected();
       return known;
     }
-    final folder = await files.ensureHomeFolder(
-      'Photos/${device.name.replaceAll('/', '-')}',
-    );
+    final folder = await files.ensureHomeFolder(_folderPath(device.name));
     await ledger.bindRootFolder(deviceId, folder.id);
     return folder.id;
   }
