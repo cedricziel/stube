@@ -438,7 +438,7 @@ it("preview_keeps_clipboard_commands_out_of_the_underlying_folder", async () => 
   expect(fireEvent.copy(preview, { clipboardData: clipboard() })).toBe(true);
   expect(folderWindow.sent).toEqual([]);
   fireEvent.keyDown(preview, { key: "Escape" });
-  await waitFor(() => expect(folderWindow.el.querySelector(".preview")).toBeNull());
+  await waitFor(() => { expect(folderWindow.el.querySelector(".preview")).toBeNull(); });
   fireEvent.paste(list, { clipboardData: data });
-  await waitFor(() => expect(folderWindow.sent).toEqual([patch(A, ARCHIVE.id)]));
+  await waitFor(() => { expect(folderWindow.sent).toEqual([patch(A, ARCHIVE.id)]); });
 });
