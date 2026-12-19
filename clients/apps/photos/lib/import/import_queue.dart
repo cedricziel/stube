@@ -1685,35 +1685,82 @@ final class ImportQueue {
     required DateTime now,
   }) async {
     if (owner != scope) throw const ImportScopeMismatch();
+    await _guard(
+      () => _upsertLandingFolder(
+        householdId: householdId,
+        folderId: folderId,
+        name: name,
+        now: now,
+      ),
+    );
+  }
+
+  Future<void> _upsertLandingFolder({
+    required String householdId,
+    required String folderId,
+    required String name,
+    required DateTime now,
+  }) {
     final row = LandingFoldersCompanion.insert(
-      server: owner.server,
-      account: owner.account,
+      server: scope.server,
+      account: scope.account,
       householdId: householdId,
       folderId: folderId,
       name: name,
       createdAt: _ms(now),
     );
-    await _guard(
-      () => _db
-          .into(_db.landingFolders)
-          .insert(
-            row,
-            onConflict: DoUpdate(
-              (_) => LandingFoldersCompanion(
-                folderId: row.folderId,
-                name: row.name,
-                createdAt: row.createdAt,
-                verifiedAt: const Value(null),
-              ),
-              target: [
-                _db.landingFolders.server,
-                _db.landingFolders.account,
-                _db.landingFolders.householdId,
-              ],
+    return _db
+        .into(_db.landingFolders)
+        .insert(
+          row,
+          onConflict: DoUpdate(
+            (_) => LandingFoldersCompanion(
+              folderId: row.folderId,
+              name: row.name,
+              createdAt: row.createdAt,
+              verifiedAt: const Value(null),
             ),
+            target: [
+              _db.landingFolders.server,
+              _db.landingFolders.account,
+              _db.landingFolders.householdId,
+            ],
           ),
-    );
+        );
   }
+
+  /// Records [folderId], which a run of batch [batchId] has just created, as
+  /// its household's landing folder, only while nothing it was made under has
+  /// changed. In ONE transaction it reads again the batch (it exists in this
+  /// account, is not cancelled), the conditions as they are now (the gate: the
+  /// session is the batch's account and household, the network allows it) and
+  /// the landing folder recorded for the household, which must still be
+  /// [expectedPrior] (null: none). Returns null when it recorded the folder, or
+  /// why it did not: `batch_unknown`, `cancelled`, a send block of the gate, or
+  /// `superseded` when another folder was recorded meanwhile (it is never
+  /// overwritten by this late answer). A refusal writes nothing at all.
+  Future<String?> recordCreatedLandingFolder(
+    String batchId, {
+    required String? expectedPrior,
+    required String folderId,
+    required String name,
+    required DateTime now,
+  }) => _tx(() async {
+    final owner = await batch(batchId);
+    if (owner == null) return 'batch_unknown';
+    if (owner.state == 'cancelled') return 'cancelled';
+    final block = _sendBlock(owner);
+    if (block != null) return block;
+    final recorded = await landingFolder(owner.householdId);
+    if (recorded?.folderId != expectedPrior) return 'superseded';
+    await _upsertLandingFolder(
+      householdId: owner.householdId,
+      folderId: folderId,
+      name: name,
+      now: now,
+    );
+    return null;
+  });
 
   /// Holds [batchId] for the person's decision with the named [reason]. The
   /// time it first needed attention is kept across repeated holds.
