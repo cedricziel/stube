@@ -66,6 +66,10 @@ class ImportBatches extends Table {
   /// The landing folder the batch imports into, once one is chosen.
   TextColumn get landingFolder => text().nullable()();
 
+  /// Whether the person allowed mobile data for this share, and this share
+  /// only (design D10).
+  BoolColumn get cellularOk => boolean().withDefault(const Constant(false))();
+
   /// The batch's state.
   TextColumn get state => text().withDefault(const Constant('staged'))();
 

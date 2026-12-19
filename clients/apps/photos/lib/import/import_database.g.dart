@@ -366,6 +366,21 @@ class $ImportBatchesTable extends ImportBatches
     type: DriftSqlType.string,
     requiredDuringInsert: false,
   );
+  static const VerificationMeta _cellularOkMeta = const VerificationMeta(
+    'cellularOk',
+  );
+  @override
+  late final GeneratedColumn<bool> cellularOk = GeneratedColumn<bool>(
+    'cellular_ok',
+    aliasedName,
+    false,
+    type: DriftSqlType.bool,
+    requiredDuringInsert: false,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'CHECK ("cellular_ok" IN (0, 1))',
+    ),
+    defaultValue: const Constant(false),
+  );
   static const VerificationMeta _stateMeta = const VerificationMeta('state');
   @override
   late final GeneratedColumn<String> state = GeneratedColumn<String>(
@@ -408,6 +423,7 @@ class $ImportBatchesTable extends ImportBatches
     albumRole,
     albumAck,
     landingFolder,
+    cellularOk,
     state,
     reason,
     attentionSince,
@@ -500,6 +516,12 @@ class $ImportBatchesTable extends ImportBatches
         ),
       );
     }
+    if (data.containsKey('cellular_ok')) {
+      context.handle(
+        _cellularOkMeta,
+        cellularOk.isAcceptableOrUnknown(data['cellular_ok']!, _cellularOkMeta),
+      );
+    }
     if (data.containsKey('state')) {
       context.handle(
         _stateMeta,
@@ -570,6 +592,10 @@ class $ImportBatchesTable extends ImportBatches
         DriftSqlType.string,
         data['${effectivePrefix}landing_folder'],
       ),
+      cellularOk: attachedDatabase.typeMapping.read(
+        DriftSqlType.bool,
+        data['${effectivePrefix}cellular_ok'],
+      )!,
       state: attachedDatabase.typeMapping.read(
         DriftSqlType.string,
         data['${effectivePrefix}state'],
@@ -623,6 +649,10 @@ class ImportBatchRow extends DataClass implements Insertable<ImportBatchRow> {
   /// The landing folder the batch imports into, once one is chosen.
   final String? landingFolder;
 
+  /// Whether the person allowed mobile data for this share, and this share
+  /// only (design D10).
+  final bool cellularOk;
+
   /// The batch's state.
   final String state;
 
@@ -642,6 +672,7 @@ class ImportBatchRow extends DataClass implements Insertable<ImportBatchRow> {
     this.albumRole,
     this.albumAck,
     this.landingFolder,
+    required this.cellularOk,
     required this.state,
     this.reason,
     this.attentionSince,
@@ -669,6 +700,7 @@ class ImportBatchRow extends DataClass implements Insertable<ImportBatchRow> {
     if (!nullToAbsent || landingFolder != null) {
       map['landing_folder'] = Variable<String>(landingFolder);
     }
+    map['cellular_ok'] = Variable<bool>(cellularOk);
     map['state'] = Variable<String>(state);
     if (!nullToAbsent || reason != null) {
       map['reason'] = Variable<String>(reason);
@@ -701,6 +733,7 @@ class ImportBatchRow extends DataClass implements Insertable<ImportBatchRow> {
       landingFolder: landingFolder == null && nullToAbsent
           ? const Value.absent()
           : Value(landingFolder),
+      cellularOk: Value(cellularOk),
       state: Value(state),
       reason: reason == null && nullToAbsent
           ? const Value.absent()
@@ -727,6 +760,7 @@ class ImportBatchRow extends DataClass implements Insertable<ImportBatchRow> {
       albumRole: serializer.fromJson<String?>(json['albumRole']),
       albumAck: serializer.fromJson<String?>(json['albumAck']),
       landingFolder: serializer.fromJson<String?>(json['landingFolder']),
+      cellularOk: serializer.fromJson<bool>(json['cellularOk']),
       state: serializer.fromJson<String>(json['state']),
       reason: serializer.fromJson<String?>(json['reason']),
       attentionSince: serializer.fromJson<int?>(json['attentionSince']),
@@ -746,6 +780,7 @@ class ImportBatchRow extends DataClass implements Insertable<ImportBatchRow> {
       'albumRole': serializer.toJson<String?>(albumRole),
       'albumAck': serializer.toJson<String?>(albumAck),
       'landingFolder': serializer.toJson<String?>(landingFolder),
+      'cellularOk': serializer.toJson<bool>(cellularOk),
       'state': serializer.toJson<String>(state),
       'reason': serializer.toJson<String?>(reason),
       'attentionSince': serializer.toJson<int?>(attentionSince),
@@ -763,6 +798,7 @@ class ImportBatchRow extends DataClass implements Insertable<ImportBatchRow> {
     Value<String?> albumRole = const Value.absent(),
     Value<String?> albumAck = const Value.absent(),
     Value<String?> landingFolder = const Value.absent(),
+    bool? cellularOk,
     String? state,
     Value<String?> reason = const Value.absent(),
     Value<int?> attentionSince = const Value.absent(),
@@ -779,6 +815,7 @@ class ImportBatchRow extends DataClass implements Insertable<ImportBatchRow> {
     landingFolder: landingFolder.present
         ? landingFolder.value
         : this.landingFolder,
+    cellularOk: cellularOk ?? this.cellularOk,
     state: state ?? this.state,
     reason: reason.present ? reason.value : this.reason,
     attentionSince: attentionSince.present
@@ -803,6 +840,9 @@ class ImportBatchRow extends DataClass implements Insertable<ImportBatchRow> {
       landingFolder: data.landingFolder.present
           ? data.landingFolder.value
           : this.landingFolder,
+      cellularOk: data.cellularOk.present
+          ? data.cellularOk.value
+          : this.cellularOk,
       state: data.state.present ? data.state.value : this.state,
       reason: data.reason.present ? data.reason.value : this.reason,
       attentionSince: data.attentionSince.present
@@ -824,6 +864,7 @@ class ImportBatchRow extends DataClass implements Insertable<ImportBatchRow> {
           ..write('albumRole: $albumRole, ')
           ..write('albumAck: $albumAck, ')
           ..write('landingFolder: $landingFolder, ')
+          ..write('cellularOk: $cellularOk, ')
           ..write('state: $state, ')
           ..write('reason: $reason, ')
           ..write('attentionSince: $attentionSince')
@@ -843,6 +884,7 @@ class ImportBatchRow extends DataClass implements Insertable<ImportBatchRow> {
     albumRole,
     albumAck,
     landingFolder,
+    cellularOk,
     state,
     reason,
     attentionSince,
@@ -861,6 +903,7 @@ class ImportBatchRow extends DataClass implements Insertable<ImportBatchRow> {
           other.albumRole == this.albumRole &&
           other.albumAck == this.albumAck &&
           other.landingFolder == this.landingFolder &&
+          other.cellularOk == this.cellularOk &&
           other.state == this.state &&
           other.reason == this.reason &&
           other.attentionSince == this.attentionSince);
@@ -877,6 +920,7 @@ class ImportBatchesCompanion extends UpdateCompanion<ImportBatchRow> {
   final Value<String?> albumRole;
   final Value<String?> albumAck;
   final Value<String?> landingFolder;
+  final Value<bool> cellularOk;
   final Value<String> state;
   final Value<String?> reason;
   final Value<int?> attentionSince;
@@ -892,6 +936,7 @@ class ImportBatchesCompanion extends UpdateCompanion<ImportBatchRow> {
     this.albumRole = const Value.absent(),
     this.albumAck = const Value.absent(),
     this.landingFolder = const Value.absent(),
+    this.cellularOk = const Value.absent(),
     this.state = const Value.absent(),
     this.reason = const Value.absent(),
     this.attentionSince = const Value.absent(),
@@ -908,6 +953,7 @@ class ImportBatchesCompanion extends UpdateCompanion<ImportBatchRow> {
     this.albumRole = const Value.absent(),
     this.albumAck = const Value.absent(),
     this.landingFolder = const Value.absent(),
+    this.cellularOk = const Value.absent(),
     this.state = const Value.absent(),
     this.reason = const Value.absent(),
     this.attentionSince = const Value.absent(),
@@ -928,6 +974,7 @@ class ImportBatchesCompanion extends UpdateCompanion<ImportBatchRow> {
     Expression<String>? albumRole,
     Expression<String>? albumAck,
     Expression<String>? landingFolder,
+    Expression<bool>? cellularOk,
     Expression<String>? state,
     Expression<String>? reason,
     Expression<int>? attentionSince,
@@ -944,6 +991,7 @@ class ImportBatchesCompanion extends UpdateCompanion<ImportBatchRow> {
       if (albumRole != null) 'album_role': albumRole,
       if (albumAck != null) 'album_ack': albumAck,
       if (landingFolder != null) 'landing_folder': landingFolder,
+      if (cellularOk != null) 'cellular_ok': cellularOk,
       if (state != null) 'state': state,
       if (reason != null) 'reason': reason,
       if (attentionSince != null) 'attention_since': attentionSince,
@@ -962,6 +1010,7 @@ class ImportBatchesCompanion extends UpdateCompanion<ImportBatchRow> {
     Value<String?>? albumRole,
     Value<String?>? albumAck,
     Value<String?>? landingFolder,
+    Value<bool>? cellularOk,
     Value<String>? state,
     Value<String?>? reason,
     Value<int?>? attentionSince,
@@ -978,6 +1027,7 @@ class ImportBatchesCompanion extends UpdateCompanion<ImportBatchRow> {
       albumRole: albumRole ?? this.albumRole,
       albumAck: albumAck ?? this.albumAck,
       landingFolder: landingFolder ?? this.landingFolder,
+      cellularOk: cellularOk ?? this.cellularOk,
       state: state ?? this.state,
       reason: reason ?? this.reason,
       attentionSince: attentionSince ?? this.attentionSince,
@@ -1018,6 +1068,9 @@ class ImportBatchesCompanion extends UpdateCompanion<ImportBatchRow> {
     if (landingFolder.present) {
       map['landing_folder'] = Variable<String>(landingFolder.value);
     }
+    if (cellularOk.present) {
+      map['cellular_ok'] = Variable<bool>(cellularOk.value);
+    }
     if (state.present) {
       map['state'] = Variable<String>(state.value);
     }
@@ -1046,6 +1099,7 @@ class ImportBatchesCompanion extends UpdateCompanion<ImportBatchRow> {
           ..write('albumRole: $albumRole, ')
           ..write('albumAck: $albumAck, ')
           ..write('landingFolder: $landingFolder, ')
+          ..write('cellularOk: $cellularOk, ')
           ..write('state: $state, ')
           ..write('reason: $reason, ')
           ..write('attentionSince: $attentionSince, ')
@@ -3203,6 +3257,7 @@ typedef $$ImportBatchesTableCreateCompanionBuilder =
       Value<String?> albumRole,
       Value<String?> albumAck,
       Value<String?> landingFolder,
+      Value<bool> cellularOk,
       Value<String> state,
       Value<String?> reason,
       Value<int?> attentionSince,
@@ -3220,6 +3275,7 @@ typedef $$ImportBatchesTableUpdateCompanionBuilder =
       Value<String?> albumRole,
       Value<String?> albumAck,
       Value<String?> landingFolder,
+      Value<bool> cellularOk,
       Value<String> state,
       Value<String?> reason,
       Value<int?> attentionSince,
@@ -3282,6 +3338,11 @@ class $$ImportBatchesTableFilterComposer
 
   ColumnFilters<String> get landingFolder => $composableBuilder(
     column: $table.landingFolder,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<bool> get cellularOk => $composableBuilder(
+    column: $table.cellularOk,
     builder: (column) => ColumnFilters(column),
   );
 
@@ -3360,6 +3421,11 @@ class $$ImportBatchesTableOrderingComposer
     builder: (column) => ColumnOrderings(column),
   );
 
+  ColumnOrderings<bool> get cellularOk => $composableBuilder(
+    column: $table.cellularOk,
+    builder: (column) => ColumnOrderings(column),
+  );
+
   ColumnOrderings<String> get state => $composableBuilder(
     column: $table.state,
     builder: (column) => ColumnOrderings(column),
@@ -3418,6 +3484,11 @@ class $$ImportBatchesTableAnnotationComposer
 
   GeneratedColumn<String> get landingFolder => $composableBuilder(
     column: $table.landingFolder,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<bool> get cellularOk => $composableBuilder(
+    column: $table.cellularOk,
     builder: (column) => column,
   );
 
@@ -3480,6 +3551,7 @@ class $$ImportBatchesTableTableManager
                 Value<String?> albumRole = const Value.absent(),
                 Value<String?> albumAck = const Value.absent(),
                 Value<String?> landingFolder = const Value.absent(),
+                Value<bool> cellularOk = const Value.absent(),
                 Value<String> state = const Value.absent(),
                 Value<String?> reason = const Value.absent(),
                 Value<int?> attentionSince = const Value.absent(),
@@ -3495,6 +3567,7 @@ class $$ImportBatchesTableTableManager
                 albumRole: albumRole,
                 albumAck: albumAck,
                 landingFolder: landingFolder,
+                cellularOk: cellularOk,
                 state: state,
                 reason: reason,
                 attentionSince: attentionSince,
@@ -3512,6 +3585,7 @@ class $$ImportBatchesTableTableManager
                 Value<String?> albumRole = const Value.absent(),
                 Value<String?> albumAck = const Value.absent(),
                 Value<String?> landingFolder = const Value.absent(),
+                Value<bool> cellularOk = const Value.absent(),
                 Value<String> state = const Value.absent(),
                 Value<String?> reason = const Value.absent(),
                 Value<int?> attentionSince = const Value.absent(),
@@ -3527,6 +3601,7 @@ class $$ImportBatchesTableTableManager
                 albumRole: albumRole,
                 albumAck: albumAck,
                 landingFolder: landingFolder,
+                cellularOk: cellularOk,
                 state: state,
                 reason: reason,
                 attentionSince: attentionSince,

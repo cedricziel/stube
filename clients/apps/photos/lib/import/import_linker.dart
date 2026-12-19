@@ -128,17 +128,28 @@ final class _Run {
   StepIdentity identity;
 
   ImportQueue get queue => linker.queue;
-  FilesLinks get files => linker.files;
+
+  // Every read of Files this run makes (each page of a listing, each node)
+  // asks the gate again first; a denial ends the run with nothing held,
+  // renamed or written. The create itself is gated by its claim.
+  late final FilesLinks files = _GatedFiles(linker.files, () async {
+    final reason = await queue.sendBlockFor(item.batchId);
+    if (reason != null) throw SendDenied(reason);
+  });
 
   static const _stale = LinkOutcome(LinkResult.stale);
 
   Future<LinkOutcome> start() async {
-    final planned = await _planGroupNames();
-    if (planned != null) return planned;
-    // Once the rename body has a key it is the body in play: the fail body was
-    // answered with a conflict that the rename resolves.
-    final rename = item.createKeyRename != null;
-    return _send(rename ? OnConflict.rename : OnConflict.fail);
+    try {
+      final planned = await _planGroupNames();
+      if (planned != null) return planned;
+      // Once the rename body has a key it is the body in play: the fail body
+      // was answered with a conflict that the rename resolves.
+      final rename = item.createKeyRename != null;
+      return await _send(rename ? OnConflict.rename : OnConflict.fail);
+    } on SendDenied catch (denied) {
+      return LinkOutcome(LinkResult.waiting, reason: denied.reason);
+    }
   }
 
   // A Live Photo's parts keep the same stem: when a name of the group is taken
@@ -460,5 +471,31 @@ final class _Run {
     return write == PlanWrite.applied
         ? LinkOutcome(LinkResult.waiting, reason: reason, retryAt: retryAt)
         : _stale;
+  }
+}
+
+// [FilesLinks] that runs [gate] before every read.
+final class _GatedFiles implements FilesLinks {
+  _GatedFiles(this._files, this._gate);
+
+  final FilesLinks _files;
+  final Future<void> Function() _gate;
+
+  @override
+  Future<LinkResponse> createFile(
+    CreateFileRequest request, {
+    required String idempotencyKey,
+  }) => _files.createFile(request, idempotencyKey: idempotencyKey);
+
+  @override
+  Future<LinkedNode?> node(String id) async {
+    await _gate();
+    return _files.node(id);
+  }
+
+  @override
+  Future<ChildrenPage> children(String folderId, {String? cursor}) async {
+    await _gate();
+    return _files.children(folderId, cursor: cursor);
   }
 }
