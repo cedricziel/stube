@@ -47,6 +47,10 @@ class FakeMediaStore implements MediaStoreBridge {
   /// The store cannot hand out the unredacted original.
   bool originalUnavailable = false;
   Object? readFailure;
+
+  /// Items whose reads fail, by media id.
+  final Set<int> failReadsOf = {};
+  final Map<int, int> _idOf = {};
   final Map<int, (Uint8List, int)> _open = {};
 
   @override
@@ -97,12 +101,16 @@ class FakeMediaStore implements MediaStoreBridge {
     if (listed.isEmpty || listed.single.version != version) {
       return const MediaStoreOpenVolumeChanged();
     }
-    if (originalUnavailable) return const MediaStoreOriginalUnavailable();
+    // Only an image can be handed out redacted; a video has no location to lose.
+    if (originalUnavailable && !video) {
+      return const MediaStoreOriginalUnavailable();
+    }
     final bytes = content['$volume/$mediaId'];
     if (bytes == null) throw StateError('no such item');
     final handle = opened.length + 1;
     opened.add(handle);
     _open[handle] = (bytes, 0);
+    _idOf[handle] = mediaId;
     return MediaStoreOpened(handle);
   }
 
@@ -110,6 +118,7 @@ class FakeMediaStore implements MediaStoreBridge {
   Future<Uint8List?> read(int handle, {required int max}) async {
     final failure = readFailure;
     if (failure != null) throw failure;
+    if (failReadsOf.contains(_idOf[handle])) throw StateError('read failed');
     final left = readsBeforeChange;
     if (left != null) {
       if (left <= 0) return null;
