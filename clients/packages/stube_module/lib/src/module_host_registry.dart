@@ -1,5 +1,6 @@
 import 'contract.dart';
 import 'contract_range.dart';
+import 'module_routes.dart';
 import 'ui_manifest.dart';
 
 /// How the app runs one enabled module (mobile-apps design D9).
@@ -71,6 +72,31 @@ class ModuleHostRegistry {
   List<ModuleHost> select(UiManifest manifest) => [
     for (final module in manifest.modules) _hostFor(module, manifest.contract),
   ];
+
+  /// Whether the module can take completed uploads at its module-relative
+  /// [path] in this app, so a share is only uploaded when someone will claim it.
+  ///
+  /// True only for an authorized, web-hosted module whose bundle declares a
+  /// contract range that starts at [uploadsContractVersion] (a bundle that
+  /// reads `Intent.uploads` says so) and whose manifest lists `/<module><path>`
+  /// as a share target. A compiled-in native module takes no claims.
+  bool acceptsUploads(UiManifest manifest, String moduleId, String path) {
+    final String route;
+    try {
+      route = appRoute(moduleId, path);
+    } on ArgumentError {
+      return false;
+    }
+    final qualified = route.substring('/app'.length);
+    for (final module in manifest.modules) {
+      if (module.id != moduleId) continue;
+      final host = _hostFor(module, manifest.contract);
+      return host is WebHost &&
+          contractStartsAt(host.bundle.contract, uploadsContractVersion) &&
+          module.surface.shareTargets.any((t) => t.route == qualified);
+    }
+    return false;
+  }
 
   ModuleHost _hostFor(UiModule module, String serverContract) {
     if (!module.authorized) return ForbiddenHost(module);

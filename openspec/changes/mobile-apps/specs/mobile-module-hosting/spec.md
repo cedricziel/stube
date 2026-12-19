@@ -30,6 +30,20 @@ For each module enabled for the household, the General app SHALL use a compiled-
 - **WHEN** `GET /api/v1/ui/manifest` answers 403 `urn:stube:problem:forbidden`
 - **THEN** web modules show the problem view and native modules keep working
 
+### Requirement: Support for completed uploads is known before uploading
+
+`ModuleHostRegistry.acceptsUploads(manifest, moduleId, path)` SHALL be true only for an authorized module the app hosts on the web whose bundle declares a contract range that starts at `^1.3` and whose manifest lists the module-qualified route as a share target, so that nothing is uploaded for a module that cannot take it.
+
+#### Scenario: A bundle that reads claims is accepted
+
+- **WHEN** Files declares `^1.3` and lists `/files/save` as a share target
+- **THEN** `acceptsUploads(manifest, 'files', '/save')` is true
+
+#### Scenario: Nothing to deliver to
+
+- **WHEN** a bundle declares `^1.2`, has no share target for the route, is not authorized or is a native module
+- **THEN** `acceptsUploads` is false and the app uploads nothing
+
 ### Requirement: Webview sessions come from the handoff, not from tokens
 
 `ModuleWebView` SHALL obtain a webview session by redeeming a single-use code from `POST /bff/handoff` through `GET /bff/handoff` in the webview, which sets the session cookie in the webview's own cookie store. The web session SHALL be a separate token family linked to the app's, so the app's refresh token is never shared. No token or session cookie value SHALL be available to JavaScript. Signing out SHALL clear the webview cookie store.

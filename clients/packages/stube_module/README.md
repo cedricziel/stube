@@ -295,6 +295,22 @@ shell and the Files bundle first):
   keeps that renderer equal to `HostPage.render` (`UPDATE_GOLDEN=1 flutter test
   test/host_page_test.dart` rewrites it).
 
+## Knowing a module takes completed uploads
+
+Web contract 1.3.0 adds `Intent.uploads` to a `share` intent: claims on files the
+app already uploaded, so a module need not receive the bytes again (mobile-apps
+amendment A17). Each claim is `{name, type, blake3, size, claimExpiresAt}` (an
+ISO 8601 UTC instant) and nothing else: no upload id, path, URI or byte. `files`
+stays for browser hosts. The webview host delivers `uploads` (task 24.3b.11).
+
+`ModuleHostRegistry(nativeModules).acceptsUploads(
+manifest, moduleId, path)` is true only for an authorized module that the app
+hosts on the web, whose bundle range starts at `^1.3` (a bundle that reads the
+claims says so) and whose manifest lists `/<moduleId><path>` as a share target
+route, such as `/files/save` for `/save`. A compiled-in native module takes none.
+Ask it, with the manifest of the active household, before anything is copied,
+hashed or uploaded.
+
 ## Confining a signed-in webview
 
 `ModuleWebViewNavigation` (`package:stube_module/webview_navigation.dart`, also
