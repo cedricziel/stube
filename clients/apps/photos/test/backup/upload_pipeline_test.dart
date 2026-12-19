@@ -27,7 +27,8 @@ import 'package:photos/backup/staged_copies.dart';
 import 'package:photos/backup/upload_pipeline.dart';
 import 'package:stube_api/stube_api.dart' show StubeClient;
 import 'package:stube_core/hashing.dart';
-import 'package:stube_core/stube_core.dart' show FilesBackupClient;
+import 'package:stube_core/stube_core.dart'
+    show FilesBackupClient, SharingClient;
 import 'package:stube_core/upload.dart';
 
 import '../../../../packages/stube_core/test/support/fake_upload_server.dart';
@@ -1104,14 +1105,14 @@ void main() {
 
     test('a_files_target_that_never_holds_the_claim_is_tried_three_times_and_gives_up', () async {
       final files = FakeFilesServer();
+      final session = StubeClient(
+        baseUrl: Uri.parse('https://home.example.org'),
+        bearerToken: () => 'tok',
+        httpClient: files.client,
+      );
       final target = FilesTarget(
-        files: FilesBackupClient(
-          StubeClient(
-            baseUrl: Uri.parse('https://home.example.org'),
-            bearerToken: () => 'tok',
-            httpClient: files.client,
-          ),
-        ),
+        files: FilesBackupClient(session),
+        sharing: SharingClient(session),
         ledger: ledger,
         deviceId: 'dev-1',
       );
