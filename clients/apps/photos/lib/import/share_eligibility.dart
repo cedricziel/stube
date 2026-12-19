@@ -1,5 +1,7 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
+
 import 'import_queue.dart';
 import 'staging_adoption.dart';
 import 'staging_area.dart';
@@ -396,7 +398,21 @@ enum Adoption {
 final class ShareGate {
   /// A gate for [area], asking [read]; [queue] is the handle of the same
   /// generation.
-  ShareGate({required this.read, required this.area, this.queue});
+  ShareGate({
+    required this.read,
+    required this.area,
+    this.queue,
+    @visibleForTesting this.afterFenceRead,
+    @visibleForTesting this.afterStaging,
+  });
+
+  /// Test hook: runs right after the gate read the queue's fence.
+  @visibleForTesting
+  final Future<void> Function()? afterFenceRead;
+
+  /// Test hook: runs between the staging call and the gate's look at the batch.
+  @visibleForTesting
+  final Future<void> Function()? afterStaging;
 
   /// Reads what the app knows now.
   final EligibilityReader read;
@@ -425,12 +441,29 @@ final class ShareGate {
     }
   }
 
-  // Whether this generation may still make or decide anything: this handle did
-  // not take the sign-out and the database fence (any handle) and epoch agree.
+  // Whether [q] is this area's own generation: the same server and account, the
+  // epoch the area was built with, and not closed for the sign-out. Read
+  // synchronously: a handle can move to another epoch (recoverAfterSignIn)
+  // between two awaits.
+  bool _sameGeneration(ImportQueue q) =>
+      q.scope == area.scope && q.epoch == area.epoch && !q.isClosing;
+
+  // Whether [q] may still make or decide anything for this area: it is the
+  // area's generation, and the database fence says so too. Checked on both
+  // sides of the awaited fence read, so a handle that recovered meanwhile (or
+  // took the sign-out) is not taken for live.
+  Future<bool> _liveQueue(ImportQueue q) async {
+    if (!_sameGeneration(q)) return false;
+    final fenced = await q.isFenced();
+    await afterFenceRead?.call();
+    return !fenced && _sameGeneration(q);
+  }
+
+  // Whether this generation may still make or decide anything. A gate without
+  // a queue (the share extension) has nothing to ask.
   Future<bool> _live() async {
     final q = queue;
-    if (q == null) return true;
-    return !q.isClosing && !await q.isFenced();
+    return q == null || await _liveQueue(q);
   }
 
   Future<EligibilityRead> _ask() async {
@@ -484,7 +517,22 @@ final class ShareGate {
       return const StageRefused(Ineligible.generationChanged);
     }
     if (result is ShareRefused) return StageFull(result.waiting);
-    final staged = (await area.batch(batchId))!;
+    final made = result as ShareStaged;
+    await afterStaging?.call();
+    // The batch this call made, as it stands now. Gone, decided already, or
+    // another instance of the id: not this call's to bind or delete.
+    final StagingBatch? staged;
+    try {
+      staged = await area.batch(batchId);
+    } on Object {
+      return const StageRefused(Ineligible.generationChanged);
+    }
+    if (staged == null ||
+        staged.manifest.phase != StagingPhase.unconfirmed ||
+        staged.manifest.createdAt.millisecondsSinceEpoch !=
+            made.createdAt?.millisecondsSinceEpoch) {
+      return const StageRefused(Ineligible.generationChanged);
+    }
     return Staged(
       StagedShare._(
         batchId,
@@ -493,7 +541,7 @@ final class ShareGate {
         area.epoch,
         staged.manifest.owner,
         staged.manifest.createdAt,
-        result as ShareStaged,
+        made,
       ),
     );
   }
@@ -602,13 +650,12 @@ final class ShareGate {
   /// handle is fenced is refused as [Adoption.stale] before anything is read,
   /// deleted or adopted.
   Future<Adoption> adopt(String batchId, ImportQueue queue) async {
-    if (queue.scope != area.scope ||
-        queue.epoch != area.epoch ||
-        queue.isClosing) {
-      return Adoption.stale;
-    }
+    if (!_sameGeneration(queue)) return Adoption.stale;
     final read = await _ask();
     return _exclusive(batchId, () async {
+      // The answer may have taken a while: the handle may have recovered onto
+      // another epoch since the first look.
+      if (!_sameGeneration(queue)) return Adoption.stale;
       final staged = await area.batch(batchId);
       if (staged == null) return Adoption.stale;
       final manifest = staged.manifest;
@@ -622,7 +669,7 @@ final class ShareGate {
       final scope = area.scope;
       // A queue that went away since the first look (the account signed out
       // through another handle) decides nothing.
-      if (await queue.isFenced()) return Adoption.stale;
+      if (!await _liveQueue(queue)) return Adoption.stale;
       if (read.signedOut.contains(scope)) {
         await area.deleteBatch(batchId);
         return Adoption.deleted;

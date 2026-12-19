@@ -283,7 +283,12 @@ final class ShareStaged extends StagingResult {
     required this.staged,
     required this.refused,
     required this.leftOut,
+    this.createdAt,
   });
+
+  /// When the instance this call created was created, so a caller can tell it
+  /// from a later batch with the same id.
+  final DateTime? createdAt;
 
   /// The batch holding the staged files.
   final String batchId;
@@ -881,6 +886,7 @@ final class StagingArea {
       staged: staged,
       refused: refused,
       leftOut: items.length - taken.length,
+      createdAt: batch.manifest.createdAt,
     );
   }
 
