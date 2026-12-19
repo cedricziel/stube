@@ -1,0 +1,469 @@
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:photos/photos_backup_status.dart';
+import 'package:photos/photos_backup_status_screen.dart';
+import 'package:stube_ui/stube_ui.dart';
+
+final _now = DateTime(2026, 4, 20, 14, 30);
+
+void main() {
+  late ValueNotifier<PhotosBackupStatus?> status;
+  late int retries;
+
+  setUp(() {
+    status = ValueNotifier(null);
+    retries = 0;
+  });
+
+  tearDown(() => status.dispose());
+
+  Future<void> show(WidgetTester tester, PhotosBackupStatus? first) async {
+    status.value = first;
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: StubeTheme.light(),
+        home: PhotosBackupStatusScreen(
+          status: status,
+          onRetryFailed: () => retries++,
+          now: () => _now,
+        ),
+      ),
+    );
+  }
+
+  final retry = find.byKey(const ValueKey('photos-backup-retry-failed'));
+
+  List<PhotosBackupWaitingItem> waiting(int n, PhotosBackupHold hold) => [
+    for (var i = 0; i < n; i++)
+      PhotosBackupWaitingItem(
+        id: 'w$i',
+        name: 'IMG_${1000 + i}.HEIC',
+        hold: hold,
+      ),
+  ];
+
+  group('state', () {
+    testWidgets('loading says what is awaited and shows nothing else', (
+      tester,
+    ) async {
+      await show(tester, null);
+
+      expect(find.byType(StubeLoading), findsOneWidget);
+      expect(find.text('Reading the backup state'), findsOneWidget);
+      expect(retry, findsNothing);
+    });
+
+    testWidgets('uploading_shows_12_of_40', (tester) async {
+      await show(
+        tester,
+        PhotosBackupStatus(
+          phase: PhotosBackupPhase.backingUp,
+          progress: const PhotosBackupProgress(
+            doneItems: 12,
+            totalItems: 40,
+            currentName: 'IMG_0412.MOV',
+            currentBytesSent: 3200000,
+            currentBytesTotal: 18000000,
+          ),
+          lastRun: _now.subtract(const Duration(days: 1, hours: 2)),
+        ),
+      );
+
+      expect(find.text('Backing up 12 of 40'), findsOneWidget);
+      expect(find.text('IMG_0412.MOV · 3.2 MB of 18.0 MB'), findsOneWidget);
+      expect(find.text('Last backup: yesterday at 12:30 PM'), findsOneWidget);
+      final bar = tester.widget<StubeProgressRow>(
+        find.byType(StubeProgressRow),
+      );
+      expect((bar.done, bar.total, bar.percentage), (12, 40, '30%'));
+      expect(retry, findsNothing);
+      expect(find.byType(StubeMessageBlock), findsNothing);
+    });
+
+    testWidgets('progress updates in place when the state changes', (
+      tester,
+    ) async {
+      PhotosBackupStatus at(int done) => PhotosBackupStatus(
+        phase: PhotosBackupPhase.backingUp,
+        progress: PhotosBackupProgress(doneItems: done, totalItems: 40),
+      );
+      await show(tester, at(12));
+
+      status.value = at(13);
+      await tester.pump();
+
+      expect(find.text('Backing up 13 of 40'), findsOneWidget);
+      expect(find.text('Backing up 12 of 40'), findsNothing);
+      // No bytes known: no byte line, and the bar stays.
+      expect(find.textContaining(' of 18'), findsNothing);
+    });
+
+    testWidgets('success is one quiet line', (tester) async {
+      await show(
+        tester,
+        PhotosBackupStatus(
+          phase: PhotosBackupPhase.upToDate,
+          lastRun: _now.subtract(const Duration(minutes: 5)),
+        ),
+      );
+
+      expect(find.text('Backup is up to date'), findsOneWidget);
+      expect(find.text('Last backup: 5 min ago'), findsOneWidget);
+      expect(retry, findsNothing);
+      expect(find.byType(StubeMessageBlock), findsNothing);
+      expect(find.byType(StubeProgressRow), findsNothing);
+      expect(find.textContaining('Failed'), findsNothing);
+      expect(find.textContaining('Not backed up'), findsNothing);
+      expect(find.textContaining('server'), findsNothing);
+      expect(find.byType(TextButton), findsNothing);
+      expect(find.byType(FilledButton), findsNothing);
+    });
+
+    testWidgets('a backup that never ran says no time', (tester) async {
+      await show(tester, PhotosBackupStatus(phase: PhotosBackupPhase.upToDate));
+
+      expect(find.textContaining('Last backup'), findsNothing);
+    });
+
+    testWidgets('processing on the server shows only when something is', (
+      tester,
+    ) async {
+      await show(
+        tester,
+        PhotosBackupStatus(
+          phase: PhotosBackupPhase.upToDate,
+          serverProcessing: 7,
+        ),
+      );
+      expect(find.text('Processing on the server: 7 items'), findsOneWidget);
+
+      status.value = PhotosBackupStatus(
+        phase: PhotosBackupPhase.upToDate,
+        serverProcessing: 1,
+      );
+      await tester.pump();
+      expect(find.text('Processing on the server: 1 item'), findsOneWidget);
+
+      status.value = PhotosBackupStatus(phase: PhotosBackupPhase.upToDate);
+      await tester.pump();
+      expect(find.textContaining('Processing'), findsNothing);
+    });
+  });
+
+  group('waiting and paused', () {
+    testWidgets('waiting_for_wifi_shows_reason', (tester) async {
+      await show(
+        tester,
+        PhotosBackupStatus(
+          phase: PhotosBackupPhase.waiting,
+          hold: PhotosBackupHold.waitingForWifi,
+          waitingCount: 5,
+          waiting: waiting(5, PhotosBackupHold.waitingForWifi),
+        ),
+      );
+
+      expect(find.text('Waiting for Wi-Fi'), findsWidgets);
+      expect(find.text('5 items waiting'), findsOneWidget);
+      expect(
+        find.byType(StubeMessageBlock),
+        findsNothing,
+        reason: 'a wait that passes by itself is not an alarm',
+      );
+      expect(retry, findsNothing);
+    });
+
+    testWidgets('a pause only the person can end is an error with its words', (
+      tester,
+    ) async {
+      for (final hold in PhotosBackupHold.values.where((h) => h.needsPerson)) {
+        await show(
+          tester,
+          PhotosBackupStatus(phase: PhotosBackupPhase.paused, hold: hold),
+        );
+        final block = tester.widget<StubeMessageBlock>(
+          find.byType(StubeMessageBlock),
+        );
+        expect(block.isError, isTrue, reason: '$hold');
+        expect(block.message, hold.message);
+      }
+      expect(
+        PhotosBackupHold.signInRequired.message,
+        'Sign in to continue backup',
+      );
+    });
+
+    testWidgets('every self-clearing hold is a plain sentence, not an error', (
+      tester,
+    ) async {
+      for (final hold in PhotosBackupHold.values.where((h) => !h.needsPerson)) {
+        await show(
+          tester,
+          PhotosBackupStatus(phase: PhotosBackupPhase.waiting, hold: hold),
+        );
+        expect(find.text(hold.message), findsOneWidget, reason: '$hold');
+        expect(find.byType(StubeMessageBlock), findsNothing, reason: '$hold');
+      }
+    });
+
+    testWidgets('not_backed_up_lists_waiting_items', (tester) async {
+      await show(
+        tester,
+        PhotosBackupStatus(
+          phase: PhotosBackupPhase.waiting,
+          hold: PhotosBackupHold.waitingForWifi,
+          waiting: waiting(5, PhotosBackupHold.waitingForWifi),
+        ),
+      );
+
+      expect(find.text('Not backed up (5)'), findsOneWidget);
+      for (var i = 0; i < 5; i++) {
+        expect(
+          find.descendant(
+            of: find.byKey(ValueKey('photos-backup-waiting-w$i')),
+            matching: find.text('Waiting for Wi-Fi'),
+          ),
+          findsOneWidget,
+        );
+        expect(find.text('IMG_${1000 + i}.HEIC'), findsOneWidget);
+      }
+      expect(
+        find.byKey(const ValueKey('photos-backup-waiting-more')),
+        findsNothing,
+      );
+    });
+
+    testWidgets('a long waiting list is cut and says how many more', (
+      tester,
+    ) async {
+      await show(
+        tester,
+        PhotosBackupStatus(
+          phase: PhotosBackupPhase.waiting,
+          hold: PhotosBackupHold.offline,
+          waitingCount: 4000,
+          waiting: waiting(
+            photosBackupListLimit + 10,
+            PhotosBackupHold.offline,
+          ),
+        ),
+      );
+
+      expect(find.text('Not backed up (4000)'), findsOneWidget);
+      await tester.scrollUntilVisible(
+        find.byKey(const ValueKey('photos-backup-waiting-more')),
+        500,
+        scrollable: find.byType(Scrollable).first,
+      );
+      expect(find.text('and 3950 items more'), findsOneWidget);
+    });
+
+    testWidgets('items that wait for different reasons each say theirs', (
+      tester,
+    ) async {
+      await show(
+        tester,
+        PhotosBackupStatus(
+          phase: PhotosBackupPhase.waiting,
+          hold: PhotosBackupHold.batterySaver,
+          waiting: [
+            const PhotosBackupWaitingItem(
+              id: 'a',
+              name: 'A.jpg',
+              hold: PhotosBackupHold.batterySaver,
+            ),
+            const PhotosBackupWaitingItem(
+              id: 'b',
+              name: 'B.mov',
+              hold: PhotosBackupHold.waitingForCharger,
+            ),
+          ],
+        ),
+      );
+
+      expect(
+        find.descendant(
+          of: find.byKey(const ValueKey('photos-backup-waiting-b')),
+          matching: find.text('Waiting for the charger'),
+        ),
+        findsOneWidget,
+      );
+    });
+  });
+
+  group('failed items', () {
+    final failed = [
+      const PhotosBackupFailedItem(
+        id: 'f1',
+        name: 'IMG_0001.HEIC',
+        reason: 'The photo could not be read',
+      ),
+      const PhotosBackupFailedItem(
+        id: 'f2',
+        name: 'IMG_0002.HEIC',
+        reason: 'The photo could not be read',
+      ),
+      const PhotosBackupFailedItem(
+        id: 'f3',
+        name: 'IMG_0003.MOV',
+        reason: 'The file is too large for the server',
+      ),
+    ];
+
+    testWidgets('failed_items_list_reason_and_retry_requeues', (tester) async {
+      await show(
+        tester,
+        PhotosBackupStatus(phase: PhotosBackupPhase.upToDate, failed: failed),
+      );
+
+      expect(find.text('Failed (3)'), findsOneWidget);
+      for (final item in failed) {
+        final row = find.byKey(ValueKey('photos-backup-failed-${item.id}'));
+        expect(
+          find.descendant(of: row, matching: find.text(item.name)),
+          findsOneWidget,
+        );
+        expect(
+          find.descendant(of: row, matching: find.text(item.reason)),
+          findsOneWidget,
+        );
+      }
+      expect(retries, 0);
+
+      await tester.tap(retry);
+      await tester.pump();
+
+      expect(retries, 1);
+    });
+
+    testWidgets('while retrying the action cannot be asked again', (
+      tester,
+    ) async {
+      await show(
+        tester,
+        PhotosBackupStatus(
+          phase: PhotosBackupPhase.backingUp,
+          progress: const PhotosBackupProgress(doneItems: 0, totalItems: 3),
+          failed: failed,
+          retryingFailed: true,
+        ),
+      );
+
+      expect(find.text('Retrying…'), findsOneWidget);
+      expect(tester.widget<TextButton>(retry).onPressed, isNull);
+      await tester.tap(retry, warnIfMissed: false);
+      expect(retries, 0);
+    });
+
+    testWidgets('the failures go away when the state no longer has them', (
+      tester,
+    ) async {
+      await show(
+        tester,
+        PhotosBackupStatus(phase: PhotosBackupPhase.upToDate, failed: failed),
+      );
+
+      status.value = PhotosBackupStatus(phase: PhotosBackupPhase.upToDate);
+      await tester.pump();
+
+      expect(find.textContaining('Failed'), findsNothing);
+      expect(retry, findsNothing);
+    });
+  });
+
+  group('layout and semantics', () {
+    testWidgets(
+      'a small screen at a large text size scrolls without overflow',
+      (tester) async {
+        tester.view.physicalSize = const Size(320, 480);
+        tester.view.devicePixelRatio = 1;
+        tester.platformDispatcher.textScaleFactorTestValue = 2;
+        addTearDown(tester.view.reset);
+        addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+        await show(
+          tester,
+          PhotosBackupStatus(
+            phase: PhotosBackupPhase.paused,
+            hold: PhotosBackupHold.accessRequired,
+            lastRun: _now.subtract(const Duration(days: 9)),
+            serverProcessing: 3,
+            waiting: waiting(4, PhotosBackupHold.accessRequired),
+            failed: const [
+              PhotosBackupFailedItem(
+                id: 'f1',
+                name: 'A_very_long_file_name_for_a_photo.HEIC',
+                reason: 'The photo could not be read',
+              ),
+            ],
+          ),
+        );
+
+        // Everything on the page is reachable, in order: the retry button, then the list.
+        for (final target in [
+          find.byKey(const ValueKey('photos-backup-retry-failed')),
+          find.text('Not backed up (4)'),
+        ]) {
+          await tester.scrollUntilVisible(
+            target,
+            200,
+            scrollable: find.byType(Scrollable).first,
+          );
+          expect(tester.takeException(), isNull);
+        }
+      },
+    );
+
+    testWidgets('the progress is one labelled node with its percentage', (
+      tester,
+    ) async {
+      final handle = tester.ensureSemantics();
+      await show(
+        tester,
+        PhotosBackupStatus(
+          phase: PhotosBackupPhase.backingUp,
+          progress: const PhotosBackupProgress(doneItems: 12, totalItems: 40),
+        ),
+      );
+
+      expect(
+        tester.getSemantics(find.byType(StubeProgressRow)),
+        matchesSemantics(label: 'Backing up', value: '30%'),
+      );
+      handle.dispose();
+    });
+  });
+
+  group('the status value', () {
+    test('a run in progress has progress and a wait names its reason', () {
+      expect(
+        () => PhotosBackupStatus(phase: PhotosBackupPhase.backingUp),
+        throwsA(isA<AssertionError>()),
+      );
+      expect(
+        () => PhotosBackupStatus(phase: PhotosBackupPhase.waiting),
+        throwsA(isA<AssertionError>()),
+      );
+      expect(
+        () => PhotosBackupStatus(phase: PhotosBackupPhase.paused),
+        throwsA(isA<AssertionError>()),
+      );
+    });
+
+    test('the listed items are part of the waiting ones', () {
+      expect(
+        () => PhotosBackupStatus(
+          phase: PhotosBackupPhase.upToDate,
+          waitingCount: 1,
+          waiting: waiting(2, PhotosBackupHold.offline),
+        ),
+        throwsA(isA<AssertionError>()),
+      );
+      expect(
+        PhotosBackupStatus(
+          phase: PhotosBackupPhase.upToDate,
+          waiting: waiting(2, PhotosBackupHold.offline),
+        ).waitingCount,
+        2,
+      );
+    });
+  });
+}

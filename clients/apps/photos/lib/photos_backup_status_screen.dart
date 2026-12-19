@@ -1,0 +1,305 @@
+import 'package:flutter/foundation.dart' show ValueListenable;
+import 'package:material_ui/material_ui.dart';
+import 'package:stube_ui/stube_ui.dart';
+
+import 'photos_backup_status.dart';
+
+/// How many waiting items the "Not backed up" list shows before it says how many more there are
+/// (the caller decides how many it passes; this is the most the screen lays out).
+const photosBackupListLimit = 50;
+
+/// The Photos app's backup screen (mobile-apps 18.1): what the backup is doing, and only what
+/// the person can act on.
+///
+/// It reads [status] and calls [onRetryFailed]; it owns no ledger, run, schedule or route, so
+/// the caller decides where it appears and what "Retry failed" does. A null status is the first
+/// read still under way. When everything is backed up it says so in one quiet line: no banner,
+/// no button, no list.
+class PhotosBackupStatusScreen extends StatelessWidget {
+  /// Creates the screen. [now] is the clock the "last backup" words are measured against.
+  const PhotosBackupStatusScreen({
+    required this.status,
+    required this.onRetryFailed,
+    this.now = DateTime.now,
+    super.key,
+  });
+
+  /// The state to show; null while it is first read.
+  final ValueListenable<PhotosBackupStatus?> status;
+
+  /// The person asked to try the failed items again.
+  final VoidCallback onRetryFailed;
+
+  /// The current time.
+  final DateTime Function() now;
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    appBar: AppBar(title: const Text('Backup')),
+    body: SafeArea(
+      child: ValueListenableBuilder<PhotosBackupStatus?>(
+        valueListenable: status,
+        builder: (context, value, _) => value == null
+            ? const StubeLoading(label: 'Reading the backup state')
+            : _Body(status: value, onRetryFailed: onRetryFailed, now: now),
+      ),
+    ),
+  );
+}
+
+class _Body extends StatelessWidget {
+  const _Body({
+    required this.status,
+    required this.onRetryFailed,
+    required this.now,
+  });
+
+  final PhotosBackupStatus status;
+  final VoidCallback onRetryFailed;
+  final DateTime Function() now;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = Theme.of(context).extension<StubeTokens>()!;
+    final style = Theme.of(context).textTheme;
+    final scheme = Theme.of(context).colorScheme;
+    final shown = status.waiting.length > photosBackupListLimit
+        ? status.waiting.sublist(0, photosBackupListLimit)
+        : status.waiting;
+    final more = status.waitingCount - shown.length;
+    return Center(
+      child: ConstrainedBox(
+        constraints: BoxConstraints(maxWidth: tokens.breakpointCompact),
+        child: CustomScrollView(
+          slivers: <Widget>[
+            SliverPadding(
+              padding: EdgeInsets.all(tokens.space4),
+              sliver: SliverList.list(
+                children: <Widget>[
+                  _Headline(status: status, now: now),
+                  if (status.phase == PhotosBackupPhase.backingUp)
+                    _Progress(progress: status.progress!),
+                  if (status.serverProcessing > 0) ...<Widget>[
+                    SizedBox(height: tokens.space3),
+                    StubeMessageBlock.info(
+                      message:
+                          'Processing on the server: '
+                          '${_items(status.serverProcessing)}',
+                    ),
+                  ],
+                ],
+              ),
+            ),
+            if (status.failed.isNotEmpty) ...<Widget>[
+              SliverPadding(
+                padding: EdgeInsets.symmetric(horizontal: tokens.space4),
+                sliver: SliverToBoxAdapter(
+                  child: _SectionHeader(
+                    title: 'Failed (${status.failed.length})',
+                    action: TextButton(
+                      key: const ValueKey('photos-backup-retry-failed'),
+                      onPressed: status.retryingFailed ? null : onRetryFailed,
+                      child: Text(
+                        status.retryingFailed ? 'Retrying…' : 'Retry failed',
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+              SliverList.builder(
+                itemCount: status.failed.length,
+                itemBuilder: (context, i) {
+                  final item = status.failed[i];
+                  return ListTile(
+                    key: ValueKey('photos-backup-failed-${item.id}'),
+                    title: Text(item.name),
+                    subtitle: Text(
+                      item.reason,
+                      style: style.bodyMedium?.copyWith(color: scheme.error),
+                    ),
+                  );
+                },
+              ),
+            ],
+            if (status.waitingCount > 0) ...<Widget>[
+              SliverPadding(
+                padding: EdgeInsets.symmetric(horizontal: tokens.space4),
+                sliver: SliverToBoxAdapter(
+                  child: _SectionHeader(
+                    title: 'Not backed up (${status.waitingCount})',
+                  ),
+                ),
+              ),
+              SliverList.builder(
+                itemCount: shown.length,
+                itemBuilder: (context, i) {
+                  final item = shown[i];
+                  return ListTile(
+                    key: ValueKey('photos-backup-waiting-${item.id}'),
+                    title: Text(item.name),
+                    subtitle: Text(item.hold.message),
+                  );
+                },
+              ),
+              if (more > 0)
+                SliverPadding(
+                  padding: EdgeInsets.all(tokens.space4),
+                  sliver: SliverToBoxAdapter(
+                    child: Text(
+                      'and ${_items(more)} more',
+                      key: const ValueKey('photos-backup-waiting-more'),
+                      style: style.bodyMedium?.copyWith(
+                        color: scheme.onSurfaceVariant,
+                      ),
+                    ),
+                  ),
+                ),
+            ],
+            SliverPadding(padding: EdgeInsets.only(bottom: tokens.space6)),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _Headline extends StatelessWidget {
+  const _Headline({required this.status, required this.now});
+
+  final PhotosBackupStatus status;
+  final DateTime Function() now;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = Theme.of(context).extension<StubeTokens>()!;
+    final style = Theme.of(context).textTheme;
+    final scheme = Theme.of(context).colorScheme;
+    final hold = status.hold;
+    final lastRun = status.lastRun;
+    final Widget lead = switch (status.phase) {
+      PhotosBackupPhase.upToDate => Text(
+        'Backup is up to date',
+        style: style.titleMedium,
+      ),
+      PhotosBackupPhase.backingUp => Text(
+        'Backing up ${status.progress!.doneItems} of '
+        '${status.progress!.totalItems}',
+        style: style.titleMedium,
+      ),
+      PhotosBackupPhase.waiting || PhotosBackupPhase.paused =>
+        hold!.needsPerson
+            ? StubeMessageBlock.error(message: hold.message)
+            : Text(hold.message, style: style.titleMedium),
+    };
+    final held =
+        status.phase == PhotosBackupPhase.waiting ||
+        status.phase == PhotosBackupPhase.paused;
+    return Semantics(
+      container: true,
+      liveRegion: status.phase != PhotosBackupPhase.backingUp,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          lead,
+          if (held && status.waitingCount > 0) ...<Widget>[
+            SizedBox(height: tokens.space1),
+            Text(
+              '${_items(status.waitingCount)} waiting',
+              style: style.bodyMedium?.copyWith(color: scheme.onSurfaceVariant),
+            ),
+          ],
+          if (lastRun != null) ...<Widget>[
+            SizedBox(height: tokens.space1),
+            Text(
+              'Last backup: ${_lastRun(context, lastRun, now())}',
+              style: style.bodySmall?.copyWith(color: scheme.onSurfaceVariant),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+class _Progress extends StatelessWidget {
+  const _Progress({required this.progress});
+
+  final PhotosBackupProgress progress;
+
+  @override
+  Widget build(BuildContext context) {
+    final sent = progress.currentBytesSent;
+    final total = progress.currentBytesTotal;
+    final name = progress.currentName;
+    final bytes = sent == null || total == null
+        ? null
+        : '${_bytes(sent)} of ${_bytes(total)}';
+    final detail = [?name, ?bytes].join(' · ');
+    return Padding(
+      padding: EdgeInsets.only(
+        top: Theme.of(context).extension<StubeTokens>()!.space3,
+      ),
+      child: StubeProgressRow(
+        label: 'Backing up',
+        done: progress.doneItems,
+        total: progress.totalItems,
+        detail: detail.isEmpty ? null : detail,
+      ),
+    );
+  }
+}
+
+class _SectionHeader extends StatelessWidget {
+  const _SectionHeader({required this.title, this.action});
+
+  final String title;
+  final Widget? action;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = Theme.of(context).extension<StubeTokens>()!;
+    return Padding(
+      padding: EdgeInsets.only(top: tokens.space4),
+      child: Wrap(
+        alignment: WrapAlignment.spaceBetween,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: <Widget>[
+          Semantics(
+            header: true,
+            child: Text(title, style: Theme.of(context).textTheme.titleSmall),
+          ),
+          ?action,
+        ],
+      ),
+    );
+  }
+}
+
+String _items(int n) => n == 1 ? '1 item' : '$n items';
+
+String _bytes(int n) {
+  if (n < 1000) return '$n B';
+  const units = ['kB', 'MB', 'GB', 'TB'];
+  var value = n / 1000;
+  var unit = 0;
+  while (value >= 1000 && unit < units.length - 1) {
+    value /= 1000;
+    unit++;
+  }
+  return '${value >= 100 ? value.round() : value.toStringAsFixed(1)} ${units[unit]}';
+}
+
+String _lastRun(BuildContext context, DateTime at, DateTime now) {
+  final l10n = MaterialLocalizations.of(context);
+  final gap = now.difference(at);
+  if (gap < const Duration(minutes: 1)) return 'just now';
+  if (gap < const Duration(hours: 1)) return '${gap.inMinutes} min ago';
+  final time = l10n.formatTimeOfDay(TimeOfDay.fromDateTime(at));
+  final today = DateTime(now.year, now.month, now.day);
+  final day = DateTime(at.year, at.month, at.day);
+  return switch (today.difference(day).inDays) {
+    0 => 'today at $time',
+    1 => 'yesterday at $time',
+    _ => '${l10n.formatMediumDate(at)} at $time',
+  };
+}
