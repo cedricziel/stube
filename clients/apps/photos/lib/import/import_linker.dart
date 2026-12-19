@@ -142,16 +142,16 @@ final class _Run {
   }
 
   // A Live Photo's parts keep the same stem: when a name of the group is taken
-  // in the landing folder, every part takes the same ` (n)` suffix, decided
-  // once, before the first part is sent (D9). A part that is already claimed
-  // fixes the names: a body is fixed once it is sent.
+  // in the landing folder, every unsent part (a held or failed one that will be
+  // retried included) takes the same ` (n)` suffix, decided once, before the
+  // first part is sent (D9). A part that is already claimed fixes the names: a
+  // body is fixed once it is sent. The names are committed together, and only
+  // if nothing the plan was made from changed while the folder was read.
   Future<LinkOutcome?> _planGroupNames() async {
     final groupId = item.groupId;
     if (groupId == null) return null;
-    final parts = await queue.groupItems(item.batchId, groupId);
-    if (parts.any((p) => p.createParent != null || p.fileId != null)) {
-      return null;
-    }
+    final snapshot = await queue.groupNameSnapshot(item.batchId, groupId);
+    if (snapshot == null) return null;
     // Nothing is read for a step that would not go: the claim says so first.
     final peek = await queue.claimStep(
       item.id,
@@ -175,13 +175,27 @@ final class _Run {
       return _retry('unavailable');
     }
     final renamed = sharedSuffixNames(
-      {for (final p in parts) p.id: p.displayName},
+      {for (final e in snapshot.parts.entries) e.key: e.value.displayName},
       {for (final c in children) c.name},
     );
     if (renamed == null) return null;
-    await queue.renameUnsentParts(renamed);
+    // A plan that is no longer the current one writes nothing and sends
+    // nothing; the next run plans again.
+    if (!await queue.commitGroupNames(snapshot, renamed)) return _stale;
     item = await queue.item(item.id) ?? item;
     return null;
+  }
+
+  // A conflict for a part of a Live Photo cannot be resolved by renaming that
+  // part alone: the stems would split. The part is held for the person; the
+  // others wait for the decision. A single item takes the next free name.
+  Future<LinkOutcome> _renameOrHold() async {
+    final groupId = item.groupId;
+    if (groupId != null) {
+      final parts = await queue.groupItems(item.batchId, groupId);
+      if (parts.length > 1) return _hold('name_conflict');
+    }
+    return _send(OnConflict.rename);
   }
 
   Future<LinkOutcome> _send(OnConflict mode) async {
@@ -295,7 +309,7 @@ final class _Run {
 
   // 409: what holds the name decides, and only a file is ever read.
   Future<LinkOutcome> _conflict(LinkConflict conflict) async {
-    if (conflict.isFolder) return _send(OnConflict.rename);
+    if (conflict.isFolder) return _renameOrHold();
     final gone = await _ineligible(OnConflict.fail);
     if (gone != null) return gone;
     final LinkedNode? node;
@@ -309,7 +323,7 @@ final class _Run {
     if (node != null && !node.isFolder && node.blake3 == blake3) {
       return _linked(node.id, existing: true);
     }
-    return _send(OnConflict.rename);
+    return _renameOrHold();
   }
 
   Future<LinkOutcome> _rejected(UploadFailure failure, OnConflict mode) async {
@@ -380,7 +394,7 @@ final class _Run {
     }
     final sameName = children.any((n) => n.name == item.displayName);
     if (sameName && mode == OnConflict.fail) {
-      return _send(OnConflict.rename);
+      return _renameOrHold();
     }
     return _hold('unconfirmed');
   }

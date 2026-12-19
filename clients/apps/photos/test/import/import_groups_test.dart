@@ -364,24 +364,23 @@ void main() {
       expect((await row('motion')).state, 'uploading');
     });
 
-    test('a_name_is_fixed_once_the_body_is_claimed_or_renamed', () async {
+    test('a_name_is_fixed_once_a_body_is_claimed', () async {
       await livePhoto(queue);
       await queue.database.customStatement(
         "UPDATE import_item SET create_parent = 'stube:files:folder:x' "
         "WHERE id = 'still'",
       );
+
+      expect(await queue.groupNameSnapshot('b1', 'g1'), isNull);
+    });
+
+    test('a_rename_body_in_play_fixes_every_name_of_the_group', () async {
+      await livePhoto(queue);
       await queue.database.customStatement(
         "UPDATE import_item SET create_key_rename = 'rk' WHERE id = 'motion'",
       );
 
-      final renamed = await queue.renameUnsentParts({
-        'still': 'IMG_1 (2).HEIC',
-        'motion': 'IMG_1 (2).MOV',
-      });
-
-      expect(renamed, isEmpty);
-      expect((await row('still')).displayName, 'IMG_1.HEIC');
-      expect((await row('motion')).displayName, 'IMG_1.MOV');
+      expect(await queue.groupNameSnapshot('b1', 'g1'), isNull);
     });
 
     test('a_retry_leaves_done_and_running_parts_alone', () async {

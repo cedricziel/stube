@@ -1,0 +1,516 @@
+import 'package:flutter_test/flutter_test.dart';
+import 'package:photos/import/import_groups.dart';
+import 'package:photos/import/import_linker.dart';
+import 'package:photos/import/import_planner.dart';
+import 'package:photos/import/import_queue.dart';
+import 'package:photos/import/import_uploader.dart';
+import 'package:photos/import/landing_folder.dart';
+
+import 'landing_support.dart';
+import 'link_support.dart';
+import 'planner_support.dart';
+import 'support.dart';
+import 'upload_support.dart';
+
+void main() {
+  late ImportQueue queue;
+  late FakeFilesLinks server;
+  late FakeServer library;
+  late FakeSource source;
+  late ImportLinker linker;
+  late ImportPlanner planner;
+  late ImportGroups groups;
+  var clock = DateTime.utc(2026, 4, 1, 12);
+  final stillBytes = bytesOf(81);
+  final motionBytes = bytesOf(82);
+  final stillHash = blake3Of(stillBytes);
+  final motionHash = blake3Of(motionBytes);
+
+  // A Live Photo of two staged items, not yet planned.
+  Future<void> stagePair(
+    String suffix, {
+    List<int>? still,
+    List<int>? motion,
+    String stem = 'IMG_1',
+  }) async {
+    for (final (part, ext, bytes) in [
+      ('still', 'HEIC', still ?? stillBytes),
+      ('motion', 'MOV', motion ?? motionBytes),
+    ]) {
+      final id = '$part$suffix';
+      source.files['$id.bin'] = bytes;
+      await queue.addItem(
+        id: id,
+        batchId: 'b1',
+        groupId: 'g$suffix',
+        part: part,
+        stagedName: '$id.bin',
+        displayName: '$stem.$ext',
+        mediaType: part == 'still' ? 'image/heic' : 'video/quicktime',
+        size: bytes.length,
+      );
+    }
+  }
+
+  // A pair in `linking` with its hashes.
+  Future<void> linkingPair({String stem = 'IMG_1'}) async {
+    await stagePair('', stem: stem);
+    for (final id in ['still', 'motion']) {
+      final bytes = id == 'still' ? stillBytes : motionBytes;
+      await queue.recordHash(id, blake3: blake3Of(bytes), size: bytes.length);
+      await queue.decide(
+        id,
+        ifCreateKey: (await queue.item(id))!.createKey,
+        state: 'linking',
+        reason: 'blob_present',
+      );
+    }
+  }
+
+  Future<ImportItemRow> row(String id) async => (await queue.item(id))!;
+
+  Future<void> sql(String statement) =>
+      queue.database.customStatement(statement);
+
+  setUp(() async {
+    clock = DateTime.utc(2026, 4, 1, 12);
+    queue = await openQueue(newKey: countingKeys());
+    server = FakeFilesLinks()..claims.addAll([stillHash, motionHash]);
+    library = FakeServer();
+    source = FakeSource();
+    planner = ImportPlanner(
+      queue: queue,
+      source: source,
+      library: library,
+      blobs: library,
+    );
+    final landingFiles = FakeFiles()
+      ..adopt(FakeFilesLinks.landing, 'Shared to Stube');
+    linker = ImportLinker(
+      queue: queue,
+      files: server,
+      landing: LandingFolders(
+        queue: queue,
+        files: landingFiles,
+        now: () => clock,
+      ),
+      now: () => clock,
+      jitter: () => 1,
+    );
+    groups = ImportGroups(queue);
+    await batch(queue);
+    await queue.recordLandingFolder(
+      owner: ada,
+      householdId: 'h1',
+      folderId: FakeFilesLinks.landing,
+      name: 'Shared to Stube',
+      now: t0,
+    );
+    await queue.useLandingFolder(
+      'b1',
+      folderId: FakeFilesLinks.landing,
+      verifiedAt: t0,
+    );
+  });
+  tearDown(() => queue.close());
+
+  group('a clip is never album work', () {
+    setUp(() => queue.changeAlbum('b1', albumId: 'alb1', albumRole: 'owner'));
+
+    test('a_library_hit_for_both_parts_adds_only_the_still', () async {
+      library.library[stillHash] = 'stube:photos:asset:s';
+      library.library[motionHash] = 'stube:photos:asset:m';
+      await stagePair('');
+
+      await planner.plan('b1');
+
+      expect((await row('still')).state, 'adding_to_album');
+      final motion = await row('motion');
+      expect((motion.state, motion.reason), ('done', 'in_library'));
+      expect(motion.assetId, 'stube:photos:asset:m');
+      expect(motion.albumAdded, isFalse);
+    });
+
+    test(
+      'a_library_hit_for_the_clip_alone_is_done_the_still_uploads',
+      () async {
+        library.library[motionHash] = 'stube:photos:asset:m';
+        await stagePair('');
+
+        await planner.plan('b1');
+
+        expect((await row('motion')).state, 'done');
+        expect((await row('still')).state, 'uploading');
+      },
+    );
+
+    test('no_item_is_album_work_that_the_album_add_never_names', () async {
+      library.library[stillHash] = 'stube:photos:asset:s';
+      library.library[motionHash] = 'stube:photos:asset:m';
+      await stagePair('');
+      await stagePair('2', still: bytesOf(5), motion: bytesOf(6));
+      library.library[blake3Of(bytesOf(6))] = 'stube:photos:asset:m2';
+
+      await planner.plan('b1');
+
+      final targets = {for (final i in await groups.albumTargets('b1')) i.id};
+      for (final i in await queue.items('b1')) {
+        if (i.state == 'adding_to_album' || i.state == 'waiting_asset') {
+          expect(targets, contains(i.id), reason: '${i.id} would be stuck');
+        }
+      }
+      expect((await row('motion2')).state, 'done');
+    });
+  });
+
+  group('a pair shared twice and a pair with a part that failed', () {
+    Future<void> allDone(List<String> ids) async {
+      for (final id in ids) {
+        await sql("UPDATE import_item SET state = 'done' WHERE id = '$id'");
+      }
+    }
+
+    Future<void> twice() async {
+      await stagePair('');
+      await stagePair('2', stem: 'IMG_1_copy');
+      await planner.plan('b1');
+    }
+
+    test('a_pair_shared_twice_is_left_out_whole_and_covered', () async {
+      await twice();
+      expect((await row('still2')).reason, 'duplicate');
+      expect((await row('motion2')).reason, 'duplicate');
+
+      // While the first is not done, the copy is not either: no false success.
+      var copy = await groups.status('b1', 'g2');
+      expect(copy.isDone, isFalse);
+      expect(copy.needsAttention, isFalse);
+
+      await allDone(['still', 'motion']);
+
+      copy = await groups.status('b1', 'g2');
+      expect(copy.isDone, isTrue);
+      expect(copy.isDuplicate, isTrue, reason: 'terminal, nothing lost');
+      expect(copy.needsAttention, isFalse);
+      expect((await groups.status('b1', 'g')).isDuplicate, isFalse);
+    });
+
+    test('a_pair_partly_a_copy_is_done_when_the_rest_is', () async {
+      await stagePair('');
+      await stagePair('2', motion: bytesOf(9));
+      await planner.plan('b1');
+      await allDone(['still', 'motion']);
+      expect((await row('still2')).state, 'skipped');
+      expect((await groups.status('b1', 'g2')).isDone, isFalse);
+
+      await allDone(['motion2']);
+
+      final status = await groups.status('b1', 'g2');
+      expect(status.isDone, isTrue);
+      expect(status.isDuplicate, isFalse, reason: 'its clip is its own');
+    });
+
+    test('a_copy_of_a_part_that_failed_is_not_covered', () async {
+      await twice();
+      await allDone(['motion']);
+      await sql("UPDATE import_item SET state = 'failed' WHERE id = 'still'");
+
+      final copy = await groups.status('b1', 'g2');
+
+      expect(copy.isDone, isFalse);
+      expect(copy.needsAttention, isTrue);
+    });
+
+    test('a_pair_with_an_oversize_part_is_not_done', () async {
+      await stagePair('');
+      await planner.plan('b1');
+      await allDone(['still']);
+      await sql(
+        "UPDATE import_item SET state = 'skipped', reason = 'too_large' "
+        "WHERE id = 'motion'",
+      );
+
+      final status = await groups.status('b1', 'g');
+
+      expect(status.isDone, isFalse);
+      expect(status.needsAttention, isTrue);
+      expect(status.isDuplicate, isFalse);
+    });
+
+    test('a_part_left_out_for_size_is_not_covered_by_an_equal_hash', () async {
+      await stagePair('');
+      await planner.plan('b1');
+      await allDone(['still']);
+      await sql(
+        "UPDATE import_item SET state = 'skipped', reason = 'too_large', "
+        "blake3 = '$stillHash' WHERE id = 'motion'",
+      );
+
+      final status = await groups.status('b1', 'g');
+
+      expect(status.isDone, isFalse);
+      expect(status.needsAttention, isTrue);
+    });
+
+    test('a_pair_with_a_held_or_failed_part_needs_attention', () async {
+      for (final state in ['held', 'failed']) {
+        await sql('DELETE FROM import_item');
+        await stagePair('');
+        await sql("UPDATE import_item SET state = 'done' WHERE id = 'still'");
+        await sql(
+          "UPDATE import_item SET state = '$state' WHERE id = 'motion'",
+        );
+
+        final status = await groups.status('b1', 'g');
+
+        expect((status.isDone, status.needsAttention), (false, true));
+      }
+    });
+
+    test('retry_leaves_a_skipped_part_alone', () async {
+      await twice();
+      final before = await row('still2');
+
+      expect(await queue.retryPart('still2'), isFalse);
+      expect(await groups.retry('b1', 'g2'), isEmpty);
+
+      expect(await row('still2'), before);
+    });
+  });
+
+  group('the names of a pair stay one stem', () {
+    test('a_held_clip_keeps_the_stem_of_the_still_it_waited_for', () async {
+      await linkingPair();
+      server.addFile('IMG_1.HEIC', blake3: blake3Of(bytesOf(99)));
+      await sql(
+        "UPDATE import_item SET state = 'held', reason = 'unreadable' "
+        "WHERE id = 'motion'",
+      );
+
+      expect((await linker.link('still')).result, LinkResult.linked);
+
+      expect(server.sent.single.body['name'], 'IMG_1 (2).HEIC');
+      expect((await row('motion')).displayName, 'IMG_1 (2).MOV');
+
+      // The clip is retried later and links under the same stem.
+      expect(await queue.retryPart('motion'), isTrue);
+      await sql("UPDATE import_item SET state = 'linking' WHERE id = 'motion'");
+      expect((await linker.link('motion')).result, LinkResult.linked);
+      expect(server.sent.last.body['name'], 'IMG_1 (2).MOV');
+    });
+
+    for (final (name, change) in <(String, Future<void> Function())>[
+      (
+        'a_part_restaged',
+        () async {
+          await queue.restage('motion', size: 9);
+        },
+      ),
+      (
+        'a_part_claimed',
+        () => queue.database.customStatement(
+          "UPDATE import_item SET create_parent = 'stube:files:folder:x' "
+          "WHERE id = 'motion'",
+        ),
+      ),
+      (
+        'a_name_changed',
+        () => queue.database.customStatement(
+          "UPDATE import_item SET display_name = 'IMG_9.MOV' "
+          "WHERE id = 'motion'",
+        ),
+      ),
+      (
+        'a_part_added',
+        () => queue.addItem(
+          id: 'extra',
+          batchId: 'b1',
+          groupId: 'g',
+          part: 'motion',
+          stagedName: 'extra.bin',
+          displayName: 'IMG_1.MOV',
+          mediaType: 'video/quicktime',
+          size: 3,
+        ),
+      ),
+      (
+        'the_batch_held',
+        () async {
+          await queue.holdBatch('b1', reason: 'access', now: t0);
+        },
+      ),
+      (
+        'the_folder_replaced',
+        () async {
+          await queue.recordLandingFolder(
+            owner: ada,
+            householdId: 'h1',
+            folderId: 'stube:files:folder:second',
+            name: 'Shared to Stube (2)',
+            now: t0,
+          );
+          await queue.useLandingFolder(
+            'b1',
+            folderId: 'stube:files:folder:second',
+            verifiedAt: t0,
+          );
+        },
+      ),
+    ]) {
+      test('a_plan_is_dropped_when_${name}_during_the_listing', () async {
+        await linkingPair();
+        server.addFile('IMG_1.HEIC', blake3: blake3Of(bytesOf(99)));
+        server.afterCall = (call) async {
+          if (call != 'children') return;
+          server.afterCall = null;
+          await change();
+        };
+        final before = {
+          for (final id in ['still', 'motion']) id: (await row(id)).displayName,
+        };
+
+        final out = await linker.link('motion');
+
+        expect(out.result, LinkResult.stale);
+        expect(server.sent, isEmpty, reason: 'nothing is sent on a stale plan');
+        expect((await row('still')).displayName, before['still']);
+        if (name != 'a_part_restaged' && name != 'a_name_changed') {
+          expect((await row('motion')).displayName, before['motion']);
+        }
+      });
+    }
+
+    test('a_conflict_after_the_listing_holds_instead_of_splitting', () async {
+      await linkingPair();
+      // The names are free when they are listed; the clip's name is taken a
+      // moment later.
+      server.afterListing = () async {
+        server.afterListing = null;
+        server.addFile('IMG_1.MOV', blake3: blake3Of(bytesOf(98)));
+      };
+
+      final out = await linker.link('motion');
+
+      expect((out.result, out.reason), (LinkResult.held, 'name_conflict'));
+      expect(server.sent, hasLength(1), reason: 'no rename body was sent');
+      expect(server.sent.single.body['on_conflict'], 'fail');
+      expect((await row('motion')).state, 'held');
+      // The still waits for the decision rather than going out alone.
+      final still = await linker.link('still');
+      expect(
+        (still.result, still.reason),
+        (LinkResult.waiting, 'name_conflict'),
+      );
+      expect(server.sent, hasLength(1));
+
+      // The person retries: both parts are planned again under one new stem.
+      expect(await queue.retryPart('motion'), isTrue);
+      expect((await linker.link('motion')).result, LinkResult.linked);
+      expect((await linker.link('still')).result, LinkResult.linked);
+      expect(server.sent.skip(1).map((s) => s.body['name']), [
+        'IMG_1 (2).MOV',
+        'IMG_1 (2).HEIC',
+      ]);
+    });
+
+    test('a_conflict_for_the_still_after_the_clip_linked_holds_it', () async {
+      await linkingPair();
+      expect((await linker.link('motion')).result, LinkResult.linked);
+      server.addFile('IMG_1.HEIC', blake3: blake3Of(bytesOf(97)));
+
+      final out = await linker.link('still');
+
+      expect((out.result, out.reason), (LinkResult.held, 'name_conflict'));
+      expect(server.sent, hasLength(2));
+      expect(server.sent.last.body['on_conflict'], 'fail');
+      expect((await row('motion')).displayName, 'IMG_1.MOV', reason: 'linked');
+    });
+
+    test('a_part_with_a_file_fixes_the_names_even_without_a_claim', () async {
+      await linkingPair();
+      expect(await queue.groupNameSnapshot('b1', 'g'), isNotNull);
+      await sql("UPDATE import_item SET file_id = 'f' WHERE id = 'motion'");
+
+      expect(await queue.groupNameSnapshot('b1', 'g'), isNull);
+    });
+
+    test('a_single_item_still_takes_the_next_free_name', () async {
+      await queue.addItem(
+        id: 'one',
+        batchId: 'b1',
+        part: 'single',
+        stagedName: 'one.bin',
+        displayName: 'IMG_1.HEIC',
+        mediaType: 'image/heic',
+        size: stillBytes.length,
+      );
+      await queue.recordHash('one', blake3: stillHash, size: stillBytes.length);
+      await queue.decide(
+        'one',
+        ifCreateKey: (await row('one')).createKey,
+        state: 'linking',
+      );
+      server.addFile('IMG_1.HEIC', blake3: blake3Of(bytesOf(96)));
+
+      expect((await linker.link('one')).result, LinkResult.linked);
+
+      expect(server.sent.last.body['on_conflict'], 'rename');
+    });
+  });
+
+  group('only the link is ordered, never the upload', () {
+    late FakeUploads uploads;
+    late ImportUploader uploader;
+
+    setUp(() {
+      uploads = FakeUploads(queue, onStored: server.claims.add);
+      uploader = ImportUploader(
+        queue: queue,
+        uploads: uploads,
+        sources: const NoSources(),
+        now: () => clock,
+        jitter: () => 1,
+      );
+    });
+
+    Future<void> uploadingPair() async {
+      await linkingPair();
+      await sql("UPDATE import_item SET state = 'uploading'");
+    }
+
+    test('a_still_uploads_while_the_clip_is_pending', () async {
+      await uploadingPair();
+
+      final out = await uploader.upload('still');
+
+      expect(out.step, UploadStep.uploaded);
+      expect((await row('still')).state, 'linking');
+      expect((await row('motion')).state, 'uploading');
+      // Only the link waits for the clip.
+      final link = await linker.link('still');
+      expect((link.result, link.reason), (LinkResult.waiting, 'motion_first'));
+      expect(server.sent, isEmpty);
+    });
+
+    test('a_still_uploads_while_the_clip_is_held', () async {
+      await uploadingPair();
+      await sql(
+        "UPDATE import_item SET state = 'held', reason = 'unreadable' "
+        "WHERE id = 'motion'",
+      );
+
+      expect((await uploader.upload('still')).step, UploadStep.uploaded);
+      expect((await linker.link('still')).result, LinkResult.linked);
+    });
+
+    test('the_clip_uploads_while_the_still_waits_to_link', () async {
+      await uploadingPair();
+      await uploader.upload('still');
+
+      expect((await uploader.upload('motion')).step, UploadStep.uploaded);
+      expect((await linker.link('motion')).result, LinkResult.linked);
+      expect((await linker.link('still')).result, LinkResult.linked);
+      expect(server.sent.map((s) => s.body['blob']), [motionHash, stillHash]);
+    });
+  });
+}
