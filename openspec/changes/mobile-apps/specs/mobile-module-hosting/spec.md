@@ -301,7 +301,7 @@ The bridge SHALL implement `ctx.objects.save` for a `files/file` object, so the 
 #### Scenario: The host has no save dialog
 
 - **WHEN** the owner of the host passes no save service
-- **THEN** the bridge answers `unavailable` and counts the call, and Files falls back to its browser download
+- **THEN** the bridge answers `unavailable` and counts the call, no dialog opens, and Files toasts "<name> could not be downloaded." instead of pretending it saved
 
 ### Requirement: Contract versions are checked before mounting
 
