@@ -27,6 +27,8 @@ final class CancelReport {
     this.unadoptedCleared = 0,
     this.unadoptedKept = 0,
     this.landingCleared = true,
+    this.batchesLeft = 0,
+    this.fenceLifted = true,
   });
 
   /// Items that were stopped (no longer to be sent).
@@ -59,8 +61,22 @@ final class CancelReport {
   /// not depend on the staging.
   final bool landingCleared;
 
+  /// Batch rows of the account that are still there when the sign-out ends
+  /// (kept ones, or any that appeared while it ran): a row of any state counts.
+  final int batchesLeft;
+
+  /// Whether the fence could be lifted after a clean cleanup (false only when
+  /// that write failed; a second call lifts it).
+  final bool fenceLifted;
+
   /// Whether nothing of the account is left: no row, no staging, no record.
-  bool get clean => batchesKept == 0 && unadoptedKept == 0 && landingCleared;
+  /// Only a clean sign-out lifts its fence.
+  bool get clean =>
+      batchesKept == 0 &&
+      unadoptedKept == 0 &&
+      landingCleared &&
+      batchesLeft == 0 &&
+      fenceLifted;
 }
 
 /// Cancels a batch and signs an account out of the import (design D11, D12).
@@ -189,7 +205,13 @@ final class ImportCancellation {
     } on Object {
       landingCleared = false;
     }
-    return CancelReport(
+    var left = 1;
+    try {
+      left = (await queue.batches()).length;
+    } on Object {
+      // Not known: not clean.
+    }
+    CancelReport report({bool fenceLifted = true}) => CancelReport(
       items: items,
       uploadsAborted: aborted,
       uploadsNotAborted: notAborted,
@@ -198,7 +220,18 @@ final class ImportCancellation {
       unadoptedCleared: unadoptedCleared,
       unadoptedKept: unadoptedKept,
       landingCleared: landingCleared,
+      batchesLeft: left,
+      fenceLifted: fenceLifted,
     );
+    // The fence stays until nothing of the account is left; a second call
+    // finishes the cleanup and lifts it.
+    if (!report().clean) return report();
+    try {
+      await queue.endSignOut();
+    } on Object {
+      return report(fenceLifted: false);
+    }
+    return report();
   }
 
   static const _none = CancelReport(

@@ -479,7 +479,13 @@ const maxBlobMisses = 3;
 /// Drift's generated row classes print their field values in `toString`; do
 /// not log them. The queue's own exceptions print fixed codes only.
 final class ImportQueue {
-  ImportQueue._(this.scope, this._db, this._newKey, this._conditions);
+  ImportQueue._(
+    this.scope,
+    this._db,
+    this._newKey,
+    this._conditions,
+    this._epoch,
+  );
 
   /// The server and account this queue answers for.
   final AccountScope scope;
@@ -489,22 +495,60 @@ final class ImportQueue {
 
   static const int _drawLimit = 16;
 
+  // The epoch of the scope row this handle was opened (or recovered) under.
+  int _epoch;
   bool _closing = false;
 
-  /// Whether the account is signing out of this handle: no new batch, item or
-  /// landing folder is taken from then on ([closeForSignOut]).
+  /// Whether this handle is closed for the sign-out: it takes no new batch,
+  /// item or landing folder. This is the fast path of the fence; the fence
+  /// itself is in the database ([cancelAll]).
   bool get isClosing => _closing;
 
-  /// The account signs out: this handle takes no new batch, item or landing
-  /// folder from now on, so nothing can be adopted or recorded while the
-  /// teardown runs. It is one way for the handle; the app opens a new one when
-  /// the account signs in again. It is not persisted: a sign-out that did not
-  /// finish is run again, on a handle that is closed the same way.
+  /// The account signs out through this handle: it takes no new batch, item or
+  /// landing folder from now on, even before the fence is written. One way for
+  /// the handle.
   void closeForSignOut() => _closing = true;
 
-  void _requireOpen() {
-    if (_closing) throw const ImportAccountClosing();
+  // Whether a write may not go on: this handle is closed, the scope row says
+  // the account is signing out (set by any handle on the file, also one opened
+  // after it), or the row has moved on to another epoch (the sign-out ended or
+  // the account signed in again since this handle was opened). Asked inside
+  // the transaction of each write that makes new work.
+  Future<bool> _fenced() async {
+    if (_closing) return true;
+    final row = await _db
+        .customSelect('SELECT signing_out, epoch FROM import_scope')
+        .getSingle();
+    return row.read<int>('signing_out') != 0 ||
+        row.read<int>('epoch') != _epoch;
   }
+
+  Future<void> _requireOpen() async {
+    if (await _fenced()) throw const ImportAccountClosing();
+  }
+
+  /// The sign-out ended: the fence is lifted and the epoch advanced, so no
+  /// handle opened before it writes again; one opened after it does. Called
+  /// only when nothing of the account is left. This handle stays closed.
+  Future<void> endSignOut() => _tx(
+    () => _db.customStatement(
+      'UPDATE import_scope SET signing_out = 0, epoch = epoch + 1',
+    ),
+  );
+
+  /// The account signed in again: the explicit recovery, also for a sign-out
+  /// that did not finish. The fence is lifted, the epoch advanced, and this
+  /// handle (and only this one) works under the new epoch. Rows an unfinished
+  /// sign-out left are cancelled and stay so.
+  Future<void> recoverAfterSignIn() => _tx(() async {
+    await _db.customStatement(
+      'UPDATE import_scope SET signing_out = 0, epoch = epoch + 1',
+    );
+    _epoch =
+        (await _db.customSelect('SELECT epoch FROM import_scope').getSingle())
+            .read<int>('epoch');
+    _closing = false;
+  });
 
   // A batch that was cancelled, or is gone, owns nothing that may still be
   // written (design D12): every write, claim and send for it is refused.
@@ -551,7 +595,13 @@ final class ImportQueue {
       }
       rethrow;
     }
-    return ImportQueue._(scope, db, newKey ?? _randomKey, conditions);
+    final epoch = await _mapDriverErrors(
+      () async =>
+          (await db.customSelect('SELECT epoch FROM import_scope').getSingle())
+              .read<int>('epoch'),
+      (type) => ImportReadFailed(causeType: type),
+    );
+    return ImportQueue._(scope, db, newKey ?? _randomKey, conditions, epoch);
   }
 
   // The first open writes the scope; every open reads it back and refuses any
@@ -591,8 +641,8 @@ final class ImportQueue {
     bool cellularOk = false,
   }) async {
     if (owner != scope) throw const ImportScopeMismatch();
-    _requireOpen();
     return _tx(() async {
+      await _requireOpen();
       await _db
           .into(_db.importBatches)
           .insert(
@@ -705,7 +755,7 @@ final class ImportQueue {
     )..where((b) => b.id.equals(batchId) & _ownBatch(b))).getSingleOrNull();
     if (batch == null) throw const ImportUnknownBatch();
     if (batch.state == 'cancelled') throw const ImportBatchCancelled();
-    _requireOpen();
+    await _requireOpen();
     final createKey = await _freshKey(const {});
     final addKey = await _freshKey({createKey});
     await _db
@@ -960,9 +1010,17 @@ final class ImportQueue {
 
   /// Stops every batch of this account in ONE transaction ([cancelBatch] for
   /// each), so that no batch can still claim or send while another one is being
-  /// torn down. Returns what each batch stopped, by batch id.
+  /// torn down. In the same transaction it writes the fence of the sign-out
+  /// into the scope row (`signing_out`), which every write that makes new work
+  /// reads again in its own transaction: a handle opened before or after it, in
+  /// this process or another, takes no batch, item or landing folder until
+  /// [endSignOut] or [recoverAfterSignIn]. Returns what each batch stopped, by
+  /// batch id.
   Future<Map<String, ({int items, List<String> uploadPaths})>> cancelAll() =>
       _tx(() async {
+        // The fence, in the same transaction: from its commit on, no handle on
+        // this file (one already open or one opened later) takes new work.
+        await _db.customStatement('UPDATE import_scope SET signing_out = 1');
         final stopped = <String, ({int items, List<String> uploadPaths})>{};
         for (final b in await batches()) {
           final one = await cancelBatch(b.id);
@@ -1831,15 +1889,15 @@ final class ImportQueue {
     required DateTime now,
   }) async {
     if (owner != scope) throw const ImportScopeMismatch();
-    _requireOpen();
-    await _guard(
-      () => _upsertLandingFolder(
+    await _tx(() async {
+      await _requireOpen();
+      await _upsertLandingFolder(
         householdId: householdId,
         folderId: folderId,
         name: name,
         now: now,
-      ),
-    );
+      );
+    });
   }
 
   Future<void> _upsertLandingFolder({
@@ -1893,8 +1951,8 @@ final class ImportQueue {
     required String name,
     required DateTime now,
   }) => _tx(() async {
-    // A handle closed for the sign-out records nothing, whatever it read.
-    if (_closing) return 'signing_out';
+    // Nothing is recorded while the account signs out, through any handle.
+    if (await _fenced()) return 'signing_out';
     final owner = await batch(batchId);
     if (owner == null) return 'batch_unknown';
     if (_ended(owner)) return 'cancelled';

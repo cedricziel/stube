@@ -236,6 +236,15 @@ class ImportScopes extends Table {
   /// The account's id on [server].
   TextColumn get account => text()();
 
+  /// Set, in the transaction that stops every batch, while the account signs
+  /// out: no handle on this file takes a new batch, item or landing folder
+  /// until the sign-out has finished or the account signed in again.
+  BoolColumn get signingOut => boolean().withDefault(const Constant(false))();
+
+  /// Advanced when a sign-out ends or the account signs in again: a handle
+  /// opened under an older epoch never writes again, so none revives silently.
+  IntColumn get epoch => integer().withDefault(const Constant(0))();
+
   @override
   Set<Column<Object>> get primaryKey => {id};
 }
