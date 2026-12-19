@@ -273,6 +273,11 @@ The bridge SHALL implement `ctx.objects.open` for an object the module itself sh
 
 The bridge SHALL implement `ctx.objects.save` for a `files/file` object, so the hosted Files viewer's existing Download control saves where the person chooses in the platform's own save dialog. The page SHALL supply only the global id. The app SHALL read the content with its own session into a temporary cache file, never through the page, and delete that file after every outcome.
 
+#### Scenario: Same-named files stay separate
+
+- **WHEN** a download has the same name as another temporary file
+- **THEN** the save dialog exports the named file directly from its own private directory and leaves the other file untouched
+
 #### Scenario: Save a file
 
 - **WHEN** the person opens `notes.txt` in the hosted Files viewer and chooses Download, and the platform dialog saves it

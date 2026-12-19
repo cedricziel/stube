@@ -12,9 +12,8 @@ abstract interface class SaveDialog {
   /// A new, empty directory in the app's own cache. The caller deletes it.
   Future<Directory> createScratchDirectory();
 
-  /// Shows the platform's save dialog for the file at [sourcePath], offering
-  /// [fileName]. True once the person saved it; false when they cancelled.
-  Future<bool> save({required String sourcePath, required String fileName});
+  /// Offers the name of the file at [sourcePath]. Returns false on cancel.
+  Future<bool> save({required String sourcePath});
 }
 
 /// Saves one Files object where the person chooses (`ctx.objects.save`).
@@ -72,13 +71,13 @@ final class ObjectSaver {
     if (object.type != 'files/file') throw ObjectNotSavable(id);
     final scratch = await dialog.createScratchDirectory();
     try {
-      final target = File('${scratch.path}${Platform.pathSeparator}content');
+      _stillCurrent();
+      final target = File(
+        '${scratch.path}${Platform.pathSeparator}${_safeName(object.title)}',
+      );
       await _download(id, target);
       _stillCurrent();
-      return await dialog.save(
-        sourcePath: target.path,
-        fileName: _safeName(object.title),
-      );
+      return await dialog.save(sourcePath: target.path);
     } finally {
       try {
         await scratch.delete(recursive: true);

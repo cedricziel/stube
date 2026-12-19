@@ -28,12 +28,11 @@ final class PlatformSaveDialog implements SaveDialog {
       (await cacheDirectory()).createTemp('stube-save-');
 
   @override
-  Future<bool> save({
-    required String sourcePath,
-    required String fileName,
-  }) async =>
+  Future<bool> save({required String sourcePath}) async =>
       await showDialog(
-        SaveFileDialogParams(sourceFilePath: sourcePath, fileName: fileName),
+        // The source already has its display name. A separate name would make
+        // the iOS plugin overwrite a same-named entry in the shared temp folder.
+        SaveFileDialogParams(sourceFilePath: sourcePath),
       ) !=
       null;
 }

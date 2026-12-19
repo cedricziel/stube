@@ -42,7 +42,9 @@ void main() {
   final signedOut = <String?>[];
   var signInAgain = 0;
 
+  final offered = <SaveFileDialogParams>[];
   setUp(() async {
+    offered.clear();
     platform = HostWebViewPlatform();
     WebViewPlatform.instance = platform;
     phone = await Phone.create();
@@ -85,11 +87,12 @@ void main() {
   PlatformSaveDialog saveSheet() => PlatformSaveDialog(
     cacheDirectory: () async => cache,
     showDialog: (SaveFileDialogParams params) async {
-      saved.add((
-        name: params.fileName!,
-        body: File(params.sourceFilePath!).readAsStringSync(),
-      ));
-      return dialogSaves ? '/chosen/${params.fileName}' : null;
+      offered.add(params);
+      final source = File(params.sourceFilePath!);
+
+      final name = source.uri.pathSegments.last;
+      saved.add((name: name, body: source.readAsStringSync()));
+      return dialogSaves ? '/chosen/$name' : null;
     },
   );
 
@@ -1181,6 +1184,8 @@ void main() {
     saveObject(page(), {'id': fileId, 'path': '/etc/passwd', 'url': 'x'});
     await saveAnswered(tester);
 
+    expect(offered.single.fileName, isNull);
+    expect(File(offered.single.sourceFilePath!).parent.parent.path, cache.path);
     expect(replyTo(page(), 40), contains('"result":{"saved":true}'));
     expect(saved, [(name: 'Report', body: 'Milk, eggs')]);
     expect(server.resolves.single.household, homeId);

@@ -32,12 +32,9 @@ class _Dialog implements SaveDialog {
   }
 
   @override
-  Future<bool> save({
-    required String sourcePath,
-    required String fileName,
-  }) async {
+  Future<bool> save({required String sourcePath}) async {
     saved.add((
-      name: fileName,
+      name: File(sourcePath).uri.pathSegments.last,
       body: File(sourcePath).readAsStringSync(),
       path: sourcePath,
     ));
@@ -194,11 +191,12 @@ void main() {
   });
 
   test('a_household_switch_during_the_download_opens_no_dialog', () async {
-    final body = StreamController<List<int>>();
+    final started = Completer<void>();
+    final body = StreamController<List<int>>(onListen: started.complete);
     content = () => body.stream;
 
     final pending = saver().save(_id);
-    await Future<void>.delayed(Duration.zero);
+    await started.future;
     body.add(utf8.encode('Milk'));
     current = false;
     await body.close();
@@ -280,7 +278,9 @@ void main() {
         expect(dialog.saved.last.name, expected, reason: '$title');
         expect(
           dialog.saved.last.path,
-          startsWith(dialog.scratches.last.path),
+          equals(
+            '${dialog.scratches.last.path}${Platform.pathSeparator}$expected',
+          ),
           reason: '$title',
         );
       }
