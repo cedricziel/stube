@@ -345,7 +345,12 @@ While the app hosts Files, Settings SHALL offer "Open a link", where the person 
 
 ### Requirement: A link shared to the app is reviewed before it opens
 
-On Android the app SHALL offer itself in the Share sheet for plain text only. A shared text SHALL wait in memory for a signed-in account, then be shown in the "Open a link" field for the person to check; nothing is checked or opened until the person chooses Open, and then the checks of a pasted Files link apply unchanged. The text SHALL never be launched, logged or kept after the account or household changes.
+On Android Hub SHALL accept plain text only from the Share sheet. It MAY hold text in memory while restoring an existing session. Hub SHALL discard shares when signed out, on failed restoration or when the account or household changes, including during delivery. Hub SHALL show the text for review without logging it and apply the pasted Files link checks only when the person chooses Open.
+
+#### Scenario: An oversized share cannot open a partial link
+
+- **WHEN** another app shares more than 2048 characters, even if the first part is a valid Files link
+- **THEN** Hub shows a length error and an empty field and opens nothing
 
 #### Scenario: Share a Files link
 

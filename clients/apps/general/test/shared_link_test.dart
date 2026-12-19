@@ -27,6 +27,7 @@ class _FakeSharedText implements SharedTextSource {
 
   String? waiting;
   int takes = 0;
+  Completer<void>? delay;
   final _arrivals = StreamController<void>.broadcast();
 
   @override
@@ -37,6 +38,7 @@ class _FakeSharedText implements SharedTextSource {
     takes++;
     final text = waiting;
     waiting = null;
+    if (delay != null) await delay!.future;
     return text;
   }
 
@@ -182,6 +184,18 @@ void main() {
       expect(inbox.take(), 'two');
       expect(inbox.take(), isNull);
       expect(inbox.hasPending, isFalse);
+    });
+
+    test('a_late_share_is_dropped_after_a_household_change', () async {
+      final inbox = SharedLinkInbox();
+      final gate = Completer<void>();
+      final source = _FakeSharedText('previous household')..delay = gate;
+      final delivery = inbox.receive(source);
+      inbox.clear();
+      inbox.offer('current household');
+      gate.complete();
+      await delivery;
+      expect(inbox.take(), 'current household');
     });
 
     test('clearing_drops_a_waiting_text', () {

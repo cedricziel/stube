@@ -53,12 +53,18 @@ class SharedText(messenger: BinaryMessenger) : MethodChannel.MethodCallHandler {
             intent.action = null
             intent.removeExtra(Intent.EXTRA_TEXT)
         }
-        return text?.takeIf { it.isNotBlank() }
+        return text
     }
 
     private fun readText(intent: Intent): String? =
         try {
-            intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString()?.take(MAX_LENGTH)
+            intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.let {
+                when {
+                    it.length > MAX_LENGTH -> OVER_LIMIT
+                    it.isBlank() -> null
+                    else -> it.toString()
+                }
+            }
         } catch (_: Exception) {
             null
         }
@@ -66,7 +72,9 @@ class SharedText(messenger: BinaryMessenger) : MethodChannel.MethodCallHandler {
     private companion object {
         const val CHANNEL = "dev.stube.general/shared_text"
 
-        /** One more than the longest link Dart accepts, so it can still say "too long". */
-        const val MAX_LENGTH = 2049
+        const val MAX_LENGTH = 2048
+
+        // Signal the length error without sending a partial address or the oversized payload.
+        const val OVER_LIMIT = ""
     }
 }
