@@ -60,6 +60,7 @@ final class HostPageConfig {
     required this.bundleContract,
     this.route = '/',
     this.theme = const HostTheme(),
+    this.uploadsPending = false,
   });
 
   /// The module id, such as `files`.
@@ -83,6 +84,10 @@ final class HostPageConfig {
   /// The theme to start with.
   final HostTheme theme;
 
+  /// Whether completed uploads wait for the page to take over the bridge
+  /// (`uploads.take`). Only this marker is in the page; the claims never are.
+  final bool uploadsPending;
+
   /// The JSON the page reads: nothing in it is a secret.
   Map<String, Object?> toJson() => {
     'contractVersion': webContractVersion,
@@ -94,6 +99,7 @@ final class HostPageConfig {
     },
     'route': route,
     'theme': theme.toJson(),
+    if (uploadsPending) 'intent': {'kind': 'share', 'uploads': 'pending'},
   };
 }
 

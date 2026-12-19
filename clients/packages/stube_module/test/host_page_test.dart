@@ -170,7 +170,22 @@ void main() {
       json,
       isNot(matches(RegExp('token|secret|cookie|csrf', caseSensitive: false))),
     );
-    expect(_config.toJson()['contractVersion'], '1.2.0');
+    expect(_config.toJson()['contractVersion'], '1.3.0');
+  });
+
+  test('pending_uploads_are_a_marker_in_the_config_and_nothing_more', () {
+    const pending = HostPageConfig(
+      moduleId: 'files',
+      moduleVersion: '0.1.0',
+      bundleEntry: '/ui/modules/files/index.js',
+      bundleCss: [],
+      bundleContract: '^1.3',
+      route: '/save',
+      uploadsPending: true,
+    );
+
+    expect(pending.toJson()['intent'], {'kind': 'share', 'uploads': 'pending'});
+    expect(_config.toJson().containsKey('intent'), isFalse);
   });
 
   test('the_shipped_bridge_file_has_no_closing_script_tag', () {
