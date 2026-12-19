@@ -7,12 +7,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:photos/photos_library_month_loader.dart';
-import 'package:photos/photos_library_screen.dart';
-import 'package:photos/photos_library_thumbnail_loader.dart';
-import 'package:photos/photos_send_copy.dart';
-import 'package:photos/photos_send_copy_panel.dart' show photosSavedMessage;
 import 'package:stube_core/stube_core.dart';
+import 'package:stube_photos/stube_photos.dart';
 import 'package:stube_ui/stube_ui.dart';
 
 import 'support/app_fixture.dart';

@@ -1,2 +1,19 @@
 /// The Photos module as a native Flutter module for the General app (mobile-apps design D1).
+///
+/// The Library views live here so the Photos app and Hub share one implementation (amendment A21).
 library;
+
+export 'src/photos_library_failure.dart';
+export 'src/photos_library_month_grid.dart';
+export 'src/photos_library_month_loader.dart';
+export 'src/photos_library_month_thumbnails.dart';
+export 'src/photos_library_read_signal.dart';
+export 'src/photos_library_screen.dart';
+export 'src/photos_library_status.dart';
+export 'src/photos_library_still_preview.dart';
+export 'src/photos_library_thumbnail_loader.dart';
+export 'src/photos_library_tile_return.dart';
+export 'src/photos_library_visibility.dart';
+export 'src/photos_search_retry_after.dart';
+export 'src/photos_send_copy.dart';
+export 'src/photos_send_copy_panel.dart';

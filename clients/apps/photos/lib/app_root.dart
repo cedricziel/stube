@@ -5,19 +5,15 @@ import 'package:flutter/foundation.dart' show kDebugMode, visibleForTesting;
 import 'package:http/http.dart' as http;
 import 'package:material_ui/material_ui.dart';
 import 'package:stube_core/stube_core.dart';
+import 'package:stube_photos/stube_photos.dart';
 import 'package:stube_ui/stube_ui.dart';
 
 import 'account_labels.dart';
 import 'account_selection.dart';
 import 'app_storage.dart';
-import 'photos_library_month_loader.dart';
-import 'photos_library_read_signal.dart';
-import 'photos_library_screen.dart';
-import 'photos_library_thumbnail_loader.dart';
 import 'photos_search_gate.dart';
 import 'photos_search_offer.dart';
 import 'photos_search_screen.dart';
-import 'photos_send_copy.dart';
 import 'signed_in_screen.dart';
 
 /// What Photos asks the server for when it signs in: its own claimed callback and the scopes of

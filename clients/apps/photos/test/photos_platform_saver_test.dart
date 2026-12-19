@@ -1,6 +1,6 @@
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:photos/photos_send_copy.dart';
+import 'package:stube_photos/stube_photos.dart';
 
 const _file = PhotosCopyFile(
   path: '/synthetic/tmp/Photo.heic',

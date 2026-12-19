@@ -6,10 +6,8 @@ import 'dart:typed_data';
 import 'package:flutter/painting.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
-import 'package:photos/photos_library_month_loader.dart';
-import 'package:photos/photos_library_thumbnail_loader.dart';
-import 'package:photos/photos_search_retry_after.dart';
 import 'package:stube_core/stube_core.dart';
+import 'package:stube_photos/stube_photos.dart';
 
 /// A 1x1 PNG, decodable by the engine.
 final _png = base64Decode(

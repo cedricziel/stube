@@ -1,7 +1,7 @@
 import 'package:flutter/foundation.dart';
 import 'package:stube_core/stube_core.dart';
 
-import 'photos_search_retry_after.dart';
+import 'package:stube_photos/stube_photos.dart';
 
 /// What applying a trigger's result to the gate did.
 enum PhotosSearchGateOutcome {
