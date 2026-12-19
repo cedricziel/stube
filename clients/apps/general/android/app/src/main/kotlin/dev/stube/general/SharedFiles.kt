@@ -55,7 +55,16 @@ class SharedFiles(
     override fun onMethodCall(call: MethodCall, result: MethodChannel.Result) {
         when (call.method) {
             "take" -> result.success(take())
-            "describe" -> result.success(describe(call.argument<Int>("generation")))
+            "describe" -> {
+                val requested = call.argument<Int>("generation")
+                worker.execute {
+                    val files = describe(requested)
+                    main.post {
+                        val current = synchronized(lock) { pending?.generation == requested }
+                        result.success(if (current) files else null)
+                    }
+                }
+            }
             "stage" -> stage(call.argument<Int>("generation"), call.argument<Int>("index"), result)
             "discard" -> {
                 discard()
@@ -97,7 +106,7 @@ class SharedFiles(
 
     @Suppress("DEPRECATION")
     private fun readStreams(intent: Intent, action: String): List<Uri>? {
-        val streams: List<Uri?> =
+        val streams: List<*> =
             try {
                 if (action == Intent.ACTION_SEND) {
                     listOf(intent.getParcelableExtra<Uri>(Intent.EXTRA_STREAM))
@@ -108,7 +117,7 @@ class SharedFiles(
                 return null
             }
         if (streams.isEmpty() || streams.size > MAX_FILES) return null
-        val uris = streams.filterNotNull()
+        val uris = streams.filterIsInstance<Uri>()
         return if (uris.size == streams.size && uris.all { isGranted(it) }) uris else null
     }
 
