@@ -195,6 +195,81 @@ class _Host {
 }
 
 void main() {
+  Future<_Host> focusedPhoto(WidgetTester tester, {bool lone = false}) async {
+    final host = await _Host.open(tester, lone: lone);
+    await host.show();
+    host.focus(host.stop);
+    await tester.pump();
+    return host;
+  }
+
+  testWidgets('arrow_keys_pan_to_the_edges_without_changing_photos', (
+    tester,
+  ) async {
+    final host = await focusedPhoto(tester);
+    await tester.sendKeyEvent(LogicalKeyboardKey.space);
+    await tester.pump();
+    final size = tester.getSize(host.surface);
+    for (final key in [
+      LogicalKeyboardKey.arrowRight,
+      LogicalKeyboardKey.arrowDown,
+    ]) {
+      await tester.sendKeyDownEvent(key);
+      for (var i = 0; i < 6; i++) {
+        await tester.sendKeyRepeatEvent(key);
+      }
+      await tester.sendKeyUpEvent(key);
+    }
+    await tester.pump();
+    expect(host.offset, Offset(-size.width, -size.height));
+    for (var i = 0; i < 6; i++) {
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
+    }
+    await tester.pump();
+    expect(host.offset, Offset.zero);
+    expect(host.scale, 2);
+    expect(host.at.value, 1);
+    expect(host.client.requests, hasLength(1));
+  });
+
+  testWidgets('arrow_keys_browse_once_per_press_within_the_month', (
+    tester,
+  ) async {
+    final host = await focusedPhoto(tester);
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.arrowRight);
+    await host.show();
+    expect(host.at.value, 2);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.arrowRight);
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+    await tester.pump();
+    expect(host.client.requests, hasLength(2));
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.arrowLeft);
+    await host.show();
+    await tester.sendKeyRepeatEvent(LogicalKeyboardKey.arrowLeft);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.arrowLeft);
+    await tester.pump();
+    expect(host.at.value, 1);
+    expect(host.hasFocus(host.stop), isTrue);
+    expect(host.client.requests, hasLength(3));
+  });
+
+  testWidgets('arrow_keys_ignore_a_revoked_photo', (tester) async {
+    final host = await focusedPhoto(tester);
+    host.sessionActive = false;
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+    expect(host.at.value, 1);
+    expect(host.client.requests, hasLength(1));
+  });
+
+  testWidgets('arrow_keys_leave_a_single_photo_in_place', (tester) async {
+    final host = await focusedPhoto(tester, lone: true);
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
+    await tester.pump();
+    expect(host.at.value, 1);
+    expect(host.client.requests, hasLength(1));
+  });
+
   testWidgets('focused_photo_toggles_zoom_without_refetching', (tester) async {
     final host = await _Host.open(tester);
     await host.show();
