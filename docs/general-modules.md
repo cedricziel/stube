@@ -10,6 +10,8 @@ The screens below are synthetic real-widget renders of the Hub UI. They use a fa
 
 Choose the **Files** tab. Hub signs the page in for you, shows "Opening Files…" and then your household's files. Files uses Hub's colors, shows its messages as Hub notices and opens links to other sites in your browser. The Back button goes to the folder you came from before it leaves Hub, and switching to another tab keeps your place in Files.
 
+On Android, **Upload files** opens the system document picker. Choose one or several files; Hub passes only the files you chose to Files, asks for no storage permission and cannot see the rest of your phone. Cancelling, or signing out or switching households while the picker is open, uploads nothing. Files cannot ask Hub to open the camera.
+
 Hub opens Files only for the account and household it is signed in to. If something is wrong, the tab says so and loads nothing:
 
 - **Files couldn't be opened**: choose **Try again**, or **Open in browser**.
