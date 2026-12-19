@@ -71,7 +71,7 @@ void main() {
   });
 
   test(
-    'release_is_refused_from_pending_and_once_linking_and_writes_nothing',
+    'release_is_refused_from_pending_and_once_done_and_writes_nothing',
     () async {
       await expectLater(
         ledger.releaseHash(_key),
@@ -81,6 +81,7 @@ void main() {
       await ledger.recordHash(_key, blake3: _hash, size: 42);
       await ledger.markUploading(_key);
       await ledger.markLinking(_key);
+      await ledger.markDone(_key, fileId: 'f1', fileName: 'IMG_1.HEIC');
 
       await expectLater(
         ledger.releaseHash(_key),
@@ -88,7 +89,7 @@ void main() {
       );
 
       final row = (await ledger.asset(_key))!;
-      expect(row.status, 'linking');
+      expect(row.status, 'done');
       expect(row.blake3, _hash);
     },
   );
@@ -97,6 +98,20 @@ void main() {
     await ledger.markHashing(_key);
     await ledger.recordHash(_key, blake3: _hash, size: 42);
     await ledger.markUploading(_key);
+
+    await ledger.releaseHash(_key);
+
+    final row = (await ledger.asset(_key))!;
+    expect(row.status, 'pending');
+    expect(row.blake3, isNull);
+    expect(row.attempts, 0);
+  });
+
+  test('a_linking_row_whose_copy_is_lost_goes_back_to_pending', () async {
+    await ledger.markHashing(_key);
+    await ledger.recordHash(_key, blake3: _hash, size: 42);
+    await ledger.markUploading(_key);
+    await ledger.markLinking(_key);
 
     await ledger.releaseHash(_key);
 
