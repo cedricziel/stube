@@ -176,15 +176,22 @@ bool answersLink(FilesLink link, List<ObjectRef> found) =>
     found.first.deepLink == link.route;
 
 /// The words the person reads for [refusal]. [host] is the signed-in server's own host and
-/// [household] its active household's name, never anything from the pasted text.
+/// [household] its active household's name, never anything from the pasted text. [pasted] is
+/// false for a link another app handed over, which nobody pasted.
 String filesLinkMessage(
   FilesLinkRefusal refusal, {
   required String host,
   required String household,
+  bool pasted = true,
 }) => switch (refusal) {
-  FilesLinkRefusal.empty => 'Paste a Files link first.',
+  FilesLinkRefusal.empty =>
+    pasted
+        ? 'Paste a Files link first.'
+        : "That link doesn't hold a web address Hub can open.",
   FilesLinkRefusal.notALink =>
-    "That isn't a web link. Paste one whole link from Files.",
+    pasted
+        ? "That isn't a web link. Paste one whole link from Files."
+        : "That link doesn't hold a web address Hub can open.",
   FilesLinkRefusal.unsafe =>
     "This link can't be opened: it carries a sign-in or isn't served the way "
         '$host is. Copy it again from Files.',

@@ -309,6 +309,45 @@ The app SHALL accept a web URL `<public_url>/app<deep_link>`, where `deep_link` 
 - **WHEN** a link's object belongs to household B while the app is in household A, and the API answers 404 `urn:stube:problem:not-found`
 - **THEN** the app shows "Not found in <A>" and offers to switch household when the account is a member of other households
 
+### Requirement: The iOS private-use link opens a Files link
+
+On iOS, General SHALL accept `dev.stube.general:/open?url=<percent-encoded web URL>`, and nothing else on its private-use scheme, and SHALL open the decoded web URL as a pasted link is opened, so the signed-in server, the active household's manifest and its lookup decide whether it opens. The link SHALL never be fetched or used as a redirect, SHALL stay out of logs and messages, and SHALL share nothing with the claimed HTTPS sign-in callback.
+
+#### Scenario: Link while the app is closed
+
+- **WHEN** the person is signed in, the app is not running, and they open `dev.stube.general:/open?url=https%3A%2F%2Fhome.example.org%2Fapp%2Ffiles%2Ffolder%2Fstube%3Afiles%3Afolder%3A0190…` for the signed-in server
+- **THEN** the app starts, waits for the household's modules, and shows that folder in the Files tab once the manifest and lookup confirm it
+
+#### Scenario: Link while the app is open
+
+- **WHEN** the same link arrives while Hub is running, whichever screen it shows
+- **THEN** Hub closes Settings screens above the tabs and shows the folder or file in Files
+
+#### Scenario: Link that is not a Hub link
+
+- **WHEN** the link is not in the exact shape the Android review also requires (see "The app's own link is reviewed before it opens"): a host, another path, no `url`, more than one `url`, a fragment or another parameter, an address that is not percent-encoded once, malformed escapes or UTF-8, a space or control character, or more than 2048 decoded characters; or its `url` is not a web address
+- **THEN** Hub opens nothing, sends nothing anywhere and says the link is not one Hub can open, without repeating it
+
+#### Scenario: Link that the server side refuses
+
+- **WHEN** the web URL is for another server, another module or another household's object, or the session may not read Files
+- **THEN** Hub shows the same refusal "Open a link" shows and Files does not move
+
+#### Scenario: Same link twice
+
+- **WHEN** the link that is being checked arrives again
+- **THEN** Hub checks and opens it once
+
+#### Scenario: Newer link
+
+- **WHEN** a different link arrives while an earlier one is being checked
+- **THEN** only the newer link can open anything
+
+#### Scenario: Link that waited too long
+
+- **WHEN** the link arrives while nobody is signed in, or before the shell exists, and is not taken within 60 seconds, or the person signs out or switches household first
+- **THEN** it is dropped and opens nothing
+
 ### Requirement: A pasted Files link opens in Files
 
 While the app hosts Files, Settings SHALL offer "Open a link", where the person pastes a canonical Files folder or file link of the signed-in server (`<public_url>/app/files/folder/<global id>` or `/file/<global id>`) and the app opens it in the Files page, but only after the manifest and the active household's lookup confirm it. The app SHALL read no clipboard and send the token to no address but its own server.
