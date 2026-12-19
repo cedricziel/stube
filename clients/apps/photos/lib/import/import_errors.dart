@@ -44,6 +44,48 @@ final class ImportUnknownBatch extends ImportQueueException {
   String toString() => 'ImportUnknownBatch';
 }
 
+/// The batch was cancelled (or its account is signing out): it takes no
+/// further write, and nothing of it is sent.
+final class ImportBatchCancelled extends ImportQueueException {
+  /// The batch is cancelled for good.
+  const ImportBatchCancelled();
+
+  @override
+  String toString() => 'ImportBatchCancelled';
+}
+
+/// The account is signing out: the queue takes no new batch, item or landing
+/// folder.
+final class ImportAccountClosing extends ImportQueueException {
+  /// The queue handle was closed for the sign-out.
+  const ImportAccountClosing();
+
+  @override
+  String toString() => 'ImportAccountClosing';
+}
+
+/// The handle was opened under an older generation of the account: it signed
+/// out and in again since, so a batch or item id the handle names may now be
+/// another session's. Nothing is read or written for it.
+final class ImportStaleGeneration extends ImportQueueException {
+  /// The handle's epoch is not the scope row's.
+  const ImportStaleGeneration();
+
+  @override
+  String toString() => 'ImportStaleGeneration';
+}
+
+/// The sign-out no longer owns the teardown of the account: it ended, another
+/// sign-out took it over after the lease ran out, or the account signed in
+/// again. Nothing destructive is done after this.
+final class ImportTeardownLost extends ImportQueueException {
+  /// The teardown is not this caller's.
+  const ImportTeardownLost();
+
+  @override
+  String toString() => 'ImportTeardownLost';
+}
+
 /// The item is not in this queue.
 final class ImportUnknownItem extends ImportQueueException {
   /// No such item exists in this queue.

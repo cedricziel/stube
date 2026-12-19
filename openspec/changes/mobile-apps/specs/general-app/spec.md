@@ -754,7 +754,7 @@ Hub SHALL offer the shared Photos search screen only after the active Library re
 
 ### Requirement: Browse owned photo albums in Hub
 
-Hub SHALL offer read-only Albums in the signed-in Photos tab and use the same owner-only list, contents and still preview as standalone Photos.
+Hub SHALL offer browsing and renaming of owned albums in the signed-in Photos tab and use the same owner-only list, contents and still preview as standalone Photos.
 
 #### Scenario: Open an album
 - **WHEN** a member chooses Albums in Photos

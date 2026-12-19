@@ -50,7 +50,15 @@ void main() {
       'blob_misses',
       'asset_wait_since', //
     ]);
-    expect(await _columns(q, 'import_scope'), ['id', 'server', 'account']);
+    expect(await _columns(q, 'import_scope'), [
+      'id',
+      'server',
+      'account',
+      'signing_out',
+      'epoch',
+      'teardown_owner',
+      'teardown_lease_at',
+    ]);
     expect(await _columns(q, 'landing_folder'), [
       'id', 'server', 'account', 'household_id', 'folder_id', 'name',
       'created_at', 'verified_at', //

@@ -152,60 +152,68 @@ final class ImportUploader {
         cancelled = true;
       },
     );
-    final item = await queue.item(itemId) ?? (throw const ImportUnknownItem());
-    final blake3 = item.blake3;
-    if (item.state != 'uploading' || blake3 == null) {
-      return const UploadOutcome(UploadStep.notDue);
-    }
-    final owner = await queue.batch(item.batchId);
-    final identity = StepIdentity.of(item, owner);
-    final claim = await queue.claimStep(
-      item.id,
-      identity: identity,
-      from: 'uploading',
-      now: _now(),
-    );
-    switch (claim.kind) {
-      case SendClaimKind.stale:
-        return const UploadOutcome(UploadStep.stale);
-      case SendClaimKind.blocked:
-        return UploadOutcome(UploadStep.blocked, reason: claim.reason);
-      case SendClaimKind.waiting:
-        return UploadOutcome(
-          UploadStep.waiting,
-          reason: claim.reason,
-          retryAt: claim.retryAt,
-        );
-      case SendClaimKind.go:
-        break;
-      case SendClaimKind.notDue || SendClaimKind.reconcile:
+    try {
+      final item =
+          await queue.item(itemId) ?? (throw const ImportUnknownItem());
+      final blake3 = item.blake3;
+      if (item.state != 'uploading' || blake3 == null) {
         return const UploadOutcome(UploadStep.notDue);
-    }
-    // The claim came first: a held batch or a parked item never opens its
-    // staged source. The uploader's state is addressed by the create key the
-    // step began with, so nothing it saves or clears late can reach a
-    // replacement of the item.
-    // A cancel that came during the reads above stops here: no source is
-    // opened and the adapter is not called. The claim of an upload writes
-    // nothing, so the item stays as it was and no attempt is counted.
-    if (cancelled) return const UploadOutcome(UploadStep.cancelled);
-    final result = await uploads.upload(
-      itemKey: item.createKey,
-      blake3: blake3,
-      size: item.size,
-      source: sources.of(item),
-      cancel: signal,
-    );
-    // A reply that reaches a call the caller cancelled is discarded, whatever it
-    // says: nothing is written, and a stored blob is found again by the next run.
-    if (cancelled) return const UploadOutcome(UploadStep.cancelled);
-    switch (result) {
-      case UploadCompleted():
-        return _done(item, identity, UploadStep.uploaded);
-      case UploadAlreadyPresent():
-        return _done(item, identity, UploadStep.alreadyPresent);
-      case UploadFailure():
-        return _failed(item, identity, result);
+      }
+      final owner = await queue.batch(item.batchId);
+      final identity = StepIdentity.of(item, owner);
+      final claim = await queue.claimStep(
+        item.id,
+        identity: identity,
+        from: 'uploading',
+        now: _now(),
+      );
+      switch (claim.kind) {
+        case SendClaimKind.stale:
+          return const UploadOutcome(UploadStep.stale);
+        case SendClaimKind.blocked:
+          return UploadOutcome(UploadStep.blocked, reason: claim.reason);
+        case SendClaimKind.waiting:
+          return UploadOutcome(
+            UploadStep.waiting,
+            reason: claim.reason,
+            retryAt: claim.retryAt,
+          );
+        case SendClaimKind.go:
+          break;
+        case SendClaimKind.notDue || SendClaimKind.reconcile:
+          return const UploadOutcome(UploadStep.notDue);
+      }
+      // The claim came first: a held batch or a parked item never opens its
+      // staged source. The uploader's state is addressed by the create key the
+      // step began with, so nothing it saves or clears late can reach a
+      // replacement of the item.
+      // A cancel that came during the reads above stops here: no source is
+      // opened and the adapter is not called. The claim of an upload writes
+      // nothing, so the item stays as it was and no attempt is counted.
+      if (cancelled) return const UploadOutcome(UploadStep.cancelled);
+      final result = await uploads.upload(
+        itemKey: item.createKey,
+        blake3: blake3,
+        size: item.size,
+        source: sources.of(item),
+        cancel: signal,
+      );
+      // A reply that reaches a call the caller cancelled is discarded, whatever it
+      // says: nothing is written, and a stored blob is found again by the next run.
+      if (cancelled) return const UploadOutcome(UploadStep.cancelled);
+      switch (result) {
+        case UploadCompleted():
+          return await _done(item, identity, UploadStep.uploaded);
+        case UploadAlreadyPresent():
+          return await _done(item, identity, UploadStep.alreadyPresent);
+        case UploadFailure():
+          return await _failed(item, identity, result);
+      }
+    } on ImportStaleGeneration {
+      // The account signed out and in again while this step was in flight: the
+      // handle is from the old generation and every write is refused, so the
+      // late answer is dropped like one for a cancelled batch.
+      return UploadOutcome(cancelled ? UploadStep.cancelled : UploadStep.stale);
     }
   }
 

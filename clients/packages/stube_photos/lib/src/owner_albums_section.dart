@@ -7,7 +7,7 @@ import 'package:stube_ui/stube_ui.dart';
 
 import 'owner_album_contents_view.dart';
 
-/// A session-scoped, read-only view of albums the active account owns.
+/// A session-scoped view of albums the active account owns.
 class OwnerAlbumsSection extends StatefulWidget {
   /// Creates the list for the active account and shared HTTP client.
   const OwnerAlbumsSection({
@@ -62,6 +62,12 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection> {
   bool _loadingMore = false;
   int _generation = 0;
   PhotosAlbumSummary? _openAlbum;
+  final _name = TextEditingController();
+  String? _editing;
+  ({String title, int revision})? _original;
+  String? _notice;
+  bool _busy = false;
+  bool _needsRefresh = false;
   Timer? _deadlineTimer;
 
   DateTime get _now => widget.now?.call() ?? DateTime.now();
@@ -101,6 +107,7 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection> {
   @override
   void dispose() {
     _deadlineTimer?.cancel();
+    _name.dispose();
     super.dispose();
   }
 
@@ -209,6 +216,134 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection> {
     }
   }
 
+  void _closeEditor() {
+    setState(() {
+      _editing = null;
+      _name.clear();
+      _notice = null;
+      _original = null;
+      _busy = false;
+    });
+    if (_needsRefresh && _remaining == null) {
+      _albums.clear();
+      _nextCursor = null;
+      unawaited(_loadFirstPage());
+    }
+    _needsRefresh = false;
+  }
+
+  Future<void> _edit(String id, {bool save = false}) async {
+    if (_busy || _remaining != null) return;
+    final session = widget.session;
+    final generation = ++_generation;
+    bool current() => _current(generation, session) && _editing == id;
+    setState(() {
+      _editing = id;
+      _busy = true;
+      _notice = null;
+    });
+    final client = OwnerAlbumContentsClient(
+      session: session,
+      httpClient: widget.httpClient,
+      isCurrent: current,
+      onAuthenticationFailure: widget.onAuthenticationFailure,
+    );
+    try {
+      if (save) {
+        _needsRefresh = true;
+        try {
+          await client.renameAlbum(id, _name.text.trim(), _original!.revision);
+          if (current()) _closeEditor();
+          return;
+        } on StubeProblem catch (problem) {
+          if (!current()) return;
+          if (problem.status != 412) rethrow;
+          _original = null;
+          _name.clear();
+        }
+      }
+      final original = await client.albumName(id);
+      if (!current()) return;
+      setState(() {
+        _original = original;
+        _name.text = original.title;
+        if (save) _notice = 'Changed elsewhere, try again';
+      });
+    } on Object catch (error) {
+      if (!current()) return;
+      final problem = error is StubeProblem ? error : null;
+      final delay = problem?.retryAfter;
+      if (delay != null && delay > Duration.zero) {
+        widget.onRetryAfter(session, _now.add(delay));
+        _watchDeadline();
+      }
+      setState(() {
+        _notice = problem?.title ?? 'Could not update the album. Try again.';
+        if (problem?.status == 403 || problem?.status == 404) {
+          _original = null;
+          _name.clear();
+          _needsRefresh = true;
+        }
+      });
+    } finally {
+      if (current()) setState(() => _busy = false);
+    }
+  }
+
+  Widget _editor(String id) {
+    final title = _name.text.trim();
+    final invalid = title.isEmpty || title.runes.length > 200;
+    final enabled = !_busy && _remaining == null;
+    final theme = Theme.of(context);
+    final tokens = theme.extension<StubeTokens>()!;
+    return Padding(
+      padding: EdgeInsets.all(tokens.space4),
+      child: Column(
+        spacing: tokens.space3,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text('Rename album', style: theme.textTheme.titleLarge),
+          if (_busy)
+            StubeLoading(
+              label: _original == null ? 'Loading album' : 'Saving album',
+            ),
+          if (_notice != null)
+            Semantics(liveRegion: true, child: Text(_notice!)),
+          if (_original != null)
+            TextField(
+              controller: _name,
+              enabled: enabled,
+              onChanged: (_) => setState(() {}),
+              decoration: InputDecoration(
+                labelText: 'Album name',
+                errorText: invalid ? 'Use 1 to 200 characters.' : null,
+              ),
+            ),
+          Wrap(
+            children: [
+              TextButton(
+                onPressed: _busy && _original != null ? null : _closeEditor,
+                child: const Text('Cancel'),
+              ),
+              if (_original != null)
+                TextButton(
+                  onPressed: enabled && !invalid && title != _original!.title
+                      ? () => _edit(id, save: true)
+                      : null,
+                  child: const Text('Save'),
+                )
+              else if (!_busy)
+                TextButton(
+                  onPressed: enabled ? () => _edit(id) : null,
+                  child: const Text('Retry'),
+                ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _refreshButton(StubeProblem? error) => Align(
     alignment: AlignmentDirectional.centerEnd,
     child: IconButton(
@@ -222,6 +357,8 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection> {
 
   @override
   Widget build(BuildContext context) {
+    final editing = _editing;
+    if (editing != null) return _editor(editing);
     final openAlbum = _openAlbum;
     if (openAlbum != null) {
       return OwnerAlbumContentsView(
@@ -292,6 +429,15 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection> {
             title: Text(album.title),
             subtitle: Text('${album.count} photos'),
             leading: const Icon(Icons.photo_album_outlined),
+            trailing: album.role == 'owner'
+                ? IconButton(
+                    tooltip: 'Rename ${album.title}',
+                    icon: const Icon(Icons.edit_outlined),
+                    onPressed: _loading || _loadingMore || remaining != null
+                        ? null
+                        : () => _edit(album.id),
+                  )
+                : null,
             onTap: () => _openOwnerAlbum(album),
           ),
         if (error != null)
