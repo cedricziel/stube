@@ -8,6 +8,18 @@ import 'package:stube_core/stube_core.dart';
 
 import 'fixture.dart';
 
+/// The routes Files declares to clients, as `server/crates/stube-files/src/lib.rs` lists them.
+const filesRoutes = <String>[
+  '/files',
+  '/files/space/{id}',
+  '/files/folder/{id}',
+  '/files/file/{id}',
+  '/files/trash/{space}',
+  '/files/shared',
+  '/files/mounts',
+  '/files/save',
+];
+
 const homeId = 'stube:core:household:home';
 const cabinId = 'stube:core:household:cabin';
 
@@ -128,7 +140,7 @@ class HouseholdServer {
         'authorized': filesAuthorized,
         'surface': {
           'nav': {'name': 'Files', 'icon': 'folder'},
-          'routes': <String>[],
+          'routes': filesRoutes,
           'open_with': [
             {'mime': '*/*', 'route': '/files/file/{id}'},
           ],

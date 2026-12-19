@@ -20,6 +20,7 @@ dependencies:
   stube_ui: ^0.1.0
   url_launcher: ^6.3.3
   webview_flutter: ^4.14.1
+  webview_flutter_android: ^4.14.1
 
 dev_dependencies:
   flutter_test:

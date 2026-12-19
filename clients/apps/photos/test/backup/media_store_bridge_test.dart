@@ -241,4 +241,88 @@ void main() {
 
     expect(calls.map((c) => c.method).toSet(), {'volumes', 'page'});
   });
+
+  test('open_names_the_volume_its_version_and_the_kind', () async {
+    answer = (_) async => {'handle': 5};
+
+    final opened = await bridge.open(
+      volume: '0A1B-2C3D',
+      version: '77',
+      mediaId: 42,
+      video: true,
+    );
+
+    expect((opened as MediaStoreOpened).handle, 5);
+    expect(calls.single.method, 'open');
+    expect(calls.single.arguments, {
+      'volume': '0A1B-2C3D',
+      'version': '77',
+      'id': 42,
+      'video': true,
+    });
+  });
+
+  test('open_answers_changed_and_original_unavailable_apart', () async {
+    answer = (_) async => {'changed': true};
+    expect(
+      await bridge.open(volume: 'v', version: '1', mediaId: 1, video: false),
+      isA<MediaStoreOpenVolumeChanged>(),
+    );
+    answer = (_) async => {'original': false};
+    expect(
+      await bridge.open(volume: 'v', version: '1', mediaId: 1, video: false),
+      isA<MediaStoreOriginalUnavailable>(),
+    );
+  });
+
+  test('read_returns_the_bytes_and_null_when_the_volume_changed', () async {
+    answer = (_) async => {
+      'bytes': Uint8List.fromList([0, 255, 7]),
+    };
+    expect(await bridge.read(5, max: 1024), [0, 255, 7]);
+    expect(calls.single.arguments, {'handle': 5, 'max': 1024});
+
+    answer = (_) async => {'changed': true};
+    expect(await bridge.read(5, max: 1024), isNull);
+  });
+
+  test('an_open_or_read_without_a_readable_reply_fails_closed', () async {
+    // No reply at all, and replies that are none of the known answers.
+    for (final reply in <Map<String, Object?>?>[
+      null,
+      {},
+      {'handle': 'x'},
+      {'changed': false},
+      {'original': true},
+    ]) {
+      answer = (_) async => reply;
+
+      await expectLater(
+        bridge.open(volume: 'v', version: '1', mediaId: 1, video: false),
+        throwsA(isA<MediaStoreBridgeFailure>()),
+        reason: '$reply',
+      );
+    }
+    for (final reply in <Map<String, Object?>?>[
+      null,
+      {},
+      {'bytes': 'abc'},
+      {'bytes': null},
+    ]) {
+      answer = (_) async => reply;
+
+      await expectLater(
+        bridge.read(5, max: 10),
+        throwsA(isA<MediaStoreBridgeFailure>()),
+        reason: '$reply',
+      );
+    }
+  });
+
+  test('close_releases_the_handle', () async {
+    await bridge.close(5);
+
+    expect(calls.single.method, 'close');
+    expect(calls.single.arguments, {'handle': 5});
+  });
 }

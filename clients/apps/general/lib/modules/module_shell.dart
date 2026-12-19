@@ -9,8 +9,10 @@ import 'package:stube_module/module_web_view.dart'
 import 'package:stube_module/stube_module.dart' show SaveDialog;
 import 'package:stube_ui/stube_ui.dart';
 
+import '../files_link_opener.dart';
 import '../household_switcher.dart';
 import '../modules_index.dart';
+import '../open_link_page.dart';
 import '../signed_in_page.dart';
 import '../web_session_cleanup.dart';
 import 'hosted_module_page.dart';
@@ -78,6 +80,7 @@ class ModuleShell extends StatefulWidget {
 }
 
 const _settingsId = 'settings';
+const _filesId = 'files';
 
 /// The modules the app runs as web content; every other module is browser-only.
 const _webModules = {'files'};
@@ -87,10 +90,12 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
   /// can no longer be used. The Modules screen follows it.
   final ValueNotifier<List<ModuleItem>?> _modules = ValueNotifier(null);
   Route<void>? _modulesRoute;
+  Route<void>? _linkRoute;
   NavigatorState? _navigator;
   StubeProblem? _problem;
   String _open = _settingsId;
   int _generation = 0;
+  int _linkRun = 0;
   bool _refreshPending = false;
 
   /// The household a switch is moving to; the page is covered until the exchange answers.
@@ -122,9 +127,9 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _generation++;
-    final route = _modulesRoute;
     final navigator = _navigator;
-    if (route != null && navigator != null) {
+    for (final route in [_modulesRoute, _linkRoute]) {
+      if (route == null || navigator == null) continue;
       // The tree is locked while this runs; take the screen off right after.
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (route.isActive) navigator.removeRoute(route);
@@ -270,6 +275,53 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
   void _closeModules() {
     final route = _modulesRoute;
     if (route != null && route.isActive) _navigator?.removeRoute(route);
+    final link = _linkRoute;
+    if (link != null && link.isActive) _navigator?.removeRoute(link);
+  }
+
+  /// Opens the "Open a link" screen. Its answers belong to this screen: closing it, for any
+  /// reason, drops a check that is still running before it can show anything.
+  void _openLink() {
+    final navigator = _navigator = Navigator.of(context);
+    final run = ++_linkRun;
+    final route = MaterialPageRoute<void>(
+      builder: (context) => OpenLinkPage(
+        serverHost: widget.session.server.origin.host,
+        open: (text) => FilesLinkOpener(
+          session: widget.session,
+          httpClient: widget.httpClient,
+          isCurrent: () => mounted && run == _linkRun,
+          onAuthenticationFailure: _endSession,
+          showRoute: _showFilesRoute,
+        ).open(text),
+      ),
+    );
+    _linkRoute = route;
+    unawaited(
+      navigator.push(route).whenComplete(() {
+        if (_linkRoute == route) {
+          _linkRoute = null;
+          _linkRun++;
+        }
+      }),
+    );
+  }
+
+  /// Shows [path] in the Files page and selects it; false when Files is no longer a destination
+  /// of this account's household or the account is being changed.
+  Future<bool> _showFilesRoute(String path) async {
+    if (!mounted ||
+        _signingOut ||
+        _switching != null ||
+        widget.loadHostPage == null ||
+        !moduleDestinations(_modules.value ?? const <ModuleItem>[])
+            .any((module) => module.id == _filesId)) {
+      return false;
+    }
+    final mount = _mountFor(_filesId);
+    setState(() => _open = _filesId);
+    await mount.openRoute(path);
+    return true;
   }
 
   @override
@@ -489,11 +541,23 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
       intro: modules.isEmpty
           ? 'No apps are turned on for this household.'
           : null,
-      extra: StubeValueTile(
-        icon: 'grid',
-        title: 'Modules',
-        value: enabled == 1 ? '1 turned on' : '$enabled turned on',
-        onTap: _openModules,
+      extra: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          StubeValueTile(
+            icon: 'grid',
+            title: 'Modules',
+            value: enabled == 1 ? '1 turned on' : '$enabled turned on',
+            onTap: _openModules,
+          ),
+          if (widget.loadHostPage != null)
+            StubeValueTile(
+              icon: 'files',
+              title: 'Open a link',
+              value: 'A Files folder or file',
+              onTap: _openLink,
+            ),
+        ],
       ),
     );
     // A bar needs two destinations; a household with no apps has only Settings to show.
