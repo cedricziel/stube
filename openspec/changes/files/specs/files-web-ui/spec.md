@@ -109,6 +109,12 @@ Files SHALL offer a visible "Move to…" action while items are selected, in the
 - **WHEN** a person selects a file on a narrow phone and Move to… appears
 - **THEN** the current folder remains visible and the toolbar actions fit without horizontal page scrolling
 
+#### Scenario: Choosing a space while moving
+
+- **WHEN** a person chooses a space that cannot be opened
+- **THEN** the dialog shows the failure, keeps the spaces available for another choice and sends no move
+- **AND** if the person chooses a second space before the first opens, only the last choice can become the destination
+
 #### Scenario: Move by touch or keyboard
 
 - **WHEN** a user selects `a.pdf` and `b.pdf`, activates "Move to…", opens the folder `Archive` and activates "Move here"
