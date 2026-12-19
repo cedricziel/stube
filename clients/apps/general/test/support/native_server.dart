@@ -9,6 +9,7 @@ import 'household_server.dart';
 /// The Photos routes a household's library reads.
 const photosAsset = 'stube:photos:asset:018f0f3e-8b2a-7c11-9a4d-6d10a2b3c4d5';
 
+const newAlbumUuid = '018f0f3e-8b2a-7c11-9a4d-6d10a2b3c4d7';
 const albumUuid = '018f0f3e-8b2a-7c11-9a4d-6d10a2b3c4d6';
 
 /// [HouseholdServer] plus what a native Photos destination reads: a Photos entry in the manifest,
@@ -32,6 +33,11 @@ class NativeServer extends http.BaseClient {
   /// A status for the manifest or the session, or null to answer.
   int? manifestStatus;
   int? sessionStatus;
+  final creates = <({String? key, Map<String, dynamic> body})>[];
+  int lostCreates = 0;
+  bool emptyAlbums = false;
+  int? createStatus;
+  Completer<void>? holdCreate;
   String albumTitle = 'Hillside';
   int revision = 3;
   int? renameStatus;
@@ -127,15 +133,41 @@ class NativeServer extends http.BaseClient {
             },
         }, request);
       case '/api/photos/v1/albums':
+        if (request.method == 'POST') {
+          final body = jsonDecode(
+            utf8.decode(await request.finalize().toBytes()),
+          ) as Map<String, dynamic>;
+          creates.add((key: request.headers['idempotency-key'], body: body));
+          await holdCreate?.future;
+          if (createStatus != null) return _problem(createStatus!, request);
+          if (lostCreates > 0) {
+            lostCreates--;
+            throw http.ClientException('Lost reply');
+          }
+          return _json({
+            'id': 'stube:photos:album:$newAlbumUuid',
+            'role': 'owner',
+            'title': body['title'],
+            'revision': 1,
+            'description': '',
+            'sort': 'taken_desc',
+            'created_at': '2026-01-01T00:00:00Z',
+            'updated_at': '2026-01-01T00:00:00Z',
+          }, request);
+        }
         albumFilter = request.url.queryParameters['filter'];
         await holdAlbums?.future;
+        if (emptyAlbums && creates.isEmpty) {
+          return _json({'items': <Object>[]}, request);
+        }
         if (denyAlbums) return _problem(403, request);
         return _json({
           'items': [
             {
-              'id': 'stube:photos:album:$albumUuid',
+              'id':
+                  'stube:photos:album:${emptyAlbums ? newAlbumUuid : albumUuid}',
               'role': 'owner',
-              'title': albumTitle,
+              'title': emptyAlbums ? creates.last.body['title'] : albumTitle,
               'description': '',
               'count': removed ? 0 : 1,
               'shared': false,
@@ -186,6 +218,7 @@ class NativeServer extends http.BaseClient {
             if (skipRemoval) {'id': photosAsset, 'reason': 'not-found'},
           ],
         }, request);
+      case '/api/photos/v1/albums/$newAlbumUuid/assets':
       case '/api/photos/v1/albums/$albumUuid/assets':
         if (request.method == 'POST') {
           additions.add((
@@ -352,7 +385,7 @@ class NativeServer extends http.BaseClient {
   ) => http.StreamedResponse(
     Stream.value(utf8.encode(body)),
     status,
-    headers: {'content-type': type},
+    headers: {'content-type': type, if (status == 429) 'retry-after': '30'},
     request: request,
   );
 }
