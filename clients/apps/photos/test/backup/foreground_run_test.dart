@@ -120,6 +120,7 @@ void main() {
   late List<Duration> sleeps;
   late BackupPolicy policy;
   late int folderChecks;
+  void Function()? whenConditionsRead;
   late Future<DeviceFolderResult> Function() verify;
   var keyCount = 0;
 
@@ -174,7 +175,10 @@ void main() {
     pipeline: pipelineOver(linkWith ?? linker),
     verifyFolder: verifyWith ?? verify,
     policy: policy,
-    conditions: () async => now,
+    conditions: () async {
+      whenConditionsRead?.call();
+      return now;
+    },
     lockFile: lockFile,
     freeBytes: free ?? () async => 100 << 30,
     stagedAhead: stagedAhead,
@@ -236,6 +240,7 @@ void main() {
     sleeps = [];
     policy = const BackupPolicy();
     folderChecks = 0;
+    whenConditionsRead = null;
     keyCount = 0;
     verify = () async {
       folderChecks++;
@@ -395,6 +400,11 @@ void main() {
       final ended = await runOnce();
 
       expect(ended.stopReason, 'waiting-for-wifi');
+      expect(
+        folderChecks,
+        0,
+        reason: 'Files is not asked on a network that may not be used',
+      );
       expect(library.enumerations, 0);
       expect(library.opened, isEmpty);
       expect(server.seen, isEmpty);
@@ -513,6 +523,48 @@ void main() {
       },
     );
 
+    test(
+      'a_network_that_changes_after_staging_ends_the_run_instead_of_waiting',
+      () async {
+        policy = const BackupPolicy(cellular: CellularUse.photos);
+        library
+          ..assetList = [video(4), video(3), photo(2), photo(1)]
+          ..onOpen = (n) {
+            if (n == 2) now = _cellular;
+          };
+
+        final ended = await runOnce(with_: runner(stagedAhead: 2))
+            .timeout(const Duration(seconds: 20));
+
+        expect(ended.stopReason, 'waiting-for-wifi');
+        expect(ended.uploaded, 0);
+        expect(await status('v4', 'video'), 'uploading');
+        expect(await status('v3', 'video'), 'uploading');
+        expect(await copiesHeld(), 2);
+      },
+    );
+
+    test('a_left_over_video_with_videos_off_does_not_stall_the_pass', () async {
+      library
+        ..assetList = [video(9)]
+        ..onOpen = (_) => now = _offline;
+      await runOnce();
+      library.onOpen = null;
+      now = _wifi;
+      policy = const BackupPolicy(includeVideos: false);
+      library.assetList = [photo(3), photo(2), photo(1)];
+
+      final ended = await runOnce(with_: runner(stagedAhead: 1))
+          .timeout(const Duration(seconds: 20));
+
+      expect((ended.uploaded, ended.stopReason), (3, null));
+      expect(
+        await status('v9', 'video'),
+        'uploading',
+        reason: 'kept for a run with videos',
+      );
+    });
+
     test('videos_the_person_left_out_are_never_staged', () async {
       policy = const BackupPolicy(includeVideos: false);
       library.assetList = [photo(3), video(2), photo(1, paired: 'IMG_1.mov')];
@@ -589,7 +641,13 @@ void main() {
   group('with the Files side', () {
     late FakeFilesServer files;
 
-    ForegroundRun filesRun() {
+    FilesTarget? shared;
+
+    ForegroundRun filesRun({bool sameTarget = false}) {
+      if (sameTarget && shared != null) {
+        final target = shared!;
+        return runner(linkWith: target, verifyWith: target.verifyDeviceFolder);
+      }
       final session = StubeClient(
         baseUrl: Uri.parse('https://home.example.org'),
         bearerToken: () => 'tok',
@@ -601,10 +659,12 @@ void main() {
         ledger: ledger,
         deviceId: 'dev-1',
       );
+      shared = target;
       return runner(linkWith: target, verifyWith: target.verifyDeviceFolder);
     }
 
     setUp(() {
+      shared = null;
       files = FakeFilesServer();
       for (var n = 1; n <= 3; n++) {
         files.claimed.add(_hashOf(_bytes(n)));
@@ -642,6 +702,25 @@ void main() {
       expect(stagedFiles(), 0);
     });
 
+    test(
+      'one_target_serving_two_runs_asks_again_at_the_start_of_the_second',
+      () async {
+        library.assetList = [photo(1)];
+        await runOnce(with_: filesRun());
+        final folder = (await ledger.devices()).single.rootFolderId!;
+        files.grants.add(folder);
+        library.assetList = [photo(2), photo(1)];
+        library.opened.clear();
+        final posts = files.seen.where((r) => r.method == 'POST').length;
+
+        final ended = await runOnce(with_: filesRun(sameTarget: true));
+
+        expect(ended.stopReason, 'backup-folder-shared');
+        expect(library.opened, isEmpty);
+        expect(files.seen.where((r) => r.method == 'POST'), hasLength(posts));
+      },
+    );
+
     test('a_folder_shared_before_the_first_upload_stops_the_run_with_nothing_filed', () async {
       library.assetList = [photo(2), photo(1)];
       final photos = files.addFolder('Photos', parent: files.root.id);
@@ -666,6 +745,23 @@ void main() {
       expect(ended.stopReason, 'storage-full');
       expect(ended.uploaded, 0);
       expect(linker.requests, hasLength(1));
+      expect(ended.storageFull!.scope, StorageScope.household);
+      expect(ended.storageFull!.recheckAfter, const Duration(hours: 6));
+    });
+
+    test('the_files_sides_own_recheck_time_is_kept', () async {
+      library.assetList = [photo(1)];
+      linker.answers.add(
+        const LinkStorageFull(
+          StorageScope.account,
+          recheckAfter: Duration(hours: 1),
+        ),
+      );
+
+      final ended = await runOnce();
+
+      expect(ended.storageFull!.scope, StorageScope.account);
+      expect(ended.storageFull!.recheckAfter, const Duration(hours: 1));
     });
 
     test(
@@ -714,6 +810,42 @@ void main() {
       expect(linker.requests, hasLength(3));
       expect((ended.uploaded, ended.stopReason), (0, null));
       expect(await status('p1'), anyOf('uploading', 'linking'));
+      expect(
+        ended.retryNotBefore,
+        clock.add(const Duration(seconds: 5)),
+        reason: 'the last wait the server asked for, kept for whoever starts the next run',
+      );
+    });
+
+    test(
+      'a_long_retry_after_is_not_slept_through_and_its_deadline_is_reported',
+      () async {
+        library.assetList = [photo(2), photo(1)];
+        linker.answers.add(const LinkLater(wait: Duration(hours: 1)));
+        final started = clock;
+
+        final ended = await runOnce();
+
+        expect(
+          sleeps,
+          isEmpty,
+          reason: 'a foreground run does not idle for an hour',
+        );
+        expect(ended.uploaded, 1, reason: 'the other item went on');
+        expect(ended.retryNotBefore, started.add(const Duration(hours: 1)));
+        expect(
+          linker.requests,
+          hasLength(2),
+          reason: 'the parked item is not asked again',
+        );
+        expect(await ledger.uploadQueue('dev-1'), hasLength(1));
+      },
+    );
+
+    test('a_run_without_a_wait_left_reports_no_deadline', () async {
+      library.assetList = [photo(1)];
+
+      expect((await runOnce()).retryNotBefore, isNull);
     });
 
     test('a_failing_item_counts_and_the_run_goes_on', () async {
@@ -791,13 +923,73 @@ void main() {
       expect(await status('p1'), isNot('done'));
     });
 
-    test('a_cancel_before_the_start_does_nothing_but_record_the_run', () async {
+    void expectNothingTouched() {
+      expect(folderChecks, 0, reason: 'Files is not asked');
+      expect(library.enumerations, 0);
+      expect(library.opened, isEmpty);
+      expect(server.seen, isEmpty);
+      expect(linker.requests, isEmpty);
+      expect(stagedFiles(), 0);
+    }
+
+    test('a_cancel_before_the_start_touches_nothing_but_the_run_row', () async {
       library.assetList = [photo(1)];
 
       final ended = await runOnce(cancel: Future<void>.value());
 
       expect(ended.stopReason, 'cancelled');
-      expect(linker.requests, isEmpty);
+      expectNothingTouched();
+      expect((await ledger.run(ended.runId))!.stopReason, 'cancelled');
+    });
+
+    test('a_switch_before_the_start_touches_nothing', () async {
+      library.assetList = [photo(1)];
+
+      final ended = await runOnce(accountSwitched: Future<void>.value());
+
+      expect(ended.stopReason, 'account-switched');
+      expectNothingTouched();
+    });
+
+    test('a_signal_that_fails_counts_as_its_signal', () async {
+      library.assetList = [photo(1)];
+
+      final cancelled = await runOnce(
+        cancel: Future<void>.error(StateError('gone')),
+      );
+      final switched = await runOnce(
+        accountSwitched: Future<void>.error(StateError('gone')),
+      );
+
+      expect(cancelled.stopReason, 'cancelled');
+      expect(switched.stopReason, 'account-switched');
+      expectNothingTouched();
+    });
+
+    test('a_switch_while_the_conditions_are_read_touches_nothing', () async {
+      library.assetList = [photo(1)];
+      final switched = Completer<void>();
+      whenConditionsRead = () {
+        if (!switched.isCompleted) switched.complete();
+      };
+
+      final ended = await runOnce(accountSwitched: switched.future);
+
+      expect(ended.stopReason, 'account-switched');
+      expectNothingTouched();
+    });
+
+    test('a_cancel_while_the_conditions_are_read_touches_nothing', () async {
+      library.assetList = [photo(1)];
+      final cancel = Completer<void>();
+      whenConditionsRead = () {
+        if (!cancel.isCompleted) cancel.complete();
+      };
+
+      final ended = await runOnce(cancel: cancel.future);
+
+      expect(ended.stopReason, 'cancelled');
+      expectNothingTouched();
     });
   });
 }

@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'backup_ledger.dart';
 import 'backup_policy.dart';
+import 'backup_problem.dart' show StorageScope;
 import 'backup_run.dart';
 import 'backup_stage.dart';
 import 'files_target.dart';
@@ -35,6 +36,8 @@ final class RunEnded extends ForegroundRunResult {
     required this.alreadyBackedUp,
     required this.bytes,
     required this.stopReason,
+    this.storageFull,
+    this.retryNotBefore,
   });
 
   /// The ledger's run row.
@@ -61,6 +64,29 @@ final class RunEnded extends ForegroundRunResult {
   /// a folder reason (`backup-folder-shared`, `backup-folder-unverified`,
   /// `backup-folder-deleted`, ...), `files-unreachable` or `error`.
   final String? stopReason;
+
+  /// Set with `storage-full`: which quota is exhausted and when to look again (six hours unless
+  /// the Files side said otherwise). The run only reports it; whoever starts the next run
+  /// keeps it.
+  final StorageFullStop? storageFull;
+
+  /// When the first item this run left waiting may be sent again: the server's `Retry-After`
+  /// (or the backoff) of an item that was not retried in this run, because the wait was longer
+  /// than [ForegroundRun.maxInRunWait] or the item had waited [ForegroundRun.maxWaits] times.
+  /// Nothing keeps it beyond this result: a run that starts earlier asks the server again.
+  final DateTime? retryNotBefore;
+}
+
+/// A full store, as a run reports it.
+final class StorageFullStop {
+  /// The full storage of [scope], to be looked at again after [recheckAfter].
+  const StorageFullStop(this.scope, this.recheckAfter);
+
+  /// The exhausted quota level.
+  final StorageScope scope;
+
+  /// When to look again without being asked.
+  final Duration recheckAfter;
 }
 
 /// One foreground backup run of one device (mobile-apps D6, "Only one backup run at a time", and
@@ -113,6 +139,7 @@ final class ForegroundRun {
     required this.freeBytes,
     this.stagedAhead = 4,
     this.maxWaits = 3,
+    this.maxInRunWait = const Duration(minutes: 2),
     DateTime Function()? clock,
     Future<void> Function(Duration)? sleep,
   }) : clock = clock ?? DateTime.now,
@@ -161,6 +188,11 @@ final class ForegroundRun {
   /// How many times an item may be asked to wait in one run.
   final int maxWaits;
 
+  /// The longest wait this run sits out for one item. A longer one (a server's long
+  /// `Retry-After`) leaves the item for a later run and is reported as
+  /// [RunEnded.retryNotBefore], so a foreground run never idles for an hour.
+  final Duration maxInRunWait;
+
   /// The time, a parameter for tests.
   final DateTime Function() clock;
 
@@ -173,10 +205,13 @@ final class ForegroundRun {
     Future<void>? cancel,
     Future<void>? accountSwitched,
   }) async {
+    // The signals are watched from here on, so one that arrives while the lock is awaited, or
+    // errors, is seen before any work starts.
+    final session = _Session(this, origin, cancel, accountSwitched);
     final lock = await BackupRun.tryStart(lockFile);
     if (lock == null) return const RunNotStarted();
     try {
-      return await _Session(this, origin, cancel, accountSwitched).start();
+      return await session.start();
     } finally {
       await lock.finish();
     }
@@ -220,7 +255,20 @@ final class _Wake {
 }
 
 final class _Session {
-  _Session(this.run, this.origin, this.cancel, this.accountSwitched);
+  _Session(this.run, this.origin, this.cancel, this.accountSwitched) {
+    unawaited(
+      cancel?.then(
+        (_) => _stopWith('cancelled'),
+        onError: (Object _) => _stopWith('cancelled'),
+      ),
+    );
+    unawaited(
+      accountSwitched?.then(
+        (_) => _stopWith('account-switched'),
+        onError: (Object _) => _stopWith('account-switched'),
+      ),
+    );
+  }
 
   final ForegroundRun run;
   final RunOrigin origin;
@@ -240,6 +288,8 @@ final class _Session {
   var _producerDone = false;
   String? _reason;
   String? _stageReason;
+  StorageFullStop? _storage;
+  DateTime? _retryNotBefore;
   Object? _error;
   StackTrace? _errorStack;
 
@@ -262,23 +312,14 @@ final class _Session {
   }
 
   Future<ForegroundRunResult> start() async {
-    unawaited(
-      cancel?.then(
-        (_) => _stopWith('cancelled'),
-        onError: (Object _) => _stopWith('cancelled'),
-      ),
-    );
-    unawaited(
-      accountSwitched?.then(
-        (_) => _stopWith('account-switched'),
-        onError: (Object _) => _stopWith('account-switched'),
-      ),
-    );
     final id = await run.ledger.startRun(trigger: origin.name, at: run.clock());
     Future<void>? producer;
     try {
-      await _verify();
+      // Nothing reaches Files, the library or the network before the conditions allow it and
+      // no signal has come: the conditions first, then the folder, each followed by a look at
+      // the signals.
       if (!_halted) await _gate();
+      if (!_halted) await _verify();
       if (!_halted) {
         for (final row in await run.ledger.uploadQueue(run.deviceId)) {
           _queue.add(_Item(row));
@@ -312,6 +353,8 @@ final class _Session {
       alreadyBackedUp: _already,
       bytes: _bytes,
       stopReason: reason,
+      storageFull: reason == 'storage-full' ? _storage : null,
+      retryNotBefore: _retryNotBefore,
     );
   }
 
@@ -337,6 +380,7 @@ final class _Session {
   // A refusal that holds for every resource ends the run before anything is copied.
   Future<void> _gate() async {
     final conditions = await run.conditions();
+    if (_halted) return;
     final reason = _reasonOf(
       run.policy.decide('photo', conditions, origin: origin),
     );
@@ -451,8 +495,7 @@ final class _Session {
             ready.add(item);
           case BackupDecision.videosOff:
             // Left for a run that includes videos: its row and copy are kept.
-            _queue.remove(item);
-            _held.remove(item);
+            _drop(item);
           case _:
             blocked.add((item, decision));
         }
@@ -500,6 +543,17 @@ final class _Session {
     }
   }
 
+  // An item leaves the queue for good (or for a later run): whoever waits for room is told.
+  void _drop(_Item item) {
+    _queue.remove(item);
+    if (_held.remove(item)) _wake.wake();
+  }
+
+  void _leaveFor(DateTime notBefore) {
+    final first = _retryNotBefore;
+    if (first == null || notBefore.isBefore(first)) _retryNotBefore = notBefore;
+  }
+
   void _start(_Item item) {
     _queue.remove(item);
     late final Future<void> turn;
@@ -522,11 +576,15 @@ final class _Session {
           _uploaded++;
           _bytes += item.row.size ?? 0;
         case ItemWaiting(:final wait):
-          if (++item.waits <= run.maxWaits) {
-            item.notBefore = run.clock().add(wait);
+          final at = run.clock().add(wait);
+          if (wait <= run.maxInRunWait && ++item.waits <= run.maxWaits) {
+            item.notBefore = at;
             _queue.add(item);
+          } else {
+            _leaveFor(at);
           }
-        case ItemStorageFull():
+        case ItemStorageFull(:final scope, :final recheckAfter):
+          _storage ??= StorageFullStop(scope, recheckAfter);
           _stopWith('storage-full');
         case ItemSkipped():
           _skipped++;
