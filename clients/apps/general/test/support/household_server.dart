@@ -170,6 +170,8 @@ Future<({AccountSessions sessions, AccountSession session})> signInTo(
   Phone phone,
   http.Client client, {
   String household = homeId,
+  AccountSignOutHooks hooks = const AccountSignOutHooks.none(),
+  Duration signOutLockTimeout = const Duration(seconds: 5),
 }) async {
   await phone.accounts.create(recursive: true);
   await FileServerStorage(File('${phone.root.path}/servers.json'))
@@ -177,8 +179,9 @@ Future<({AccountSessions sessions, AccountSession session})> signInTo(
   final sessions = AccountSessions(
     base: phone.accounts,
     secrets: phone.secrets,
-    hooks: const AccountSignOutHooks.none(),
+    hooks: hooks,
     httpClient: client,
+    signOutLockTimeout: signOutLockTimeout,
   );
   final result = await sessions.adopt(
     serverAt(home),

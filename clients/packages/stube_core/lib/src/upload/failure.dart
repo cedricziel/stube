@@ -125,6 +125,7 @@ final class UploadFailed extends UploadFailure {
   const UploadFailed(
     UploadFailureKind kind, {
     this.cause,
+    this.maxSize,
     super.stateCleanupFailed,
   }) : kind = kind == UploadFailureKind.server
            ? UploadFailureKind.contractViolation
@@ -136,6 +137,10 @@ final class UploadFailed extends UploadFailure {
   /// What led to this failure when it is not the whole story, such as
   /// [UploadFailureKind.uploadGone] behind a [UploadFailureKind.stateUnavailable].
   final UploadFailureKind? cause;
+
+  /// For [UploadFailureKind.payloadTooLarge]: the largest upload in bytes the server's
+  /// `Upload-Limit` advertised, when it advertised a usable one.
+  final int? maxSize;
 
   @override
   bool get retryable => switch (kind) {
@@ -151,13 +156,20 @@ final class UploadFailed extends UploadFailure {
   };
 
   @override
-  UploadFailure withStateCleanupFailed() =>
-      UploadFailed(kind, cause: cause, stateCleanupFailed: true);
+  UploadFailure withStateCleanupFailed() => UploadFailed(
+    kind,
+    cause: cause,
+    maxSize: maxSize,
+    stateCleanupFailed: true,
+  );
 
   @override
   String toString() =>
-      'UploadFailure(${kind.name}${cause == null ? '' : ', cause: ${cause!.name}'}$_flag)';
+      'UploadFailure(${kind.name}${cause == null ? '' : ', cause: ${cause!.name}'}${maxSize == null ? '' : ', maxSize: $maxSize'}$_flag)';
 }
+
+/// The quota levels a `507` may name.
+const knownQuotaScopes = {'account', 'household', 'instance'};
 
 /// The server answered with an error status.
 final class UploadServerFailure extends UploadFailure {
@@ -165,14 +177,28 @@ final class UploadServerFailure extends UploadFailure {
   UploadServerFailure({
     required this.status,
     required String problemType,
+    Duration? retryAfter,
+    String? scope,
     super.stateCleanupFailed,
-  }) : problemType = safeProblemType(problemType);
+  }) : problemType = safeProblemType(problemType),
+       retryAfter = retryAfter != null && retryAfter > Duration.zero
+           ? retryAfter
+           : null,
+       scope = knownQuotaScopes.contains(scope) ? scope : null;
 
   /// The HTTP status.
   final int status;
 
   /// The RFC 9457 `type` of the problem document, or `about:blank`.
   final String problemType;
+
+  /// How long the server's `Retry-After` asked to wait, when it sent a positive number of
+  /// seconds. Null for a missing, zero, negative or unreadable one.
+  final Duration? retryAfter;
+
+  /// For a `507`: which quota level is exhausted, one of [knownQuotaScopes]; null when the
+  /// server named none or something else.
+  final String? scope;
 
   @override
   UploadFailureKind get kind => UploadFailureKind.server;
@@ -184,10 +210,12 @@ final class UploadServerFailure extends UploadFailure {
   UploadFailure withStateCleanupFailed() => UploadServerFailure(
     status: status,
     problemType: problemType,
+    retryAfter: retryAfter,
+    scope: scope,
     stateCleanupFailed: true,
   );
 
   @override
   String toString() =>
-      'UploadFailure(server, status: $status, problem: $problemType$_flag)';
+      'UploadFailure(server, status: $status, problem: $problemType${retryAfter == null ? '' : ', retryAfter: ${retryAfter!.inSeconds}s'}${scope == null ? '' : ', scope: $scope'}$_flag)';
 }
