@@ -435,6 +435,117 @@ void main() {
       await expectFreshSessionIntact(fresh, 'b1');
     });
 
+    test('the_new_session_recovered_on_an_older_handle_survives_too', () async {
+      final gate = Completer<void>();
+      var reached = false;
+      a.area.onStep = (step) {
+        if (step != 'list' || reached) return Future<void>.value();
+        reached = true;
+        return gate.future;
+      };
+      final pending = a.cancellation.signOut();
+      await until(() => reached);
+      a.clock = a.clock.add(lease * 2);
+      final older = await another();
+      final c = await another();
+      c.clock = a.clock;
+      expect((await c.cancellation.signOut()).clean, isTrue);
+
+      await older.queue.recoverAfterSignIn();
+      expect(older.queue.epoch, 1);
+      final area = a.stagingWorld.area(ada, epoch: older.queue.epoch);
+      await staging.stage(area, 'b1', ['b1-file']);
+      await create(older.queue, 'b1');
+      await older.queue.recordLandingFolder(
+        owner: ada,
+        householdId: 'h1',
+        folderId: 'stube:files:folder:fresh',
+        name: 'fresh',
+        now: t0,
+      );
+      gate.complete();
+      final report = await pending;
+
+      expect(report.refused, TeardownRefusal.lost);
+      expect((await older.queue.batch('b1'))!.state, isNot('cancelled'));
+      expect(await older.queue.landingFolder('h1'), isNotNull);
+      expect(
+        File('${area.accountDirectory.path}/b1/b1-file').existsSync(),
+        isTrue,
+      );
+      expect(a.area.accountDirectory.existsSync(), isTrue);
+      expect(a.area.accountDirectory.listSync(), isEmpty);
+    });
+
+    test('another_accounts_staging_survives_a_later_epochs_sign_out', () async {
+      expect((await a.cancellation.signOut()).clean, isTrue);
+      final theirs = a.stagingWorld.area(grace, epoch: 1);
+      await staging.stage(theirs, 'g1', ['g-file']);
+      final theirsOld = a.stagingWorld.area(grace);
+      await staging.stage(theirsOld, 'g0', ['g-file']);
+      final fresh = await another();
+      await fresh.shareBatch('fresh');
+
+      expect((await fresh.cancellation.signOut()).clean, isTrue);
+
+      expect(
+        File('${theirs.accountDirectory.path}/g1/g-file').existsSync(),
+        isTrue,
+      );
+      expect(
+        File('${theirsOld.accountDirectory.path}/g0/g-file').existsSync(),
+        isTrue,
+      );
+    });
+
+    test(
+      'a_link_in_place_of_the_live_directory_is_refused_and_not_followed',
+      () async {
+        expect((await a.cancellation.signOut()).clean, isTrue);
+        final fresh = await another();
+        await fresh.shareBatch('fresh');
+        final target = Directory('${dir.path}/elsewhere')..createSync();
+        File('${target.path}/precious').writeAsStringSync('x');
+        Directory(fresh.area.accountDirectory.path).deleteSync(recursive: true);
+        Link(fresh.area.accountDirectory.path).createSync(target.path);
+
+        final report = await fresh.cancellation.signOut();
+
+        expect(report.clean, isFalse);
+        expect(report.unadoptedKept, greaterThan(0));
+        expect(File('${target.path}/precious').existsSync(), isTrue);
+        expect((await scopeRow(fresh.queue))['signing_out'], 1);
+
+        Link(fresh.area.accountDirectory.path).deleteSync();
+        expect((await fresh.cancellation.signOut()).clean, isTrue);
+        expect(File('${target.path}/precious').existsSync(), isTrue);
+      },
+    );
+
+    test(
+      'a_link_in_place_of_an_older_epochs_directory_is_removed_as_a_link',
+      () async {
+        expect((await a.cancellation.signOut()).clean, isTrue);
+        final target = Directory('${dir.path}/elsewhere')..createSync();
+        File('${target.path}/precious').writeAsStringSync('x');
+        Directory(a.area.accountDirectory.path).deleteSync(recursive: true);
+        Link(a.area.accountDirectory.path).createSync(target.path);
+        final fresh = await another();
+        await fresh.shareBatch('fresh');
+
+        expect((await fresh.cancellation.signOut()).clean, isTrue);
+
+        expect(
+          FileSystemEntity.typeSync(
+            a.area.accountDirectory.path,
+            followLinks: false,
+          ),
+          FileSystemEntityType.notFound,
+        );
+        expect(File('${target.path}/precious').existsSync(), isTrue);
+      },
+    );
+
     test('a_later_sign_out_deletes_the_older_epochs_and_only_those', () async {
       expect((await a.cancellation.signOut()).clean, isTrue);
       final late = Directory('${a.area.accountDirectory.path}/late')
