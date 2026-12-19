@@ -188,10 +188,11 @@ class OwnerAlbumContentsClient {
     String? cursor,
     int? limit,
   }) async {
+    final localId = _localId(albumId, 'album');
     await _prepareRequest();
     final api = PhotosApi(_client());
     final page = await api.listAlbumAssets(
-      id: albumId,
+      id: localId,
       cursor: cursor,
       limit: limit,
     );
@@ -315,7 +316,7 @@ class OwnerAlbumContentsClient {
     required bool Function()? isFresh,
     ThumbnailTransfer? transfer,
   }) async {
-    final localId = _localAssetId(assetId);
+    final localId = _localId(assetId, 'asset');
     await _prepareReadForPolicy(isFresh: isFresh);
     final Stream<List<int>> stream;
     try {
@@ -548,23 +549,11 @@ class OwnerAlbumContentsClient {
     }
   }
 
-  String _localAssetId(String id) {
-    const globalPrefix = 'stube:photos:asset:';
-    final String localId;
-    if (id.startsWith('stube:')) {
-      if (!id.startsWith(globalPrefix)) {
-        throw ArgumentError.value(
-          id,
-          'assetId',
-          'Expected a Photos asset global ID',
-        );
-      }
-      localId = id.substring(globalPrefix.length);
-    } else {
-      localId = id;
-    }
+  String _localId(String id, String kind) {
+    final prefix = 'stube:photos:$kind:';
+    final localId = id.startsWith(prefix) ? id.substring(prefix.length) : id;
     if (!_uuid.hasMatch(localId)) {
-      throw ArgumentError.value(id, 'assetId', 'Expected a UUID');
+      throw ArgumentError.value(id, '${kind}Id', 'Expected a Photos $kind ID');
     }
     return localId;
   }

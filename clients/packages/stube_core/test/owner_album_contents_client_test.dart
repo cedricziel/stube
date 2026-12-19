@@ -75,6 +75,25 @@ void main() {
     await temp.delete(recursive: true);
   });
 
+  const albumUuid = '018f0f3e-8b2a-7c11-9a4d-6d10a2b3c4d6';
+  const globalAlbumId = 'stube:photos:album:$albumUuid';
+
+  test('invalid_album_id_sends_nothing', () async {
+    final contents = client(
+      MockClient((_) async => fail('unexpected request')),
+    );
+    for (final id in [
+      'stube:photos:asset:$albumUuid',
+      '../other',
+      '$globalAlbumId/assets',
+    ]) {
+      await expectLater(
+        contents.listAlbumAssets(albumId: id),
+        throwsArgumentError,
+      );
+    }
+  });
+
   test('owner_album_pages_and_thumbnails_use_active_session', () async {
     final requests = <http.Request>[];
     const assetUuid = '018f0f3e-8b2a-7c11-9a4d-6d10a2b3c4d5';
@@ -97,8 +116,11 @@ void main() {
       }),
     );
 
-    final page = await contents.listAlbumAssets(albumId: 'album-1');
-    await contents.listAlbumAssets(albumId: 'album-1', cursor: page.nextCursor);
+    final page = await contents.listAlbumAssets(albumId: globalAlbumId);
+    await contents.listAlbumAssets(
+      albumId: globalAlbumId,
+      cursor: page.nextCursor,
+    );
     final thumbnail = await contents.getAssetThumbnail(
       assetId: page.items.single.id,
       variant: 'thumb',
@@ -117,7 +139,7 @@ void main() {
       ),
       isTrue,
     );
-    expect(requests.first.url.path, endsWith('/albums/album-1/assets'));
+    expect(requests.first.url.path, endsWith('/albums/$albumUuid/assets'));
     expect(requests[1].url.queryParameters['cursor'], 'next');
     expect(requests.first.headers, isNot(contains('if-none-match')));
     expect(requests.last.method, 'GET');
@@ -174,8 +196,8 @@ void main() {
         }),
       );
 
-      await contents.listAlbumAssets(albumId: 'album-1');
-      await contents.listAlbumAssets(albumId: 'album-1');
+      await contents.listAlbumAssets(albumId: globalAlbumId);
+      await contents.listAlbumAssets(albumId: globalAlbumId);
 
       expect(requests, hasLength(2));
       expect(
@@ -200,7 +222,7 @@ void main() {
       isCurrent: () => current,
       onAuthenticationFailure: (_) async => authFailures++,
     );
-    final pending = contents.listAlbumAssets(albumId: 'album-1');
+    final pending = contents.listAlbumAssets(albumId: globalAlbumId);
     await Future<void>.delayed(Duration.zero);
     current = false;
     response.complete(
@@ -236,7 +258,7 @@ void main() {
       );
 
       await expectLater(
-        contents.listAlbumAssets(albumId: 'album-1'),
+        contents.listAlbumAssets(albumId: globalAlbumId),
         throwsA(isA<StubeProblem>()),
       );
       expect(authFailures, 0);
@@ -269,7 +291,7 @@ void main() {
     );
 
     await expectLater(
-      contents.listAlbumAssets(albumId: 'album-1'),
+      contents.listAlbumAssets(albumId: globalAlbumId),
       throwsA(
         isA<StubeProblem>().having((problem) => problem.status, 'status', 401),
       ),
@@ -816,7 +838,7 @@ void main() {
     );
 
     await expectLater(
-      contents.listAlbumAssets(albumId: 'album-1'),
+      contents.listAlbumAssets(albumId: globalAlbumId),
       throwsA(isA<StubeProblem>()),
     );
     await expectLater(

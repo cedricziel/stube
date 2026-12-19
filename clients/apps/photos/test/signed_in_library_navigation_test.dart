@@ -994,7 +994,8 @@ void main() {
                 {
                   'count': 2,
                   'description': '',
-                  'id': 'a1',
+                  'id':
+                      'stube:photos:album:018f0f3e-8b2a-7c11-9a4d-6d10a2b3c4a1',
                   'role': 'owner',
                   'shared': false,
                   'title': 'Family',
@@ -1142,7 +1143,8 @@ void main() {
                 {
                   'count': 2,
                   'description': '',
-                  'id': 'a1',
+                  'id':
+                      'stube:photos:album:018f0f3e-8b2a-7c11-9a4d-6d10a2b3c4a1',
                   'role': 'owner',
                   'shared': false,
                   'title': 'Family',
@@ -2887,7 +2889,9 @@ void main() {
     await settle(
       tester,
       done: () => requests.any(
-        (request) => request.url.path == '/api/photos/v1/albums/a1/assets',
+        (request) =>
+            request.url.path ==
+            '/api/photos/v1/albums/018f0f3e-8b2a-7c11-9a4d-6d10a2b3c4a1/assets',
       ),
     );
     await tester.pumpAndSettle();
@@ -3009,7 +3013,7 @@ http.Client _grantsClient(
           {
             'count': 1,
             'description': '',
-            'id': 'a1',
+            'id': 'stube:photos:album:018f0f3e-8b2a-7c11-9a4d-6d10a2b3c4a1',
             'role': 'owner',
             'shared': false,
             'title': 'Family',
@@ -3019,7 +3023,8 @@ http.Client _grantsClient(
       'next_cursor': null,
     });
   }
-  if (path == '/api/photos/v1/albums/a1/assets') {
+  if (path ==
+      '/api/photos/v1/albums/018f0f3e-8b2a-7c11-9a4d-6d10a2b3c4a1/assets') {
     return _okJson({
       'items': [_timelineItem(_albumOnly)],
       'next_cursor': null,
@@ -3067,7 +3072,7 @@ http.Response _albumsPage() => http.Response(
       {
         'count': 2,
         'description': '',
-        'id': 'a1',
+        'id': 'stube:photos:album:018f0f3e-8b2a-7c11-9a4d-6d10a2b3c4a1',
         'role': 'owner',
         'shared': false,
         'title': 'Family',

@@ -6,9 +6,9 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:photos/owner_album_contents_view.dart';
 import 'package:photos/signed_in_screen.dart';
 import 'package:stube_core/stube_core.dart';
+import 'package:stube_photos/stube_photos.dart';
 import 'package:stube_ui/stube_ui.dart';
 
 import 'support/app_fixture.dart';
@@ -88,7 +88,7 @@ void main() {
   Map<String, Object?> album(String id, String title) => {
     'count': 2,
     'description': '',
-    'id': id,
+    'id': 'stube:photos:album:018f0f3e-8b2a-7c11-9a4d-6d10a2b3c4$id',
     'role': 'owner',
     'shared': false,
     'title': title,
@@ -260,7 +260,10 @@ void main() {
     final firstContents = requests.singleWhere(
       (r) => r.url.path.endsWith('/assets'),
     );
-    expect(firstContents.url.path, '/api/photos/v1/albums/a1/assets');
+    expect(
+      firstContents.url.path,
+      '/api/photos/v1/albums/018f0f3e-8b2a-7c11-9a4d-6d10a2b3c4a1/assets',
+    );
     expect(
       firstContents.headers['authorization'],
       'Bearer ${active.tokens.accessToken}',
@@ -528,7 +531,10 @@ void main() {
         .where((request) => request.url.path.endsWith('/assets'))
         .toList();
     expect(pages, hasLength(2));
-    expect(pages.first.url.path, '/api/photos/v1/albums/a1/assets');
+    expect(
+      pages.first.url.path,
+      '/api/photos/v1/albums/018f0f3e-8b2a-7c11-9a4d-6d10a2b3c4a1/assets',
+    );
     expect(pages.first.url.queryParameters['cursor'], isNull);
     expect(pages.last.url.queryParameters['cursor'], 'assets-2');
     expect(
@@ -1235,7 +1241,9 @@ void main() {
           return _stream(page([album('a1', 'Family'), album('a2', 'Travel')]));
         }
         if (request.url.path.endsWith('/assets')) {
-          if (request.url.path.contains('/a2/')) {
+          if (request.url.pathSegments.contains(
+            '018f0f3e-8b2a-7c11-9a4d-6d10a2b3c4a2',
+          )) {
             return _stream(page([asset('new')]));
           }
           if (firstAlbumPage) {
@@ -1308,7 +1316,9 @@ void main() {
       }
       if (request.url.path.endsWith('/assets')) {
         final cursor = request.url.queryParameters['cursor'];
-        if (request.url.path.contains('/a2/')) {
+        if (request.url.pathSegments.contains(
+          '018f0f3e-8b2a-7c11-9a4d-6d10a2b3c4a2',
+        )) {
           travelPageRequested.complete();
           return travelPage.future;
         }

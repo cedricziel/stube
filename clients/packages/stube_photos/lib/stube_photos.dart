@@ -3,6 +3,8 @@
 /// The Library views live here so the Photos app and Hub share one implementation (amendment A21).
 library;
 
+export 'src/owner_album_contents_view.dart';
+export 'src/owner_albums_section.dart';
 export 'src/photos_jpeg_strip.dart';
 export 'src/photos_library_failure.dart';
 export 'src/photos_library_month_grid.dart';

@@ -49,6 +49,8 @@ A per-screen copy of a shared component is a bug to fix in the PR that touches i
 | States | `StubeEmptyState` (scrolls in a short region instead of overflowing at a large text scale), `StubeLoading`, `StubeOfflineBanner`, `StubeProblemView`, `StubeMessageBlock` (info or error icon plus words; the caller decides how it is read), `showStubeToast` (the one transient notice: kind icon, spoken kind, dismiss button, a newer toast replaces it, errors stay longer; takes the app's `ScaffoldMessengerState` so the module bridge can call it) |
 | Missing, build here first | `StubeTable` (large screens), `StubeStat`/`StubeStatGrid` |
 
+For owner albums, use `OwnerAlbumsSection` from `stube_photos` in both apps. It owns paging, the contents grid and the still preview. Set `loadOnOpen` only for an explicitly opened route so a retained tab does not fetch hidden albums.
+
 ## Table contract
 
 When `Table` is built (or extended), it carries the whole behaviour once, so every table behaves the same:
