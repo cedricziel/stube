@@ -253,7 +253,7 @@ The General app SHALL show the Files destination as the real Files web bundle wh
 #### Scenario: Settings tells the truth
 
 - **WHEN** the person opens Settings → Modules
-- **THEN** Files is "Web" only while its bundle is mounted, otherwise "Browser", and every other module is "Browser"
+- **THEN** Files is "Web" only while its bundle is mounted, otherwise "Browser", Photos is "Native" only while its library is mounted (otherwise "Browser"), and every other module is "Browser"
 
 #### Scenario: The last web session could not be removed
 
@@ -279,6 +279,50 @@ The General app SHALL show the Files destination as the real Files web bundle wh
 
 - **WHEN** the person has opened a folder inside Files and presses Back
 - **THEN** Files returns to the previous folder, and only when there is none does Back leave Hub
+
+### Requirement: Photos runs natively in the signed-in session
+
+The General app SHALL show the Photos destination as the household's real Photos library when the server authorizes the session for Photos and the app's compiled-in Photos package satisfies the server's web contract, mounted only for the account and household the app holds, with the same Library views as the Photos app. Browsing SHALL read only the household's library: it SHALL NOT read the device's photo library, start or schedule a backup, or ask for a device permission.
+
+#### Scenario: Photos opens in the app
+
+- **WHEN** the signed-in person opens the Photos destination, the manifest authorizes Photos and `GET /api/v1/me/session` names the account and household the app holds
+- **THEN** the person sees the library's months and photos the server returns for them, read with the app's own token for that household, and not another member's private photos
+
+#### Scenario: Opening a photo
+
+- **WHEN** the person taps a photo in the library
+- **THEN** the same still preview the Photos app shows opens for it, and it ends with the account's session
+
+#### Scenario: Photos is denied
+
+- **WHEN** the manifest says the session may not read Photos
+- **THEN** the page says the person has no access to Photos in this household, requests no photo, and offers no browser fallback
+
+#### Scenario: The manifest or session is not the app's
+
+- **WHEN** the manifest names another household, or `GET /api/v1/me/session` another account or household, than the app holds
+- **THEN** nothing is requested from the library and the page says Photos wasn't opened, with "Try again"
+
+#### Scenario: Photos cannot be hosted natively
+
+- **WHEN** no Photos package is compiled in, the package's contract range does not admit the server's, or the manifest has no Photos entry
+- **THEN** the destination is the browser landing with its "Open in browser", Settings → Modules lists Photos as "Browser", and nothing is loaded
+
+#### Scenario: Photos cannot load
+
+- **WHEN** reading the manifest or the session fails, or the token is refused after one refresh
+- **THEN** the page says Photos couldn't be opened and offers "Try again", or "Sign in again" when the sign-in ended, and shows no photo from an earlier attempt
+
+#### Scenario: The mount ends with its session
+
+- **WHEN** the person signs out, switches household, Photos is turned off, or the shell is closed while a read is in flight
+- **THEN** the library is gone at once, no later answer shows a photo or a failure, and the next mount reads for the account and household then active
+
+#### Scenario: Browsing asks for nothing from the device
+
+- **WHEN** the person opens Photos in Hub for the first time
+- **THEN** no device-permission prompt appears, no backup starts, and the app's declared permissions are unchanged
 
 ### Requirement: Links in the web URL scheme open in the app
 
