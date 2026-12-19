@@ -104,9 +104,9 @@ final class _Settings implements AppSettingsOpener {
   @override
   Future<void> open() async {
     opened++;
-    if (failure case final f?) throw f;
     final held = gate;
     if (held != null) await held.future;
+    if (failure case final f?) throw f;
   }
 }
 
@@ -472,6 +472,60 @@ void main() {
       await result;
     });
 
+    for (final (label, before, after) in [
+      ('all to some', LibraryAccess.full, LibraryAccess.limited),
+      ('some to all', LibraryAccess.limited, LibraryAccess.full),
+    ]) {
+      test('access changing from $label while it counts gives no number, '
+          'and a fresh count is allowed', () async {
+        library.level = before;
+        library.enumerationGate = Completer<void>();
+        library.gateBefore = 2;
+        final first = expectLater(
+          adapter.countItems(_ask(_alex)),
+          throwsA(
+            isA<BackupAccessChanged>()
+                .having((e) => e.before, 'before', before)
+                .having((e) => e.after, 'after', after),
+          ),
+        );
+        await pumpEventQueue();
+
+        library.level = after;
+        library.items = library.items.take(3).toList();
+        library.enumerationGate!.complete();
+        await first;
+
+        expect(await adapter.countItems(_ask(_alex)), 3);
+        expect(library.enumerations, 2);
+        expect(library.mostActive, 1);
+      });
+
+      test(
+        'a request that joined that pass gets the same refusal ($label)',
+        () async {
+          library.level = before;
+          library.enumerationGate = Completer<void>();
+          final a = expectLater(
+            adapter.countItems(_ask(_alex)),
+            throwsA(isA<BackupAccessChanged>()),
+          );
+          final b = expectLater(
+            adapter.countItems(_ask(_alex, since: day)),
+            throwsA(isA<BackupAccessChanged>()),
+          );
+          await pumpEventQueue();
+
+          library.level = after;
+          library.enumerationGate!.complete();
+
+          await a;
+          await b;
+          expect(library.enumerations, 1);
+        },
+      );
+    }
+
     test(
       'access revoked after the pass, before the answer, is refused too',
       () async {
@@ -597,6 +651,109 @@ void main() {
       library.enumerationGate!.complete();
       await oldResult;
       expect(await adapter.countItems(_ask(_bea)), 5);
+    });
+  });
+
+  group('settings behind the denied screen, through the real adapter', () {
+    Future<void> pumpDenied(
+      WidgetTester tester, {
+      AccountScope scope = _alex,
+    }) async {
+      tester.view.physicalSize = const Size(800, 2400);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      library.level = LibraryAccess.denied;
+      final ports = adapter.ports(
+        suggestedDeviceName: (_) => 'Pixel 8',
+        registerDevice: (_) async => fail('registers nothing'),
+        startFirstRun: (_) async => fail('starts nothing'),
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: StubeTheme.light(),
+          home: Scaffold(
+            body: PhotosBackupOnboarding(
+              scope: scope,
+              ports: ports,
+              onFinished: (_) {},
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+      await tester.pump();
+    }
+
+    final open = find.byKey(
+      const ValueKey('photos-backup-onboarding-settings'),
+    );
+    final again = find.byKey(
+      const ValueKey('photos-backup-onboarding-check-again'),
+    );
+
+    testWidgets(
+      'a failure is said, no error escapes, and a retry or a check works',
+      (tester) async {
+        await pumpDenied(tester);
+        settings.failure = StateError('no');
+
+        await tester.tap(open);
+        await tester.pump();
+        await tester.pump();
+
+        expect(find.textContaining('could not be opened'), findsOneWidget);
+        settings.failure = null;
+        await tester.tap(open);
+        await tester.pump();
+        await tester.pump();
+        expect(settings.opened, 2);
+        expect(find.textContaining('could not be opened'), findsNothing);
+
+        library.level = LibraryAccess.full;
+        await tester.tap(again);
+        await tester.pump();
+        await tester.pump();
+        expect(find.text('Set up backup'), findsWidgets);
+      },
+    );
+
+    testWidgets('a press while it opens is one open, and a session change '
+        'drops the late answer', (tester) async {
+      await pumpDenied(tester);
+      settings.gate = Completer<void>();
+      settings.failure = StateError('late');
+
+      await tester.tap(open);
+      await tester.pump();
+      await tester.tap(open, warnIfMissed: false);
+      await tester.pump();
+      expect(settings.opened, 1);
+
+      signedIn = _bea;
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: StubeTheme.light(),
+          home: Scaffold(
+            body: PhotosBackupOnboarding(
+              scope: _bea,
+              ports: adapter.ports(
+                suggestedDeviceName: (_) => 'Pixel 8',
+                registerDevice: (_) async {},
+                startFirstRun: (_) async {},
+              ),
+              onFinished: (_) {},
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+      await tester.pump();
+      settings.gate!.complete(); // the open of Alex, answered late, failing
+      await tester.pump();
+      await tester.pump();
+
+      expect(find.textContaining('could not be opened'), findsNothing);
+      expect(open, findsOneWidget);
     });
   });
 

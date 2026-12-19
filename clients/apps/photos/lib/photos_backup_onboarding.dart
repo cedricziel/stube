@@ -149,6 +149,8 @@ class _PhotosBackupOnboardingState extends State<PhotosBackupOnboarding> {
   _Step _step = const _Reading();
   var _epoch = 0;
   var _finished = false;
+  var _openingSettings = false;
+  var _settingsFailed = false;
 
   @override
   void initState() {
@@ -169,6 +171,8 @@ class _PhotosBackupOnboardingState extends State<PhotosBackupOnboarding> {
   void _read() {
     final epoch = ++_epoch;
     _step = const _Reading();
+    _openingSettings = false;
+    _settingsFailed = false;
     _answer(epoch, () => widget.ports.readAccess(widget.scope));
   }
 
@@ -177,6 +181,29 @@ class _PhotosBackupOnboardingState extends State<PhotosBackupOnboarding> {
   void _recheck() {
     if (_finished || _step is _Reading) return;
     setState(_read);
+  }
+
+  /// Opens the phone's settings. One open at a time; a failure is said on the screen, with the
+  /// button still there to try again and "Check again" for a person who went by hand. An answer
+  /// of an earlier read or account is dropped.
+  Future<void> _showSettings() async {
+    if (_finished || _openingSettings || _step is! _Access) return;
+    final epoch = _epoch;
+    setState(() {
+      _openingSettings = true;
+      _settingsFailed = false;
+    });
+    var opened = true;
+    try {
+      await widget.ports.showSettings();
+    } on Object {
+      opened = false;
+    }
+    if (!mounted || epoch != _epoch) return;
+    setState(() {
+      _openingSettings = false;
+      _settingsFailed = !opened;
+    });
   }
 
   Future<void> _ask() async {
@@ -296,11 +323,26 @@ class _PhotosBackupOnboardingState extends State<PhotosBackupOnboarding> {
         onSkip: asking ? null : _skip,
       ),
       LibraryAccess.denied => _Choice(
-        body: StubeMessageBlock.error(message: access.summary),
+        body: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: <Widget>[
+            StubeMessageBlock.error(message: access.summary),
+            if (_settingsFailed) ...<Widget>[
+              SizedBox(
+                height: Theme.of(context).extension<StubeTokens>()!.space4,
+              ),
+              const StubeMessageBlock.error(
+                message:
+                    'The settings could not be opened. Try again, or open '
+                    'them from your phone, then check again.',
+              ),
+            ],
+          ],
+        ),
         primary: (
           'photos-backup-onboarding-settings',
           'Open settings',
-          widget.ports.showSettings,
+          _openingSettings ? null : _showSettings,
         ),
         secondary: (
           'photos-backup-onboarding-check-again',

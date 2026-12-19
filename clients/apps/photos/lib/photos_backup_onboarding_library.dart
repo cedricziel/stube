@@ -27,6 +27,23 @@ final class BackupCountUnavailable implements Exception {
   String toString() => 'BackupCountUnavailable';
 }
 
+/// What Photos may read changed (all to some, or some to all) while the library was being
+/// counted, so the pass may hold items that were withdrawn or miss ones that were added. No
+/// number is given; asking again counts afresh.
+final class BackupAccessChanged implements Exception {
+  /// A count that began under [before] and ended under [after].
+  const BackupAccessChanged(this.before, this.after);
+
+  /// What the person allowed when the count began.
+  final LibraryAccess before;
+
+  /// What the person allowed when it ended.
+  final LibraryAccess after;
+
+  @override
+  String toString() => 'BackupAccessChanged';
+}
+
 /// The real access, settings and count behind [PhotosBackupOnboardingPorts] (mobile-apps 17.1),
 /// over the library services Photos already has: [BackupAccessFlow] for the permission and its
 /// one prompt, [AppSettingsOpener] for the phone's settings, [LibrarySource] for the count.
@@ -135,7 +152,7 @@ final class PhotosBackupOnboardingLibrary {
 
   Future<_Census> _enumerate(AccountScope scope) async {
     _requireCurrent(scope);
-    await _requireReadable();
+    final before = await _readableAccess();
     _requireCurrent(scope);
     final photos = <int>[];
     final videos = <int>[];
@@ -154,12 +171,15 @@ final class PhotosBackupOnboardingLibrary {
       throw LibraryPlatformFailed(cause.runtimeType.toString());
     }
     _requireCurrent(scope);
-    // Revoked while it read: what came back may be a part, so no number is given.
-    await _requireReadable();
+    // Changed while it read (revoked, narrowed or widened): what came back may hold withdrawn
+    // items or miss new ones, so no number is given. A new request counts afresh.
+    final after = await _readableAccess();
+    if (after != before) throw BackupAccessChanged(before, after);
     return _Census(photos, videos);
   }
 
-  Future<void> _requireReadable() async {
+  /// The access, which must be full or limited.
+  Future<LibraryAccess> _readableAccess() async {
     final LibraryAccess level;
     try {
       level = await _source.access();
@@ -171,6 +191,7 @@ final class PhotosBackupOnboardingLibrary {
     if (level != LibraryAccess.full && level != LibraryAccess.limited) {
       throw BackupCountUnavailable(level);
     }
+    return level;
   }
 }
 

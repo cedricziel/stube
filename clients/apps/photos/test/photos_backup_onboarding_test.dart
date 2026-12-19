@@ -189,6 +189,121 @@ void main() {
       expect(fake.calls, ['read', 'settings']);
     });
 
+    testWidgets('settings that cannot be opened say so, with the way on', (
+      tester,
+    ) async {
+      await open(tester, LibraryAccess.denied);
+      fake.settingsFailure = StateError('no');
+
+      await tester.tap(_settings);
+      await tester.pump();
+
+      expect(find.textContaining('could not be opened'), findsOneWidget);
+      expect(_settings, findsOneWidget, reason: 'can be tried again');
+      expect(
+        _again,
+        findsOneWidget,
+        reason: 'or checked after opening them by hand',
+      );
+      expect(_skip, findsOneWidget);
+
+      fake.settingsFailure = null;
+      await tester.tap(_settings);
+      await tester.pump();
+      expect(fake.settingsOpened, 2);
+      expect(find.textContaining('could not be opened'), findsNothing);
+      expect(finished, isEmpty);
+    });
+
+    testWidgets('a press while the settings open does nothing', (tester) async {
+      await open(tester, LibraryAccess.denied);
+      fake.holdSettings = true;
+
+      await tester.tap(_settings);
+      await tester.pump();
+      await tester.tap(_settings, warnIfMissed: false);
+      await tester.pump();
+
+      expect(fake.settingsOpened, 1);
+      expect(tester.widget<FilledButton>(_settings).onPressed, isNull);
+
+      fake.settingsReplies.single.complete();
+      await tester.pump();
+      expect(tester.widget<FilledButton>(_settings).onPressed, isNotNull);
+    });
+
+    testWidgets(
+      'two presses before the screen rebuilds open the settings once',
+      (tester) async {
+        await open(tester, LibraryAccess.denied);
+        fake.holdSettings = true;
+        final press = tester.widget<FilledButton>(_settings).onPressed!;
+
+        press();
+        press();
+        await tester.pump();
+
+        expect(fake.settingsOpened, 1);
+      },
+    );
+
+    testWidgets('checking again drops an earlier settings failure', (
+      tester,
+    ) async {
+      await open(tester, LibraryAccess.denied);
+      fake.settingsFailure = StateError('no');
+      await tester.tap(_settings);
+      await tester.pump();
+
+      await tester.tap(_again);
+      await tester.pump();
+      fake.reads.last.complete(access(LibraryAccess.denied));
+      await tester.pump();
+
+      expect(find.textContaining('could not be opened'), findsNothing);
+      expect(_settings, findsOneWidget);
+    });
+
+    testWidgets('a failure answered after the account changed is dropped, '
+        'and the new account can open its settings', (tester) async {
+      await open(tester, LibraryAccess.denied);
+      fake.holdSettings = true;
+      await tester.tap(_settings);
+      await tester.pump();
+
+      await tester.pumpWidget(flow(_bea));
+      fake.reads.last.complete(access(LibraryAccess.denied));
+      await tester.pump();
+      fake.settingsReplies.single.completeError(StateError('late')); // Alex
+      await tester.pump();
+
+      expect(find.textContaining('could not be opened'), findsNothing);
+      expect(
+        tester.widget<FilledButton>(_settings).onPressed,
+        isNotNull,
+        reason: 'the earlier press does not lock the new account',
+      );
+      await tester.tap(_settings);
+      await tester.pump();
+      expect(fake.settingsOpened, 2);
+    });
+
+    testWidgets('settings opened after skipping change nothing', (
+      tester,
+    ) async {
+      await open(tester, LibraryAccess.denied);
+      fake.holdSettings = true;
+      await tester.tap(_settings);
+      await tester.pump();
+
+      await tester.tap(_skip);
+      fake.settingsReplies.single.completeError(StateError('late'));
+      await tester.pump();
+
+      expect(finished, [BackupOnboardingOutcome.skipped]);
+      expect(find.textContaining('could not be opened'), findsNothing);
+    });
+
     testWidgets('checking again after the settings reads the access again', (
       tester,
     ) async {
