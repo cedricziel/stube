@@ -137,6 +137,39 @@ void main() {
   Future<void> loadAlbums(WidgetTester tester) =>
       tapAndSettle(tester, find.text('Load albums'));
 
+  testWidgets('rename_refuses_a_mismatched_album_before_editing', (
+    tester,
+  ) async {
+    const uuid = '018f0f3e-8b2a-7c11-9a4d-6d10a2b3c4d6';
+    final client = MockClient((request) async {
+      expect(request.method, 'GET');
+      if (request.url.path.endsWith('/albums')) {
+        return page([album('stube:photos:album:$uuid', 'Family')]);
+      }
+      expect(request.url.path, '/api/photos/v1/albums/$uuid');
+      return http.Response(
+        jsonEncode({
+          ...album(
+            'stube:photos:album:018f0f3e-8b2a-7c11-9a4d-6d10a2b3c4d7',
+            'Other album',
+          ),
+          'created_at': '2026-01-01T00:00:00Z',
+          'sort': 'taken_desc',
+          'revision': 2,
+        }),
+        200,
+        headers: {'content-type': 'application/json'},
+      );
+    });
+    await pump(tester, await session(tester), client);
+    await loadAlbums(tester);
+    await tapAndSettle(tester, find.byTooltip('Rename Family'));
+    expect(find.text('Other album'), findsNothing);
+    expect(find.byType(EditableText), findsNothing);
+    expect(find.text('Save'), findsNothing);
+    expect(find.text('Retry'), findsOneWidget);
+  });
+
   testWidgets('loads_owner_albums_by_cursor', (tester) async {
     final requests = <http.Request>[];
     final client = MockClient((request) async {

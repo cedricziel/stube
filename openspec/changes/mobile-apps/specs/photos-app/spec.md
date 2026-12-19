@@ -131,10 +131,19 @@ The app SHALL list albums, create, rename and delete albums, and add and remove 
 - **WHEN** the person tries to add a photo to an album shared with them for viewing only, and the server answers 403 `urn:stube:problem:forbidden`
 - **THEN** the app shows the problem title and the album is unchanged
 
+#### Scenario: Rename an owned album in Photos or Hub
+- **WHEN** an owner chooses Rename and saves a changed, nonblank title of at most 200 characters
+- **THEN** the app sends only the trimmed title with the revision it read for that album and refreshes the list on success
+- **AND** cancelling before Save sends no mutation
+
+#### Scenario: Rename denied
+- **WHEN** the server refuses a rename
+- **THEN** the app shows the problem and never applies the proposed title to the list
+
 #### Scenario: Album changed elsewhere
 
 - **WHEN** renaming an album answers 412 `urn:stube:problem:precondition-failed`
-- **THEN** the app reloads the album and shows "Changed elsewhere, try again"
+- **THEN** the app reloads the album and shows "Changed elsewhere, try again" with the latest title and waits for another explicit save
 
 ### Requirement: Owner album contents
 
