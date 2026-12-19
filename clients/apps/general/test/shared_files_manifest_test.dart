@@ -88,6 +88,18 @@ void main() {
       );
     });
 
+    test('provider_metadata_is_read_off_the_ui_thread', () {
+      final describe = kotlin
+          .split('"describe" ->')
+          .last
+          .split('"stage" ->')
+          .first;
+      expect(describe, contains('worker.execute'));
+      expect(describe, contains('main.post'));
+      expect(describe, contains('pending?.generation'));
+      expect(kotlin, contains('filterIsInstance<Uri>()'));
+    });
+
     test('reads_nothing_until_a_file_is_asked_for_by_index', () {
       final stage = kotlin.indexOf('private fun stage(');
       expect(stage, greaterThan(0));
