@@ -24,6 +24,7 @@ export 'src/discovery.dart';
 export 'src/discovery_availability.dart';
 export 'src/discovery_fetch.dart';
 export 'src/event_stream/event_stream.dart';
+export 'src/files_backup_client.dart';
 export 'src/household_modules_client.dart';
 export 'src/household_scope.dart';
 export 'src/lock_file.dart';

@@ -255,6 +255,13 @@ Requires: files group 29 ("Web UI: upload, drag and drop, keyboard"), files grou
 - [x] 39.7 Declare the bundle contract `^1.3` in the Files manifest and type claims with the SDK's `UploadClaim` instead of a local structural type; prove with `files_bundle_declares_the_contract_that_reads_claims` (the built `stube-bundle.json`) and by keeping the real-bundle host tests green on a 1.3.0 host
 - [x] 39.8 Run the real built Files bundle on `host.js` in Chromium with a modelled app handoff (`uploads.take` after `session.verify`, once); prove with `claimed_pdf_is_saved_to_the_chosen_folder_with_no_bytes_uploaded`, `a_claim_that_ended_is_left_out_and_the_others_are_saved`, `only_ended_claims_leave_nothing_to_save_and_send_nothing`, `a_claim_the_server_does_not_know_says_to_share_again_without_a_retry`, `a_denied_handoff_fails_the_mount_before_the_bundle_runs`, `a_stale_handoff_fails_the_mount_before_the_bundle_runs`, `a_reloaded_page_is_not_handed_the_claims_again` and `a_host_that_speaks_an_older_contract_is_told_to_update_and_runs_nothing` (`clients/packages/stube_module/web/e2e/files-save-claims.test.ts`)
 
+## 40. Web UI: copy a signed-in link
+
+Requires: files group 30 ("Web UI: open-with, sharing, link mode, phone layout"), mobile-apps group 26 ("General app: links and share intents (scope `ui`)", whose slice 26.1a accepts the shape).
+
+- [x] 40.1 Add "Copy link" to the details panel (spec `files-web-ui` "Copy a signed-in link"): build `<origin>/app/files/{folder|file}/<global id>` from `ctx.basePath` and `fillRoute`, write it on the member's own activation only, show a read-only selectable field when the write is refused, and drop it when the selection changes; prove with `copy_link_writes_the_canonical_folder_link`, `copy_link_writes_the_canonical_file_link`, `link_has_no_query_fragment_or_credentials`, `nothing_is_written_read_or_created_without_the_click`, `refused_write_shows_a_selectable_link`, `refused_link_does_not_follow_the_selection`, `late_answer_for_another_item_is_ignored`, `public_link_window_offers_no_signed_in_link` and axe checks without violations, in `copy-link.test.ts`
+- [x] 40.2 Prove it in the real Files bundle in the headless host page, wide and compact; prove with `files-link.test.ts` (`details_copy_link_writes_the_canonical_link`, `phone_actions_details_copy_link`, `refused_clipboard_shows_the_link_to_select`), with the copied shape checked against Hub's accepted pattern in `link_has_no_query_fragment_or_credentials`; add "Copy a link to a folder or file" to `docs/general-modules.md`
+
 ## 31. OpenAPI and Dart client
 
 Requires: api-gateway group 17 ("Client generation, stube_core switch, CI (scopes `sdk`, `ci`)").

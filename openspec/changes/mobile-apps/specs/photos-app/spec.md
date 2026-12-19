@@ -345,6 +345,35 @@ The app SHALL let the person save the original of a photo open in the Library vi
 - **WHEN** the person saves a photo
 - **THEN** iOS is asked only for add access, with no read access to the library, and Android needs no storage permission on the supported versions
 
+### Requirement: Metadata removal for a sent copy
+
+The app SHALL be able to rewrite a JPEG into a file that keeps the picture and its orientation and carries none of the metadata it was taken with. It SHALL build the file from the unchanged image data and headers it writes itself, carry a colour profile only when it is exactly a listed standard one, verify what it wrote, read in bounded pieces, and refuse, producing no file, anything it cannot classify with certainty.
+
+#### Scenario: Metadata removed, picture kept
+
+- **WHEN** a JPEG carries EXIF with GPS, a thumbnail, a maker note and a serial number, XMP with location and place names, IPTC, a comment and a content credential
+- **THEN** the rewritten file has none of them, its decoded pixels and orientation equal the original's, and its image data is the original's bytes
+
+#### Scenario: Headers are rebuilt
+
+- **WHEN** the JPEG has a JFIF or Adobe header with a density, a thumbnail or spare bytes
+- **THEN** the rewritten file carries the fixed header the app writes, with nothing of the original's extra data, and a JFIF header together with an Adobe header is refused
+
+#### Scenario: Colour profile
+
+- **WHEN** the JPEG embeds a colour profile
+- **THEN** the profile is kept only if its whole bytes are the HP sRGB, Apple Display P3 or Adobe RGB (1998) profile, rewritten as one fresh segment; any other profile, one with a changed or appended byte, or one over 4 KiB is refused
+
+#### Scenario: Unsupported or ambiguous input is refused
+
+- **WHEN** the JPEG has bytes after its end, a second picture or an MPF index, two EXIF blocks, EXIF or a profile after the first scan, an orientation that XMP contradicts, spare bytes in a table or frame header, or a frame type other than baseline, extended or progressive Huffman
+- **THEN** the app produces no file and names no fallback
+
+#### Scenario: Verified and bounded
+
+- **WHEN** the written file is read back and the remover does not reproduce it byte for byte, or the caller stops the work
+- **THEN** the result is refused or interrupted, and a 200 MiB photo is rewritten without holding it in memory
+
 ### Requirement: Backup state in the library
 
 Items whose backing file came from this phone SHALL show a "from this phone" marker, and the Photos app SHALL offer a "Not backed up" view listing local assets that are not yet backed up.

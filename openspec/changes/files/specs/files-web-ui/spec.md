@@ -261,6 +261,44 @@ The details panel SHALL show a node's shares and links and let users with `share
 - **WHEN** a member without `share` opens the details of a file in a shared space
 - **THEN** the panel shows existing shares read-only and offers no create action
 
+### Requirement: Copy a signed-in link
+
+The details panel of a signed-in member's selected file or folder (the open folder when nothing is selected), also on a phone through the item's actions, SHALL offer "Copy link" for its canonical address, `<origin>/app/files/{folder|file}/<global id>`, built from the window's origin, `basePath` and the module's routes. The link SHALL carry no query, fragment or credential, and the panel says it shares nothing. A link-mode window SHALL offer none.
+
+#### Scenario: Copy a folder's link
+
+- **WHEN** a member opens the details of a folder and chooses "Copy link"
+- **THEN** the clipboard holds exactly `<origin>/app/files/folder/stube:files:folder:<uuid>` and the panel says "Link copied."
+
+#### Scenario: Copy a file's link on a phone
+
+- **WHEN** a member on a phone holds a file's row, chooses Details in its actions and then "Copy link"
+- **THEN** the clipboard holds that file's `<origin>/app/files/file/stube:files:file:<uuid>` link and nothing else changes in the folder
+
+#### Scenario: A share link visitor
+
+- **WHEN** a visitor opens a folder through a public share link
+- **THEN** the window offers no "Copy link" and no signed-in address
+
+### Requirement: Copying a link is the member's own act
+
+Only the member's own activation of "Copy link" SHALL write to the clipboard, once, with the link and nothing else, and Files SHALL never read the clipboard for it or create a share. When the browser refuses the write, the panel SHALL say the link could not be copied and show it in a read-only, selectable field labelled with the item's name. Changing the selection or the folder, or closing the panel, SHALL drop any shown link and ignore a result that arrives late.
+
+#### Scenario: Nothing is written or created until asked
+
+- **WHEN** a member selects items, opens and closes details and browses folders without choosing "Copy link"
+- **THEN** Files has written nothing to the clipboard, read nothing from it and sent no request that creates a share or a share link
+
+#### Scenario: The browser refuses the clipboard
+
+- **WHEN** the clipboard write is refused after the member chose "Copy link"
+- **THEN** the panel says the link could not be copied and shows it in a read-only field that selects the whole link when focused, so the member can copy it by hand
+
+#### Scenario: Selection changes before the answer
+
+- **WHEN** the member selects another item while the clipboard write is pending or after a link was shown for manual copy
+- **THEN** no message or link for the earlier item is shown, and the panel offers the new item's own "Copy link"
+
 ### Requirement: Save shared files
 
 When Files opens at its share target `/save` with `ctx.intent = {kind: "share", files}`, it SHALL list the shared files by name and size, let the person browse the same spaces and folders as "Move to…" and save every file into the chosen folder through the upload queue (resumable upload, then `POST /api/files/v1/files` with `on_conflict: "rename"`). Without a share intent, or with no files in it, `/save` SHALL say there is nothing to save and offer to open Files.

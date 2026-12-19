@@ -327,6 +327,35 @@ A timeline tile SHALL open by pointer, or by `Enter` or `Space` on the active ti
 - **WHEN** a member opens a video
 - **THEN** the viewer shows its player with the preview image as the poster, and nothing plays until the member starts it
 
+### Requirement: Canonical module-qualified routes open an asset and an album
+
+The bundle SHALL open the routes the Photos client surface publishes, module-relative: `/asset/{id}` shows that one asset in the viewer over the timeline, and `/album/{id}` shows that album as `/albums/{id}` does. `{id}` is the global id of the route's own kind as one path segment, read once. The old `/albums`, `/albums/{id}` and timeline paths SHALL keep working unchanged.
+
+#### Scenario: Canonical asset link
+
+- **WHEN** a member opens `/asset/stube:photos:asset:<uuid>`
+- **THEN** one `GET /api/photos/v1/assets/<uuid>` runs and the viewer opens on that photo's preview over the timeline, with Info, and closing it shows the timeline at `/`
+
+#### Scenario: Single-asset viewer
+
+- **WHEN** the single-asset viewer is open
+- **THEN** it offers no favourite or archive action, since the asset read does not carry them, and closing it replaces the entry with the timeline at `/`
+
+#### Scenario: Asset the member cannot see
+
+- **WHEN** a member opens the canonical link of an asset that is hidden from them, that is in another household, or that does not exist
+- **THEN** the API answers `403` or `404`, the page shows "This photo isn't available" with a way to the timeline, no viewer opens, and the three cases look the same
+
+#### Scenario: Canonical album link
+
+- **WHEN** a member opens `/album/stube:photos:album:<uuid>` and, in another window, `/albums/stube:photos:album:<uuid>`
+- **THEN** both show the same album screen, and an album that is not visible shows the album screen's "not available" state
+
+#### Scenario: Not a Photos id
+
+- **WHEN** the path is `/asset/stube:files:file:<uuid>`, `/asset/<uuid>`, `/album/stube:photos:asset:<uuid>`, has an extra segment, an encoded slash or a malformed escape
+- **THEN** it shows the same "not available" state and the bundle sends no request for it
+
 ### Requirement: Video playback in the viewer
 
 The viewer SHALL play an ordinary video from `GET /api/photos/v1/assets/{id}/original` in a native `<video>` with controls and an accessible name, without autoplay or loop. Opening a video SHALL NOT focus the player, so `←` and `→` navigate until the member tabs to it, and then they seek. Navigating and closing SHALL stop playback and release the source, and a video that cannot be played SHALL fall back to its poster with a status message and keep focus in the dialog.

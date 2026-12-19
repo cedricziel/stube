@@ -153,6 +153,16 @@ final class BackupLedger {
     )..orderBy([(d) => OrderingTerm.asc(d.createdAt)])).get(),
   );
 
+  /// Records the Files folder of [deviceId] (`stube:files:folder:<uuid>` of
+  /// `Photos/<device name>`), the one folder its backup creates files in. A device the
+  /// ledger does not hold is [LedgerUnknownDevice].
+  Future<void> bindRootFolder(String deviceId, String folderId) =>
+      _tx(() async {
+        await _requireDevice(deviceId);
+        await (_db.update(_db.devices)..where((d) => d.id.equals(deviceId)))
+            .write(DevicesCompanion(rootFolderId: Value(folderId)));
+      });
+
   /// Records what a scan of the library saw on [deviceId], newest first.
   ///
   /// A new resource becomes `pending`. A changed `modified_at` makes the
@@ -391,6 +401,44 @@ final class BackupLedger {
           lastProblem: Value(code),
         ),
       );
+    });
+  }
+
+  /// Takes a `linking` row back to `uploading` because the server no longer holds the content
+  /// it was to be linked from: the saved upload (URL, key, content identity) is dropped, the
+  /// hash and size stay, and the attempt is counted under [problem]. The third attempt makes
+  /// the row `failed` instead, which only a manual retry leaves. Returns the status the row
+  /// has now, `uploading` or `failed`.
+  ///
+  /// Any other status is [LedgerInvalidTransition]; with [ifGeneration] only for that
+  /// generation of the row, else [LedgerRowReplaced].
+  Future<String> returnToUpload(
+    AssetKey key, {
+    required String problem,
+    AssetGeneration? ifGeneration,
+  }) async {
+    final code = requireProblemCode(problem);
+    return _tx(() async {
+      final row = await _require(key);
+      _requireGeneration(row, ifGeneration);
+      if (row.status != 'linking') {
+        throw LedgerInvalidTransition(from: row.status, to: 'uploading');
+      }
+      final attempts = row.attempts + 1;
+      final status = attempts >= maxAttempts ? 'failed' : 'uploading';
+      await _update(
+        key,
+        AssetsCompanion(
+          status: Value(status),
+          attempts: Value(attempts),
+          lastProblem: Value(code),
+          uploadUrl: const Value(null),
+          idemKey: const Value(null),
+          uploadBlake3: const Value(null),
+          uploadSize: const Value(null),
+        ),
+      );
+      return status;
     });
   }
 
