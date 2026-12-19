@@ -100,6 +100,45 @@ Dragging selected nodes SHALL offer `application/x-stube-object` with their glob
 - **WHEN** a user drags a photo whose drag data includes its `stube:files:file:*` ID onto a folder with Ctrl held
 - **THEN** a copy of the file is created in that folder
 
+### Requirement: Move without dragging
+
+Files SHALL offer a visible "Move to…" action while items are selected, in the toolbar and the phone action sheet, so a window that cannot drag (a touch screen, or the hosted page where `ctx.dnd.pointerDrag` is false) can still move them. It SHALL open a dialog that names the items, lets the person browse folders and shows the destination; "Move here" SHALL use the same `PATCH /api/files/v1/nodes/{id}` as a drop, and the server decides permission.
+
+#### Scenario: Move by touch or keyboard
+
+- **WHEN** a user selects `a.pdf` and `b.pdf`, activates "Move to…", opens the folder `Archive` and activates "Move here"
+- **THEN** both files are moved into `Archive`, leave the list and the selection, and the user is told "2 items moved to Archive."
+
+#### Scenario: The destination stays fixed during a move
+
+- **WHEN** a person chooses Move here in Archive and the server is still processing the move
+- **THEN** the destination controls stay disabled until the reply and the confirmation names Archive
+
+#### Scenario: Cancel keeps the selection
+
+- **WHEN** a user closes the dialog with Cancel or Escape
+- **THEN** nothing moved and the same items stay selected
+
+#### Scenario: Refused destination
+
+- **WHEN** the dialog shows the folder the items are in, a selected folder or one below it, or a folder on an external disk
+- **THEN** "Move here" is unavailable and the dialog says why
+
+#### Scenario: Denied move
+
+- **WHEN** the caller lacks `delete` on an item or `edit` on the destination, so the server answers 403 `urn:stube:problem:forbidden`
+- **THEN** the dialog shows the problem's title, the item stays in place and selected, and the user can choose another destination or cancel
+
+#### Scenario: Retried move
+
+- **WHEN** a move's response is lost, the user activates "Try again", even after the window changed size
+- **THEN** only the items that did not move are sent again, each with its first `Idempotency-Key`, and every item moved once
+
+#### Scenario: Stale items are dropped
+
+- **WHEN** a selected item leaves the folder, or the user leaves the folder, while the dialog is open
+- **THEN** that item is not moved and drops out of the selection, and the dialog closes when none is left
+
 ### Requirement: Keyboard model
 
 The Files window SHALL be fully operable by keyboard, following the WAI-ARIA grid pattern for the item area and the tree pattern for the sidebar, with every interactive element having an accessible name and focus staying visible and inside the window.

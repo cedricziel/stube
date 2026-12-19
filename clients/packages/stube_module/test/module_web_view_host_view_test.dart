@@ -119,6 +119,54 @@ void main() {
     expect(find.byKey(const ValueKey('status')), findsNothing);
   });
 
+  testWidgets('a_resize_keeps_the_mounted_webview_without_loading_again', (
+    tester,
+  ) async {
+    addTearDown(tester.view.reset);
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(1024, 768);
+    await tester.runAsync(() async {
+      await host.open();
+      await Future<void>.delayed(Duration.zero);
+    });
+    await tester.pumpWidget(view());
+    post({
+      'id': 1,
+      'method': 'session.verify',
+      'args': {
+        'accountId': fixtureAccountId,
+        'householdId': fixtureHouseholdId,
+      },
+    });
+    post({
+      'id': 2,
+      'method': 'ready',
+      'args': {'route': '/'},
+    });
+    await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+    await tester.pump();
+    final webview = tester.element(find.byKey(const ValueKey('fake-webview')));
+    final pages = page.pages.length;
+    final scripts = page.scripts.length;
+
+    for (final size in const [Size(390, 844), Size(1024, 768)]) {
+      tester.view.physicalSize = size;
+      await tester.pump();
+
+      expect(tester.getSize(find.byKey(const ValueKey('fake-webview'))), size);
+      expect(
+        tester.element(find.byKey(const ValueKey('fake-webview'))),
+        same(webview),
+      );
+    }
+
+    expect(host.state, ModuleWebViewState.mounted);
+    expect(platform.controllers, hasLength(1));
+    expect(page.pages, hasLength(pages));
+    expect(page.scripts, hasLength(scripts));
+    expect(find.byKey(const ValueKey('status')), findsNothing);
+  });
+
   testWidgets('a_failure_offers_a_retry_that_loads_again', (tester) async {
     await tester.runAsync(() async {
       await host.open();
