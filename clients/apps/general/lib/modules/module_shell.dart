@@ -8,10 +8,13 @@ import 'package:stube_module/module_web_view.dart'
     show HostPageAssets, ModuleProgressSink, ModuleProgressStore, ToastKind;
 import 'package:stube_ui/stube_ui.dart';
 
+import '../files_link.dart';
 import '../files_link_opener.dart';
 import '../household_switcher.dart';
+import '../incoming_links.dart';
 import '../modules_index.dart';
 import '../open_link_page.dart';
+import '../private_link.dart';
 import '../signed_in_page.dart';
 import '../web_session_cleanup.dart';
 import 'hosted_module_page.dart';
@@ -38,6 +41,7 @@ class ModuleShell extends StatefulWidget {
     this.openInBrowser = openInPlatformBrowser,
     this.onAuthenticationFailure,
     this.loadHostPage,
+    this.incomingLinks,
     super.key,
   });
 
@@ -70,6 +74,10 @@ class ModuleShell extends StatefulWidget {
   /// module browser-only.
   final Future<HostPageAssets> Function()? loadHostPage;
 
+  /// Links that reach the app from outside (the iOS private-use link); the shell takes one only
+  /// once its household's modules are loaded and opens it as a pasted link is opened (task 26.1b).
+  final IncomingLinks? incomingLinks;
+
   @override
   State<ModuleShell> createState() => _ModuleShellState();
 }
@@ -91,6 +99,7 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
   String _open = _settingsId;
   int _generation = 0;
   int _linkRun = 0;
+  int _intakeRun = 0;
   bool _refreshPending = false;
 
   /// The household a switch is moving to; the page is covered until the exchange answers.
@@ -114,6 +123,8 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    widget.incomingLinks?.addListener(_linksChanged);
+    _modules.addListener(_linksChanged);
     unawaited(widget.webSession.settle());
     unawaited(_refresh());
   }
@@ -121,6 +132,9 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    widget.incomingLinks?.removeListener(_linksChanged);
+    _modules.removeListener(_linksChanged);
+    _intakeRun++;
     _generation++;
     final navigator = _navigator;
     for (final route in [_modulesRoute, _linkRoute]) {
@@ -281,11 +295,8 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
     final route = MaterialPageRoute<void>(
       builder: (context) => OpenLinkPage(
         serverHost: widget.session.server.origin.host,
-        open: (text) => FilesLinkOpener(
-          session: widget.session,
-          httpClient: widget.httpClient,
+        open: (text) => _filesLinkOpener(
           isCurrent: () => mounted && run == _linkRun,
-          onAuthenticationFailure: _endSession,
           showRoute: _showFilesRoute,
         ).open(text),
       ),
@@ -299,6 +310,85 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
         }
       }),
     );
+  }
+
+  FilesLinkOpener _filesLinkOpener({
+    required bool Function() isCurrent,
+    required Future<bool> Function(String path) showRoute,
+  }) => FilesLinkOpener(
+    session: widget.session,
+    httpClient: widget.httpClient,
+    isCurrent: isCurrent,
+    onAuthenticationFailure: _endSession,
+    showRoute: showRoute,
+  );
+
+  void _linksChanged() {
+    // Never inside the notifier that fired: `_loaded` is still changing the state it reads.
+    scheduleMicrotask(_takeIncomingLink);
+  }
+
+  /// Opens the link that waits in [IncomingLinks], once there is a household whose modules are
+  /// loaded to check it against and no account change is under way (task 26.1b).
+  void _takeIncomingLink() {
+    final links = widget.incomingLinks;
+    if (!mounted ||
+        links == null ||
+        _modules.value == null ||
+        _problem != null ||
+        _switching != null ||
+        _signingOut) {
+      return;
+    }
+    final link = links.take();
+    if (link != null) unawaited(_openIncomingLink(links, link));
+  }
+
+  /// Checks [link] as a pasted link is checked and shows what went wrong as a notice: nothing
+  /// is fetched, the text is never repeated, and an answer that arrives after a newer link, a
+  /// household switch, a sign-out or disposal opens nothing and says nothing.
+  Future<void> _openIncomingLink(IncomingLinks links, String link) async {
+    final run = ++_intakeRun;
+    bool current() => mounted && run == _intakeRun;
+    String? message;
+    try {
+      final web = PrivateLink.webUrl(link);
+      if (web == null) {
+        message = privateLinkRefusedMessage;
+      } else if (widget.loadHostPage == null) {
+        message = filesLinkMessage(
+          FilesLinkRefusal.filesUnsupported,
+          host: widget.session.server.origin.host,
+          household: 'this household',
+        );
+      } else {
+        message = await _filesLinkOpener(
+          isCurrent: current,
+          showRoute: (path) async {
+            if (!current()) return false;
+            // A Settings screen above the tabs would hide the folder that opens below it.
+            _closeModules();
+            return _showFilesRoute(path);
+          },
+        ).open(web, pasted: false);
+      }
+    } on Object {
+      message = "Couldn't open that link. Try again.";
+    } finally {
+      links.done(link);
+    }
+    if (message == null || !current()) return;
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    if (messenger != null && messenger.mounted) {
+      showStubeToast(messenger, message, kind: StubeToastKind.error);
+    }
+  }
+
+  /// Drops every link that waits or is being checked: the household or account it was meant for
+  /// is going away.
+  void _dropIncomingLinks() {
+    _intakeRun++;
+    widget.incomingLinks?.clear();
   }
 
   /// Shows [path] in the Files page and selects it; false when Files is no longer a destination
@@ -327,6 +417,7 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
   }
 
   Future<void> _endSession(AccountSession session) async {
+    _dropIncomingLinks();
     _retireMounts();
     final custom = widget.onAuthenticationFailure;
     if (custom != null) return custom(session);
@@ -377,6 +468,7 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
   /// leave the switching screen in place until the exchange settles.
   Future<HouseholdSwitch> _switchHousehold(MyHousehold target) async {
     if (_switching != null) return HouseholdSwitch.failed;
+    _dropIncomingLinks();
     _generation++;
     _retireMounts(notify: false);
     setState(() => _switching = target);
@@ -514,7 +606,10 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
       sessions: widget.sessions,
       onSignedOut: widget.onSignedOut,
       onSigningOutChanged: (busy) {
-        if (busy) _retireMounts(notify: false);
+        if (busy) {
+          _dropIncomingLinks();
+          _retireMounts(notify: false);
+        }
         setState(() => _signingOut = busy);
         if (busy) {
           _generation++;

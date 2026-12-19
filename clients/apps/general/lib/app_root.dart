@@ -10,6 +10,7 @@ import 'package:stube_module/module_web_view.dart'
     show HostPageAssets, WebviewCookieStore;
 import 'package:stube_ui/stube_ui.dart';
 
+import 'incoming_links.dart';
 import 'modules/module_shell.dart';
 import 'modules_index.dart';
 import 'web_session_cleanup.dart';
@@ -72,8 +73,12 @@ class AppRoot extends StatefulWidget {
     this.openInBrowser = openInPlatformBrowser,
     this.loadHostPage,
     this.debugServers,
+    this.incomingLinks,
     super.key,
   });
+
+  /// Links from outside the app that the signed-in shell opens; none when null.
+  final IncomingLinks? incomingLinks;
 
   /// The client every server request goes through.
   final http.Client httpClient;
@@ -292,6 +297,7 @@ class _AppRootState extends State<AppRoot> {
         webSession: _webSession,
         openInBrowser: widget.openInBrowser,
         loadHostPage: widget.loadHostPage,
+        incomingLinks: widget.incomingLinks,
         onSignInAgain: () => _show(
           _SignIn(
             session.server,

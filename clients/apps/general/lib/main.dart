@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:http/http.dart' as http;
 import 'package:material_ui/material_ui.dart';
 import 'package:stube_core/flutter.dart';
@@ -7,6 +9,7 @@ import 'package:stube_ui/stube_ui.dart';
 import 'app_root.dart';
 import 'general_browser.dart';
 import 'general_storage.dart';
+import 'incoming_links.dart';
 import 'modules_index.dart';
 
 /// The Stube General app (mobile-apps design D1): the shell that hosts every module, natively or as web content. Its destinations arrive with the groups that add them; it starts with an account.
@@ -26,6 +29,7 @@ class StubeApp extends StatefulWidget {
     this.openInBrowser,
     this.loadHostPage,
     this.debugServers,
+    this.linkSource,
     this.themeMode = ThemeMode.system,
     super.key,
   });
@@ -55,6 +59,9 @@ class StubeApp extends StatefulWidget {
   /// Whether plain-http servers on loopback are allowed; true in debug builds when null.
   final bool? debugServers;
 
+  /// Where links from outside the app come from; the platform's private-use link when null.
+  final LinkSource? linkSource;
+
   /// Which theme to show; a test pins one.
   final ThemeMode themeMode;
 
@@ -65,6 +72,21 @@ class StubeApp extends StatefulWidget {
 class _StubeAppState extends State<StubeApp> {
   late final http.Client _http = widget.httpClient ?? http.Client();
   late final SecretStore _secrets = widget.secrets ?? FlutterSecretStore();
+  final IncomingLinks _links = IncomingLinks();
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(
+      (widget.linkSource ?? const PrivateLinkChannel()).listen(_links.offer),
+    );
+  }
+
+  @override
+  void dispose() {
+    _links.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -83,6 +105,7 @@ class _StubeAppState extends State<StubeApp> {
         openInBrowser: widget.openInBrowser ?? openInPlatformBrowser,
         loadHostPage: widget.loadHostPage,
         debugServers: widget.debugServers,
+        incomingLinks: _links,
       ),
     );
   }
