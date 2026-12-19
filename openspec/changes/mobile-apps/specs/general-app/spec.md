@@ -309,6 +309,35 @@ The app SHALL accept a web URL `<public_url>/app<deep_link>`, where `deep_link` 
 - **WHEN** a link's object belongs to household B while the app is in household A, and the API answers 404 `urn:stube:problem:not-found`
 - **THEN** the app shows "Not found in <A>" and offers to switch household when the account is a member of other households
 
+### Requirement: A pasted Files link opens in Files
+
+While the app hosts Files, Settings SHALL offer "Open a link", where the person pastes a canonical Files folder or file link of the signed-in server (`<public_url>/app/files/folder/<global id>` or `/file/<global id>`) and the app opens it in the Files page, but only after the manifest and the active household's lookup confirm it. The app SHALL read no clipboard and send the token to no address but its own server.
+
+#### Scenario: Folder link
+
+- **WHEN** the person pastes `https://home.example.org/app/files/folder/stube:files:folder:0190…` for the signed-in server and the household can see that folder
+- **THEN** the Files tab shows that folder and Back returns to the folder Files showed before
+
+#### Scenario: Folder the household cannot see
+
+- **WHEN** the lookup does not return the object, because it is missing, private to another member or in another household
+- **THEN** the screen says the folder or file is not available in the active household, Files does not move and the pasted text stays
+
+#### Scenario: Files denied
+
+- **WHEN** the manifest lists Files as not authorized, or the lookup is refused with 403
+- **THEN** the screen says the person has no access to Files in the household, and nothing is shown
+
+#### Scenario: Only a plain canonical link is checked
+
+- **WHEN** the pasted text is not one link, names another origin or scheme, carries user information, a query or a fragment, has a segment that could leave `/app/files`, or has an id that does not match the route's kind
+- **THEN** the app refuses it before any request and the message never repeats what was pasted
+
+#### Scenario: Late answers open nothing
+
+- **WHEN** the screen closes or the household changes while the check runs
+- **THEN** nothing is shown in Files
+
 ### Requirement: Household switcher
 
 When the account belongs to more than one household, the General app SHALL show the active household and let the person switch, rebuilding navigation for the new household.
