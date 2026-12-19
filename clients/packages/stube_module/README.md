@@ -311,6 +311,52 @@ route, such as `/files/save` for `/save`. A compiled-in native module takes none
 Ask it, with the manifest of the active household, before anything is copied,
 hashed or uploaded.
 
+## Handing completed uploads to a module
+
+Only after `acceptsUploads` (above) is true should the app upload.
+
+**Hand them over.** Give the host what was uploaded:
+
+```dart
+final host = ModuleWebViewHost(
+  /* as above */
+  route: '/save',
+  uploads: UploadsHandoff(
+    accountId: session.record.accountId,       // who uploaded
+    householdId: session.tokens.household!,    // where
+    moduleId: 'files',
+    path: '/save',                             // the route the page opens at
+    claims: [UploadClaim(name: 'a.pdf', type: 'application/pdf',
+        blake3: hex, size: n, claimExpiresAt: expiresUtc)],
+  ),
+);
+```
+
+1. Before it renders a page the host checks that the handoff's module, account,
+   household and path are the host's own, that there is at least one claim and
+   that the bundle declares `^1.3` or later. Otherwise it drops the claims and
+   fails with `uploads-denied`; no page loads.
+2. The page's configuration carries only `intent: {kind: "share", uploads:
+   "pending"}`, never a claim. After `session.verify` and before the bundle is
+   imported, the page posts `uploads.take`. The app answers `{uploads: [...]}`
+   once, per page, only after the session verified and before `ready`.
+3. At that first ask the host forgets the claims, whatever it answers. A claim
+   that lapses within 30 s (`uploadClaimMargin`) of the ask makes the whole share
+   `stale`: the answer is `stale` and the page fails with `uploads-stale`; any
+   other refusal is `denied` and the page fails with `uploads-denied`. The page
+   hands the module a frozen copy of the five fields.
+4. Nothing replays them. A `retry()` before the ask offers them again; after it
+   the new page has no marker and `uploads.take` answers `denied`. A route other
+   than the handoff's path, reached by `routeChanged`, `ctx.navigate` or
+   `objects.open`, forgets them. `uploadsPending` says they still wait and
+   `uploadsDelivered` that a page took them: a share the person still wants after
+   a failure is a new share.
+5. Claims are not logged, not in a URL or the page, and print as counts
+   (`UploadClaim(size: n)`).
+
+The bundle that receives them (Files `/save`) reads `ctx.intent.uploads` and
+declares `^1.3`; the server consumes a claim with `POST /files {blob}`.
+
 ## Confining a signed-in webview
 
 `ModuleWebViewNavigation` (`package:stube_module/webview_navigation.dart`, also
