@@ -1,5 +1,6 @@
 // Opt-in host captures of the production General shell. See the guide's "Regenerate" section in
 // docs/general-modules.md. Routine test runs skip this file and write nothing.
+import 'dart:convert';
 import 'dart:io';
 import 'dart:ui' as ui;
 
@@ -9,12 +10,16 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:general/modules/module_shell.dart';
 import 'package:general/web_session_cleanup.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:stube_module/module_web_view.dart';
 import 'package:stube_ui/stube_ui.dart';
+import 'package:webview_flutter/webview_flutter.dart';
 
 import 'support/cookie_store.dart';
 import 'support/fixture.dart';
+import 'support/household_server.dart';
+import 'support/webview_platform.dart';
 
-const _screens = {'files-page', 'modules'};
+const _screens = {'files-page', 'modules', 'upload-progress'};
 const _size = Size(393, 852);
 const _pixelRatio = 3.0;
 const _fontFamily = 'Atkinson Hyperlegible Next';
@@ -50,7 +55,23 @@ void main() {
     expect(_screens, contains(screen));
     final phone = await real(tester, Phone.create);
     addTearDown(() => real(tester, phone.dispose));
-    final session = (await real(tester, phone.seed))!;
+    final upload = screen == 'upload-progress';
+    // The upload capture runs the real Files host over a fake web view, so the tray shows the
+    // rows the page's own `ctx.progress` messages put there.
+    final platform = HostWebViewPlatform();
+    if (upload) WebViewPlatform.instance = platform;
+    final household = HouseholdServer();
+    household.modules[homeId] = [
+      navModule('files', 'Files', icon: 'folder'),
+      navModule('photos', 'Photos', icon: 'photos'),
+      navModule('music', 'Music', icon: 'music'),
+    ];
+    final signedIn = upload
+        ? await real(tester, () => signInTo(phone, household.client))
+        : null;
+    final session = upload
+        ? signedIn!.session
+        : (await real(tester, phone.seed))!;
     final list = ModuleList()
       ..items = [
         module('files', name: 'Files'),
@@ -76,8 +97,9 @@ void main() {
           themeMode: ThemeMode.light,
           home: ModuleShell(
             session: session,
-            sessions: phone.sessions(),
-            httpClient: list.client,
+            sessions: upload ? signedIn!.sessions : phone.sessions(),
+            httpClient: upload ? household.client : list.client,
+            loadHostPage: upload ? () async => _hostPage() : null,
             webSession: WebSessionCleanup(FakeCookieStore()),
             onSignInAgain: () {},
             onSignedOut: (_, _) {},
@@ -86,7 +108,45 @@ void main() {
         ),
       ),
     );
-    await tester.pumpAndSettle();
+    if (upload) {
+      await settle(
+        tester,
+        done: () =>
+            platform.controllers.isNotEmpty &&
+            platform.page.pages.any((p) => p.baseUrl != null),
+      );
+      for (final (id, method, args) in [
+        (1, 'session.verify', {'accountId': subject, 'householdId': homeId}),
+        (2, 'ready', {'route': '/'}),
+        (
+          3,
+          'progress',
+          {
+            'taskId': 'files-upload',
+            'state': {'label': 'Uploading 3 photos', 'done': 1, 'total': 3},
+          },
+        ),
+      ]) {
+        platform.page.post(
+          bridgeChannelName,
+          jsonEncode({'id': id, 'method': method, 'args': args}),
+        );
+      }
+      await settle(
+        tester,
+        done: () => find.byType(StubeProgressTray).evaluate().isNotEmpty,
+      );
+      await tester.tap(
+        find.descendant(
+          of: find.byType(NavigationBar),
+          matching: find.text('Photos'),
+        ),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
+    } else {
+      await tester.pumpAndSettle();
+    }
     if (screen == 'modules') {
       await tester.tap(find.text('Settings'));
       await tester.pumpAndSettle();
@@ -94,6 +154,7 @@ void main() {
       await tester.pumpAndSettle();
     }
     expect(find.byType(StubeLoading), findsNothing);
+    if (upload) expect(find.byType(StubeProgressTray), findsOneWidget);
     expect(tester.takeException(), isNull);
     expect(tester.getSize(find.byKey(_key)), _size);
 
@@ -113,4 +174,12 @@ void main() {
     );
     image.dispose();
   }, skip: output == null || screen.isEmpty);
+}
+
+HostPageAssets _hostPage() {
+  const folder = '../../packages/stube_module/assets/host';
+  return HostPageAssets(
+    template: File('$folder/host.html').readAsStringSync(),
+    bridge: File('$folder/host.js').readAsStringSync(),
+  );
 }

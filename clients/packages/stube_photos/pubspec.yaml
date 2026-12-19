@@ -9,8 +9,16 @@ environment:
   flutter: ">=3.50.0"
 
 dependencies:
+  crypto: ^3.0.6
   flutter:
     sdk: flutter
+  http: ^1.7.0
+  material_ui: ^1.14.0
+  path_provider: ^2.1.6
+  share_plus: ^13.3.1
+  stube_core: ^0.1.0
+  stube_module: ^0.1.0
+  stube_ui: ^0.1.0
 
 dev_dependencies:
   flutter_test:

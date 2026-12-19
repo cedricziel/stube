@@ -100,6 +100,56 @@ Dragging selected nodes SHALL offer `application/x-stube-object` with their glob
 - **WHEN** a user drags a photo whose drag data includes its `stube:files:file:*` ID onto a folder with Ctrl held
 - **THEN** a copy of the file is created in that folder
 
+### Requirement: Move without dragging
+
+Files SHALL offer a visible "Move to…" action while items are selected, in the toolbar and the phone action sheet, so a window that cannot drag (a touch screen, or the hosted page where `ctx.dnd.pointerDrag` is false) can still move them. It SHALL open a dialog that names the items, lets the person browse folders and shows the destination; "Move here" SHALL use the same `PATCH /api/files/v1/nodes/{id}` as a drop, and the server decides permission.
+
+#### Scenario: The current folder stays visible with a selection
+
+- **WHEN** a person selects a file on a narrow phone and Move to… appears
+- **THEN** the current folder remains visible and the toolbar actions fit without horizontal page scrolling
+
+#### Scenario: Choosing a space while moving
+
+- **WHEN** a person chooses a space that cannot be opened
+- **THEN** the dialog shows the failure, keeps the spaces available for another choice and sends no move
+- **AND** if the person chooses a second space before the first opens, only the last choice can become the destination
+
+#### Scenario: Move by touch or keyboard
+
+- **WHEN** a user selects `a.pdf` and `b.pdf`, activates "Move to…", opens the folder `Archive` and activates "Move here"
+- **THEN** both files are moved into `Archive`, leave the list and the selection, and the user is told "2 items moved to Archive."
+
+#### Scenario: The destination stays fixed during a move
+
+- **WHEN** a person chooses Move here in Archive and the server is still processing the move
+- **THEN** the destination controls stay disabled until the reply and the confirmation names Archive
+
+#### Scenario: Cancel keeps the selection
+
+- **WHEN** a user closes the dialog with Cancel or Escape
+- **THEN** nothing moved and the same items stay selected
+
+#### Scenario: Refused destination
+
+- **WHEN** the dialog shows the folder the items are in, a selected folder or one below it, or a folder on an external disk
+- **THEN** "Move here" is unavailable and the dialog says why
+
+#### Scenario: Denied move
+
+- **WHEN** the caller lacks `delete` on an item or `edit` on the destination, so the server answers 403 `urn:stube:problem:forbidden`
+- **THEN** the dialog shows the problem's title, the item stays in place and selected, and the user can choose another destination or cancel
+
+#### Scenario: Retried move
+
+- **WHEN** a move's response is lost, the user activates "Try again", even after the window changed size
+- **THEN** only the items that did not move are sent again, each with its first `Idempotency-Key`, and every item moved once
+
+#### Scenario: Stale items are dropped
+
+- **WHEN** a selected item leaves the folder, or the user leaves the folder, while the dialog is open
+- **THEN** that item is not moved and drops out of the selection, and the dialog closes when none is left
+
 ### Requirement: Keyboard model
 
 The Files window SHALL be fully operable by keyboard, following the WAI-ARIA grid pattern for the item area and the tree pattern for the sidebar, with every interactive element having an accessible name and focus staying visible and inside the window.
@@ -109,9 +159,43 @@ The Files window SHALL be fully operable by keyboard, following the WAI-ARIA gri
 - **WHEN** a screen reader user moves through the list
 - **THEN** each row announces name, kind, size and modification date
 
+### Requirement: Clipboard
+
+Copy and cut SHALL keep the selected items and delete nothing; paste SHALL copy them into the shown folder, or move them there for a cut, with the requests and permission checks of a drop. The clipboard SHALL carry only a token for what the window kept, never item ids. While a preview covers the folder, clipboard commands SHALL leave the folder and its selection untouched. Text fields and dialogs SHALL keep the browser's own copy, cut and paste, and files copied outside Stube SHALL still upload.
+
+#### Scenario: Cut and paste between folders
+
+- **WHEN** a user selects `a.pdf` and `b.pdf`, presses Ctrl or Cmd+X, opens the folder `Archive` and presses Ctrl or Cmd+V
+- **THEN** nothing changes after the cut, both files are moved into `Archive` after the paste, and the user is told "2 items moved to Archive."
+
+#### Scenario: Copy and paste
+
+- **WHEN** a user copies `a.pdf` with Ctrl or Cmd+C and pastes in another folder, in the same or another Files window, twice
+- **THEN** a copy is made on each paste and the original stays where it was
+
+#### Scenario: Paste refused
+
+- **WHEN** the server refuses a moved item, such as with a 403, or the item no longer exists
+- **THEN** the user is told which item could not be moved and why, the other items are still moved, and a refused cut stays available for another paste while an item that is gone is forgotten
+
+#### Scenario: Paste where nothing can land
+
+- **WHEN** a user pastes into the folder the items are already in, or into a folder on an external disk
+- **THEN** nothing is sent and the user is told why
+
+#### Scenario: Other clipboard data is not trusted
+
+- **WHEN** a user pastes text, ids or a token that this window did not keep, or a copy made by another account or household
+- **THEN** nothing is moved or copied
+
+#### Scenario: Text editing is left alone
+
+- **WHEN** a user presses Ctrl or Cmd+X, C or V in the rename field
+- **THEN** the field cuts, copies or pastes text and no item is cut or pasted
+
 ### Requirement: Key bindings
 
-Arrow keys SHALL move focus, Home and End jump, Shift extend and Ctrl or Cmd toggle selection, Ctrl or Cmd+A select all, Enter open, Backspace or Alt+Up go to the parent, F2 rename (Enter commits, Escape cancels), Delete trash, Ctrl or Cmd+C, X and V copy, cut and paste, Space toggle the preview, typed letters jump to a matching name, Ctrl or Cmd+Shift+N create a folder, Escape clear, and F6 cycle sidebar, breadcrumbs, items and details.
+Arrow keys SHALL move focus, Home and End jump, Shift extend and Ctrl or Cmd toggle selection, Ctrl or Cmd+A select all, Enter open, Backspace or Alt+Up go to the parent, F2 rename (Enter commits, Escape cancels), Delete trash, Ctrl or Cmd+C, X and V copy, cut and paste, Space on a selected file toggle its preview, typed letters jump to a matching name, Ctrl or Cmd+Shift+N create a folder, Escape clear, and F6 cycle sidebar, breadcrumbs, items and details.
 
 #### Scenario: Rename by keyboard
 
@@ -122,6 +206,22 @@ Arrow keys SHALL move focus, Home and End jump, Shift extend and Ctrl or Cmd tog
 
 - **WHEN** a user types `inv` quickly in a folder with `invoice.pdf`
 - **THEN** focus moves to `invoice.pdf`
+
+#### Scenario: Space toggles the preview
+
+- **WHEN** a user has `notes.txt` selected and focused in a scrolled folder and presses Space, then presses Space again, or Escape
+- **THEN** the first press shows the file's preview over the window, and the second returns to the same folder with the same selection, scroll position and focused item, without listing the folder again
+
+#### Scenario: Space keeps its other jobs
+
+- **WHEN** Space is pressed on an item that is not selected, on a selected folder, together with Ctrl, Cmd or Shift, or in the middle of type-ahead
+- **THEN** it toggles that item's selection or continues the typed name, and no preview opens
+- **AND** a name field, a dialog or a media control in the preview keeps its own Space
+
+#### Scenario: Preview of a file the caller cannot read
+
+- **WHEN** the caller presses Space on a selected file and the server answers 403 `urn:stube:problem:forbidden`
+- **THEN** the preview shows the problem's title instead of the content, Space closes it, and the file stays selected in place
 
 ### Requirement: Open with
 
@@ -160,6 +260,135 @@ The details panel SHALL show a node's shares and links and let users with `share
 
 - **WHEN** a member without `share` opens the details of a file in a shared space
 - **THEN** the panel shows existing shares read-only and offers no create action
+
+### Requirement: Copy a signed-in link
+
+The details panel of a signed-in member's selected file or folder (the open folder when nothing is selected), also on a phone through the item's actions, SHALL offer "Copy link" for its canonical address, `<origin>/app/files/{folder|file}/<global id>`, built from the window's origin, `basePath` and the module's routes. The link SHALL carry no query, fragment or credential, and the panel says it shares nothing. A link-mode window SHALL offer none.
+
+#### Scenario: Copy a folder's link
+
+- **WHEN** a member opens the details of a folder and chooses "Copy link"
+- **THEN** the clipboard holds exactly `<origin>/app/files/folder/stube:files:folder:<uuid>` and the panel says "Link copied."
+
+#### Scenario: Copy a file's link on a phone
+
+- **WHEN** a member on a phone holds a file's row, chooses Details in its actions and then "Copy link"
+- **THEN** the clipboard holds that file's `<origin>/app/files/file/stube:files:file:<uuid>` link and nothing else changes in the folder
+
+#### Scenario: A share link visitor
+
+- **WHEN** a visitor opens a folder through a public share link
+- **THEN** the window offers no "Copy link" and no signed-in address
+
+### Requirement: Copying a link is the member's own act
+
+Only the member's own activation of "Copy link" SHALL write to the clipboard, once, with the link and nothing else, and Files SHALL never read the clipboard for it or create a share. When the browser refuses the write, the panel SHALL say the link could not be copied and show it in a read-only, selectable field labelled with the item's name. Changing the selection or the folder, or closing the panel, SHALL drop any shown link and ignore a result that arrives late.
+
+#### Scenario: Nothing is written or created until asked
+
+- **WHEN** a member selects items, opens and closes details and browses folders without choosing "Copy link"
+- **THEN** Files has written nothing to the clipboard, read nothing from it and sent no request that creates a share or a share link
+
+#### Scenario: The browser refuses the clipboard
+
+- **WHEN** the clipboard write is refused after the member chose "Copy link"
+- **THEN** the panel says the link could not be copied and shows it in a read-only field that selects the whole link when focused, so the member can copy it by hand
+
+#### Scenario: Selection changes before the answer
+
+- **WHEN** the member selects another item while the clipboard write is pending or after a link was shown for manual copy
+- **THEN** no message or link for the earlier item is shown, and the panel offers the new item's own "Copy link"
+
+### Requirement: Save shared files
+
+When Files opens at its share target `/save` with `ctx.intent = {kind: "share", files}`, it SHALL list the shared files by name and size, let the person browse the same spaces and folders as "Move to…" and save every file into the chosen folder through the upload queue (resumable upload, then `POST /api/files/v1/files` with `on_conflict: "rename"`). Without a share intent, or with no files in it, `/save` SHALL say there is nothing to save and offer to open Files.
+
+#### Scenario: Save a shared PDF into a folder
+
+- **WHEN** a member shares `scan.pdf` to Files, opens the folder `Documents` and chooses "Save here"
+- **THEN** `scan.pdf` is uploaded, created in `Documents`, shown as saved with the folder's name, and the member can open the folder or finish
+
+#### Scenario: Cancel before saving
+
+- **WHEN** a member cancels the picker
+- **THEN** no upload and no create request is sent and the window closes
+
+#### Scenario: The server refuses a file
+
+- **WHEN** the server answers one create with 403 `urn:stube:problem:forbidden` and the others succeed
+- **THEN** the others are saved, the refused file shows the problem title with "Try again" and "Choose another folder", and choosing another folder sends only the refused files there
+
+#### Scenario: Same name
+
+- **WHEN** the folder already holds `scan.pdf`, or two shared files have the same name
+- **THEN** each new file is created with a numbered name such as `scan (1).pdf` and nothing is replaced
+
+#### Scenario: Retry creates one file
+
+- **WHEN** a save is retried after the response to a create was lost
+- **THEN** the retry resumes from the server's offset, repeats the create with the same `Idempotency-Key` and only one file exists
+
+#### Scenario: Saving twice
+
+- **WHEN** the member activates "Save here" again while the files are uploading, or after they were saved
+- **THEN** no second upload starts
+
+#### Scenario: Nothing was shared
+
+- **WHEN** `/save` opens without a share intent, or with no files
+- **THEN** the window says there is nothing to save and offers "Open Files"
+
+### Requirement: Files declares the contract that reads upload claims
+
+Files SHALL declare the web contract range `^1.3` in its bundle manifest, because `/save` also reads `ctx.intent.uploads` (`UploadClaim[]`, `@stube/sdk` 1.3.0): files a host such as the mobile app already uploaded.
+
+#### Scenario: The manifest says what Files reads
+
+- **WHEN** the Files bundle is built
+- **THEN** its `stube-bundle.json` declares `contract: "^1.3"`, so a host can tell before it uploads anything that Files takes claims
+
+#### Scenario: An older host
+
+- **WHEN** a host that speaks web contract 1.2.0 or older opens Files
+- **THEN** it reports that the app needs an update and neither takes claims nor runs the bundle
+
+### Requirement: Save a share that was already uploaded
+
+Files SHALL save each valid claim in `ctx.intent.uploads` into the chosen folder by creating the file from its blob, with no upload request. A claim that has ended SHALL be left out with a line saying to share the file again, and a claim the server no longer knows SHALL fail for good with no "Try again".
+
+#### Scenario: Save a claim without sending bytes
+
+- **WHEN** the mobile host verified the page, handed over two claims once with `uploads.take`, and the member opens `Reports` and chooses "Save here"
+- **THEN** each file is created in `Reports` from its BLAKE3 with `on_conflict: "rename"` and an `Idempotency-Key`, no upload is started and no byte is sent
+
+#### Scenario: A claim ended before saving
+
+- **WHEN** one claim's `claimExpiresAt` has passed when `/save` opens
+- **THEN** it is not listed, the screen says to share it to Files again, the other claims are saved, and a screen with only ended claims says "Nothing left to save" and sends nothing
+
+#### Scenario: The server does not know the claim
+
+- **WHEN** the create answers 404
+- **THEN** the file shows "The shared file is no longer available. Share it to Files again." with no "Try again"
+
+#### Scenario: The host refuses the handoff
+
+- **WHEN** the app answers `uploads.take` as `denied` or `stale`, or a reloaded page asks again
+- **THEN** the page reports `uploads-denied` or `uploads-stale` and does not import the bundle, so Files sends no request
+
+### Requirement: Save only into a folder that takes files
+
+"Save here" SHALL be unavailable until a folder is shown, and for a folder the person cannot add to (no `edit` permission), a folder on an external disk and a folder that cannot be opened, with the reason beside it. Right before queuing, Files SHALL read the folder again and check `edit` on it, and SHALL queue nothing when either fails. The server's answer to each create stays authoritative.
+
+#### Scenario: Read-only destination
+
+- **WHEN** the member opens a folder where they are only a viewer, or a folder on an external disk
+- **THEN** "Save here" is unavailable with the reason beside it and nothing is sent
+
+#### Scenario: Access lost after choosing
+
+- **WHEN** the member chooses "Save here" for a folder that was deleted, or on which they lost `edit`, since they opened it
+- **THEN** nothing is uploaded, the picker stays with a message naming the folder and the reason, and the member can choose another folder
 
 ### Requirement: Phone layout
 

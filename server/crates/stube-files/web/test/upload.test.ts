@@ -3,7 +3,7 @@ import { waitFor } from "@testing-library/dom";
 import { describe, expect, it } from "vitest";
 import { UploadQueue } from "../src/upload.ts";
 import { folderId, problem } from "./fixtures.ts";
-import { fakeServer, fileOf } from "./upload-server.ts";
+import { type FakeServer, fakeServer, fileOf } from "./upload-server.ts";
 
 const DOCS = folderId(3);
 const HASH = "ab".repeat(32);
@@ -284,5 +284,181 @@ describe("UploadQueue", () => {
     expect(
       server.log.filter((l) => l === "POST /api/files/v1/folders"),
     ).toHaveLength(3);
+  });
+
+  /** Sends the queue's requests through a spy on the creates: their keys, and replies by hand. */
+  function creates(server: FakeServer, queue: UploadQueue) {
+    const keys: (string | null)[] = [];
+    let answer: ((attempt: number) => Response | undefined) | null = null;
+    queue.attach({
+      progress: () => undefined,
+      api: {
+        mediaUrl: (path) => server.api.mediaUrl(path),
+        fetch: (path, init) => {
+          if (init?.method === "POST" && path === "/api/files/v1/files") {
+            keys.push(new Headers(init.headers).get("Idempotency-Key"));
+            const replaced = answer?.(keys.length);
+            if (replaced) return Promise.resolve(replaced);
+          }
+          return server.api.fetch(path, init);
+        },
+      },
+    });
+    return {
+      keys,
+      answerWith: (fn: typeof answer) => {
+        answer = fn;
+      },
+    };
+  }
+
+  it("lost_create_answer_is_retried_with_the_same_key", async () => {
+    const { server, queue } = setup();
+    const sent = creates(server, queue);
+    // The server created the file, but the answer never arrived.
+    sent.answerWith(() => {
+      throw new TypeError("Failed to fetch");
+    });
+    const [id] = queue.add([{ file: fileOf("a.bin", 3), parent: DOCS }]);
+    await queue.idle();
+    expect(queue.items.at(0)?.state).toBe("failed");
+
+    sent.answerWith(null);
+    queue.retry(id ?? "");
+    await queue.idle();
+    expect(sent.keys).toHaveLength(2);
+    expect(sent.keys[0]).toBeTruthy();
+    expect(sent.keys[1]).toBe(sent.keys[0]);
+  });
+
+  it("refused_create_is_retried_with_a_fresh_key", async () => {
+    const { server, queue } = setup();
+    const sent = creates(server, queue);
+    // The server stores a refusal, so repeating its key would only replay it.
+    sent.answerWith(() => problem(403, "urn:stube:problem:forbidden", "Forbidden"));
+    const [id] = queue.add([{ file: fileOf("a.bin", 3), parent: DOCS }]);
+    await queue.idle();
+    expect(queue.items.at(0)?.error).toBe("Forbidden");
+
+    sent.answerWith(null);
+    queue.retry(id ?? "");
+    await queue.idle();
+    expect(sent.keys).toHaveLength(2);
+    expect(sent.keys[1]).not.toBe(sent.keys[0]);
+    expect(server.files.map((f) => f.name)).toEqual(["a.bin"]);
+  });
+
+  describe("claims of files the host already uploaded", () => {
+    const claim = (name: string, expires = "2099-01-01T00:00:00Z") => ({
+      name,
+      type: "application/pdf",
+      blake3: HASH,
+      size: 5,
+      claimExpiresAt: expires,
+    });
+
+    it("claim_is_created_from_its_blob_without_sending_bytes", async () => {
+      const { server, queue, progress } = setup();
+      const [id] = queue.add([{ claim: claim("scan.pdf"), parent: DOCS }]);
+      await queue.idle();
+
+      expect(server.log).toEqual(["POST /api/files/v1/files"]);
+      expect(server.files).toEqual([
+        {
+          parent: DOCS,
+          name: "scan.pdf",
+          blob: HASH,
+          media_type: "application/pdf",
+          on_conflict: "rename",
+        },
+      ]);
+      // Nothing is uploading, so the tray is never told of it.
+      expect(progress).toEqual([]);
+      expect(queue.items.some((i) => i.id === id)).toBe(false);
+    });
+
+    it("lost_claim_create_answer_is_retried_with_the_same_key", async () => {
+      const { server, queue } = setup();
+      const sent = creates(server, queue);
+      sent.answerWith(() => {
+        throw new TypeError("Failed to fetch");
+      });
+      const [id] = queue.add([{ claim: claim("scan.pdf"), parent: DOCS }]);
+      await queue.idle();
+      expect(queue.items.at(0)).toMatchObject({ state: "failed", retryable: true });
+
+      sent.answerWith(null);
+      queue.retry(id ?? "");
+      await queue.idle();
+      expect(sent.keys).toHaveLength(2);
+      expect(sent.keys[1]).toBe(sent.keys[0]);
+      expect(server.files).toHaveLength(1);
+    });
+
+    it("refused_claim_create_can_be_retried_with_a_fresh_key", async () => {
+      const { server, queue } = setup();
+      const sent = creates(server, queue);
+      sent.answerWith(() => problem(403, "urn:stube:problem:forbidden", "Forbidden"));
+      const [id] = queue.add([{ claim: claim("scan.pdf"), parent: DOCS }]);
+      await queue.idle();
+      expect(queue.items.at(0)).toMatchObject({
+        error: "Forbidden",
+        retryable: true,
+      });
+
+      sent.answerWith(null);
+      queue.retry(id ?? "");
+      await queue.idle();
+      expect(sent.keys[1]).not.toBe(sent.keys[0]);
+      expect(server.files).toHaveLength(1);
+    });
+
+    it("expired_claim_sends_nothing_and_cannot_be_retried", async () => {
+      const { server, queue } = setup();
+      const [id] = queue.add([
+        { claim: claim("old.pdf", "2020-01-01T00:00:00Z"), parent: DOCS },
+        { claim: claim("odd.pdf", "yesterday"), parent: DOCS },
+      ]);
+      await queue.idle();
+      expect(server.log).toEqual([]);
+      expect(queue.items.map((i) => [i.state, i.retryable, i.error])).toEqual([
+        ["failed", false, "The shared file expired. Share it to Files again."],
+        ["failed", false, "The shared file expired. Share it to Files again."],
+      ]);
+
+      queue.retry(id ?? "");
+      await queue.idle();
+      expect(server.log).toEqual([]);
+    });
+
+    it("claim_the_server_no_longer_knows_ends_without_a_retry", async () => {
+      const { server, queue } = setup();
+      const sent = creates(server, queue);
+      sent.answerWith(() => problem(404, "urn:stube:problem:not-found", "Not found"));
+      const [id] = queue.add([{ claim: claim("scan.pdf"), parent: DOCS }]);
+      await queue.idle();
+      expect(queue.items.at(0)).toMatchObject({
+        state: "failed",
+        retryable: false,
+        error: "The shared file is no longer available. Share it to Files again.",
+      });
+
+      queue.retry(id ?? "");
+      await queue.idle();
+      expect(sent.keys).toHaveLength(1);
+    });
+  });
+
+  it("add_answers_the_item_ids_in_order", () => {
+    const { queue } = setup();
+    const ids = queue.add([
+      { file: fileOf("a.bin", 1), parent: DOCS },
+      { file: fileOf("b.bin", 1), parent: DOCS },
+    ]);
+    expect(ids).toHaveLength(2);
+    expect(queue.items.map((i) => [i.id, i.name])).toEqual([
+      [ids[0], "a.bin"],
+      [ids[1], "b.bin"],
+    ]);
   });
 });

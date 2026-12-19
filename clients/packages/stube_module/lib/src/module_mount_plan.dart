@@ -28,6 +28,7 @@ final class ModuleMountRefused implements Exception {
 /// the import map the shared runtime needs and the bundle's paths.
 final class ModuleMountPlan {
   const ModuleMountPlan._({
+    required this.householdId,
     required this.importMap,
     required this.moduleVersion,
     required this.bundleEntry,
@@ -63,7 +64,9 @@ final class ModuleMountPlan {
           ((json['import_map'] as Map<String, Object?>?)?['imports']
               as Map<String, Object?>?) ??
           const {};
+      final household = json['household']! as Map<String, Object?>;
       return ModuleMountPlan._(
+        householdId: household['id']! as String,
         importMap: {
           for (final e in imports.entries) e.key: _path(e.value as String),
         },
@@ -79,6 +82,9 @@ final class ModuleMountPlan {
       throw const FormatException('Invalid UI manifest');
     }
   }
+
+  /// The household the manifest was read for (`household.id`, a global ID).
+  final String householdId;
 
   /// Specifier to path, as the shell's import map has it.
   final Map<String, String> importMap;
@@ -100,6 +106,7 @@ final class ModuleMountPlan {
     String moduleId, {
     String route = '/',
     HostTheme theme = const HostTheme(),
+    bool uploadsPending = false,
   }) => HostPageConfig(
     moduleId: moduleId,
     moduleVersion: moduleVersion,
@@ -108,6 +115,7 @@ final class ModuleMountPlan {
     bundleContract: bundleContract,
     route: route,
     theme: theme,
+    uploadsPending: uploadsPending,
   );
 
   static String _path(String path) {

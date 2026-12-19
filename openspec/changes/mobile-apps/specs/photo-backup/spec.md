@@ -8,7 +8,7 @@ Backs up the phone's camera roll into the person's Files home space without supe
 
 ### Requirement: Backup target folder
 
-The Photos app SHALL back up into the folder `Photos/<device name>` in the signed-in account's home space in Files, created with `ensure` semantics, with every file directly in it under its original file name. The device folder SHALL be tracked by its global id, so renaming the device renames the folder.
+The Photos app SHALL back up into the folder `Photos/<device name>` in the signed-in account's home space in Files, with every file directly in it under its original file name. The device folder SHALL be tracked by its global id, so renaming the device renames the folder.
 
 #### Scenario: First photo
 
@@ -29,6 +29,25 @@ The Photos app SHALL back up into the folder `Photos/<device name>` in the signe
 
 - **WHEN** linking a file answers 403 `urn:stube:problem:forbidden`
 - **THEN** backup pauses with reason `access`, shows the problem title, and uploads nothing further
+
+### Requirement: The device folder is made by the app and stays private
+
+The app SHALL make the device folder itself and SHALL never adopt a folder that already holds its name. It SHALL put nothing into the folder unless no direct share and no public link exists on the folder or on any folder above it up to and including the home root, checked when the folder is first bound or recreated and again whenever a run starts, a resumed run included. A check that cannot be completed SHALL count as failed.
+
+#### Scenario: Folder name already taken
+
+- **WHEN** the device folder is first made (including after a reinstall, when the ledger no longer knows it) and `Photos/<device name>` already exists
+- **THEN** backup pauses with reason `folder-name-taken`, binds and uploads nothing, and leaves the existing folder untouched
+
+#### Scenario: Folder or ancestor shared
+
+- **WHEN** a share role or a public link exists on the device folder, on `Photos` or on any other folder above it up to the home root, when the folder is bound, recreated or a run starts
+- **THEN** backup pauses with reason `backup-folder-shared` before any file is linked, and resumes only after the next check finds no share
+
+#### Scenario: Sharing cannot be verified
+
+- **WHEN** the folder's path does not start at the id of the account's home root (it is cut above it, or lies in another space, whatever the root is named), a sharing list is refused (no `share` permission) or missing, or an answer is not the documented shape
+- **THEN** backup pauses with reason `backup-folder-unverified` and links nothing
 
 ### Requirement: Every resource of an asset is backed up
 
@@ -115,6 +134,16 @@ A 507 `urn:stube:problem:insufficient-storage` SHALL pause backup and name the e
 
 - **WHEN** an upload creation answers 507 `urn:stube:problem:insufficient-storage` with `scope: "account"`
 - **THEN** backup pauses with "Your storage is full", lists the number of items waiting, and retries after 6 hours or on "Retry"
+
+#### Scenario: A wait the server asked for outlasts a restart
+
+- **WHEN** a 429 or 503 asked to wait before one item is sent again and the app is closed or killed before that time
+- **THEN** the next run does not send that item before the time (and does at the time), sends the other items it may, and an item whose content changed since waits for nothing
+
+#### Scenario: A full store stays paused across a restart
+
+- **WHEN** a 507 paused backup and the app restarts before the recheck time
+- **THEN** a scheduled run ends at once naming the scope, without reading the library or asking Files, a run the person asks for tries again, and the pause ends when a file goes through or its time has passed
 
 #### Scenario: File above the server limit
 

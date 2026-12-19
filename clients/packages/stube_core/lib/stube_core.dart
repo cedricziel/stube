@@ -3,6 +3,7 @@ library;
 
 export 'package:stube_api/stube_api.dart'
     show
+        BlobUploadCompletion,
         ModuleItem,
         ModulesPage,
         MyHousehold,
@@ -16,12 +17,14 @@ export 'package:stube_api/stube_api.dart'
 
 export 'src/account_directory.dart';
 export 'src/account_record.dart';
+export 'src/account_session_auth_handler.dart' show AccountSessionAuthHandler;
 export 'src/account_sessions.dart';
 export 'src/canonical_origin.dart';
 export 'src/discovery.dart';
 export 'src/discovery_availability.dart';
 export 'src/discovery_fetch.dart';
 export 'src/event_stream/event_stream.dart';
+export 'src/files_backup_client.dart';
 export 'src/household_modules_client.dart';
 export 'src/household_scope.dart';
 export 'src/lock_file.dart';
@@ -37,6 +40,7 @@ export 'src/server.dart';
 export 'src/server_info.dart';
 export 'src/server_registry.dart';
 export 'src/server_storage.dart';
+export 'src/sharing_client.dart';
 export 'src/sign_out.dart';
 export 'src/token_manager.dart';
 export 'src/webview_handoff_client.dart';

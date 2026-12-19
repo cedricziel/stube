@@ -1,0 +1,76 @@
+# Open a Files link in Hub from another app
+
+Another app or a shortcut can send a Files folder or file to Hub. This is for links that something else builds, such as a Shortcuts automation on an iPhone or a shortcut on an Android phone. If you have the link yourself, paste it in **Settings → Open a link** (see [Your apps in Hub](general-modules.md#open-a-files-link)).
+
+An iPhone and an Android phone read the link in the same way and apply the same checks. They differ in one thing: an iPhone opens the folder or file once the checks pass, and an Android phone first shows the address and waits until you choose **Open**.
+
+If you build Hub yourself, a tapped link to your server can open Hub on an iPhone too: see [Tap a link to your server](#tap-a-link-to-your-server-self-built-hub).
+
+## The link
+
+```text
+dev.stube.general:/open?url=<web address, percent-encoded>
+```
+
+The web address is the one Files shows in the browser for the folder or file, `https://<your server>/app/files/folder/<id>` or `…/file/<id>`. Percent-encode all of it, including the `:` and `/`, so that it sits inside the link as one value.
+
+Example for a folder on `home.example.org`. Change the server and the id:
+
+```text
+dev.stube.general:/open?url=https%3A%2F%2Fhome.example.org%2Fapp%2Ffiles%2Ffolder%2Fstube%3Afiles%3Afolder%3A0190aa00-0000-7000-8000-000000000001
+```
+
+Use exactly this form. Hub refuses `dev.stube.general://open?…`, a second `url`, any other parameter, a `#` part and a web address longer than 2048 characters. It accepts only letters, digits, `-`, `.`, `_`, `~` and `%XX` after `url=`, so an address that is not encoded, or that uses `+` for a space, is refused. Write the scheme in lower case: only an iPhone also accepts capitals, because it hands Hub the link as you wrote it.
+
+## Open it from Shortcuts (iPhone)
+
+1. In Shortcuts, create a shortcut and add the **Open URLs** action.
+2. Put the link above in the action, with your server and the id from Files.
+3. Run the shortcut. Hub opens, and the **Files** tab shows the folder or file. iOS may ask you to confirm that it opens Hub.
+
+## Open it from a shortcut (Android)
+
+Start the link with a home-screen shortcut or another tool that opens a link. Hub shows the web address on the **Open a link** screen, makes no request and opens nothing until you choose **Open**. Sharing the plain web address from another app works the same way (see [Your apps in Hub](general-modules.md#open-a-link-shared-from-another-app-android)).
+
+## What Hub checks
+
+Hub treats the link as a pasted link. On an iPhone it opens the link as soon as all of this holds; on an Android phone it does so when you choose **Open**:
+
+- You are signed in to Hub on the server named in the web address. A link to another server is not opened and nothing is sent to it.
+- Your account may read Files in the household you are in, and the server offers that page to Hub.
+- That household can see the folder or file. If not, Hub says it isn't available in the household, and Files stays where it was.
+
+Hub never fetches or follows the web address, and the link never signs you in. Sign-in has its own, separate callback.
+
+If Hub is closed, it starts and loads your household's apps first. A link that arrives while you are signed out is dropped at once, so signing in afterwards opens nothing; open it again. Signing out or switching households drops a link that Hub has not opened or shown yet. On an iPhone, opening a link twice in a row opens it once, a newer link replaces an older one that is still being checked, and a link that Hub could not use within a minute is dropped. On an Android phone, a newer link replaces the screen of an older one, and closing the screen opens nothing.
+
+## Tap a link to your server (self-built Hub)
+
+If you build and sign Hub yourself, tapping `https://<your server>/app/…` in Messages, Mail, Notes or another app opens Hub instead of the browser. This works only for a server whose own domain your build is associated with. The Hub in the App Store cannot be, so for it a tapped link always opens the browser.
+
+### Set it up
+
+Your server and your build both have to opt in. Do these steps once.
+
+1. In `clients/apps/general/ios/Runner/Runner.entitlements`, add your server as a separate entry, such as `<string>applinks:home.example.org</string>`, to the associated domains. Keep both existing `$(APP_LINK_DOMAIN)` entries. Do not change `APP_LINK_DOMAIN`: sign-in keeps using it.
+2. On the server, set `deep_links = true` in `[identity.app_links]` and serve the association file on your domain. The steps and the `curl` check are in **Publish iPhone app links for a self-built Hub** in [Your apps in Hub](general-modules.md).
+3. Build, sign and install Hub. iOS reads the association file when it installs or updates the app, so reinstall after you change it.
+
+### What a tapped link does
+
+| The link | Hub |
+| --- | --- |
+| A Files folder or file of the server you are signed in to | Checks it like a pasted link, then shows it in the **Files** tab |
+| Any other `/app/…` page: another app such as Photos, a Files place such as Trash, a link with extra parts, a link to another server, or a server whose Files Hub can't run | Hands the link to the browser, unchanged, so the page opens on the server the link names |
+| A Files folder or file Hub may not open: no access, not visible in this household, Files off, offline, or your sign-in ended | Says so and leaves Files where it was. It does not send the link to the browser |
+
+Hub claims only `https` links to a `/app/…` path, with no sign-in in the address and no port but 443; it leaves everything else to iOS. It never fetches the link or follows a redirect, and the link never signs you in. It never repeats the link in a message or a log, and it sends your sign-in only to your own server. When Hub starts, it waits up to a minute to restore your session and load your household’s apps. If you’re signed out, Hub discards the link immediately. Tap it again after signing in. Tapping the same link twice opens it once.
+
+If iOS hands a link back to Hub right after Hub sent it to the browser, Hub ignores it for ten seconds, so a link cannot bounce between the two. Sign-in is not affected: the sign-in callback keeps its own path and is handled first.
+
+## Limits
+
+- Any app on the phone can register or send the same `dev.stube.general` scheme, and neither iOS nor Android tells Hub who sent a link. That's why a link can only move Hub to a Files object you could already open, and nothing in it is trusted. Android adds a review step for the same reason.
+- A tapped link needs a domain that Hub's build is tied to. There is no link that works for every server, and the App Store build is not tied to a household's own domain.
+- If iOS has been told to open a site in Safari (long-press the link, or the banner at the top of a page), it keeps doing so for that site, and Hub never sees those links.
+- Only Files folders and files open. A tapped link to any other app opens in the browser; a link from a shortcut or another app's share is refused.

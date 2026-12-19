@@ -137,12 +137,37 @@ verification remains **PENDING**.
 - **Order.** Items come newest first. On Android the order is by when each item
   entered MediaStore, so it is approximate; check a photo taken long ago and
   saved today.
+- **Android permission flow (PENDING, never run on a device).** Nothing prompts
+  on launch or during a scan. From the explanation dialog, "Not now" raises no
+  system prompt; "Continue" raises the media prompt and then the location one.
+  Check: allow all plus location (photos back up with their GPS EXIF intact:
+  compare a backed-up file's bytes and BLAKE3 with the original); allow selected
+  items only on Android 14 or newer (only those are listed and the summary says
+  so); allow media but refuse location (videos back up, photos wait and the
+  summary says so); deny (nothing backs up and the summary says so); on Android
+  12 and older the storage prompt appears instead of the media prompts.
+- **Android volumes (PENDING, nothing here has been compiled or run on a
+  device).** `MediaStoreBridgePlugin.kt` lists `getExternalVolumeNames` with
+  `getVersion(volume)` and reads each volume's photos and videos. With an SD
+  card or secondary volume mounted, check: both volumes' items appear merged by
+  when they entered MediaStore; the same `_ID` on two volumes gives two
+  different `local_id`s; unmounting the card mid-scan skips it without marking
+  its rows missing; Android 10 (the sort-order `LIMIT` form) and 11 and newer
+  (`QUERY_ARG_LIMIT`) both page without repeats; with partial access only the
+  selected items appear.
 - **Undated and unusual items.** Items without a creation date, very small or
   very large images, and very short and very long videos all appear.
 - **Hidden items (iOS).** Hidden photos are not listed, a known gap awaiting a
   product decision. Confirm that and note any change.
 - **No writes.** The library's contents, favourites and albums are unchanged
   after a scan.
+- **Android free space and leftover copies.** `StagingSpacePlugin` reports the free
+  bytes of the volume holding the staging directory (inside the app's cache or files
+  folder; any other path is refused). Compare its figure with Settings > Storage on a
+  phone with little free space, with the folder missing, and on a device with an SD card
+  as the app's external cache. Kill the app during a copy, wait past the sweep's age (or
+  set it to a minute in a debug build), run `sweepStagingOrphans` and confirm that only
+  the orphaned `<16 hex>.part` file goes, and that a copy still queued for upload stays.
 
 ## Screen readers on the start screens (mobile-apps group 17)
 
@@ -182,6 +207,64 @@ The Photos app starts sign-in from its onboarding (group 17); the General app st
 - [ ] **Android browser without Auth Tab** — on a device whose default browser
       lacks Auth Tab support, sign-in still completes through Custom Tabs and
       the verified App Link.
+
+## General Files tab (mobile-apps 25.5, 25.6)
+
+The widget tests cover the host with a fake webview platform and a fake server (`clients/apps/general/test/files_tab_test.dart`). These need a real device and a server with the Files bundle built (`make web`):
+
+- [ ] **Files mounts** — sign in to General, open the Files tab: "Opening Files…", then the household's folders. The platform webview keeps the `__Host-stube_web` cookie, and a create-folder request passes the gateway's CSRF rule.
+- [ ] **Back** — open two nested folders, press Back (Android) or use the back gesture: Files goes to the parent folder, and only the last Back leaves Hub.
+- [ ] **Tabs** — switch to Settings and back: Files keeps its folder and scroll position, with no new "Opening Files…".
+- [ ] **Toast** — rename a file to an existing name: the error appears as a Hub notice and is read out by TalkBack and VoiceOver.
+- [ ] **Sign-out and household switch** — with Files open, sign out, then sign in as another account: Files shows only that account's household. Repeat with a household switch.
+- [ ] **Links** — a link in Files that leaves the server opens the platform browser, not the webview.
+- [ ] **Upload files (Android, 25.7)** — tap "Upload files": the system document picker opens with no storage-permission prompt. Pick one file, then several (including one from a cloud provider): each reaches Files and uploads. Cancel: nothing uploads and the button works again. Open the picker, then sign out or switch households from another path and return: nothing uploads. `adb shell dumpsys package <package>` lists no storage or camera permission.
+- [ ] **Share a Files link (Android, 26.1b)** — in the browser or another app, share the address of a Files folder of your server to "Stube Hub" (text only; Hub does not appear for files or images). Cold (Hub not running) and warm (Hub open on another tab, then sent to the background): Hub shows "Open a link" with the address already in the field and opens nothing until you choose **Open**; then Files shows the folder. Share a link to another server, or text with extra words: the screen explains and nothing opens. Share while signed out: nothing happens and nothing opens after you sign in. After opening or closing the screen, press Home and bring Hub back from Recents: nothing reopens. Sign-in through the browser and the Files upload picker behave as before.
+- [ ] **Open a Files link from a shortcut (Android, 26.1c)** — build `dev.stube.general:/open?url=<percent-encoded address of a Files folder of your server>` and start it with a home-screen shortcut or `adb shell am start -a android.intent.action.VIEW -d '<link>' dev.stube.general`. Cold (Hub not running) and warm (Hub open on another tab, or in the background): Hub shows "Open a link" with the web address in the field and opens nothing until you choose **Open**; then Files shows the folder. Try `dev.stube.general://evil/open?url=…`, `…:/open?url=…&url=…`, an address that is not encoded, an address over 2048 characters and a link to another server: Hub shows nothing, or refuses it with the pasted-link message, and nothing opens. Send one while signed out: nothing happens, and nothing opens after you sign in. After opening or closing the screen, press Home and bring Hub back from Recents: nothing reopens. Confirm in the logs (`adb logcat`) that no address is printed, that Hub never shows a route error, and that sign-in through the browser still returns through the https callback. Sharing text (26.1b) behaves as before.
+- [ ] **Open a Files link tapped on your server's domain (Android, 26.1e)** — use a build whose app-link domain is your server's own (`manifestPlaceholders["filesLinkDomain"]`), whose `/.well-known/assetlinks.json` names the app's package and signing fingerprint. After install, `adb shell pm get-app-links dev.stube.general` shows the domain as `verified` (otherwise `adb shell pm verify-app-links --re-verify dev.stube.general` and look again). Tap the address of a Files folder and of a file of your server in a message or the browser, cold (Hub not running) and warm (Hub open on another tab, or in the background): Hub shows "Open a link" with the address in the field and opens nothing until you choose **Open**; then Files shows it. Tap a link of the same domain to Photos, `/app/files`, `/app/system/settings` and a share page: they open in the browser, not in Hub. `adb shell am start -a android.intent.action.VIEW -d 'https://other.example/app/files/folder/x' dev.stube.general/.MainActivity` (a foreign host, sent to the activity explicitly) and the same with `http` and a Photos path: Hub shows nothing. A link with `?x=1`, one for another server, one for a folder you can't see, and one you close before it answers: the screen refuses it or nothing opens. Tap one while signed out: nothing happens, and nothing opens after you sign in. After opening or closing the screen, press Home and bring Hub back from Recents: nothing reopens. Confirm in `adb logcat` that no address is printed and that Hub never shows a route error. Sign-in through the browser still returns through the https callback, and the share (26.1b) and shortcut (26.1c) checks behave as before. With the domain unverified, or a build for another domain, the same links open in the browser.
+- [ ] **Share a PDF to Hub (Android, 26.2)** — install a fresh build without overriding component settings. Check that Android offers Stube Hub for a single PDF and multiple PDFs. Use a server with a Files bundle declaring `^1.3`. With an older Files bundle the review says "No module accepts this type." and nothing uploads. Share one PDF and then three from a file manager and a mail app, cold and warm: Hub shows "Share to Stube" with the household name, the server and each file's name, and copies and uploads nothing until you choose **Send** (check `adb shell run-as dev.stube.general ls cache/share-staging` is empty, and that the server saw no upload). With one module it is shown chosen, with two you choose. Send: each file uploads once; the folder `cache/share-staging` is empty afterwards. Share a PDF while the household's Files is turned off or the session may not read it: "No module accepts this type." and nothing uploads. Fill the household's quota first: the review says which storage is full, stays open, and Send works again after space is freed. After Send, Files shows its save page (route `/save`) for the files and Back returns to the folder you were in; share a second PDF while Files is uploading something of its own: the review says Files couldn't take the files, Files keeps uploading, and after it finishes Send hands the same upload over without uploading again. Press Back while it uploads, switch household, or let the session end: the upload stops and `cache/share-staging` is empty. `adb shell am start -a android.intent.action.SEND -t application/pdf --eu android.intent.extra.STREAM file:///sdcard/Download/x.pdf dev.stube.general/.MainActivity`, the same with an image type and one with `content://dev.stube.general.x/y`: Hub shows nothing. Share a text link: the "Open a link" review (26.1b) behaves as before. Confirm in `adb logcat` that no file name or address is printed.
+
+## General Photos tab (mobile-apps 25.8b, amendment A21)
+
+The widget tests cover the shell with a fake server (`clients/apps/general/test/photos_tab_test.dart`, `native_module_mount_test.dart`) and the Library views have their own in `clients/apps/photos`. These need a real device and a server with the Photos module and some photos:
+
+- [ ] **Library** — sign in to General, open the Photos tab: "Opening Photos…", then the household's months with thumbnails. Scroll to an older month; tap a photo: the same still preview the Photos app shows opens, and Back returns to the same place.
+- [ ] **No device access** — a first launch of Hub shows no photo or storage permission prompt, Photos reads only your server (watch the server log: `GET` requests, no upload or link), and `adb shell dumpsys package <package>` lists no media permission.
+- [ ] **Tabs** — switch to Settings and back: the library keeps its scroll position.
+- [ ] **Sign-out and household switch** — with Photos open, switch household: the old months are gone at once and the new household's appear when you open the tab again. Sign out and in as another account: only that account's photos.
+- [ ] **No access** — remove the account's `photos:read` (or its access to the household's Photos): "No access to Photos" and no photo requests.
+- [ ] **Older server** — against a server whose web contract is newer than `^1`: the tab is the "Open in browser" page.
+- [ ] **Send copy from Hub (25.8c)** — on Android and iOS, open a photo and cancel Send copy before confirming. Check no original was fetched. Confirm and dismiss the system sheet, then share a synthetic JPEG with Remove metadata enabled. Check the recipient gets one file without location data and Hub never requests photo library access.
+- [ ] **Photos app** — the standalone Photos app's library, preview, Send copy and Save to device behave as before.
+
+## General private-use link (iOS, mobile-apps 26.1d)
+
+The widget tests cover the shell with a fake server (`clients/apps/general/test/scheme_link_test.dart`, with `link_intakes_test.dart` for the app root), `private_link_test.dart` covers the one strict reader that Android's review uses too, and `ios/RunnerTests/PrivateLinkTests.swift` covers the inbox; the Runner's `SceneDelegate` and `Info.plist` are only type-checked. These need a real iPhone, a server with the Files bundle and the example from `docs/general-links.md`:
+
+- [ ] **Cold link** — sign in, force-quit Hub, run a Shortcut with the **Open URLs** action on the link: Hub starts and shows the folder in the Files tab, once.
+- [ ] **Warm link** — with Hub on **Settings → Modules**, run it again: the Settings screen closes and Files shows the folder. Repeat with Hub in the background.
+- [ ] **Not Hub's** — a link to another server, to a folder in another household and a link with `//open` each show a notice and leave Files where it was.
+- [ ] **Same refusals as Android** — a link with a second `url`, an address that is not percent-encoded, a `+` in the address, an address over 2048 characters and a link with `#` each show the "isn't one Hub can open" notice and leave Files where it was, as the Android checks (26.1c) refuse them. A link that spells the scheme `DEV.STUBE.GENERAL:` opens like the lower case one.
+- [ ] **Sign-in is untouched** — sign out and sign in again through the browser sheet while a private link sits in the Shortcut: sign-in finishes, and no link opens a page by itself.
+- [ ] **Signed out** — run the link while signed out, then sign in: nothing opens, whatever the time between. Run it while signed in and switch households before it settles: nothing opens in the new household.
+- [ ] **iOS prompt** — note whether iOS asks to open Hub from Shortcuts and from Safari, and update `docs/general-links.md` if it does.
+
+## General tapped links (iOS, mobile-apps 26.1f)
+
+The widget tests cover the shell with a fake server (`scheme_link_test.dart`, group `universal link`), `ios/RunnerTests/PrivateLinkTests.swift` covers the inbox and the activity router on the host, and `SceneDelegate`, `AppDelegate` and `PrivateLinkInbox` are only type-checked. These need a real iPhone, your own signed build with `applinks:<your server>` added to `Runner.entitlements`, and a server with `deep_links = true` (steps in `docs/general-links.md`):
+
+- [ ] **Association** — after install, `curl https://<your server>/.well-known/apple-app-site-association` lists `/app/*` and the callback path under Hub's entry. In Notes, a pasted `https://<your server>/app/files/folder/<id>` shows the Hub banner or opens Hub when tapped.
+- [ ] **Cold tap** — force-quit Hub, tap that link in Notes: Hub starts and shows the folder in the Files tab, once.
+- [ ] **Warm tap** — with Hub on **Settings → Modules**, tap it again from Notes: Settings closes and Files shows the folder. Repeat with Hub in the background.
+- [ ] **Unsupported page** — tap `https://<your server>/app/photos` (or Files trash): the page opens in Safari on that server and does not return to Hub. Note whether iOS shows the Hub banner on that page.
+- [ ] **No loop** — repeat the tap three times quickly: Safari opens each time and Hub never takes the link back.
+- [ ] **Another server** — a `/app/…` link on a second associated domain opens Safari on that domain and moves nothing in Files.
+- [ ] **Denied** — a link to a folder in another household, or with Files turned off: Hub shows a notice, Files stays, Safari does not open.
+- [ ] **Sign-in is untouched** — sign out and in again through the browser sheet: sign-in finishes, and no link opens by itself. Do it once with a link waiting in Notes.
+- [ ] **Signed out** — tap a link while signed out: Hub shows sign-in; after sign-in more than a minute later nothing opens.
+- [ ] **Not opted in** — with `deep_links` off, or on the App Store build, a tapped link opens Safari.
+- [ ] **Flutter route** — on a cold tap, confirm Hub opens on its normal first page with no error banner in a debug build (`FlutterDeepLinkingEnabled` is false and the app ignores system routes).
+- [ ] **Safari choice** — long-press a link and choose **Open in Safari**: later taps on that domain stay in Safari. Reset it by long-pressing and choosing **Open in Hub**.
 
 ## Getting an internal Photos build
 

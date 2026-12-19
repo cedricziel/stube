@@ -1,0 +1,1154 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:general/modules/module_shell.dart';
+import 'package:general/open_link_page.dart';
+import 'package:general/shared_link.dart';
+import 'package:general/web_session_cleanup.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:stube_core/stube_core.dart';
+import 'package:stube_module/module_web_view.dart';
+import 'package:stube_ui/stube_ui.dart';
+import 'package:webview_flutter/webview_flutter.dart';
+
+import 'support/cookie_store.dart';
+import 'support/fixture.dart';
+import 'support/household_server.dart';
+import 'support/webview_platform.dart';
+
+/// Settings → Open a link, from the real shell with a fake server and a fake webview platform
+/// (mobile-apps task 26.1a). The fakes stand where the network and the platform web view are: the
+/// link check, the manifest and lookup reads, the Files host and the page's route are real code.
+void main() {
+  const uuid = '0190aa00-0000-7000-8000-0000000000';
+  const folderId = 'stube:files:folder:${uuid}01';
+  const fileId = 'stube:files:file:${uuid}02';
+  final folderLink = '$home/app/files/folder/$folderId';
+  final fileLink = '$home/app/files/file/$fileId';
+
+  late Phone phone;
+  late HouseholdServer server;
+  late HostWebViewPlatform platform;
+  late WebSessionCleanup cleanup;
+  late AccountSession session;
+  late AccountSessions sessions;
+  late List<Uri> launched;
+  late HostPageAssets assets;
+  var signInAgain = 0;
+
+  setUp(() async {
+    platform = HostWebViewPlatform();
+    WebViewPlatform.instance = platform;
+    phone = await Phone.create();
+    server = HouseholdServer();
+    server.modules[homeId] = [
+      navModule('files', 'Files', icon: 'folder'),
+      navModule('notes', 'Notes', icon: 'file-text'),
+    ];
+    server.modules[cabinId] = [navModule('files', 'Files', icon: 'folder')];
+    server.objects[homeId] = {
+      folderId: objectSummary(
+        folderId,
+        type: 'files/folder',
+        deepLink: '/files/folder/$folderId',
+      ),
+      fileId: objectSummary(fileId),
+    };
+    cleanup = WebSessionCleanup(FakeCookieStore());
+    final signedIn = await signInTo(
+      phone,
+      server.client,
+      hooks: cleanup.hooks,
+      signOutLockTimeout: const Duration(milliseconds: 150),
+    );
+    session = signedIn.session;
+    sessions = signedIn.sessions;
+    launched = [];
+    signInAgain = 0;
+    const folder = '../../packages/stube_module/assets/host';
+    assets = HostPageAssets(
+      template: File('$folder/host.html').readAsStringSync(),
+      bridge: File('$folder/host.js').readAsStringSync(),
+    );
+  });
+
+  tearDown(() => phone.dispose());
+
+  Future<void> openShell(
+    WidgetTester tester, {
+    double textScale = 1,
+    bool hosted = true,
+    SharedLinkInbox? shared,
+  }) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    tester.platformDispatcher.textScaleFactorTestValue = textScale;
+    addTearDown(tester.view.reset);
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: StubeTheme.light(),
+        home: ModuleShell(
+          session: session,
+          sessions: sessions,
+          httpClient: server.client,
+          webSession: cleanup,
+          loadHostPage: hosted ? () async => assets : null,
+          sharedLinks: shared,
+          openInBrowser: (url) async {
+            launched.add(url);
+            return true;
+          },
+          onSignInAgain: () => signInAgain++,
+          onSignedOut: (_, _) {},
+        ),
+      ),
+    );
+    await settle(
+      tester,
+      done: () => find.byType(NavigationBar).evaluate().isNotEmpty,
+    );
+  }
+
+  Future<void> idle(WidgetTester tester) async {
+    for (var i = 0; i < 4; i++) {
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+  }
+
+  HostController page() => platform.page;
+
+  Future<void> mountFiles(WidgetTester tester) async {
+    await settle(
+      tester,
+      done: () =>
+          platform.controllers.isNotEmpty &&
+          page().pages.any((p) => p.baseUrl != null),
+    );
+    page().post(
+      bridgeChannelName,
+      jsonEncode({
+        'id': 1,
+        'method': 'session.verify',
+        'args': {'accountId': subject, 'householdId': homeId},
+      }),
+    );
+    page().post(
+      bridgeChannelName,
+      jsonEncode({
+        'id': 2,
+        'method': 'ready',
+        'args': {'route': '/'},
+      }),
+    );
+    await settle(
+      tester,
+      done: () => find.textContaining('Opening Files').evaluate().isEmpty,
+    );
+    await idle(tester);
+  }
+
+  Iterable<String> routePushes() => page().scripts.where(
+    (script) => script.contains('__stubeBridgePush("route"'),
+  );
+
+  Finder inBar(String label) => find.descendant(
+    of: find.byType(NavigationBar),
+    matching: find.text(label),
+  );
+
+  Future<void> openLinkScreen(WidgetTester tester) async {
+    await tester.tap(inBar('Settings'));
+    await settle(
+      tester,
+      done: () => find.text('Open a link').evaluate().isNotEmpty,
+    );
+    await tester.ensureVisible(find.text('Open a link'));
+    await tester.pump();
+    await tester.tap(find.text('Open a link'));
+    await idle(tester);
+  }
+
+  Future<void> paste(WidgetTester tester, String text) async {
+    await tester.enterText(find.byType(TextField), text);
+    await tester.pump();
+  }
+
+  Future<void> submit(WidgetTester tester) async {
+    await tester.tap(find.widgetWithText(FilledButton, 'Open'));
+    await tester.pump();
+    await settle(tester, done: () => find.text('Opening…').evaluate().isEmpty);
+    await idle(tester);
+  }
+
+  bool onLinkScreen() =>
+      find.text('Open a link').evaluate().length > 1 ||
+      find.byType(TextField).evaluate().isNotEmpty;
+
+  bool filesIsOpen() =>
+      find.byKey(const ValueKey('fake-webview')).evaluate().isNotEmpty;
+
+  Finder refusal(String text) => find.textContaining(text);
+
+  testWidgets('a_pasted_folder_link_opens_that_folder_in_files', (
+    tester,
+  ) async {
+    await openShell(tester);
+    await mountFiles(tester);
+    await openLinkScreen(tester);
+
+    await paste(tester, folderLink);
+    await submit(tester);
+
+    expect(onLinkScreen(), isFalse, reason: 'the screen closes once it opened');
+    expect(filesIsOpen(), isTrue, reason: 'the Files tab is showing');
+    expect(routePushes().last, contains('"path":"/folder/$folderId"'));
+    expect(server.resolves.single.ids, [folderId]);
+    expect(server.resolves.single.household, homeId);
+    expect(server.manifestReads.last, homeId);
+    expect(launched, isEmpty, reason: 'nothing was sent to the browser');
+  });
+
+  testWidgets('a_pasted_file_link_opens_that_file_in_files', (tester) async {
+    await openShell(tester);
+    await mountFiles(tester);
+    await openLinkScreen(tester);
+
+    await paste(tester, '  $fileLink \n');
+    await submit(tester);
+
+    expect(routePushes().last, contains('"path":"/file/$fileId"'));
+  });
+
+  testWidgets('back_after_an_opened_link_returns_to_where_files_was', (
+    tester,
+  ) async {
+    var leftHub = 0;
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      SystemChannels.platform,
+      (call) async {
+        if (call.method == 'SystemNavigator.pop') leftHub++;
+        return null;
+      },
+    );
+    addTearDown(
+      () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        SystemChannels.platform,
+        null,
+      ),
+    );
+    await openShell(tester);
+    await mountFiles(tester);
+    page().post(
+      bridgeChannelName,
+      jsonEncode({
+        'id': 3,
+        'method': 'navigate',
+        'args': {'path': '/docs', 'replace': false},
+      }),
+    );
+    await tester.pump();
+    await openLinkScreen(tester);
+    await paste(tester, folderLink);
+    await submit(tester);
+
+    await tester.binding.handlePopRoute();
+    await tester.pump();
+    expect(page().scripts.last, contains('"path":"/docs"'));
+    await tester.binding.handlePopRoute();
+    await tester.pump();
+    expect(page().scripts.last, contains('"path":"/"'));
+    expect(leftHub, 0);
+    await tester.binding.handlePopRoute();
+    await tester.pump();
+    expect(leftHub, 1, reason: 'with no earlier folder Back leaves Hub');
+  });
+
+  testWidgets('a_link_opened_while_files_is_still_opening_is_not_lost', (
+    tester,
+  ) async {
+    await openShell(tester);
+    await openLinkScreen(tester);
+    await paste(tester, folderLink);
+    await submit(tester);
+    await settle(
+      tester,
+      done: () => page().pages.any((p) => p.baseUrl != null),
+    );
+
+    expect(routePushes(), isEmpty, reason: 'the page may have no handler yet');
+    await mountFiles(tester);
+    expect(routePushes().single, contains('"path":"/folder/$folderId"'));
+    await tester.binding.handlePopRoute();
+    await tester.pump();
+    expect(routePushes().last, contains('"path":"/"'));
+  });
+
+  group('a link that is not opened says so, next to the text', () {
+    Future<void> refused(
+      WidgetTester tester,
+      String text,
+      String message, {
+      bool mounts = true,
+    }) async {
+      await openShell(tester);
+      if (mounts) await mountFiles(tester);
+      final before = mounts ? routePushes().length : 0;
+      await openLinkScreen(tester);
+      await paste(tester, text);
+      await submit(tester);
+
+      expect(refusal(message), findsOneWidget);
+      expect(find.byType(TextField), findsOneWidget);
+      expect(
+        tester.widget<TextField>(find.byType(TextField)).controller!.text,
+        text,
+        reason: 'the person can correct what they pasted',
+      );
+      if (mounts) expect(routePushes(), hasLength(before));
+      expect(launched, isEmpty);
+    }
+
+    testWidgets('nothing_pasted', (tester) async {
+      await refused(tester, '', 'Paste a Files link first.');
+      expect(server.resolves, isEmpty);
+    });
+
+    testWidgets('a_link_to_another_server_sends_nothing_anywhere', (
+      tester,
+    ) async {
+      await openShell(tester);
+      await mountFiles(tester);
+      final manifests = server.manifestReads.length;
+      await openLinkScreen(tester);
+      await paste(
+        tester,
+        'https://other.example.net/app/files/folder/$folderId',
+      );
+      await submit(tester);
+
+      expect(refusal('another server'), findsOneWidget);
+      expect(server.manifestReads, hasLength(manifests));
+      expect(server.resolves, isEmpty, reason: 'not even to us');
+    });
+
+    testWidgets('a_link_with_a_sign_in_in_it_is_never_echoed_or_sent', (
+      tester,
+    ) async {
+      await openShell(tester);
+      await mountFiles(tester);
+      final manifests = server.manifestReads.length;
+      await openLinkScreen(tester);
+      await paste(
+        tester,
+        'https://alex:hunter2@home.example.org/app/files/folder/$folderId',
+      );
+      await submit(tester);
+
+      expect(refusal('carries a sign-in'), findsOneWidget);
+      expect(
+        find.byWidgetPredicate(
+          (w) => w is Text && (w.data ?? '').contains('hunter2'),
+        ),
+        findsNothing,
+        reason: 'only the field the person typed holds it',
+      );
+      expect(server.manifestReads, hasLength(manifests));
+      expect(server.resolves, isEmpty);
+    });
+
+    testWidgets('another_module_is_not_files', (tester) async {
+      await refused(
+        tester,
+        '$home/app/photos/asset/stube:photos:asset:${uuid}03',
+        'Only Files folder and file links',
+      );
+      expect(server.resolves, isEmpty);
+    });
+
+    testWidgets('a_folder_the_household_cannot_see_is_not_found', (
+      tester,
+    ) async {
+      server.objects[homeId] = {};
+      await refused(tester, folderLink, "isn't available in Flat");
+      expect(server.resolves.single.ids, [folderId]);
+    });
+
+    testWidgets('a_folder_of_another_household_is_not_found_here', (
+      tester,
+    ) async {
+      server.objects[cabinId] = {folderId: server.objects[homeId]![folderId]!};
+      server.objects[homeId] = {};
+      await refused(tester, folderLink, "isn't available in Flat");
+      expect(server.resolves.single.household, homeId);
+    });
+
+    testWidgets('files_the_session_may_not_read_is_denied_before_any_lookup', (
+      tester,
+    ) async {
+      server.filesAuthorized = false;
+      await refused(
+        tester,
+        folderLink,
+        "You don't have access to Files",
+        mounts: false,
+      );
+      expect(server.resolves, isEmpty);
+    });
+
+    testWidgets('a_lookup_the_server_refuses_is_denied', (tester) async {
+      server.resolveStatus = 403;
+      await refused(tester, folderLink, "You don't have access to Files");
+    });
+
+    testWidgets('a_lookup_that_fails_offers_try_again', (tester) async {
+      server.resolveStatus = 503;
+      await refused(tester, folderLink, "Couldn't check that link");
+      server.resolveStatus = null;
+      await submit(tester);
+      expect(routePushes().last, contains('/folder/$folderId'));
+    });
+
+    testWidgets('a_server_whose_files_has_no_bundle_cannot_open_links', (
+      tester,
+    ) async {
+      server.filesBundleContract = null;
+      await refused(
+        tester,
+        folderLink,
+        "can't open this link in Hub yet",
+        mounts: false,
+      );
+      expect(server.resolves, isEmpty);
+    });
+  });
+
+  testWidgets('the_household_that_is_active_decides_what_is_visible', (
+    tester,
+  ) async {
+    server.objects[cabinId] = {};
+    await openShell(tester);
+    await tester.tap(inBar('Settings'));
+    await settle(
+      tester,
+      done: () => find.text('Household').evaluate().isNotEmpty,
+    );
+    await tester.tap(find.text('Household'));
+    await idle(tester);
+    await tester.tap(
+      find.descendant(
+        of: find.byType(StubeSheet),
+        matching: find.text('Cabin'),
+      ),
+    );
+    await settle(
+      tester,
+      done: () =>
+          find.textContaining('Switching to').evaluate().isEmpty &&
+          find.byType(StubeLoading).evaluate().isEmpty,
+    );
+    await idle(tester);
+    await openLinkScreen(tester);
+    await paste(tester, folderLink);
+    await submit(tester);
+
+    expect(refusal("isn't available in Cabin"), findsOneWidget);
+    expect(server.resolves.single.household, cabinId);
+    expect(server.manifestReads.last, cabinId);
+  });
+
+  testWidgets('an_answer_after_the_screen_closed_opens_nothing', (
+    tester,
+  ) async {
+    await openShell(tester);
+    await mountFiles(tester);
+    final before = routePushes().length;
+    await openLinkScreen(tester);
+    await paste(tester, folderLink);
+    final gate = server.holdNextResolve = Completer<void>();
+    await tester.tap(find.widgetWithText(FilledButton, 'Open'));
+    await settle(tester, done: () => server.resolves.isNotEmpty);
+
+    await tester.pageBack();
+    await idle(tester);
+    gate.complete();
+    await settle(tester);
+
+    expect(routePushes(), hasLength(before));
+  });
+
+  testWidgets('the_action_is_absent_when_the_app_does_not_host_files', (
+    tester,
+  ) async {
+    await openShell(tester, hosted: false);
+    await tester.tap(inBar('Settings'));
+    await settle(
+      tester,
+      done: () => find.text('Household').evaluate().isNotEmpty,
+    );
+
+    expect(find.text('Modules'), findsOneWidget);
+    expect(find.text('Open a link'), findsNothing);
+  });
+
+  testWidgets('pasting_is_the_persons_own_act_and_reads_no_clipboard', (
+    tester,
+  ) async {
+    final clipboardReads = <String>[];
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      SystemChannels.platform,
+      (call) async {
+        // `hasStrings` is the framework's yes/no probe for its paste button.
+        if (call.method == 'Clipboard.getData') clipboardReads.add(call.method);
+        return null;
+      },
+    );
+    addTearDown(
+      () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        SystemChannels.platform,
+        null,
+      ),
+    );
+    await openShell(tester);
+    await mountFiles(tester);
+    await openLinkScreen(tester);
+
+    expect(
+      tester.widget<TextField>(find.byType(TextField)).controller!.text,
+      isEmpty,
+      reason: 'the field starts empty',
+    );
+    await paste(tester, folderLink);
+    await submit(tester);
+
+    expect(clipboardReads, isEmpty);
+  });
+
+  testWidgets('the_screen_is_usable_by_name_target_size_and_large_text', (
+    tester,
+  ) async {
+    final handle = tester.ensureSemantics();
+    await openShell(tester, textScale: 2);
+    await mountFiles(tester);
+    await openLinkScreen(tester);
+    await paste(tester, 'https://other.example.net/app/files/folder/$folderId');
+    await submit(tester);
+
+    expect(tester.takeException(), isNull, reason: 'no overflow at 200 % text');
+    final field = tester.getSemantics(find.byType(TextField));
+    expect(field.label, contains('Link'));
+    expect(field.hint, contains('another server'));
+    expect(
+      tester.getSize(find.widgetWithText(FilledButton, 'Open')).height,
+      greaterThanOrEqualTo(48),
+    );
+    handle.dispose();
+  });
+
+  /// A link shared from another app (task 26.1b): the same screen, check and opener as a pasted
+  /// link, with the text already in the field and nothing opened until the person says so.
+  group('a link shared from another app', () {
+    String fieldText(WidgetTester tester) =>
+        tester.widget<TextField>(find.byType(TextField)).controller!.text;
+
+    Finder reviewScreen() => find.byType(OpenLinkPage);
+
+    testWidgets(
+      'a_shared_link_is_reviewed_and_opens_only_when_the_person_says_so',
+      (tester) async {
+        final inbox = SharedLinkInbox();
+        await openShell(tester, shared: inbox);
+        await mountFiles(tester);
+        final manifests = server.manifestReads.length;
+        final pushes = routePushes().length;
+
+        inbox.offer(folderLink);
+        await idle(tester);
+
+        expect(reviewScreen(), findsOneWidget);
+        expect(fieldText(tester), folderLink);
+        expect(find.textContaining('Another app shared this'), findsOneWidget);
+        expect(
+          server.manifestReads,
+          hasLength(manifests),
+          reason: 'no check yet',
+        );
+        expect(server.resolves, isEmpty);
+        expect(routePushes(), hasLength(pushes), reason: 'Files has not moved');
+
+        await submit(tester);
+
+        expect(routePushes().last, contains('/folder/$folderId'));
+        expect(server.resolves.single.ids, [folderId]);
+        expect(reviewScreen(), findsNothing);
+        expect(inbox.hasPending, isFalse);
+      },
+    );
+
+    testWidgets(
+      'a_link_shared_before_the_modules_load_is_reviewed_once_they_have',
+      (tester) async {
+        final inbox = SharedLinkInbox()..offer(fileLink);
+        final gate = server.holdNextModules = Completer<void>();
+        tester.view.physicalSize = const Size(390, 844);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: StubeTheme.light(),
+            home: ModuleShell(
+              session: session,
+              sessions: sessions,
+              httpClient: server.client,
+              webSession: cleanup,
+              loadHostPage: () async => assets,
+              sharedLinks: inbox,
+              onSignInAgain: () {},
+              onSignedOut: (_, _) {},
+            ),
+          ),
+        );
+        await idle(tester);
+        expect(
+          reviewScreen(),
+          findsNothing,
+          reason: 'the household is unknown',
+        );
+        expect(inbox.hasPending, isFalse, reason: 'the shell holds it now');
+
+        gate.complete();
+        await settle(tester, done: () => reviewScreen().evaluate().isNotEmpty);
+
+        expect(fieldText(tester), fileLink);
+        expect(server.resolves, isEmpty);
+      },
+    );
+
+    testWidgets('closing_the_review_opens_nothing_and_nothing_comes_back', (
+      tester,
+    ) async {
+      final inbox = SharedLinkInbox();
+      await openShell(tester, shared: inbox);
+      await mountFiles(tester);
+      final pushes = routePushes().length;
+      inbox.offer(folderLink);
+      await idle(tester);
+
+      await tester.pageBack();
+      await idle(tester);
+      // The app goes away and returns, as when it is switched back to.
+      for (final state in [
+        AppLifecycleState.inactive,
+        AppLifecycleState.hidden,
+        AppLifecycleState.paused,
+        AppLifecycleState.hidden,
+        AppLifecycleState.inactive,
+        AppLifecycleState.resumed,
+      ]) {
+        tester.binding.handleAppLifecycleStateChanged(state);
+      }
+      await idle(tester);
+
+      expect(reviewScreen(), findsNothing);
+      expect(routePushes(), hasLength(pushes));
+      expect(server.resolves, isEmpty);
+      expect(inbox.hasPending, isFalse);
+    });
+
+    testWidgets('a_newer_share_replaces_the_review_of_an_older_one', (
+      tester,
+    ) async {
+      final inbox = SharedLinkInbox();
+      await openShell(tester, shared: inbox);
+      await mountFiles(tester);
+
+      inbox.offer(folderLink);
+      await idle(tester);
+      inbox.offer(fileLink);
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
+
+      expect(reviewScreen(), findsOneWidget);
+      expect(fieldText(tester), fileLink);
+      await tester.pageBack();
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pump(const Duration(seconds: 1));
+      expect(reviewScreen(), findsNothing, reason: 'one screen, not a pile');
+    });
+
+    testWidgets(
+      'a_shared_link_to_another_server_sends_nothing_and_is_not_echoed',
+      (tester) async {
+        final inbox = SharedLinkInbox();
+        await openShell(tester, shared: inbox);
+        await mountFiles(tester);
+        final manifests = server.manifestReads.length;
+        final other = 'https://other.example.net/app/files/folder/$folderId';
+
+        inbox.offer(other);
+        await idle(tester);
+        await submit(tester);
+
+        expect(refusal('another server'), findsOneWidget);
+        expect(
+          find.byWidgetPredicate(
+            (w) => w is Text && (w.data ?? '').contains('other.example.net'),
+          ),
+          findsNothing,
+          reason: 'only the field holds it',
+        );
+        expect(server.manifestReads, hasLength(manifests));
+        expect(server.resolves, isEmpty);
+      },
+    );
+
+    for (final share in ['', folderLink.padRight(2049)]) {
+      testWidgets('a_long_share_cannot_become_a_valid_link_${share.length}', (
+        tester,
+      ) async {
+        final inbox = SharedLinkInbox();
+        await openShell(tester, shared: inbox);
+        await mountFiles(tester);
+        inbox.offer(share);
+        await idle(tester);
+        expect(find.textContaining('too long'), findsOneWidget);
+        await submit(tester);
+        expect(server.resolves, isEmpty);
+        expect(routePushes().where((p) => p.contains(folderId)), isEmpty);
+      });
+    }
+    testWidgets(
+      'shared_text_that_is_not_one_link_is_refused_and_can_be_corrected',
+      (tester) async {
+        final inbox = SharedLinkInbox();
+        await openShell(tester, shared: inbox);
+        await mountFiles(tester);
+
+        inbox.offer('Look at this\n$folderLink');
+        await idle(tester);
+        await submit(tester);
+
+        expect(refusal("isn't a web link"), findsOneWidget);
+        expect(server.resolves, isEmpty);
+        expect(routePushes().where((p) => p.contains(folderId)), isEmpty);
+
+        // The person removes the extra words and opens it.
+        await paste(tester, folderLink);
+        await submit(tester);
+        expect(routePushes().last, contains('/folder/$folderId'));
+      },
+    );
+
+    testWidgets(
+      'a_link_the_household_cannot_see_is_not_found_after_a_share_too',
+      (tester) async {
+        final inbox = SharedLinkInbox();
+        server.objects[homeId]!.remove(folderId);
+        await openShell(tester, shared: inbox);
+        await mountFiles(tester);
+        final pushes = routePushes().length;
+
+        inbox.offer(folderLink);
+        await idle(tester);
+        await submit(tester);
+
+        expect(refusal("isn't available in"), findsOneWidget);
+        expect(routePushes(), hasLength(pushes));
+      },
+    );
+
+    testWidgets('a_share_is_dropped_for_good_when_the_modules_cannot_be_read', (
+      tester,
+    ) async {
+      final inbox = SharedLinkInbox();
+      server.modulesStatus = 503;
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: StubeTheme.light(),
+          home: ModuleShell(
+            session: session,
+            sessions: sessions,
+            httpClient: server.client,
+            webSession: cleanup,
+            loadHostPage: () async => assets,
+            sharedLinks: inbox,
+            onSignInAgain: () {},
+            onSignedOut: (_, _) {},
+          ),
+        ),
+      );
+      await idle(tester);
+      inbox.offer(folderLink);
+      await idle(tester);
+
+      // The server recovers and the app is brought back to the front.
+      server.modulesStatus = null;
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await settle(
+        tester,
+        done: () => find.byType(NavigationBar).evaluate().isNotEmpty,
+      );
+      await idle(tester);
+
+      expect(reviewScreen(), findsNothing, reason: 'it is not kept for later');
+      expect(server.resolves, isEmpty);
+    });
+
+    testWidgets(
+      'a_share_during_a_household_switch_is_dropped_and_never_shown',
+      (tester) async {
+        final inbox = SharedLinkInbox();
+        await openShell(tester, shared: inbox);
+        await mountFiles(tester);
+        await tester.tap(inBar('Settings'));
+        await settle(
+          tester,
+          done: () => find.text('Household').evaluate().isNotEmpty,
+        );
+        await tester.pumpAndSettle();
+        final gate = server.holdExchange = Completer<void>();
+        await tester.tap(find.text('Household'));
+        await tester.pumpAndSettle();
+        await tester.tap(
+          find.descendant(
+            of: find.byType(StubeSheet),
+            matching: find.text('Cabin'),
+          ),
+        );
+        await settle(
+          tester,
+          done: () => find.text('Switching to Cabin…').evaluate().isNotEmpty,
+        );
+
+        inbox.offer(folderLink);
+        await tester.pump();
+        gate.complete();
+        await settle(
+          tester,
+          done: () => find.text('Switched to Cabin').evaluate().isNotEmpty,
+        );
+        await idle(tester);
+
+        expect(reviewScreen(), findsNothing);
+        expect(inbox.hasPending, isFalse);
+        expect(server.resolves, isEmpty);
+      },
+    );
+
+    testWidgets('without_hosted_files_a_share_says_so_and_opens_nothing', (
+      tester,
+    ) async {
+      final inbox = SharedLinkInbox();
+      await openShell(tester, hosted: false, shared: inbox);
+
+      inbox.offer(folderLink);
+      await idle(tester);
+
+      expect(reviewScreen(), findsNothing);
+      expect(find.textContaining("Files isn't available here"), findsOneWidget);
+      expect(server.resolves, isEmpty);
+      expect(launched, isEmpty, reason: 'a link never goes to the browser');
+    });
+
+    testWidgets('the_shared_screen_is_usable_at_large_text', (tester) async {
+      final handle = tester.ensureSemantics();
+      final inbox = SharedLinkInbox();
+      await openShell(tester, textScale: 2, shared: inbox);
+      await mountFiles(tester);
+
+      inbox.offer(folderLink);
+      await idle(tester);
+
+      expect(
+        tester.takeException(),
+        isNull,
+        reason: 'no overflow at 200 % text',
+      );
+      expect(find.bySemanticsLabel('Link'), findsOneWidget);
+      expect(
+        tester.getSize(find.widgetWithText(FilledButton, 'Open')).height,
+        greaterThanOrEqualTo(48),
+      );
+      handle.dispose();
+    });
+  });
+
+  // The app's own scheme link (task 26.1c) reaches the inbox as the shared text does; these are
+  // the journeys behind it, against the same screen and check.
+  group('a link another tool built with the app scheme', () {
+    String fieldText(WidgetTester tester) =>
+        tester.widget<TextField>(find.byType(TextField)).controller!.text;
+
+    String wrap(String url) =>
+        'dev.stube.general:/open?url=${Uri.encodeComponent(url)}';
+
+    Finder reviewScreen() => find.byType(OpenLinkPage);
+
+    testWidgets('the_web_address_is_reviewed_and_opens_only_on_open', (
+      tester,
+    ) async {
+      final inbox = SharedLinkInbox();
+      await openShell(tester, shared: inbox);
+      await mountFiles(tester);
+      final manifests = server.manifestReads.length;
+      final pushes = routePushes().length;
+
+      inbox.offer(wrap(folderLink));
+      await idle(tester);
+
+      expect(reviewScreen(), findsOneWidget);
+      expect(
+        fieldText(tester),
+        folderLink,
+        reason: 'the person sees the address',
+      );
+      expect(
+        server.manifestReads,
+        hasLength(manifests),
+        reason: 'no check yet',
+      );
+      expect(server.resolves, isEmpty);
+      expect(routePushes(), hasLength(pushes));
+
+      await submit(tester);
+
+      expect(routePushes().last, contains('/folder/$folderId'));
+      expect(server.resolves.single.ids, [folderId]);
+    });
+
+    testWidgets('a_link_to_another_server_sends_nothing_and_is_not_echoed', (
+      tester,
+    ) async {
+      final inbox = SharedLinkInbox();
+      await openShell(tester, shared: inbox);
+      await mountFiles(tester);
+      final manifests = server.manifestReads.length;
+
+      inbox.offer(wrap('https://other.example.net/app/files/folder/$folderId'));
+      await idle(tester);
+      await submit(tester);
+
+      expect(refusal('another server'), findsOneWidget);
+      expect(
+        find.byWidgetPredicate(
+          (w) => w is Text && (w.data ?? '').contains('other.example.net'),
+        ),
+        findsNothing,
+      );
+      expect(server.manifestReads, hasLength(manifests));
+      expect(server.resolves, isEmpty);
+    });
+
+    testWidgets('a_folder_the_household_cannot_see_is_not_found', (
+      tester,
+    ) async {
+      final inbox = SharedLinkInbox();
+      server.objects[homeId]!.remove(folderId);
+      await openShell(tester, shared: inbox);
+      await mountFiles(tester);
+      final pushes = routePushes().length;
+
+      inbox.offer(wrap(folderLink));
+      await idle(tester);
+      await submit(tester);
+
+      expect(refusal("isn't available in"), findsOneWidget);
+      expect(routePushes(), hasLength(pushes));
+    });
+
+    testWidgets('a_wrapper_that_is_not_the_exact_shape_shows_nothing', (
+      tester,
+    ) async {
+      final inbox = SharedLinkInbox();
+      await openShell(tester, shared: inbox);
+      await mountFiles(tester);
+      final manifests = server.manifestReads.length;
+
+      for (final bad in [
+        'dev.stube.general://evil/open?url=${Uri.encodeComponent(folderLink)}',
+        '${wrap(folderLink)}&url=${Uri.encodeComponent(fileLink)}',
+        'dev.stube.general:/open?url=$folderLink',
+      ]) {
+        inbox.offer(bad);
+        await idle(tester);
+      }
+
+      expect(reviewScreen(), findsNothing);
+      expect(inbox.hasPending, isFalse);
+      expect(server.manifestReads, hasLength(manifests));
+      expect(server.resolves, isEmpty);
+    });
+
+    testWidgets('a_refused_wrapper_does_not_leave_an_older_share_waiting', (
+      tester,
+    ) async {
+      final inbox = SharedLinkInbox()
+        ..offer(folderLink)
+        ..offer('dev.stube.general:/open?url=%zz');
+
+      expect(inbox.hasPending, isFalse);
+      expect(inbox.take(), isNull);
+    });
+  });
+  group('a Files link tapped on the app-link domain', () {
+    // Android hands the whole tapped address to the same inbox as a share (26.1e).
+    String fieldText(WidgetTester tester) =>
+        tester.widget<TextField>(find.byType(TextField)).controller!.text;
+
+    Finder reviewScreen() => find.byType(OpenLinkPage);
+
+    Future<SharedLinkInbox> tapped(
+      WidgetTester tester,
+      String link, {
+      bool mounts = true,
+    }) async {
+      final inbox = SharedLinkInbox();
+      await openShell(tester, shared: inbox);
+      if (mounts) await mountFiles(tester);
+      inbox.offer(link);
+      await idle(tester);
+      return inbox;
+    }
+
+    testWidgets(
+      'a_tapped_folder_and_file_link_open_only_when_the_person_says_so',
+      (tester) async {
+        for (final (link, route) in [
+          (folderLink, '/folder/$folderId'),
+          (fileLink, '/file/$fileId'),
+        ]) {
+          await tapped(tester, link);
+          final pushes = routePushes().length;
+
+          expect(reviewScreen(), findsOneWidget);
+          expect(fieldText(tester), link);
+          expect(
+            server.resolves,
+            isEmpty,
+            reason: 'nothing is checked on arrival',
+          );
+
+          await submit(tester);
+
+          expect(routePushes().skip(pushes).single, contains(route));
+          server.resolves.clear();
+          await tester.pumpWidget(const SizedBox());
+          platform.controllers.clear();
+        }
+      },
+    );
+
+    testWidgets(
+      'a_link_of_the_app_link_domain_for_another_server_opens_nothing',
+      (tester) async {
+        await tapped(
+          tester,
+          'https://stube.58lab.org/app/files/folder/$folderId',
+        );
+        final manifests = server.manifestReads.length;
+        final pushes = routePushes().length;
+
+        await submit(tester);
+
+        expect(refusal('another server'), findsOneWidget);
+        expect(server.manifestReads, hasLength(manifests));
+        expect(server.resolves, isEmpty, reason: 'not even to us');
+        expect(routePushes(), hasLength(pushes));
+      },
+    );
+
+    for (final (name, link, message) in [
+      (
+        'a_query',
+        '$folderLink?next=https://evil.example',
+        "isn't a Files folder",
+      ),
+      ('a_fragment', '$folderLink#x', "isn't a Files folder"),
+      (
+        'an_encoded_separator',
+        '$home/app/files/folder/$folderId%2F..%2F..',
+        "isn't a Files folder",
+      ),
+      (
+        'another_kind_of_id',
+        '$home/app/files/file/$folderId',
+        "isn't a Files folder",
+      ),
+      (
+        'a_sign_in_in_it',
+        'https://alex:hunter2@home.example.org/app/files/folder/$folderId',
+        'carries a sign-in',
+      ),
+    ]) {
+      testWidgets('a_malformed_link_with_${name}_opens_nothing', (
+        tester,
+      ) async {
+        await tapped(tester, link);
+        final manifests = server.manifestReads.length;
+        final pushes = routePushes().length;
+
+        await submit(tester);
+
+        expect(refusal(message), findsOneWidget);
+        expect(
+          find.byWidgetPredicate(
+            (w) => w is Text && (w.data ?? '').contains('hunter2'),
+          ),
+          findsNothing,
+        );
+        expect(server.manifestReads, hasLength(manifests));
+        expect(server.resolves, isEmpty);
+        expect(routePushes(), hasLength(pushes));
+      });
+    }
+
+    testWidgets('files_the_session_may_not_read_is_denied_before_any_lookup', (
+      tester,
+    ) async {
+      server.filesAuthorized = false;
+      await tapped(tester, folderLink, mounts: false);
+
+      await submit(tester);
+
+      expect(refusal("You don't have access to Files"), findsOneWidget);
+      expect(server.resolves, isEmpty);
+    });
+
+    testWidgets('a_folder_the_household_cannot_see_is_not_found', (
+      tester,
+    ) async {
+      server.objects[homeId] = {};
+      await tapped(tester, folderLink);
+      final pushes = routePushes().length;
+
+      await submit(tester);
+
+      expect(refusal("isn't available in Flat"), findsOneWidget);
+      expect(routePushes(), hasLength(pushes));
+    });
+
+    testWidgets('an_answer_after_the_review_closed_opens_nothing', (
+      tester,
+    ) async {
+      await tapped(tester, folderLink);
+      final before = routePushes().length;
+      final gate = server.holdNextResolve = Completer<void>();
+      await tester.tap(find.widgetWithText(FilledButton, 'Open'));
+      await settle(tester, done: () => server.resolves.isNotEmpty);
+
+      await tester.pageBack();
+      await idle(tester);
+      gate.complete();
+      await settle(tester);
+
+      expect(routePushes(), hasLength(before));
+    });
+  });
+}

@@ -4,13 +4,19 @@
  * when every Files window is closed, and reports through `ctx.progress`, never a background
  * surface.
  */
-import { type ApiAccess, type ProgressState, ProblemError } from "@stube/sdk";
+import {
+  type ApiAccess,
+  type ProgressState,
+  type UploadClaim,
+  ProblemError,
+} from "@stube/sdk";
 import {
   appendUpload,
   createFile,
   createUpload,
   deleteUpload,
   ensureFolder,
+  newKey,
   uploadOffset,
 } from "./api.ts";
 import { hashInWorker } from "./hash.ts";
@@ -21,6 +27,15 @@ export interface UploadRequest {
   readonly parent: string;
   /** Folders below `parent` to create first, outermost first, for a dropped folder tree. */
   readonly path?: readonly string[];
+}
+
+/** Whether the claim has ended; an end that cannot be read counts as ended. */
+export const claimEnded = (claim: UploadClaim, now: number): boolean =>
+  !(Date.parse(claim.claimExpiresAt) > now);
+
+export interface ClaimRequest {
+  readonly claim: UploadClaim;
+  readonly parent: string;
 }
 
 export type UploadState =
@@ -35,6 +50,8 @@ export interface UploadItem {
   readonly state: UploadState;
   /** The problem's title when `failed`. */
   readonly error: string | null;
+  /** False once a retry cannot help: the claim of a shared file ended. */
+  readonly retryable: boolean;
 }
 
 /** Where the queue sends requests and reports progress: the last Files window that opened. */
@@ -55,21 +72,30 @@ export interface UploadOptions {
   readonly retryDelay?: (attempt: number) => number;
   /** Broken or mismatched appends in a row before an upload fails. */
   readonly retries?: number;
+  /** The clock a claim's end is read against, in milliseconds. */
+  readonly now?: () => number;
 }
 
 interface Item {
   readonly id: string;
-  readonly request: UploadRequest;
+  readonly request: UploadRequest | ClaimRequest;
   sent: number;
   state: UploadState;
   error: string | null;
   location: string | null;
   blake3: string | null;
+  /**
+   * The `Idempotency-Key` of the create, kept across retries so a create whose answer was lost is
+   * not repeated, and renewed once the server answered it definitively (it stores those).
+   */
+  key: string;
   controller: AbortController | null;
   /** Whether the tray's batch counts it. */
   counted: boolean;
   /** Failed on a full quota; resuming the queue retries it. */
   full: boolean;
+  /** Failed for good: only sharing the file again helps. */
+  final: boolean;
 }
 
 const TASK = "files-upload";
@@ -100,13 +126,26 @@ const sleep = (ms: number, signal: AbortSignal): Promise<void> =>
     signal.addEventListener("abort", abort, { once: true });
   });
 
+const claimed = (request: Item["request"]): request is ClaimRequest =>
+  "claim" in request;
+const nameOf = (request: Item["request"]): string =>
+  claimed(request) ? request.claim.name : request.file.name;
+const sizeOf = (request: Item["request"]): number =>
+  claimed(request) ? request.claim.size : request.file.size;
+
+/** A claim past its end, or one whose end cannot be read: nothing is sent for it. */
+class Unavailable extends Error {}
+const EXPIRED = "The shared file expired. Share it to Files again.";
+const GONE = "The shared file is no longer available. Share it to Files again.";
+
 const snapshot = (item: Item): UploadItem => ({
   id: item.id,
-  name: item.request.file.name,
-  size: item.request.file.size,
+  name: nameOf(item.request),
+  size: sizeOf(item.request),
   sent: item.sent,
   state: item.state,
   error: item.error,
+  retryable: !item.final,
 });
 
 export class UploadQueue {
@@ -115,6 +154,7 @@ export class UploadQueue {
   readonly #hash: NonNullable<UploadOptions["hash"]>;
   readonly #retryDelay: NonNullable<UploadOptions["retryDelay"]>;
   readonly #retries: number;
+  readonly #now: () => number;
   #host: UploadHost | null = null;
   /** Items the window lists; finished ones leave when the queue empties. */
   readonly #items = new Map<string, Item>();
@@ -139,6 +179,7 @@ export class UploadQueue {
       options.retryDelay ??
       ((attempt) => Math.min(30_000, 1000 * 2 ** attempt));
     this.#retries = options.retries ?? 8;
+    this.#now = options.now ?? (() => Date.now());
   }
 
   /** Sends later requests through `host`; the queue keeps it after its window closes. */
@@ -161,7 +202,9 @@ export class UploadQueue {
     return () => this.#listeners.delete(cb);
   }
 
-  add(requests: readonly UploadRequest[]): void {
+  /** Queues `requests`; answers the id of each item, in order. */
+  add(requests: readonly (UploadRequest | ClaimRequest)[]): string[] {
+    const ids: string[] = [];
     for (const request of requests) {
       this.#next += 1;
       const item: Item = {
@@ -172,14 +215,18 @@ export class UploadQueue {
         error: null,
         location: null,
         blake3: null,
+        key: newKey(),
         controller: null,
         counted: false,
         full: false,
+        final: false,
       };
       this.#items.set(item.id, item);
+      ids.push(item.id);
       this.#enqueue(item);
     }
     this.#pump();
+    return ids;
   }
 
   /**
@@ -218,7 +265,7 @@ export class UploadQueue {
   /** Queues a failed upload again, from the offset the server holds, and resumes the queue. */
   retry(id: string): void {
     const item = this.#items.get(id);
-    if (item?.state !== "failed") return;
+    if (item?.state !== "failed" || item.final) return;
     this.#enqueue(item, true);
     this.resume();
   }
@@ -246,9 +293,11 @@ export class UploadQueue {
     item.state = "queued";
     item.error = null;
     item.full = false;
+    item.final = false;
     if (first) this.#queued.unshift(item);
     else this.#queued.push(item);
-    if (item.counted) return;
+    // A claim sends no bytes, so the tray has no upload to show for it.
+    if (item.counted || claimed(item.request)) return;
     item.counted = true;
     this.#batch.count += 1;
     this.#batch.sent += item.sent;
@@ -260,7 +309,7 @@ export class UploadQueue {
     item.counted = false;
     this.#batch.count -= 1;
     this.#batch.sent -= item.sent;
-    this.#batch.total -= item.request.file.size;
+    this.#batch.total -= sizeOf(item.request);
   }
 
   #settled(): boolean {
@@ -327,15 +376,20 @@ export class UploadQueue {
     const { signal } = controller;
     try {
       const api = this.#api();
-      const { file } = item.request;
+      const { request } = item;
+      if (claimed(request)) {
+        await this.#createClaimed(api, item, request, signal);
+        return;
+      }
+      const { file } = request;
       // Hashing reads the whole file; it needs no folder, so the two overlap.
       const [parent, blake3] = await Promise.all([
-        this.#folder(api, item.request.parent, item.request.path ?? []),
+        this.#folder(api, request.parent, request.path ?? []),
         item.blake3 ?? this.#hash(file, signal),
       ]);
       item.blake3 = blake3;
       item.location ??= await createUpload(api, file.size, item.blake3, signal);
-      const blob = await this.#append(api, item, item.location, signal);
+      const blob = await this.#append(api, item, file, item.location, signal);
       signal.throwIfAborted();
       await createFile(
         api,
@@ -348,20 +402,22 @@ export class UploadQueue {
           modified_at: new Date(file.lastModified).toISOString(),
         },
         signal,
+        item.key,
       );
-      // A cancel that came too late to stop the creation stays a cancel.
-      if (item.state === "uploading") {
-        item.state = "done";
-        this.#host?.completed?.(parent);
-      }
+      this.#done(item, parent);
     } catch (error) {
       if (item.state === "cancelled") {
         this.#discard(item);
         return;
       }
       const problem = error instanceof ProblemError ? error : null;
+      if (!transient(error)) item.key = newKey();
       item.state = "failed";
       item.error = problem?.title ?? "The upload failed.";
+      if (error instanceof Unavailable) {
+        item.error = error.message;
+        item.final = true;
+      }
       item.full = problem?.type === INSUFFICIENT_STORAGE;
       if (item.full) this.#pause(`Uploads paused: ${item.error}`);
     } finally {
@@ -369,6 +425,45 @@ export class UploadQueue {
       // Nothing of this run outlives it, such as a hash still reading after a folder failed.
       controller.abort();
     }
+  }
+
+  /** A cancel that came too late to stop the creation stays a cancel. */
+  #done(item: Item, parent: string): void {
+    if (item.state !== "uploading") return;
+    item.state = "done";
+    this.#host?.completed?.(parent);
+  }
+
+  /**
+   * Creates the file of a claim from its blob. The server decides: an unknown or ended claim is a
+   * 404 it cannot tell from a hidden folder, and neither gets better by trying again.
+   */
+  async #createClaimed(
+    api: ApiAccess,
+    item: Item,
+    { claim, parent }: ClaimRequest,
+    signal: AbortSignal,
+  ): Promise<void> {
+    if (claimEnded(claim, this.#now())) throw new Unavailable(EXPIRED);
+    try {
+      await createFile(
+        api,
+        {
+          parent,
+          name: claim.name,
+          blob: claim.blake3,
+          ...(claim.type ? { media_type: claim.type } : {}),
+          on_conflict: "rename",
+        },
+        signal,
+        item.key,
+      );
+    } catch (error) {
+      if (error instanceof ProblemError && error.status === 404)
+        throw new Unavailable(GONE);
+      throw error;
+    }
+    this.#done(item, parent);
   }
 
   #api(): ApiAccess {
@@ -404,10 +499,10 @@ export class UploadQueue {
   async #append(
     api: ApiAccess,
     item: Item,
+    file: File,
     location: string,
     signal: AbortSignal,
   ): Promise<string> {
-    const { file } = item.request;
     let setbacks = 0;
     for (;;) {
       signal.throwIfAborted();
@@ -432,7 +527,7 @@ export class UploadQueue {
         setbacks += 1;
         if (signal.aborted || setbacks > this.#retries) throw error;
         try {
-          await this.#recover(api, item, location, error, setbacks, signal);
+          await this.#recover(api, item, file, location, error, setbacks, signal);
         } catch (fatal) {
           // The upload expired or was dropped: a retry starts a new one.
           if (fatal instanceof ProblemError && fatal.status === 404) {
@@ -453,6 +548,7 @@ export class UploadQueue {
   async #recover(
     api: ApiAccess,
     item: Item,
+    file: File,
     location: string,
     error: unknown,
     attempt: number,
@@ -464,7 +560,7 @@ export class UploadQueue {
         typeof expected === "number" &&
         Number.isSafeInteger(expected) &&
         expected >= 0 &&
-        expected <= item.request.file.size
+        expected <= file.size
       ) {
         this.#sent(item, expected);
         return;

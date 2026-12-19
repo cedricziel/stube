@@ -286,6 +286,143 @@ The app SHALL share an album, or a single photo or video through Photos' asset l
 - **WHEN** the person chooses "Send copy, original" for a HEIC photo
 - **THEN** the original file is downloaded to a temporary file and offered to the system share sheet, and the temporary file is deleted afterwards
 
+#### Scenario: Send a copy from the library viewer
+
+- **WHEN** the person chooses "Send copy" on a photo open in the Library viewer
+- **THEN** the app says the original can include where and when the photo was taken, requests nothing until the person agrees, and then offers the unchanged original, metadata included, to the system share sheet; no link is created and nothing is sent to anyone by the app itself
+
+#### Scenario: Copy cannot be prepared
+
+- **WHEN** the original answers 403, 404 or any failure, or its download is cut off
+- **THEN** no share sheet opens, no preview or smaller rendition is sent in its place, no request goes to another host, and the temporary file is deleted
+
+#### Scenario: Copy interrupted
+
+- **WHEN** the person cancels, leaves the photo, or the signed-in account changes while the copy is prepared
+- **THEN** the download stops without waiting for a stalled body, no share sheet opens, no request is made if this happened before the download began or the app's temporary folder is not a real directory, and the partial temporary file is deleted; only this feature's own copy files, never a link's target nor another plugin's cache entry, are deleted before the next send
+
+#### Scenario: Share sheet outcome unknown
+
+- **WHEN** the platform does not say whether the person picked a destination
+- **THEN** the app does not claim a copy was sent, and the temporary file is deleted
+
+### Requirement: Save to device
+
+The app SHALL let the person save the original of a photo open in the Library viewer to this device's photo library as the unchanged file, only after an explicit action, and SHALL ask the platform for no more than permission to add.
+
+#### Scenario: Save the original
+
+- **WHEN** the person chooses "Save to device" and agrees
+- **THEN** the original file, metadata included, is added to the device's photo library, nothing is sent to anyone, no link is created, and the app says it was saved
+
+#### Scenario: Saving again
+
+- **WHEN** the person already saved this photo with this account in this run of the app and chooses it again
+- **THEN** the app says another copy will be added and adds it only after they agree; the photo library is not read to find out, and another account or server is not told
+
+#### Scenario: Device refuses
+
+- **WHEN** the device refuses the copy because adding is not allowed, there is no space, or the file type cannot be stored
+- **THEN** nothing is saved, no smaller rendition is saved instead, the app says why, and the temporary file is deleted
+
+#### Scenario: Save interrupted before the hand-over
+
+- **WHEN** the person cancels, leaves the photo, or the signed-in account changes while the original is downloaded or the permission is asked
+- **THEN** nothing is saved, the freshness of the request is checked again after the permission answer and before the copy is handed to the device, and the temporary file is deleted
+
+#### Scenario: Copy handed to the device
+
+- **WHEN** the copy has been handed to the device's photo library
+- **THEN** Cancel and a second save are not offered until the device answers, and the app never reports "nothing saved" for an answer that does not say whether it landed
+
+#### Scenario: No partial photo
+
+- **WHEN** the device runs out of space or a write fails while the copy is stored
+- **THEN** no partial photo is left visible in the library: the platform stores the whole original or nothing
+
+#### Scenario: Add-only access
+
+- **WHEN** the person saves a photo
+- **THEN** iOS is asked only for add access, with no read access to the library, and Android needs no storage permission on the supported versions
+
+### Requirement: Metadata removal for a sent copy
+
+The app SHALL be able to rewrite a JPEG into a file that keeps the picture and its orientation and carries none of the metadata it was taken with. It SHALL build the file from the unchanged image data and headers it writes itself, carry a colour profile only when it is, apart from its ID field, exactly a listed standard one, verify what it wrote, read in bounded pieces, and refuse, producing no file, anything it cannot classify with certainty.
+
+#### Scenario: Metadata removed, picture kept
+
+- **WHEN** a JPEG carries EXIF with GPS, a thumbnail, a maker note and a serial number, XMP with location and place names, IPTC, a comment and a content credential
+- **THEN** the rewritten file has none of them, its decoded pixels and orientation equal the original's, and its image data is the original's bytes
+
+#### Scenario: Headers are rebuilt
+
+- **WHEN** the JPEG has a JFIF or Adobe header with a density, a thumbnail or spare bytes
+- **THEN** the rewritten file carries the fixed header the app writes, with nothing of the original's extra data, and a JFIF header together with an Adobe header is refused
+
+#### Scenario: Colour profile
+
+- **WHEN** the JPEG embeds a colour profile
+- **THEN** the profile is kept only if its whole bytes, with the 16-byte profile ID (header bytes 84 to 99) set to zero, are one of the listed standard profiles, rewritten as one fresh segment with the ID zeroed; any other profile, one with a changed or appended byte outside the ID, or one over 4 KiB is refused
+
+#### Scenario: Listed profiles
+
+- **WHEN** the list is read
+- **THEN** it holds exactly the HP "sRGB IEC61966-2.1" profile in its two rendering intents, Apple "Display P3", Adobe "Adobe RGB (1998)" and Google "sRGB IEC61966-2.1" as shipped in 2016 and 2023, each only by the SHA-256 of its bytes with the ID zeroed, and each was read tag by tag and holds only colorimetry and its public name and copyright text, nothing about a device or a person
+
+#### Scenario: Profile ID differs
+
+- **WHEN** an otherwise listed profile carries a non-zero ID, as Apple and Google profiles in phone photos do
+- **THEN** the profile is kept with the ID zeroed, which the ICC format defines as "not calculated" and which does not change a colour
+
+#### Scenario: Unsupported or ambiguous input is refused
+
+- **WHEN** the JPEG has bytes after its end, a second picture or an MPF index, two EXIF blocks, EXIF or a profile after the first scan, an orientation that XMP contradicts, spare bytes in a table or frame header, or a frame type other than baseline, extended or progressive Huffman
+- **THEN** the app produces no file and names no fallback
+
+#### Scenario: Verified and bounded
+
+- **WHEN** the written file is read back and the remover does not reproduce it byte for byte, or the caller stops the work
+- **THEN** the result is refused or interrupted, and a 200 MiB photo is rewritten without holding it in memory
+
+### Requirement: Send a copy without metadata
+
+The Library viewer's Send copy question SHALL offer "Remove metadata (JPEG only)", off every time, with what is sent unchanged when it is off. When it is on, the app SHALL disclose what is removed and kept before anything is requested, offer only a verified rewritten JPEG, delete the downloaded original before the share sheet opens, and refuse, sharing nothing and never falling back to the original, anything it cannot rewrite.
+
+#### Scenario: Default sends the unchanged original
+
+- **WHEN** the person sends a copy without turning the option on
+- **THEN** the original is offered byte for byte, as before
+
+#### Scenario: Disclosure before anything is requested
+
+- **WHEN** the person turns the option on
+- **THEN** the app says that where and when it was taken, who took it, the camera and its settings and any caption or rating are removed, that the picture and its orientation are kept, that anything visible in the picture stays visible, that it works for supported JPEG photos only, that other formats such as HEIC are not supported and that many phone photos with a motion clip, a depth map, an HDR gain map or an unusual colour profile cannot be rewritten safely, and it requests nothing until they agree
+
+#### Scenario: Rewritten copy shared
+
+- **WHEN** the person agrees with the option on and the photo is a JPEG the app can rewrite
+- **THEN** the share sheet is offered a file without the original's metadata, the downloaded original is already deleted, and the temporary files are deleted afterwards
+
+#### Scenario: Cannot be rewritten
+
+- **WHEN** the photo is not a JPEG or the app refuses to rewrite it
+- **THEN** no share sheet opens, the app says metadata could not be removed, that it works for supported JPEG photos only and why some phone photos cannot be rewritten safely, and that the person can turn the option off to send the original, and the temporary files are deleted
+
+#### Scenario: Long explanation on a small screen
+
+- **WHEN** the explanation is taller than the space above the keyboard or at a large text size
+- **THEN** the question scrolls and its buttons stay reachable
+
+#### Scenario: Interrupted while rewriting
+
+- **WHEN** the person cancels, leaves the photo, or the account changes while the file is rewritten or right after
+- **THEN** nothing is shared and the temporary files are deleted
+
+#### Scenario: Other actions unchanged
+
+- **WHEN** the person saves to the device
+- **THEN** no such option is offered and the original is saved unchanged
+
 ### Requirement: Backup state in the library
 
 Items whose backing file came from this phone SHALL show a "from this phone" marker, and the Photos app SHALL offer a "Not backed up" view listing local assets that are not yet backed up.

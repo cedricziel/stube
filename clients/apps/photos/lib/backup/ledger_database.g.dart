@@ -79,6 +79,28 @@ class $DevicesTable extends Devices with TableInfo<$DevicesTable, DeviceRow> {
     type: DriftSqlType.int,
     requiredDuringInsert: true,
   );
+  static const VerificationMeta _storageScopeMeta = const VerificationMeta(
+    'storageScope',
+  );
+  @override
+  late final GeneratedColumn<String> storageScope = GeneratedColumn<String>(
+    'storage_scope',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _storageRecheckAtMeta = const VerificationMeta(
+    'storageRecheckAt',
+  );
+  @override
+  late final GeneratedColumn<int> storageRecheckAt = GeneratedColumn<int>(
+    'storage_recheck_at',
+    aliasedName,
+    true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+  );
   @override
   List<GeneratedColumn> get $columns => [
     id,
@@ -88,6 +110,8 @@ class $DevicesTable extends Devices with TableInfo<$DevicesTable, DeviceRow> {
     name,
     rootFolderId,
     createdAt,
+    storageScope,
+    storageRecheckAt,
   ];
   @override
   String get aliasedName => _alias ?? actualTableName;
@@ -155,6 +179,24 @@ class $DevicesTable extends Devices with TableInfo<$DevicesTable, DeviceRow> {
     } else if (isInserting) {
       context.missing(_createdAtMeta);
     }
+    if (data.containsKey('storage_scope')) {
+      context.handle(
+        _storageScopeMeta,
+        storageScope.isAcceptableOrUnknown(
+          data['storage_scope']!,
+          _storageScopeMeta,
+        ),
+      );
+    }
+    if (data.containsKey('storage_recheck_at')) {
+      context.handle(
+        _storageRecheckAtMeta,
+        storageRecheckAt.isAcceptableOrUnknown(
+          data['storage_recheck_at']!,
+          _storageRecheckAtMeta,
+        ),
+      );
+    }
     return context;
   }
 
@@ -192,6 +234,14 @@ class $DevicesTable extends Devices with TableInfo<$DevicesTable, DeviceRow> {
         DriftSqlType.int,
         data['${effectivePrefix}created_at'],
       )!,
+      storageScope: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}storage_scope'],
+      ),
+      storageRecheckAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}storage_recheck_at'],
+      ),
     );
   }
 
@@ -222,6 +272,14 @@ class DeviceRow extends DataClass implements Insertable<DeviceRow> {
 
   /// When the device was registered.
   final int createdAt;
+
+  /// Which storage the server said is full (a `StorageScope` name) while a pause for it holds;
+  /// empty otherwise. Added in schema 2.
+  final String? storageScope;
+
+  /// When the pause for a full store is looked at again, Unix milliseconds. Empty when there
+  /// is no pause. Added in schema 2.
+  final int? storageRecheckAt;
   const DeviceRow({
     required this.id,
     required this.server,
@@ -230,6 +288,8 @@ class DeviceRow extends DataClass implements Insertable<DeviceRow> {
     required this.name,
     this.rootFolderId,
     required this.createdAt,
+    this.storageScope,
+    this.storageRecheckAt,
   });
   @override
   Map<String, Expression> toColumns(bool nullToAbsent) {
@@ -243,6 +303,12 @@ class DeviceRow extends DataClass implements Insertable<DeviceRow> {
       map['root_folder_id'] = Variable<String>(rootFolderId);
     }
     map['created_at'] = Variable<int>(createdAt);
+    if (!nullToAbsent || storageScope != null) {
+      map['storage_scope'] = Variable<String>(storageScope);
+    }
+    if (!nullToAbsent || storageRecheckAt != null) {
+      map['storage_recheck_at'] = Variable<int>(storageRecheckAt);
+    }
     return map;
   }
 
@@ -257,6 +323,12 @@ class DeviceRow extends DataClass implements Insertable<DeviceRow> {
           ? const Value.absent()
           : Value(rootFolderId),
       createdAt: Value(createdAt),
+      storageScope: storageScope == null && nullToAbsent
+          ? const Value.absent()
+          : Value(storageScope),
+      storageRecheckAt: storageRecheckAt == null && nullToAbsent
+          ? const Value.absent()
+          : Value(storageRecheckAt),
     );
   }
 
@@ -273,6 +345,8 @@ class DeviceRow extends DataClass implements Insertable<DeviceRow> {
       name: serializer.fromJson<String>(json['name']),
       rootFolderId: serializer.fromJson<String?>(json['rootFolderId']),
       createdAt: serializer.fromJson<int>(json['createdAt']),
+      storageScope: serializer.fromJson<String?>(json['storageScope']),
+      storageRecheckAt: serializer.fromJson<int?>(json['storageRecheckAt']),
     );
   }
   @override
@@ -286,6 +360,8 @@ class DeviceRow extends DataClass implements Insertable<DeviceRow> {
       'name': serializer.toJson<String>(name),
       'rootFolderId': serializer.toJson<String?>(rootFolderId),
       'createdAt': serializer.toJson<int>(createdAt),
+      'storageScope': serializer.toJson<String?>(storageScope),
+      'storageRecheckAt': serializer.toJson<int?>(storageRecheckAt),
     };
   }
 
@@ -297,6 +373,8 @@ class DeviceRow extends DataClass implements Insertable<DeviceRow> {
     String? name,
     Value<String?> rootFolderId = const Value.absent(),
     int? createdAt,
+    Value<String?> storageScope = const Value.absent(),
+    Value<int?> storageRecheckAt = const Value.absent(),
   }) => DeviceRow(
     id: id ?? this.id,
     server: server ?? this.server,
@@ -305,6 +383,10 @@ class DeviceRow extends DataClass implements Insertable<DeviceRow> {
     name: name ?? this.name,
     rootFolderId: rootFolderId.present ? rootFolderId.value : this.rootFolderId,
     createdAt: createdAt ?? this.createdAt,
+    storageScope: storageScope.present ? storageScope.value : this.storageScope,
+    storageRecheckAt: storageRecheckAt.present
+        ? storageRecheckAt.value
+        : this.storageRecheckAt,
   );
   DeviceRow copyWithCompanion(DevicesCompanion data) {
     return DeviceRow(
@@ -317,6 +399,12 @@ class DeviceRow extends DataClass implements Insertable<DeviceRow> {
           ? data.rootFolderId.value
           : this.rootFolderId,
       createdAt: data.createdAt.present ? data.createdAt.value : this.createdAt,
+      storageScope: data.storageScope.present
+          ? data.storageScope.value
+          : this.storageScope,
+      storageRecheckAt: data.storageRecheckAt.present
+          ? data.storageRecheckAt.value
+          : this.storageRecheckAt,
     );
   }
 
@@ -329,7 +417,9 @@ class DeviceRow extends DataClass implements Insertable<DeviceRow> {
           ..write('household: $household, ')
           ..write('name: $name, ')
           ..write('rootFolderId: $rootFolderId, ')
-          ..write('createdAt: $createdAt')
+          ..write('createdAt: $createdAt, ')
+          ..write('storageScope: $storageScope, ')
+          ..write('storageRecheckAt: $storageRecheckAt')
           ..write(')'))
         .toString();
   }
@@ -343,6 +433,8 @@ class DeviceRow extends DataClass implements Insertable<DeviceRow> {
     name,
     rootFolderId,
     createdAt,
+    storageScope,
+    storageRecheckAt,
   );
   @override
   bool operator ==(Object other) =>
@@ -354,7 +446,9 @@ class DeviceRow extends DataClass implements Insertable<DeviceRow> {
           other.household == this.household &&
           other.name == this.name &&
           other.rootFolderId == this.rootFolderId &&
-          other.createdAt == this.createdAt);
+          other.createdAt == this.createdAt &&
+          other.storageScope == this.storageScope &&
+          other.storageRecheckAt == this.storageRecheckAt);
 }
 
 class DevicesCompanion extends UpdateCompanion<DeviceRow> {
@@ -365,6 +459,8 @@ class DevicesCompanion extends UpdateCompanion<DeviceRow> {
   final Value<String> name;
   final Value<String?> rootFolderId;
   final Value<int> createdAt;
+  final Value<String?> storageScope;
+  final Value<int?> storageRecheckAt;
   final Value<int> rowid;
   const DevicesCompanion({
     this.id = const Value.absent(),
@@ -374,6 +470,8 @@ class DevicesCompanion extends UpdateCompanion<DeviceRow> {
     this.name = const Value.absent(),
     this.rootFolderId = const Value.absent(),
     this.createdAt = const Value.absent(),
+    this.storageScope = const Value.absent(),
+    this.storageRecheckAt = const Value.absent(),
     this.rowid = const Value.absent(),
   });
   DevicesCompanion.insert({
@@ -384,6 +482,8 @@ class DevicesCompanion extends UpdateCompanion<DeviceRow> {
     required String name,
     this.rootFolderId = const Value.absent(),
     required int createdAt,
+    this.storageScope = const Value.absent(),
+    this.storageRecheckAt = const Value.absent(),
     this.rowid = const Value.absent(),
   }) : id = Value(id),
        server = Value(server),
@@ -399,6 +499,8 @@ class DevicesCompanion extends UpdateCompanion<DeviceRow> {
     Expression<String>? name,
     Expression<String>? rootFolderId,
     Expression<int>? createdAt,
+    Expression<String>? storageScope,
+    Expression<int>? storageRecheckAt,
     Expression<int>? rowid,
   }) {
     return RawValuesInsertable({
@@ -409,6 +511,8 @@ class DevicesCompanion extends UpdateCompanion<DeviceRow> {
       if (name != null) 'name': name,
       if (rootFolderId != null) 'root_folder_id': rootFolderId,
       if (createdAt != null) 'created_at': createdAt,
+      if (storageScope != null) 'storage_scope': storageScope,
+      if (storageRecheckAt != null) 'storage_recheck_at': storageRecheckAt,
       if (rowid != null) 'rowid': rowid,
     });
   }
@@ -421,6 +525,8 @@ class DevicesCompanion extends UpdateCompanion<DeviceRow> {
     Value<String>? name,
     Value<String?>? rootFolderId,
     Value<int>? createdAt,
+    Value<String?>? storageScope,
+    Value<int?>? storageRecheckAt,
     Value<int>? rowid,
   }) {
     return DevicesCompanion(
@@ -431,6 +537,8 @@ class DevicesCompanion extends UpdateCompanion<DeviceRow> {
       name: name ?? this.name,
       rootFolderId: rootFolderId ?? this.rootFolderId,
       createdAt: createdAt ?? this.createdAt,
+      storageScope: storageScope ?? this.storageScope,
+      storageRecheckAt: storageRecheckAt ?? this.storageRecheckAt,
       rowid: rowid ?? this.rowid,
     );
   }
@@ -459,6 +567,12 @@ class DevicesCompanion extends UpdateCompanion<DeviceRow> {
     if (createdAt.present) {
       map['created_at'] = Variable<int>(createdAt.value);
     }
+    if (storageScope.present) {
+      map['storage_scope'] = Variable<String>(storageScope.value);
+    }
+    if (storageRecheckAt.present) {
+      map['storage_recheck_at'] = Variable<int>(storageRecheckAt.value);
+    }
     if (rowid.present) {
       map['rowid'] = Variable<int>(rowid.value);
     }
@@ -475,6 +589,8 @@ class DevicesCompanion extends UpdateCompanion<DeviceRow> {
           ..write('name: $name, ')
           ..write('rootFolderId: $rootFolderId, ')
           ..write('createdAt: $createdAt, ')
+          ..write('storageScope: $storageScope, ')
+          ..write('storageRecheckAt: $storageRecheckAt, ')
           ..write('rowid: $rowid')
           ..write(')'))
         .toString();
@@ -678,6 +794,17 @@ class $AssetsTable extends Assets with TableInfo<$AssetsTable, AssetRow> {
     type: DriftSqlType.int,
     requiredDuringInsert: false,
   );
+  static const VerificationMeta _retryNotBeforeMeta = const VerificationMeta(
+    'retryNotBefore',
+  );
+  @override
+  late final GeneratedColumn<int> retryNotBefore = GeneratedColumn<int>(
+    'retry_not_before',
+    aliasedName,
+    true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+  );
   @override
   List<GeneratedColumn> get $columns => [
     localId,
@@ -698,6 +825,7 @@ class $AssetsTable extends Assets with TableInfo<$AssetsTable, AssetRow> {
     fileBlake3,
     fileSize,
     takenAt,
+    retryNotBefore,
   ];
   @override
   String get aliasedName => _alias ?? actualTableName;
@@ -835,6 +963,15 @@ class $AssetsTable extends Assets with TableInfo<$AssetsTable, AssetRow> {
         takenAt.isAcceptableOrUnknown(data['taken_at']!, _takenAtMeta),
       );
     }
+    if (data.containsKey('retry_not_before')) {
+      context.handle(
+        _retryNotBeforeMeta,
+        retryNotBefore.isAcceptableOrUnknown(
+          data['retry_not_before']!,
+          _retryNotBeforeMeta,
+        ),
+      );
+    }
     return context;
   }
 
@@ -916,6 +1053,10 @@ class $AssetsTable extends Assets with TableInfo<$AssetsTable, AssetRow> {
         DriftSqlType.int,
         data['${effectivePrefix}taken_at'],
       ),
+      retryNotBefore: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}retry_not_before'],
+      ),
     );
   }
 
@@ -984,6 +1125,11 @@ class AssetRow extends DataClass implements Insertable<AssetRow> {
 
   /// When the media was taken.
   final int? takenAt;
+
+  /// Before this time (Unix milliseconds) the server asked not to be sent this resource again
+  /// (`Retry-After`, or the backoff). Any change of the row's state or content clears it, so a
+  /// new generation never inherits it. Added in schema 2.
+  final int? retryNotBefore;
   const AssetRow({
     required this.localId,
     required this.resource,
@@ -1003,6 +1149,7 @@ class AssetRow extends DataClass implements Insertable<AssetRow> {
     this.fileBlake3,
     this.fileSize,
     this.takenAt,
+    this.retryNotBefore,
   });
   @override
   Map<String, Expression> toColumns(bool nullToAbsent) {
@@ -1049,6 +1196,9 @@ class AssetRow extends DataClass implements Insertable<AssetRow> {
     if (!nullToAbsent || takenAt != null) {
       map['taken_at'] = Variable<int>(takenAt);
     }
+    if (!nullToAbsent || retryNotBefore != null) {
+      map['retry_not_before'] = Variable<int>(retryNotBefore);
+    }
     return map;
   }
 
@@ -1094,6 +1244,9 @@ class AssetRow extends DataClass implements Insertable<AssetRow> {
       takenAt: takenAt == null && nullToAbsent
           ? const Value.absent()
           : Value(takenAt),
+      retryNotBefore: retryNotBefore == null && nullToAbsent
+          ? const Value.absent()
+          : Value(retryNotBefore),
     );
   }
 
@@ -1121,6 +1274,7 @@ class AssetRow extends DataClass implements Insertable<AssetRow> {
       fileBlake3: serializer.fromJson<String?>(json['fileBlake3']),
       fileSize: serializer.fromJson<int?>(json['fileSize']),
       takenAt: serializer.fromJson<int?>(json['takenAt']),
+      retryNotBefore: serializer.fromJson<int?>(json['retryNotBefore']),
     );
   }
   @override
@@ -1145,6 +1299,7 @@ class AssetRow extends DataClass implements Insertable<AssetRow> {
       'fileBlake3': serializer.toJson<String?>(fileBlake3),
       'fileSize': serializer.toJson<int?>(fileSize),
       'takenAt': serializer.toJson<int?>(takenAt),
+      'retryNotBefore': serializer.toJson<int?>(retryNotBefore),
     };
   }
 
@@ -1167,6 +1322,7 @@ class AssetRow extends DataClass implements Insertable<AssetRow> {
     Value<String?> fileBlake3 = const Value.absent(),
     Value<int?> fileSize = const Value.absent(),
     Value<int?> takenAt = const Value.absent(),
+    Value<int?> retryNotBefore = const Value.absent(),
   }) => AssetRow(
     localId: localId ?? this.localId,
     resource: resource ?? this.resource,
@@ -1186,6 +1342,9 @@ class AssetRow extends DataClass implements Insertable<AssetRow> {
     fileBlake3: fileBlake3.present ? fileBlake3.value : this.fileBlake3,
     fileSize: fileSize.present ? fileSize.value : this.fileSize,
     takenAt: takenAt.present ? takenAt.value : this.takenAt,
+    retryNotBefore: retryNotBefore.present
+        ? retryNotBefore.value
+        : this.retryNotBefore,
   );
   AssetRow copyWithCompanion(AssetsCompanion data) {
     return AssetRow(
@@ -1217,6 +1376,9 @@ class AssetRow extends DataClass implements Insertable<AssetRow> {
           : this.fileBlake3,
       fileSize: data.fileSize.present ? data.fileSize.value : this.fileSize,
       takenAt: data.takenAt.present ? data.takenAt.value : this.takenAt,
+      retryNotBefore: data.retryNotBefore.present
+          ? data.retryNotBefore.value
+          : this.retryNotBefore,
     );
   }
 
@@ -1240,7 +1402,8 @@ class AssetRow extends DataClass implements Insertable<AssetRow> {
           ..write('fileName: $fileName, ')
           ..write('fileBlake3: $fileBlake3, ')
           ..write('fileSize: $fileSize, ')
-          ..write('takenAt: $takenAt')
+          ..write('takenAt: $takenAt, ')
+          ..write('retryNotBefore: $retryNotBefore')
           ..write(')'))
         .toString();
   }
@@ -1265,6 +1428,7 @@ class AssetRow extends DataClass implements Insertable<AssetRow> {
     fileBlake3,
     fileSize,
     takenAt,
+    retryNotBefore,
   );
   @override
   bool operator ==(Object other) =>
@@ -1287,7 +1451,8 @@ class AssetRow extends DataClass implements Insertable<AssetRow> {
           other.fileName == this.fileName &&
           other.fileBlake3 == this.fileBlake3 &&
           other.fileSize == this.fileSize &&
-          other.takenAt == this.takenAt);
+          other.takenAt == this.takenAt &&
+          other.retryNotBefore == this.retryNotBefore);
 }
 
 class AssetsCompanion extends UpdateCompanion<AssetRow> {
@@ -1309,6 +1474,7 @@ class AssetsCompanion extends UpdateCompanion<AssetRow> {
   final Value<String?> fileBlake3;
   final Value<int?> fileSize;
   final Value<int?> takenAt;
+  final Value<int?> retryNotBefore;
   final Value<int> rowid;
   const AssetsCompanion({
     this.localId = const Value.absent(),
@@ -1329,6 +1495,7 @@ class AssetsCompanion extends UpdateCompanion<AssetRow> {
     this.fileBlake3 = const Value.absent(),
     this.fileSize = const Value.absent(),
     this.takenAt = const Value.absent(),
+    this.retryNotBefore = const Value.absent(),
     this.rowid = const Value.absent(),
   });
   AssetsCompanion.insert({
@@ -1350,6 +1517,7 @@ class AssetsCompanion extends UpdateCompanion<AssetRow> {
     this.fileBlake3 = const Value.absent(),
     this.fileSize = const Value.absent(),
     this.takenAt = const Value.absent(),
+    this.retryNotBefore = const Value.absent(),
     this.rowid = const Value.absent(),
   }) : localId = Value(localId),
        resource = Value(resource),
@@ -1375,6 +1543,7 @@ class AssetsCompanion extends UpdateCompanion<AssetRow> {
     Expression<String>? fileBlake3,
     Expression<int>? fileSize,
     Expression<int>? takenAt,
+    Expression<int>? retryNotBefore,
     Expression<int>? rowid,
   }) {
     return RawValuesInsertable({
@@ -1396,6 +1565,7 @@ class AssetsCompanion extends UpdateCompanion<AssetRow> {
       if (fileBlake3 != null) 'file_blake3': fileBlake3,
       if (fileSize != null) 'file_size': fileSize,
       if (takenAt != null) 'taken_at': takenAt,
+      if (retryNotBefore != null) 'retry_not_before': retryNotBefore,
       if (rowid != null) 'rowid': rowid,
     });
   }
@@ -1419,6 +1589,7 @@ class AssetsCompanion extends UpdateCompanion<AssetRow> {
     Value<String?>? fileBlake3,
     Value<int?>? fileSize,
     Value<int?>? takenAt,
+    Value<int?>? retryNotBefore,
     Value<int>? rowid,
   }) {
     return AssetsCompanion(
@@ -1440,6 +1611,7 @@ class AssetsCompanion extends UpdateCompanion<AssetRow> {
       fileBlake3: fileBlake3 ?? this.fileBlake3,
       fileSize: fileSize ?? this.fileSize,
       takenAt: takenAt ?? this.takenAt,
+      retryNotBefore: retryNotBefore ?? this.retryNotBefore,
       rowid: rowid ?? this.rowid,
     );
   }
@@ -1501,6 +1673,9 @@ class AssetsCompanion extends UpdateCompanion<AssetRow> {
     if (takenAt.present) {
       map['taken_at'] = Variable<int>(takenAt.value);
     }
+    if (retryNotBefore.present) {
+      map['retry_not_before'] = Variable<int>(retryNotBefore.value);
+    }
     if (rowid.present) {
       map['rowid'] = Variable<int>(rowid.value);
     }
@@ -1528,6 +1703,7 @@ class AssetsCompanion extends UpdateCompanion<AssetRow> {
           ..write('fileBlake3: $fileBlake3, ')
           ..write('fileSize: $fileSize, ')
           ..write('takenAt: $takenAt, ')
+          ..write('retryNotBefore: $retryNotBefore, ')
           ..write('rowid: $rowid')
           ..write(')'))
         .toString();
@@ -2124,6 +2300,8 @@ typedef $$DevicesTableCreateCompanionBuilder = DevicesCompanion Function({
   required String name,
   Value<String?> rootFolderId,
   required int createdAt,
+  Value<String?> storageScope,
+  Value<int?> storageRecheckAt,
   Value<int> rowid,
 });
 typedef $$DevicesTableUpdateCompanionBuilder = DevicesCompanion Function({
@@ -2134,6 +2312,8 @@ typedef $$DevicesTableUpdateCompanionBuilder = DevicesCompanion Function({
   Value<String> name,
   Value<String?> rootFolderId,
   Value<int> createdAt,
+  Value<String?> storageScope,
+  Value<int?> storageRecheckAt,
   Value<int> rowid,
 });
 
@@ -2178,6 +2358,16 @@ class $$DevicesTableFilterComposer
 
   ColumnFilters<int> get createdAt => $composableBuilder(
     column: $table.createdAt,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get storageScope => $composableBuilder(
+    column: $table.storageScope,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get storageRecheckAt => $composableBuilder(
+    column: $table.storageRecheckAt,
     builder: (column) => ColumnFilters(column),
   );
 }
@@ -2225,6 +2415,16 @@ class $$DevicesTableOrderingComposer
     column: $table.createdAt,
     builder: (column) => ColumnOrderings(column),
   );
+
+  ColumnOrderings<String> get storageScope => $composableBuilder(
+    column: $table.storageScope,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get storageRecheckAt => $composableBuilder(
+    column: $table.storageRecheckAt,
+    builder: (column) => ColumnOrderings(column),
+  );
 }
 
 class $$DevicesTableAnnotationComposer
@@ -2258,6 +2458,16 @@ class $$DevicesTableAnnotationComposer
 
   GeneratedColumn<int> get createdAt =>
       $composableBuilder(column: $table.createdAt, builder: (column) => column);
+
+  GeneratedColumn<String> get storageScope => $composableBuilder(
+    column: $table.storageScope,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get storageRecheckAt => $composableBuilder(
+    column: $table.storageRecheckAt,
+    builder: (column) => column,
+  );
 }
 
 class $$DevicesTableTableManager
@@ -2298,6 +2508,8 @@ class $$DevicesTableTableManager
                 Value<String> name = const Value.absent(),
                 Value<String?> rootFolderId = const Value.absent(),
                 Value<int> createdAt = const Value.absent(),
+                Value<String?> storageScope = const Value.absent(),
+                Value<int?> storageRecheckAt = const Value.absent(),
                 Value<int> rowid = const Value.absent(),
               }) => DevicesCompanion(
                 id: id,
@@ -2307,6 +2519,8 @@ class $$DevicesTableTableManager
                 name: name,
                 rootFolderId: rootFolderId,
                 createdAt: createdAt,
+                storageScope: storageScope,
+                storageRecheckAt: storageRecheckAt,
                 rowid: rowid,
               ),
           createCompanionCallback:
@@ -2318,6 +2532,8 @@ class $$DevicesTableTableManager
                 required String name,
                 Value<String?> rootFolderId = const Value.absent(),
                 required int createdAt,
+                Value<String?> storageScope = const Value.absent(),
+                Value<int?> storageRecheckAt = const Value.absent(),
                 Value<int> rowid = const Value.absent(),
               }) => DevicesCompanion.insert(
                 id: id,
@@ -2327,6 +2543,8 @@ class $$DevicesTableTableManager
                 name: name,
                 rootFolderId: rootFolderId,
                 createdAt: createdAt,
+                storageScope: storageScope,
+                storageRecheckAt: storageRecheckAt,
                 rowid: rowid,
               ),
           withReferenceMapper: (p0) => p0
@@ -2379,6 +2597,7 @@ typedef $$AssetsTableCreateCompanionBuilder = AssetsCompanion Function({
   Value<String?> fileBlake3,
   Value<int?> fileSize,
   Value<int?> takenAt,
+  Value<int?> retryNotBefore,
   Value<int> rowid,
 });
 typedef $$AssetsTableUpdateCompanionBuilder = AssetsCompanion Function({
@@ -2400,6 +2619,7 @@ typedef $$AssetsTableUpdateCompanionBuilder = AssetsCompanion Function({
   Value<String?> fileBlake3,
   Value<int?> fileSize,
   Value<int?> takenAt,
+  Value<int?> retryNotBefore,
   Value<int> rowid,
 });
 
@@ -2499,6 +2719,11 @@ class $$AssetsTableFilterComposer
 
   ColumnFilters<int> get takenAt => $composableBuilder(
     column: $table.takenAt,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get retryNotBefore => $composableBuilder(
+    column: $table.retryNotBefore,
     builder: (column) => ColumnFilters(column),
   );
 }
@@ -2601,6 +2826,11 @@ class $$AssetsTableOrderingComposer
     column: $table.takenAt,
     builder: (column) => ColumnOrderings(column),
   );
+
+  ColumnOrderings<int> get retryNotBefore => $composableBuilder(
+    column: $table.retryNotBefore,
+    builder: (column) => ColumnOrderings(column),
+  );
 }
 
 class $$AssetsTableAnnotationComposer
@@ -2675,6 +2905,11 @@ class $$AssetsTableAnnotationComposer
 
   GeneratedColumn<int> get takenAt =>
       $composableBuilder(column: $table.takenAt, builder: (column) => column);
+
+  GeneratedColumn<int> get retryNotBefore => $composableBuilder(
+    column: $table.retryNotBefore,
+    builder: (column) => column,
+  );
 }
 
 class $$AssetsTableTableManager
@@ -2723,6 +2958,7 @@ class $$AssetsTableTableManager
                 Value<String?> fileBlake3 = const Value.absent(),
                 Value<int?> fileSize = const Value.absent(),
                 Value<int?> takenAt = const Value.absent(),
+                Value<int?> retryNotBefore = const Value.absent(),
                 Value<int> rowid = const Value.absent(),
               }) => AssetsCompanion(
                 localId: localId,
@@ -2743,6 +2979,7 @@ class $$AssetsTableTableManager
                 fileBlake3: fileBlake3,
                 fileSize: fileSize,
                 takenAt: takenAt,
+                retryNotBefore: retryNotBefore,
                 rowid: rowid,
               ),
           createCompanionCallback:
@@ -2765,6 +3002,7 @@ class $$AssetsTableTableManager
                 Value<String?> fileBlake3 = const Value.absent(),
                 Value<int?> fileSize = const Value.absent(),
                 Value<int?> takenAt = const Value.absent(),
+                Value<int?> retryNotBefore = const Value.absent(),
                 Value<int> rowid = const Value.absent(),
               }) => AssetsCompanion.insert(
                 localId: localId,
@@ -2785,6 +3023,7 @@ class $$AssetsTableTableManager
                 fileBlake3: fileBlake3,
                 fileSize: fileSize,
                 takenAt: takenAt,
+                retryNotBefore: retryNotBefore,
                 rowid: rowid,
               ),
           withReferenceMapper: (p0) => p0

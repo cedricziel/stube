@@ -175,6 +175,36 @@ void main() {
     expect((await ledger.run(id))!.uploaded, 5);
   });
 
+  test('the_upload_queue_is_the_uploaders_rows_newest_first', () async {
+    Future<void> stage(String id, DateTime taken, {DateTime? modified}) async {
+      final k = AssetKey(deviceId: 'dev-1', localId: id, resource: 'photo');
+      await ledger.recordScan('dev-1', [
+        ScannedResource(
+          localId: id,
+          resource: 'photo',
+          modifiedAt: modified ?? _t0,
+          takenAt: taken,
+        ),
+      ]);
+      await ledger.markHashing(k);
+      await ledger.recordHash(k, blake3: _hash, size: 1);
+      await ledger.markUploading(k);
+    }
+
+    await stage('old', DateTime.utc(2020));
+    await stage('new', DateTime.utc(2026, 3));
+    await stage('mid', DateTime.utc(2024), modified: DateTime.utc(2027));
+    await ledger.recordScan('dev-1', [_scanned(_t0, localId: 'pending')]);
+    await ledger.markLinking(
+      const AssetKey(deviceId: 'dev-1', localId: 'mid', resource: 'photo'),
+    );
+
+    final queue = await ledger.uploadQueue('dev-1');
+
+    expect([for (final r in queue) r.localId], ['new', 'mid', 'old']);
+    expect(await ledger.uploadQueue('dev-2'), isEmpty);
+  });
+
   test('scan_for_an_unknown_device_fails', () async {
     await expectLater(
       ledger.recordScan('dev-9', [_scanned(_t0)]),

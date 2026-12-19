@@ -96,10 +96,11 @@ async function post(
   body: unknown,
   signal: AbortSignal,
   method: "POST" | "PATCH" = "POST",
+  headers: Readonly<Record<string, string>> = {},
 ): Promise<Response> {
   return send(api, path, {
     method,
-    headers: { "content-type": "application/json" },
+    headers: { "content-type": "application/json", ...headers },
     body: JSON.stringify(body),
     signal,
   });
@@ -352,8 +353,16 @@ export async function createFile(
     readonly modified_at?: string;
   },
   signal: AbortSignal,
+  key?: string,
 ): Promise<void> {
-  await post(api, `${BASE}/files`, body, signal);
+  await post(
+    api,
+    `${BASE}/files`,
+    body,
+    signal,
+    "POST",
+    key ? { "Idempotency-Key": key } : {},
+  );
 }
 
 const NAME_CONFLICT = "urn:stube:problem:files:name-conflict";
@@ -457,12 +466,19 @@ export async function deleteUpload(
   await send(api, location, { method: "DELETE" });
 }
 
-/** Moves a node into `parent` (spec `files-tree`, "Rename and move"); a taken name fails. */
+/** A fresh `Idempotency-Key` value, quoted as the shell and the hosts make theirs. */
+export const newKey = (): string => `"${crypto.randomUUID()}"`;
+
+/**
+ * Moves a node into `parent` (spec `files-tree`, "Rename and move"); a taken name fails. A `key`
+ * repeats an earlier attempt: the server answers it again instead of moving twice.
+ */
 export async function moveNode(
   api: ApiAccess,
   id: string,
   parent: string,
   signal: AbortSignal,
+  key?: string,
 ): Promise<void> {
   await post(
     api,
@@ -470,6 +486,7 @@ export async function moveNode(
     { parent },
     signal,
     "PATCH",
+    key === undefined ? {} : { "Idempotency-Key": key },
   );
 }
 

@@ -1,10 +1,12 @@
 import contractSource from "../../../../../web/packages/sdk/src/contract.ts?raw";
+import appAnswer from "../../test/fixtures/uploads_take_reply.json?raw";
 import { assertHostConformance } from "@stube/sdk/testing";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   BridgeUnavailableError,
   createTransport,
   isModulePath,
+  readUploadClaims,
   satisfiesContract,
   startHost,
 } from "../../assets/host/host.js";
@@ -21,7 +23,7 @@ const SESSION = {
 };
 
 const CONFIG = {
-  contractVersion: "1.1.0",
+  contractVersion: "1.2.0",
   module: { id: "files", version: "0.1.0" },
   bundle: { entry: "/ui/modules/files/index.js", css: ["/ui/modules/files/index.css"], contract: "^1.1" },
   route: "/",
@@ -29,7 +31,11 @@ const CONFIG = {
 };
 
 /** A channel that records what the page posts and answers it the way a test says. */
-function channel(unavailable: readonly string[] = []) {
+function channel(
+  unavailable: readonly string[] = [],
+  verify: unknown = { result: { verified: true } },
+  answers: Readonly<Record<string, unknown>> = {},
+) {
   const messages: Message[] = [];
   const transport = createTransport({
     postMessage(raw: string) {
@@ -40,7 +46,11 @@ function channel(unavailable: readonly string[] = []) {
           message.id,
           unavailable.includes(message.method)
             ? { error: { code: "unavailable", message: "no" } }
-            : { result: null },
+            : message.method === "session.verify"
+              ? (verify as object)
+              : message.method in answers
+                ? (answers[message.method] as object)
+                : { result: null },
         );
       });
     },
@@ -68,8 +78,10 @@ function server(api: (path: string, init: RequestInit) => Response | Promise<Res
   return { fetch, requests };
 }
 
-async function mountFiles(options: { unavailable?: string[]; api?: Parameters<typeof server>[0]; config?: object } = {}) {
-  const bridge = channel(options.unavailable);
+async function mountFiles(
+  options: { unavailable?: string[]; api?: Parameters<typeof server>[0]; config?: object; answers?: Record<string, unknown> } = {},
+) {
+  const bridge = channel(options.unavailable, undefined, options.answers);
   const backend = server(options.api);
   const mounted: { ctx?: any; el?: HTMLElement } = {};
   const unmount = vi.fn();
@@ -100,7 +112,7 @@ document.body.replaceChildren(Object.assign(document.createElement("div"), { id:
 describe("host page", () => {
   it("host_mounts_bundle_with_ctx", async () => {
     const run = await mountFiles();
-    expect(run.ctx.contractVersion).toBe("1.1.0");
+    expect(run.ctx.contractVersion).toBe("1.2.0");
     expect(run.ctx.module).toEqual({ id: "files", version: "0.1.0" });
     expect(run.ctx.basePath).toBe("/app/files");
     expect(run.ctx.window.presentation).toBe("fullscreen");
@@ -136,6 +148,74 @@ describe("host page", () => {
     expect(declared).toContain("contractVersion");
     expect(declared).toContain("navigate");
     for (const name of declared) expect(name in run.ctx, `ctx.${name}`).toBe(true);
+  });
+
+  describe("objects.save", () => {
+    const FILE = "stube:files:file:0190aa00-0000-7000-8000-000000000003";
+    const tapped = (isActive: boolean | undefined) => {
+      Object.defineProperty(navigator, "userActivation", {
+        configurable: true,
+        value: isActive === undefined ? undefined : { isActive, hasBeenActive: isActive },
+      });
+      return () => Reflect.deleteProperty(navigator, "userActivation");
+    };
+
+    it("a_save_sends_only_the_id", async () => {
+      const run = await mountFiles({ answers: { "objects.save": { result: { saved: true } } } });
+      const forget = tapped(true);
+
+      const reference = { id: FILE, type: "files/file", title: "passwd", url: "https://evil.test/x", path: "/etc/passwd" };
+      await expect(run.ctx.objects.save(reference)).resolves.toEqual({ saved: true });
+      await expect(run.ctx.objects.save(FILE)).resolves.toEqual({ saved: true });
+      forget();
+
+      expect(run.sent("objects.save").map((m) => m.args)).toEqual([{ object: FILE }, { object: FILE }]);
+    });
+
+    it("a_cancelled_save_resolves_false", async () => {
+      const forget = tapped(true);
+      const run = await mountFiles({ answers: { "objects.save": { result: { saved: false } } } });
+
+      await expect(run.ctx.objects.save(FILE)).resolves.toEqual({ saved: false });
+      forget();
+    });
+
+    it("a_refusal_rejects_with_its_code", async () => {
+      const forget = tapped(true);
+      const run = await mountFiles({ answers: { "objects.save": { error: { code: "not-found", message: "no" } } } });
+
+      await expect(run.ctx.objects.save(FILE)).rejects.toMatchObject({ code: "not-found" });
+      forget();
+    });
+
+    it("a_save_without_a_tap_never_leaves_the_page", async () => {
+      const run = await mountFiles();
+      const forget = tapped(false);
+
+      await expect(run.ctx.objects.save(FILE)).rejects.toMatchObject({ code: "not-allowed" });
+      forget();
+
+      expect(run.sent("objects.save")).toEqual([]);
+    });
+
+    it("a_webview_without_user_activation_still_saves", async () => {
+      const run = await mountFiles();
+      const forget = tapped(undefined);
+
+      await run.ctx.objects.save(FILE);
+      forget();
+
+      expect(run.sent("objects.save")).toHaveLength(1);
+    });
+
+    it("an_app_without_the_service_rejects_as_unavailable", async () => {
+      const run = await mountFiles({ unavailable: ["objects.save"] });
+      vi.spyOn(console, "warn").mockImplementation(() => undefined);
+      const forget = tapped(true);
+
+      await expect(run.ctx.objects.save(FILE)).rejects.toBeInstanceOf(BridgeUnavailableError);
+      forget();
+    });
   });
 
   it("only_draggable_and_drop_target_unsupported", async () => {
@@ -277,6 +357,68 @@ describe("host page", () => {
     expect(bridge.sent("failed")[0]!.args).toMatchObject({ code: "needs-newer-app" });
   });
 
+  it("session_is_verified_by_the_app_before_the_bundle_is_imported", async () => {
+    const bridge = channel();
+    const order: string[] = [];
+    const transport = {
+      ...bridge.transport,
+      send: (method: string, args?: Record<string, unknown>) => {
+        order.push(method);
+        return bridge.transport.send(method, args);
+      },
+    };
+    await startHost({
+      config: CONFIG,
+      transport: transport as typeof bridge.transport,
+      fetch: server().fetch,
+      origin: location.origin,
+      importModule: () => {
+        order.push("import");
+        return Promise.resolve({ mount: () => ({ unmount() {} }) });
+      },
+    });
+    expect(order.slice(0, 2)).toEqual(["session.verify", "import"]);
+    expect(bridge.sent("session.verify")[0]!.args).toEqual({
+      accountId: SESSION.account_id,
+      householdId: SESSION.household_id,
+    });
+  });
+
+  it("session_of_another_account_or_household_mounts_nothing", async () => {
+    const bridge = channel([], { error: { code: "session-mismatch", message: "no" } });
+    const importModule = vi.fn();
+    const host = await startHost({
+      config: CONFIG,
+      transport: bridge.transport,
+      fetch: server().fetch,
+      origin: location.origin,
+      importModule,
+    });
+    expect(host).toBeNull();
+    expect(importModule).not.toHaveBeenCalled();
+    expect(bridge.sent("failed")[0]!.args).toMatchObject({ code: "session-mismatch" });
+    expect(bridge.sent("ready")).toEqual([]);
+  });
+
+  it.each([
+    ["an app that does not answer", { error: { code: "unavailable", message: "no" } }],
+    ["an answer that is not a verdict", { result: null }],
+    ["an answer that denies without a code", { error: { message: "no" } }],
+  ])("session_is_not_trusted_on_%s", async (_name, answer) => {
+    const bridge = channel([], answer);
+    const importModule = vi.fn();
+    const host = await startHost({
+      config: CONFIG,
+      transport: bridge.transport,
+      fetch: server().fetch,
+      origin: location.origin,
+      importModule,
+    });
+    expect(host).toBeNull();
+    expect(importModule).not.toHaveBeenCalled();
+    expect(bridge.sent("failed")[0]!.args).toMatchObject({ code: "session-unverified" });
+  });
+
   it("signed_out_session_is_reported_and_nothing_mounts", async () => {
     const bridge = channel();
     const importModule = vi.fn();
@@ -306,6 +448,153 @@ describe("host page", () => {
     expect(await run.host.allowClose()).toBe(false);
     off();
     expect(await run.host.allowClose()).toBe(true);
+  });
+
+  describe("completed uploads", () => {
+    const CLAIM = {
+      name: "report.pdf",
+      type: "application/pdf",
+      blake3: "a".repeat(64),
+      size: 1234,
+      claimExpiresAt: "2026-12-19T10:30:00.000Z",
+    };
+    const PENDING = { kind: "share", uploads: "pending" };
+    const taken = (uploads: unknown) => ({ "uploads.take": { result: { uploads } } });
+
+    it("pending_uploads_are_taken_after_the_session_is_verified_and_reach_the_module", async () => {
+      const run = await mountFiles({
+        config: { route: "/save", intent: PENDING },
+        answers: taken([{ ...CLAIM, uploadId: "u_secret", path: "/data/x.pdf" }]),
+      });
+
+      expect(run.ctx.intent).toEqual({ kind: "share", uploads: [CLAIM] });
+      expect(Object.isFrozen(run.ctx.intent.uploads)).toBe(true);
+      expect(Object.keys(run.ctx.intent.uploads[0]).sort()).toEqual(
+        ["blake3", "claimExpiresAt", "name", "size", "type"],
+      );
+      const methods = run.messages.map((m) => m.method);
+      expect(methods.indexOf("session.verify")).toBeLessThan(methods.indexOf("uploads.take"));
+      expect(run.sent("uploads.take")).toHaveLength(1);
+      expect(run.sent("uploads.take")[0]!.args).toEqual({});
+    });
+
+    it("the_answer_the_app_sends_is_the_shape_the_page_reads", async () => {
+      // `module_web_view_uploads_test.dart` asserts the app's reply equals this file.
+      const answer = JSON.parse(appAnswer) as { uploads: unknown[] };
+      expect(readUploadClaims(answer.uploads)).toEqual(answer.uploads);
+
+      const run = await mountFiles({
+        config: { route: "/save", intent: PENDING },
+        answers: { "uploads.take": { result: answer } },
+      });
+      expect(run.ctx.intent).toEqual({ kind: "share", uploads: answer.uploads });
+    });
+
+    it("without_a_pending_share_nothing_is_asked_and_the_intent_stays_empty", async () => {
+      const run = await mountFiles({ answers: taken([CLAIM]) });
+
+      expect(run.ctx.intent).toBeNull();
+      expect(run.sent("uploads.take")).toEqual([]);
+    });
+
+    it("claims_in_the_page_config_never_reach_the_module", async () => {
+      const run = await mountFiles({ config: { intent: { kind: "share", uploads: [CLAIM] } } });
+
+      expect(run.ctx.intent).toEqual({ kind: "share" });
+      expect(run.sent("uploads.take")).toEqual([]);
+    });
+
+    it("a_session_the_app_does_not_verify_takes_nothing", async () => {
+      const bridge = channel([], { error: { code: "session-mismatch", message: "no" } }, taken([CLAIM]));
+      const importModule = vi.fn();
+      const host = await startHost({
+        config: { ...CONFIG, route: "/save", intent: PENDING },
+        transport: bridge.transport,
+        fetch: server().fetch,
+        origin: location.origin,
+        importModule,
+      });
+
+      expect(host).toBeNull();
+      expect(bridge.sent("uploads.take")).toEqual([]);
+      expect(importModule).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ["stale", "uploads-stale"],
+      ["denied", "uploads-denied"],
+      ["unavailable", "uploads-denied"],
+    ])("a_%s_take_fails_the_mount_before_the_bundle_runs", async (code, failure) => {
+      const bridge = channel([], undefined, { "uploads.take": { error: { code, message: "no" } } });
+      const importModule = vi.fn();
+      const host = await startHost({
+        config: { ...CONFIG, route: "/save", intent: PENDING },
+        transport: bridge.transport,
+        fetch: server().fetch,
+        origin: location.origin,
+        importModule,
+      });
+
+      expect(host).toBeNull();
+      expect(importModule).not.toHaveBeenCalled();
+      expect(bridge.sent("failed")).toHaveLength(1);
+      expect(bridge.sent("failed")[0]!.args).toMatchObject({ code: failure });
+      expect(bridge.sent("ready")).toEqual([]);
+    });
+
+    it.each([
+      ["no list", undefined],
+      ["an empty list", []],
+      ["a path in the name", [{ ...CLAIM, name: "../x.pdf" }]],
+      ["a control character in the name", [{ ...CLAIM, name: "a\u0000b.pdf" }]],
+      ["a short hash", [{ ...CLAIM, blake3: "a".repeat(63) }]],
+      ["an upper case hash", [{ ...CLAIM, blake3: "A".repeat(64) }]],
+      ["a fractional size", [{ ...CLAIM, size: 1.5 }]],
+      ["a negative size", [{ ...CLAIM, size: -1 }]],
+      ["a local time", [{ ...CLAIM, claimExpiresAt: "2026-12-19T10:30:00" }]],
+      ["a numeric time", [{ ...CLAIM, claimExpiresAt: 1766140200000 }]],
+      ["a missing type", [{ ...CLAIM, type: undefined }]],
+      ["a claim that is not an object", ["report.pdf"]],
+    ])("a_take_with_%s_is_refused", async (_name, uploads) => {
+      const importModule = vi.fn();
+      const bridge = channel([], undefined, taken(uploads));
+      const host = await startHost({
+        config: { ...CONFIG, route: "/save", intent: PENDING },
+        transport: bridge.transport,
+        fetch: server().fetch,
+        origin: location.origin,
+        importModule,
+      });
+
+      expect(host).toBeNull();
+      expect(importModule).not.toHaveBeenCalled();
+      expect(bridge.sent("failed")[0]!.args).toMatchObject({ code: "uploads-denied" });
+    });
+
+    it("claims_are_neither_logged_nor_sent_in_a_url", async () => {
+      const spies = (["log", "info", "warn", "error", "debug"] as const).map((level) =>
+        vi.spyOn(console, level).mockImplementation(() => undefined),
+      );
+      const run = await mountFiles({
+        config: { route: "/save", intent: PENDING },
+        answers: taken([CLAIM]),
+      });
+      const refused = channel([], undefined, { "uploads.take": { error: { code: "stale", message: "no" } } });
+      await startHost({
+        config: { ...CONFIG, route: "/save", intent: PENDING },
+        transport: refused.transport,
+        fetch: server().fetch,
+        origin: location.origin,
+        importModule: () => Promise.resolve({ mount: () => ({ unmount() {} }) }),
+      });
+
+      const seen = JSON.stringify(spies.flatMap((spy) => spy.mock.calls));
+      expect(seen).not.toContain(CLAIM.blake3);
+      expect(seen).not.toContain(CLAIM.name);
+      expect(JSON.stringify(run.requests.map((r) => r.path))).not.toContain(CLAIM.blake3);
+      expect(run.sent("ready")[0]!.args).toEqual({ route: "/save" });
+      expect(JSON.stringify(run.messages.filter((m) => m.method !== "session.verify"))).not.toContain(CLAIM.blake3);
+    });
   });
 
   it("contract_ranges_follow_caret_semantics", () => {

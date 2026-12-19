@@ -9,7 +9,7 @@ import type {
   ObjectRef,
 } from "@stube/sdk";
 import { ProblemError } from "@stube/sdk";
-import { type FileNode, copyNode, moveNode } from "./api.ts";
+import { type FileNode, copyNode, moveNode, newKey } from "./api.ts";
 
 /** Object types a Files folder takes; refusing others with a hint is the shell's (design D13). */
 export const ACCEPT: readonly string[] = ["files/file", "files/folder"];
@@ -28,12 +28,84 @@ export const canReceive = (folder: FileNode): boolean =>
 /** Requests at a time for a drop; a drop of thousands must not flood the connection. */
 const PARALLEL = 4;
 
+/** Runs `act` on every item, `PARALLEL` at a time; answers the failures. A closed `signal` stops early. */
+async function eachInParallel<T>(
+  items: readonly T[],
+  act: (item: T) => Promise<void>,
+  signal: AbortSignal,
+): Promise<{ item: T; error: unknown }[]> {
+  const failures: { item: T; error: unknown }[] = [];
+  let next = 0;
+  const worker = async (): Promise<void> => {
+    for (
+      let item = items[next++];
+      item !== undefined && !signal.aborted;
+      item = items[next++]
+    ) {
+      try {
+        await act(item);
+      } catch (error) {
+        failures.push({ item, error });
+      }
+    }
+  };
+  await Promise.all(Array.from({ length: PARALLEL }, worker));
+  return failures;
+}
+
+/** Why an action failed, as a person reads it: the server's problem title, else the connection. */
+const reasonOf = (error: unknown): string =>
+  error instanceof ProblemError ? error.title : "the connection failed";
+
+/** Whether the server says the item no longer exists, so trying it again cannot help. */
+export const isGone = (error: unknown): boolean =>
+  error instanceof ProblemError && (error.status === 404 || error.status === 410);
+
+/** What failed, as a sentence: the one item by name, or how many. */
+export function failureSentence(
+  failures: readonly { item: ObjectRef; error: unknown }[],
+  verb: string,
+): string | undefined {
+  const [first] = failures;
+  if (!first) return undefined;
+  const what =
+    failures.length === 1
+      ? (first.item.title ?? "One item")
+      : `${String(failures.length)} items`;
+  return `${what} could not be ${verb}: ${reasonOf(first.error)}`;
+}
+
+/**
+ * Moves or copies `items` into `folder`, `PARALLEL` at a time; answers which ones went through
+ * and which failed with why. The server checks permissions; a refusal comes back as a failure.
+ * A closed `signal` stops early and answers nothing done.
+ */
+export async function transfer(
+  api: ApiAccess,
+  folder: string,
+  items: readonly ObjectRef[],
+  effect: DropEffect,
+  signal: AbortSignal,
+): Promise<{
+  done: ObjectRef[];
+  failures: { item: ObjectRef; error: unknown }[];
+}> {
+  const act = effect === "copy" ? copyNode : moveNode;
+  const failures = await eachInParallel(
+    items,
+    (item) => act(api, item.id, folder, signal),
+    signal,
+  );
+  if (signal.aborted) return { done: [], failures: [] };
+  const lost = new Set(failures.map(({ item }) => item.id));
+  return { done: items.filter((item) => !lost.has(item.id)), failures };
+}
+
 /**
  * Moves or copies the dropped Files objects into `folder`; answers what failed, as a sentence.
  * Other modules' objects in the same drag are left alone: a photo's drag carries its file's id
  * beside the asset. Ids in `skip` are left alone too: the folder's ancestors, which cannot move
- * below themselves, and on a move the items already in it. The server checks permissions; a
- * refusal comes back as a failure.
+ * below themselves, and on a move the items already in it.
  */
 export async function dropInto(
   api: ApiAccess,
@@ -47,33 +119,74 @@ export async function dropInto(
     (item) =>
       ACCEPT.includes(item.type) && item.id !== folder && !skip.has(item.id),
   );
-  const act = effect === "copy" ? copyNode : moveNode;
-  const failures: { item: ObjectRef; error: unknown }[] = [];
-  let next = 0;
-  const worker = async (): Promise<void> => {
-    for (
-      let item = items[next++];
-      item && !signal.aborted;
-      item = items[next++]
-    ) {
-      try {
-        await act(api, item.id, folder, signal);
-      } catch (error) {
-        failures.push({ item, error });
-      }
-    }
-  };
-  await Promise.all(Array.from({ length: PARALLEL }, worker));
-  const [first] = failures;
+  const { failures } = await transfer(api, folder, items, effect, signal);
   // A closed window aborts what is left; that is not a failure to report.
-  if (!first || signal.aborted) return undefined;
-  const reason =
-    first.error instanceof ProblemError
-      ? first.error.title
-      : "the connection failed";
-  const what =
-    failures.length === 1
-      ? (first.item.title ?? "One item")
-      : `${String(failures.length)} items`;
-  return `${what} could not be ${effect === "copy" ? "copied" : "moved"}: ${reason}`;
+  return failureSentence(failures, effect === "copy" ? "copied" : "moved");
+}
+
+/**
+ * The keys of one "Move to…" attempt: one `Idempotency-Key` per item, made when the item is first
+ * sent and kept so that "Try again" repeats the same request. It belongs to one destination.
+ */
+export class MoveKeys {
+  readonly #keys = new Map<string, string>();
+  readonly destination: string;
+  constructor(destination: string) {
+    this.destination = destination;
+  }
+  of(item: string): string {
+    let key = this.#keys.get(item);
+    if (key === undefined) {
+      key = newKey();
+      this.#keys.set(item, key);
+    }
+    return key;
+  }
+}
+
+/**
+ * Moves `items` into `destination` with their attempt's keys. Answers the ids that moved and a
+ * sentence for the rest; the server's answer decides, including a 403 or a taken name.
+ */
+export async function moveItems(
+  api: ApiAccess,
+  destination: string,
+  items: readonly FileNode[],
+  keys: MoveKeys,
+  signal: AbortSignal,
+): Promise<{ moved: string[]; failure: string | undefined }> {
+  const failures = await eachInParallel(
+    items,
+    (item) => moveNode(api, item.id, destination, signal, keys.of(item.id)),
+    signal,
+  );
+  const lost = new Set(failures.map(({ item }) => item.id));
+  return {
+    moved: items.filter((item) => !lost.has(item.id)).map((item) => item.id),
+    failure: failureSentence(
+      failures.map(({ item, error }) => ({ item: refOf(item), error })),
+      "moved",
+    ),
+  };
+}
+
+/**
+ * Why `destination` cannot take `items` that are in `from`, or undefined when it can. `above`
+ * are the folders from the space's root down to the destination's parent.
+ */
+export function refusal(
+  destination: FileNode,
+  above: readonly FileNode[],
+  items: readonly FileNode[],
+  from: string,
+  labelOf: (node: FileNode) => string,
+): string | undefined {
+  const name = labelOf(destination);
+  if (!canReceive(destination))
+    return `${name} is on an external disk, which is read-only here.`;
+  if (destination.id === from) return "These items are already in this folder.";
+  const moving = new Set(items.map((item) => item.id));
+  if (moving.has(destination.id) || above.some((node) => moving.has(node.id)))
+    return "A folder cannot be moved into itself.";
+  return undefined;
 }

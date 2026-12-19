@@ -38,10 +38,70 @@
                 <action android:name="android.intent.action.MAIN"/>
                 <category android:name="android.intent.category.LAUNCHER"/>
             </intent-filter>
+            <!-- A link shared from another app (mobile-apps 26.1b): plain text only, so
+                 Hub appears in the Share sheet for a link and for nothing else. Files and
+                 other MIME types are group 26.2. The text is only shown for the person to
+                 review; it is never launched. -->
+            <intent-filter>
+                <action android:name="android.intent.action.SEND"/>
+                <category android:name="android.intent.category.DEFAULT"/>
+                <data android:mimeType="text/plain"/>
+            </intent-filter>
+            <!-- A link in the app's own private-use scheme (mobile-apps 26.1c), for a shortcut or
+                 another tool that builds `dev.stube.general:/open?url=<encoded web URL>`. Any app
+                 may register a private-use scheme, so it carries no sign-in (that stays on the
+                 claimed https callback below) and only fills the review screen. The scheme is the
+                 only thing Android matches here: a filter's path and host count only when a host
+                 is declared, so SharedText.kt checks the authority and the path, and the text it
+                 hands over is read strictly in Dart. No BROWSABLE: a web page cannot start it. -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW"/>
+                <category android:name="android.intent.category.DEFAULT"/>
+                <data android:scheme="dev.stube.general"/>
+            </intent-filter>
+            <!-- A Files folder or file link tapped on the verified build-time app-link domain
+                 (mobile-apps 26.1e), only under `/app/files/file/` and `/app/files/folder/`:
+                 every other path, module and host stays in the browser. Like the two filters
+                 above it only fills the review screen (SharedText.kt checks the scheme, the
+                 host and the path again, because an explicit intent skips this filter). The Files domain can differ
+                 from the sign-in callback host below. -->
+            <intent-filter android:autoVerify="true">
+                <action android:name="android.intent.action.VIEW"/>
+                <category android:name="android.intent.category.DEFAULT"/>
+                <category android:name="android.intent.category.BROWSABLE"/>
+                <data android:scheme="https" android:host="${filesLinkDomain}"/>
+                <data android:pathPrefix="/app/files/file/"/>
+                <data android:pathPrefix="/app/files/folder/"/>
+            </intent-filter>
+            <!-- The one place the domain is read back by the code that checks an intent. -->
+            <meta-data
+                android:name="dev.stube.general.APP_LINK_DOMAIN"
+                android:value="${filesLinkDomain}"/>
+            <!-- Off on purpose: with it on, Flutter hands a link's URL to the Navigator as a
+                 route, which would skip the review screen. Links reach the app only through
+                 SharedText. -->
             <meta-data
                 android:name="flutter_deeplinking_enabled"
-                android:value="true"/>
+                android:value="false"/>
         </activity>
+        <!-- The share sheet knows the MIME type. Hub checks the account, household and
+             compatible destinations before reading any PDF contents. -->
+        <activity-alias
+            android:name=".ShareFilesAlias"
+            android:enabled="true"
+            android:exported="true"
+            android:targetActivity=".MainActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.SEND"/>
+                <category android:name="android.intent.category.DEFAULT"/>
+                <data android:mimeType="application/pdf"/>
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.SEND_MULTIPLE"/>
+                <category android:name="android.intent.category.DEFAULT"/>
+                <data android:mimeType="application/pdf"/>
+            </intent-filter>
+        </activity-alias>
         <!-- The app's own claimed sign-in callback (mobile-apps design D2,
              amendment A1). flutter_web_auth_2 hands the URL back through this
              activity, so the filter lives here, not on MainActivity; the

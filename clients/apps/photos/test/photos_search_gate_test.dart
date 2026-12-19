@@ -4,8 +4,8 @@
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:photos/photos_search_gate.dart';
-import 'package:photos/photos_search_retry_after.dart';
 import 'package:stube_core/stube_core.dart';
+import 'package:stube_photos/stube_photos.dart';
 
 final _identity = DiscoveryIdentity(
   origin: Uri.parse('https://home.example.org'),

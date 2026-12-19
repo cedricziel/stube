@@ -9,6 +9,18 @@
 //   app -> page   window.__stubeBridgeReply(id, { result } | { error: { code, message } })
 //                 window.__stubeBridgePush(type, payload)
 //
+// Before it imports the bundle the page sends `session.verify` with the account and household of
+// the web session it read; the app replies `{ verified: true }` only when they are the ones it
+// opened the module for, and the page fails with `session-mismatch` or `session-unverified`
+// otherwise.
+//
+// A share whose files the app already uploaded (web contract 1.3.0, `Intent.uploads`) is not in
+// the page's configuration or its URL: the configuration only says `uploads: "pending"`, and once
+// the session is verified, before the bundle is imported, the page asks the app once with
+// `uploads.take`. The app answers `{ uploads }`, or the error `stale` or `denied`, which fails the
+// mount with `uploads-stale` or `uploads-denied`. Claims are checked here, copied down to their
+// five fields and frozen; they are never logged.
+//
 // A service the app does not provide yet answers `{ error: { code: "unavailable" } }`: its
 // promise rejects with `BridgeUnavailableError`, and calls that cannot reject are logged and
 // reported once per method. Nothing here pretends a missing service worked.
@@ -34,6 +46,44 @@ export function satisfiesContract(range, version) {
   if (major === 0 && minor !== wantMinor) return false;
   if (minor !== wantMinor) return minor > wantMinor;
   return patch >= wantPatch;
+}
+
+const MAX_UPLOAD_CLAIMS = 100;
+const CLAIM_NAME = /^[^/\\\u0000-\u001f\u007f]{1,255}$/;
+const CLAIM_TYPE = /^[^\s/]{1,127}\/[^\s/]{1,127}$/;
+const CLAIM_BLAKE3 = /^[0-9a-f]{64}$/;
+const CLAIM_INSTANT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?Z$/;
+
+/**
+ * The claims of an `uploads.take` answer as the module gets them, or null when the answer is not
+ * a non-empty list of well-formed claims. Only the five contract fields survive, so an upload id
+ * or a path the app should not have sent never reaches the module.
+ */
+export function readUploadClaims(list) {
+  if (!Array.isArray(list) || list.length === 0 || list.length > MAX_UPLOAD_CLAIMS) return null;
+  const claims = [];
+  for (const entry of list) {
+    if (entry === null || typeof entry !== "object") return null;
+    const { name, type, blake3, size, claimExpiresAt } = entry;
+    if (
+      typeof name !== "string" ||
+      !CLAIM_NAME.test(name) ||
+      name === "." ||
+      name === ".." ||
+      typeof type !== "string" ||
+      !CLAIM_TYPE.test(type) ||
+      typeof blake3 !== "string" ||
+      !CLAIM_BLAKE3.test(blake3) ||
+      !Number.isSafeInteger(size) ||
+      size < 0 ||
+      typeof claimExpiresAt !== "string" ||
+      !CLAIM_INSTANT.test(claimExpiresAt) ||
+      Number.isNaN(Date.parse(claimExpiresAt))
+    )
+      return null;
+    claims.push(Object.freeze({ name, type, blake3, size, claimExpiresAt }));
+  }
+  return Object.freeze(claims);
 }
 
 const SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
@@ -255,6 +305,14 @@ export function createContext(deps) {
           newWindow: opts.newWindow ?? false,
         }),
       resolve: (ids) => transport.send("objects.resolve", { ids: [...ids] }),
+      // Only the id crosses: the app looks the object up, reads its bytes with its own session and
+      // owns the dialog. A save asked without a tap or click is refused before it leaves the page.
+      save: (idOrRef) => {
+        if (globalThis.navigator?.userActivation?.isActive === false)
+          return Promise.reject(Object.assign(new Error("A save needs a tap"), { code: "not-allowed" }));
+        const id = typeof idOrRef === "string" ? idOrRef : idOrRef?.id;
+        return transport.send("objects.save", { object: id });
+      },
     },
     dnd: {
       // One module is visible at a time, so there is nothing to drag between.
@@ -353,6 +411,14 @@ async function sharedStylesheets(fetch) {
 
 const stylesheet = (href) => Object.assign(document.createElement("link"), { rel: "stylesheet", href });
 
+/** Asks the app for the pending claims once; rejects when it refuses or the answer is malformed. */
+async function takeUploads(transport) {
+  const reply = await transport.send("uploads.take", {});
+  const claims = readUploadClaims(reply?.uploads);
+  if (!claims) throw Object.assign(new Error("The claims are not well-formed"), { code: "denied" });
+  return claims;
+}
+
 /** Fetches the session, imports the bundle and mounts it; reports `ready` or `failed` to the app. */
 export async function startHost(env) {
   const { config, transport, fetch = globalThis.fetch.bind(globalThis) } = env;
@@ -379,7 +445,25 @@ export async function startHost(env) {
     fail("session-unavailable", "The web session could not be read");
     return null;
   }
-  const info = await response.json();
+  const info = await response.json().catch(() => null);
+  if (typeof info?.account_id !== "string" || typeof info.household_id !== "string") {
+    fail("session-unavailable", "The web session could not be read");
+    return null;
+  }
+  // The app knows which account and household it opened this module for. A bundle is only
+  // imported once the app has confirmed that the cookie's session is that one.
+  try {
+    const verdict = await transport.send("session.verify", {
+      accountId: info.account_id,
+      householdId: info.household_id,
+    });
+    if (verdict?.verified !== true) throw new Error("The session was not verified");
+  } catch (error) {
+    if (error?.code === "session-mismatch")
+      fail("session-mismatch", "The web session belongs to another account or household");
+    else fail("session-unverified", "The web session could not be checked");
+    return null;
+  }
   session = {
     kind: "user",
     accountId: info.account_id,
@@ -390,6 +474,27 @@ export async function startHost(env) {
     timeZone: env.timeZone ?? Intl.DateTimeFormat().resolvedOptions().timeZone,
     scopes: info.scopes,
   };
+
+  // The page's configuration is not a place for claims: only the marker is read, and a share
+  // that is not pending keeps whatever else it says except `uploads`.
+  let intent = config.intent ?? null;
+  if (intent?.kind === "share" && "uploads" in intent) {
+    const { uploads: marker, ...rest } = intent;
+    intent = rest;
+    if (marker === "pending") {
+      const claims = await takeUploads(transport).catch((error) => error);
+      if (!Array.isArray(claims)) {
+        fail(
+          claims?.code === "stale" ? "uploads-stale" : "uploads-denied",
+          claims?.code === "stale"
+            ? "The shared files are no longer available to claim"
+            : "The shared files could not be handed to the module",
+        );
+        return null;
+      }
+      intent = { ...rest, uploads: claims };
+    }
+  }
 
   const api = createApi({
     origin: env.origin ?? location.origin,
@@ -410,7 +515,7 @@ export async function startHost(env) {
     api,
     theme: theme.state,
     route: config.route ?? "/",
-    intent: config.intent,
+    intent,
   });
 
   let mounted;

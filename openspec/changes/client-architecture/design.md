@@ -112,7 +112,7 @@ interface BaseContext {
   readonly api: ApiAccess; // fetch(path, init); client<Paths>() (D17)
   readonly theme: ThemeState; // scheme, contrast, reducedMotion, onChange(cb)
   readonly events: EventAccess; // subscribe(collections, cb) -> unsubscribe (D10)
-  readonly objects: ObjectAccess; // open(idOrRef, opts), resolve(ids)
+  readonly objects: ObjectAccess; // open(idOrRef, opts), resolve(ids), optional save(idOrRef) from 1.2.0: the host's save dialog; `{ saved }`, false on cancel
   readonly dnd: DragAndDrop; // D13
   readonly background: BackgroundControl; // start(surfaceId, input?), stop(surfaceId), running(surfaceId)
   progress(
@@ -132,7 +132,7 @@ interface ModuleContext extends BaseContext {
   readonly route: { readonly path: string; readonly query: URLSearchParams };
   onRouteChange(cb: (route) => void): Unsubscribe;
   navigate(path: string, opts?: { replace?: boolean }): void;
-  readonly intent: Intent | null; // { kind: "open", objects } | { kind: "share", objects?, files? }
+  readonly intent: Intent | null; // { kind: "open", objects } | { kind: "share", objects?, files?, uploads? } (uploads from 1.3.0: completed-upload claims {name, type, blake3, size, claimExpiresAt}, no upload id, path or URI)
 }
 interface WindowHandle {
   readonly id: string; // "w_<uuidv7>", stable across reloads

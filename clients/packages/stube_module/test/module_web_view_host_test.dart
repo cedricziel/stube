@@ -1,8 +1,12 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:stube_api/stube_api.dart' show StubeProblem;
 import 'package:stube_module/module_web_view.dart';
+import 'package:stube_module/stube_module.dart'
+    show ObjectNotFound, ObjectNotSavable, ObjectRef;
 import 'package:webview_flutter/webview_flutter.dart';
 
 import 'support/host_webview_platform.dart';
@@ -22,9 +26,23 @@ void main() {
   late Map<String, Object?> manifest;
   late List<String> events;
   late List<String> navigations;
+  late List<Uri> opened;
 
-  Map<String, Object?> manifestFor({String bundleContract = '^1.1'}) => {
-    ...manifestJson([manifestModule('files', bundleContract: bundleContract)]),
+  Map<String, Object?> manifestFor({
+    String bundleContract = '^1.1',
+    List<Map<String, Object?>> others = const [],
+    List<Map<String, String>> openWith = const [
+      {'mime': '*/*', 'route': '/files/file/{id}'},
+    ],
+  }) => {
+    ...manifestJson([
+      manifestModule(
+        'files',
+        bundleContract: bundleContract,
+        openWith: openWith,
+      ),
+      ...others,
+    ]),
     'import_map': {
       'imports': {'svelte': '/assets/rt/svelte-abc.js'},
     },
@@ -34,8 +52,15 @@ void main() {
     Duration mountTimeout = const Duration(seconds: 30),
     Duration closeAnswerTimeout = const Duration(seconds: 5),
     void Function(String)? onTitle,
+    void Function(String, ToastKind)? onToast,
+    Future<List<ObjectRef>> Function(List<String> ids)? resolve,
+    Future<bool> Function(String id)? save,
+    ModuleProgressSink? progress,
   }) => ModuleWebViewHost(
     moduleId: 'files',
+    expectedAccountId: fixtureAccountId,
+    expectedHouseholdId: fixtureHouseholdId,
+    openExternal: (uri) async => opened.add(uri),
     origin: origin,
     controller: controller,
     handoff: handoff,
@@ -47,6 +72,10 @@ void main() {
     onNavigate: (path, {required replace}) =>
         navigations.add('$path replace=$replace'),
     onTitle: onTitle,
+    onToast: onToast,
+    resolveObjects: resolve,
+    saveObject: save,
+    progress: progress,
     mountTimeout: mountTimeout,
     closeAnswerTimeout: closeAnswerTimeout,
   );
@@ -63,6 +92,33 @@ void main() {
 
   Future<void> settle() => Future<void>.delayed(Duration.zero);
 
+  /// What the page does once it has read the web session: asks the app to
+  /// check it, then (when the app agrees) reports that the module mounted.
+  Future<void> verifySession({
+    int id = 1,
+    String account = fixtureAccountId,
+    String household = fixtureHouseholdId,
+  }) async {
+    post({
+      'id': id,
+      'method': 'session.verify',
+      'args': {'accountId': account, 'householdId': household},
+    });
+    await settle();
+  }
+
+  Future<void> mount(ModuleWebViewHost host) async {
+    await host.open();
+    await settle();
+    await verifySession();
+    post({
+      'id': 2,
+      'method': 'ready',
+      'args': {'route': '/'},
+    });
+    await settle();
+  }
+
   setUp(() {
     platform = HostWebViewPlatform();
     WebViewPlatform.instance = platform;
@@ -77,6 +133,7 @@ void main() {
     cookies = _Cookies();
     events = [];
     navigations = [];
+    opened = [];
     manifest = manifestFor();
     assets = HostPageAssets(
       template: File('assets/host/host.html').readAsStringSync(),
@@ -128,18 +185,11 @@ void main() {
 
   test('page_reporting_ready_mounts_the_module', () async {
     final host = make();
-    await host.open();
-    await settle();
-
-    post({
-      'id': 1,
-      'method': 'ready',
-      'args': {'route': '/'},
-    });
-    await settle();
+    await mount(host);
 
     expect(host.state, ModuleWebViewState.mounted);
-    expect(reply('{"id":1}'), 'window.__stubeBridgeReply(1, {"result":null})');
+    expect(reply('{"id":1}'), contains('{"result":{"verified":true}}'));
+    expect(reply('{"id":2}'), 'window.__stubeBridgeReply(2, {"result":null})');
   });
 
   test('page_that_fails_to_mount_fails_the_host', () async {
@@ -200,7 +250,7 @@ void main() {
     expect(page.pages, isEmpty);
   });
 
-  test('navigation_is_refused_except_the_pages_own_load', () async {
+  test('navigation_is_confined_to_the_page_and_the_platform_browser', () async {
     final host = make();
     await host.open();
     await settle();
@@ -209,14 +259,27 @@ void main() {
     // The page's own load while it loads, and a blank page, are allowed.
     expect(await delegate.navigate(baseUrl), NavigationDecision.navigate);
     expect(await delegate.navigate('about:blank'), NavigationDecision.navigate);
-    // Another origin, the server's own sign-in or API pages and a repeat of the
-    // page are refused: the app routes them in 24.3.
     delegate.onPageFinished!(baseUrl);
+    // Same-origin pages would replace the module, so they and a repeat of the
+    // page are refused; sign-in and other origins go to the platform browser.
+    for (final url in [
+      '${baseUrl}api/v1/files/1/content',
+      '${baseUrl}app/files',
+      baseUrl,
+      '${baseUrl}bff/handoff?return_to=/bff/handoff/done',
+      'intent://scan',
+      'https://user:pw@home.example.test/',
+    ]) {
+      expect(
+        await delegate.navigate(url),
+        NavigationDecision.prevent,
+        reason: url,
+      );
+    }
+    expect(opened, isEmpty);
     for (final url in [
       'https://elsewhere.example/',
       '${baseUrl}oauth/authorize',
-      '${baseUrl}api/v1/files/1/content',
-      baseUrl,
       'http://home.example.test/',
     ]) {
       expect(
@@ -225,7 +288,299 @@ void main() {
         reason: url,
       );
     }
+    expect(opened.map((u) => u.toString()), [
+      'https://elsewhere.example/',
+      '${baseUrl}oauth/authorize',
+      'http://home.example.test/',
+    ]);
+    // A hidden frame never launches an app.
+    expect(
+      await delegate.navigate('https://ads.example/', main: false),
+      NavigationDecision.prevent,
+    );
+    expect(opened, hasLength(3));
     expect(host.state, ModuleWebViewState.loading);
+  });
+
+  test(
+    'a_401_from_the_server_ends_the_web_session_and_asks_to_sign_in',
+    () async {
+      final host = make();
+      await mount(host);
+
+      page.delegate.onHttpError!(
+        HttpResponseError(
+          response: WebResourceResponse(
+            uri: Uri.parse('${baseUrl}api/v1/files'),
+            statusCode: 401,
+          ),
+        ),
+      );
+      await settle();
+
+      expect(host.state, ModuleWebViewState.signInRequired);
+      expect(handoff.state, ModuleWebViewHandoffState.signInRequired);
+      expect(cookies.clears, 1);
+    },
+  );
+
+  test('a_failed_page_load_fails_the_host', () async {
+    final host = make();
+    await host.open();
+    await settle();
+
+    page.delegate.onWebResourceError!(
+      const WebResourceError(
+        errorCode: -1,
+        description: 'offline',
+        isForMainFrame: true,
+      ),
+    );
+    await settle();
+
+    expect(host.state, ModuleWebViewState.failed);
+    expect(host.failureCode, 'load-failed');
+    expect(page.pages.last.html, ModuleWebViewHandoff.blankPage);
+  });
+
+  test('ready_before_the_session_is_verified_is_refused', () async {
+    final host = make();
+    await host.open();
+    await settle();
+
+    post({
+      'id': 1,
+      'method': 'ready',
+      'args': {'route': '/'},
+    });
+    await settle();
+
+    expect(host.state, ModuleWebViewState.loading);
+    expect(reply('{"id":1}'), contains('"out-of-order"'));
+  });
+
+  test('session_of_another_household_is_refused_and_ended', () async {
+    final host = make();
+    await host.open();
+    await settle();
+
+    await verifySession(
+      household: 'stube:core:household:0190c1c2-0000-7000-8000-0000000000ff',
+    );
+    expect(reply('{"id":1}'), contains('"session-mismatch"'));
+    post({
+      'id': 2,
+      'method': 'failed',
+      'args': {'code': 'session-mismatch', 'message': 'no'},
+    });
+    await settle();
+
+    expect(host.state, ModuleWebViewState.failed);
+    expect(host.failureCode, 'session-mismatch');
+    // The cookie of someone else's session does not stay in the webview.
+    expect(cookies.clears, 1);
+    expect(page.pages.last.html, ModuleWebViewHandoff.blankPage);
+    // A page that skips the answer cannot mount anyway.
+    post({
+      'id': 3,
+      'method': 'ready',
+      'args': {'route': '/'},
+    });
+    await settle();
+    expect(host.state, ModuleWebViewState.failed);
+  });
+
+  test('session_of_another_account_is_refused', () async {
+    final host = make();
+    await host.open();
+    await settle();
+
+    await verifySession(
+      account: 'stube:core:account:0190c1c2-0000-7000-8000-0000000000ff',
+    );
+
+    expect(reply('{"id":1}'), contains('"session-mismatch"'));
+    expect(host.state, ModuleWebViewState.loading);
+  });
+
+  test('the_session_is_verified_once_per_page', () async {
+    final host = make();
+    await host.open();
+    await settle();
+
+    await verifySession();
+    await verifySession(id: 2, household: 'stube:core:household:other');
+
+    expect(reply('{"id":2}'), contains('"out-of-order"'));
+  });
+
+  test('manifest_for_another_household_renders_nothing', () async {
+    manifest = {
+      ...manifestFor(),
+      ...manifestJson(
+        [manifestModule('files')],
+        household: 'stube:core:household:0190c1c2-0000-7000-8000-0000000000ff',
+      ),
+    };
+    final host = make();
+    await host.open();
+    await settle();
+
+    expect(host.state, ModuleWebViewState.failed);
+    expect(host.failureCode, 'session-mismatch');
+    expect(page.pages, [(html: ModuleWebViewHandoff.blankPage, baseUrl: null)]);
+    expect(cookies.clears, 1);
+  });
+
+  test(
+    'manifest_read_that_finishes_after_the_session_ended_is_dropped',
+    () async {
+      final answer = Completer<Map<String, Object?>>();
+      final host = ModuleWebViewHost(
+        moduleId: 'files',
+        expectedAccountId: fixtureAccountId,
+        expectedHouseholdId: fixtureHouseholdId,
+        openExternal: (_) async {},
+        origin: origin,
+        controller: controller,
+        handoff: handoff,
+        readManifest: () => answer.future,
+        assets: assets,
+        onNavigate: (_, {required replace}) {},
+      );
+      await host.open();
+      await settle();
+
+      await handoff.end();
+      answer.complete(manifest);
+      await settle();
+
+      expect(host.state, ModuleWebViewState.ended);
+      expect(page.pages.map((p) => p.html), [ModuleWebViewHandoff.blankPage]);
+    },
+  );
+
+  test('unknown_failure_codes_are_read_as_a_mount_failure', () async {
+    final host = make();
+    await host.open();
+    await settle();
+
+    post({
+      'id': 1,
+      'method': 'failed',
+      'args': {'code': 'whatever', 'message': 'x'},
+    });
+    await settle();
+
+    expect(host.failureCode, 'mount-failed');
+  });
+
+  test('retry_after_a_failure_signs_in_again_and_loads_a_new_page', () async {
+    final host = make(mountTimeout: const Duration(milliseconds: 20));
+    await host.open();
+    await Future<void>.delayed(const Duration(milliseconds: 60));
+    expect(host.state, ModuleWebViewState.failed);
+
+    await host.retry();
+    await settle();
+
+    expect(host.state, ModuleWebViewState.loading);
+    expect(host.failureCode, isNull);
+    expect(events, ['handoff', 'manifest', 'handoff', 'manifest']);
+    final loaded = page.pages.where((p) => p.baseUrl == baseUrl);
+    expect(loaded, hasLength(2));
+    // The page of the first attempt was replaced, not left running.
+    expect(
+      page.pages.map((p) => p.html),
+      contains(ModuleWebViewHandoff.blankPage),
+    );
+    expect(page.channels.keys, [bridgeChannelName]);
+
+    await verifySession();
+    post({
+      'id': 2,
+      'method': 'ready',
+      'args': {'route': '/'},
+    });
+    await settle();
+    expect(host.state, ModuleWebViewState.mounted);
+  });
+
+  test('retry_does_nothing_unless_the_host_failed_or_needs_sign_in', () async {
+    final host = make();
+    await mount(host);
+
+    await host.retry();
+    expect(host.state, ModuleWebViewState.mounted);
+    expect(events, ['handoff', 'manifest']);
+
+    await handoff.end();
+    await host.retry();
+    expect(host.state, ModuleWebViewState.ended);
+    expect(events, ['handoff', 'manifest']);
+  });
+
+  test('retry_after_a_mismatch_replaces_the_foreign_session', () async {
+    final host = make();
+    await host.open();
+    await settle();
+    post({
+      'id': 1,
+      'method': 'failed',
+      'args': {'code': 'session-mismatch', 'message': 'no'},
+    });
+    await settle();
+    expect(host.state, ModuleWebViewState.failed);
+
+    await host.retry();
+    await settle();
+
+    expect(host.state, ModuleWebViewState.loading);
+    expect(events.where((e) => e == 'handoff'), hasLength(2));
+    await verifySession();
+    expect(reply('{"id":1}'), contains('{"result":{"verified":true}}'));
+  });
+
+  test('messages_of_a_page_from_before_a_retry_are_not_answered', () async {
+    final host = make(mountTimeout: const Duration(milliseconds: 20));
+    await host.open();
+    await Future<void>.delayed(const Duration(milliseconds: 60));
+    final before = page.scripts.length;
+    await host.retry();
+    await settle();
+
+    // The channel is shared, so a late message reaches the new page's bridge,
+    // which has not been asked to verify yet and so cannot be made ready.
+    post({
+      'id': 9,
+      'method': 'ready',
+      'args': {'route': '/'},
+    });
+    await settle();
+
+    expect(host.state, ModuleWebViewState.loading);
+    expect(page.scripts.length, greaterThan(before));
+  });
+
+  test('disposed_host_answers_and_navigates_nothing', () async {
+    final host = make();
+    await mount(host);
+    host.dispose();
+    final answered = page.scripts.length;
+
+    post({
+      'id': 3,
+      'method': 'navigate',
+      'args': {'path': '/x'},
+    });
+    await settle();
+
+    expect(page.scripts, hasLength(answered));
+    expect(navigations, isEmpty);
+    expect(
+      await page.delegate.navigate('${baseUrl}x'),
+      NavigationDecision.prevent,
+    );
   });
 
   test('navigate_records_the_module_relative_route', () async {
@@ -269,6 +624,8 @@ void main() {
       (4, 'objects.open'),
       (5, 'dnd.offer'),
       (6, 'window.setTitle'),
+      (7, 'toast'),
+      (8, 'objects.save'),
     ]) {
       post({
         'id': id,
@@ -286,7 +643,832 @@ void main() {
       'objects.open': 1,
       'dnd.offer': 1,
       'window.setTitle': 1,
+      'toast': 1,
+      'objects.save': 1,
     });
+    expect(reply('{"id":7}'), contains('"unavailable"'));
+    expect(reply('{"id":8}'), contains('"unavailable"'));
+  });
+
+  test('bridge_toast_reaches_the_app_with_its_kind', () async {
+    final toasts = <String>[];
+    final host = make(
+      onToast: (message, kind) => toasts.add('${kind.name}: $message'),
+    );
+    await host.open();
+    await settle();
+
+    // The bytes the real Files bundle posts (web/e2e/files.test.ts).
+    post({
+      'id': 1,
+      'method': 'toast',
+      'args': {'message': 'report.pdf could not be opened.', 'kind': 'error'},
+    });
+    post({
+      'id': 2,
+      'method': 'toast',
+      'args': {'message': 'Link copied.', 'kind': 'info'},
+    });
+    post({
+      'id': 3,
+      'method': 'toast',
+      'args': {'message': 'Scanning.', 'kind': 'success'},
+    });
+    await settle();
+
+    expect(toasts, [
+      'error: report.pdf could not be opened.',
+      'info: Link copied.',
+      'success: Scanning.',
+    ]);
+    expect(reply('{"id":1}'), contains('"result":null'));
+    expect(host.unavailableServices, isEmpty);
+  });
+
+  test('malformed_toast_is_refused_and_shown_nowhere', () async {
+    final toasts = <String>[];
+    final host = make(onToast: (message, kind) => toasts.add(message));
+    await host.open();
+    await settle();
+
+    for (final (id, args) in <(int, Map<String, Object?>)>[
+      (1, {'message': '', 'kind': 'info'}),
+      (2, {'message': 'x' * 501, 'kind': 'info'}),
+      (3, {'message': 'Boom', 'kind': 'fatal'}),
+      (4, {'message': 'Boom'}),
+      (5, {'message': 7, 'kind': 'info'}),
+    ]) {
+      post({'id': id, 'method': 'toast', 'args': args});
+    }
+    await settle();
+
+    expect(toasts, isEmpty);
+    for (var id = 1; id <= 5; id++) {
+      expect(
+        reply('{"id":$id}'),
+        contains('"invalid-argument"'),
+        reason: '$id',
+      );
+    }
+    expect(host.unavailableServices, isEmpty);
+  });
+
+  group('objects.open', () {
+    const fileId = 'stube:files:file:0190aa00-0000-7000-8000-000000000003';
+    const photoId = 'stube:photos:asset:0190bb00-0000-7000-8000-000000000004';
+
+    ObjectRef file({String? mime = 'text/plain', String? deepLink}) =>
+        ObjectRef(
+          id: fileId,
+          type: 'files/file',
+          mime: mime,
+          deepLink: deepLink ?? '/files/file/$fileId',
+        );
+
+    void open(int id, Object? object, {Object? mime}) => post({
+      'id': id,
+      'method': 'objects.open',
+      'args': {'object': object, 'mime': mime, 'newWindow': false},
+    });
+
+    const pushPrefix = 'window.__stubeBridgePush("route", ';
+
+    /// The route pushes the page was sent, in order.
+    List<String> routes() => [
+      for (final script in page.scripts)
+        if (script.startsWith(pushPrefix))
+          (jsonDecode(script.substring(pushPrefix.length, script.length - 1))
+                  as Map)['path']!
+              as String,
+    ];
+
+    test('opens_a_file_in_the_viewer_and_back_returns_to_the_folder', () async {
+      final asked = <List<String>>[];
+      final host = make(
+        resolve: (ids) async {
+          asked.add(ids);
+          return [file()];
+        },
+      );
+      await mount(host);
+
+      open(3, fileId, mime: 'application/pdf');
+      await settle();
+
+      // The page's media type is a hint the app ignores: the server says what
+      // the object is.
+      expect(asked, [
+        [fileId],
+      ]);
+      expect(
+        reply('{"id":3}'),
+        'window.__stubeBridgeReply(3, {"result":null})',
+      );
+      // The app records the step as it does for the module's own navigation,
+      // and the page shows the viewer.
+      expect(navigations, ['/file/$fileId replace=false']);
+      expect(routes(), ['/file/$fileId']);
+      expect(host.unavailableServices, isEmpty);
+
+      // Back is the app's gesture: the module hears it as any route change.
+      await host.routeChanged('/folder/stube:files:folder:2');
+      expect(routes(), ['/file/$fileId', '/folder/stube:files:folder:2']);
+    });
+
+    test('a_ref_the_page_supplies_is_never_trusted', () async {
+      manifest = manifestFor(
+        others: [
+          manifestModule(
+            'photos',
+            openWith: [
+              {'mime': 'image/*', 'route': '/photos/asset/{id}'},
+            ],
+          ),
+        ],
+      );
+      final asked = <List<String>>[];
+      final host = make(
+        resolve: (ids) async {
+          asked.add(ids);
+          return [file(mime: 'image/png')];
+        },
+      );
+      await mount(host);
+
+      // The page claims a deep link into another module and a photo's type.
+      open(3, {
+        'id': fileId,
+        'type': 'photos/asset',
+        'mime': 'image/png',
+        'deepLink': '/photos/asset/$photoId',
+      }, mime: 'image/png');
+      await settle();
+
+      expect(asked, [
+        [fileId],
+      ]);
+      // Photos handles `image/*`, but only this module's viewer is chosen.
+      expect(navigations, ['/file/$fileId replace=false']);
+      expect(routes(), ['/file/$fileId']);
+      expect(reply('{"id":3}'), contains('"result":null'));
+    });
+
+    test('an_object_the_household_cannot_see_opens_nothing', () async {
+      final host = make(resolve: (ids) async => []);
+      await mount(host);
+
+      open(3, fileId);
+      await settle();
+
+      expect(reply('{"id":3}'), contains('"not-found"'));
+      expect(navigations, isEmpty);
+      expect(routes(), isEmpty);
+    });
+
+    test('a_lookup_the_server_rejects_as_invalid_is_not_found', () async {
+      final host = make(
+        resolve: (ids) async => throw StubeProblem(
+          type: 'urn:stube:problem:validation',
+          title: 'Invalid',
+          detail: 'bearer secret-token for $fileId',
+          status: 400,
+        ),
+      );
+      await mount(host);
+
+      open(3, fileId);
+      await settle();
+
+      expect(reply('{"id":3}'), contains('"not-found"'));
+      expect(page.scripts.join(), isNot(contains('secret-token')));
+      expect(navigations, isEmpty);
+    });
+
+    test('a_failing_lookup_answers_failed_without_its_detail', () async {
+      final host = make(
+        resolve: (ids) async => throw StubeProblem(
+          type: 'urn:stube:problem:internal',
+          title: 'Boom',
+          detail: 'bearer secret-token',
+          status: 500,
+        ),
+      );
+      await mount(host);
+
+      open(3, fileId);
+      await settle();
+
+      expect(reply('{"id":3}'), contains('"failed"'));
+      expect(page.scripts.join(), isNot(contains('secret-token')));
+      expect(navigations, isEmpty);
+      expect(routes(), isEmpty);
+    });
+
+    test('an_object_of_another_module_is_not_opened_here', () async {
+      manifest = manifestFor(others: [manifestModule('photos')]);
+      final host = make(
+        resolve: (ids) async => [
+          const ObjectRef(
+            id: photoId,
+            type: 'photos/asset',
+            deepLink: '/photos/asset/$photoId',
+          ),
+        ],
+      );
+      await mount(host);
+
+      open(3, photoId);
+      await settle();
+
+      expect(reply('{"id":3}'), contains('"unsupported"'));
+      expect(navigations, isEmpty);
+      expect(routes(), isEmpty);
+      expect(host.state, ModuleWebViewState.mounted);
+    });
+
+    test('a_deep_link_that_climbs_out_of_the_module_is_refused', () async {
+      final host = make(
+        resolve: (ids) async => [
+          const ObjectRef(
+            id: fileId,
+            type: 'files/folder',
+            deepLink: '/files/../photos/asset/x',
+          ),
+        ],
+      );
+      await mount(host);
+
+      open(3, fileId);
+      await settle();
+
+      expect(reply('{"id":3}'), contains('"failed"'));
+      expect(navigations, isEmpty);
+      expect(routes(), isEmpty);
+    });
+
+    test('a_handler_route_in_another_module_is_refused', () async {
+      manifest = manifestFor(
+        openWith: [
+          {'mime': '*/*', 'route': '/photos/asset/{id}'},
+        ],
+      );
+      final host = make(resolve: (ids) async => [file()]);
+      await mount(host);
+
+      open(3, fileId);
+      await settle();
+
+      expect(reply('{"id":3}'), contains('"failed"'));
+      expect(navigations, isEmpty);
+      expect(routes(), isEmpty);
+    });
+
+    test('malformed_requests_never_reach_the_lookup', () async {
+      final asked = <List<String>>[];
+      final host = make(
+        resolve: (ids) async {
+          asked.add(ids);
+          return [file()];
+        },
+      );
+      await mount(host);
+
+      var id = 3;
+      for (final object in <Object?>[
+        null,
+        7,
+        '',
+        'not-an-id',
+        'stube:files:file',
+        'stube:files:file:${'x' * 300}',
+        '/files/file/$fileId',
+        {'type': 'files/file'},
+        {'id': 7},
+        [fileId],
+      ]) {
+        open(id, object);
+        await settle();
+        expect(
+          reply('{"id":$id}'),
+          contains('"invalid-argument"'),
+          reason: '$object',
+        );
+        id++;
+      }
+
+      expect(asked, isEmpty);
+      expect(navigations, isEmpty);
+      expect(routes(), isEmpty);
+    });
+
+    test('an_open_before_the_module_mounted_is_refused', () async {
+      final asked = <List<String>>[];
+      final host = make(
+        resolve: (ids) async {
+          asked.add(ids);
+          return [file()];
+        },
+      );
+      await host.open();
+      await settle();
+
+      open(1, fileId);
+      await settle();
+
+      expect(reply('{"id":1}'), contains('"out-of-order"'));
+      expect(asked, isEmpty);
+      expect(navigations, isEmpty);
+    });
+
+    test('an_open_without_a_resolver_answers_unavailable', () async {
+      final host = make();
+      await mount(host);
+
+      open(3, fileId);
+      await settle();
+
+      expect(reply('{"id":3}'), contains('"unavailable"'));
+      expect(host.unavailableServices, {'objects.open': 1});
+      expect(navigations, isEmpty);
+    });
+
+    test('a_lookup_that_ends_after_the_session_ended_opens_nothing', () async {
+      final answer = Completer<List<ObjectRef>>();
+      final host = make(resolve: (ids) => answer.future);
+      await mount(host);
+
+      open(3, fileId);
+      await settle();
+      await handoff.end();
+      await settle();
+      answer.complete([file()]);
+      await settle();
+
+      expect(host.state, ModuleWebViewState.ended);
+      expect(navigations, isEmpty);
+      expect(routes(), isEmpty);
+    });
+
+    test('a_lookup_that_ends_after_dispose_opens_nothing', () async {
+      final answer = Completer<List<ObjectRef>>();
+      final host = make(resolve: (ids) => answer.future);
+      await mount(host);
+
+      open(3, fileId);
+      await settle();
+      host.dispose();
+      answer.complete([file()]);
+      await settle();
+
+      expect(navigations, isEmpty);
+      expect(routes(), isEmpty);
+    });
+  });
+
+  group('objects.save', () {
+    const fileId = 'stube:files:file:0190aa00-0000-7000-8000-000000000003';
+
+    void saveRequest(int id, Object? object) => post({
+      'id': id,
+      'method': 'objects.save',
+      'args': {'object': object},
+    });
+
+    test('a_save_takes_only_the_id', () async {
+      final asked = <String>[];
+      final host = make(
+        save: (id) async {
+          asked.add(id);
+          return true;
+        },
+      );
+      await mount(host);
+
+      saveRequest(3, {
+        'id': fileId,
+        'title': 'passwd',
+        'url': 'https://evil.test/x',
+        'path': '/etc/passwd',
+        'bytes': 'AAAA',
+      });
+      await settle();
+
+      expect(asked, [fileId]);
+      expect(
+        reply('{"id":3}'),
+        'window.__stubeBridgeReply(3, {"result":{"saved":true}})',
+      );
+      expect(host.unavailableServices, isEmpty);
+    });
+
+    test('a_cancelled_save_resolves_false', () async {
+      final host = make(save: (id) async => false);
+      await mount(host);
+
+      saveRequest(3, fileId);
+      await settle();
+
+      expect(
+        reply('{"id":3}'),
+        'window.__stubeBridgeReply(3, {"result":{"saved":false}})',
+      );
+    });
+
+    test('malformed_saves_never_reach_the_handler', () async {
+      final asked = <String>[];
+      final host = make(
+        save: (id) async {
+          asked.add(id);
+          return true;
+        },
+      );
+      await mount(host);
+
+      final bad = <Object?>[
+        null,
+        7,
+        'https://evil.test/x',
+        '/etc/passwd',
+        '../files/x',
+        'stube:files:file:',
+        '${fileId}x' * 40,
+        {'url': fileId},
+        [fileId],
+      ];
+      for (var i = 0; i < bad.length; i++) {
+        saveRequest(10 + i, bad[i]);
+      }
+      await settle();
+
+      expect(asked, isEmpty);
+      for (var i = 0; i < bad.length; i++) {
+        expect(reply('{"id":${10 + i}}'), contains('"invalid-argument"'));
+      }
+    });
+
+    test('a_save_before_mount_is_refused', () async {
+      final asked = <String>[];
+      final host = make(
+        save: (id) async {
+          asked.add(id);
+          return true;
+        },
+      );
+      await host.open();
+      await settle();
+
+      saveRequest(1, fileId);
+      await settle();
+
+      expect(reply('{"id":1}'), contains('"out-of-order"'));
+      expect(asked, isEmpty);
+    });
+
+    test('a_save_without_a_handler_answers_unavailable', () async {
+      final host = make();
+      await mount(host);
+
+      saveRequest(3, fileId);
+      await settle();
+
+      expect(reply('{"id":3}'), contains('"unavailable"'));
+      expect(host.unavailableServices, {'objects.save': 1});
+    });
+
+    test('a_refused_save_answers_without_its_detail', () async {
+      final failures = <Object>[
+        const ObjectNotFound(fileId),
+        const ObjectNotSavable(fileId),
+        StateError('secret path /private/var/x'),
+      ];
+      final host = make(save: (id) async => throw failures.removeAt(0));
+      await mount(host);
+
+      for (var i = 0; i < 3; i++) {
+        saveRequest(10 + i, fileId);
+        await settle();
+      }
+
+      expect(reply('{"id":10}'), contains('"not-found"'));
+      expect(reply('{"id":11}'), contains('"unsupported"'));
+      expect(reply('{"id":12}'), contains('"failed"'));
+      expect(reply('{"id":12}'), isNot(contains('secret')));
+    });
+
+    test('a_second_save_while_one_is_open_is_refused', () async {
+      final answer = Completer<bool>();
+      final asked = <String>[];
+      final host = make(
+        save: (id) {
+          asked.add(id);
+          return answer.future;
+        },
+      );
+      await mount(host);
+
+      saveRequest(3, fileId);
+      saveRequest(4, fileId);
+      await settle();
+      expect(reply('{"id":4}'), contains('"busy"'));
+      answer.complete(true);
+      await settle();
+      saveRequest(5, fileId);
+      await settle();
+
+      expect(asked, [fileId, fileId]);
+      expect(reply('{"id":3}'), contains('"saved":true'));
+    });
+
+    test(
+      'a_save_that_ends_after_the_session_ended_tells_the_page_nothing',
+      () async {
+        final answer = Completer<bool>();
+        final host = make(save: (id) => answer.future);
+        await mount(host);
+
+        saveRequest(3, fileId);
+        await settle();
+        await handoff.end();
+        await settle();
+        answer.complete(true);
+        await settle();
+
+        expect(host.state, ModuleWebViewState.ended);
+        expect(
+          page.scripts.where(
+            (s) => s.startsWith('window.__stubeBridgeReply(3,'),
+          ),
+          isEmpty,
+        );
+      },
+    );
+
+    test('a_save_asked_after_dispose_reaches_nothing', () async {
+      final asked = <String>[];
+      final host = make(
+        save: (id) async {
+          asked.add(id);
+          return true;
+        },
+      );
+      await mount(host);
+      host.dispose();
+
+      saveRequest(3, fileId);
+      await settle();
+
+      expect(asked, isEmpty);
+    });
+  });
+
+  test('bridge_progress_reaches_the_sink_with_a_valid_state', () async {
+    final sink = _Sink();
+    final host = make(progress: sink);
+    await mount(host);
+
+    // The bytes the real Files bundle posts (web/e2e/files.test.ts).
+    post({
+      'id': 3,
+      'method': 'progress',
+      'args': {
+        'taskId': 'files-upload',
+        'state': {
+          'label': 'Uploading 2 files',
+          'done': 2097152,
+          'total': 4194304,
+        },
+      },
+    });
+    post({
+      'id': 4,
+      'method': 'progress',
+      'args': {
+        'taskId': 'files-upload',
+        'state': {
+          'label': 'Uploading 2 files',
+          'done': 4194304,
+          'total': 4194304,
+        },
+      },
+    });
+    post({
+      'id': 5,
+      'method': 'progress',
+      'args': {'taskId': 'files-upload', 'state': null},
+    });
+    // A whole number a JSON number may carry as a double, and an unknown size.
+    post({
+      'id': 6,
+      'method': 'progress',
+      'args': {
+        'taskId': 'scan',
+        'state': {'label': 'Scanning', 'done': 3.0, 'total': null},
+      },
+    });
+    await settle();
+
+    expect(sink.calls, [
+      'files-upload Uploading 2 files 2097152/4194304',
+      'files-upload Uploading 2 files 4194304/4194304',
+      'files-upload null',
+      'scan Scanning 3/null',
+    ]);
+    for (var id = 3; id <= 6; id++) {
+      expect(reply('{"id":$id}'), contains('"result":null'), reason: '$id');
+    }
+    expect(host.unavailableServices, isEmpty);
+  });
+
+  test('malformed_progress_is_refused_and_reaches_no_row', () async {
+    final sink = _Sink();
+    final host = make(progress: sink);
+    await mount(host);
+
+    Map<String, Object?> state(Object? done, Object? total) => {
+      'taskId': 't',
+      'state': {'label': 'Uploading', 'done': done, 'total': total},
+    };
+    final bad = <Map<String, Object?>>[
+      {'taskId': '', 'state': null},
+      {'taskId': 'x' * 129, 'state': null},
+      {'taskId': 7, 'state': null},
+      {'state': null},
+      {'taskId': 't'},
+      {'taskId': 't', 'state': 'half'},
+      {'taskId': 't', 'state': <Object?>[]},
+      {
+        'taskId': 't',
+        'state': {'label': '', 'done': 1, 'total': 2},
+      },
+      {
+        'taskId': 't',
+        'state': {'label': '  ', 'done': 1, 'total': 2},
+      },
+      {
+        'taskId': 't',
+        'state': {'label': 'x' * 201, 'done': 1, 'total': 2},
+      },
+      {
+        'taskId': 't',
+        'state': {'done': 1, 'total': 2},
+      },
+      state(-1, 2),
+      state(0.5, 2),
+      state('1', 2),
+      state(null, 2),
+      state(1, -2),
+      state(1, 2.5),
+      state(1, '2'),
+      state(1e300, 2),
+    ];
+    for (var i = 0; i < bad.length; i++) {
+      post({'id': 100 + i, 'method': 'progress', 'args': bad[i]});
+    }
+    await settle();
+
+    expect(sink.calls, isEmpty);
+    for (var i = 0; i < bad.length; i++) {
+      expect(
+        reply('{"id":${100 + i}}'),
+        contains('"invalid-argument"'),
+        reason: '${bad[i]}',
+      );
+    }
+    expect(host.unavailableServices, isEmpty);
+  });
+
+  test('a_page_cannot_run_more_than_sixteen_tasks', () async {
+    final sink = _Sink();
+    final host = make(progress: sink);
+    await mount(host);
+
+    for (var i = 0; i < 17; i++) {
+      post({
+        'id': 100 + i,
+        'method': 'progress',
+        'args': {
+          'taskId': 'task-$i',
+          'state': {'label': 'Task $i', 'done': 1, 'total': 9},
+        },
+      });
+    }
+    // A running task still updates, and a task that ended makes room.
+    post({
+      'id': 200,
+      'method': 'progress',
+      'args': {
+        'taskId': 'task-3',
+        'state': {'label': 'Task 3', 'done': 2, 'total': 9},
+      },
+    });
+    post({
+      'id': 201,
+      'method': 'progress',
+      'args': {'taskId': 'task-4', 'state': null},
+    });
+    post({
+      'id': 202,
+      'method': 'progress',
+      'args': {
+        'taskId': 'task-16',
+        'state': {'label': 'Task 16', 'done': 1, 'total': 9},
+      },
+    });
+    await settle();
+
+    expect(reply('{"id":116}'), contains('"invalid-argument"'));
+    expect(reply('{"id":200}'), contains('"result":null'));
+    expect(reply('{"id":202}'), contains('"result":null'));
+    expect(sink.calls.where((c) => c.startsWith('task-16')), hasLength(1));
+    expect(sink.calls, hasLength(19));
+  });
+
+  test('progress_before_the_session_is_checked_is_out_of_order', () async {
+    final sink = _Sink();
+    final host = make(progress: sink);
+    await host.open();
+    await settle();
+
+    post({
+      'id': 1,
+      'method': 'progress',
+      'args': {
+        'taskId': 't',
+        'state': {'label': 'Uploading', 'done': 1, 'total': 2},
+      },
+    });
+    await settle();
+
+    expect(sink.calls, isEmpty);
+    expect(reply('{"id":1}'), contains('"out-of-order"'));
+  });
+
+  test('progress_without_a_sink_answers_unavailable', () async {
+    final host = make();
+    await mount(host);
+
+    post({
+      'id': 3,
+      'method': 'progress',
+      'args': {
+        'taskId': 'files-upload',
+        'state': {'label': 'Uploading', 'done': 1, 'total': 2},
+      },
+    });
+    await settle();
+
+    expect(reply('{"id":3}'), contains('"unavailable"'));
+    expect(host.unavailableServices, {'progress': 1});
+  });
+
+  test('a_page_that_ends_leaves_no_rows', () async {
+    final store = ModuleProgressStore(householdId: fixtureHouseholdId);
+    addTearDown(store.dispose);
+    final host = make(
+      mountTimeout: const Duration(milliseconds: 20),
+      progress: store.openSource(
+        moduleId: 'files',
+        householdId: fixtureHouseholdId,
+      ),
+    );
+    await host.open();
+    await settle();
+    await verifySession();
+    const upload = {
+      'taskId': 'files-upload',
+      'state': {'label': 'Uploading 1 file', 'done': 1, 'total': 4},
+    };
+    post({'id': 3, 'method': 'progress', 'args': upload});
+    await settle();
+    expect(store.entries.map((e) => e.label), ['Uploading 1 file']);
+
+    // The page never mounts: the host fails and its page's rows go.
+    await Future<void>.delayed(const Duration(milliseconds: 60));
+    expect(host.state, ModuleWebViewState.failed);
+    expect(store.entries, isEmpty);
+
+    // The new page reports again; starting yet another page ends that row too.
+    await host.retry();
+    await settle();
+    await verifySession();
+    post({'id': 3, 'method': 'progress', 'args': upload});
+    await settle();
+    expect(store.entries, hasLength(1));
+    await Future<void>.delayed(const Duration(milliseconds: 60));
+    expect(store.entries, isEmpty);
+
+    // A disposed host closes its sink: nothing arrives late.
+    await host.retry();
+    await settle();
+    await verifySession();
+    post({'id': 3, 'method': 'progress', 'args': upload});
+    await settle();
+    expect(store.entries, hasLength(1));
+    host.dispose();
+    expect(store.entries, isEmpty);
+    post({'id': 4, 'method': 'progress', 'args': upload});
+    await settle();
+    expect(store.entries, isEmpty);
   });
 
   test('window_members_with_a_callback_reach_it', () async {
@@ -412,6 +1594,9 @@ void main() {
   test('unreadable_manifest_fails_without_loading_a_page', () async {
     final host = ModuleWebViewHost(
       moduleId: 'files',
+      expectedAccountId: fixtureAccountId,
+      expectedHouseholdId: fixtureHouseholdId,
+      openExternal: (_) async {},
       origin: origin,
       controller: controller,
       handoff: handoff,
@@ -431,6 +1616,9 @@ void main() {
   test('manifest_the_server_refuses_ends_the_web_session', () async {
     final host = ModuleWebViewHost(
       moduleId: 'files',
+      expectedAccountId: fixtureAccountId,
+      expectedHouseholdId: fixtureHouseholdId,
+      openExternal: (_) async {},
       origin: origin,
       controller: controller,
       handoff: handoff,
@@ -459,4 +1647,21 @@ class _Cookies implements WebviewCookieStore {
 
   @override
   Future<void> clear() async => clears++;
+}
+
+final class _Sink implements ModuleProgressSink {
+  final calls = <String>[];
+
+  @override
+  void report(String taskId, TaskProgress? state) => calls.add(
+    state == null
+        ? '$taskId null'
+        : '$taskId ${state.label} ${state.done}/${state.total}',
+  );
+
+  @override
+  void clear() {}
+
+  @override
+  void close() {}
 }

@@ -56,6 +56,22 @@ browser could show it; nothing opens then.
 `appRoute('photos', '/asset/x')` is `/app/photos/asset/x`, and `modulePath` maps
 it back. `appRoute` refuses paths with empty or dot segments.
 
+## Saving a file
+
+`ObjectSaver` backs `ctx.objects.save` (web contract 1.2.0). The page gives a
+global id; the saver looks it up (`files/file` only), reads the content with the
+account session into a scratch directory the `SaveDialog` provides, checks the
+mount is still current, shows the dialog and deletes the directory after every
+outcome. Cancel answers `saved: false`. `ModuleWebViewHost(saveObject:)` takes
+`saver.save`; without it the page's call answers `unavailable`.
+
+Not covered by tests, so check by hand on a device before a release: on Android the
+create-document sheet offers the file's name and writes to a chosen provider (Drive,
+Downloads); on iOS the document picker's export sheet saves to Files; a file larger
+than the free cache space fails with the "could not be downloaded" toast and leaves
+no cache file; backgrounding the app while the sheet is open keeps or cancels it
+without a crash.
+
 ## Signing a webview in
 
 `ModuleWebViewHandoff` (`package:stube_module/webview_handoff.dart`, deliberately
@@ -99,35 +115,255 @@ method. `ctx.api` is same-origin only and adds the CSRF header and an
 
 `ModuleWebViewHost` (`package:stube_module/module_web_view.dart`, outside the
 main barrel like the handoff) follows a `ModuleWebViewHandoff` on one
-`WebViewController`:
+`WebViewController`. It is opened for one account and household:
+
+```dart
+final controller = WebViewController();
+final handoff = ModuleWebViewHandoff(
+  origin: server, codes: handoffClient, controller: controller,
+  cookies: const PlatformWebviewCookieStore(),
+);
+final host = ModuleWebViewHost(
+  moduleId: 'files',
+  expectedAccountId: session.record.accountId, // stube:core:account:<uuid>
+  expectedHouseholdId: session.tokens.household!, // stube:core:household:<uuid>
+  origin: server,
+  controller: controller,
+  handoff: handoff,
+  readManifest: UiManifestClient.forSession(session, httpClient: http, isCurrent: isCurrent).read,
+  assets: await HostPageAssets.load(),
+  onNavigate: (path, {required replace}) => /* record /app/files$path */,
+  openExternal: (uri) => launchUrl(uri, mode: LaunchMode.externalApplication),
+);
+await host.open();
+// In the tree: ModuleWebViewHostView(host: host, controller: controller,
+//   statusBuilder: (context, state, failureCode, retry) => /* the app's own status */)
+```
 
 1. `open()` starts the handoff. Once it is `ready` the host reads the manifest
-   (`UiManifestClient`, the app's bearer, never given to the page), refuses a
-   module the session may not read, one without a bundle and one whose contract
-   range the bridge does not satisfy (`needsNewerApp`), renders the host page and
-   loads it with `<public_url>/` as base URL.
-2. The page reports `ready` (`mounted`) or `failed`; 30 s of silence is
-   `failed` (`timeout`). A 401 `urn:stube:problem:unauthenticated` to the
-   module's `ctx.api` ends the web session through the handoff.
-3. The host installs its own navigation delegate: only the page's own load and
-   `about:blank` pass, so links, downloads and other origins do nothing until
-   task 24.3 routes them.
-4. `ModuleBridge` answers the page's messages. `navigate` and the `window`
-   members reach the callbacks you pass; `events.subscribe`, `objects.*`,
-   `openModule`, `dnd.offer`, `progress`, `toast` and `background.*` answer
-   `unavailable` and are counted in `unavailableServices`.
+   (`UiManifestClient`, the app's bearer, never given to the page) and
+   `ModuleMountPlan` maps it: `household.id`, `import_map.imports`, the module's
+   `version`, `authorized` and `bundle.entry`, `css` and `contract`. It refuses a
+   manifest for another household, a module the session may not read
+   (`forbidden`), one without a bundle (`noBundle`) and one whose contract range
+   the bridge does not satisfy (`needsNewerApp`); otherwise it renders the host
+   page and loads it with `<public_url>/` as base URL.
+2. Before the page imports the bundle it posts `session.verify` with the
+   `account_id` and `household_id` of `GET /bff/session` (global IDs, as the
+   server serializes them). The app answers `{verified: true}` only when both are
+   the expected ones, once per page. Anything else (another account or household,
+   no answer, a page that skips it) mounts nothing: a mismatch ends the web
+   session (cookies cleared, page blank) and fails with `session-mismatch`.
+3. The page reports `ready` (`mounted`, accepted only after the verdict) or
+   `failed`; 30 s of silence is `failed` (`timeout`). A page that did not mount
+   is blanked. A 401 `urn:stube:problem:unauthenticated` to the module's
+   `ctx.api`, or one the Android webview reports for the server's origin, ends
+   the web session through the handoff (`signInRequired`).
+4. Navigation goes through `ModuleWebViewNavigation`: the page's own load and
+   `about:blank` load; other origins and `/login`, `/oauth/`, `/account/` and
+   `/bff/login` go to `openExternal` as a bare URL; same-origin pages, subframes,
+   other schemes and the handoff are refused, so nothing replaces the module.
+5. `ModuleBridge` answers the page's messages. `navigate` and the `window`
+   members reach the callbacks you pass; `events.subscribe`,
+   `openModule`, `dnd.offer` and `background.*` answer
+   `unavailable` and are counted in `unavailableServices`, as do `progress` without a sink, `toast` until
+   you pass `onToast` and `objects.open` until you pass `resolveObjects`
+   (below). `objects.resolve` stays `unavailable`. Nothing pretends they
+   worked.
+6. `retry()` after `failed` or `signInRequired` takes a new handoff code, reads
+   the manifest again and loads a new page; late replies and messages of the
+   page it replaces are dropped. `ModuleWebViewHostView` shows the webview with
+   the app's `statusBuilder` over it until the module mounted, and passes `retry`
+   only in those two states.
 
-One host serves one handoff and one controller: after `ended` or a sign-in the
-app builds new ones.
+`ctx.toast` shows the person what a module did or could not do. Pass the app's
+messenger to the shared notice (`stube_ui`):
 
-Test it in headless Chromium from the repository root:
-`pnpm exec vitest run --project module-host-page`.
+```dart
+ModuleWebViewHost(
+  // ...
+  onToast: (message, kind) => showStubeToast(
+    messengerKey.currentState!, // MaterialApp(scaffoldMessengerKey: messengerKey)
+    message,
+    kind: StubeToastKind.values.byName(kind.name),
+  ),
+)
+```
+
+A toast's `action` cannot cross the bridge, so none is shown. A message that is
+empty or longer than 500 characters, or a kind other than `info`, `success` and
+`error`, is refused with `invalid-argument` and never reaches `onToast`.
+
+`ctx.objects.open` shows an object in the module that asked, so a person can
+open a file from a folder and come back to it. Pass the lookup of the visible
+objects:
+
+```dart
+ModuleWebViewHost(
+  // ...
+  // POST /objects/resolve, bound to the session and its household:
+  resolveObjects: sessionObjectResolver(
+    session,
+    httpClient: httpClient,
+    isCurrent: () => mountIsLive,
+    onAuthenticationFailure: endAccount,
+  ),
+)
+```
+
+The page's request is only an id: a reference, media type, deep link or window
+request it adds is ignored, and the server decides what the object is. The
+host chooses among its own manifest entry's `open_with` handlers and deep links
+(never another module's, whatever matches more closely), then moves the page as
+`routeChanged` does and calls `onNavigate` with the route, so the app's back
+stack holds the folder and then the file. The app's back gesture calls
+`host.routeChanged(path)` with the previous route, which shows the folder again.
+Refusals reject the page's call and open nothing: `not-found` for an object
+the household cannot see, `unsupported` for one another module shows (the app's
+router opens those, mobile-apps task 24.3), `out-of-order` before the module
+mounted, `invalid-argument` for something that is not a global id, and
+`failed`, without the lookup's detail, for anything else. A lookup that answers
+after the session ended, the household changed or the host was disposed opens
+nothing.
+
+`ctx.progress` shows a running task, such as a Files upload, in the app, so the
+person sees it while using any other destination. Three parts, none of which
+belongs to one view:
+
+- `ModuleProgressStore(householdId:)` holds one household's rows. Create it with
+  the signed-in household, above every module page, and `dispose()` it when the
+  household changes and on sign-out. It refuses a source for another household.
+- `ModuleWebViewHost(progress: store.openSource(moduleId:, householdId:))` feeds
+  it. Give every host its own source. The host clears the source whenever its
+  page ends (failure, retry, `ended`) and closes it in `dispose()`, so a destroyed
+  webview leaves no row and a late message changes nothing.
+- `StubeProgressTray` (`stube_ui`) draws the rows with `StubeProgressRow`; a
+  screen reader reads each as its label and a percentage, or the label alone
+  while the size is unknown.
+
+```dart
+// In the signed-in shell's state, beside the hosts (not in a module's page):
+final store = ModuleProgressStore(householdId: household.id);
+// Per Files host:
+ModuleWebViewHost(
+  // ...
+  progress: store.openSource(moduleId: 'files', householdId: household.id),
+)
+// Above the navigation bar, outside the page that switches with the tabs
+// (`StubeScaffold(aboveNavigation: …)` is that place):
+ListenableBuilder(
+  listenable: store,
+  builder: (context, _) => StubeProgressTray(
+    rows: [
+      for (final entry in store.entries)
+        StubeProgressRow(
+          key: ValueKey((entry.moduleId, entry.taskId)),
+          label: entry.label,
+          done: entry.done,
+          total: entry.total,
+        ),
+    ],
+  ),
+)
+```
+
+A row ends when the module reports `null`, when `total` is above zero and `done`
+reaches it, or when its page ends. The bridge answers `invalid-argument`, and
+shows nothing, for a task id that is empty or longer than 128 characters, a
+label that is empty or longer than 200, a `done` or `total` that is not a whole
+non-negative number, or a seventeenth task at once; a report before the session
+check is `out-of-order`; with no `progress` sink it answers `unavailable`.
+`test/module_progress_tray_test.dart` is this composition under test, and General's `ModuleShell` is it in the app (`apps/general/test/files_tab_test.dart`).
+
+One host serves one account and household: after `ended`, or when either
+changes, the app builds a new controller, handoff and host and calls
+`dispose()` on the old ones. General wires all of this for Files
+(`clients/apps/general/lib/modules/web_module_mount.dart`, task 25.5); its
+toast needs `ModuleWebViewHost.onToast` and `showStubeToast` (task 24.3b.1). Left
+open: the services above, mounting a `backgrounds` entry, and the session
+cookie and gateway CSRF behaviour on a device.
+
+Test it in headless Chromium from the repository root (`make web` builds the
+shell and the Files bundle first):
+
+- `pnpm exec vitest run --project module-host-page` drives `host.js` with a fake
+  channel.
+- `pnpm exec vitest run --project module-host-page-e2e` renders the page with the
+  real shell import map and the real built Files bundle, serves them with
+  synthetic household data and the gateway's CSRF rule from a local server, and
+  loads the page in Chromium with the policy enforced. `test/fixtures/host_page.golden.html`
+  keeps that renderer equal to `HostPage.render` (`UPDATE_GOLDEN=1 flutter test
+  test/host_page_test.dart` rewrites it).
+
+## Knowing a module takes completed uploads
+
+Web contract 1.3.0 adds `Intent.uploads` to a `share` intent: claims on files the
+app already uploaded, so a module need not receive the bytes again (mobile-apps
+amendment A17). Each claim is `{name, type, blake3, size, claimExpiresAt}` (an
+ISO 8601 UTC instant) and nothing else: no upload id, path, URI or byte. `files`
+stays for browser hosts. The webview host delivers `uploads` (task 24.3b.11).
+
+`ModuleHostRegistry(nativeModules).acceptsUploads(
+manifest, moduleId, path)` is true only for an authorized module that the app
+hosts on the web, whose bundle range starts at `^1.3` (a bundle that reads the
+claims says so) and whose manifest lists `/<moduleId><path>` as a share target
+route, such as `/files/save` for `/save`. A compiled-in native module takes none.
+Ask it, with the manifest of the active household, before anything is copied,
+hashed or uploaded.
+
+## Handing completed uploads to a module
+
+Only after `acceptsUploads` (above) is true should the app upload.
+
+**Hand them over.** Give the host what was uploaded:
+
+```dart
+final host = ModuleWebViewHost(
+  /* as above */
+  route: '/save',
+  uploads: UploadsHandoff(
+    accountId: session.record.accountId,       // who uploaded
+    householdId: session.tokens.household!,    // where
+    moduleId: 'files',
+    path: '/save',                             // the route the page opens at
+    claims: [UploadClaim(name: 'a.pdf', type: 'application/pdf',
+        blake3: hex, size: n, claimExpiresAt: expiresUtc)],
+  ),
+);
+```
+
+1. Before it renders a page the host checks that the handoff's module, account,
+   household and path are the host's own, that there is at least one claim and
+   that the bundle declares `^1.3` or later. Otherwise it drops the claims and
+   fails with `uploads-denied`; no page loads.
+2. The page's configuration carries only `intent: {kind: "share", uploads:
+   "pending"}`, never a claim. After `session.verify` and before the bundle is
+   imported, the page posts `uploads.take`. The app answers `{uploads: [...]}`
+   once, per page, only after the session verified and before `ready`.
+3. At that first ask the host forgets the claims, whatever it answers. A claim
+   that lapses within 30 s (`uploadClaimMargin`) of the ask makes the whole share
+   `stale`: the answer is `stale` and the page fails with `uploads-stale`; any
+   other refusal is `denied` and the page fails with `uploads-denied`. The page
+   hands the module a frozen copy of the five fields.
+4. Nothing replays them. A `retry()` before the ask offers them again; after it
+   the new page has no marker and `uploads.take` answers `denied`. A route other
+   than the handoff's path, reached by `routeChanged`, `ctx.navigate` or
+   `objects.open`, forgets them. `uploadsPending` says they still wait and
+   `uploadsDelivered` that a page took them: a share the person still wants after
+   a failure is a new share.
+5. Claims are not logged, not in a URL or the page, and print as counts
+   (`UploadClaim(size: n)`).
+
+The bundle that receives them (Files `/save`) reads `ctx.intent.uploads` and
+declares `^1.3`; the server consumes a claim with `POST /files {blob}`.
 
 ## Confining a signed-in webview
 
 `ModuleWebViewNavigation` (`package:stube_module/webview_navigation.dart`, also
 outside the main barrel; mobile-apps task 24.3a) puts a navigation delegate on
-the controller once the handoff is `ready`:
+the controller once the handoff is `ready`. `ModuleWebViewHost` uses it for the
+page it loads (with `ownPage`, see above); on its own it serves a webview that
+follows the server's pages:
 
 ```dart
 await handoff.start();

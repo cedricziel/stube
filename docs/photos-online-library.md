@@ -43,6 +43,7 @@ Tap a photo to open a still preview. Videos do not open. The viewer loads screen
 - The label between them says where you are, for example **Photo 3 of 7**. It is shown only when the month has more than one photo.
 - Swipe left for the next photo and right for the previous one. A swipe moves only while the photo is not zoomed.
 - Pinch or double-tap to zoom, up to 2x. Drag to pan while zoomed. Double-tap again to go back to 1x.
+- With a keyboard, focus the photo and press Enter or Space to zoom to 2x. Press either key again to reset. With a screen reader, activate the photo to toggle zoom.
 - **Reset zoom** appears beside Next only while the photo is zoomed, and goes away at 1x. At 1x there is no Reset.
 
 On a 320 dp wide, short screen the controls keep the same size and stay inside the screen:
@@ -56,7 +57,40 @@ To leave the preview, use **Back to Library**, your system Back, or Escape on a 
 
 If the photo you are looking at is no longer available to you, or your session or account changes, the preview closes by itself. The Library then puts keyboard focus on a safe place, the month heading or the Library itself, and does not go back to that photo's tile.
 
-There is no sharing, selection, original download, video playback or next and previous photo across months. The preview is not stored; it is dropped when you go back, and the months you already loaded stay on screen without being requested again.
+### Send a copy
+
+**Send copy** in the top bar hands the original file of the photo to your phone's share sheet, so you can pass it to an app or a person you pick there. Before anything is requested, the app tells you that the original can include where and when the photo was taken, and that nothing is sent until you choose where to send it. **Choose where to send** then fetches the original, unchanged and with its metadata, and opens the share sheet. **Cancel** stops it at any point.
+
+- The app makes no link and sends nothing to anyone itself. What happens next is up to the app or person you pick in the share sheet.
+- If the original is not available to you, or the download fails, nothing is shared and the app says so. It never sends the smaller preview instead.
+- The app does not claim a copy was sent. On some phones the share sheet does not report whether you picked a destination, and then the app says nothing. It only says something when no copy could be prepared.
+- The copy lives in a temporary file that the app deletes when the share sheet closes, when you cancel or leave the photo, when your account changes, or when the download or the file write fails. Cancelling does not wait for a download that has stopped responding. Android's share sheet keeps its own cached copy until the next share; before the next send the app removes its own copies that are older than an hour, named like `Photo.jpg`, and leaves every other file in that cache alone. It never follows a shortcut (symbolic link) out of its own folders.
+- The file is named `Photo` with an ending that matches the photo's type, not its original file name.
+
+### Send a copy without metadata (JPEG only)
+
+In the question before **Choose where to send**, the switch **Remove metadata (JPEG only)** is off. Off, the original goes out exactly as it is. On, the app sends a rewritten copy of the photo instead.
+
+- **Removed:** where and when the photo was taken, who took it, the camera and its settings, and any caption or rating.
+- **Kept:** the picture itself, unchanged (it is not recompressed or resized), and its orientation, so it is not turned. A standard colour profile is kept when the photo has one.
+- **Not hidden:** anything you can see in the picture, such as places, signs or people. The copy also keeps the pattern that the camera's sensor leaves in the image.
+- **Supported JPEG photos only.** For a photo of any other type, such as HEIC (the default format on many iPhones), nothing is sent and the app says so. The same goes for a JPEG the app cannot rewrite with certainty. Many recent phone photos are in that group: they carry extra pictures or data after the image, such as a motion clip, a depth map or an HDR gain map, or a colour profile the app does not know. The app would have to copy that data unread, so it refuses instead. It never sends the original in its place; you can turn the switch off and send the original yourself.
+- **Colour profiles.** The app keeps a colour profile only when it is exactly one of a short list of standard sRGB, Display P3 and Adobe RGB profiles that were read tag by tag and hold no personal or device data. A profile's optional ID field is dropped, which does not change the colours. Any other profile means the photo is refused.
+- The app checks the rewritten file and deletes the downloaded original before the share sheet opens. The choice is not remembered: the switch is off every time.
+- **Save to device**, backup and import are not affected.
+
+### Save to device
+
+**Save to device**, next to Send copy, adds the original file of the photo to the Photos library on your phone. It asks first, saying that the original can include where and when the photo was taken. **Save to device** in that question fetches the original, unchanged and with its metadata, and adds it; nothing is sent to anyone and no link is made.
+
+- On iOS the first save asks for permission to add photos. The app only adds: it never reads your library for this. If you said no, the app says so and saves nothing; you can allow it later in Settings.
+- Android needs no permission to add a photo.
+- The app does not read your library, so it cannot tell if the photo is already on your phone. It remembers only what it saved in this run, for the account you are signed in with, and then asks again with **Save again**, which adds another copy.
+- If your phone has no room, or cannot store this kind of photo, the app says so and saves nothing. It never saves the smaller preview instead.
+- **Cancel**, leaving the photo or changing the account stops the save and deletes its temporary file, until the app hands the photo to your phone. From then on the bar says it is saving, **Cancel** and a second save are not offered, and the app waits for your phone to answer. The phone stores the whole photo or nothing, so a full disk never leaves half a photo in your library.
+- If your phone does not say whether the photo was saved, the app says so and asks you to check your library; it never claims that nothing was saved in that case.
+
+There is no share link, selection, video playback or next and previous photo across months. The preview is not stored; it is dropped when you go back, and the months you already loaded stay on screen without being requested again.
 
 ## Albums and your account
 

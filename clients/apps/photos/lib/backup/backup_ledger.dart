@@ -2,6 +2,7 @@ import 'package:drift/drift.dart';
 
 import 'account_scope.dart';
 import 'asset_model.dart';
+import 'backup_problem.dart' show StorageScope;
 import 'ledger_database.dart';
 import 'ledger_errors.dart';
 
@@ -9,6 +10,69 @@ export 'account_scope.dart';
 export 'asset_model.dart';
 export 'ledger_database.dart' show AssetRow, DeviceRow, RunRow, ledgerStatuses;
 export 'ledger_errors.dart';
+
+/// The version of a library item and its hashed content that a row stands for: a long upload
+/// carries it and passes it to the writes that end the upload, so a row that was replaced
+/// meanwhile (an edit scanned, the row released and staged again) is refused instead of being
+/// moved on or finished by the old run.
+final class AssetGeneration {
+  /// The generation of a row modified at [modifiedAt] (milliseconds, UTC) whose content has
+  /// [blake3] and [size].
+  const AssetGeneration({
+    required this.modifiedAt,
+    required this.blake3,
+    required this.size,
+  });
+
+  /// `modified_at` of the row.
+  final int modifiedAt;
+
+  /// The fresh hash.
+  final String blake3;
+
+  /// The fresh size.
+  final int size;
+
+  @override
+  bool operator ==(Object other) =>
+      other is AssetGeneration &&
+      other.modifiedAt == modifiedAt &&
+      other.blake3 == blake3 &&
+      other.size == size;
+
+  @override
+  int get hashCode => Object.hash(modifiedAt, blake3, size);
+
+  @override
+  String toString() => 'AssetGeneration';
+}
+
+/// A pause because the server said a store is full (507): which one, and when to look again.
+final class StoragePause {
+  /// A pause for the full storage of [scope] until [recheckAt].
+  const StoragePause(this.scope, this.recheckAt);
+
+  /// The exhausted quota level.
+  final StorageScope scope;
+
+  /// The first moment a scheduled run may try again.
+  final DateTime recheckAt;
+
+  @override
+  String toString() => 'StoragePause';
+}
+
+/// The generation of a row, or null while it has no fresh hash.
+extension AssetRowGeneration on AssetRow {
+  /// What a long operation on this row must still find when it ends.
+  AssetGeneration? get generation {
+    final hash = blake3;
+    final bytes = size;
+    return hash == null || bytes == null
+        ? null
+        : AssetGeneration(modifiedAt: modifiedAt, blake3: hash, size: bytes);
+  }
+}
 
 /// The device's record of what is backed up (mobile-apps D6), for one
 /// [AccountScope].
@@ -105,6 +169,82 @@ final class BackupLedger {
     )..orderBy([(d) => OrderingTerm.asc(d.createdAt)])).get(),
   );
 
+  /// Records the Files folder of [deviceId] (`stube:files:folder:<uuid>` of
+  /// `Photos/<device name>`), the one folder its backup creates files in. A device the
+  /// ledger does not hold is [LedgerUnknownDevice].
+  ///
+  /// Only while the device has no folder yet: `false`, and nothing written, when another call
+  /// bound one first, so a folder is never swapped under rows that were linked into it.
+  Future<bool> bindRootFolder(String deviceId, String folderId) => _tx(
+    () async {
+      await _requireDevice(deviceId);
+      final bound =
+          await (_db.update(_db.devices)
+                ..where((d) => d.id.equals(deviceId) & d.rootFolderId.isNull()))
+              .write(DevicesCompanion(rootFolderId: Value(folderId)));
+      return bound == 1;
+    },
+  );
+
+  /// Gives [deviceId] the name [name], the one its Files folder is renamed to. A device the
+  /// ledger does not hold is [LedgerUnknownDevice].
+  Future<void> renameDevice(String deviceId, String name) {
+    if (name.trim().isEmpty) throw ArgumentError.value(name, 'name', 'empty');
+    return _tx(() async {
+      await _requireDevice(deviceId);
+      await (_db.update(_db.devices)..where((d) => d.id.equals(deviceId)))
+          .write(DevicesCompanion(name: Value(name)));
+    });
+  }
+
+  /// Points [deviceId] at a new Files folder because the old one, [expectedOld], is gone, and
+  /// drops every link into the old folder: each resource of the device loses its Files entry
+  /// (`file_id`, name, content hash, size), so no later same-content hash can be taken for a
+  /// backup that no longer exists, and the ones that were `done` become `pending` with
+  /// attempts and hash cleared so the next run sends them again. Every other status, an
+  /// upload in progress (URL, key, content) and a `skipped` verdict stay as they are. One
+  /// transaction: the folder and the rows change together or not at all.
+  ///
+  /// Only if the device still names [expectedOld] as its folder: a call that arrives after
+  /// another one already rebound the device changes nothing and returns `null`. Otherwise the
+  /// number of resources made `pending`.
+  Future<int?> replaceRootFolder(
+    String deviceId,
+    String folderId, {
+    required String? expectedOld,
+  }) => _tx(() async {
+    final device = await (_db.select(
+      _db.devices,
+    )..where((d) => d.id.equals(deviceId))).getSingleOrNull();
+    if (device == null) throw const LedgerUnknownDevice();
+    if (device.rootFolderId != expectedOld) return null;
+    await (_db.update(_db.devices)..where((d) => d.id.equals(deviceId))).write(
+      DevicesCompanion(rootFolderId: Value(folderId)),
+    );
+    final mine = _db.update(_db.assets)
+      ..where((a) => a.deviceId.equals(deviceId) & a.status.equals('done'));
+    final requeued = await mine.write(
+      const AssetsCompanion(
+        status: Value('pending'),
+        attempts: Value(0),
+        lastProblem: Value(null),
+        blake3: Value(null),
+        size: Value(null),
+      ),
+    );
+    await (_db.update(
+      _db.assets,
+    )..where((a) => a.deviceId.equals(deviceId))).write(
+      const AssetsCompanion(
+        fileId: Value(null),
+        fileName: Value(null),
+        fileBlake3: Value(null),
+        fileSize: Value(null),
+      ),
+    );
+    return requeued;
+  });
+
   /// Records what a scan of the library saw on [deviceId], newest first.
   ///
   /// A new resource becomes `pending`. A changed `modified_at` makes the
@@ -158,6 +298,7 @@ final class BackupLedger {
             uploadSize: const Value(null),
             attempts: const Value(0),
             lastProblem: const Value(null),
+            retryNotBefore: const Value(null),
           ),
         );
         changed++;
@@ -182,6 +323,21 @@ final class BackupLedger {
     'hashing',
     const AssetsCompanion(blake3: Value(null), size: Value(null)),
   );
+
+  /// `hashing`, `uploading` or `linking` back to `pending` for a resource whose staged copy nobody holds
+  /// any more (a handover that failed, a run that died after [recordHash] and before the copy
+  /// was accepted, or an accepted copy that was lost): the fresh hash and size are dropped, no attempt is counted, and a stored
+  /// upload is kept for [recordHash] to judge. [markHashing] and a new read follow.
+  ///
+  /// With [ifGeneration] the release happens only for that generation of the row; another one
+  /// throws [LedgerRowReplaced] and nothing is written.
+  Future<void> releaseHash(AssetKey key, {AssetGeneration? ifGeneration}) =>
+      _transition(
+        key,
+        'pending',
+        const AssetsCompanion(blake3: Value(null), size: Value(null)),
+        ifGeneration: ifGeneration,
+      );
 
   /// Stores the fresh hash and size of the content read while `hashing`.
   ///
@@ -217,16 +373,26 @@ final class BackupLedger {
 
   /// `hashing` (the server already has the content) or `uploading` to
   /// `linking`.
-  Future<void> markLinking(AssetKey key) =>
-      _transition(key, 'linking', const AssetsCompanion());
+  ///
+  /// With [ifGeneration] only for that generation of the row, else [LedgerRowReplaced].
+  Future<void> markLinking(AssetKey key, {AssetGeneration? ifGeneration}) =>
+      _transition(
+        key,
+        'linking',
+        const AssetsCompanion(),
+        ifGeneration: ifGeneration,
+      );
 
   /// `linking` to `done`, recording the Files entry and the content it holds
   /// (the row's fresh hash), and clearing the upload state and any earlier
   /// problem.
+  ///
+  /// With [ifGeneration] only for that generation of the row, else [LedgerRowReplaced].
   Future<void> markDone(
     AssetKey key, {
     required String fileId,
     required String fileName,
+    AssetGeneration? ifGeneration,
   }) => _transition(
     key,
     'done',
@@ -239,6 +405,7 @@ final class BackupLedger {
       uploadSize: const Value(null),
       lastProblem: const Value(null),
     ),
+    ifGeneration: ifGeneration,
   );
 
   /// `hashing` to `done` for a resource whose fresh hash equals the content its
@@ -278,20 +445,33 @@ final class BackupLedger {
   });
 
   /// Gives up on a resource without failing it, keeping the reason code.
-  Future<void> markSkipped(AssetKey key, {required String problem}) async =>
-      _transition(
-        key,
-        'skipped',
-        AssetsCompanion(lastProblem: Value(requireProblemCode(problem))),
-      );
+  ///
+  /// With [ifGeneration] only for that generation of the row, else [LedgerRowReplaced].
+  Future<void> markSkipped(
+    AssetKey key, {
+    required String problem,
+    AssetGeneration? ifGeneration,
+  }) async => _transition(
+    key,
+    'skipped',
+    AssetsCompanion(lastProblem: Value(requireProblemCode(problem))),
+    ifGeneration: ifGeneration,
+  );
 
   /// Counts an item-level failure with its [problem] code. The resource goes
   /// back to `pending`; the third failure makes it `failed`, which only a
   /// manual retry leaves.
-  Future<void> recordFailure(AssetKey key, {required String problem}) async {
+  ///
+  /// With [ifGeneration] only for that generation of the row, else [LedgerRowReplaced].
+  Future<void> recordFailure(
+    AssetKey key, {
+    required String problem,
+    AssetGeneration? ifGeneration,
+  }) async {
     final code = requireProblemCode(problem);
     return _tx(() async {
       final row = await _require(key);
+      _requireGeneration(row, ifGeneration);
       if (!_inFlight.contains(row.status)) {
         throw LedgerInvalidTransition(from: row.status, to: 'failed');
       }
@@ -302,8 +482,48 @@ final class BackupLedger {
           status: Value(attempts >= maxAttempts ? 'failed' : 'pending'),
           attempts: Value(attempts),
           lastProblem: Value(code),
+          retryNotBefore: const Value(null),
         ),
       );
+    });
+  }
+
+  /// Takes a `linking` row back to `uploading` because the server no longer holds the content
+  /// it was to be linked from: the saved upload (URL, key, content identity) is dropped, the
+  /// hash and size stay, and the attempt is counted under [problem]. The third attempt makes
+  /// the row `failed` instead, which only a manual retry leaves. Returns the status the row
+  /// has now, `uploading` or `failed`.
+  ///
+  /// Any other status is [LedgerInvalidTransition]; with [ifGeneration] only for that
+  /// generation of the row, else [LedgerRowReplaced].
+  Future<String> returnToUpload(
+    AssetKey key, {
+    required String problem,
+    AssetGeneration? ifGeneration,
+  }) async {
+    final code = requireProblemCode(problem);
+    return _tx(() async {
+      final row = await _require(key);
+      _requireGeneration(row, ifGeneration);
+      if (row.status != 'linking') {
+        throw LedgerInvalidTransition(from: row.status, to: 'uploading');
+      }
+      final attempts = row.attempts + 1;
+      final status = attempts >= maxAttempts ? 'failed' : 'uploading';
+      await _update(
+        key,
+        AssetsCompanion(
+          status: Value(status),
+          attempts: Value(attempts),
+          lastProblem: Value(code),
+          uploadUrl: const Value(null),
+          idemKey: const Value(null),
+          uploadBlake3: const Value(null),
+          uploadSize: const Value(null),
+          retryNotBefore: const Value(null),
+        ),
+      );
+      return status;
     });
   }
 
@@ -313,7 +533,8 @@ final class BackupLedger {
   ///
   /// The engine marks a resource `uploading` before it calls the uploader, so
   /// the row must be `uploading`, and [blake3] and [size] must equal its fresh
-  /// hash. Any other status, no fresh hash or a different one throws
+  /// hash; with [ifGeneration] it must also still be that generation ([LedgerRowReplaced]
+  /// otherwise), so a save made for replaced content, even identical bytes, is refused. Any other status, no fresh hash or a different one throws
   /// [LedgerUploadStateMismatch] and writes nothing: a late save never outlives
   /// the content or the step it was made for. [clearUploadState] is allowed in
   /// any status, and reading the state is status-agnostic (the content identity
@@ -324,8 +545,10 @@ final class BackupLedger {
     required int size,
     required String idemKey,
     String? uploadUrl,
+    AssetGeneration? ifGeneration,
   }) => _tx(() async {
     final row = await _require(key);
+    _requireGeneration(row, ifGeneration);
     if (row.status != 'uploading' || row.blake3 != blake3 || row.size != size) {
       throw const LedgerUploadStateMismatch();
     }
@@ -341,9 +564,17 @@ final class BackupLedger {
   });
 
   /// Forgets the stored upload of [key] (URL, key and content identity);
-  /// nothing else changes, and an unknown asset is a no-op.
-  Future<void> clearUploadState(AssetKey key) => _tx(() async {
+  /// nothing else changes, and an unknown asset is a no-op. With [ifGeneration], a row
+  /// that is no longer that generation keeps what it has: the state is not the caller's.
+  Future<void> clearUploadState(
+    AssetKey key, {
+    AssetGeneration? ifGeneration,
+  }) => _tx(() async {
     await _requireDevice(key.deviceId);
+    if (ifGeneration != null) {
+      final row = await _byKey(key).getSingleOrNull();
+      if (row == null || row.generation != ifGeneration) return;
+    }
     await _update(
       key,
       const AssetsCompanion(
@@ -353,6 +584,101 @@ final class BackupLedger {
         uploadSize: Value(null),
       ),
     );
+  });
+
+  /// Records that the server asked not to be sent [key] before [until] (`Retry-After`, or the
+  /// backoff), so a run that starts later, after a restart, waits too.
+  ///
+  /// Only for the row the caller worked on: [ifGeneration] must still be its generation and it
+  /// must still be `uploading` or `linking`; otherwise nothing is written and the answer is
+  /// `false` (the row was replaced or finished meanwhile, and a wait never moves to a new
+  /// generation). Any later change of the row's state clears the time.
+  Future<bool> deferItem(
+    AssetKey key,
+    DateTime until, {
+    required AssetGeneration ifGeneration,
+  }) => _tx(() async {
+    final row = await _require(key);
+    if (row.generation != ifGeneration || !_waiting.contains(row.status)) {
+      return false;
+    }
+    await _update(
+      key,
+      AssetsCompanion(
+        retryNotBefore: Value(until.toUtc().millisecondsSinceEpoch),
+      ),
+    );
+    return true;
+  });
+
+  /// The pause for a full store that [deviceId] holds, or null.
+  Future<StoragePause?> storagePause(String deviceId) => _read(() async {
+    final device = await (_db.select(
+      _db.devices,
+    )..where((d) => d.id.equals(deviceId))).getSingleOrNull();
+    if (device == null) throw const LedgerUnknownDevice();
+    final at = device.storageRecheckAt;
+    if (at == null) return null;
+    final name = device.storageScope;
+    return StoragePause(
+      StorageScope.values.firstWhere(
+        (v) => v.name == name,
+        orElse: () => StorageScope.unknown,
+      ),
+      DateTime.fromMillisecondsSinceEpoch(at, isUtc: true),
+    );
+  });
+
+  /// Records that the server said the storage of [scope] is full: scheduled runs do not try
+  /// again before [recheckAt]. Replaces an earlier pause, but never with an earlier time: an
+  /// answer that asks for less than a pause already holds leaves it as it is.
+  Future<void> pauseForStorage(
+    String deviceId,
+    StorageScope scope, {
+    required DateTime recheckAt,
+  }) => _tx(() async {
+    final device = await (_db.select(
+      _db.devices,
+    )..where((d) => d.id.equals(deviceId))).getSingleOrNull();
+    if (device == null) throw const LedgerUnknownDevice();
+    final held = device.storageRecheckAt;
+    if (held != null && held > recheckAt.toUtc().millisecondsSinceEpoch) return;
+    await (_db.update(_db.devices)..where((d) => d.id.equals(deviceId))).write(
+      DevicesCompanion(
+        storageScope: Value(scope.name),
+        storageRecheckAt: Value(recheckAt.toUtc().millisecondsSinceEpoch),
+      ),
+    );
+  });
+
+  /// Ends the pause for a full store, if there is one.
+  Future<void> clearStoragePause(String deviceId) => _tx(() async {
+    await _requireDevice(deviceId);
+    await (_db.update(_db.devices)..where((d) => d.id.equals(deviceId))).write(
+      const DevicesCompanion(
+        storageScope: Value(null),
+        storageRecheckAt: Value(null),
+      ),
+    );
+  });
+
+  /// The rows of [deviceId] that the uploader holds (`uploading` or `linking`), newest first: by
+  /// when the media was taken, else by its last modification, then by id so the order is
+  /// the same every time. What a run takes next, so the photo just taken goes before the
+  /// backlog of years.
+  Future<List<AssetRow>> uploadQueue(String deviceId) => _read(() {
+    final query = _db.select(_db.assets)
+      ..where(
+        (a) =>
+            a.deviceId.equals(deviceId) &
+            a.status.isIn(const ['uploading', 'linking']),
+      )
+      ..orderBy([
+        (a) => OrderingTerm.desc(coalesce([a.takenAt, a.modifiedAt])),
+        (a) => OrderingTerm.asc(a.localId),
+        (a) => OrderingTerm.asc(a.resource),
+      ]);
+    return query.get();
   });
 
   /// Opens a run and returns its id.
@@ -408,11 +734,13 @@ final class BackupLedger {
 
   static const Set<String> _inFlight = {'hashing', 'uploading', 'linking'};
 
+  static const Set<String> _waiting = {'uploading', 'linking'};
+
   static const Map<String, Set<String>> _allowed = {
     'pending': {'hashing', 'skipped'},
-    'hashing': {'uploading', 'linking', 'skipped'},
-    'uploading': {'linking'},
-    'linking': {'done'},
+    'hashing': {'uploading', 'linking', 'skipped', 'pending'},
+    'uploading': {'linking', 'pending', 'skipped'},
+    'linking': {'done', 'pending'},
   };
 
   SimpleSelectStatement<$AssetsTable, AssetRow> _byKey(AssetKey key) =>
@@ -457,23 +785,38 @@ final class BackupLedger {
           ))
           .write(values);
 
-  Future<void> _transition(AssetKey key, String to, AssetsCompanion values) =>
-      _tx(() async {
-        final row = await _require(key);
-        final needsHash = to == 'uploading' || to == 'linking';
-        if (!(_allowed[row.status]?.contains(to) ?? false) ||
-            (needsHash && (row.blake3 == null || row.size == null))) {
-          throw LedgerInvalidTransition(from: row.status, to: to);
-        }
-        // Done records which content the Files link holds.
-        final linked = to == 'done'
-            ? values.copyWith(
-                fileBlake3: Value(row.blake3),
-                fileSize: Value(row.size),
-              )
-            : values;
-        await _update(key, linked.copyWith(status: Value(to)));
-      });
+  void _requireGeneration(AssetRow row, AssetGeneration? expected) {
+    if (expected != null && row.generation != expected) {
+      throw const LedgerRowReplaced();
+    }
+  }
+
+  Future<void> _transition(
+    AssetKey key,
+    String to,
+    AssetsCompanion values, {
+    AssetGeneration? ifGeneration,
+  }) => _tx(() async {
+    final row = await _require(key);
+    _requireGeneration(row, ifGeneration);
+    final needsHash = to == 'uploading' || to == 'linking';
+    if (!(_allowed[row.status]?.contains(to) ?? false) ||
+        (needsHash && (row.blake3 == null || row.size == null))) {
+      throw LedgerInvalidTransition(from: row.status, to: to);
+    }
+    // Done records which content the Files link holds.
+    final linked = to == 'done'
+        ? values.copyWith(
+            fileBlake3: Value(row.blake3),
+            fileSize: Value(row.size),
+          )
+        : values;
+    // Any change of state ends a wait the server asked for: it was for the state before.
+    await _update(
+      key,
+      linked.copyWith(status: Value(to), retryNotBefore: const Value(null)),
+    );
+  });
 
   /// Closes the database.
   Future<void> close() => _db.close();

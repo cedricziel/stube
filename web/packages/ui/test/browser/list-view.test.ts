@@ -40,6 +40,62 @@ describe("ListView", () => {
     expect(selected()).toBe("File 4,File 5");
   });
 
+  it("space_previews_a_selected_item_only_when_the_owner_takes_it", async () => {
+    const asked: string[] = [];
+    let take = true;
+    render(ListHarness, {
+      onpreview: (item: string) => {
+        asked.push(item);
+        return take;
+      },
+    });
+    await userEvent.keyboard("{Tab}");
+
+    // An item that is not selected keeps toggling, even when Ctrl+arrow moved focus onto it.
+    await userEvent.keyboard(" ");
+    expect(selected()).toBe("File 1");
+    await userEvent.keyboard("{Control>}{ArrowDown}{/Control}");
+    await userEvent.keyboard(" ");
+    expect(selected()).toBe("File 1,File 2");
+    expect(asked).toEqual([]);
+
+    // Plain Space on the selected, focused item goes to the owner and leaves the selection alone.
+    await userEvent.keyboard(" ");
+    expect(asked).toEqual(["File 2"]);
+    expect(selected()).toBe("File 1,File 2");
+
+    // Ctrl+Space and Shift+Space are still selection shortcuts.
+    await userEvent.keyboard("{Control>} {/Control}");
+    expect(selected()).toBe("File 1");
+    await userEvent.keyboard("{Control>} {/Control}");
+    await userEvent.keyboard("{Shift>} {/Shift}");
+    expect(selected()).toBe("File 1");
+    expect(asked).toEqual(["File 2"]);
+
+    // An owner that declines leaves Space to toggle the selection, as before.
+    take = false;
+    await userEvent.keyboard(" ");
+    expect(selected()).toBe("File 1,File 2");
+    await userEvent.keyboard(" ");
+    expect(asked).toEqual(["File 2", "File 2"]);
+    expect(selected()).toBe("File 1");
+  });
+
+  it("space_in_a_type_ahead_run_is_a_letter_not_a_preview", async () => {
+    const asked: string[] = [];
+    render(ListHarness, {
+      names: ["Budget", "My file", "My notes"],
+      onpreview: (item: string) => {
+        asked.push(item);
+        return true;
+      },
+    });
+    await userEvent.keyboard("{Tab}");
+    await userEvent.keyboard("my n");
+    expect(active()).toBe("My notes");
+    expect(asked).toEqual([]);
+  });
+
   it("type_ahead_moves_focus", async () => {
     render(ListHarness, {
       names: ["Budget", "Clouds", "Crops", "Dogs"],

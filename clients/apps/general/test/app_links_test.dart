@@ -1,6 +1,8 @@
 // The app declares exactly its own claimed sign-in callback, on the one
 // build-time app-link domain, and no private-use scheme (mobile-apps design
-// D2, amendment A1).
+// D2, amendment A1). The private-use link of 26.1c and the Files web links of 26.1e only fill
+// the review screen and are proved in open_link_scheme_test.dart and
+// open_link_app_links_test.dart.
 
 import 'dart:io';
 
@@ -42,15 +44,24 @@ void main() {
       contains(r'android:host="${appLinkDomain}"'),
       reason: 'the host is a build setting, not a literal',
     );
+    final main = _activity(manifest, '.MainActivity');
     expect(
-      _activity(manifest, '.MainActivity'),
-      isNot(contains('android.intent.action.VIEW')),
+      main,
+      isNot(contains(_callbackPath)),
       reason: 'the OAuth callback does not land on MainActivity',
     );
     expect(
-      manifest,
+      RegExp(r'android:path(?:Prefix)?="([^"]+)"')
+          .allMatches(main)
+          .map((m) => m[1]),
+      ['/app/files/file/', '/app/files/folder/'],
+      reason: 'MainActivity takes web links only for Files (26.1e)',
+    );
+    expect(
+      filter,
       isNot(contains('dev.stube.general')),
-      reason: 'no private-use scheme: any app could register it',
+      reason:
+          'no private-use scheme on the callback: any app could register it',
     );
 
     final entitlements = File('ios/Runner/Runner.entitlements')

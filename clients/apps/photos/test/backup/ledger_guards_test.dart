@@ -122,7 +122,7 @@ void main() {
       throw StateError('expected a refusal');
     }
 
-    final raw = sqlite3.openInMemory()..execute('PRAGMA user_version = 2');
+    final raw = sqlite3.openInMemory()..execute('PRAGMA user_version = 3');
     final errors = <Object>[
       await thrown(
         () => ledger.registerDevice(

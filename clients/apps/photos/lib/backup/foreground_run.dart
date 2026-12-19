@@ -1,0 +1,740 @@
+import 'dart:async';
+import 'dart:io';
+
+import 'backup_ledger.dart';
+import 'backup_policy.dart';
+import 'backup_problem.dart' show StorageScope;
+import 'backup_run.dart';
+import 'backup_stage.dart';
+import 'files_target.dart';
+import 'library_scan.dart' show LibraryScanFailed;
+import 'library_source.dart';
+import 'staged_copies.dart';
+import 'upload_pipeline.dart';
+
+/// What a run that started reports once it is over.
+sealed class ForegroundRunResult {
+  const ForegroundRunResult();
+}
+
+/// Another run holds the lock: nothing was read, written or sent (a periodic run during a
+/// "Back up now" run).
+final class RunNotStarted extends ForegroundRunResult {
+  /// The lock was taken.
+  const RunNotStarted();
+}
+
+/// A run that started and ended, with what it did.
+final class RunEnded extends ForegroundRunResult {
+  /// A finished run; [stopReason] is a fixed code when it stopped early, `null` when it
+  /// took everything there was.
+  const RunEnded({
+    required this.runId,
+    required this.uploaded,
+    required this.skipped,
+    required this.failed,
+    required this.alreadyBackedUp,
+    required this.bytes,
+    required this.stopReason,
+    this.storageFull,
+    this.retryNotBefore,
+  });
+
+  /// The ledger's run row.
+  final int runId;
+
+  /// Items made `done` by sending them or by linking content the server already held.
+  final int uploaded;
+
+  /// Items the server will never take (a 413).
+  final int skipped;
+
+  /// Items that counted a failed attempt.
+  final int failed;
+
+  /// Items whose content their Files link already held: kept, nothing sent.
+  final int alreadyBackedUp;
+
+  /// Bytes of the items made `done`.
+  final int bytes;
+
+  /// Why the run stopped before it was done: `cancelled`, `account-switched`, a refusal of the
+  /// policy (`offline`, `roaming`, `waiting-for-wifi`, `waiting-for-charger`, `battery-saver`),
+  /// `storage-full`, `waiting-for-space`, `sign-in-required`, `access-denied`, `no-library-access`,
+  /// a folder reason (`backup-folder-shared`, `backup-folder-unverified`,
+  /// `backup-folder-deleted`, ...), `files-unreachable` or `error`.
+  final String? stopReason;
+
+  /// Set with `storage-full`: which quota is exhausted and when to look again (six hours unless
+  /// the Files side said otherwise). The run only reports it; whoever starts the next run
+  /// keeps it.
+  final StorageFullStop? storageFull;
+
+  /// When the first item this run left waiting may be sent again: the server's `Retry-After`
+  /// (or the backoff) of an item that was not retried in this run, because the wait was longer
+  /// than [ForegroundRun.maxInRunWait] or the item had waited [ForegroundRun.maxWaits] times.
+  /// Nothing keeps it beyond this result: a run that starts earlier asks the server again.
+  final DateTime? retryNotBefore;
+}
+
+/// A full store, as a run reports it.
+final class StorageFullStop {
+  /// The full storage of [scope], to be looked at again after [recheckAfter].
+  const StorageFullStop(this.scope, this.recheckAfter);
+
+  /// The exhausted quota level.
+  final StorageScope scope;
+
+  /// When to look again without being asked.
+  final Duration recheckAfter;
+}
+
+/// One foreground backup run of one device (mobile-apps D6, "Only one backup run at a time", and
+/// D7, D17): the lock, the folder check, then the scan-and-stage pass and the uploads side by
+/// side, newest media first, within what the person's policy and the network allow.
+///
+/// It adds no step of its own. It takes [BackupRun]'s lock (a second run exits at once), asks
+/// [verifyFolder] before anything is read or copied (every run asks anew, a resumed one
+/// too), lets [stageBackup] copy and hash what is new, and hands each staged item to the
+/// [UploadPipeline], which does the check, create, append and link.
+///
+/// **Order.** The rows the uploader still holds from an earlier run and the items the pass stages
+/// meet in one queue, and the next upload is always the newest one that may go now (taken,
+/// else modified, latest first). The pass itself reads the library newest first. Staging runs
+/// ahead of the uploads by at most [stagedAhead] items, so the staging directory holds a few
+/// copies, not the library.
+///
+/// **Network and policy.** Before every item the run reads the conditions again. A refusal that
+/// concerns every resource (offline, roaming, battery saver, the charger, and Wi-Fi only for
+/// photos) ends the run at once with that reason; one that concerns a kind of resource (videos on
+/// mobile data) only keeps those items in the queue while the others go on. How many items go at
+/// once is [maxConcurrentTransfers] of the network read when the item starts: two on Wi-Fi, one
+/// on anything that counts as cellular. Videos the policy leaves out are never staged.
+///
+/// **Waiting and failing.** A wait the pipeline asks for (`Retry-After`, backoff) parks that item
+/// and the others go on; an item that had to wait [maxWaits] times is left for the next run. A
+/// full store (507), a signed-out account, a refusal, a pause the Files side asked for and a
+/// folder that is shared end the run with their reason; an item that failed counts one attempt
+/// and is left for the next run's pass.
+///
+/// **Stopping.** Completing [run]'s `cancel` or `accountSwitched` stops the staging pass and the
+/// uploads in flight: nothing further is sent, written or copied, every row and copy is kept,
+/// and the run ends with `cancelled` or `account-switched`. The lock is released on every ending.
+final class ForegroundRun {
+  /// A run of [deviceId] over [source] and [ledger].
+  ///
+  /// [pipeline] and [verifyFolder] must belong to this run: a new `FilesTarget` for each run,
+  /// whose `verifyDeviceFolder` is [verifyFolder] and which is the pipeline's linker, so the
+  /// folder is checked again whenever a run starts or resumes.
+  ForegroundRun({
+    required this.ledger,
+    required this.deviceId,
+    required this.source,
+    required this.copies,
+    required this.pipeline,
+    required this.verifyFolder,
+    required this.policy,
+    required this.conditions,
+    required this.lockFile,
+    required this.freeBytes,
+    this.stagedAhead = 4,
+    this.maxWaits = 3,
+    this.maxInRunWait = const Duration(minutes: 2),
+    DateTime Function()? clock,
+    Future<void> Function(Duration)? sleep,
+  }) : clock = clock ?? DateTime.now,
+       sleep = sleep ?? Future<void>.delayed {
+    if (copies.deviceId != deviceId || pipeline.deviceId != deviceId) {
+      throw ArgumentError(
+        'the copies and the pipeline belong to another device',
+      );
+    }
+    if (stagedAhead < 1 || maxWaits < 0) throw ArgumentError('bad limits');
+  }
+
+  /// The device's ledger.
+  final BackupLedger ledger;
+
+  /// The device whose rows these are.
+  final String deviceId;
+
+  /// The photo library.
+  final LibrarySource source;
+
+  /// Where staged copies are kept (its directory is where `stageBackup` copies to).
+  final StagedCopies copies;
+
+  /// The uploader's turn on one item.
+  final UploadPipeline pipeline;
+
+  /// The folder check of this run (see the class comment).
+  final Future<DeviceFolderResult> Function() verifyFolder;
+
+  /// What the person allows.
+  final BackupPolicy policy;
+
+  /// The network and battery now, read before every item.
+  final Future<DeviceConditions> Function() conditions;
+
+  /// The lock file shared by every run of the app.
+  final File lockFile;
+
+  /// Free bytes of the staging volume.
+  final Future<int> Function() freeBytes;
+
+  /// How many staged items may wait for the uploader.
+  final int stagedAhead;
+
+  /// How many times an item may be asked to wait in one run.
+  final int maxWaits;
+
+  /// The longest wait this run sits out for one item. A longer one (a server's long
+  /// `Retry-After`) leaves the item for a later run and is reported as
+  /// [RunEnded.retryNotBefore], so a foreground run never idles for an hour.
+  final Duration maxInRunWait;
+
+  /// The time, a parameter for tests.
+  final DateTime Function() clock;
+
+  /// Waits, a parameter for tests.
+  final Future<void> Function(Duration) sleep;
+
+  /// Runs once for [origin]; an explicit run ignores battery saver (see [BackupPolicy.decide]).
+  Future<ForegroundRunResult> run({
+    required RunOrigin origin,
+    Future<void>? cancel,
+    Future<void>? accountSwitched,
+  }) async {
+    // The signals are watched from here on, so one that arrives while the lock is awaited, or
+    // errors, is seen before any work starts.
+    final session = _Session(this, origin, cancel, accountSwitched);
+    final lock = await BackupRun.tryStart(lockFile);
+    if (lock == null) return const RunNotStarted();
+    try {
+      return await session.start();
+    } finally {
+      await lock.finish();
+    }
+  }
+}
+
+final class _Item {
+  _Item(this.row, {this.fresh = false})
+    : key = AssetKey(
+        deviceId: row.deviceId,
+        localId: row.localId,
+        resource: row.resource,
+      );
+
+  final AssetRow row;
+  final AssetKey key;
+
+  /// Staged by this run's pass (an earlier run's leftover row is not).
+  final bool fresh;
+  var waits = 0;
+  DateTime? notBefore;
+
+  int get order => row.takenAt ?? row.modifiedAt;
+}
+
+final class _Stopped implements Exception {
+  const _Stopped();
+}
+
+/// Lets a waiter be woken by whoever changes the state it waits for.
+final class _Wake {
+  var _next = Completer<void>();
+
+  Future<void> get next => _next.future;
+
+  void wake() {
+    final done = _next;
+    _next = Completer<void>();
+    done.complete();
+  }
+}
+
+final class _Session {
+  _Session(this.run, this.origin, this.cancel, this.accountSwitched) {
+    unawaited(
+      cancel?.then(
+        (_) => _stopWith('cancelled'),
+        onError: (Object _) => _stopWith('cancelled'),
+      ),
+    );
+    unawaited(
+      accountSwitched?.then(
+        (_) => _stopWith('account-switched'),
+        onError: (Object _) => _stopWith('account-switched'),
+      ),
+    );
+  }
+
+  final ForegroundRun run;
+  final RunOrigin origin;
+  final Future<void>? cancel;
+  final Future<void>? accountSwitched;
+
+  // Completes when the run is over, however it ends: the staging pass and the uploads in
+  // flight stop on it.
+  final _halt = Completer<void>();
+  final _wake = _Wake();
+  final _queue = <_Item>[];
+
+  // The items this run's pass staged and the uploads have not finished with: what holds the
+  // pass back. Leftover rows of an earlier run do not, so a new photo is staged at once.
+  final _held = <_Item>{};
+  final _active = <Future<void>>{};
+  var _producerDone = false;
+  String? _reason;
+  String? _stageReason;
+  StorageFullStop? _storage;
+  var _paused = false;
+  final _left = <(_Item, DateTime)>[];
+  Object? _error;
+  StackTrace? _errorStack;
+
+  var _uploaded = 0;
+  var _skipped = 0;
+  var _failed = 0;
+  var _already = 0;
+  var _bytes = 0;
+
+  bool get _halted => _halt.isCompleted;
+
+  void _release() {
+    if (!_halt.isCompleted) _halt.complete();
+    _wake.wake();
+  }
+
+  void _stopWith(String reason) {
+    _reason ??= reason;
+    _release();
+  }
+
+  Future<ForegroundRunResult> start() async {
+    final id = await run.ledger.startRun(trigger: origin.name, at: run.clock());
+    Future<void>? producer;
+    try {
+      // Nothing reaches Files, the library or the network before the conditions allow it and
+      // no signal has come: the conditions first, then the folder, each followed by a look at
+      // the signals.
+      if (!_halted) await _gate();
+      if (!_halted) await _storagePause();
+      if (!_halted) await _verify();
+      if (!_halted) {
+        await _loadLeftovers();
+        producer = _produce();
+        await _dispatch();
+      }
+    } on Object catch (error, stack) {
+      _fail(error, stack);
+    }
+    _release();
+    await producer;
+    await Future.wait(_active.toList());
+    final reason = _reason ?? _stageReason;
+    final retryNotBefore = await _earliestLeft();
+    await run.ledger.endRun(
+      id,
+      at: run.clock(),
+      uploaded: _uploaded,
+      skipped: _skipped,
+      failed: _failed,
+      bytes: _bytes,
+      stopReason: reason,
+    );
+    final error = _error;
+    if (error != null) Error.throwWithStackTrace(error, _errorStack!);
+    return RunEnded(
+      runId: id,
+      uploaded: _uploaded,
+      skipped: _skipped,
+      failed: _failed,
+      alreadyBackedUp: _already,
+      bytes: _bytes,
+      stopReason: reason,
+      storageFull: reason == 'storage-full' ? _storage : null,
+      retryNotBefore: retryNotBefore,
+    );
+  }
+
+  void _fail(Object error, StackTrace stack) {
+    _error ??= error;
+    _errorStack ??= stack;
+    _stopWith('error');
+  }
+
+  Future<void> _verify() async {
+    final folder = await run.verifyFolder();
+    if (_halted) return;
+    switch (folder) {
+      case DeviceFolderDone():
+        break;
+      case DeviceFolderBlocked(:final reason):
+        _stopWith(reason);
+      case DeviceFolderLater():
+        _stopWith('files-unreachable');
+    }
+  }
+
+  // A full store the server reported earlier holds a scheduled run until its recheck time;
+  // a run the person asked for tries once more (and renews the pause if the answer is the same).
+  // A pause past its time is over: the store is looked at again.
+  Future<void> _storagePause() async {
+    final pause = await run.ledger.storagePause(run.deviceId);
+    if (_halted || pause == null) return;
+    final now = run.clock();
+    if (!now.isBefore(pause.recheckAt)) {
+      await run.ledger.clearStoragePause(run.deviceId);
+      return;
+    }
+    if (origin == RunOrigin.scheduled) {
+      _storage = StorageFullStop(pause.scope, pause.recheckAt.difference(now));
+      return _stopWith('storage-full');
+    }
+    _paused = true;
+  }
+
+  // The rows an earlier run left. One the server asked to wait for is not sent before its time,
+  // however many runs came between; the others go on. A wait too long to sit out is left for a
+  // later run and reported.
+  Future<void> _loadLeftovers() async {
+    final now = run.clock();
+    for (final row in await run.ledger.uploadQueue(run.deviceId)) {
+      final item = _Item(row);
+      final at = row.retryNotBefore;
+      final deadline = at == null
+          ? null
+          : DateTime.fromMillisecondsSinceEpoch(at, isUtc: true);
+      if (deadline != null && deadline.isAfter(now)) {
+        if (deadline.difference(now) > run.maxInRunWait) {
+          _leave(item, deadline);
+          continue;
+        }
+        item.notBefore = deadline;
+      }
+      _queue.add(item);
+    }
+  }
+
+  // A refusal that holds for every resource ends the run before anything is copied.
+  Future<void> _gate() async {
+    final conditions = await run.conditions();
+    if (_halted) return;
+    final reason = _reasonOf(
+      run.policy.decide('photo', conditions, origin: origin),
+    );
+    if (reason != null) return _stopWith(reason);
+    _withVideos =
+        run.policy.decide('video', conditions, origin: origin) ==
+        BackupDecision.proceed;
+  }
+
+  static String? _reasonOf(BackupDecision decision) => switch (decision) {
+    BackupDecision.proceed => null,
+    BackupDecision.videosOff => 'videos-off',
+    BackupDecision.batterySaver => 'battery-saver',
+    BackupDecision.waitingForCharger => 'waiting-for-charger',
+    BackupDecision.waitingForWifi => 'waiting-for-wifi',
+    BackupDecision.roaming => 'roaming',
+    BackupDecision.offline => 'offline',
+  };
+
+  // Videos that cannot go now (left out, or mobile data for photos only) are not staged: they
+  // would fill the lookahead and hold the photos behind them back. A later run takes them.
+  var _withVideos = true;
+
+  Future<void> _produce() async {
+    try {
+      final outcome = await stageBackup(
+        source: _withVideos ? run.source : _WithoutVideos(run.source),
+        ledger: run.ledger,
+        deviceId: run.deviceId,
+        directory: run.copies.directory,
+        freeBytes: run.freeBytes,
+        cancel: _halt.future,
+        onStaged: (item) async {
+          await _room();
+          await run.copies.accept(item);
+        },
+        onUploading: (key) async {
+          final row = await run.ledger.asset(key);
+          if (row != null) {
+            // A row staged again replaces what an earlier run queued for the same key: that
+            // item is for content that is gone, and its wait (if any) is not this one's.
+            for (final old in _queue.where((i) => i.key == key).toList()) {
+              _drop(old);
+            }
+            final item = _Item(row, fresh: true);
+            _held.add(item);
+            _queue.add(item);
+          }
+          _wake.wake();
+        },
+      );
+      switch (outcome) {
+        case StageNoAccess():
+          _stageReason ??= 'no-library-access';
+        case StageFinished(:final counts):
+          _already += counts.alreadyBackedUp;
+        case StageStopped(:final reason, :final counts):
+          _already += counts.alreadyBackedUp;
+          switch (reason) {
+            case StageStopReason.waitingForSpace:
+              _stageReason ??= 'waiting-for-space';
+            case StageStopReason.cannotOpen:
+              _stageReason ??= 'cannot-open';
+            case StageStopReason.cancelled:
+              break;
+          }
+      }
+    } on _Stopped {
+      // The run ended while an item waited for room; its copy was discarded and its row
+      // released by the pass.
+    } on LibraryScanFailed {
+      _stageReason ??= 'library-scan-failed';
+    } on Object catch (error, stack) {
+      _fail(error, stack);
+    } finally {
+      _producerDone = true;
+      _wake.wake();
+    }
+  }
+
+  // Staging stays a few items ahead of the uploads, so the directory holds those, not the
+  // library.
+  Future<void> _room() async {
+    while (!_halted && _held.length >= run.stagedAhead) {
+      await _wake.next;
+    }
+    if (_halted) throw const _Stopped();
+  }
+
+  Future<void> _dispatch() async {
+    while (!_halted) {
+      final next = _wake.next;
+      final conditions = await run.conditions();
+      if (_halted) return;
+      final everything = _reasonOf(
+        run.policy.decide('photo', conditions, origin: origin),
+      );
+      if (everything != null) return _stopWith(everything);
+
+      final now = run.clock();
+      final ready = <_Item>[];
+      final blocked = <(_Item, BackupDecision)>[];
+      DateTime? earliest;
+      for (final item in List.of(_queue)) {
+        final at = item.notBefore;
+        if (at != null && at.isAfter(now)) {
+          if (earliest == null || at.isBefore(earliest)) earliest = at;
+          continue;
+        }
+        final decision = run.policy.decide(
+          item.row.resource,
+          conditions,
+          origin: origin,
+        );
+        switch (decision) {
+          case BackupDecision.proceed:
+            ready.add(item);
+          case BackupDecision.videosOff:
+            // Left for a run that includes videos: its row and copy are kept.
+            _drop(item);
+          case _:
+            blocked.add((item, decision));
+        }
+      }
+      ready.sort(
+        (a, b) => b.order != a.order
+            ? b.order.compareTo(a.order)
+            : a.key.localId.compareTo(b.key.localId),
+      );
+      final limit = maxConcurrentTransfers(conditions.network);
+      // The first upload waits for the pass to fill its lookahead (or finish), so a photo taken
+      // since the last run is chosen before the rows an earlier run left.
+      final filled = _producerDone || _held.length >= run.stagedAhead;
+      if (!filled && _active.isEmpty) {
+        await next;
+        continue;
+      }
+      if (_active.length < limit && ready.isNotEmpty) {
+        _start(ready.first);
+        continue;
+      }
+      if (_active.isNotEmpty) {
+        await next;
+        continue;
+      }
+      if (ready.isEmpty && blocked.isNotEmpty) {
+        // Nothing may go now. More may still be staged that can, unless staging is full.
+        if (_producerDone || _held.length >= run.stagedAhead) {
+          return _stopWith(_reasonOf(blocked.first.$2) ?? 'waiting-for-wifi');
+        }
+        await next;
+        continue;
+      }
+      if (_queue.isEmpty) {
+        if (_producerDone) return;
+        await next;
+        continue;
+      }
+      // Only items parked for a wait remain: until the first is due.
+      await Future.any([
+        run.sleep(earliest!.difference(now)),
+        _halt.future,
+        next,
+      ]);
+    }
+  }
+
+  // The writes of the storage pause, one after the other, so a renewal and a clear that were
+  // asked for in one order are made in that order.
+  var _pauseWrites = Future<void>.value();
+
+  Future<void> _writePause(Future<void> Function() write) {
+    final next = _pauseWrites.then((_) => write());
+    _pauseWrites = next.then((_) {}, onError: (Object _) {});
+    return next;
+  }
+
+  // An item leaves the queue for good (or for a later run): whoever waits for room is told.
+  void _drop(_Item item) {
+    _queue.remove(item);
+    if (_held.remove(item)) _wake.wake();
+  }
+
+  void _leave(_Item item, DateTime notBefore) => _left.add((item, notBefore));
+
+  // The earliest time a left item may be sent, for the items whose row still holds exactly that
+  // wait: one that was edited, finished or released meanwhile is not waiting for anything.
+  Future<DateTime?> _earliestLeft() async {
+    DateTime? first;
+    for (final (item, at) in _left) {
+      final row = await run.ledger.asset(item.key);
+      if (row == null ||
+          row.generation != item.row.generation ||
+          row.retryNotBefore != at.millisecondsSinceEpoch) {
+        continue;
+      }
+      if (first == null || at.isBefore(first)) first = at;
+    }
+    return first;
+  }
+
+  void _start(_Item item) {
+    _queue.remove(item);
+    late final Future<void> turn;
+    turn = _upload(item).whenComplete(() {
+      _active.remove(turn);
+      _wake.wake();
+    });
+    _active.add(turn);
+  }
+
+  Future<void> _upload(_Item item) async {
+    try {
+      final outcome = await run.pipeline.upload(
+        item.key,
+        attempt: item.waits,
+        cancel: _halt.future,
+        ifGeneration: item.row.generation,
+      );
+      switch (outcome) {
+        case ItemBackedUp():
+          _uploaded++;
+          _bytes += item.row.size ?? 0;
+          if (_paused && _storage == null) {
+            // The store took a file: the pause is over, unless a 507 of this run says it is
+            // not (checked again when the write comes up, after any renewal queued before it).
+            _paused = false;
+            await _writePause(() async {
+              if (_storage == null) {
+                await run.ledger.clearStoragePause(run.deviceId);
+              }
+            });
+          }
+        case ItemWaiting(:final wait):
+          final at = run.clock().add(wait);
+          final generation = item.row.generation;
+          // Kept in the ledger first: a run that ends or dies before the wait is over leaves it
+          // for the next one. A row that was replaced or finished meanwhile takes no wait, and
+          // then this item is not waiting for anything: it is dropped.
+          final kept =
+              generation != null &&
+              await run.ledger.deferItem(
+                item.key,
+                at,
+                ifGeneration: generation,
+              );
+          if (!kept) break;
+          if (wait <= run.maxInRunWait && ++item.waits <= run.maxWaits) {
+            item.notBefore = at;
+            _queue.add(item);
+          } else {
+            _leave(item, at);
+          }
+        case ItemStorageFull(:final scope, :final recheckAfter):
+          _storage ??= StorageFullStop(scope, recheckAfter);
+          final recheckAt = run.clock().add(recheckAfter);
+          await _writePause(
+            () => run.ledger.pauseForStorage(
+              run.deviceId,
+              scope,
+              recheckAt: recheckAt,
+            ),
+          );
+          _stopWith('storage-full');
+        case ItemSkipped():
+          _skipped++;
+        case ItemSignInRequired():
+          _stopWith('sign-in-required');
+        case ItemAccessDenied():
+          _stopWith('access-denied');
+        case ItemPaused(:final reason):
+          _stopWith(reason);
+        case ItemFailed():
+          _failed++;
+        case ItemCancelled() || ItemRestage() || ItemStale() || ItemNotReady():
+          break;
+      }
+    } on Object catch (error, stack) {
+      _fail(error, stack);
+    }
+    if (!_queue.contains(item)) _held.remove(item);
+  }
+}
+
+/// The library without its videos, for a policy that leaves them out: a video is not
+/// scanned, staged or uploaded, and a Live Photo is its still alone.
+final class _WithoutVideos implements LibrarySource {
+  _WithoutVideos(this._source);
+
+  final LibrarySource _source;
+
+  @override
+  Future<LibraryAccess> access() => _source.access();
+
+  @override
+  Stream<List<int>> open(String localId, String resource) =>
+      _source.open(localId, resource);
+
+  @override
+  Stream<LibraryAsset> assets() async* {
+    await for (final asset in _source.assets()) {
+      if (asset.kind == LibraryKind.video) continue;
+      yield asset.pairedVideoName == null
+          ? asset
+          : LibraryAsset(
+              localId: asset.localId,
+              kind: asset.kind,
+              originalName: asset.originalName,
+              modifiedAt: asset.modifiedAt,
+              takenAt: asset.takenAt,
+              renditionName: asset.renditionName,
+              alternateName: asset.alternateName,
+            );
+    }
+  }
+}

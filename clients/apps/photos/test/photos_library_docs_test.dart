@@ -140,11 +140,74 @@ void main() {
     expect(section, contains('keyboard focus'));
   });
 
+  test('photos_library_guide_describes_send_copy_and_its_location_warning', () {
+    final section = openOnePhoto();
+    expect(section, contains('### Send a copy'));
+    expect(section, contains('where and when the photo was taken'));
+    expect(section, contains('nothing is sent until you choose'));
+    expect(section, contains('unchanged'));
+    expect(section, contains('never sends the smaller preview'));
+    expect(section, contains('deletes when the share sheet closes'));
+    expect(section, contains('does not claim a copy was sent'));
+    expect(section, contains('leaves every other file in that cache alone'));
+    expect(section, contains('never follows a shortcut'));
+  });
+
+  test('photos_library_guide_describes_send_without_metadata', () {
+    final text = File('../../../docs/photos-online-library.md')
+        .readAsStringSync();
+    final section = text.substring(
+      text.indexOf('### Send a copy without metadata (JPEG only)'),
+      text.indexOf('### Save to device'),
+    );
+
+    expect(section, contains('Remove metadata (JPEG only)'));
+    expect(section, contains('is off'));
+    expect(section, contains('exactly as it is'));
+    for (final removed in [
+      'where and when the photo was taken',
+      'who took it',
+      'the camera and its settings',
+      'any caption or rating',
+    ]) {
+      expect(section, contains(removed));
+    }
+    expect(section, contains('not recompressed or resized'));
+    expect(section, contains('Not hidden'));
+    expect(section, contains('anything you can see in the picture'));
+    expect(section, contains('It never sends the original in its place'));
+    for (final why in [
+      'Supported JPEG photos only',
+      'HEIC',
+      'motion clip',
+      'depth map',
+      'HDR gain map',
+      'colour profile the app does not know',
+      'optional ID field is dropped',
+    ]) {
+      expect(section, contains(why));
+    }
+    expect(section, contains('deletes the downloaded original before'));
+    expect(section, contains('Save to device'));
+  });
+
+  test('photos_library_guide_describes_save_to_device', () {
+    final section = openOnePhoto();
+    expect(section, contains('### Save to device'));
+    expect(section, contains('where and when the photo was taken'));
+    expect(section, contains('only adds'));
+    expect(section, contains('Save again'));
+    expect(section, contains('never saves the smaller preview'));
+    expect(section, contains('until the app hands the photo to your phone'));
+    expect(section, contains('stores the whole photo or nothing'));
+    expect(section, contains('for the account you are signed in with'));
+  });
+
   test(
     'photos_library_guide_states_no_original_and_no_cross_month_navigation',
     () {
       final section = openOnePhoto();
-      expect(section, contains('no sharing, selection, original download'));
+      expect(section, contains('no share link, selection, video playback'));
       expect(section, contains('video playback'));
       expect(section, contains('never moves to another month'));
       expect(section, contains('previews, not the original'));

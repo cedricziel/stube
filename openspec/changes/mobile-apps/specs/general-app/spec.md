@@ -196,6 +196,153 @@ Settings SHALL contain a "Modules" screen listing every enabled module with its 
 - **WHEN** a refresh fails for another reason, such as the server being unreachable
 - **THEN** the destinations and rows from the last good list stay, with a quiet "Couldn't refresh your apps." message
 
+### Requirement: Files runs as web content in the signed-in session
+
+The General app SHALL show the Files destination as the real Files web bundle when the server authorizes the session for it with a bundle the app's bridge can run, mounted only in the signed-in account and household, and SHALL host no other module as web content. A web session SHALL open only after the previous one's cleanup settled.
+
+#### Scenario: Files opens in the app
+
+- **WHEN** the signed-in person opens the Files destination and the manifest authorizes Files with a compatible bundle
+- **THEN** the Files bundle mounts after the app confirmed the web session belongs to the account and household, shows the app's loading state until then, follows the app's theme and runs at the route it last showed
+
+#### Scenario: A message from Files
+
+- **WHEN** Files reports a failure or a confirmation through `ctx.toast`
+- **THEN** the person sees it as the app's toast, and nothing is shown after the mount ended
+
+#### Scenario: A link from Files
+
+- **WHEN** a Files page links to another origin or to a sign-in page
+- **THEN** the platform browser opens the bare URL and the web session of the app stays unchanged
+
+#### Scenario: Choosing files to upload on Android
+
+- **WHEN** the person taps Files' "Upload files" on Android and the mounted Files page is still the verified page of the active account and household
+- **THEN** the system document picker opens for one file or several as the input asks, limited to the input's valid MIME types, and the chosen files reach the page for that one request
+
+#### Scenario: Cancelling or leaving the picker
+
+- **WHEN** the person cancels the picker, or the mount ended, the account signed out or the household changed before or while it was open
+- **THEN** no file reaches the page, and the app opens no picker for a page that is no longer the verified Files page
+
+#### Scenario: Selection stays narrow
+
+- **WHEN** a page asks for a camera or capture, to save a file, or for a file by a path
+- **THEN** the app selects nothing; the app reads only the files the person picked, through a read grant that ends with the app, asks for no storage permission, writes nothing and sends no file content over the bridge
+
+#### Scenario: Files cannot load
+
+- **WHEN** the handoff or the manifest fails
+- **THEN** the page says Files couldn't be opened, offers "Try again" and "Open in browser", and "Try again" asks for a new handoff code and manifest
+
+#### Scenario: Files is denied
+
+- **WHEN** the manifest says the session may not read Files
+- **THEN** the page says the person has no access to Files in this household, loads nothing and offers no browser fallback
+
+#### Scenario: The web session is not the app's
+
+- **WHEN** the webview holds the web session of another account or household
+- **THEN** nothing is loaded, the web session is ended and the page says so with "Try again"
+
+#### Scenario: Files has no bundle the app can run
+
+- **WHEN** the manifest has no Files bundle, or one that needs a newer app
+- **THEN** the destination is the browser landing with its "Open in browser", Settings → Modules lists Files as "Browser" and nothing is loaded
+
+#### Scenario: Settings tells the truth
+
+- **WHEN** the person opens Settings → Modules
+- **THEN** Files is "Web" only while its bundle is mounted, otherwise "Browser", Photos is "Native" only while its library is mounted (otherwise "Browser"), and every other module is "Browser"
+
+#### Scenario: The last web session could not be removed
+
+- **WHEN** a clear of the web session cookie failed earlier and still fails
+- **THEN** no web session is opened, the page says so with "Try again", and Files loads once a clear succeeds
+
+#### Scenario: The mount ends with its session
+
+- **WHEN** the person signs out, switches household, Files is turned off, or the shell is closed
+- **THEN** the Files page is blank at once, no later reply of it shows anything, a sign-out or switch clears the cookie store as before, and the next mount opens a new web session for the account and household then active
+
+#### Scenario: A late end cannot clear the next sign-in
+
+- **WHEN** a mount that ended finishes ending after the person signed in again
+- **THEN** it does not clear the cookie store the new sign-in's web session uses
+
+#### Scenario: Another tab and back
+
+- **WHEN** the person opens Settings and returns to Files
+- **THEN** Files is where they left it, with no new web session
+
+#### Scenario: Back inside Files
+
+- **WHEN** the person has opened a folder inside Files and presses Back
+- **THEN** Files returns to the previous folder, and only when there is none does Back leave Hub
+
+### Requirement: Send a photo copy from Hub
+
+Hub SHALL offer the Photos viewer's Send copy action for a loaded still. It SHALL show the metadata warning and optional JPEG metadata removal before downloading the original. Only confirmation may start the account-bound read. A refusal or a session that ends before handoff SHALL open no share sheet. Hub SHALL use the shared temporary-file cleanup and SHALL NOT request device library access.
+
+#### Scenario: Confirm before sending
+
+- **WHEN** a member opens Send copy and goes back
+- **THEN** no original is requested and no share sheet opens
+
+#### Scenario: Send one file
+
+- **WHEN** a member confirms Send copy for a photo they can read
+- **THEN** the system sheet receives one temporary file and the app removes its copy after the sheet closes
+
+#### Scenario: Original is denied
+
+- **WHEN** the server refuses the original after showing a preview
+- **THEN** Hub says nothing was shared and opens no share sheet
+
+### Requirement: Photos runs natively in the signed-in session
+
+The General app SHALL show the Photos destination as the household's real Photos library when the server authorizes the session for Photos and the app's compiled-in Photos package satisfies the server's web contract, mounted only for the account and household the app holds, with the same Library views as the Photos app. Browsing SHALL read only the household's library: it SHALL NOT read the device's photo library, start or schedule a backup, or ask for a device permission.
+
+#### Scenario: Photos opens in the app
+
+- **WHEN** the signed-in person opens the Photos destination, the manifest authorizes Photos and `GET /api/v1/me/session` names the account and household the app holds
+- **THEN** the person sees the library's months and photos the server returns for them, read with the app's own token for that household, and not another member's private photos
+
+#### Scenario: Opening a photo
+
+- **WHEN** the person taps a photo in the library
+- **THEN** the same still preview the Photos app shows opens for it, and it ends with the account's session
+
+#### Scenario: Photos is denied
+
+- **WHEN** the manifest says the session may not read Photos, or the token may not read the manifest or the session
+- **THEN** the page says the person has no access to Photos in this household, requests no photo, and offers no browser fallback
+
+#### Scenario: The manifest or session is not the app's
+
+- **WHEN** the manifest names another household, or `GET /api/v1/me/session` another account or household, than the app holds
+- **THEN** nothing is requested from the library and the page says Photos wasn't opened, with "Try again"
+
+#### Scenario: Photos cannot be hosted natively
+
+- **WHEN** no Photos package is compiled in, the package's contract range does not admit the server's, or the manifest has no Photos entry
+- **THEN** the destination is the browser landing with its "Open in browser", Settings → Modules lists Photos as "Browser", and nothing is loaded
+
+#### Scenario: Photos cannot load
+
+- **WHEN** reading the manifest or the session fails, or the token is refused after one refresh
+- **THEN** the page says Photos couldn't be opened and offers "Try again", or "Sign in again" when the sign-in ended, and shows no photo from an earlier attempt
+
+#### Scenario: The mount ends with its session
+
+- **WHEN** the person signs out, switches household, Photos is turned off, or the shell is closed while a read is in flight
+- **THEN** the library is gone at once, no later answer shows a photo or a failure, and the next mount reads for the account and household then active
+
+#### Scenario: Browsing asks for nothing from the device
+
+- **WHEN** the person opens Photos in Hub for the first time
+- **THEN** no device-permission prompt appears, no backup starts, and the app's declared permissions are unchanged
+
 ### Requirement: Links in the web URL scheme open in the app
 
 The app SHALL accept a web URL `<public_url>/app<deep_link>`, where `deep_link` is a module-qualified `ClientSurface` route, as the link `dev.stube.general:/open?url=<encoded web URL>`, as a universal link in builds whose app-link domain is the instance's own, or pasted or shared by the person. It SHALL pick the account for the origin and the module whose route matches the path after `/app`, pass the module-relative route, and SHALL open other paths in the platform browser.
@@ -224,6 +371,255 @@ The app SHALL accept a web URL `<public_url>/app<deep_link>`, where `deep_link` 
 
 - **WHEN** a link's object belongs to household B while the app is in household A, and the API answers 404 `urn:stube:problem:not-found`
 - **THEN** the app shows "Not found in <A>" and offers to switch household when the account is a member of other households
+
+### Requirement: The iOS private-use link opens a Files link
+
+On iOS, General SHALL accept `dev.stube.general:/open?url=<percent-encoded web URL>`, and nothing else on its private-use scheme, and SHALL open the decoded web URL as a pasted link is opened, so the signed-in server, the active household's manifest and its lookup decide whether it opens. The link SHALL never be fetched or used as a redirect, SHALL stay out of logs and messages, and SHALL share nothing with the claimed HTTPS sign-in callback.
+
+#### Scenario: Link while the app is closed
+
+- **WHEN** the person is signed in, the app is not running, and they open `dev.stube.general:/open?url=https%3A%2F%2Fhome.example.org%2Fapp%2Ffiles%2Ffolder%2Fstube%3Afiles%3Afolder%3A0190…` for the signed-in server
+- **THEN** the app starts, waits for the household's modules, and shows that folder in the Files tab once the manifest and lookup confirm it
+
+#### Scenario: Link while the app is open
+
+- **WHEN** the same link arrives while Hub is running, whichever screen it shows
+- **THEN** Hub closes Settings screens above the tabs and shows the folder or file in Files
+
+#### Scenario: Link that is not a Hub link
+
+- **WHEN** the link is not in the exact shape the Android review also requires (see "The app's own link is reviewed before it opens"): a host, another path, no `url`, more than one `url`, a fragment or another parameter, an address that is not percent-encoded once, malformed escapes or UTF-8, a space or control character, or more than 2048 decoded characters; or its `url` is not a web address
+- **THEN** Hub opens nothing, sends nothing anywhere and says the link is not one Hub can open, without repeating it
+
+#### Scenario: Link that the server side refuses
+
+- **WHEN** the web URL is for another server, another module or another household's object, or the session may not read Files
+- **THEN** Hub shows the same refusal "Open a link" shows and Files does not move
+
+#### Scenario: Same link twice
+
+- **WHEN** the link that is being checked arrives again
+- **THEN** Hub checks and opens it once
+
+#### Scenario: Newer link
+
+- **WHEN** a different link arrives while an earlier one is being checked
+- **THEN** only the newer link can open anything
+
+#### Scenario: Link with no one signed in
+
+- **WHEN** the link arrives while nobody is signed in, or the app is showing a sign-in
+- **THEN** it is dropped on the spot, and signing in afterwards opens nothing
+
+#### Scenario: Link that waited too long
+
+- **WHEN** the link arrives before the shell exists and is not taken within 60 seconds, or the person signs out or switches household first
+- **THEN** it is dropped and opens nothing
+
+### Requirement: A tapped HTTPS link for the signed-in server opens in the app on iOS
+
+On iOS, in a build associated with the signed-in server's own domain, General SHALL open a tapped `https://<host>/app/…` link in Files when the active account's server, household manifest and lookup confirm it, as a pasted link is opened, and SHALL hand every other `/app/…` link to the platform browser unchanged. The link SHALL never be fetched, followed, logged or turned into a Flutter route, and SHALL share nothing with the sign-in callback, which is handled first.
+
+#### Scenario: Tap while the app is closed
+
+- **WHEN** the person is signed in, the app is not running, and they tap `https://home.example.org/app/files/folder/stube:files:folder:0190…` for the signed-in server
+- **THEN** the app starts, waits for the household's modules, and shows that folder in the Files tab once the manifest and lookup confirm it
+
+#### Scenario: Tap while the app is open
+
+- **WHEN** the same link is tapped while Hub is running, whichever screen it shows
+- **THEN** Hub closes Settings screens above the tabs and shows the folder or file in Files
+
+#### Scenario: Page that Hub does not handle
+
+- **WHEN** the link is `https://home.example.org/app/photos/…`, a Files place the server does not declare, a link with a query, or the server's Files has no page Hub can run
+- **THEN** Hub opens that exact URL in the platform browser, sends no request to the server first, and does not take the link back if the system returns it within ten seconds
+
+#### Scenario: Link on another server
+
+- **WHEN** the link's host is not the signed-in server
+- **THEN** Hub opens it in the platform browser and does not read Files, its manifest or its objects
+
+#### Scenario: Files link Hub may not open
+
+- **WHEN** the session may not read Files, the household cannot see the object, Files is off, the lookup fails or the sign-in ended
+- **THEN** Hub tells the person why, leaves Files where it was and does not open the browser, so a refusal is never hidden by sending the link elsewhere
+
+#### Scenario: Link that is not a plain app link
+
+- **WHEN** the link carries user information, a port other than 443, a scheme other than `https`, whitespace or a control character, is over-long, or its path is not `/app` or under `/app/`
+- **THEN** Hub opens nothing, sends nothing anywhere and says the link is not one Hub can open, without repeating it
+
+#### Scenario: Sign-in callback
+
+- **WHEN** the system delivers the claimed sign-in callback
+- **THEN** only the sign-in attempt receives it, and the link intake never sees it
+
+#### Scenario: Stale or superseded link
+
+- **WHEN** the link arrives while nobody is signed in, or waits longer than 60 seconds for session restoration, or the person signs out or switches household while it is checked
+- **THEN** it is dropped and opens nothing, in Files or in the browser
+
+### Requirement: A pasted Files link opens in Files
+
+While the app hosts Files, Settings SHALL offer "Open a link", where the person pastes a canonical Files folder or file link of the signed-in server (`<public_url>/app/files/folder/<global id>` or `/file/<global id>`) and the app opens it in the Files page, but only after the manifest and the active household's lookup confirm it. The app SHALL read no clipboard and send the token to no address but its own server.
+
+#### Scenario: Folder link
+
+- **WHEN** the person pastes `https://home.example.org/app/files/folder/stube:files:folder:0190…` for the signed-in server and the household can see that folder
+- **THEN** the Files tab shows that folder and Back returns to the folder Files showed before
+
+#### Scenario: Files is still opening
+
+- **WHEN** a verified link arrives after the host page was rendered but before Files is ready
+- **THEN** Hub waits for the verified page to be ready before sending the route, and Back returns to the previous folder
+
+#### Scenario: Folder the household cannot see
+
+- **WHEN** the lookup does not return the object, because it is missing, private to another member or in another household
+- **THEN** the screen says the folder or file is not available in the active household, Files does not move and the pasted text stays
+
+#### Scenario: Files denied
+
+- **WHEN** the manifest lists Files as not authorized, or the lookup is refused with 403
+- **THEN** the screen says the person has no access to Files in the household, and nothing is shown
+
+#### Scenario: Only a plain canonical link is checked
+
+- **WHEN** the pasted text is not one link, names another origin or scheme, carries user information, a query or a fragment, has a segment that could leave `/app/files`, or has an id that does not match the route's kind
+- **THEN** the app refuses it before any request and the message never repeats what was pasted
+
+#### Scenario: Late answers open nothing
+
+- **WHEN** the screen closes or the household changes while the check runs
+- **THEN** nothing is shown in Files
+
+### Requirement: A link shared to the app is reviewed before it opens
+
+On Android Hub SHALL accept plain text only from the Share sheet. It MAY hold text in memory while restoring an existing session. Hub SHALL discard shares when signed out, on failed restoration or when the account or household changes, including during delivery. Hub SHALL show the text for review without logging it and apply the pasted Files link checks only when the person chooses Open.
+
+#### Scenario: An oversized share cannot open a partial link
+
+- **WHEN** another app shares more than 2048 characters, even if the first part is a valid Files link
+- **THEN** Hub shows a length error and an empty field and opens nothing
+
+#### Scenario: Share a Files link
+
+- **WHEN** the person shares `https://home.example.org/app/files/folder/stube:files:folder:0190…` to Stube Hub from another app, while signed in to `home.example.org`
+- **THEN** the "Open a link" screen shows the link in its field, no request is made, and choosing Open opens the folder exactly as a pasted link does
+
+#### Scenario: Cold and warm starts
+
+- **WHEN** the share starts the app, or arrives while the app is running or in the background
+- **THEN** the screen is shown once the household's modules are known, and a newer share replaces the screen of an older one
+
+#### Scenario: Not signed in
+
+- **WHEN** a link is shared while no account is signed in
+- **THEN** nothing is shown or kept, and signing in afterwards shows nothing
+
+#### Scenario: No replay
+
+- **WHEN** the person closes the screen, signs out, switches household or brings the app back from Recents
+- **THEN** the shared text does not open or reappear
+
+#### Scenario: Extra words, another server or another type
+
+- **WHEN** the shared text carries more than one link or words around it, names another origin, or the person shares a file or image
+- **THEN** the text stays in the field with the pasted-link message and nothing opens, and the text filter does not accept file streams
+
+### Requirement: The app's own link is reviewed before it opens
+
+On Android the app SHALL show the address in a link `dev.stube.general:/open?url=<percent-encoded web URL>` in the "Open a link" field, as for a shared text, and SHALL drop any other form of that scheme. Nothing SHALL be checked or opened until the person chooses Open, and then the checks of a pasted Files link apply unchanged. The link SHALL NOT sign anyone in, and its caller SHALL NOT be trusted; the link SHALL NOT be logged, replayed or routed by the framework.
+
+#### Scenario: A shortcut to a Files folder
+
+- **WHEN** the person taps a shortcut that opens `dev.stube.general:/open?url=https%3A%2F%2Fhome.example.org%2Fapp%2Ffiles%2Ffolder%2Fstube%3Afiles%3Afolder%3A0190…` while signed in to `home.example.org`
+- **THEN** the "Open a link" screen shows `https://home.example.org/app/files/folder/stube:files:folder:0190…`, no request is made, and choosing Open opens the folder exactly as a pasted link does
+
+#### Scenario: Cold and warm starts
+
+- **WHEN** the link starts the app, or arrives while the app is running or in the background
+- **THEN** the screen is shown once the household's modules are known, and a newer link or share replaces the screen of an older one
+
+#### Scenario: Not signed in
+
+- **WHEN** the link arrives while no account is signed in
+- **THEN** nothing is shown or kept, and signing in afterwards shows nothing
+
+#### Scenario: Not the exact shape
+
+- **WHEN** the scheme is not exactly `dev.stube.general`, the link has an authority or a path other than `/open`, anything but one `url` value, a fragment, an address that is not percent-encoded once, malformed escapes or UTF-8, a space or control character, or more than 2048 decoded characters
+- **THEN** nothing is shown, checked, shortened, repaired or kept, and an older text that was waiting is dropped too
+
+#### Scenario: Sign-in
+
+- **WHEN** the person signs in
+- **THEN** the sign-in returns through the claimed `https` callback alone, and the private-use scheme carries no code, token or redirect
+
+#### Scenario: Another server or another household
+
+- **WHEN** the decoded address names another origin, or an object the active household cannot see
+- **THEN** the screen refuses it with the same messages as a pasted link, and nothing is sent to the named address
+
+#### Scenario: No replay and no routing
+
+- **WHEN** the person closes the screen, signs out, switches household or brings the app back from Recents, or the link arrives while the app runs
+- **THEN** the link does not open or reappear, and Flutter does not route it to a page of the app
+
+#### Scenario: Sharing text still works
+
+- **WHEN** the person shares plain text to Stube Hub
+- **THEN** it is reviewed as before
+
+### Requirement: A Files link tapped on the app-link domain is reviewed before it opens
+
+On Android, a canonical Files folder or file link on the build-time app-link domain SHALL reach the "Open a link" field as a shared text does, once Android has verified the domain. The app SHALL take only `https` links of that domain under `/app/files/file/` and `/app/files/folder/`, in the manifest and again in the intake, and nothing SHALL be checked or opened until the person chooses Open. The link SHALL NOT sign anyone in or be logged, replayed or routed by the framework.
+
+#### Scenario: A tapped folder link
+
+- **WHEN** the person taps `https://home.example.org/app/files/folder/stube:files:folder:0190…` in another app, and the app-link domain of this build is `home.example.org`
+- **THEN** the "Open a link" screen shows the address, no request is made, and choosing Open opens the folder exactly as a pasted link does
+
+#### Scenario: Cold and warm starts
+
+- **WHEN** the link starts the app, or arrives while the app is running or in the background
+- **THEN** the screen is shown once the household's modules are known, and a newer link or share replaces the screen of an older one
+
+#### Scenario: Unsupported links stay in the browser
+
+- **WHEN** the person taps a link of the app-link domain to another module, to `/app/files` itself, to a sign-in or well-known path, or to another host, or one that is not `https`
+- **THEN** the app does not appear for it and the browser opens it; an explicit intent that carries such an address to the app is not read, shown, kept or launched
+
+#### Scenario: A link for another server
+
+- **WHEN** the address is on the app-link domain but the signed-in server is another origin
+- **THEN** the screen refuses it with the message of a pasted link for another server, and nothing is sent to either address
+
+#### Scenario: Malformed or unsafe
+
+- **WHEN** the address has a query, a fragment, a segment that decodes to a separator or dot segment, an id of another kind, user information, a backslash
+- **THEN** it is never opened, and the screen explains the refusal or, when it is not even one link, shows nothing
+
+#### Scenario: An oversized link cannot open a partial link
+
+- **WHEN** the address is more than 2048 characters, even if its first part is a valid Files link
+- **THEN** Hub shows a length error and an empty field, as for an oversized share, and opens nothing
+
+#### Scenario: Access is missing or goes away
+
+- **WHEN** the session may not read Files, the active household cannot see the object, or the person closes the screen, signs out or switches household before the lookup answers
+- **THEN** the screen says so as for a pasted link, nothing opens, and nothing is shown to whoever signs in or switches next
+
+#### Scenario: No replay and sign-in stays separate
+
+- **WHEN** the person brings the app back from Recents after opening or closing the screen, or signs in
+- **THEN** the link does not reappear, Flutter does not route it to a page of the app, and the code returns through the claimed `https` callback activity alone, which this filter does not match
+
+#### Scenario: A build without the domain's verification
+
+- **WHEN** Android has not verified the domain for the app, the domain is not the one the build was made for, or the build declares no domain
+- **THEN** the browser opens the link as before, and Hub offers the same review through a shared or pasted link
 
 ### Requirement: Household switcher
 
@@ -261,19 +657,65 @@ When the account belongs to more than one household, the General app SHALL show 
 
 ### Requirement: Android share intents reach modules
 
-On Android the General app SHALL receive `ACTION_SEND` and `ACTION_SEND_MULTIPLE` for the MIME types in the enabled modules' `share_targets`, let the person choose the module when several match, upload shared files through the resumable upload client, and open the module's share target route with the shared items.
+On Android the General app SHALL receive `ACTION_SEND` and `ACTION_SEND_MULTIPLE` of `application/pdf` (the only file type its filter and intake name), let the person review the share and choose an eligible module, upload each file once through the resumable upload client and hand the completed uploads, never bytes or paths, to a host that can take them. Eligible means enabled, authorized, matching every type in `surface.share_targets`, with the route in `surface.routes`.
+
+#### Scenario: Android offers Hub for one or more PDFs
+
+- **WHEN** another app shares one or more files with the type `application/pdf`
+- **THEN** Android can offer Stube Hub for both SEND and SEND_MULTIPLE, with no storage permission or app-wide file access
+- **AND** if the signed-in server has no compatible target, the review explains this before any file is copied or uploaded
 
 #### Scenario: Share a PDF into Files
 
-- **WHEN** the person shares a PDF from another app to Stube and only files declares `application/pdf`
-- **THEN** the app uploads the PDF and opens the files share target route, where the person picks the folder
+- **WHEN** the person shares a PDF from another app to Stube and only files declares `application/pdf`, then reviews the share and chooses Send
+- **THEN** the app uploads the PDF once and hands the completed upload to the files share target route, where the person picks the folder
+
+#### Scenario: Nothing is read or sent before the review
+
+- **WHEN** a share arrives
+- **THEN** only `content:` streams the sender granted are kept, in memory and unread, the review names the household, the server, the files and the eligible modules, and nothing is copied or uploaded until the person chooses Send, choosing the module themselves when several are eligible
+
+#### Scenario: Files are copied once and uploaded once
+
+- **WHEN** the person chooses Send
+- **THEN** each file is copied once into the app's private cache, uploaded once and its copy deleted, and the module's share route is opened only through a host that says it can take completed uploads (the shell's own host, for a web-hosted module whose bundle reads claims); with no such host the app drops the share before reading the file contents
+
+#### Scenario: The hosted page takes the claims once
+
+- **WHEN** the uploads finished, the module is web-hosted and its bundle declares web contract `^1.3` or later, and its page is not busy
+- **THEN** the shell shows the module at the share target's route in a new page for the active account and household, which is told only that a share is pending and takes the claims (`name`, `type`, `blake3`, `size`, `claimExpiresAt`) once; no upload id, path or byte reaches the page, and a retry, a reload or another route never receives them again
+
+#### Scenario: A busy module page is never replaced
+
+- **WHEN** the finished uploads are ready but the module reports a running task through `ctx.progress`, or its close guard asks the person to stay
+- **THEN** the page is left as it is, the review says the module could not take the files and stays open, and sending again, once the module is free, hands over the same finished uploads without uploading again
+
+#### Scenario: A bundle that does not read claims takes no share
+
+- **WHEN** the module's bundle declares a contract range that starts below `1.3`
+- **THEN** it is not offered for the share, the app shows "No module accepts this type" and nothing is copied or uploaded
+
+#### Scenario: Claims that lapse are not handed over
+
+- **WHEN** a claim would lapse within 30 seconds of the hand-over, for instance after a wait for a busy module
+- **THEN** nothing is shown, the review asks the person to share the file again, and the module is not asked a second time
 
 #### Scenario: Share with no matching module
 
-- **WHEN** a shared MIME type matches no enabled module
+- **WHEN** a shared MIME type matches no enabled, authorized module
 - **THEN** the app shows "No module accepts this type" and uploads nothing
 
 #### Scenario: Upload rejected for quota
 
 - **WHEN** the shared file's upload answers 507 `urn:stube:problem:insufficient-storage`
-- **THEN** the app shows the problem title with the exhausted scope and does not open the module
+- **THEN** the app words the exhausted scope itself (the upload client keeps no server text), stays on the review and does not open the module
+
+#### Scenario: The share is dropped when the account or household changes
+
+- **WHEN** the person cancels, signs out or switches household while a share is waiting, copying or uploading
+- **THEN** the upload is cancelled, every private copy is deleted and the share does not reappear
+
+#### Scenario: An untrusted share is never read
+
+- **WHEN** an intent carries a `file:` address, a stream of the app's own package, another type, or an action other than the two above
+- **THEN** it is ignored and no file, name or address of it is read, logged or shown

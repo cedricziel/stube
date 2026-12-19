@@ -12,6 +12,7 @@ class StubeDestination {
     required this.icon,
     required this.page,
     this.title,
+    this.keepAlive = false,
   });
 
   /// What the destination is called, in the bar, the rail and the "More" list.
@@ -27,6 +28,11 @@ class StubeDestination {
 
   /// The page the destination shows.
   final Widget page;
+
+  /// Whether [page] stays in the tree, hidden and out of reach of touch, focus and screen readers,
+  /// while another destination is open, so a page that is costly to rebuild (a web view) keeps
+  /// its state. Off by default: a page that is not shown is dropped.
+  final bool keepAlive;
 }
 
 /// The app's frame: a bottom bar on a phone and a rail on a wide screen (mobile-apps design D6,
@@ -46,6 +52,7 @@ class StubeScaffold extends StatefulWidget {
     required this.onSelected,
     this.current = 0,
     this.actions = const <Widget>[],
+    this.aboveNavigation,
     super.key,
   });
 
@@ -60,6 +67,11 @@ class StubeScaffold extends StatefulWidget {
 
   /// Actions for the top bar, such as the account menu.
   final List<Widget> actions;
+
+  /// What sits across the bottom of every destination, directly above the bar on a phone and at
+  /// the foot of the window beside the rail on a wide screen, such as a [StubeProgressTray]. It
+  /// stays across destinations, scrolls within a third of the body and takes no space when empty.
+  final Widget? aboveNavigation;
 
   /// How many destinations the bottom bar shows before "More".
   static const barSlots = 4;
@@ -177,6 +189,38 @@ class _StubeScaffoldState extends State<StubeScaffold> {
     });
   }
 
+  /// The selected page alone, or, when a destination asks to [StubeDestination.keepAlive], the
+  /// selected page above the kept pages, each in its own keyed slot so none loses its state.
+  Widget _pages(
+    List<StubeDestination> destinations,
+    StubeDestination? selected,
+    int selectedIndex,
+  ) {
+    if (!destinations.any((d) => d.keepAlive)) {
+      return selected?.page ?? const SizedBox.shrink();
+    }
+    return Stack(
+      fit: StackFit.expand,
+      children: <Widget>[
+        for (final (index, destination) in destinations.indexed)
+          if (index == selectedIndex || destination.keepAlive)
+            KeyedSubtree(
+              key: ValueKey<String>('page:${destination.label}'),
+              child: Offstage(
+                offstage: index != selectedIndex,
+                child: TickerMode(
+                  enabled: index == selectedIndex,
+                  child: ExcludeFocus(
+                    excluding: index != selectedIndex,
+                    child: destination.page,
+                  ),
+                ),
+              ),
+            ),
+      ],
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final tokens = Theme.of(context).extension<StubeTokens>();
@@ -188,7 +232,10 @@ class _StubeScaffoldState extends State<StubeScaffold> {
     final selected = destinations.isEmpty
         ? null
         : destinations[widget.current.clamp(0, destinations.length - 1)];
-    final page = selected?.page ?? const SizedBox.shrink();
+    final selectedIndex = destinations.isEmpty
+        ? 0
+        : widget.current.clamp(0, destinations.length - 1);
+    final page = _pages(destinations, selected, selectedIndex);
     final title = selected?.title;
     final bar = AppBar(
       title: title == null ? null : Text(title),
@@ -200,46 +247,18 @@ class _StubeScaffoldState extends State<StubeScaffold> {
     // remounted when the window changes width.
     return Scaffold(
       appBar: bar,
-      body: Row(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: <Widget>[
-          if (wide) ...<Widget>[
-            Focus(
-              key: _navigation,
-              focusNode: _navigationFocus,
-              child: LayoutBuilder(
-                builder: (context, constraints) => SingleChildScrollView(
-                  child: ConstrainedBox(
-                    constraints: BoxConstraints(
-                      minHeight: constraints.maxHeight,
-                    ),
-                    child: IntrinsicHeight(
-                      child: NavigationRail(
-                        selectedIndex: widget.current,
-                        onDestinationSelected: widget.onSelected,
-                        labelType: NavigationRailLabelType.all,
-                        destinations: <NavigationRailDestination>[
-                          for (final (index, destination)
-                              in destinations.indexed)
-                            NavigationRailDestination(
-                              icon: _Slot(
-                                this,
-                                index,
-                                StubeIcon(destination.icon),
-                              ),
-                              label: Text(destination.label),
-                            ),
-                        ],
-                      ),
-                    ),
-                  ),
-                ),
+      body: LayoutBuilder(
+        builder: (context, bounds) => Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: <Widget>[
+            Expanded(child: _frame(wide, destinations, page)),
+            if (widget.aboveNavigation case final tray?)
+              ConstrainedBox(
+                constraints: BoxConstraints(maxHeight: bounds.maxHeight / 3),
+                child: SingleChildScrollView(primary: false, child: tray),
               ),
-            ),
-            const VerticalDivider(width: 1),
           ],
-          Expanded(child: page),
-        ],
+        ),
       ),
       bottomNavigationBar: wide
           ? null
@@ -273,6 +292,47 @@ class _StubeScaffoldState extends State<StubeScaffold> {
                 ],
               ),
             ),
+    );
+  }
+
+  Widget _frame(bool wide, List<StubeDestination> destinations, Widget page) {
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: <Widget>[
+        if (wide) ...<Widget>[
+          Focus(
+            key: _navigation,
+            focusNode: _navigationFocus,
+            child: LayoutBuilder(
+              builder: (context, constraints) => SingleChildScrollView(
+                child: ConstrainedBox(
+                  constraints: BoxConstraints(minHeight: constraints.maxHeight),
+                  child: IntrinsicHeight(
+                    child: NavigationRail(
+                      selectedIndex: widget.current,
+                      onDestinationSelected: widget.onSelected,
+                      labelType: NavigationRailLabelType.all,
+                      destinations: <NavigationRailDestination>[
+                        for (final (index, destination) in destinations.indexed)
+                          NavigationRailDestination(
+                            icon: _Slot(
+                              this,
+                              index,
+                              StubeIcon(destination.icon),
+                            ),
+                            label: Text(destination.label),
+                          ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+          const VerticalDivider(width: 1),
+        ],
+        Expanded(child: page),
+      ],
     );
   }
 
