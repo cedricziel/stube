@@ -164,10 +164,14 @@ final class _Run {
     if (peek.kind != SendClaimKind.go) return null;
     final List<LinkedNode> children;
     try {
-      children = await files.children(folder);
+      children = await allChildren(files, folder);
     } on RemoteAccessDenied {
       return _hold('access');
     } on RemoteFailure {
+      return _retry('unavailable');
+    } on ListingIncomplete {
+      // Names that are not all known cannot be avoided: nothing is renamed or
+      // sent on a partial listing.
       return _retry('unavailable');
     }
     final renamed = sharedSuffixNames(
@@ -239,10 +243,12 @@ final class _Run {
   Future<LinkOutcome> _reconcile(String oldParent) async {
     final List<LinkedNode> children;
     try {
-      children = await files.children(oldParent);
+      children = await allChildren(files, oldParent);
     } on RemoteAccessDenied {
       return _hold('unconfirmed');
     } on RemoteFailure {
+      return _hold('unconfirmed');
+    } on ListingIncomplete {
       return _hold('unconfirmed');
     }
     if (children.any((n) => !n.isFolder && n.blake3 == blake3)) {
@@ -258,9 +264,40 @@ final class _Run {
     return _send(OnConflict.fail);
   }
 
+  // Every follow-up that reads Files or writes a batch-level hold comes after
+  // an await, so the item may have been restaged, the folder replaced or the
+  // batch held meanwhile. The claim is read again, without drawing a key, and
+  // only the same, still eligible step goes on.
+  Future<LinkOutcome?> _ineligible(OnConflict mode) async {
+    final claim = await queue.claimStep(
+      item.id,
+      identity: identity,
+      from: 'linking',
+      now: linker._now(),
+      body: mode == OnConflict.rename ? CreateBody.rename : CreateBody.fail,
+      peek: true,
+    );
+    return switch (claim.kind) {
+      SendClaimKind.go => null,
+      SendClaimKind.notDue => const LinkOutcome(LinkResult.notDue),
+      SendClaimKind.blocked => LinkOutcome(
+        LinkResult.blocked,
+        reason: claim.reason,
+      ),
+      SendClaimKind.waiting => LinkOutcome(
+        LinkResult.waiting,
+        reason: claim.reason,
+        retryAt: claim.retryAt,
+      ),
+      SendClaimKind.stale || SendClaimKind.reconcile => _stale,
+    };
+  }
+
   // 409: what holds the name decides, and only a file is ever read.
   Future<LinkOutcome> _conflict(LinkConflict conflict) async {
     if (conflict.isFolder) return _send(OnConflict.rename);
+    final gone = await _ineligible(OnConflict.fail);
+    if (gone != null) return gone;
     final LinkedNode? node;
     try {
       node = await files.node(conflict.existing);
@@ -277,7 +314,7 @@ final class _Run {
 
   Future<LinkOutcome> _rejected(UploadFailure failure, OnConflict mode) async {
     if (failure case UploadServerFailure(:final status, :final problemType)) {
-      if (status == 404) return _notFound();
+      if (status == 404) return _notFound(mode);
       if (status == 409 && problemType.endsWith(':conflict')) {
         return _retry('in_flight');
       }
@@ -300,8 +337,14 @@ final class _Run {
   // gone or no longer fine holds the batch and sends nothing back to upload;
   // only a fine folder makes it the blob, and then only a few times. A check
   // that replaced the folder moved the batch, so the write below is stale.
-  Future<LinkOutcome> _notFound() async {
-    final checked = await linker.landing.prepare(item.batchId);
+  Future<LinkOutcome> _notFound(OnConflict mode) async {
+    final gone = await _ineligible(mode);
+    if (gone != null) return gone;
+    final checked = await linker.landing.prepare(
+      item.batchId,
+      onlyFor: ItemGuard(item.id, identity),
+    );
+    if (checked.isSuperseded) return _stale;
     if (!checked.isReady) {
       return LinkOutcome(LinkResult.blocked, reason: checked.reason);
     }
@@ -318,13 +361,17 @@ final class _Run {
   // 422: the server saw this key with another body. The earlier request may
   // have created the file, so read the landing folder before deciding anything.
   Future<LinkOutcome> _reResolve(OnConflict mode) async {
+    final gone = await _ineligible(mode);
+    if (gone != null) return gone;
     final List<LinkedNode> children;
     try {
-      children = await files.children(folder);
+      children = await allChildren(files, folder);
     } on RemoteAccessDenied {
       return _hold('access');
     } on RemoteFailure {
       return _retry('unavailable');
+    } on ListingIncomplete {
+      return _hold('unconfirmed');
     }
     for (final node in children) {
       if (!node.isFolder && node.blake3 == blake3) {
