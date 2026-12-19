@@ -6,6 +6,7 @@ import 'package:stube_core/stube_core.dart';
 import 'package:stube_module/stube_module.dart';
 import 'package:stube_ui/stube_ui.dart';
 
+import 'owner_albums_section.dart';
 import 'photos_library_month_loader.dart';
 import 'photos_library_read_signal.dart';
 import 'photos_library_screen.dart';
@@ -111,7 +112,7 @@ class _PhotosLibraryHostState extends State<_PhotosLibraryHost>
     unawaited(
       widget.ctx.disposed.then((_) {
         _ended = true;
-        if (mounted) _endSearch();
+        if (mounted) _endLibraryRoutes();
         if (mounted) setState(() {});
       }),
     );
@@ -181,23 +182,30 @@ class _PhotosLibraryHostState extends State<_PhotosLibraryHost>
       onReauthenticate: _module.onSignInAgain,
     );
     final offer = _offer;
-    if (_module.discovery == null) return library;
     return Column(
       children: [
-        if (offer != null)
-          ValueListenableBuilder<bool>(
-            valueListenable: offer,
-            builder: (_, shown, _) => shown
-                ? Align(
-                    alignment: AlignmentDirectional.centerEnd,
-                    child: IconButton(
-                      tooltip: 'Search',
-                      icon: const StubeIcon('search'),
-                      onPressed: _openSearch,
-                    ),
-                  )
-                : const SizedBox.shrink(),
-          ),
+        Row(
+          mainAxisAlignment: MainAxisAlignment.end,
+          children: [
+            Flexible(
+              child: TextButton(
+                onPressed: _openAlbums,
+                child: const Text('Albums'),
+              ),
+            ),
+            if (offer != null)
+              ValueListenableBuilder<bool>(
+                valueListenable: offer,
+                builder: (_, shown, _) => shown
+                    ? IconButton(
+                        tooltip: 'Search',
+                        icon: const StubeIcon('search'),
+                        onPressed: _openSearch,
+                      )
+                    : const SizedBox.shrink(),
+              ),
+          ],
+        ),
         Expanded(child: library),
       ],
     );
@@ -251,6 +259,47 @@ class _PhotosLibraryHostState extends State<_PhotosLibraryHost>
     }
   }
 
+  DateTime? _albumRetryAfter;
+
+  Future<void> _openAlbums() async {
+    if (!_live || _route != null) return;
+    final session = _session;
+    late final Route<void> route;
+    bool active(AccountSession account) =>
+        _live &&
+        identical(account, session) &&
+        identical(_route, route) &&
+        route.isActive;
+    route = MaterialPageRoute<void>(
+      builder: (_) => Scaffold(
+        appBar: AppBar(title: const Text('Albums')),
+        body: SafeArea(
+          child: SingleChildScrollView(
+            child: OwnerAlbumsSection(
+              loadOnOpen: true,
+              session: session,
+              httpClient: _module.httpClient,
+              isSessionActive: active,
+              onAuthenticationFailure: (account) async {
+                if (active(account)) _module.onSignInAgain?.call();
+              },
+              retryDeadline: (_) => _albumRetryAfter,
+              onRetryAfter: (account, deadline) {
+                if (active(account) &&
+                    (_albumRetryAfter?.isBefore(deadline) ?? true)) {
+                  _albumRetryAfter = deadline;
+                }
+              },
+            ),
+          ),
+        ),
+      ),
+    );
+    _route = route;
+    await Navigator.of(context).push(route);
+    _route = null;
+  }
+
   Future<void> _openSearch() async {
     final discovery = _module.discovery!;
     if (!_live ||
@@ -286,7 +335,7 @@ class _PhotosLibraryHostState extends State<_PhotosLibraryHost>
     _route = null;
   }
 
-  void _endSearch() {
+  void _endLibraryRoutes() {
     final route = _route;
     if (route != null) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -301,7 +350,7 @@ class _PhotosLibraryHostState extends State<_PhotosLibraryHost>
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
-    _endSearch();
+    _endLibraryRoutes();
     _read.dispose();
     _gate.dispose();
     unawaited(_started.close());

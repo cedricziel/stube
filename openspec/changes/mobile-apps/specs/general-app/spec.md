@@ -751,3 +751,18 @@ Hub SHALL offer the shared Photos search screen only after the active Library re
 #### Scenario: The Photos mount ends
 - **WHEN** the person signs out, switches households or loses Photos
 - **THEN** search closes and no late reply can display a photo
+
+### Requirement: Browse owned photo albums in Hub
+
+Hub SHALL offer read-only Albums in the signed-in Photos tab and use the same owner-only list, contents and still preview as standalone Photos.
+
+#### Scenario: Open an album
+- **WHEN** a member chooses Albums in Photos
+- **THEN** Hub requests the first owned page and loads contents only after the member chooses an album
+- **AND** choosing a still opens its preview and closing Albums returns to the library
+
+#### Scenario: Access denied or Photos removed
+- **WHEN** the server refuses the album list
+- **THEN** Hub shows the problem without loading album contents
+- **WHEN** the Photos mount ends during an album read
+- **THEN** Hub closes Albums and ignores the late reply

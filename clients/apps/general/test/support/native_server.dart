@@ -9,6 +9,8 @@ import 'household_server.dart';
 /// The Photos routes a household's library reads.
 const photosAsset = 'stube:photos:asset:018f0f3e-8b2a-7c11-9a4d-6d10a2b3c4d5';
 
+const albumUuid = '018f0f3e-8b2a-7c11-9a4d-6d10a2b3c4d6';
+
 /// [HouseholdServer] plus what a native Photos destination reads: a Photos entry in the manifest,
 /// `GET /me/session` and the library routes, each answered for the household the token is bound
 /// to. Anything else goes to the wrapped server.
@@ -30,6 +32,9 @@ class NativeServer extends http.BaseClient {
   /// A status for the manifest or the session, or null to answer.
   int? manifestStatus;
   int? sessionStatus;
+  bool denyAlbums = false;
+  Completer<void>? holdAlbums;
+  String? albumFilter;
   bool searchable = true;
   bool denySearch = false;
   final searches = <Uri>[];
@@ -105,6 +110,37 @@ class NativeServer extends http.BaseClient {
             'search': {
               'source_types': ['photos/asset'],
             },
+        }, request);
+      case '/api/photos/v1/albums':
+        albumFilter = request.url.queryParameters['filter'];
+        await holdAlbums?.future;
+        if (denyAlbums) return _problem(403, request);
+        return _json({
+          'items': [
+            {
+              'id': 'stube:photos:album:$albumUuid',
+              'role': 'owner',
+              'title': 'Hillside',
+              'description': '',
+              'count': 1,
+              'shared': false,
+              'updated_at': '2026-01-01T00:00:00Z',
+            },
+          ],
+        }, request);
+      case '/api/photos/v1/albums/$albumUuid/assets':
+        return _json({
+          'items': [
+            {
+              'id': photosAsset,
+              'archived': false,
+              'favourite': false,
+              'has_motion': false,
+              'kind': 'photo',
+              'taken_local': '2026-01-01T00:00:00',
+              'thumb_v': 'v1',
+            },
+          ],
         }, request);
       case '/api/v1/search':
         searches.add(request.url);

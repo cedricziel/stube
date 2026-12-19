@@ -17,6 +17,7 @@ class OwnerAlbumsSection extends StatefulWidget {
     required this.onAuthenticationFailure,
     required this.retryDeadline,
     required this.onRetryAfter,
+    this.loadOnOpen = false,
     this.now,
     super.key,
   });
@@ -38,6 +39,9 @@ class OwnerAlbumsSection extends StatefulWidget {
 
   /// Remembers the latest Retry-After for this canonical server/account.
   final void Function(AccountSession session, DateTime deadline) onRetryAfter;
+
+  /// Start the first page when the person explicitly opened this route.
+  final bool loadOnOpen;
 
   /// Clock used by retry countdowns; apps use wall time.
   final DateTime Function()? now;
@@ -83,7 +87,15 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection> {
   @override
   void initState() {
     super.initState();
-    WidgetsBinding.instance.addPostFrameCallback((_) => _watchDeadline());
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      _watchDeadline();
+      if (widget.loadOnOpen &&
+          !_started &&
+          widget.isSessionActive(widget.session)) {
+        unawaited(_loadFirstPage());
+      }
+    });
   }
 
   @override

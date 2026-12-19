@@ -4,9 +4,9 @@ import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:http/http.dart' as http;
 import 'package:material_ui/material_ui.dart';
 import 'package:stube_core/stube_core.dart';
+import 'package:stube_photos/stube_photos.dart';
 import 'package:stube_ui/stube_ui.dart';
 
-import 'owner_albums_section.dart';
 import 'photos_library_navigation.dart';
 
 /// A saved account offered by the signed-in account picker.

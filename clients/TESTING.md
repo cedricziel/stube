@@ -226,6 +226,8 @@ The widget tests cover the host with a fake webview platform and a fake server (
 
 ## General Photos tab (mobile-apps 25.8b, amendment A21)
 
+- [ ] Open Photos → Albums and choose an owned album. Open a still, return to its album, then return to the library. Disable Photos while an album is open and resume Hub. Check that the album closes (21.1a).
+
 - [ ] On a server with photo search, submit a name in Photos → Search, preview a match and go back twice. Turn off Photos while Hub is backgrounded with a result open. On return, check that the preview and search disappear (19.3).
 
 The widget tests cover the shell with a fake server (`clients/apps/general/test/photos_tab_test.dart`, `native_module_mount_test.dart`) and the Library views have their own in `clients/apps/photos`. These need a real device and a server with the Photos module and some photos:
