@@ -95,7 +95,11 @@ void main() {
     final files = [
       for (final f in Directory('lib').listSync())
         if (f is File && RegExp(r'photos_search_.*\.dart$').hasMatch(f.path)) f,
-      File('lib/photos_library_thumbnail_loader.dart'),
+      for (final name in const [
+        'photos_library_thumbnail_loader',
+        'photos_search_retry_after',
+      ])
+        File('../../packages/stube_photos/lib/src/$name.dart'),
     ];
     expect(files.length, greaterThan(6));
     const forbidden = [

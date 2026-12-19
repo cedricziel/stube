@@ -1,8 +1,8 @@
 import 'dart:async';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:photos/photos_library_month_loader.dart';
 import 'package:stube_core/stube_core.dart';
+import 'package:stube_photos/stube_photos.dart';
 
 const _keys = ['2026-07', '2026-06', '2026-05', '2026-04', '2026-03'];
 

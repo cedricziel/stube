@@ -1,4 +1,4 @@
-import 'photos_search_retry_after.dart';
+import 'package:stube_photos/stube_photos.dart';
 
 /// What a held request is: a first page of [query], a continuation of it from one sealed cursor,
 /// or the probe that follows an empty first page. Two requests are the same only when all three
