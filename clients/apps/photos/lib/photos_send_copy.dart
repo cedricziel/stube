@@ -206,7 +206,9 @@ class PhotosSendCopyService {
     Random? random,
     bool? sweepsShareCache,
     this.teardownWait = photosSendCopyTeardownWait,
-  }) : _tempRoot = tempRoot ?? getTemporaryDirectory,
+    @visibleForTesting IOSink Function(File file)? openForWrite,
+  }) : _openForWrite = openForWrite ?? _openFile,
+       _tempRoot = tempRoot ?? getTemporaryDirectory,
        _random = random ?? Random.secure(),
        _sweepsShareCache = sweepsShareCache ?? Platform.isAndroid;
 
@@ -223,6 +225,7 @@ class PhotosSendCopyService {
   /// cancellation never completes is left behind after this, not waited for.
   final Duration teardownWait;
 
+  final IOSink Function(File file) _openForWrite;
   final Future<Directory> Function() _tempRoot;
   final Random _random;
 
@@ -299,7 +302,15 @@ class PhotosSendCopyService {
       if (early != null) return PhotosSendCopyResult(early);
       await sweep();
       final root = await _tempRoot();
-      folder = Directory('${root.path}/$_folder/${_uniqueName()}');
+      // The feature's folder must be a real directory: a link there would send the copy,
+      // and its later deletion, somewhere else.
+      final own = '${root.path}/$_folder';
+      final kind = FileSystemEntity.typeSync(own, followLinks: false);
+      if (kind != FileSystemEntityType.notFound &&
+          kind != FileSystemEntityType.directory) {
+        return const PhotosSendCopyResult(PhotosSendCopyStatus.failed);
+      }
+      folder = Directory('$own/${_uniqueName()}');
       await folder.create(recursive: true);
       // Setting up the folder takes time: the person may have cancelled or the account
       // changed meanwhile, and then no request is made.
@@ -384,6 +395,18 @@ class PhotosSendCopyService {
     PhotosCopyFile? described;
     var total = 0;
     var pending = 0;
+    // The flush, or the last flush and close, still running on the sink. A sink must not be
+    // closed while it runs, so a send that ends early closes it once, after it settles.
+    Future<void>? busy;
+    var closing = false;
+    Future<void> track(Future<void> work) {
+      late final Future<void> tracked;
+      tracked = work.whenComplete(() {
+        if (identical(busy, tracked)) busy = null;
+      });
+      return busy = tracked;
+    }
+
     void open() {
       final kind = PhotosCopyKind.of(head.toBytes());
       final name = 'Photo${kind.extension}';
@@ -427,7 +450,7 @@ class PhotosSendCopyService {
         writing.add(chunk);
         pending += chunk.length;
         if (pending >= _flushAfterBytes) {
-          final ended = await unlessInterrupted(writing.flush());
+          final ended = await unlessInterrupted(track(writing.flush()));
           if (ended != null) return ended;
           pending = 0;
         }
@@ -435,19 +458,33 @@ class PhotosSendCopyService {
       if (total == 0) return PhotosSendCopyStatus.failed;
       if (sink == null) open();
       final writing = sink!;
+      closing = true;
       final ended = await unlessInterrupted(
-        writing.flush().then((_) => writing.close()),
+        track(writing.flush().then((_) => writing.close())),
       );
       if (ended != null) return ended;
       sink = null;
       return described!;
     } finally {
       await _bounded(iterator.cancel);
-      if (sink != null) await _bounded(() => sink!.close());
+      if (sink != null) {
+        final running = busy;
+        await _bounded(
+          () => closing && running != null
+              ? running
+              : running != null
+              ? running
+                    .then<void>((_) {}, onError: (Object _) {})
+                    .then((_) => sink!.close())
+              : sink!.close(),
+        );
+      }
     }
   }
 
-  IOSink _openCopy(PhotosCopyFile copy) => File(copy.path).openWrite();
+  IOSink _openCopy(PhotosCopyFile copy) => _openForWrite(File(copy.path));
+
+  static IOSink _openFile(File file) => file.openWrite();
 
   /// Runs [action] and waits at most [teardownWait] for it, ignoring how it ends.
   Future<void> _bounded(Future<void> Function() action) async {

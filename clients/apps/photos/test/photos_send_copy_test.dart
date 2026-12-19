@@ -700,6 +700,81 @@ void main() {
         expect(precious.existsSync(), isTrue);
       },
     );
+
+    test(
+      'send_copy_refuses_a_feature_folder_that_is_a_symbolic_link',
+      () async {
+        final outside = Directory('${work.path}/outside')..createSync();
+        File('${outside.path}/sentinel.txt').writeAsStringSync('keep');
+        final link = Link('${root.path}/stube-send-copy')
+          ..createSync(outside.path);
+
+        final result = await run(
+          clientOver((_) async => ok(_jpegWithMetadata())),
+        );
+
+        expect(result.status, PhotosSendCopyStatus.failed);
+        expect(requests, isEmpty);
+        expect(sharer.shared, isEmpty);
+        expect(
+          [for (final e in outside.listSync()) e.uri.pathSegments.last],
+          ['sentinel.txt'],
+        );
+        expect(File('${outside.path}/sentinel.txt').readAsStringSync(), 'keep');
+        expect(link.existsSync(), isTrue);
+      },
+    );
+
+    test('send_copy_refuses_a_feature_folder_that_is_a_file', () async {
+      File('${root.path}/stube-send-copy').writeAsStringSync('not a folder');
+
+      final result = await run(
+        clientOver((_) async => ok(_jpegWithMetadata())),
+      );
+
+      expect(result.status, PhotosSendCopyStatus.failed);
+      expect(requests, isEmpty);
+    });
+
+    test('send_copy_cancel_during_a_held_flush_closes_the_file_once_after_it_settles', () async {
+      final consumer = _HeldConsumer();
+      service = PhotosSendCopyService(
+        sharer: sharer,
+        tempRoot: () async => root,
+        sweepsShareCache: false,
+        teardownWait: const Duration(milliseconds: 100),
+        openForWrite: (_) => IOSink(consumer),
+      );
+      final body = StreamController<List<int>>();
+      addTearDown(() => unawaited(body.close()));
+      final transfer = ThumbnailTransfer();
+      body.add(_jpegWithMetadata());
+      // Enough that the periodic flush starts.
+      body.add(Uint8List(1024 * 1024 + 1));
+
+      final pending = run(rawOver(body.stream), transfer: transfer);
+      await consumer.flushing.future.timeout(const Duration(seconds: 5));
+      transfer.cancel();
+      final result = await pending.timeout(const Duration(seconds: 5));
+
+      expect(result.status, PhotosSendCopyStatus.cancelled);
+      expect(sharer.shared, isEmpty);
+      expect(
+        consumer.closeCalls,
+        0,
+        reason: 'a held flush is not closed under',
+      );
+
+      consumer.release.complete();
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+
+      expect(
+        consumer.closeCalls,
+        1,
+        reason: 'one close, after the flush settled',
+      );
+      expect(Directory('${root.path}/stube-send-copy').listSync(), isEmpty);
+    });
   });
 }
 
@@ -734,4 +809,27 @@ class _RawBodyClient extends OwnerAlbumContentsClient {
     bool Function()? isFresh,
     ThumbnailTransfer? transfer,
   }) async => body;
+}
+
+/// A file target whose flush stays open until [release] completes, and that counts closes.
+class _HeldConsumer implements StreamConsumer<List<int>> {
+  final flushing = Completer<void>();
+  final release = Completer<void>();
+  var closeCalls = 0;
+
+  @override
+  Future<void> addStream(Stream<List<int>> stream) async {
+    // The stream ends when the sink is flushed or closed.
+    await for (final chunk in stream) {
+      if (chunk.length > 1024 * 1024 && !flushing.isCompleted) {
+        flushing.complete();
+      }
+    }
+    await release.future;
+  }
+
+  @override
+  Future<void> close() async {
+    closeCalls++;
+  }
 }
