@@ -83,6 +83,12 @@ export interface CollectionProps<T> {
   /** Enter or double-click. */
   onactivate?: ((item: T) => void) | undefined;
   /**
+   * A plain Space on the focused item while it is selected, instead of toggling its selection;
+   * return true when it was taken. Ctrl, Cmd or Shift with Space, and Space on an item that is
+   * not selected, keep selecting.
+   */
+  onpreview?: ((item: T, event: KeyboardEvent) => boolean) | undefined;
+  /**
    * How far the list is scrolled, in px. Bind it to keep a position: a new list opens where the
    * bound value says, for example where the same folder was left.
    */

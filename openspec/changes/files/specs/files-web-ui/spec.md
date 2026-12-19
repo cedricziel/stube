@@ -159,9 +159,43 @@ The Files window SHALL be fully operable by keyboard, following the WAI-ARIA gri
 - **WHEN** a screen reader user moves through the list
 - **THEN** each row announces name, kind, size and modification date
 
+### Requirement: Clipboard
+
+Copy and cut SHALL keep the selected items and delete nothing; paste SHALL copy them into the shown folder, or move them there for a cut, with the requests and permission checks of a drop. The clipboard SHALL carry only a token for what the window kept, never item ids. While a preview covers the folder, clipboard commands SHALL leave the folder and its selection untouched. Text fields and dialogs SHALL keep the browser's own copy, cut and paste, and files copied outside Stube SHALL still upload.
+
+#### Scenario: Cut and paste between folders
+
+- **WHEN** a user selects `a.pdf` and `b.pdf`, presses Ctrl or Cmd+X, opens the folder `Archive` and presses Ctrl or Cmd+V
+- **THEN** nothing changes after the cut, both files are moved into `Archive` after the paste, and the user is told "2 items moved to Archive."
+
+#### Scenario: Copy and paste
+
+- **WHEN** a user copies `a.pdf` with Ctrl or Cmd+C and pastes in another folder, in the same or another Files window, twice
+- **THEN** a copy is made on each paste and the original stays where it was
+
+#### Scenario: Paste refused
+
+- **WHEN** the server refuses a moved item, such as with a 403, or the item no longer exists
+- **THEN** the user is told which item could not be moved and why, the other items are still moved, and a refused cut stays available for another paste while an item that is gone is forgotten
+
+#### Scenario: Paste where nothing can land
+
+- **WHEN** a user pastes into the folder the items are already in, or into a folder on an external disk
+- **THEN** nothing is sent and the user is told why
+
+#### Scenario: Other clipboard data is not trusted
+
+- **WHEN** a user pastes text, ids or a token that this window did not keep, or a copy made by another account or household
+- **THEN** nothing is moved or copied
+
+#### Scenario: Text editing is left alone
+
+- **WHEN** a user presses Ctrl or Cmd+X, C or V in the rename field
+- **THEN** the field cuts, copies or pastes text and no item is cut or pasted
+
 ### Requirement: Key bindings
 
-Arrow keys SHALL move focus, Home and End jump, Shift extend and Ctrl or Cmd toggle selection, Ctrl or Cmd+A select all, Enter open, Backspace or Alt+Up go to the parent, F2 rename (Enter commits, Escape cancels), Delete trash, Ctrl or Cmd+C, X and V copy, cut and paste, Space toggle the preview, typed letters jump to a matching name, Ctrl or Cmd+Shift+N create a folder, Escape clear, and F6 cycle sidebar, breadcrumbs, items and details.
+Arrow keys SHALL move focus, Home and End jump, Shift extend and Ctrl or Cmd toggle selection, Ctrl or Cmd+A select all, Enter open, Backspace or Alt+Up go to the parent, F2 rename (Enter commits, Escape cancels), Delete trash, Ctrl or Cmd+C, X and V copy, cut and paste, Space on a selected file toggle its preview, typed letters jump to a matching name, Ctrl or Cmd+Shift+N create a folder, Escape clear, and F6 cycle sidebar, breadcrumbs, items and details.
 
 #### Scenario: Rename by keyboard
 
@@ -172,6 +206,22 @@ Arrow keys SHALL move focus, Home and End jump, Shift extend and Ctrl or Cmd tog
 
 - **WHEN** a user types `inv` quickly in a folder with `invoice.pdf`
 - **THEN** focus moves to `invoice.pdf`
+
+#### Scenario: Space toggles the preview
+
+- **WHEN** a user has `notes.txt` selected and focused in a scrolled folder and presses Space, then presses Space again, or Escape
+- **THEN** the first press shows the file's preview over the window, and the second returns to the same folder with the same selection, scroll position and focused item, without listing the folder again
+
+#### Scenario: Space keeps its other jobs
+
+- **WHEN** Space is pressed on an item that is not selected, on a selected folder, together with Ctrl, Cmd or Shift, or in the middle of type-ahead
+- **THEN** it toggles that item's selection or continues the typed name, and no preview opens
+- **AND** a name field, a dialog or a media control in the preview keeps its own Space
+
+#### Scenario: Preview of a file the caller cannot read
+
+- **WHEN** the caller presses Space on a selected file and the server answers 403 `urn:stube:problem:forbidden`
+- **THEN** the preview shows the problem's title instead of the content, Space closes it, and the file stays selected in place
 
 ### Requirement: Open with
 
