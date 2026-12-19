@@ -13,6 +13,7 @@
     scrollTop = $bindable(0),
     onselectionchange,
     onactivate,
+    onpreview,
     onkey,
     dragSource,
     row,
@@ -171,8 +172,18 @@
       const item = items[active];
       if (item !== undefined) onactivate?.(item);
     } else if (event.key === " " && !typeAhead.running) {
-      if (multiple) toggle(active);
-      else moveTo(active);
+      const item = items[active];
+      // The owner may take a plain Space on a selected item; Mod+Space and Shift+Space select.
+      const taken =
+        item !== undefined &&
+        !mod &&
+        !event.shiftKey &&
+        chosen.has(key(item)) &&
+        onpreview?.(item, event) === true;
+      if (!taken) {
+        if (multiple) toggle(active);
+        else moveTo(active);
+      }
     } else if (multiple && mod && event.key.toLowerCase() === "a") {
       select(items.map(key));
     } else if (textOf && isTypeAheadKey(event)) {
