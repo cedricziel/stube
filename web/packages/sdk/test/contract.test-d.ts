@@ -3,7 +3,9 @@ import {
   CONTRACT_VERSION,
   type BackgroundContext,
   type ModuleBundle,
+  type Intent,
   type ModuleContext,
+  type UploadClaim,
   type MountHandle,
   type WindowHandle,
 } from "@stube/sdk";
@@ -39,7 +41,7 @@ describe("web contract", () => {
   });
 
   it("contract_version_is_string", () => {
-    expectTypeOf<typeof CONTRACT_VERSION>().toEqualTypeOf<"1.2.0">();
+    expectTypeOf<typeof CONTRACT_VERSION>().toEqualTypeOf<"1.3.0">();
     expectTypeOf<typeof CONTRACT_VERSION>().toExtend<string>();
     expectTypeOf<ModuleContext["contractVersion"]>().toEqualTypeOf<string>();
   });
@@ -74,5 +76,17 @@ describe("web contract", () => {
         ctx: ModuleContext,
       ) => MountHandle | Promise<MountHandle>
     >();
+  });
+
+  it("share_uploads_are_an_optional_readonly_claim_list", () => {
+    type Share = Extract<Intent, { kind: "share" }>;
+    expectTypeOf<Share["uploads"]>().toEqualTypeOf<
+      readonly UploadClaim[] | undefined
+    >();
+    expectTypeOf<Share["files"]>().toEqualTypeOf<readonly File[] | undefined>();
+    expectTypeOf<keyof UploadClaim>().toEqualTypeOf<
+      "name" | "type" | "blake3" | "size" | "claimExpiresAt"
+    >();
+    expectTypeOf<{ kind: "share"; files: File[] }>().toExtend<Intent>();
   });
 });

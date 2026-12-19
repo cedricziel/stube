@@ -28,7 +28,7 @@ While Files uploads, Hub shows a row above the tab bar with what is uploading an
 
 ## Open a Files link
 
-If someone sends you a link to a folder or file in your household's Files, open it in Hub instead of the browser: choose **Settings**, then **Open a link**, paste the link and choose **Open**. The link has to look like `https://<your server>/app/files/folder/…` or `…/file/…`, copied from the address bar in Files on the server you are signed in to. Hub shows the folder or file in the **Files** tab, and Back returns to where you were in Files.
+If someone sends you a link to a folder or file in your household's Files, open it in Hub instead of the browser: choose **Settings**, then **Open a link**, paste the link and choose **Open**. The link has to look like `https://<your server>/app/files/folder/…` or `…/file/…`, copied from Files on the server you are signed in to (see [Copy a link to a folder or file](#copy-a-link-to-a-folder-or-file)). Hub shows the folder or file in the **Files** tab, and Back returns to where you were in Files.
 
 Hub opens the link only when your account can see it in the household you are in. Otherwise the screen says why next to the field and keeps what you pasted, so you can fix it:
 
@@ -67,6 +67,20 @@ This works only for links to Files folders and files on one domain, and only in 
 - **Everything else stays in the browser.** Links to Photos, Music, settings, sign-in pages and any other path of the domain, and links to other sites, never go to Hub.
 
 Like a shared link, a tapped link is discarded when you are signed out, switch households or close the review screen, and it never signs you in.
+
+## Copy a link to a folder or file
+
+Files has no address bar in Hub, so Files gives you the link instead.
+
+1. Hold a row until its actions open and choose **Details**. To link to the folder you are in, choose **Details** in the toolbar with nothing selected.
+2. Under **Link**, choose **Copy link**. Files says "Link copied."
+3. Paste the link in a message, a note or Hub's **Settings → Open a link**.
+
+The link looks like `https://<your server>/app/files/folder/<id>` or `…/file/<id>`. It carries no sign-in and no other part. It opens the item only for people who are signed in to your server and can already see it. Other people see that it isn't available. Copying the link **does not share the item or give anyone access**. To let someone else see it, or to make a link for people without an account, use **Sharing** in the same details. Those links are different: a sharing link works for whoever has it.
+
+Files writes to the clipboard only when you choose **Copy link**, and it never reads what is on the clipboard. If your phone refuses the copy, Files says "The link could not be copied" and shows the link in a field. Touch and hold the field to select it and copy it yourself. Choosing another item hides the link again.
+
+The public page of a sharing link offers no **Copy link**.
 
 ## Move and copy items in Files
 

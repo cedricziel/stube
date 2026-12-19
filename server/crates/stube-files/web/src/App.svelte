@@ -77,6 +77,7 @@
     placeOf,
   } from "./places.ts";
   import { type Picked, fromDrop, fromPicker } from "./picked.ts";
+  import CopyLink from "./CopyLink.svelte";
   import SharePanel from "./SharePanel.svelte";
   import Sidebar from "./Sidebar.svelte";
   import { uploads } from "./upload.ts";
@@ -1323,6 +1324,11 @@
         details = false;
       }}
     >
+      {#snippet link(item: FileNode)}
+        {#key item.id}
+          <CopyLink {ctx} node={item} label={labelOf(item)} />
+        {/key}
+      {/snippet}
       {#snippet sharing(object: string)}
         {#key object}
           <SharePanel {ctx} {object} {formats} />

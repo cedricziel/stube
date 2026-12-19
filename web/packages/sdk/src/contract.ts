@@ -1,5 +1,5 @@
 /**
- * The web module contract (design D3), version 1.2.0: what a module bundle exports and what
+ * The web module contract (design D3), version 1.3.0: what a module bundle exports and what
  * every host (web shell, share page, mobile webview) hands it.
  */
 
@@ -40,6 +40,23 @@ export interface ObjectRef {
   readonly deep_link?: string;
 }
 
+/**
+ * One file a host already uploaded for the person: enough to claim it, nothing of the device.
+ * There is no upload id, path or URI; the server holds the claim for this household and account.
+ */
+export interface UploadClaim {
+  /** The name to show: no path separator or control character. */
+  readonly name: string;
+  /** The media type, such as `application/pdf`. */
+  readonly type: string;
+  /** The BLAKE3 of the bytes, 64 lowercase hexadecimal characters. */
+  readonly blake3: string;
+  /** The size in bytes. */
+  readonly size: number;
+  /** When the claim lapses: an ISO 8601 UTC instant such as `2026-12-19T10:30:00.000Z`. */
+  readonly claimExpiresAt: string;
+}
+
 /** Why a window was opened with objects or files. */
 export type Intent =
   | { readonly kind: "open"; readonly objects: readonly ObjectRef[] }
@@ -47,6 +64,13 @@ export type Intent =
       readonly kind: "share";
       readonly objects?: readonly ObjectRef[];
       readonly files?: readonly File[];
+      /**
+       * From 1.3.0, present only where the host uploaded the files before opening the module
+       * (the mobile webview host, once, at mount of the module's share route). Never replayed
+       * on a retry or on another route. A module that reads it declares `^1.3`; `files` stays
+       * for hosts that hand over browser files.
+       */
+      readonly uploads?: readonly UploadClaim[];
     };
 
 /** Who the module runs for. A `link` session is a public share link (design D27). */

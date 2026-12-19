@@ -1,0 +1,11 @@
+{
+  "uploads": [
+    {
+      "name": "report.pdf",
+      "type": "application/pdf",
+      "blake3": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "size": 1234,
+      "claimExpiresAt": "2026-12-19T10:30:00.000Z"
+    }
+  ]
+}

@@ -73,9 +73,13 @@ void main() {
             .allMatches(sends.single)
             .map((m) => m[1]),
         ['text/plain'],
-        reason: 'files and other types are group 26.2',
+        reason: 'files are the disabled alias of 26.2c, not this activity',
       );
-      expect(manifest, isNot(contains('SEND_MULTIPLE')));
+      expect(
+        main,
+        isNot(contains('SEND_MULTIPLE')),
+        reason: 'a file share has its own disabled alias (26.2c)',
+      );
       expect(sends.single, contains('android.intent.category.DEFAULT'));
       expect(sends.single, isNot(contains('BROWSABLE')));
     });

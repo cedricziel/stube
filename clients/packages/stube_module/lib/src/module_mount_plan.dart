@@ -106,6 +106,7 @@ final class ModuleMountPlan {
     String moduleId, {
     String route = '/',
     HostTheme theme = const HostTheme(),
+    bool uploadsPending = false,
   }) => HostPageConfig(
     moduleId: moduleId,
     moduleVersion: moduleVersion,
@@ -114,6 +115,7 @@ final class ModuleMountPlan {
     bundleContract: bundleContract,
     route: route,
     theme: theme,
+    uploadsPending: uploadsPending,
   );
 
   static String _path(String path) {

@@ -81,7 +81,11 @@ class MimeRoute {
 /// What a module declares to clients (`ClientSurface`).
 class ModuleSurface {
   /// Creates a surface.
-  const ModuleSurface({this.routes = const [], this.openWith = const []});
+  const ModuleSurface({
+    this.routes = const [],
+    this.openWith = const [],
+    this.shareTargets = const [],
+  });
 
   factory ModuleSurface._fromJson(Map<String, Object?> json) => ModuleSurface(
     routes: [for (final r in json['routes'] as List<Object?>) r as String],
@@ -92,6 +96,13 @@ class ModuleSurface {
           route: (h as Map<String, Object?>)['route']! as String,
         ),
     ],
+    shareTargets: [
+      for (final t in (json['share_targets'] as List<Object?>?) ?? const [])
+        MimeRoute(
+          mime: (t! as Map<String, Object?>)['mime']! as String,
+          route: (t as Map<String, Object?>)['route']! as String,
+        ),
+    ],
   );
 
   /// Module-qualified route patterns, such as `/photos/asset/{id}`.
@@ -99,6 +110,10 @@ class ModuleSurface {
 
   /// Handlers by media type.
   final List<MimeRoute> openWith;
+
+  /// The routes that take a share of a media type: module-qualified, such as
+  /// `/files/save` for `*/*`.
+  final List<MimeRoute> shareTargets;
 }
 
 /// A module's web bundle, as far as hosting needs it.

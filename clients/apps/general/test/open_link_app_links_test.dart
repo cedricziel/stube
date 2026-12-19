@@ -170,7 +170,7 @@ void main() {
         reason: 'the code returns only to the callback activity',
       );
       expect(
-        RegExp(r'<activity\b').allMatches(manifest),
+        RegExp(r'<activity(?!-)\b').allMatches(manifest),
         hasLength(2),
         reason: 'no activity was added for a web link',
       );
