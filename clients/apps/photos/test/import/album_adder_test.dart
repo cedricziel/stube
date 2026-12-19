@@ -135,14 +135,14 @@ void main() {
           ('waiting_asset', 'asset_parked', null),
         );
 
-        // Parked: it is tried whenever the engine runs it, without a timer.
+        // Parked: it is tried whenever the engine wakes it, without a timer.
         later(const Duration(hours: 1));
-        expect((await adder.step('i1')).result, AlbumResult.parked);
+        expect((await adder.step('i1', wake: true)).result, AlbumResult.parked);
         later(const Duration(hours: 20));
-        expect((await adder.step('i1')).result, AlbumResult.parked);
+        expect((await adder.step('i1', wake: true)).result, AlbumResult.parked);
 
         later(const Duration(hours: 2, minutes: 55));
-        final ended = await adder.step('i1');
+        final ended = await adder.step('i1', wake: true);
 
         expect(ended.result, AlbumResult.gaveUp);
         expect(ended.reason, 'not_added_to_album');
@@ -165,11 +165,11 @@ void main() {
       await linked();
       await adder.step('i1');
       later(const Duration(hours: 23));
-      expect((await adder.step('i1')).result, AlbumResult.parked);
+      expect((await adder.step('i1', wake: true)).result, AlbumResult.parked);
       server.library[hash] = asset;
       later(const Duration(minutes: 30));
 
-      expect((await adder.step('i1')).result, AlbumResult.added);
+      expect((await adder.step('i1', wake: true)).result, AlbumResult.added);
     });
 
     test('a_look_just_before_24_hours_has_not_given_up', () async {
@@ -177,7 +177,7 @@ void main() {
       await adder.step('i1');
       later(AlbumAdder.assetGiveUp - const Duration(seconds: 1));
 
-      expect((await adder.step('i1')).result, AlbumResult.parked);
+      expect((await adder.step('i1', wake: true)).result, AlbumResult.parked);
     });
 
     test('an_item_already_in_the_library_adds_without_a_lookup', () async {
@@ -287,7 +287,7 @@ void main() {
       final out = await adder.step('i1');
 
       expect(out.result, AlbumResult.held);
-      expect(out.reason, 'unconfirmed');
+      expect(out.reason, 'album_unconfirmed');
       expect((await row()).addKey, key);
     });
   });
@@ -471,6 +471,7 @@ void main() {
             await row(),
             await queue.batch('b1'),
           );
+          final at = AlbumSnapshot.of(await row());
           await change.$2(queue);
           final claim = await queue.claimAlbumStep(
             'i1',
@@ -479,17 +480,19 @@ void main() {
           );
           expect(claim.kind, SendClaimKind.stale);
           for (final write in [
-            queue.recordAsset('i1', identity: identity, assetId: asset),
+            queue.recordAsset('i1', identity: identity, at: at, assetId: asset),
             queue.parkAlbumStep(
               'i1',
               identity: identity,
+              at: at,
               reason: 'x',
               retryAt: null,
             ),
-            queue.recordAlbumAdded('i1', identity: identity),
+            queue.recordAlbumAdded('i1', identity: identity, at: at),
             queue.endAlbumStep(
               'i1',
               identity: identity,
+              at: at,
               state: 'held',
               reason: 'x',
             ),

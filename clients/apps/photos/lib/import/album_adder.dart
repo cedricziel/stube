@@ -69,8 +69,9 @@ enum AlbumResult {
   waiting,
 
   /// The asset has not appeared within [AlbumAdder.foregroundWait]: the item
-  /// stays `waiting_asset` and is tried when the app opens or runs in the
-  /// background, until [AlbumAdder.assetGiveUp].
+  /// stays `waiting_asset` and is tried again only when the engine wakes it
+  /// (the app opens, a background run), until [AlbumAdder.assetGiveUp]. A run
+  /// that parks returns; a foreground loop does not look again.
   parked,
 
   /// The asset never appeared: the item stays a library file, `done`, "not added
@@ -119,9 +120,11 @@ final class AlbumOutcome {
 ///
 /// The asset is found by hash with the lookup route; until it exists the item
 /// stays `waiting_asset` and the step backs off 1, 2, 4, 8, 16, 32 s. After
-/// [foregroundWait] it is parked, and tried again whenever the engine runs the
-/// step (app open, background run) until [assetGiveUp], when the item stays a
-/// library file. The add goes out under the item's `add_key`, one asset per
+/// [foregroundWait] it is parked, and tried again only when the engine wakes
+/// it (`step(wake: true)`: app open, background run) until [assetGiveUp], when
+/// the item stays a library file. The deadline is enforced before every
+/// request and on every delayed return, failures included: nothing is looked up
+/// or added past it. The add goes out under the item's `add_key`, one asset per
 /// call, so a lost answer is replayed by the server and adds once.
 final class AlbumAdder {
   /// An album step over [queue], [library] and [albums].
@@ -153,33 +156,46 @@ final class AlbumAdder {
   /// How long a parked item is retried before it stays a library file.
   static const assetGiveUp = Duration(hours: 24);
 
+  /// The reason of an album hold that is not a known refusal: the answer was
+  /// not understood, or the add could not be confirmed. Never a file create.
+  static const albumUnconfirmed = 'album_unconfirmed';
+
   /// The wait after the [attempts]th look that found no asset: 1 s, doubling,
   /// at most 32 s.
   static Duration assetBackoff(int attempts) =>
       Duration(seconds: min(32, 1 << min(attempts, 5)));
 
   /// Runs the album step of [itemId]. Without a [run] the live album list is
-  /// read for this call alone, so every retry re-checks the album.
-  Future<AlbumOutcome> step(String itemId, {AlbumRun? run}) async {
+  /// read for this call alone, so every retry re-checks the album. An item
+  /// parked for its asset is looked for again only with [wake], the engine's
+  /// own run; without it the step returns `parked` and asks nothing.
+  Future<AlbumOutcome> step(
+    String itemId, {
+    AlbumRun? run,
+    bool wake = false,
+  }) async {
     final item = await queue.item(itemId);
     if (item == null ||
         !const ['waiting_asset', 'adding_to_album'].contains(item.state)) {
       return const AlbumOutcome(AlbumResult.notDue);
     }
     final identity = AlbumIdentity.of(item, await queue.batch(item.batchId));
-    var claim = await _claim(itemId, identity);
+    var claim = await _claim(itemId, identity, wake: wake);
     if (claim.kind != SendClaimKind.go) return _refused(claim);
     var row = claim.item!;
+    // Past the deadline nothing is asked and nothing is added.
+    if (_expired(row)) return _end(row, identity);
     if (row.state == 'waiting_asset') {
       final found = await _lookup(row, identity, claim.waitingSince!);
       if (found is AlbumOutcome) return found;
       final applied = await queue.recordAsset(
         itemId,
         identity: identity,
+        at: AlbumSnapshot.of(row),
         assetId: found as String,
       );
       if (applied != PlanWrite.applied) return _lost(applied);
-      claim = await _claim(itemId, identity);
+      claim = await _claim(itemId, identity, wake: wake);
       if (claim.kind != SendClaimKind.go) return _refused(claim);
       row = claim.item!;
     }
@@ -209,8 +225,12 @@ final class AlbumAdder {
     }
   }
 
-  Future<AlbumClaim> _claim(String itemId, AlbumIdentity identity) =>
-      queue.claimAlbumStep(itemId, identity: identity, now: _now());
+  Future<AlbumClaim> _claim(
+    String itemId,
+    AlbumIdentity identity, {
+    bool wake = false,
+  }) =>
+      queue.claimAlbumStep(itemId, identity: identity, now: _now(), wake: wake);
 
   AlbumOutcome _refused(AlbumClaim claim) => switch (claim.kind) {
     SendClaimKind.stale => const AlbumOutcome(AlbumResult.stale),
@@ -218,6 +238,8 @@ final class AlbumAdder {
       AlbumResult.blocked,
       reason: claim.reason,
     ),
+    SendClaimKind.waiting when claim.reason == ImportQueue.assetParked =>
+      const AlbumOutcome(AlbumResult.parked, reason: ImportQueue.assetParked),
     SendClaimKind.waiting => AlbumOutcome(
       AlbumResult.retryLater,
       reason: claim.reason,
@@ -225,6 +247,28 @@ final class AlbumAdder {
     ),
     _ => const AlbumOutcome(AlbumResult.notDue),
   };
+
+  // Whether the wait for the asset, which began when the step was first
+  // claimed, has run out: from then on the item stays a library file.
+  bool _expired(ImportItemRow row) {
+    final since = row.assetWaitSince;
+    if (since == null) return false;
+    final began = DateTime.fromMillisecondsSinceEpoch(since, isUtc: true);
+    return _now().difference(began) >= assetGiveUp;
+  }
+
+  Future<AlbumOutcome> _end(ImportItemRow row, AlbumIdentity identity) =>
+      _finish(
+        queue.endAlbumStep(
+          row.id,
+          identity: identity,
+          at: AlbumSnapshot.of(row),
+          state: 'done',
+          reason: 'not_added_to_album',
+        ),
+        AlbumResult.gaveUp,
+        'not_added_to_album',
+      );
 
   AlbumOutcome _lost(PlanWrite write) => write == PlanWrite.stale
       ? const AlbumOutcome(AlbumResult.stale)
@@ -246,31 +290,23 @@ final class AlbumAdder {
     } on RemoteFailure {
       return _retry(row, identity, 'unavailable');
     }
+    // The answer comes after the time the request took: an asset that shows up
+    // past the deadline is not added.
+    if (_expired(row)) return _end(row, identity);
     final asset = found[hash];
     if (asset != null) return asset;
     final waited = _now().difference(since);
-    if (waited >= assetGiveUp) {
-      return _finish(
-        queue.endAlbumStep(
-          row.id,
-          identity: identity,
-          state: 'done',
-          reason: 'not_added_to_album',
-        ),
-        AlbumResult.gaveUp,
-        'not_added_to_album',
-      );
-    }
     if (waited >= foregroundWait) {
       return _finish(
         queue.parkAlbumStep(
           row.id,
           identity: identity,
-          reason: 'asset_parked',
+          at: AlbumSnapshot.of(row),
+          reason: ImportQueue.assetParked,
           retryAt: null,
         ),
         AlbumResult.parked,
-        'asset_parked',
+        ImportQueue.assetParked,
       );
     }
     final at = _now().add(assetBackoff(row.attempts));
@@ -278,6 +314,7 @@ final class AlbumAdder {
       queue.parkAlbumStep(
         row.id,
         identity: identity,
+        at: AlbumSnapshot.of(row),
         reason: 'waiting_asset',
         retryAt: at,
       ),
@@ -297,7 +334,11 @@ final class AlbumAdder {
         if (skip == null && added.contains(row.assetId) ||
             skip == AlbumSkip.alreadyPresent) {
           return _finish(
-            queue.recordAlbumAdded(row.id, identity: identity),
+            queue.recordAlbumAdded(
+              row.id,
+              identity: identity,
+              at: AlbumSnapshot.of(row),
+            ),
             AlbumResult.added,
             null,
           );
@@ -305,7 +346,7 @@ final class AlbumAdder {
         return _hold(row, identity, switch (skip) {
           AlbumSkip.notFound => 'asset_hidden',
           AlbumSkip.forbidden => 'asset_not_in_library',
-          _ => 'unconfirmed',
+          _ => albumUnconfirmed,
         });
       case AlbumAddRejected(:final failure):
         return _rejected(row, identity, failure);
@@ -322,10 +363,22 @@ final class AlbumAdder {
         case 403 || 404:
           return _hold(row, identity, 'album_refused');
         case 409:
-          return _hold(row, identity, 'album_full');
+          final type = failure.problemType;
+          // The album is at its limit: the person's decision.
+          if (type.endsWith('photos:album-limit')) {
+            return _hold(row, identity, 'album_full');
+          }
+          // The same key is still being served: wait, and ask again with the
+          // same key (the server replays it once it finished).
+          if (type.endsWith(':conflict')) {
+            return _retry(row, identity, 'in_flight');
+          }
+          // Any other conflict is not known to mean a full album.
+          return _hold(row, identity, albumUnconfirmed);
         case 422:
-          // The key was reused for another body: never rotated blindly.
-          return _hold(row, identity, 'unconfirmed');
+          // The key was reused for another body: never rotated blindly, and
+          // never sent through the file step's retry.
+          return _hold(row, identity, albumUnconfirmed);
       }
     }
     final action = actionFor(failure, attempts: row.attempts, jitter: _jitter);
@@ -333,10 +386,12 @@ final class AlbumAdder {
       case StepRetry(:final reason, :final after):
         return _retry(row, identity, reason, after: after);
       case StepWaitForSignIn():
+        if (_expired(row)) return _end(row, identity);
         return _finish(
           queue.parkAlbumStep(
             row.id,
             identity: identity,
+            at: AlbumSnapshot.of(row),
             reason: ImportQueue.signInWait,
             retryAt: null,
           ),
@@ -344,9 +399,9 @@ final class AlbumAdder {
           ImportQueue.signInWait,
         );
       case StepHold(:final reason):
-        return _hold(row, identity, reason);
+        return _hold(row, identity, _albumReason(reason));
       case StepSkip(:final reason):
-        return _hold(row, identity, reason);
+        return _hold(row, identity, _albumReason(reason));
     }
   }
 
@@ -356,12 +411,15 @@ final class AlbumAdder {
     String reason, {
     Duration? after,
   }) {
+    // A delayed return, a failure included, is never past the deadline.
+    if (_expired(row)) return _end(row, identity);
     final wait = after ?? backoff(row.attempts, jitter: _jitter);
     final at = _now().add(wait);
     return _finish(
       queue.parkAlbumStep(
         row.id,
         identity: identity,
+        at: AlbumSnapshot.of(row),
         reason: reason,
         retryAt: at,
       ),
@@ -379,12 +437,19 @@ final class AlbumAdder {
     queue.endAlbumStep(
       row.id,
       identity: identity,
+      at: AlbumSnapshot.of(row),
       state: 'held',
       reason: reason,
     ),
     AlbumResult.held,
     reason,
   );
+
+  // The file step's reason for a create it could not confirm names a file
+  // that may not exist; an album hold has its own, which only the album's own
+  // retry reads.
+  static String _albumReason(String reason) =>
+      reason == 'unconfirmed' ? albumUnconfirmed : reason;
 
   Future<AlbumOutcome> _finish(
     Future<PlanWrite> write,
