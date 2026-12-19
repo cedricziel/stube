@@ -24,6 +24,15 @@ int stagingSpaceNeeded(int size) => 2 * size + stagingReserveBytes;
 final class StagedResource {
   StagedResource._(this.file, this.blake3, this.size);
 
+  /// A copy that is already on disk, such as one found again after a restart. The caller
+  /// vouches for [blake3] (it comes from the ledger's own row) and has checked that [file] has
+  /// [size] bytes.
+  factory StagedResource.existing(
+    File file, {
+    required String blake3,
+    required int size,
+  }) => StagedResource._(file, blake3, size);
+
   /// The copy, in the staging directory.
   final File file;
 
