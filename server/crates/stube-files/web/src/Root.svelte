@@ -3,6 +3,7 @@
   import { untrack } from "svelte";
   import App from "./App.svelte";
   import LinkView from "./LinkView.svelte";
+  import SaveToFiles from "./SaveToFiles.svelte";
   import Viewer from "./Viewer.svelte";
 
   let { ctx }: { ctx: ModuleContext } = $props();
@@ -20,6 +21,8 @@
   const link = untrack(() =>
     ctx.session.kind === "link" ? ctx.intent?.objects?.[0]?.id : undefined,
   );
+  /** `/save` is the share target: it picks a folder for the files shared into Files. */
+  const saving = $derived(route.path === "/save");
   const folder = $derived(
     matchRoute(["/folder/{id}"], route.path)?.params["id"],
   );
@@ -37,6 +40,8 @@
   />
 {:else if link}
   <LinkView {ctx} root={link} id={folder ?? link} />
+{:else if saving}
+  <SaveToFiles {ctx} />
 {:else}
   <App {ctx} />
 {/if}
