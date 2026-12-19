@@ -132,7 +132,7 @@ interface ModuleContext extends BaseContext {
   readonly route: { readonly path: string; readonly query: URLSearchParams };
   onRouteChange(cb: (route) => void): Unsubscribe;
   navigate(path: string, opts?: { replace?: boolean }): void;
-  readonly intent: Intent | null; // { kind: "open", objects } | { kind: "share", objects?, files? }
+  readonly intent: Intent | null; // { kind: "open", objects } | { kind: "share", objects?, files?, uploads? } (uploads from 1.3.0: completed-upload claims {name, type, blake3, size, claimExpiresAt}, no upload id, path or URI)
 }
 interface WindowHandle {
   readonly id: string; // "w_<uuidv7>", stable across reloads

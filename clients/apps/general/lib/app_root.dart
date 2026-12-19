@@ -11,9 +11,13 @@ import 'package:stube_module/module_web_view.dart'
 import 'package:stube_module/stube_module.dart' show SaveDialog;
 import 'package:stube_ui/stube_ui.dart';
 
+import 'incoming_links.dart';
 import 'modules/module_shell.dart';
 import 'modules_index.dart';
 import 'shared_link.dart';
+import 'sharing/share_upload.dart' show UploadFile;
+import 'sharing/shared_files.dart';
+import 'sharing/shared_uploads_host.dart';
 import 'web_session_cleanup.dart';
 
 /// What General asks the server for when it signs in: its own claimed callback and the scopes of
@@ -75,9 +79,16 @@ class AppRoot extends StatefulWidget {
     this.loadHostPage,
     this.saveDialog,
     this.debugServers,
+    this.incomingLinks,
     this.sharedText,
+    this.sharedFiles,
+    this.sharedUploads,
+    this.shareUpload,
     super.key,
   });
+
+  /// Links from outside the app that the signed-in shell opens; none when null.
+  final IncomingLinks? incomingLinks;
 
   /// The client every server request goes through.
   final http.Client httpClient;
@@ -110,6 +121,16 @@ class AppRoot extends StatefulWidget {
   /// Where text another app shared to Hub arrives; the Android share intake when null.
   final SharedTextSource? sharedText;
 
+  /// Where PDFs other apps shared arrive; the Android share intake when null.
+  final SharedFilesSource? sharedFiles;
+
+  /// The host that takes a finished share's uploads. None exists yet, so a shared file is
+  /// dropped unread and the manifest's file filter stays off (mobile-apps 26.2).
+  final SharedUploadsHost? sharedUploads;
+
+  /// Uploads one shared file; the account's resumable uploader when null. A test passes its own.
+  final UploadFile? shareUpload;
+
   @override
   State<AppRoot> createState() => _AppRootState();
 }
@@ -125,7 +146,13 @@ class _AppRootState extends State<AppRoot> with WidgetsBindingObserver {
   late final SharedTextSource _shared =
       widget.sharedText ?? PlatformSharedText();
   final SharedLinkInbox _inbox = SharedLinkInbox();
+  late final SharedFilesSource _files =
+      widget.sharedFiles ?? PlatformSharedFiles();
+  late final SharedFilesInbox _filesInbox = SharedFilesInbox(
+    hasHost: () => widget.sharedUploads != null,
+  );
   StreamSubscription<void>? _arrivals;
+  StreamSubscription<void>? _fileArrivals;
 
   late final WebSessionCleanup _webSession = WebSessionCleanup(
     widget.webviewCookies,
@@ -144,7 +171,12 @@ class _AppRootState extends State<AppRoot> with WidgetsBindingObserver {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     _arrivals = _shared.arrivals.listen((_) => unawaited(_receiveShared()));
+    _fileArrivals = _files.arrivals.listen(
+      (_) => unawaited(_receiveSharedFiles()),
+    );
+    widget.incomingLinks?.addListener(_dropLinkNobodyCanUse);
     unawaited(_receiveShared());
+    unawaited(_receiveSharedFiles());
     unawaited(_start());
   }
 
@@ -152,7 +184,10 @@ class _AppRootState extends State<AppRoot> with WidgetsBindingObserver {
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     unawaited(_arrivals?.cancel());
+    unawaited(_fileArrivals?.cancel());
+    widget.incomingLinks?.removeListener(_dropLinkNobodyCanUse);
     _inbox.dispose();
+    _filesInbox.dispose();
     _run++;
     _flow.dispose();
     super.dispose();
@@ -160,7 +195,10 @@ class _AppRootState extends State<AppRoot> with WidgetsBindingObserver {
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed) unawaited(_receiveShared());
+    if (state == AppLifecycleState.resumed) {
+      unawaited(_receiveShared());
+      unawaited(_receiveSharedFiles());
+    }
   }
 
   /// Takes what another app shared. It is held only while the app is still opening, so a cold
@@ -174,9 +212,34 @@ class _AppRootState extends State<AppRoot> with WidgetsBindingObserver {
     }
   }
 
+  /// Takes the PDFs another app shared, under the same rule as a shared text: held only while the
+  /// app is opening or signed in, and dropped, copies and all, with no one signed in. With no
+  /// host to take a finished upload the inbox drops them unread.
+  Future<void> _receiveSharedFiles() async {
+    if (_page is _Opening || _page is _SignedIn) {
+      await _filesInbox.receive(_files);
+    } else {
+      await _files.take();
+      await _files.discard();
+    }
+  }
+
+  /// An iOS link is held only while the app is still opening, like a shared text, so a cold start
+  /// finds it once the account is restored. Arriving with no one signed in, it is dropped on the
+  /// spot, so it cannot reach whoever signs in later.
+  void _dropLinkNobodyCanUse() {
+    if (_page is! _Opening && _page is! _SignedIn) {
+      widget.incomingLinks?.clear();
+    }
+  }
+
   void _show(_Page page) {
-    // Only an app that was opening may carry a shared text to the account it restored.
-    if (!(_page is _Opening && page is _SignedIn)) _inbox.clear();
+    // Only an app that was opening may carry a link to the account it restored.
+    if (!(_page is _Opening && page is _SignedIn)) {
+      _inbox.clear();
+      _filesInbox.clear();
+      widget.incomingLinks?.clear();
+    }
     _choice++;
     setState(() => _page = page);
   }
@@ -331,7 +394,11 @@ class _AppRootState extends State<AppRoot> with WidgetsBindingObserver {
         webSession: _webSession,
         openInBrowser: widget.openInBrowser,
         loadHostPage: widget.loadHostPage,
+        incomingLinks: widget.incomingLinks,
         sharedLinks: _inbox,
+        sharedFiles: _filesInbox,
+        sharedUploads: widget.sharedUploads,
+        shareUpload: widget.shareUpload,
         saveDialog: widget.saveDialog,
         onSignInAgain: () => _show(
           _SignIn(

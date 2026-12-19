@@ -1,0 +1,143 @@
+import 'package:stube_api/stube_api.dart';
+
+const _filesApi = '/api/files/v1';
+
+const _uuid = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
+final _globalId = RegExp('^stube:files:(file|folder):($_uuid)\$');
+
+/// A Files answer that is not what `stube-files` documents: not a JSON object, a member of
+/// the wrong type, or an id that is not a Files global id of the node's `kind`. Nothing can
+/// be told from it, so callers treat it as no answer.
+final class FilesAnswerMalformed implements Exception {
+  /// An unusable answer to [operation].
+  const FilesAnswerMalformed(this.operation);
+
+  /// What was asked, for example `createFile`.
+  final String operation;
+
+  @override
+  String toString() => 'FilesAnswerMalformed($operation)';
+}
+
+/// A Files node as the backup reads it.
+final class FilesNode {
+  const FilesNode._({
+    required this.id,
+    required this.kind,
+    required this.name,
+    required this.hasParent,
+    required this.parent,
+    required this.blake3,
+  });
+
+  /// Reads a node answered by [operation]; [FilesAnswerMalformed] when it is not one.
+  factory FilesNode.parse(Object? json, String operation) {
+    if (json is! Map) throw FilesAnswerMalformed(operation);
+    final id = json['id'];
+    final kind = json['kind'];
+    final name = json['name'];
+    final parent = json['parent'];
+    final blake3 = json['blake3'];
+    final match = id is String ? _globalId.firstMatch(id) : null;
+    if (match == null ||
+        kind != match.group(1) ||
+        name is! String ||
+        name.isEmpty ||
+        (parent != null && parent is! String) ||
+        (blake3 != null && blake3 is! String)) {
+      throw FilesAnswerMalformed(operation);
+    }
+    return FilesNode._(
+      id: id! as String,
+      kind: kind! as String,
+      name: name,
+      hasParent: json.containsKey('parent'),
+      parent: parent as String?,
+      blake3: blake3 as String?,
+    );
+  }
+
+  /// The node's global id, `stube:files:<kind>:<uuid>`.
+  final String id;
+
+  /// `file` or `folder`.
+  final String kind;
+
+  /// The node's name as the server holds it.
+  final String name;
+
+  /// Whether the answer had a `parent` member at all (it is `null` for an invisible parent).
+  final bool hasParent;
+
+  /// The parent folder's global id, or null.
+  final String? parent;
+
+  /// The BLAKE3 in hex of a file, when the server told.
+  final String? blake3;
+}
+
+/// The Files calls a device backup makes, as narrow typed operations over the account's
+/// [StubeClient]. Problems are [StubeProblem]s; the caller decides what each means.
+final class FilesBackupClient {
+  /// A client over [client], the account's session.
+  FilesBackupClient(this._client);
+
+  final StubeClient _client;
+
+  /// `POST /folders` with `ensure`: the folder at [path] below the home space, with every
+  /// missing folder of the path made (`mkdir -p`).
+  Future<FilesNode> ensureHomeFolder(String path) async {
+    final folder = await _client.post<Object?>(
+      '$_filesApi/folders',
+      body: {'space': 'home', 'path': path, 'ensure': true},
+    );
+    final node = FilesNode.parse(folder, 'ensureHomeFolder');
+    if (node.kind != 'folder') {
+      throw const FilesAnswerMalformed('ensureHomeFolder');
+    }
+    return node;
+  }
+
+  /// `POST /files`: a file made from the blob [blob] the account holds a claim on, in the
+  /// folder [parent]. [onConflict] is `fail` or `rename`. The same [idempotencyKey] with the
+  /// same arguments replays the server's stored answer.
+  Future<FilesNode> createFile({
+    required String parent,
+    required String name,
+    required String blob,
+    required String onConflict,
+    required DateTime modifiedAt,
+    required String idempotencyKey,
+  }) async {
+    final file = await _client.post<Object?>(
+      '$_filesApi/files',
+      body: {
+        'parent': parent,
+        'name': name,
+        'blob': blob,
+        'on_conflict': onConflict,
+        'modified_at': modifiedAt.toUtc().toIso8601String(),
+      },
+      idempotencyKey: idempotencyKey,
+    );
+    final node = FilesNode.parse(file, 'createFile');
+    if (node.kind != 'file') throw const FilesAnswerMalformed('createFile');
+    return node;
+  }
+
+  /// `GET /nodes/{id}`: the node with the global id [id]; a [StubeProblem] with status 404
+  /// when it is gone or not visible. An [id] that is not a Files global id is an
+  /// [ArgumentError] before any request.
+  Future<FilesNode> getNode(String id) async {
+    final match = _globalId.firstMatch(id);
+    if (match == null) {
+      throw ArgumentError.value(id, 'id', 'not a Files node id');
+    }
+    final node = FilesNode.parse(
+      await _client.get<Object?>('$_filesApi/nodes/${match.group(2)}'),
+      'getNode',
+    );
+    if (node.id != id) throw const FilesAnswerMalformed('getNode');
+    return node;
+  }
+}

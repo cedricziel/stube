@@ -140,9 +140,12 @@ void main() {
       ).allMatches(main))
         m.group(0)!,
     ];
+    // The https filter for Files links (26.1e) is proved in open_link_app_links_test.dart.
     final views = [
       for (final f in filters)
-        if (f.contains('android.intent.action.VIEW')) f,
+        if (f.contains('android.intent.action.VIEW') &&
+            !f.contains('android:scheme="https"'))
+          f,
     ];
     final callback = RegExp(
       r'<activity[^>]*android:name="com\.linusu\.flutter_web_auth_2\.CallbackActivity"[\s\S]*?</activity>',
@@ -190,7 +193,7 @@ void main() {
       expect(callback, contains('android:scheme="https"'));
       expect(callback, contains('android:path="/oauth/app-callback/general"'));
       expect(
-        RegExp(r'<activity\b').allMatches(manifest),
+        RegExp(r'<activity(?!-)\b').allMatches(manifest),
         hasLength(2),
         reason: 'no activity was added for a scheme link',
       );

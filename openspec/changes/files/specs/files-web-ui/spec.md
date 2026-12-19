@@ -261,6 +261,97 @@ The details panel SHALL show a node's shares and links and let users with `share
 - **WHEN** a member without `share` opens the details of a file in a shared space
 - **THEN** the panel shows existing shares read-only and offers no create action
 
+### Requirement: Copy a signed-in link
+
+The details panel of a signed-in member's selected file or folder (the open folder when nothing is selected), also on a phone through the item's actions, SHALL offer "Copy link" for its canonical address, `<origin>/app/files/{folder|file}/<global id>`, built from the window's origin, `basePath` and the module's routes. The link SHALL carry no query, fragment or credential, and the panel says it shares nothing. A link-mode window SHALL offer none.
+
+#### Scenario: Copy a folder's link
+
+- **WHEN** a member opens the details of a folder and chooses "Copy link"
+- **THEN** the clipboard holds exactly `<origin>/app/files/folder/stube:files:folder:<uuid>` and the panel says "Link copied."
+
+#### Scenario: Copy a file's link on a phone
+
+- **WHEN** a member on a phone holds a file's row, chooses Details in its actions and then "Copy link"
+- **THEN** the clipboard holds that file's `<origin>/app/files/file/stube:files:file:<uuid>` link and nothing else changes in the folder
+
+#### Scenario: A share link visitor
+
+- **WHEN** a visitor opens a folder through a public share link
+- **THEN** the window offers no "Copy link" and no signed-in address
+
+### Requirement: Copying a link is the member's own act
+
+Only the member's own activation of "Copy link" SHALL write to the clipboard, once, with the link and nothing else, and Files SHALL never read the clipboard for it or create a share. When the browser refuses the write, the panel SHALL say the link could not be copied and show it in a read-only, selectable field labelled with the item's name. Changing the selection or the folder, or closing the panel, SHALL drop any shown link and ignore a result that arrives late.
+
+#### Scenario: Nothing is written or created until asked
+
+- **WHEN** a member selects items, opens and closes details and browses folders without choosing "Copy link"
+- **THEN** Files has written nothing to the clipboard, read nothing from it and sent no request that creates a share or a share link
+
+#### Scenario: The browser refuses the clipboard
+
+- **WHEN** the clipboard write is refused after the member chose "Copy link"
+- **THEN** the panel says the link could not be copied and shows it in a read-only field that selects the whole link when focused, so the member can copy it by hand
+
+#### Scenario: Selection changes before the answer
+
+- **WHEN** the member selects another item while the clipboard write is pending or after a link was shown for manual copy
+- **THEN** no message or link for the earlier item is shown, and the panel offers the new item's own "Copy link"
+
+### Requirement: Save shared files
+
+When Files opens at its share target `/save` with `ctx.intent = {kind: "share", files}`, it SHALL list the shared files by name and size, let the person browse the same spaces and folders as "Move to…" and save every file into the chosen folder through the upload queue (resumable upload, then `POST /api/files/v1/files` with `on_conflict: "rename"`). Without a share intent, or with no files in it, `/save` SHALL say there is nothing to save and offer to open Files.
+
+#### Scenario: Save a shared PDF into a folder
+
+- **WHEN** a member shares `scan.pdf` to Files, opens the folder `Documents` and chooses "Save here"
+- **THEN** `scan.pdf` is uploaded, created in `Documents`, shown as saved with the folder's name, and the member can open the folder or finish
+
+#### Scenario: Cancel before saving
+
+- **WHEN** a member cancels the picker
+- **THEN** no upload and no create request is sent and the window closes
+
+#### Scenario: The server refuses a file
+
+- **WHEN** the server answers one create with 403 `urn:stube:problem:forbidden` and the others succeed
+- **THEN** the others are saved, the refused file shows the problem title with "Try again" and "Choose another folder", and choosing another folder sends only the refused files there
+
+#### Scenario: Same name
+
+- **WHEN** the folder already holds `scan.pdf`, or two shared files have the same name
+- **THEN** each new file is created with a numbered name such as `scan (1).pdf` and nothing is replaced
+
+#### Scenario: Retry creates one file
+
+- **WHEN** a save is retried after the response to a create was lost
+- **THEN** the retry resumes from the server's offset, repeats the create with the same `Idempotency-Key` and only one file exists
+
+#### Scenario: Saving twice
+
+- **WHEN** the member activates "Save here" again while the files are uploading, or after they were saved
+- **THEN** no second upload starts
+
+#### Scenario: Nothing was shared
+
+- **WHEN** `/save` opens without a share intent, or with no files
+- **THEN** the window says there is nothing to save and offers "Open Files"
+
+### Requirement: Save only into a folder that takes files
+
+"Save here" SHALL be unavailable until a folder is shown, and for a folder the person cannot add to (no `edit` permission), a folder on an external disk and a folder that cannot be opened, with the reason beside it. Right before queuing, Files SHALL read the folder again and check `edit` on it, and SHALL queue nothing when either fails. The server's answer to each create stays authoritative.
+
+#### Scenario: Read-only destination
+
+- **WHEN** the member opens a folder where they are only a viewer, or a folder on an external disk
+- **THEN** "Save here" is unavailable with the reason beside it and nothing is sent
+
+#### Scenario: Access lost after choosing
+
+- **WHEN** the member chooses "Save here" for a folder that was deleted, or on which they lost `edit`, since they opened it
+- **THEN** nothing is uploaded, the picker stays with a message naming the folder and the reason, and the member can choose another folder
+
 ### Requirement: Phone layout
 
 When the shell collapses to one full-screen app on phones, the Files window SHALL show one pane at a time with a back stack (spaces, folder, details), select with long press, offer actions in an action sheet and keep uploads in the background.

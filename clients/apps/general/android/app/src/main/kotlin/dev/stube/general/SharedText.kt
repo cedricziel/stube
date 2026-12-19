@@ -7,19 +7,27 @@ import io.flutter.plugin.common.MethodChannel
 
 /**
  * What another app hands to Stube Hub to review: text shared with the system Share sheet
- * (mobile-apps 26.1b) and the app's own link `dev.stube.general:/open?url=<encoded web URL>`
- * (26.1c). Both end in the same place, a text Dart shows for the person to check.
+ * (mobile-apps 26.1b), the app's own link `dev.stube.general:/open?url=<encoded web URL>`
+ * (26.1c) and a Files folder or file link tapped on the app-link domain (26.1e). All end in the
+ * same place, a text Dart shows for the person to check.
  *
- * Only a plain `ACTION_SEND` of `text/plain`, or an `ACTION_VIEW` whose scheme is exactly
- * `dev.stube.general`, with no authority and the path `/open`, counts. Anything else is not
- * touched. A link is handed over as the whole address, uncut and unparsed: Dart reads its query
- * strictly, and an address longer than any link Dart accepts is dropped here, never shortened.
+ * Only a plain `ACTION_SEND` of `text/plain`, an `ACTION_VIEW` whose scheme is exactly
+ * `dev.stube.general`, with no authority and the path `/open`, or an `ACTION_VIEW` of an
+ * `https` address on [appLinkDomain] under `/app/files/file/` or `/app/files/folder/`, counts.
+ * Anything else is not touched, including every other path of the same domain: the manifest
+ * filter is not relied on, because an app can send an explicit intent to this activity. A link
+ * is handed over as the whole address, uncut and unparsed: Dart reads it strictly, and an
+ * address longer than any link Dart accepts is dropped here (the scheme link) or handed over as
+ * empty text, the length error of a share (a web link), never shortened.
  * The caller is not known and is not trusted; this class never asks who it is. The text waits
  * here, in memory, for one `take`, which also forgets it, so nothing is delivered twice and
  * nothing is written to disk. This class never starts an activity, reads a stream, a clip or a
  * file, or writes a log line: the text may be a private address.
  */
-class SharedText(messenger: BinaryMessenger) : MethodChannel.MethodCallHandler {
+class SharedText(
+    messenger: BinaryMessenger,
+    private val appLinkDomain: String?,
+) : MethodChannel.MethodCallHandler {
     private val channel = MethodChannel(messenger, CHANNEL)
     private var pending: String? = null
 
@@ -63,6 +71,10 @@ class SharedText(messenger: BinaryMessenger) : MethodChannel.MethodCallHandler {
             text = if (fresh) intent.dataString?.takeIf { it.length <= MAX_LINK_LENGTH } else null
             intent.action = null
             intent.data = null
+        } else if (isFilesLink(intent)) {
+            text = if (fresh) readLink(intent) else null
+            intent.action = null
+            intent.data = null
         } else {
             return null
         }
@@ -76,6 +88,27 @@ class SharedText(messenger: BinaryMessenger) : MethodChannel.MethodCallHandler {
             uri.authority == null &&
             uri.path == OPEN_PATH
     }
+
+    /**
+     * The address Dart reviews, a link of the app-link domain. Its query, fragment and port are
+     * left to Dart's strict reading of a Files link; what is decided here is only whether this
+     * address may fill the review screen at all.
+     */
+    private fun isFilesLink(intent: Intent): Boolean {
+        if (appLinkDomain.isNullOrBlank()) return false
+        val uri = intent.data ?: return false
+        val path = uri.encodedPath ?: return false
+        return intent.action == Intent.ACTION_VIEW &&
+            uri.scheme == "https" &&
+            uri.host == appLinkDomain &&
+            uri.userInfo == null &&
+            // Android and browsers read an address with a backslash differently.
+            !(intent.dataString ?: "").contains('\\') &&
+            FILES_PATHS.any { path.startsWith(it) && path.length > it.length }
+    }
+
+    private fun readLink(intent: Intent): String? =
+        intent.dataString?.let { if (it.length > MAX_LENGTH) OVER_LIMIT else it }
 
     private fun readText(intent: Intent): String? =
         try {
@@ -99,6 +132,9 @@ class SharedText(messenger: BinaryMessenger) : MethodChannel.MethodCallHandler {
         const val MAX_LINK_LENGTH = 6172
 
         const val MAX_LENGTH = 2048
+
+        /** The paths of the manifest's web filter; the filter and this list change together. */
+        val FILES_PATHS = listOf("/app/files/file/", "/app/files/folder/")
 
         // Signal the length error without sending a partial address or the oversized payload.
         const val OVER_LIMIT = ""
