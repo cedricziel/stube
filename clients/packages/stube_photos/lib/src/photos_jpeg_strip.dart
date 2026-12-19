@@ -30,7 +30,7 @@ enum PhotosJpegRefusal {
   ambiguousMetadata,
 
   /// An embedded colour profile that is not one of the exact standard profiles in
-  /// [photosSafeColorProfiles].
+  /// [photosSafeColorProfiles], apart from its ID field.
   unsupportedColorProfile,
 
   /// The rewritten file did not survive a second pass over itself unchanged.
@@ -66,15 +66,41 @@ final class PhotosJpegInterrupted extends PhotosJpegStripResult {
   const PhotosJpegInterrupted();
 }
 
-/// SHA-256 of the whole bytes of the colour profiles a rewritten photo may carry: the HP
-/// "sRGB IEC61966-2.1" profile (3144 bytes), Apple's "Display P3" (536 bytes) and Adobe's
-/// "Adobe RGB (1998)" (560 bytes). A profile is a table of arbitrary tags with free text, so
-/// nothing else passes, not even one with the same name.
+/// SHA-256 of the canonical bytes (see [_canonicalProfile]) of the colour profiles a rewritten
+/// photo may carry. Each one is a standard vendor profile that was read tag by tag and holds
+/// only colorimetry and its public name and copyright text, nothing about a device or a person:
+///
+///  * the HP "sRGB IEC61966-2.1" profile (3144 bytes), in its two published variants, which
+///    differ only in the header's rendering intent (perceptual, relative colorimetric);
+///  * Apple's "Display P3" (536 bytes);
+///  * Adobe's "Adobe RGB (1998)" (560 bytes);
+///  * Google's "sRGB IEC61966-2.1" (596 bytes), as shipped in 2016 and in 2023.
+///
+/// A profile is a table of arbitrary tags with free text, so nothing else passes, not even one
+/// with the same name.
 const photosSafeColorProfiles = {
+  // HP sRGB, rendering intent 0.
   '2b3aa1645779a9e634744faf9b01e9102b0c9b88fd6deced7934df86b949af7e',
+  // HP sRGB, rendering intent 1.
+  '3f6d674174f3804eb0dabdac90ae17486e898c5063a66f861c116ea033da8301',
+  // Apple Display P3.
   '0ff6958f98684c61f6bbdce1368ddeaf3873baf84545baba482e920d92a914c0',
+  // Adobe RGB (1998).
   '304f569a83c1e5eddaddac54e99ed03339333db013738bb499ab64f049887e28',
+  // Google sRGB, 2016.
+  '4a3d5870ab9970ee4aeb7b3cdd7a3795a1dd3ceb89c5eed47d3bdde34ec85b54',
+  // Google sRGB, 2023.
+  '6196eb3d3d93aec893427dcd01d0678f4e6f9e4f7ee456d78cdd3b2997edef91',
 };
+
+/// The profile with its 16-byte ID (header bytes 84 to 99) set to zero, which the ICC format
+/// defines as "not calculated". The ID is a fingerprint a vendor or a tool may fill in per
+/// profile or even per file, and it plays no part in colour, so it is neither compared nor
+/// written. Every other byte must match an allowed profile exactly.
+Uint8List _canonicalProfile(Uint8List profile) {
+  if (profile.length < 100) return profile;
+  return Uint8List.fromList(profile)..fillRange(84, 100, 0);
+}
 
 const _maxProfileBytes = 4096;
 const _maxHeaderBytes = 256 * 1024;
@@ -446,7 +472,7 @@ class _Stripper {
       for (var i = 1; i <= iccTotal; i++) {
         builder.add(iccChunks[i]!);
       }
-      profile = builder.takeBytes();
+      profile = _canonicalProfile(builder.takeBytes());
       if (!safeProfiles.contains(sha256.convert(profile).toString())) {
         _no(PhotosJpegRefusal.unsupportedColorProfile);
       }

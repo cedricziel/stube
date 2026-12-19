@@ -347,7 +347,7 @@ The app SHALL let the person save the original of a photo open in the Library vi
 
 ### Requirement: Metadata removal for a sent copy
 
-The app SHALL be able to rewrite a JPEG into a file that keeps the picture and its orientation and carries none of the metadata it was taken with. It SHALL build the file from the unchanged image data and headers it writes itself, carry a colour profile only when it is exactly a listed standard one, verify what it wrote, read in bounded pieces, and refuse, producing no file, anything it cannot classify with certainty.
+The app SHALL be able to rewrite a JPEG into a file that keeps the picture and its orientation and carries none of the metadata it was taken with. It SHALL build the file from the unchanged image data and headers it writes itself, carry a colour profile only when it is, apart from its ID field, exactly a listed standard one, verify what it wrote, read in bounded pieces, and refuse, producing no file, anything it cannot classify with certainty.
 
 #### Scenario: Metadata removed, picture kept
 
@@ -362,7 +362,17 @@ The app SHALL be able to rewrite a JPEG into a file that keeps the picture and i
 #### Scenario: Colour profile
 
 - **WHEN** the JPEG embeds a colour profile
-- **THEN** the profile is kept only if its whole bytes are the HP sRGB, Apple Display P3 or Adobe RGB (1998) profile, rewritten as one fresh segment; any other profile, one with a changed or appended byte, or one over 4 KiB is refused
+- **THEN** the profile is kept only if its whole bytes, with the 16-byte profile ID (header bytes 84 to 99) set to zero, are one of the listed standard profiles, rewritten as one fresh segment with the ID zeroed; any other profile, one with a changed or appended byte outside the ID, or one over 4 KiB is refused
+
+#### Scenario: Listed profiles
+
+- **WHEN** the list is read
+- **THEN** it holds exactly the HP "sRGB IEC61966-2.1" profile in its two rendering intents, Apple "Display P3", Adobe "Adobe RGB (1998)" and Google "sRGB IEC61966-2.1" as shipped in 2016 and 2023, each only by the SHA-256 of its bytes with the ID zeroed, and each was read tag by tag and holds only colorimetry and its public name and copyright text, nothing about a device or a person
+
+#### Scenario: Profile ID differs
+
+- **WHEN** an otherwise listed profile carries a non-zero ID, as Apple and Google profiles in phone photos do
+- **THEN** the profile is kept with the ID zeroed, which the ICC format defines as "not calculated" and which does not change a colour
 
 #### Scenario: Unsupported or ambiguous input is refused
 
@@ -373,6 +383,45 @@ The app SHALL be able to rewrite a JPEG into a file that keeps the picture and i
 
 - **WHEN** the written file is read back and the remover does not reproduce it byte for byte, or the caller stops the work
 - **THEN** the result is refused or interrupted, and a 200 MiB photo is rewritten without holding it in memory
+
+### Requirement: Send a copy without metadata
+
+The Library viewer's Send copy question SHALL offer "Remove metadata (JPEG only)", off every time, with what is sent unchanged when it is off. When it is on, the app SHALL disclose what is removed and kept before anything is requested, offer only a verified rewritten JPEG, delete the downloaded original before the share sheet opens, and refuse, sharing nothing and never falling back to the original, anything it cannot rewrite.
+
+#### Scenario: Default sends the unchanged original
+
+- **WHEN** the person sends a copy without turning the option on
+- **THEN** the original is offered byte for byte, as before
+
+#### Scenario: Disclosure before anything is requested
+
+- **WHEN** the person turns the option on
+- **THEN** the app says that where and when it was taken, who took it, the camera and its settings and any caption or rating are removed, that the picture and its orientation are kept, that anything visible in the picture stays visible, that it works for supported JPEG photos only, that other formats such as HEIC are not supported and that many phone photos with a motion clip, a depth map, an HDR gain map or an unusual colour profile cannot be rewritten safely, and it requests nothing until they agree
+
+#### Scenario: Rewritten copy shared
+
+- **WHEN** the person agrees with the option on and the photo is a JPEG the app can rewrite
+- **THEN** the share sheet is offered a file without the original's metadata, the downloaded original is already deleted, and the temporary files are deleted afterwards
+
+#### Scenario: Cannot be rewritten
+
+- **WHEN** the photo is not a JPEG or the app refuses to rewrite it
+- **THEN** no share sheet opens, the app says metadata could not be removed, that it works for supported JPEG photos only and why some phone photos cannot be rewritten safely, and that the person can turn the option off to send the original, and the temporary files are deleted
+
+#### Scenario: Long explanation on a small screen
+
+- **WHEN** the explanation is taller than the space above the keyboard or at a large text size
+- **THEN** the question scrolls and its buttons stay reachable
+
+#### Scenario: Interrupted while rewriting
+
+- **WHEN** the person cancels, leaves the photo, or the account changes while the file is rewritten or right after
+- **THEN** nothing is shared and the temporary files are deleted
+
+#### Scenario: Other actions unchanged
+
+- **WHEN** the person saves to the device
+- **THEN** no such option is offered and the original is saved unchanged
 
 ### Requirement: Backup state in the library
 

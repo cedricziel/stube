@@ -14,7 +14,8 @@ import 'package:flutter/rendering.dart'
         RenderProxyBox;
 import 'package:flutter/scheduler.dart' show SchedulerPhase;
 import 'package:flutter/semantics.dart' show SemanticsService;
-import 'package:flutter/services.dart' show LogicalKeyboardKey;
+import 'package:flutter/services.dart'
+    show HardwareKeyboard, LogicalKeyboardKey;
 import 'package:material_ui/material_ui.dart';
 import 'package:stube_core/stube_core.dart';
 import 'package:stube_ui/stube_ui.dart';
@@ -514,6 +515,13 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
     }
   }
 
+  void _toggleCenteredZoom() {
+    if (!_canZoom || !_isCurrent(_generation)) return;
+    if (_zoomed) return _resetZoom();
+    final center = _size!.center(Offset.zero);
+    _zoomAt(center, center, Matrix4.identity(), _maxZoom);
+  }
+
   void _onDoubleTap() {
     if (_zoomed) return _resetZoom();
     if (!_canZoom) return;
@@ -982,6 +990,8 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
                               ? Semantics(
                                   image: true,
                                   label: 'Photo preview',
+                                  hint: _zoomed ? 'Reset zoom' : 'Zoom in',
+                                  onTap: _toggleCenteredZoom,
                                   child: KeyedSubtree(
                                     key: const ValueKey(
                                       'photos-library-still-zoom-surface',
@@ -1030,6 +1040,21 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
   Widget _imageStop(StubeTokens tokens, Widget child) => Focus(
     key: const ValueKey('photos-library-still-image'),
     focusNode: _imageFocus,
+    onKeyEvent: (node, event) {
+      if (!node.hasPrimaryFocus || !_canZoom) return KeyEventResult.ignored;
+      if (const SingleActivator(
+            LogicalKeyboardKey.enter,
+            includeRepeats: false,
+          ).accepts(event, HardwareKeyboard.instance) ||
+          const SingleActivator(
+            LogicalKeyboardKey.space,
+            includeRepeats: false,
+          ).accepts(event, HardwareKeyboard.instance)) {
+        _toggleCenteredZoom();
+        return KeyEventResult.handled;
+      }
+      return KeyEventResult.ignored;
+    },
     child: _focusRing(tokens, _imageFocus, tokens.radiusSm, child),
   );
 
