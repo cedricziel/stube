@@ -1,0 +1,186 @@
+import { existsSync } from "node:fs";
+import { join } from "node:path";
+import { chromium, type Browser, type Page } from "playwright";
+import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import { type Api, type Backend, FILES_DIST, SESSION, SHELL_DIST, startBackend } from "./backend.ts";
+import { filesHostPage, openFilesHost } from "./files-host.ts";
+
+const WIDE = { width: 1024, height: 768 };
+const COMPACT = { width: 390, height: 844, hasTouch: true };
+
+const id = (kind: string, n: number): string =>
+  `stube:files:${kind}:0190aa00-0000-7000-8000-${String(n).padStart(12, "0")}`;
+const local = (globalId: string): string => globalId.split(":").at(-1)!;
+
+const node = (nodeId: string, name: string) => ({
+  id: nodeId,
+  kind: nodeId.includes(":folder:") ? "folder" : "file",
+  name,
+  size: nodeId.includes(":folder:") ? null : 52_428,
+  media_type: nodeId.includes(":folder:") ? null : "application/pdf",
+  modified_at: "2026-11-30T10:00:00Z",
+  modified_by: SESSION.account_id,
+  version: 1,
+  origin: "managed",
+  blake3: null,
+  available: true,
+});
+
+const HOME = node(id("folder", 1), "Home");
+const REPORTS = node(id("folder", 2), "Reports");
+const MINE = node(id("file", 10), "Mine.pdf");
+const OTHER = node(id("file", 11), "Other.pdf");
+const NODES = [HOME, REPORTS, MINE, OTHER];
+
+const api: Api = ({ path }) => {
+  const { pathname } = new URL(path, "http://stube.test");
+  if (pathname === "/api/files/v1/spaces")
+    return { body: { items: [{ id: "sp_home", kind: "home", name: null, root: HOME.id, state: "s1" }] } };
+  const stat = /^\/api\/files\/v1\/nodes\/([^/]+)(\/path)?$/.exec(pathname);
+  if (stat) {
+    const target = NODES.find((n) => local(n.id) === stat[1]);
+    if (stat[2]) return { body: { items: target === HOME || !target ? [] : [HOME] } };
+    return target ? { body: target } : undefined;
+  }
+  const children = /^\/api\/files\/v1\/folders\/([^/]+)\/children$/.exec(pathname);
+  if (children) {
+    const folder = NODES.find((n) => local(n.id) === children[1]);
+    const items = folder === HOME ? [REPORTS] : folder === REPORTS ? [MINE, OTHER] : [];
+    return { body: { items, next_cursor: null, state: "s1" } };
+  }
+  if (pathname === "/api/v1/settings/files") return { body: { account: {} } };
+  if (pathname === "/api/v1/activity") return { body: { orderedItems: [] } };
+  if (pathname === "/api/v1/authz/check") return { body: { allowed: true } };
+  return pathname.startsWith("/api/") ? { body: { items: [], next_cursor: null } } : undefined;
+};
+
+let browser: Browser;
+let backend: Backend;
+let page: Page;
+let errors: string[];
+
+beforeAll(async () => {
+  if (!existsSync(join(SHELL_DIST, "importmap.json")) || !existsSync(join(FILES_DIST, "stube-bundle.json")))
+    throw new Error("The shell and the Files bundle are not built: run `make web` first");
+  backend = await startBackend({ hostPage: filesHostPage(), api: (request) => api(request) });
+  browser = await chromium.launch();
+});
+
+afterEach(async () => {
+  await page?.close();
+});
+
+afterAll(async () => {
+  await browser?.close();
+  await backend?.close();
+});
+
+/**
+ * Opens Files in Reports. The page's clipboard keeps what is written to it and counts reads, so
+ * the test sees both without being the one who reads; `refuse` makes the browser deny writes.
+ */
+async function openReports(size: { width: number; height: number; hasTouch?: boolean }, refuse = false): Promise<void> {
+  ({ page, errors } = await openFilesHost(browser, backend, size));
+  await page.evaluate((deny) => {
+    const w = window as unknown as { __written: string[]; __reads: number };
+    w.__written = [];
+    w.__reads = 0;
+    const clipboard = {
+      writeText: async (text: string) => {
+        if (deny) throw new DOMException("denied", "NotAllowedError");
+        w.__written.push(text);
+      },
+      readText: async () => {
+        w.__reads++;
+        return "";
+      },
+      read: async () => {
+        w.__reads++;
+        return [];
+      },
+    };
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: clipboard });
+  }, refuse);
+  await page.getByText("Reports").first().waitFor();
+  await page.getByText("Reports").first().dblclick();
+  await option(MINE.name).waitFor();
+}
+
+const option = (name: string) => page.getByRole("option").filter({ hasText: name });
+const detailsPane = () => page.locator("aside[aria-label=Details]");
+const written = () => page.evaluate(() => (window as unknown as { __written: string[] }).__written);
+const reads = () => page.evaluate(() => (window as unknown as { __reads: number }).__reads);
+
+/** The origin the host page runs on, which is the address Hub's check compares. */
+const link = (kind: string, n: number): string => `${backend.origin}/app/files/${kind}/${id(kind, n)}`;
+
+describe("the real Files bundle copies a signed-in link in the host page", () => {
+  it("details_copy_link_writes_the_canonical_link", async () => {
+    await openReports(WIDE);
+    await option(MINE.name).click();
+    await page.getByRole("button", { name: "Details" }).click();
+    await detailsPane().getByRole("button", { name: "Copy link" }).click();
+    await detailsPane().getByText("Link copied.").waitFor();
+    expect(await written()).toEqual([link("file", 10)]);
+
+    // Another selection starts over.
+    await option(OTHER.name).click();
+    await detailsPane().getByRole("heading", { name: OTHER.name }).waitFor();
+    expect(await detailsPane().getByText("Link copied.").count()).toBe(0);
+    expect(await reads()).toBe(0);
+    expect(backend.requests.filter((r) => r.method !== "GET" && r.path !== "/api/v1/authz/check")).toEqual([]);
+    expect(errors).toEqual([]);
+  });
+
+  it("phone_actions_details_copy_link", async () => {
+    await openReports(COMPACT);
+    const row = option(MINE.name);
+    await row.evaluate((el) => {
+      const target = el.querySelector("[data-node]") ?? el;
+      const box = target.getBoundingClientRect();
+      target.dispatchEvent(
+        new PointerEvent("pointerdown", { bubbles: true, pointerType: "touch", clientX: box.x + 10, clientY: box.y + 10 }),
+      );
+    });
+    const sheet = page.getByRole("dialog");
+    await sheet.getByRole("button", { name: "Details" }).waitFor();
+    await row.evaluate((el) => {
+      (el.querySelector("[data-node]") ?? el).dispatchEvent(
+        new PointerEvent("pointerup", { bubbles: true, pointerType: "touch" }),
+      );
+    });
+    await sheet.getByRole("button", { name: "Details" }).tap();
+    const copy = detailsPane().getByRole("button", { name: "Copy link" });
+    await copy.scrollIntoViewIfNeeded();
+    const box = (await copy.boundingBox())!;
+    expect(box.x).toBeGreaterThanOrEqual(0);
+    expect(box.x + box.width).toBeLessThanOrEqual(COMPACT.width);
+    expect(box.height).toBeGreaterThanOrEqual(24);
+    await copy.tap();
+    await detailsPane().getByText("Link copied.").waitFor();
+    expect(await written()).toEqual([link("file", 10)]);
+    expect(await reads()).toBe(0);
+    expect(errors).toEqual([]);
+  });
+
+  it("refused_clipboard_shows_the_link_to_select", async () => {
+    await openReports(COMPACT, true);
+    await option(MINE.name).click();
+    await page.getByRole("button", { name: "Details" }).click();
+    await detailsPane().getByRole("button", { name: "Copy link" }).click();
+    const field = detailsPane().getByLabel("Link to Mine.pdf");
+    await field.waitFor();
+    expect(await field.inputValue()).toBe(link("file", 10));
+    expect(await field.evaluate((el: HTMLInputElement) => el.readOnly)).toBe(true);
+    const box = (await field.boundingBox())!;
+    expect(box.x + box.width).toBeLessThanOrEqual(COMPACT.width);
+    await field.focus();
+    expect(await field.evaluate((el: HTMLInputElement) => el.value.slice(el.selectionStart!, el.selectionEnd!))).toBe(
+      link("file", 10),
+    );
+    expect(await detailsPane().getByText(/could not be copied/).count()).toBe(1);
+    expect(await written()).toEqual([]);
+    expect(await reads()).toBe(0);
+    expect(errors).toEqual([]);
+  });
+});
