@@ -7,7 +7,8 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:typed_data';
 
-import 'package:drift/drift.dart' show driftRuntimeOptions;
+import 'package:drift/drift.dart'
+    show ApplyInterceptor, QueryExecutor, QueryInterceptor, driftRuntimeOptions;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -51,13 +52,40 @@ final class _Library implements LibrarySource {
   @override
   Future<LibraryAccess> access() async => LibraryAccess.full;
 
+  /// While set, the scan waits here before it lists anything.
+  Completer<void>? scanHold;
+  var scanStarted = Completer<void>();
+
   @override
-  Stream<LibraryAsset> assets() => Stream.fromIterable(assetList);
+  Stream<LibraryAsset> assets() async* {
+    if (!scanStarted.isCompleted) scanStarted.complete();
+    await scanHold?.future;
+    yield* Stream.fromIterable(assetList);
+  }
 
   @override
   Stream<List<int>> open(String localId, String resource) {
     opened++;
     return Stream.value(_bytes(int.parse(localId.substring(1))));
+  }
+}
+
+/// Holds the next read of the device table while [hold] is set.
+final class _DevicesGate extends QueryInterceptor {
+  Completer<void>? hold;
+  var reads = Completer<void>();
+
+  @override
+  Future<List<Map<String, Object?>>> runSelect(
+    QueryExecutor executor,
+    String statement,
+    List<Object?> args,
+  ) async {
+    if (statement.contains('FROM "device"') && hold != null) {
+      if (!reads.isCompleted) reads.complete();
+      await hold!.future;
+    }
+    return super.runSelect(executor, statement, args);
   }
 }
 
@@ -76,7 +104,10 @@ final class _Space implements StagingSpaceBridge {
 void main() {
   driftRuntimeOptions.dontWarnAboutMultipleDatabases = true;
   late Directory dir;
+  late AccountDirectories directories;
   late Directory durable;
+  late _DevicesGate devicesGate;
+  late Completer<void> sessionEnd;
   late Directory locks;
   late BackupLedger ledger;
   late AccountSession session;
@@ -135,8 +166,8 @@ void main() {
     BackupLedger? onLedger,
     String deviceId = 'dev-1',
     AccountSession? as,
-    Directory? folder,
     StagingSpaceBridge? bridge,
+    Future<void> Function(Directory)? makeDirectory,
   }) => ForegroundBackup(
     session: as ?? session,
     enrolled: BackupEnrolled(
@@ -144,25 +175,31 @@ void main() {
       deviceId: deviceId,
       deviceName: 'Pixel',
     ),
-    durable: folder ?? durable,
+    directories: directories,
     source: library,
     conditions: () async => conditions,
     policy: () => policy,
     isCurrent: () => current,
+    sessionEnded: sessionEnd.future,
     onAuthenticationFailure: (_) async {},
     httpClient: network,
     uploadClient: network,
     stagingSpace: bridge ?? space,
     clock: () => DateTime.utc(2026, 4, 1),
     sleep: (_) async {},
+    makeDirectory: makeDirectory ?? (d) => d.create(recursive: true),
   );
 
   setUp(() async {
     dir = Directory.systemTemp.createTempSync('fgb');
-    durable = Directory('${dir.path}/account')..createSync();
+    directories = AccountDirectories(Directory('${dir.path}/app'));
+    durable = directories.durableFor(_origin, _account)
+      ..createSync(recursive: true);
+    devicesGate = _DevicesGate();
+    sessionEnd = Completer<void>();
     locks = Directory('${dir.path}/locks')..createSync();
     ledger = await BackupLedger.open(
-      NativeDatabase.memory(),
+      NativeDatabase.memory().interceptWith(devicesGate),
       scopeOf(_account),
     );
     await ledger.registerDevice(
@@ -250,6 +287,12 @@ void main() {
       await assemble().run();
 
       final staging = backupStagingDirectory(durable, 'dev-1');
+      expect(assemble().durable.path, durable.path);
+      expect(
+        durable.path,
+        directories.durableFor(_origin, _account).path,
+        reason: 'the run never takes a folder from the caller',
+      );
       expect(staging.path.startsWith('${durable.path}/'), isTrue);
       expect(backupLockFile(durable).path, '${durable.path}/backup.lock');
       expect(staging.existsSync(), isTrue);
@@ -338,15 +381,13 @@ void main() {
     test('an_account_switch_ends_the_run', () async {
       library.assetList = [photo(2), photo(1)];
       claim([1, 2]);
-      final switched = Completer<void>();
       files.before = (request) async {
         if (request.method == 'POST' && request.path == '/api/files/v1/files') {
-          if (!switched.isCompleted) switched.complete();
+          if (!sessionEnd.isCompleted) sessionEnd.complete();
         }
       };
 
-      final ended =
-          await assemble().run(accountSwitched: switched.future) as RunEnded;
+      final ended = await assemble().run() as RunEnded;
 
       expect(ended.stopReason, 'account-switched');
     });
@@ -432,6 +473,104 @@ void main() {
         isFalse,
         reason: 'nothing staged for a device the ledger does not know',
       );
+    });
+
+    group('the session ends', () {
+      void expectNothingStarted() {
+        expect(requests, isEmpty);
+        expect(library.opened, 0);
+        expect(uploads.uploadCount, 0);
+        expect(space.asked, isEmpty);
+      }
+
+      for (final how in ['signal', 'poll', 'failing_signal']) {
+        test('while_the_start_waits_for_the_ledger_($how)', () async {
+          library.assetList = [photo(1)];
+          claim([1]);
+          devicesGate.hold = Completer<void>();
+          final running = assemble().run();
+          final outcome = expectLater(running, throwsStateError);
+          await devicesGate.reads.future;
+
+          switch (how) {
+            case 'signal':
+              sessionEnd.complete();
+            case 'poll':
+              current = false;
+            default:
+              sessionEnd.completeError(StateError('gone'));
+          }
+          devicesGate.hold!.complete();
+          await outcome;
+
+          expectNothingStarted();
+          expect(
+            Directory('${durable.path}/backup-staging').existsSync(),
+            isFalse,
+            reason: 'no staging folder is made for a session that has ended',
+          );
+          expect(await ledger.run(1), isNull, reason: 'no run row either');
+        });
+      }
+
+      test('while_the_staging_folder_is_made', () async {
+        library.assetList = [photo(1)];
+        claim([1]);
+        final made = Completer<void>();
+        final hold = Completer<void>();
+        final running = assemble(
+          makeDirectory: (d) async {
+            await d.create(recursive: true);
+            made.complete();
+            await hold.future;
+          },
+        ).run();
+        final outcome = expectLater(running, throwsStateError);
+        await made.future;
+
+        sessionEnd.complete();
+        await Future<void>.delayed(Duration.zero);
+        hold.complete();
+        await outcome;
+
+        expect(requests, isEmpty);
+        expect(library.opened, 0);
+        expect(uploads.uploadCount, 0);
+        expect(await ledger.run(1), isNull, reason: 'no run row');
+      });
+
+      test('before_the_run_asks_for_anything', () async {
+        library.assetList = [photo(1)];
+        claim([1]);
+        sessionEnd.complete();
+
+        await expectLater(assemble().run(), throwsStateError);
+
+        expectNothingStarted();
+      });
+
+      test('while_the_library_is_scanned_nothing_more_is_opened', () async {
+        library.assetList = [photo(2), photo(1)];
+        claim([1, 2]);
+        library.scanHold = Completer<void>();
+        final running = assemble().run();
+        await library.scanStarted.future;
+
+        sessionEnd.complete();
+        await Future<void>.delayed(Duration.zero);
+        library.scanHold!.complete();
+        final ended = await running as RunEnded;
+
+        expect(ended.stopReason, 'account-switched');
+        expect(ended.uploaded, 0);
+        expect(library.opened, 0, reason: 'no photo was read after the end');
+        expect(uploads.uploadCount, 0);
+        expect(
+          requests.where((r) => r.url.path.startsWith('/api/files/v1/files')),
+          isEmpty,
+          reason: 'no file was made in the private folder',
+        );
+      });
     });
 
     test('a_session_that_ends_mid_run_stops_sending_its_token', () async {
