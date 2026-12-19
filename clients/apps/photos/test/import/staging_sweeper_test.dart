@@ -1,0 +1,216 @@
+import 'dart:io';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:photos/import/staging_adoption.dart';
+import 'package:photos/import/staging_area.dart';
+
+import 'staging_support.dart';
+import 'support.dart';
+
+void main() {
+  late World world;
+  late StagingArea area;
+  setUp(() {
+    world = World();
+    area = world.area(ada);
+  });
+  tearDown(() => world.dispose());
+
+  const day = Duration(hours: 24);
+
+  Future<bool> exists(String batchId) async =>
+      (await area.batch(batchId)) != null;
+
+  test(
+    'share_import_sweeper_deletes_an_unconfirmed_dir_older_than_the_ttl',
+    () async {
+      await stage(area, 'b1', ['a']);
+      world.advance(day - const Duration(minutes: 1));
+      expect((await area.sweep()).deleted, isEmpty);
+      expect(await exists('b1'), isTrue);
+
+      world.advance(const Duration(minutes: 2));
+      expect((await area.sweep()).deleted, ['b1']);
+      expect(await exists('b1'), isFalse);
+    },
+  );
+
+  test(
+    'share_import_sweeper_keeps_in_progress_staging_with_a_fresh_lease',
+    () async {
+      final batch = await area.beginBatch('b1');
+      // Copying for 40 hours in all, with a heartbeat 20 hours ago.
+      world.advance(const Duration(hours: 20));
+      await batch.touchLease();
+      world.advance(const Duration(hours: 20));
+      expect((await area.sweep()).deleted, isEmpty);
+      expect(await exists('b1'), isTrue);
+      expect(batch.manifest.phase, StagingPhase.staging);
+    },
+  );
+
+  test('share_import_sweeper_keeps_a_confirmed_manifest_older_than_24h_without_a_batch_row', () async {
+    await stage(area, 'b1', ['a', 'b']);
+    await (await area.batch('b1'))!.confirm(householdId: 'h1');
+    world.advance(day * 30);
+    final report = await area.sweep();
+    expect(report.deleted, isEmpty);
+    expect(report.pendingAdoption, ['b1']);
+    final dir = (await area.batch('b1'))!.directory;
+    expect(File('${dir.path}/a').existsSync(), isTrue);
+    expect(File('${dir.path}/b').existsSync(), isTrue);
+  });
+
+  test('share_import_sweeper_never_touches_another_accounts_staging', () async {
+    final theirs = world.area(grace);
+    await stage(theirs, 'b1', ['a']);
+    final theirDir = (await theirs.batch('b1'))!.directory;
+    // Unreadable on purpose: this scope must not even open it.
+    File('${theirDir.path}/manifest.json').writeAsStringSync('not json');
+    world.advance(day * 10);
+
+    final report = await area.sweep();
+    expect(report.deleted, isEmpty);
+    expect(report.unreadable, isEmpty);
+    expect(theirDir.existsSync(), isTrue);
+    expect(File('${theirDir.path}/a').existsSync(), isTrue);
+    expect(await area.stagedBytes(), 0);
+  });
+
+  test('crash_after_copy_before_manifest_expires_only_after_24h', () async {
+    // The copy finished and the process died before the manifest was written:
+    // files and a lease, no manifest.
+    await stage(area, 'b1', ['a']);
+    final dir = (await area.batch('b1'))!.directory;
+    File('${dir.path}/manifest.json').deleteSync();
+
+    world.advance(day - const Duration(minutes: 1));
+    expect((await area.sweep()).deleted, isEmpty);
+    expect(File('${dir.path}/a').existsSync(), isTrue);
+
+    world.advance(const Duration(minutes: 2));
+    expect((await area.sweep()).deleted, ['b1']);
+    expect(dir.existsSync(), isFalse);
+  });
+
+  test(
+    'a_batch_with_a_row_and_a_stale_temp_file_are_handled_separately',
+    () async {
+      await stage(area, 'b1', ['a']);
+      final dir = (await area.batch('b1'))!.directory;
+      final stray = File('${dir.path}/b.tmp')
+        ..writeAsStringSync('half')
+        ..setLastModifiedSync(world.now);
+      await (await area.batch('b1'))!.confirm(householdId: 'h1');
+      world.advance(day * 3);
+      final recent = File('${dir.path}/c.tmp')
+        ..writeAsStringSync('still being written')
+        ..setLastModifiedSync(world.now);
+      // A batch the queue owns is never swept; a stale temp file inside it is
+      // only removed once nothing holds a fresh lease on the directory, and a
+      // recent one stays.
+      expect((await area.sweep(batchIdsWithRows: {'b1'})).deleted, isEmpty);
+      expect(dir.existsSync(), isTrue);
+      expect(stray.existsSync(), isFalse);
+      expect(recent.existsSync(), isTrue);
+    },
+  );
+
+  test('a_batch_row_protects_its_staging_even_with_a_stale_lease', () async {
+    await stage(area, 'b1', ['a']);
+    await stage(area, 'b2', ['b']);
+    world.advance(day * 3);
+    // The queue holds a row for b1 only: b2 is an orphan, b1 is not.
+    expect((await area.sweep(batchIdsWithRows: {'b1'})).deleted, ['b2']);
+    expect(await exists('b1'), isTrue);
+  });
+
+  group('what the sweeper will not do', () {
+    test(
+      'a_symlink_is_never_followed_by_sweep_delete_or_temp_cleanup',
+      () async {
+        if (Platform.isWindows) return;
+        await stage(area, 'b1', ['a']);
+        final dir = (await area.batch('b1'))!.directory;
+        final outside = Directory('${world.root.path}-outside')..createSync();
+        addTearDown(() => outside.deleteSync(recursive: true));
+        File('${outside.path}/secret').writeAsStringSync('keep me');
+        final outsideTemp = File('${outside.path}/other.tmp')
+          ..writeAsStringSync('keep me too')
+          ..setLastModifiedSync(DateTime.utc(2000));
+        // A link inside a stale batch, a stale-looking temp link, and a link
+        // standing where a batch directory would be.
+        Link('${dir.path}/dir-link').createSync(outside.path);
+        Link('${dir.path}/x.tmp').createSync(outsideTemp.path);
+        final evil = Link(dir.path.replaceFirst(RegExp(r'b1$'), 'evil'))
+          ..createSync(outside.path);
+
+        world.advance(day * 3);
+        final report = await area.sweep();
+        expect(report.deleted, ['b1']);
+        expect(File('${outside.path}/secret').readAsStringSync(), 'keep me');
+        expect(outsideTemp.readAsStringSync(), 'keep me too');
+        expect(evil.existsSync(), isTrue);
+        expect(outside.listSync(), hasLength(2));
+      },
+    );
+
+    test('temp_cleanup_leaves_a_stale_looking_link_alone', () async {
+      if (Platform.isWindows) return;
+      await stage(area, 'b1', ['a']);
+      final dir = (await area.batch('b1'))!.directory;
+      final outside = Directory('${world.root.path}-outside2')..createSync();
+      addTearDown(() => outside.deleteSync(recursive: true));
+      final target = File('${outside.path}/other.tmp')
+        ..writeAsStringSync('keep me')
+        ..setLastModifiedSync(DateTime.utc(2000));
+      final link = Link('${dir.path}/x.tmp')..createSync(target.path);
+      await (await area.batch('b1'))!.confirm(householdId: 'h1');
+      world.advance(day * 3);
+
+      await area.sweep(batchIdsWithRows: {'b1'});
+      expect(link.existsSync(), isTrue);
+      expect(target.readAsStringSync(), 'keep me');
+    });
+
+    test(
+      'a_directory_with_neither_manifest_nor_lease_ages_from_its_own_mtime',
+      () async {
+        final dir = Directory('${area.accountDirectory.path}/b9')
+          ..createSync(recursive: true);
+        File('${dir.path}/orphan').writeAsStringSync('bytes');
+        final modified = dir.statSync().modified.toUtc();
+
+        world.now = modified.add(const Duration(hours: 23));
+        expect((await area.sweep()).deleted, isEmpty);
+        expect(dir.existsSync(), isTrue);
+
+        // A row for it keeps it however old it gets.
+        world.now = modified.add(const Duration(hours: 25));
+        expect((await area.sweep(batchIdsWithRows: {'b9'})).deleted, isEmpty);
+        expect(dir.existsSync(), isTrue);
+
+        expect((await area.sweep()).deleted, ['b9']);
+        expect(dir.existsSync(), isFalse);
+      },
+    );
+
+    test(
+      'a_manifest_that_does_not_describe_its_directory_is_reported_and_kept',
+      () async {
+        await stage(area, 'b1', ['a']);
+        await stage(area, 'b2', ['b']);
+        final dir = (await area.batch('b1'))!.directory;
+        final manifest = File('${dir.path}/manifest.json');
+        manifest.writeAsStringSync(
+          manifest.readAsStringSync().replaceFirst('"b1"', '"elsewhere"'),
+        );
+        world.advance(day * 30);
+        final report = await area.sweep();
+        expect(report.unreadable, ['b1']);
+        expect(report.deleted, ['b2']);
+        expect(File('${dir.path}/a').existsSync(), isTrue);
+      },
+    );
+  });
+}

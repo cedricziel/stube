@@ -1,9 +1,11 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:general/modules/module_shell.dart';
+import 'package:general/web_session_cleanup.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:stube_core/stube_core.dart';
 import 'package:stube_ui/stube_ui.dart';
 
+import 'support/cookie_store.dart';
 import 'support/fixture.dart';
 
 void main() {
@@ -39,6 +41,7 @@ void main() {
           session: session,
           sessions: phone.sessions(),
           httpClient: list.client,
+          webSession: WebSessionCleanup(FakeCookieStore()),
           onSignInAgain: () => signInAgain++,
           onSignedOut: (_, _) => signedOut++,
         ),

@@ -13,6 +13,7 @@ class SignedInPage extends StatefulWidget {
     required this.session,
     required this.sessions,
     required this.onSignedOut,
+    this.onSigningOutChanged,
     this.intro,
     this.household,
     this.extra,
@@ -27,6 +28,9 @@ class SignedInPage extends StatefulWidget {
 
   /// Called once the account's secret is gone, with a quiet [notice] when something stayed behind.
   final void Function(Server server, String? notice) onSignedOut;
+
+  /// Keeps shell navigation locked while sign-out is in progress.
+  final ValueChanged<bool>? onSigningOutChanged;
 
   /// A sentence above the account, such as why the app has nothing else to show yet.
   final String? intro;
@@ -58,6 +62,7 @@ class _SignedInPageState extends State<SignedInPage> {
       _busy = true;
       _notice = null;
     });
+    widget.onSigningOutChanged?.call(true);
     String? said;
     var signedOut = false;
     try {
@@ -80,6 +85,7 @@ class _SignedInPageState extends State<SignedInPage> {
           "Signing out didn't finish. You may still be signed in. Try again.";
     }
     if (!mounted) return;
+    widget.onSigningOutChanged?.call(false);
     if (signedOut) {
       widget.onSignedOut(widget.session.server, said);
       return;
