@@ -10,6 +10,7 @@ import 'general_browser.dart';
 import 'general_storage.dart';
 import 'modules/platform_save_dialog.dart';
 import 'modules_index.dart';
+import 'shared_link.dart';
 
 /// The Stube General app (mobile-apps design D1): the shell that hosts every module, natively or as web content. Its destinations arrive with the groups that add them; it starts with an account.
 void main() {
@@ -34,6 +35,7 @@ class StubeApp extends StatefulWidget {
     this.loadHostPage,
     this.saveDialog,
     this.debugServers,
+    this.sharedText,
     this.themeMode = ThemeMode.system,
     super.key,
   });
@@ -67,6 +69,9 @@ class StubeApp extends StatefulWidget {
   /// Whether plain-http servers on loopback are allowed; true in debug builds when null.
   final bool? debugServers;
 
+  /// Where text another app shared arrives; the Android share intake when null.
+  final SharedTextSource? sharedText;
+
   /// Which theme to show; a test pins one.
   final ThemeMode themeMode;
 
@@ -96,6 +101,7 @@ class _StubeAppState extends State<StubeApp> {
         loadHostPage: widget.loadHostPage,
         saveDialog: widget.saveDialog,
         debugServers: widget.debugServers,
+        sharedText: widget.sharedText,
       ),
     );
   }

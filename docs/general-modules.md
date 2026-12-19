@@ -38,15 +38,19 @@ Hub opens the link only when your account can see it in the household you are in
 - **You don't have access to Files in <household>**: ask a household admin.
 - A link that contains a sign-in or a password, or whose address Hub can't make sense of, is not opened.
 
-Hub never reads your clipboard by itself. It only uses what you paste into the field, and it sends your sign-in only to your own server, never to the address in the link.
+Hub never reads your clipboard by itself. It only uses what you paste or share into the field, and it sends your sign-in only to your own server, never to the address in the link.
 
 **Settings → Modules** lists Files as "Web" only while it is open in Hub, and as "Browser" otherwise. Signing out or switching households closes Files and clears its notices. If someone turns Files off, Hub closes the page the next time it refreshes the app list, including when you return to Hub.
 
+### Open a link shared from another app (Android)
+
+With a Files link open in your browser, choose **Share → Stube Hub**. Hub accepts plain text. Review the address on **Open a link** and remove any title or message the other app added. If the text is longer than 2,048 characters, Hub leaves the field empty so you can paste just the link. Choose **Open** to check access and go to the file or folder.
+
+Share while signed in. Hub discards the link if you’re signed out, switch households or close the review screen. If Files is unavailable in Hub, you’ll see a message.
+
 ## Move and copy items in Files
 
-### On a phone: Move to…
-
-A phone has no drag and drop, so Files offers **Move to…**.
+### Move items on a phone
 
 1. Hold a row until its actions open and choose **Move to…**. If you close the actions instead, the row stays selected and **Move to…** is in the toolbar. The current folder stays visible above the list.
 2. In the dialog, which names the items you are moving, open the folders until you reach the destination. **Up** goes to the parent folder, and the spaces list switches to another space.
@@ -56,9 +60,9 @@ A phone has no drag and drop, so Files offers **Move to…**.
 
 There is no copy action on a phone. Copy and paste need a keyboard.
 
-### With a keyboard: copy, cut and paste
+### Preview, copy and move items with a keyboard
 
-Select one or more items, then:
+Select a file and press **Space** to preview it. Press **Escape** or choose **Close preview** to return to the same selection and scroll position. Close the preview before copying, cutting or pasting items in the folder.
 
 | Keys | What happens |
 | --- | --- |

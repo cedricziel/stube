@@ -343,6 +343,40 @@ While the app hosts Files, Settings SHALL offer "Open a link", where the person 
 - **WHEN** the screen closes or the household changes while the check runs
 - **THEN** nothing is shown in Files
 
+### Requirement: A link shared to the app is reviewed before it opens
+
+On Android Hub SHALL accept plain text only from the Share sheet. It MAY hold text in memory while restoring an existing session. Hub SHALL discard shares when signed out, on failed restoration or when the account or household changes, including during delivery. Hub SHALL show the text for review without logging it and apply the pasted Files link checks only when the person chooses Open.
+
+#### Scenario: An oversized share cannot open a partial link
+
+- **WHEN** another app shares more than 2048 characters, even if the first part is a valid Files link
+- **THEN** Hub shows a length error and an empty field and opens nothing
+
+#### Scenario: Share a Files link
+
+- **WHEN** the person shares `https://home.example.org/app/files/folder/stube:files:folder:0190…` to Stube Hub from another app, while signed in to `home.example.org`
+- **THEN** the "Open a link" screen shows the link in its field, no request is made, and choosing Open opens the folder exactly as a pasted link does
+
+#### Scenario: Cold and warm starts
+
+- **WHEN** the share starts the app, or arrives while the app is running or in the background
+- **THEN** the screen is shown once the household's modules are known, and a newer share replaces the screen of an older one
+
+#### Scenario: Not signed in
+
+- **WHEN** a link is shared while no account is signed in
+- **THEN** nothing is shown or kept, and signing in afterwards shows nothing
+
+#### Scenario: No replay
+
+- **WHEN** the person closes the screen, signs out, switches household or brings the app back from Recents
+- **THEN** the shared text does not open or reappear
+
+#### Scenario: Extra words, another server or another type
+
+- **WHEN** the shared text carries more than one link or words around it, names another origin, or the person shares a file or image
+- **THEN** the text stays in the field with the pasted-link message and nothing opens, and Hub is not offered for files or images
+
 ### Requirement: Household switcher
 
 When the account belongs to more than one household, the General app SHALL show the active household and let the person switch, rebuilding navigation for the new household.

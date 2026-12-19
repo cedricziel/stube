@@ -12,11 +12,20 @@ import 'package:stube_ui/stube_ui.dart';
 /// case the page closes, or the words that say why not, which stay beside the field with the
 /// text still there to correct. Needs the Stube theme above it.
 class OpenLinkPage extends StatefulWidget {
-  /// Creates the page for the server at [serverHost].
-  const OpenLinkPage({required this.serverHost, required this.open, super.key});
+  /// Creates the page for the server at [serverHost]; [sharedText] is a text another app shared,
+  /// put in the field for the person to check, never opened by itself.
+  const OpenLinkPage({
+    required this.serverHost,
+    required this.open,
+    this.sharedText,
+    super.key,
+  });
 
   /// The signed-in server's host, named in the intro.
   final String serverHost;
+
+  /// Text another app shared to Hub; the field starts with it and nothing opens until Open.
+  final String? sharedText;
 
   /// Opens the pasted text; null on success, else the message to show.
   final Future<String?> Function(String text) open;
@@ -26,9 +35,16 @@ class OpenLinkPage extends StatefulWidget {
 }
 
 class _OpenLinkPageState extends State<OpenLinkPage> {
-  final _link = TextEditingController();
+  // Android reserves an empty delivery for a share too large to send to Dart.
+  late final bool _tooLong =
+      widget.sharedText == '' || (widget.sharedText?.length ?? 0) > 2048;
+  late final _link = TextEditingController(
+    text: _tooLong ? null : widget.sharedText,
+  );
   final _focus = FocusNode();
-  String? _error;
+  late String? _error = _tooLong
+      ? 'The shared text is too long. Paste just the Files link.'
+      : null;
   bool _busy = false;
 
   @override
@@ -74,7 +90,9 @@ class _OpenLinkPageState extends State<OpenLinkPage> {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: <Widget>[
             Text(
-              'Paste a link to a Files folder or file on ${widget.serverHost}.',
+              widget.sharedText == null
+                  ? 'Paste a link to a Files folder or file on ${widget.serverHost}.'
+                  : 'Another app shared this. Check it is a link to a Files folder or file on ${widget.serverHost}, then open it.',
               style: text.bodyLarge,
             ),
             SizedBox(height: tokens.space6),
@@ -88,6 +106,9 @@ class _OpenLinkPageState extends State<OpenLinkPage> {
                 focusNode: _focus,
                 readOnly: _busy,
                 keyboardType: TextInputType.url,
+                // A share can carry more than one line; show them so the person can fix it.
+                maxLines: widget.sharedText == null ? 1 : 4,
+                minLines: 1,
                 autocorrect: false,
                 enableSuggestions: false,
                 textInputAction: TextInputAction.go,
