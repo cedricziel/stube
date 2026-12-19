@@ -111,7 +111,7 @@ When files are shared to Files from another app, Files opens **Save to Files** w
 
 If a name is taken in the folder, or you shared two files with the same name, Files keeps both and numbers the new one, such as `scan (1).pdf`. It never replaces a file. Choosing **Save here** twice saves once.
 
-If the server refuses a file, that file shows the reason, and the files that were saved stay where they are. The upload keeps running if you close the screen, and the progress shows in the notification tray (Hub shows it above the tab bar).
+If the server refuses a file, that file shows the reason, **Try again** and, for all refused files, **Choose another folder**. The files that were saved stay where they are. **Try again** continues from what the server already holds and creates the file once, even when the answer to an earlier try was lost. The upload keeps running if you close the screen, and the progress shows in the notification tray (Hub shows it above the tab bar).
 
 Files saves what the share hands over as files. Handing the share from Android to Files is a separate step; until it ships, this screen opens only from a window that supplies shared files.
 

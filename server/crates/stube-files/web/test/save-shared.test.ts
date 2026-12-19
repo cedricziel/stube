@@ -238,6 +238,43 @@ describe("Files saves shared files", () => {
     expect(server.log).toEqual([]);
   });
 
+  it("refused_file_offers_try_again_and_another_folder", async () => {
+    let refuse = true;
+    const { el, server } = open([PDF("a.pdf"), PDF("b.pdf")], {
+      create: (body) =>
+        refuse && body.name === "b.pdf"
+          ? problem(403, "urn:stube:problem:forbidden", "Forbidden")
+          : undefined,
+    });
+    await enter(el, "Docs");
+    await waitFor(() => {
+      expect(saveHere(el).disabled).toBe(false);
+    });
+    fireEvent.click(saveHere(el));
+    await settled(el, /1 file could not be saved to Docs/);
+    expect(server.files.map((f) => f.name)).toEqual(["a.pdf"]);
+    expect(el.textContent).toContain("Forbidden");
+    expect(button(el, "Try b.pdf again")).toBeTruthy();
+
+    refuse = false;
+    fireEvent.click(button(el, "Choose another folder"));
+    await waitFor(() => {
+      expect(el.textContent).toContain("1 file: b.pdf");
+    });
+    expect(el.textContent).toContain("1 file saved to Docs.");
+    fireEvent.click(button(el, "Up"));
+    await enter(el, "Archive");
+    await waitFor(() => {
+      expect(saveHere(el).disabled).toBe(false);
+    });
+    fireEvent.click(saveHere(el));
+    await settled(el, /1 file saved to Archive/);
+    expect(server.files.map((f) => [f.name, f.parent])).toEqual([
+      ["a.pdf", DOCS.id],
+      ["b.pdf", ARCHIVE.id],
+    ]);
+  });
+
   it("same_name_is_renamed_not_replaced", async () => {
     const { el, server, keys } = open([PDF(), PDF()]);
     await enter(el, "Docs");
@@ -249,6 +286,33 @@ describe("Files saves shared files", () => {
     expect(server.files.map((f) => f.on_conflict)).toEqual(["rename", "rename"]);
     // Two creates, two keys: the second file is not the first one's retry.
     expect(new Set(keys).size).toBe(2);
+  });
+
+  it("try_again_after_lost_create_makes_one_file", async () => {
+    const stored = new Map<string, Response>();
+    let lose = true;
+    const { el, server, keys } = open([PDF()], {
+      create: (body) => {
+        const key = body.key ?? "";
+        if (stored.has(key)) return stored.get(key)?.clone();
+        if (!lose) return undefined;
+        // The server creates the file; the answer never arrives.
+        lose = false;
+        server.files.push(body);
+        stored.set(key, Response.json({ id: "stube:files:file:x" }, { status: 201 }));
+        throw new TypeError("network down");
+      },
+    });
+    await enter(el, "Docs");
+    await waitFor(() => {
+      expect(saveHere(el).disabled).toBe(false);
+    });
+    fireEvent.click(saveHere(el));
+    fireEvent.click(await waitFor(() => button(el, "Try scan.pdf again")));
+    await settled(el, /1 file saved to Docs/);
+    expect(server.files).toHaveLength(1);
+    expect(keys).toHaveLength(2);
+    expect(keys[0]).toBe(keys[1]);
   });
 
   it("second_save_activation_is_ignored", async () => {
