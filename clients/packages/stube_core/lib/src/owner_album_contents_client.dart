@@ -7,6 +7,18 @@ import 'package:stube_api/stube_api.dart';
 import 'account_session_auth_handler.dart';
 import 'account_sessions.dart';
 
+/// Outcome for the single photo submitted to an album.
+enum AlbumAddResult {
+  /// The server added this photo.
+  added,
+
+  /// The photo already belonged to this album.
+  alreadyPresent,
+
+  /// The server refused or could not find this photo.
+  unavailable,
+}
+
 /// A thumbnail transport was withheld by its owner's active retry deadline.
 final class OwnerAlbumThumbnailRequestDeferred implements Exception {
   /// Creates the retry-deadline signal.
@@ -190,6 +202,34 @@ class OwnerAlbumContentsClient {
       throw StateError('Expected the requested owned album');
     }
     return (title: album.title, revision: album.revision);
+  }
+
+  /// Adds one existing photo and checks its individual result before confirming.
+  Future<AlbumAddResult> addPhotoToAlbum(String albumId, String assetId) async {
+    final id = _localId(albumId, 'album');
+    final asset = 'stube:photos:asset:${_localId(assetId, 'asset')}';
+    await _prepareRequest();
+    final api = PhotosApi(_client(transport: _guardedTransport(isCurrent)));
+    final result = await api.addAlbumAssets(
+      id: id,
+      body: PhotosAddAssets(assets: [asset]),
+    );
+    _checkCurrent();
+    if (result.added.length == 1 &&
+        result.added.single == asset &&
+        result.skipped.isEmpty) {
+      return AlbumAddResult.added;
+    }
+    if (result.added.isEmpty &&
+        result.skipped.length == 1 &&
+        result.skipped.single.id == asset) {
+      return switch (result.skipped.single.reason) {
+        PhotosSkipReason.alreadyPresent => AlbumAddResult.alreadyPresent,
+        PhotosSkipReason.forbidden ||
+        PhotosSkipReason.notFound => AlbumAddResult.unavailable,
+      };
+    }
+    throw const FormatException('Unexpected album membership response');
   }
 
   /// Changes only the title, conditional on the revision the owner saw.

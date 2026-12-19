@@ -569,6 +569,88 @@ void main() {
     await tester.pump();
   }
 
+  Future<void> pickAlbum(WidgetTester tester) async {
+    server.preview = preview;
+    await open(tester);
+    await previewPhoto(tester);
+    await settle(
+      tester,
+      done: () => find.byTooltip('Add to album').evaluate().isNotEmpty,
+    );
+    await tester.tap(find.byTooltip('Add to album'));
+    await idle(tester);
+    expect(server.albumFilter, 'owned');
+    expect(find.text('Hillside'), findsOneWidget);
+    expect(find.byTooltip('Rename Hillside'), findsNothing);
+    expect(server.additions, isEmpty);
+  }
+
+  testWidgets('add_to_album_posts_once', (tester) async {
+    await pickAlbum(tester);
+    server.holdAdd = Completer<void>();
+    await tester.tap(find.text('Add'));
+    await tester.tap(find.text('Add'));
+    await idle(tester);
+    expect(server.additions.single.key, isNotEmpty);
+    expect(server.additions.single.body, {
+      'assets': [photosAsset],
+    });
+    server.holdAdd!.complete();
+    await idle(tester);
+    expect(find.text('Added to Hillside'), findsOneWidget);
+    await tester.pageBack();
+    await idle(tester);
+    expect(find.text('Still preview'), findsOneWidget);
+  });
+
+  testWidgets('add_to_album_cancel', (tester) async {
+    await pickAlbum(tester);
+    await tester.binding.handlePopRoute();
+    await idle(tester);
+    expect(find.text('Still preview'), findsOneWidget);
+    expect(server.additions, isEmpty);
+  });
+
+  testWidgets('add_to_album_denied', (tester) async {
+    await pickAlbum(tester);
+    server.addStatus = 403;
+    await tester.tap(find.text('Add'));
+    await idle(tester);
+    expect(find.text('problem'), findsOneWidget);
+    expect(find.text('Added to Hillside'), findsNothing);
+  });
+
+  for (final reason in ['already-present', 'not-found', 'forbidden']) {
+    testWidgets('add_to_album_skipped $reason', (tester) async {
+      await pickAlbum(tester);
+      server.skipAddition = reason;
+      await tester.tap(find.text('Add'));
+      await idle(tester);
+      expect(
+        find.text(
+          reason == 'already-present'
+              ? 'Already in Hillside'
+              : 'Could not add this photo.',
+        ),
+        findsOneWidget,
+      );
+      expect(find.text('Added to Hillside'), findsNothing);
+    });
+  }
+
+  testWidgets('add_to_album_retired', (tester) async {
+    await pickAlbum(tester);
+    server.holdAdd = Completer<void>();
+    await tester.tap(find.text('Add'));
+    await idle(tester);
+    expect(server.additions, hasLength(1));
+    await turnOffPhotos(tester);
+    server.holdAdd!.complete();
+    await idle(tester);
+    expect(find.text('Added to Hillside'), findsNothing);
+    expect(find.text('Hillside'), findsNothing);
+  });
+
   testWidgets('rename_owned_album_uses_current_revision', (tester) async {
     await editAlbum(tester);
     await tester.tap(find.text('Save'));

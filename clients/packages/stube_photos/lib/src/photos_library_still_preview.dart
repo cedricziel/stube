@@ -20,6 +20,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:stube_core/stube_core.dart';
 import 'package:stube_ui/stube_ui.dart';
 
+import 'owner_albums_section.dart';
 import 'photos_send_copy.dart';
 import 'photos_send_copy_panel.dart';
 
@@ -315,6 +316,9 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
   final _previousFocus = FocusNode(debugLabel: 'previous still');
   final _nextFocus = FocusNode(debugLabel: 'next still');
   final _resetFocus = FocusNode(debugLabel: 'reset zoom');
+  final _albumFocus = FocusNode(debugLabel: 'add to album');
+  bool _choosingAlbum = false;
+  DateTime? _albumRetryAfter;
   final _sendFocus = FocusNode(debugLabel: 'send copy');
   final _saveFocus = FocusNode(debugLabel: 'save to device');
   final _sendKey = GlobalKey();
@@ -579,6 +583,7 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
   /// Every result is guarded by [_generation], so a late answer for the item left
   /// behind can never reach the new one.
   void _moveToCurrentItem() {
+    _choosingAlbum = false;
     ++_generation;
     _cancelRequest();
     _sendCopy?.stop();
@@ -857,6 +862,7 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
       _previousFocus,
       _nextFocus,
       _resetFocus,
+      _albumFocus,
       _sendFocus,
       _saveFocus,
       _positionFocus,
@@ -888,6 +894,67 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
     child: Focus(autofocus: true, skipTraversal: true, child: _page(context)),
   );
 
+  Widget _albumButton(StubeTokens tokens) => _control(
+    tokens,
+    focusNode: _albumFocus,
+    tooltip: 'Add to album',
+    onPressed: (_sendCopy?.busy ?? false)
+        ? null
+        : () {
+            if (_isCurrent(_generation)) {
+              setState(() => _choosingAlbum = true);
+            }
+          },
+    icon: const Icon(Icons.playlist_add),
+  );
+
+  Widget _albumPicker() {
+    final generation = _generation;
+    bool current() => _choosingAlbum && _isCurrent(generation);
+    void back() => setState(() => _choosingAlbum = false);
+    final client = widget.createClient(
+      session: widget.session,
+      isCurrent: current,
+    );
+    return PopScope<void>(
+      canPop: false,
+      onPopInvokedWithResult: (didPop, _) {
+        if (didPop) {
+          _close();
+        } else if (current()) {
+          back();
+        }
+      },
+      child: PhotosLibraryPreviewPaintGate(
+        revocation: _paintRevocation,
+        child: Scaffold(
+          appBar: AppBar(
+            title: const Text('Add to album'),
+            leading: BackButton(onPressed: back),
+          ),
+          body: SafeArea(
+            child: SingleChildScrollView(
+              child: OwnerAlbumsSection(
+                addAssetId: widget.item.id,
+                loadOnOpen: true,
+                session: widget.session,
+                httpClient: client.httpClient,
+                isSessionActive: (session) =>
+                    identical(session, widget.session) && current(),
+                onAuthenticationFailure: (_) async {
+                  if (current()) _endForSignIn();
+                },
+                retryDeadline: (_) => _albumRetryAfter,
+                onRetryAfter: (_, deadline) => _albumRetryAfter = deadline,
+                now: widget.now,
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
   Widget _page(BuildContext context) {
     final canRender = !_closed && !_retired && _isCurrent(_generation);
     if (!canRender && !_closed && !_retired && !_handlingTerminalResult) {
@@ -897,6 +964,7 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
     }
     final order = canRender ? _shownOrder(widget.order) : null;
     final showImage = canRender && !_loading && _image != null;
+    if (showImage && _choosingAlbum) return _albumPicker();
     final showReset = showImage && _zoomed;
     final tokens = Theme.of(context).extension<StubeTokens>()!;
     return PopScope<void>(
@@ -912,6 +980,14 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
           ),
           title: const Text('Still preview'),
           actions: [
+            if (showImage)
+              if (_sendCopy == null)
+                _albumButton(tokens)
+              else
+                ListenableBuilder(
+                  listenable: _sendCopy!,
+                  builder: (context, _) => _albumButton(tokens),
+                ),
             if (showImage && _sendCopy != null)
               ListenableBuilder(
                 listenable: _sendCopy!,

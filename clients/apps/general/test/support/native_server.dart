@@ -35,6 +35,10 @@ class NativeServer extends http.BaseClient {
   String albumTitle = 'Hillside';
   int revision = 3;
   int? renameStatus;
+  String? skipAddition;
+  int? addStatus;
+  Completer<void>? holdAdd;
+  final additions = <({String? key, Object? body})>[];
   Completer<void>? holdRename;
   final patches = <({String? match, String? key, Object? body})>[];
   bool denyAlbums = false;
@@ -162,6 +166,21 @@ class NativeServer extends http.BaseClient {
           'updated_at': '2026-01-01T00:00:00Z',
         }, request);
       case '/api/photos/v1/albums/$albumUuid/assets':
+        if (request.method == 'POST') {
+          additions.add((
+            key: request.headers['idempotency-key'],
+            body: jsonDecode(utf8.decode(await request.finalize().toBytes())),
+          ));
+          await holdAdd?.future;
+          if (addStatus != null) return _problem(addStatus!, request);
+          return _json({
+            'added': [if (skipAddition == null) photosAsset],
+            'skipped': [
+              if (skipAddition != null)
+                {'id': photosAsset, 'reason': skipAddition},
+            ],
+          }, request);
+        }
         return _json({
           'items': [
             {
