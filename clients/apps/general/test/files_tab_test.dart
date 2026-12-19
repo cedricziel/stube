@@ -491,10 +491,17 @@ void main() {
     await openSettings(tester);
     await tester.tap(find.widgetWithText(OutlinedButton, 'Sign out'));
     await idle(tester);
+    const message = 'Private home report.pdf could not be opened.';
+    post('toast', {'message': message, 'kind': 'error'});
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.text(message), findsOneWidget);
+
     await tester.tap(find.widgetWithText(FilledButton, 'Sign out'));
     await settle(tester, done: () => signedOut.isNotEmpty);
     await idle(tester);
 
+    expect(find.text(message), findsNothing);
     expect(signedOut, [null]);
     expect(files.html.last, ModuleWebViewHandoff.blankPage);
     files.post(
@@ -554,6 +561,12 @@ void main() {
       await mountFiles(tester);
       final old = page();
 
+      const message = 'Private home report.pdf could not be opened.';
+      post('toast', {'message': message, 'kind': 'error'});
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.text(message), findsOneWidget);
+
       await openSettings(tester);
       await tester.tap(find.text('Household'));
       await idle(tester);
@@ -572,6 +585,7 @@ void main() {
       );
       await idle(tester);
 
+      expect(find.text(message), findsNothing);
       expect(old.html.last, ModuleWebViewHandoff.blankPage);
       await lateMessageShowsNothing(tester, old);
       expect(cookies.clears, 1, reason: 'the switch clears the store once');

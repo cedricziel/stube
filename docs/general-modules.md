@@ -13,12 +13,12 @@ Choose the **Files** tab. Hub signs the page in for you, shows "Opening Files…
 Hub opens Files only for the account and household it is signed in to. If something is wrong, the tab says so and loads nothing:
 
 - **Files couldn't be opened**: choose **Try again**, or **Open in browser**.
-- **No access to Files**: your account may not read Files in this household. There is no browser fallback, because the browser would show the same answer.
+- **No access to Files**: your account may not read Files in this household. Check which household you selected in Settings. Hub does not open a browser from this screen.
 - **Files wasn't opened**: the phone held a web sign-in for another account or household, or an earlier web sign-in could not be removed yet. Nothing was loaded. Choose **Try again**.
 - **Sign in again**: your sign-in ended.
 - When the server has no Files page Hub can run, or one that needs a newer app, the tab offers **Open in browser** instead.
 
-**Settings → Modules** lists Files as "Web" only while it is open in Hub, and as "Browser" otherwise. Signing out, switching household or turning Files off closes the page at once.
+**Settings → Modules** lists Files as "Web" only while it is open in Hub, and as "Browser" otherwise. Signing out or switching households closes Files and clears its notices. If someone turns Files off, Hub closes the page the next time it refreshes the app list, including when you return to Hub.
 
 ## Open an app in the browser
 
