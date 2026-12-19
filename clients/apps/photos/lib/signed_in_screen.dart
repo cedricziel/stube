@@ -36,6 +36,7 @@ class SignedInScreen extends StatefulWidget {
     this.onLibraryWillHide,
     this.searchOffered,
     this.onSearch,
+    this.onBackup,
     this.busy = false,
     super.key,
   });
@@ -84,6 +85,9 @@ class SignedInScreen extends StatefulWidget {
 
   /// Opens the search screen for [session].
   final void Function(AccountSession session)? onSearch;
+
+  /// Opens the Backup screen for [session]; null offers none.
+  final void Function(AccountSession session)? onBackup;
 
   /// Whether an account action is already running.
   final bool busy;
@@ -313,11 +317,16 @@ class _SignedInScreenState extends State<SignedInScreen> {
                   ),
                 StubeSettingsGroup(
                   title: 'Backup',
-                  children: const <Widget>[
+                  children: <Widget>[
                     StubeValueTile(
                       title: 'Photo backup',
-                      value: 'Not available yet',
+                      value: widget.onBackup == null
+                          ? 'Not available yet'
+                          : 'Status and failed items',
                       icon: 'photos',
+                      onTap: widget.onBackup == null || busy
+                          ? null
+                          : () => _openBackup(renderedSession),
                     ),
                   ],
                 ),
@@ -538,6 +547,15 @@ class _SignedInScreenState extends State<SignedInScreen> {
                     ],
                   ),
                 ),
+                if (widget.onBackup != null)
+                  TextButton(
+                    onPressed: busy
+                        ? null
+                        : () =>
+                              _backupFromAccountPicker(capturedSession, route),
+                    style: touchTarget(),
+                    child: const Text('Backup'),
+                  ),
                 if (onSignOut != null)
                   TextButton(
                     onPressed: busy
@@ -579,6 +597,25 @@ class _SignedInScreenState extends State<SignedInScreen> {
     if (_isCurrentSession(capturedSession) && !busy) {
       action();
     }
+  }
+
+  void _openBackup(AccountSession capturedSession) {
+    if (_isCurrentSession(capturedSession) && !busy && !_routesDismissing) {
+      widget.onBackup?.call(capturedSession);
+    }
+  }
+
+  void _backupFromAccountPicker(
+    AccountSession capturedSession,
+    ModalBottomSheetRoute<void> route,
+  ) {
+    if (!_ownsAccountPicker(route, capturedSession) ||
+        busy ||
+        widget.onBackup == null ||
+        !_closeAccountPicker(route)) {
+      return;
+    }
+    _openBackup(capturedSession);
   }
 
   void _signOutFromAccountPicker(
