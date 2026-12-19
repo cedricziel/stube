@@ -128,6 +128,25 @@ The web shell, the share page and the mobile General app SHALL implement every `
 - **WHEN** a host that has `ctx.objects.save` shows its save dialog and the person dismisses it
 - **THEN** the call resolves `{ saved: false }`, and the bundle shows neither a success nor an error
 
+### Requirement: A host may hand over completed uploads
+
+A `share` intent MAY carry `uploads` from contract 1.3.0: a readonly list of claims `{ name, type, blake3, size, claimExpiresAt }` for files the host already uploaded, which a module consumes without sending the bytes again. A claim SHALL NOT carry an upload id, a path or a URI. `files` stays valid, and a host with no uploads SHALL leave `uploads` out.
+
+#### Scenario: Browser hosts keep files
+
+- **WHEN** the web shell opens a module with files dropped from the operating system
+- **THEN** the intent is `{ kind: "share", files }` and has no `uploads`
+
+#### Scenario: A claim names nothing of the device
+
+- **WHEN** a host hands `uploads` to a module
+- **THEN** each entry has exactly `name` (no path separator or control character), `type`, `blake3` (64 lowercase hexadecimal characters), `size` (whole bytes) and `claimExpiresAt` (an ISO 8601 UTC instant), and no upload id, path, URI or byte
+
+#### Scenario: A module that needs claims declares 1.3
+
+- **WHEN** a bundle reads `intent.uploads`
+- **THEN** it declares a contract range that starts at `^1.3`, so a host can tell before it uploads anything
+
 ### Requirement: API access is same-origin and carries protections
 
 `ctx.api.fetch` SHALL send requests to the same origin with the host's credentials, add the CSRF header for unsafe methods on the web, add a fresh `Idempotency-Key` to every unsafe request, and retry a network failure of such a request at most twice with the same key.
