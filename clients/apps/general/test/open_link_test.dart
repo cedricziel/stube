@@ -275,8 +275,12 @@ void main() {
       done: () => page().pages.any((p) => p.baseUrl != null),
     );
 
-    // The page queues a route it is pushed before it mounts, so it still arrives.
-    expect(routePushes().last, contains('"path":"/folder/$folderId"'));
+    expect(routePushes(), isEmpty, reason: 'the page may have no handler yet');
+    await mountFiles(tester);
+    expect(routePushes().single, contains('"path":"/folder/$folderId"'));
+    await tester.binding.handlePopRoute();
+    await tester.pump();
+    expect(routePushes().last, contains('"path":"/"'));
   });
 
   group('a link that is not opened says so, next to the text', () {
