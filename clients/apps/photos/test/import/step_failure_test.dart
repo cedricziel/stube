@@ -1,4 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:photos/backup/backup_problem.dart';
 import 'package:photos/import/import_queue.dart';
 import 'package:photos/import/step_failure.dart';
 import 'package:stube_core/upload.dart';
@@ -17,6 +18,8 @@ UploadFailure server(
   scope: scope,
 );
 
+double full() => 1;
+
 void main() {
   group('one table for the link and the upload', () {
     test('rate_limited_waits_for_retry_after', () {
@@ -30,16 +33,18 @@ void main() {
     });
 
     test('rate_limited_without_a_time_backs_off', () {
-      final action = actionFor(server(429), attempts: 2) as StepRetry;
+      final action =
+          actionFor(server(429), attempts: 2, jitter: full) as StepRetry;
 
-      expect(action.after, const Duration(seconds: 20));
+      expect(action.after, const Duration(seconds: 4));
     });
 
     test('insufficient_storage_pauses_naming_the_scope', () {
       for (final scope in ['account', 'household', 'instance']) {
         final action = actionFor(server(507, scope: scope), attempts: 0);
         expect((action as StepRetry).reason, 'insufficient_storage:$scope');
-        expect(action.after, quotaPause);
+        expect(action.after, storageRecheckAfter);
+        expect(action.after, const Duration(hours: 6), reason: 'D17');
       }
       expect(
         (actionFor(server(507), attempts: 0) as StepRetry).reason,
@@ -106,9 +111,9 @@ void main() {
         server(500),
         server(408),
       ]) {
-        final action = actionFor(failure, attempts: 1);
+        final action = actionFor(failure, attempts: 1, jitter: full);
         expect(action, isA<StepRetry>(), reason: '$failure');
-        expect((action as StepRetry).after, const Duration(seconds: 10));
+        expect((action as StepRetry).after, const Duration(seconds: 2));
       }
       expect(
         (actionFor(
@@ -133,13 +138,23 @@ void main() {
       );
     });
 
-    test('backoff_doubles_from_five_seconds_and_stops_at_the_cap', () {
+    test('backoff_is_the_backups_with_half_of_it_random', () {
       expect(
-        [for (var i = 0; i < 4; i++) backoff(i).inSeconds],
-        [5, 10, 20, 40],
+        [for (var i = 0; i < 4; i++) backoff(i, jitter: full).inSeconds],
+        [1, 2, 4, 8],
       );
-      expect(backoff(30), maxBackoff);
-      expect(backoff(-1), const Duration(seconds: 5));
+      expect(backoff(2, jitter: () => 0), const Duration(seconds: 2));
+      expect(backoff(30, jitter: full), const Duration(minutes: 15));
+      expect(backoff(-1, jitter: full), const Duration(seconds: 1));
+    });
+
+    test('a_servers_own_wait_is_honoured_in_full', () {
+      final action = actionFor(
+        server(429, retryAfter: const Duration(hours: 2)),
+        attempts: 0,
+      ) as StepRetry;
+
+      expect(action.after, const Duration(hours: 2));
     });
   });
 
@@ -159,40 +174,37 @@ void main() {
     tearDown(() => queue.close());
 
     test('a_restaged_item_refuses_every_step_write', () async {
-      final key = (await queue.item('i1'))!.createKey;
+      final id = await queue.identity('i1');
       await queue.restage('i1', size: 42);
 
       for (final write in [
-        queue.recordLinked('i1', ifCreateKey: key, fileId: 'f'),
-        queue.sendToUpload('i1', ifCreateKey: key),
-        queue.holdStep('i1', ifCreateKey: key, reason: 'access'),
-        queue.skipStep('i1', ifCreateKey: key, reason: 'too_large'),
-        queue.parkStep('i1', ifCreateKey: key, reason: 'x', retryAt: null),
+        queue.recordLinked('i1', identity: id, fileId: 'f'),
+        queue.holdStep('i1', identity: id, reason: 'access'),
+        queue.skipStep('i1', identity: id, reason: 'too_large'),
+        queue.parkStep('i1', identity: id, reason: 'x', retryAt: null),
       ]) {
         expect(await write, PlanWrite.stale);
       }
+      expect(await queue.sendToUpload('i1', identity: id), UploadSend.stale);
       expect((await queue.item('i1'))!.state, 'staged');
     });
 
     test('a_step_write_is_refused_outside_its_states', () async {
-      final key = (await queue.item('i1'))!.createKey;
-      await queue.holdStep('i1', ifCreateKey: key, reason: 'access');
+      final id = await queue.identity('i1');
+      await queue.holdStep('i1', identity: id, reason: 'access');
 
       expect(
-        await queue.recordLinked('i1', ifCreateKey: key, fileId: 'f'),
+        await queue.recordLinked('i1', identity: id, fileId: 'f'),
         PlanWrite.alreadyDecided,
       );
-      expect(
-        await queue.sendToUpload('i1', ifCreateKey: key),
-        PlanWrite.alreadyDecided,
-      );
+      expect(await queue.sendToUpload('i1', identity: id), UploadSend.stale);
     });
 
     test('parking_counts_attempts_and_keeps_the_step', () async {
-      final key = (await queue.item('i1'))!.createKey;
+      final id = await queue.identity('i1');
 
-      await queue.parkStep('i1', ifCreateKey: key, reason: 'a', retryAt: t0);
-      await queue.parkStep('i1', ifCreateKey: key, reason: 'b', retryAt: null);
+      await queue.parkStep('i1', identity: id, reason: 'a', retryAt: t0);
+      await queue.parkStep('i1', identity: id, reason: 'b', retryAt: null);
 
       final r = (await queue.item('i1'))!;
       expect(r.state, 'linking');

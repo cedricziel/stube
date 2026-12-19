@@ -160,6 +160,15 @@ class ImportItems extends Table {
   /// `add_key:album_changed`; empty while every key is its first.
   TextColumn get keyReplaced => text().nullable()();
 
+  /// The landing folder the keys of the create requests were last claimed for:
+  /// the parent in their bodies. A body is fixed per key, so a key is never used
+  /// for another parent; null until a create is first claimed.
+  TextColumn get createParent => text().nullable()();
+
+  /// How often the server said the item's blob is missing after the app
+  /// believed it was uploaded (a `404` of the create, folder fine).
+  IntColumn get blobMisses => integer().withDefault(const Constant(0))();
+
   @override
   Set<Column<Object>> get primaryKey => {id};
 }

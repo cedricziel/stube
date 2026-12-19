@@ -1,4 +1,8 @@
+import 'dart:math';
+
 import 'package:stube_core/upload.dart';
+
+import '../backup/backup_problem.dart';
 
 /// What a failed step of an item does next (design D13).
 sealed class StepAction {
@@ -44,61 +48,84 @@ final class StepSkip extends StepAction {
   final int? maxSize;
 }
 
-/// The longest a retry waits without the server naming a time.
-const maxBackoff = Duration(minutes: 15);
-
-/// How long a full quota pauses an item.
-const quotaPause = Duration(minutes: 15);
-
-/// The wait after the [attempts]th failure: 5 s, doubling, capped at
-/// [maxBackoff].
-Duration backoff(int attempts) {
-  final seconds = 5 * (1 << attempts.clamp(0, 10));
-  final wait = Duration(seconds: seconds);
-  return wait > maxBackoff ? maxBackoff : wait;
-}
+/// The wait after the [attempts]th failure: the backup's backoff (1 s, doubling,
+/// at most 15 minutes) with half of it random, so a crowd of phones does not
+/// come back at once. [jitter] returns a number in `[0, 1]`.
+Duration backoff(int attempts, {required double Function() jitter}) =>
+    const BackupBackoff().delay(attempts < 0 ? 0 : attempts, jitter: jitter);
 
 /// What a failed request of the import does, from the upload SDK's failure
 /// shapes: one table for the link and the upload, so both treat a 429, a 507 or
 /// a refused token the same way.
-StepAction actionFor(UploadFailure failure, {required int attempts}) {
-  final wait = backoff(attempts);
+///
+/// The pace and size answers are the backup's (`classifyUploadFailure`, mobile-apps
+/// D17): a server's own wait is honoured in full, a full store pauses for
+/// [storageRecheckAfter] naming the scope, a too large file is left out. What the
+/// import adds is what it does with the rest: a refused token waits for a
+/// sign-in, a refusal holds the item, anything unknown holds it as unconfirmed.
+StepAction actionFor(
+  UploadFailure failure, {
+  required int attempts,
+  double Function()? jitter,
+}) {
+  final random = jitter ?? Random().nextDouble;
+  final outcome = classifyUploadFailure(
+    failure,
+    attempt: attempts,
+    backoff: const BackupBackoff(),
+    jitter: random,
+  );
+  switch (outcome) {
+    case PauseForStorage(:final scope, :final recheckAfter):
+      return StepRetry(
+        scope == StorageScope.unknown
+            ? 'insufficient_storage'
+            : 'insufficient_storage:${scope.name}',
+        recheckAfter,
+      );
+    case SkipTooLarge(:final limit):
+      return StepSkip('too_large', maxSize: limit);
+    case WaitFor(:final wait):
+      return StepRetry(_waitReason(failure), wait);
+    case null:
+      return _other(failure, backoff(attempts, jitter: random));
+  }
+}
+
+String _waitReason(UploadFailure failure) {
   switch (failure) {
-    case UploadServerFailure(:final status, :final retryAfter, :final scope):
-      if (status == 429) return StepRetry('rate_limited', retryAfter ?? wait);
-      if (status == 507) {
-        return StepRetry(
-          scope == null
-              ? 'insufficient_storage'
-              : 'insufficient_storage:$scope',
-          quotaPause,
-        );
-      }
+    case UploadServerFailure(:final status):
+      return status == 429 ? 'rate_limited' : 'server_busy';
+    case UploadFailed(:final kind):
+      return switch (kind) {
+        UploadFailureKind.network => 'network',
+        UploadFailureKind.timedOut => 'timed_out',
+        _ => 'busy',
+      };
+  }
+}
+
+// What the backup's pace and size answers leave: the answers about who is
+// asking and the faults only the import acts on.
+StepAction _other(UploadFailure failure, Duration wait) {
+  switch (failure) {
+    case UploadServerFailure(:final status):
       if (status == 401) return const StepWaitForSignIn();
       if (status == 403) return const StepHold('access');
-      if (status == 413) return const StepSkip('too_large');
       if (status == 408) return StepRetry('timed_out', wait);
-      if (status >= 500) return StepRetry('server_busy', retryAfter ?? wait);
       return const StepHold('unconfirmed');
-    case UploadFailed(:final kind, :final maxSize):
+    case UploadFailed(:final kind):
       return switch (kind) {
         UploadFailureKind.signInRequired => const StepWaitForSignIn(),
         UploadFailureKind.authRetry => StepRetry(
           'auth_retry',
           const Duration(seconds: 5),
         ),
-        UploadFailureKind.network => StepRetry('network', wait),
-        UploadFailureKind.timedOut => StepRetry('timed_out', wait),
-        UploadFailureKind.busy => StepRetry('busy', const Duration(seconds: 5)),
         UploadFailureKind.sessionUnavailable ||
         UploadFailureKind.stateUnavailable => StepRetry('unavailable', wait),
         UploadFailureKind.offsetMismatch ||
         UploadFailureKind.uploadGone => StepRetry('resuming', wait),
         UploadFailureKind.forbidden => const StepHold('access'),
-        UploadFailureKind.payloadTooLarge => StepSkip(
-          'too_large',
-          maxSize: maxSize,
-        ),
         UploadFailureKind.transportSecurity => const StepHold(
           'transport_security',
         ),
