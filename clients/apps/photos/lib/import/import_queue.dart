@@ -756,6 +756,8 @@ final class ImportQueue {
   /// Returns whether the item was moved.
   Future<bool> retryPart(String itemId) => _tx(() async {
     final row = await _requireItem(itemId);
+    // A cancelled batch is never taken up again.
+    if ((await batch(row.batchId))?.state == 'cancelled') return false;
     // A file or an asset it already has is never made again: the item is
     // past the upload and the link, and an album hold is not a retry of them.
     if (!const ['held', 'failed'].contains(row.state) ||
@@ -819,6 +821,78 @@ final class ImportQueue {
       ],
       updates: {_db.importItems},
     ),
+  );
+
+  // The states an item no longer leaves on its own: finished, left out or
+  // stopped. A cancel leaves them as they are.
+  static const _settled = {'done', 'skipped', 'failed', 'cancelled'};
+
+  /// The person cancelled batch [id], or the account signed out: in one
+  /// transaction the batch and every unfinished item of it become `cancelled`
+  /// (a file already linked stays linked, its `file_id` and `asset_id` stay),
+  /// the upload key, path and every wait are forgotten, and nothing of the batch
+  /// is claimed again: a claim finds a state it does not serve, and a write of
+  /// a step that was in flight finds the item no longer in its state and writes
+  /// nothing. Returns how many items were stopped and the server paths of the
+  /// uploads they had open, or null when there is no such batch. A second call
+  /// stops nothing more.
+  Future<({int items, List<String> uploadPaths})?> cancelBatch(String id) =>
+      _tx(() async {
+        final owner = await batch(id);
+        if (owner == null) return null;
+        final open = [
+          for (final i in await items(id))
+            if (!_settled.contains(i.state)) i,
+        ];
+        for (final i in open) {
+          await _update(
+            i.id,
+            const ImportItemsCompanion(
+              state: Value('cancelled'),
+              reason: Value('cancelled'),
+              uploadKey: Value(null),
+              uploadPath: Value(null),
+              nextAttemptAt: Value(null),
+            ),
+          );
+        }
+        await (_db.update(
+          _db.importBatches,
+        )..where((b) => b.id.equals(id))).write(
+          const ImportBatchesCompanion(
+            state: Value('cancelled'),
+            reason: Value('cancelled'),
+          ),
+        );
+        return (
+          items: open.length,
+          uploadPaths: [
+            for (final i in open)
+              if (i.uploadPath != null) i.uploadPath!,
+          ],
+        );
+      });
+
+  /// Deletes batch [id] and its items, only once it is `cancelled` (its staging
+  /// is gone). A batch in any other state is left alone.
+  Future<void> forgetBatch(String id) => _tx(() async {
+    final owner = await batch(id);
+    if (owner == null || owner.state != 'cancelled') return;
+    await (_db.delete(
+      _db.importItems,
+    )..where((i) => i.batchId.equals(id))).go();
+    await (_db.delete(_db.importBatches)..where((b) => b.id.equals(id))).go();
+  });
+
+  /// Deletes the landing folder records of this account (it signed out).
+  Future<void> forgetLandingFolders() => _tx(
+    () =>
+        (_db.delete(_db.landingFolders)..where(
+              (f) =>
+                  f.server.equals(scope.server) &
+                  f.account.equals(scope.account),
+            ))
+            .go(),
   );
 
   /// The key for the rename-on-conflict create of [itemId].
@@ -1068,7 +1142,8 @@ final class ImportQueue {
     String? expectName,
     bool peek = false,
   }) => _tx(() async {
-    final row = await _requireItem(itemId);
+    final row = await _itemOrNull(itemId);
+    if (row == null) return const SendClaim._(SendClaimKind.stale);
     final owner = await batch(row.batchId);
     if (!_sameItem(row, owner, identity) ||
         (body != null && expectName != null && row.displayName != expectName)) {
@@ -1207,7 +1282,8 @@ final class ImportQueue {
   Future<int> resumeAfterSignIn() => _guard(
     () => _db.customUpdate(
       'UPDATE import_item SET reason = NULL WHERE reason = ?1 '
-      "AND state IN ('linking', 'uploading') AND batch_id IN "
+      "AND state IN ('linking', 'uploading', 'waiting_asset', "
+      "'adding_to_album') AND batch_id IN "
       '(SELECT id FROM import_batch WHERE server = ?2 AND account = ?3)',
       variables: [
         Variable.withString(signInWait),
@@ -1395,7 +1471,8 @@ final class ImportQueue {
     )
     change,
   }) => _tx(() async {
-    final row = await _requireItem(itemId);
+    final row = await _itemOrNull(itemId);
+    if (row == null) return PlanWrite.stale;
     final owner = await batch(row.batchId);
     if (!_sameItem(row, owner, identity)) return PlanWrite.stale;
     if (!from.contains(row.state)) return PlanWrite.alreadyDecided;
@@ -1766,9 +1843,10 @@ final class ImportQueue {
   });
 
   /// Whether [batch] is held for a reason the landing-folder check did not put
-  /// there, which the check must neither replace nor lift.
+  /// there, or was cancelled: the check must neither replace nor lift it.
   static bool _holdsForAnotherReason(ImportBatchRow batch) =>
-      batch.state == 'held' && !landingFolderHolds.contains(batch.reason);
+      batch.state == 'cancelled' ||
+      (batch.state == 'held' && !landingFolderHolds.contains(batch.reason));
 
   /// The reasons the landing-folder check holds a batch for.
   static const landingFolderHolds = {
@@ -1907,7 +1985,8 @@ final class ImportQueue {
     required DateTime now,
     bool wake = false,
   }) => _tx(() async {
-    final row = await _requireItem(itemId);
+    final row = await _itemOrNull(itemId);
+    if (row == null) return const AlbumClaim._(SendClaimKind.stale);
     final owner = await batch(row.batchId);
     final current = AlbumIdentity.of(row, owner);
     if (current.addKey != identity.addKey ||
@@ -2083,7 +2162,8 @@ final class ImportQueue {
     required List<String> from,
     required ImportItemsCompanion Function(ImportItemRow row) change,
   }) => _tx(() async {
-    final row = await _requireItem(itemId);
+    final row = await _itemOrNull(itemId);
+    if (row == null) return PlanWrite.stale;
     final owner = await batch(row.batchId);
     final current = AlbumIdentity.of(row, owner);
     if (current.addKey != identity.addKey ||
@@ -2128,6 +2208,10 @@ final class ImportQueue {
   Future<void> _update(String id, ImportItemsCompanion values) => (_db.update(
     _db.importItems,
   )..where((i) => i.id.equals(id) & _ownItem(i))).write(values);
+
+  Future<ImportItemRow?> _itemOrNull(String id) => (_db.select(
+    _db.importItems,
+  )..where((i) => i.id.equals(id) & _ownItem(i))).getSingleOrNull();
 
   Future<ImportItemRow> _requireItem(String id) async =>
       await (_db.select(
