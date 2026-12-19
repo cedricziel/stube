@@ -459,6 +459,8 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
     final webCleared =
         outcome != HouseholdSwitch.switched || await widget.webSession.clear();
     if (!mounted) return outcome;
+    // Invalidate reads started while the old household was covered, too.
+    widget.sharedLinks?.clear();
     switch (outcome) {
       case HouseholdSwitch.switched:
         setState(() {

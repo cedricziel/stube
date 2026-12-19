@@ -35,9 +35,16 @@ class OpenLinkPage extends StatefulWidget {
 }
 
 class _OpenLinkPageState extends State<OpenLinkPage> {
-  late final _link = TextEditingController(text: widget.sharedText);
+  // Android reserves an empty delivery for a share too large to send to Dart.
+  late final bool _tooLong =
+      widget.sharedText == '' || (widget.sharedText?.length ?? 0) > 2048;
+  late final _link = TextEditingController(
+    text: _tooLong ? null : widget.sharedText,
+  );
   final _focus = FocusNode();
-  String? _error;
+  late String? _error = _tooLong
+      ? 'The shared text is too long. Paste just the Files link.'
+      : null;
   bool _busy = false;
 
   @override

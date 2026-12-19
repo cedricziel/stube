@@ -99,6 +99,20 @@ List<int> _percentBytes(String encoded) {
 /// [clear] drops it. Nothing is written anywhere and nothing is logged.
 final class SharedLinkInbox extends ChangeNotifier {
   String? _text;
+  int _generation = 0;
+
+  /// Accepts a platform reply only while its original session is still active.
+  Future<void> receive(SharedTextSource source) async {
+    final generation = _generation;
+    final text = await source.take();
+    if (text != null && generation == _generation) offer(text);
+  }
+
+  @override
+  void dispose() {
+    clear();
+    super.dispose();
+  }
 
   /// Whether a text is waiting.
   bool get hasPending => _text != null;
@@ -118,6 +132,9 @@ final class SharedLinkInbox extends ChangeNotifier {
     return text;
   }
 
-  /// Forgets a waiting text.
-  void clear() => _text = null;
+  /// Drops both waiting text and outstanding platform reads.
+  void clear() {
+    _generation++;
+    _text = null;
+  }
 }

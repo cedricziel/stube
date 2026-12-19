@@ -706,6 +706,21 @@ void main() {
       },
     );
 
+    for (final share in ['', folderLink.padRight(2049)]) {
+      testWidgets('a_long_share_cannot_become_a_valid_link_${share.length}', (
+        tester,
+      ) async {
+        final inbox = SharedLinkInbox();
+        await openShell(tester, shared: inbox);
+        await mountFiles(tester);
+        inbox.offer(share);
+        await idle(tester);
+        expect(find.textContaining('too long'), findsOneWidget);
+        await submit(tester);
+        expect(server.resolves, isEmpty);
+        expect(routePushes().where((p) => p.contains(folderId)), isEmpty);
+      });
+    }
     testWidgets(
       'shared_text_that_is_not_one_link_is_refused_and_can_be_corrected',
       (tester) async {

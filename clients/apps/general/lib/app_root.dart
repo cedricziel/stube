@@ -167,9 +167,11 @@ class _AppRootState extends State<AppRoot> with WidgetsBindingObserver {
   /// start finds it once the account is restored, and handed to a signed-in screen. With no one
   /// signed in it is dropped on the spot, so it cannot reach whoever signs in later.
   Future<void> _receiveShared() async {
-    final text = await _shared.take();
-    if (text == null || !mounted) return;
-    if (_page is _Opening || _page is _SignedIn) _inbox.offer(text);
+    if (_page is _Opening || _page is _SignedIn) {
+      await _inbox.receive(_shared);
+    } else {
+      await _shared.take();
+    }
   }
 
   void _show(_Page page) {

@@ -66,7 +66,7 @@ class SharedText(messenger: BinaryMessenger) : MethodChannel.MethodCallHandler {
         } else {
             return null
         }
-        return text?.takeIf { it.isNotBlank() }
+        return text
     }
 
     private fun isOpenLink(intent: Intent): Boolean {
@@ -79,7 +79,13 @@ class SharedText(messenger: BinaryMessenger) : MethodChannel.MethodCallHandler {
 
     private fun readText(intent: Intent): String? =
         try {
-            intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString()?.take(MAX_LENGTH)
+            intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.let {
+                when {
+                    it.length > MAX_LENGTH -> OVER_LIMIT
+                    it.isBlank() -> null
+                    else -> it.toString()
+                }
+            }
         } catch (_: Exception) {
             null
         }
@@ -92,7 +98,9 @@ class SharedText(messenger: BinaryMessenger) : MethodChannel.MethodCallHandler {
         /** The scheme and path, then a url of at most 2048 characters, each as `%XX` (3 each). */
         const val MAX_LINK_LENGTH = 6172
 
-        /** One more than the longest link Dart accepts, so it can still say "too long". */
-        const val MAX_LENGTH = 2049
+        const val MAX_LENGTH = 2048
+
+        // Signal the length error without sending a partial address or the oversized payload.
+        const val OVER_LIMIT = ""
     }
 }
