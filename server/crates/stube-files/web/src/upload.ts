@@ -38,6 +38,10 @@ export interface ClaimedUpload {
   readonly claimExpiresAt: string;
 }
 
+/** Whether the claim has ended; an end that cannot be read counts as ended. */
+export const claimEnded = (claim: ClaimedUpload, now: number): boolean =>
+  !(Date.parse(claim.claimExpiresAt) > now);
+
 export interface ClaimRequest {
   readonly claim: ClaimedUpload;
   readonly parent: string;
@@ -184,7 +188,7 @@ export class UploadQueue {
       options.retryDelay ??
       ((attempt) => Math.min(30_000, 1000 * 2 ** attempt));
     this.#retries = options.retries ?? 8;
-    this.#now = options.now ?? Date.now;
+    this.#now = options.now ?? (() => Date.now());
   }
 
   /** Sends later requests through `host`; the queue keeps it after its window closes. */
@@ -449,8 +453,7 @@ export class UploadQueue {
     { claim, parent }: ClaimRequest,
     signal: AbortSignal,
   ): Promise<void> {
-    if (!(Date.parse(claim.claimExpiresAt) > this.#now()))
-      throw new Unavailable(EXPIRED);
+    if (claimEnded(claim, this.#now())) throw new Unavailable(EXPIRED);
     try {
       await createFile(
         api,
