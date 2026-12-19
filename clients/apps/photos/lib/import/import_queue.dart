@@ -133,6 +133,7 @@ final class ImportQueue {
     required AccountScope owner,
     required String householdId,
     required DateTime createdAt,
+    DateTime? confirmedAt,
     String? albumId,
     String? albumRole,
   }) async {
@@ -144,6 +145,7 @@ final class ImportQueue {
             ImportBatchesCompanion.insert(
               id: id,
               createdAt: _ms(createdAt),
+              confirmedAt: Value(confirmedAt == null ? null : _ms(confirmedAt)),
               server: owner.server,
               account: owner.account,
               householdId: householdId,
@@ -163,6 +165,9 @@ final class ImportQueue {
       _db.importBatches,
     )..where((b) => b.id.equals(id) & _ownBatch(b))).getSingleOrNull(),
   );
+
+  /// Runs [body] as one transaction: a failure leaves none of its writes.
+  Future<T> atomically<T>(Future<T> Function() body) => _tx(body);
 
   /// Every batch of this queue's scope, oldest first.
   Future<List<ImportBatchRow>> batches() => _read(
@@ -226,6 +231,39 @@ final class ImportQueue {
               ..where((i) => i.batchId.equals(batchId) & _ownItem(i))
               ..orderBy([(i) => OrderingTerm.asc(i.rowId)]))
             .get(),
+  );
+
+  /// The items waiting for the person's decision, in the order they were added.
+  Future<List<ImportItemRow>> heldItems() => _read(
+    () =>
+        (_db.select(_db.importItems)
+              ..where((i) => i.state.equals('held') & _ownItem(i))
+              ..orderBy([(i) => OrderingTerm.asc(i.rowId)]))
+            .get(),
+  );
+
+  /// Holds every unfinished item of a batch confirmed [after] ago or longer
+  /// (default 7 days) for the person's decision, and returns how many it held.
+  ///
+  /// Nothing is deleted: the staged file stays until the person retries or
+  /// discards the item (design D12).
+  Future<int> holdUnfinished(
+    DateTime now, {
+    Duration after = const Duration(days: 7),
+  }) => _guard(
+    () => _db.customUpdate(
+      "UPDATE import_item SET state = 'held', reason = 'unfinished' "
+      "WHERE state IN ('staged', 'hashing', 'waiting_network', 'uploading', "
+      "'linking', 'waiting_asset', 'adding_to_album') AND batch_id IN "
+      '(SELECT id FROM import_batch WHERE confirmed_at IS NOT NULL '
+      'AND confirmed_at <= ?1 AND server = ?2 AND account = ?3)',
+      variables: [
+        Variable.withInt(_ms(now.subtract(after))),
+        Variable.withString(scope.server),
+        Variable.withString(scope.account),
+      ],
+      updates: {_db.importItems},
+    ),
   );
 
   /// The key for the rename-on-conflict create of [itemId].

@@ -130,6 +130,13 @@ void main() {
         allOf(contains('offline_access'), isNot(contains('instance:admin'))),
       );
       expect(server.tokenRequests.single['code'], 'code-1');
+      await settleOrFail(
+        tester,
+        done: () =>
+            stored()['account'] == alexKey.toString() &&
+            stored()['pendingServer'] == null,
+        what: 'the signed-in account to reach the selection file',
+      );
       expect(
         stored(),
         {'account': alexKey.toString(), 'pendingServer': null},
