@@ -3,7 +3,6 @@
 // that it keeps no query, results or page state.
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:photos/photos_search_gate.dart';
 import 'package:stube_core/stube_core.dart';
 import 'package:stube_photos/stube_photos.dart';
 

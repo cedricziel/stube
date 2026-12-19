@@ -9,7 +9,19 @@ import 'native_module_mount.dart';
 /// The modules compiled into the General app, by module id (mobile-apps design D9).
 const hubNativeModules = <String, NativeModuleFactory>{'photos': _photos};
 
+/// Binds availability checks to the same stored servers Hub signed in with.
+Map<String, NativeModuleFactory> hubModulesFor(ServerRegistry registry) => {
+  ...hubNativeModules,
+  'photos': ({required session, required httpClient, onSignInAgain}) => _photos(
+    session: session,
+    httpClient: httpClient,
+    onSignInAgain: onSignInAgain,
+    discovery: DiscoveryAvailability(registry: registry),
+  ),
+};
+
 NativeModule _photos({
+  DiscoveryAvailability? discovery,
   required AccountSession session,
   required http.Client httpClient,
   VoidCallback? onSignInAgain,
@@ -17,5 +29,6 @@ NativeModule _photos({
   session: session,
   httpClient: httpClient,
   onSignInAgain: onSignInAgain,
+  discovery: discovery,
   sendCopy: PhotosSendCopyService(sharer: const SharePlusCopySharer()),
 );

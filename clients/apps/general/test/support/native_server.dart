@@ -30,6 +30,9 @@ class NativeServer extends http.BaseClient {
   /// A status for the manifest or the session, or null to answer.
   int? manifestStatus;
   int? sessionStatus;
+  bool searchable = true;
+  bool denySearch = false;
+  final searches = <Uri>[];
 
   /// What `GET /me/session` says, overriding the token's account or household when set.
   String? sessionAccount;
@@ -89,6 +92,40 @@ class NativeServer extends http.BaseClient {
       );
     }
     switch (path) {
+      case '/.well-known/stube':
+        return _json({
+          'name': 'Home',
+          'version': '0.1.0',
+          'modules': <Object>[],
+          'links': {
+            'openid-configuration':
+                '${request.url.origin}/.well-known/openid-configuration',
+          },
+          if (searchable)
+            'search': {
+              'source_types': ['photos/asset'],
+            },
+        }, request);
+      case '/api/v1/search':
+        searches.add(request.url);
+        if (denySearch) return _problem(403, request);
+        return _json({
+          'facets': <Object>[],
+          'facets_exact': true,
+          'items': [
+            {
+              'id': photosAsset,
+              'title': 'Garden',
+              'type': 'photos/asset',
+              'mime': 'image/jpeg',
+              'deep_link': '/photos',
+              'icon': 'photo',
+              'score': 1.0,
+              'snippet': '',
+              'updated_at': '2026-01-01T00:00:00Z',
+            },
+          ],
+        }, request);
       case '/api/v1/ui/manifest':
         final gate = holdNextManifest;
         holdNextManifest = null;
@@ -153,7 +190,9 @@ class NativeServer extends http.BaseClient {
     final photo = preview;
     final asset = '/api/photos/v1/assets/${photosAsset.split(':').last}';
     if (photo != null &&
-        (path == '$asset/thumbnail/preview' || path == '$asset/original')) {
+        (path == '$asset/thumbnail/thumb' ||
+            path == '$asset/thumbnail/preview' ||
+            path == '$asset/original')) {
       if (path == '$asset/original' && originalStatus != 200) {
         return _problem(originalStatus, request);
       }

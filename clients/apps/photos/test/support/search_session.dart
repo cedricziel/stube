@@ -8,9 +8,8 @@ import 'package:jose_plus/jose.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:photos/app_root.dart';
 import 'package:photos/main.dart';
-import 'package:photos/photos_search_gate.dart';
-import 'package:photos/photos_search_screen.dart';
 import 'package:stube_core/stube_core.dart';
+import 'package:stube_photos/stube_photos.dart';
 
 import 'app_fixture.dart';
 import 'identity_fixture.dart';

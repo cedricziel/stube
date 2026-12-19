@@ -14,8 +14,8 @@ import 'package:material_ui/material_ui.dart';
 import 'package:photos/app_root.dart';
 import 'package:photos/main.dart';
 import 'package:photos/photos_library_navigation.dart';
-import 'package:photos/photos_search_offer.dart';
 import 'package:stube_core/stube_core.dart';
+import 'package:stube_photos/stube_photos.dart';
 import 'package:stube_ui/stube_ui.dart';
 
 import 'support/app_fixture.dart';

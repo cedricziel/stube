@@ -13,6 +13,7 @@ import 'package:stube_ui/stube_ui.dart';
 
 import 'incoming_links.dart';
 import 'modules/module_shell.dart';
+import 'modules/native_modules.dart';
 import 'modules_index.dart';
 import 'shared_link.dart';
 import 'sharing/share_upload.dart' show UploadFile;
@@ -387,6 +388,7 @@ class _AppRootState extends State<AppRoot> with WidgetsBindingObserver {
         ),
       ),
       _SignedIn(:final session) => ModuleShell(
+        nativeModules: hubModulesFor(_services!.registry),
         key: ValueKey(session.record.accountKey),
         session: session,
         sessions: _services!.sessions,

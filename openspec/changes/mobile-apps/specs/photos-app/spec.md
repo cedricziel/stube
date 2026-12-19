@@ -255,7 +255,7 @@ The app SHALL search the household's photos through the core search endpoint res
 #### Scenario: Search by name
 
 - **WHEN** the person searches "beach"
-- **THEN** the results contain visible photos whose indexed text or embeddings match, and none the person cannot view
+- **THEN** the results contain visible photos whose indexed text matches the lexical query, and none the person cannot view
 
 ### Requirement: Share
 

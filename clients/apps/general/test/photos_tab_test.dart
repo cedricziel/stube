@@ -22,6 +22,7 @@ import 'support/native_server.dart';
 /// manifest, the session, the library routes and the Photos views are the real code.
 void main() {
   late Phone phone;
+  late ServerRegistry registry;
   late HouseholdServer households;
   late NativeServer server;
   late AccountSession session;
@@ -50,6 +51,11 @@ void main() {
       hooks: cleanup.hooks,
       signOutLockTimeout: const Duration(milliseconds: 150),
     );
+    registry = ServerRegistry.release(
+      httpClient: server,
+      storage: FileServerStorage(File('${phone.root.path}/servers.json')),
+    );
+    await registry.load();
     session = signedIn.session;
     sessions = signedIn.sessions;
     launched = [];
@@ -213,14 +219,16 @@ void main() {
     await previewPhoto(tester);
   });
 
+  final preview = base64Decode(
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA'
+    '60e6kgAAAABJRU5ErkJggg==',
+  );
+
   Future<void> chooseCopy(
     WidgetTester tester, {
     PhotosSendCopyService? service,
   }) async {
-    server.preview = base64Decode(
-      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA'
-      '60e6kgAAAABJRU5ErkJggg==',
-    );
+    server.preview = preview;
     await open(
       tester,
       nativeModules: service == null
@@ -436,10 +444,50 @@ void main() {
     },
   );
 
-  testWidgets('photos_tab_turned_off_drops_the_library', (tester) async {
-    await open(tester);
+  Future<void> startSearch(WidgetTester tester) async {
+    server.preview = preview;
+    await open(tester, nativeModules: hubModulesFor(registry));
     await openPhotos(tester);
-    expect(find.byType(StubeMediaTile), findsOneWidget);
+    await tester.tap(find.byTooltip('Search'));
+    await idle(tester);
+    await tester.enterText(find.byType(EditableText), 'garden');
+    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await idle(tester);
+  }
+
+  testWidgets('search_results_render_in_grid', (tester) async {
+    await startSearch(tester);
+    expect(server.searches.single.queryParameters, {
+      'type': 'photos/asset',
+      'query': 'garden',
+      'mode': 'lexical',
+    });
+    expect(
+      server.requests.singleWhere((r) => r.path == '/api/v1/search').household,
+      homeId,
+    );
+    expect(find.byType(StubeMediaGrid), findsOneWidget);
+    await tester.pageBack();
+    await idle(tester);
+    expect(find.byType(PhotosLibraryScreen), findsOneWidget);
+  });
+
+  testWidgets('search_forbidden_shows_problem', (tester) async {
+    server.denySearch = true;
+    await startSearch(tester);
+    expect(find.text('problem'), findsOneWidget);
+    expect(find.byType(StubeMediaTile), findsNothing);
+  });
+
+  testWidgets('unconfirmed_search_is_hidden', (tester) async {
+    server.searchable = false;
+    await open(tester, nativeModules: hubModulesFor(registry));
+    await openPhotos(tester);
+    expect(find.byTooltip('Search'), findsNothing);
+    expect(server.searches, isEmpty);
+  });
+
+  Future<void> turnOffPhotos(WidgetTester tester) async {
     households.modules[homeId] = [navModule('files', 'Files', icon: 'folder')];
 
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
@@ -453,7 +501,25 @@ void main() {
       done: () => find.text('Photos was turned off').evaluate().isNotEmpty,
     );
     await idle(tester);
+  }
 
+  testWidgets('retiring_photos_clears_search', (tester) async {
+    await startSearch(tester);
+    await tester.tap(find.byType(StubeMediaTile));
+    await idle(tester);
+    expect(find.byType(PhotosSearchStillPreview), findsOneWidget);
+    await turnOffPhotos(tester);
+    expect(find.byType(PhotosSearchStillPreview), findsNothing);
+    expect(find.byType(PhotosSearchScreen), findsNothing);
+    expect(find.byType(StubeMediaGrid), findsNothing);
+    expect(inBar('Photos'), findsNothing);
+  });
+
+  testWidgets('photos_tab_turned_off_drops_the_library', (tester) async {
+    await open(tester);
+    await openPhotos(tester);
+    expect(find.byType(StubeMediaTile), findsOneWidget);
+    await turnOffPhotos(tester);
     expect(inBar('Photos'), findsNothing);
     expect(find.byType(StubeMediaTile), findsNothing);
     expect(find.byType(PhotosLibraryScreen), findsNothing);

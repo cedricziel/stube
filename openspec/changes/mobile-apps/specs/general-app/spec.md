@@ -733,3 +733,21 @@ On Android the General app SHALL receive `ACTION_SEND` and `ACTION_SEND_MULTIPLE
 
 - **WHEN** an intent carries a `file:` address, a stream of the app's own package, another type, or an action other than the two above
 - **THEN** it is ignored and no file, name or address of it is read, logged or shown
+
+### Requirement: Search the household photo library in Hub
+
+Hub SHALL offer the shared Photos search screen only after the active Library read succeeds and current discovery confirms search for `photos/asset`. Search SHALL keep queries and results in memory only.
+
+#### Scenario: Search the active household
+- **WHEN** a member submits a search from the confirmed Photos tab
+- **THEN** only photo assets are requested and matching photos appear in the shared grid
+
+#### Scenario: Search unavailable or denied
+- **WHEN** discovery cannot confirm support
+- **THEN** the tab offers no Search action
+- **WHEN** a search request is forbidden
+- **THEN** the screen shows the access problem and no results
+
+#### Scenario: The Photos mount ends
+- **WHEN** the person signs out, switches households or loses Photos
+- **THEN** search closes and no late reply can display a photo
