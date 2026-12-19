@@ -76,15 +76,16 @@ DeviceConditions conditionsFromPlatform(Object? answer) {
 /// time, so a phone that leaves Wi-Fi, enters Low Data Mode or starts saving battery is seen at
 /// the next question.
 ///
-/// A platform that errors, has no channel, answers nothing or takes longer than [timeout] reads
-/// as [unknownDeviceConditions]; it never throws and never reads as "fine".
+/// A platform that throws (an [Exception] or an [Error]), has no channel, answers nothing or
+/// takes longer than [timeout] reads as [unknownDeviceConditions]; it never throws and never
+/// reads as "fine".
 Future<DeviceConditions> Function() deviceConditionsFrom({
   DeviceConditionsBridge bridge = const MethodChannelDeviceConditionsBridge(),
   Duration timeout = const Duration(seconds: 5),
 }) => () async {
   try {
     return conditionsFromPlatform(await bridge.read().timeout(timeout));
-  } on Exception {
+  } on Object {
     return unknownDeviceConditions;
   }
 };

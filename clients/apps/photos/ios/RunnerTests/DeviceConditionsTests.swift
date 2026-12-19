@@ -124,4 +124,47 @@ struct DeviceConditionsTests {
     }
     #expect(got == [nil])
   }
+
+  private final class FakeBattery: BatteryMonitor {
+    init(enabled: Bool, state: BatteryReading) {
+      isMonitoringEnabled = enabled
+      stateWhenEnabled = state
+    }
+    var isMonitoringEnabled: Bool { didSet { writes.append(isMonitoringEnabled) } }
+    var state: BatteryReading { isMonitoringEnabled ? stateWhenEnabled : .unknown }
+    /// What the phone reports while monitoring is on; it reports `unknown` while it is off.
+    var stateWhenEnabled: BatteryReading
+    var writes: [Bool] = []
+  }
+
+  @Test func monitoringThatWasOffIsSwitchedOnForTheReadAndOffAgain() {
+    let battery = FakeBattery(enabled: false, state: .charging)
+    #expect(BatteryProbe.read(battery) == .charging)
+    #expect(battery.isMonitoringEnabled == false)
+    #expect(battery.writes == [true, false])
+  }
+
+  @Test func monitoringThatWasOnIsLeftOnAndNeverWritten() {
+    let battery = FakeBattery(enabled: true, state: .full)
+    #expect(BatteryProbe.read(battery) == .full)
+    #expect(battery.isMonitoringEnabled == true)
+    #expect(battery.writes.isEmpty)
+  }
+
+  @Test func anUnknownStateIsReportedAsUnknownAndStillRestored() {
+    let off = FakeBattery(enabled: false, state: .unknown)
+    #expect(BatteryProbe.read(off) == .unknown)
+    #expect(off.isMonitoringEnabled == false)
+    #expect(off.writes == [true, false])
+    let on = FakeBattery(enabled: true, state: .unknown)
+    #expect(BatteryProbe.read(on) == .unknown)
+    #expect(on.isMonitoringEnabled == true)
+    #expect(on.writes.isEmpty)
+  }
+
+  @Test func everyStateIsReadAsItIs() {
+    for state in [BatteryReading.charging, .full, .unplugged, .unknown] {
+      #expect(BatteryProbe.read(FakeBattery(enabled: false, state: state)) == state)
+    }
+  }
 }

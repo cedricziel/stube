@@ -267,6 +267,9 @@ void main() {
       'a_missing_plugin': () async => throw MissingPluginException(),
       'any_other_exception': () async => throw const FormatException('x'),
       'a_null_answer': () async => null,
+      'a_thrown_error': () async => throw StateError('broken'),
+      'a_type_error': () async => throw TypeError(),
+      'an_assertion_error': () async => throw AssertionError('x'),
     };
     failures.forEach((name, answer) {
       test('${name}_reads_as_unknown_not_as_fine', () async {

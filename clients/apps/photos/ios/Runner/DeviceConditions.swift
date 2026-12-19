@@ -33,6 +33,28 @@ enum BatteryReading: String {
   case unknown
 }
 
+/// The phone's battery, as far as a read needs it: the monitoring switch and the state it
+/// gates. `UIDevice` is the real one; a test brings its own.
+protocol BatteryMonitor: AnyObject {
+  /// Whether the system tracks the battery (`UIDevice.isBatteryMonitoringEnabled`); the state is
+  /// `unknown` while it does not.
+  var isMonitoringEnabled: Bool { get set }
+  /// The battery state now.
+  var state: BatteryReading { get }
+}
+
+enum BatteryProbe {
+  /// Reads the battery state without leaving a trace: monitoring that was off is switched on
+  /// for the read and switched off again, and monitoring that was on is neither touched nor
+  /// switched off. Call it on the main thread, where `UIDevice` is used.
+  static func read(_ battery: BatteryMonitor) -> BatteryReading {
+    let wasMonitoring = battery.isMonitoringEnabled
+    if !wasMonitoring { battery.isMonitoringEnabled = true }
+    defer { if !wasMonitoring { battery.isMonitoringEnabled = false } }
+    return battery.state
+  }
+}
+
 /// The answer of the `read` call, in the words Dart's `conditionsFromPlatform` reads.
 enum DeviceConditionsPayload {
   /// `link` is `none` unless the path is satisfied and goes over a radio or wire the policy
@@ -144,14 +166,27 @@ final class FirstValue<Value> {
       }
     }
   }
+
+  /// The real battery. Not `UIDevice` itself, so a plain class owns the conformance.
+  final class DeviceBattery: BatteryMonitor {
+    init(_ device: UIDevice = .current) { self.device = device }
+
+    var isMonitoringEnabled: Bool {
+      get { device.isBatteryMonitoringEnabled }
+      set { device.isBatteryMonitoringEnabled = newValue }
+    }
+
+    var state: BatteryReading { BatteryReading(device.batteryState) }
+
+    private let device: UIDevice
+  }
 #endif
 
 #if canImport(Flutter) && canImport(Network) && canImport(UIKit)
   import Flutter
 
-  /// The channel Dart's `MethodChannelDeviceConditionsBridge` talks to. It reads state and
-  /// changes nothing but the battery monitoring switch the battery state needs; it asks for no
-  /// permission.
+  /// The channel Dart's `MethodChannelDeviceConditionsBridge` talks to. It reads state, leaves
+  /// the battery monitoring switch as it found it and asks for no permission.
   enum DeviceConditionsChannel {
     static func register(messenger: FlutterBinaryMessenger) {
       let channel = FlutterMethodChannel(
@@ -165,12 +200,11 @@ final class FirstValue<Value> {
         }
         PathProbe.current { path in
           DispatchQueue.main.async {
-            UIDevice.current.isBatteryMonitoringEnabled = true
             result(
               DeviceConditionsPayload.make(
                 path: path,
                 lowPowerMode: ProcessInfo.processInfo.isLowPowerModeEnabled,
-                battery: BatteryReading(UIDevice.current.batteryState)
+                battery: BatteryProbe.read(DeviceBattery())
               ))
           }
         }
