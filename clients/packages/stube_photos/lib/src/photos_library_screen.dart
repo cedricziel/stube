@@ -2288,9 +2288,11 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
       );
     }
     Widget grid(
+      VoidCallback? onSelect,
       Set<String>? selected,
       ValueChanged<PhotosTimelineBucketItem>? toggle,
     ) => PhotosLibraryMonthThumbnails(
+      onSelect: onSelect,
       selectedIds: selected,
       bucketKey: key,
       items: items,
@@ -2322,7 +2324,7 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
     final factory = widget.createPreviewClient;
     if (factory == null ||
         items.where((item) => item.kind == 'photo').take(2).length < 2) {
-      return grid(null, null);
+      return grid(null, null, null);
     }
     final session = widget.session;
     return _MonthSelection(
@@ -2631,7 +2633,11 @@ class _MonthSelection extends StatefulWidget {
   });
 
   final bool visible;
-  final Widget Function(Set<String>?, ValueChanged<PhotosTimelineBucketItem>?)
+  final Widget Function(
+    VoidCallback?,
+    Set<String>?,
+    ValueChanged<PhotosTimelineBucketItem>?,
+  )
   grid;
   final List<PhotosTimelineBucketItem> items;
   final Widget Function(Iterable<PhotosTimelineBucketItem>) picker;
@@ -2682,15 +2688,10 @@ class _MonthSelectionState extends State<_MonthSelection> {
       },
       child: Column(
         children: [
-          Wrap(
-            crossAxisAlignment: WrapCrossAlignment.center,
-            children: [
-              if (!_selecting)
-                TextButton(
-                  onPressed: () => setState(() => _selecting = true),
-                  child: const Text('Select'),
-                )
-              else ...[
+          if (_selecting)
+            Wrap(
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
                 TextButton(
                   onPressed: _close,
                   child: Text(_choosing ? 'Back' : 'Cancel'),
@@ -2709,14 +2710,14 @@ class _MonthSelectionState extends State<_MonthSelection> {
                     child: const Text('Add to album'),
                   ),
               ],
-            ],
-          ),
+            ),
           Expanded(
             child: _choosing
                 ? SingleChildScrollView(
                     child: widget.picker(_selected.values.toList()),
                   )
                 : widget.grid(
+                    _selecting ? null : () => setState(() => _selecting = true),
                     _selecting ? _selected.keys.toSet() : null,
                     _selecting ? _toggle : null,
                   ),

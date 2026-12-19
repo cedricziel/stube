@@ -25,11 +25,11 @@ A tile can carry small marks on a dark chip, so they read on any picture:
 
 On a 390 dp wide screen the grid has three square columns with a 20 dp margin and a 4 dp gap:
 
-![The Library on a 390 dp wide screen, with three columns of synthetic photos under two day headings, a heart on two of the photos, a video showing its length 1:23, the Older action, the Library and Albums tabs and the Account avatar](images/photos-online-library/library.png)
+![The Library on a 390 dp wide screen, with Select beside July 2026 and three columns of synthetic photos under two day headings, a heart on two of the photos, a video showing its length 1:23, the Older action, the Library and Albums tabs and the Account avatar](images/photos-online-library/library.png)
 
 On a 320 dp wide, short screen the grid has two columns. The last row stays above the navigation bar, and Library, Albums and the Account avatar stay within reach:
 
-![The Library on a 320 dp wide, short screen, with two columns of synthetic photos above the navigation bar](images/photos-online-library/library-320-short.png)
+![The Library on a 320 dp wide, short screen, with Select beside the item count and two columns of synthetic photos above the navigation bar](images/photos-online-library/library-320-short.png)
 
 To see older photos, scroll past the end of the loaded month or tap **Older**. The Library keeps only the months nearest to you in memory, but every month stays reachable.
 
@@ -146,6 +146,6 @@ for screen in library library-320-short still-viewer still-viewer-320-short libr
 done
 ```
 
-The loop writes one PNG per screen into `/tmp/photos-library-captures`. All six images use the system Arial. The four Library images (`library.png`, `library-320-short.png`, `library-empty.png` and `library-error.png`) were first rendered with DejaVu Sans on Linux and are now rendered again with Arial after the title, count and day headings changed; the two still preview images were already Arial and were not rendered again. On another system, point `PHOTOS_SCREEN_EXPORT_FONT` at any TrueType file. Text widths differ slightly between fonts, so a render on your machine will not match the pixels of these images exactly.
+The loop writes one PNG per screen into `/tmp/photos-library-captures`. All six images use the system Arial. The two grid renders show the Select button beside the month heading. On another system, point `PHOTOS_SCREEN_EXPORT_FONT` at any TrueType file. Text widths differ slightly between fonts, so a render on your machine will not match the pixels of these images exactly.
 
 `apps/photos/test/photos_library_capture_test.dart` renders the same screens in every normal test run. It checks the Library title beside the Account avatar, the month count and compact day headings, the hearts and the video length, the three-column and two-column layouts, the reachable navigation, the empty and error states, the still preview's controls at 390 dp and at 320 dp short, that no control is inactive, that every id and string is synthetic, and that no permission or plugin call is made.

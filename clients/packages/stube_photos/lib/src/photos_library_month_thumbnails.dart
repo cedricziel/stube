@@ -28,6 +28,7 @@ class PhotosLibraryMonthThumbnails extends StatefulWidget {
     this.onRemoved,
     this.onReauthenticate,
     this.onLoadOlder,
+    this.onSelect,
     this.selectedIds,
     this.onOpen,
     this.isVisible = true,
@@ -74,6 +75,9 @@ class PhotosLibraryMonthThumbnails extends StatefulWidget {
   /// session state; this binding forwards the stable callback through loader
   /// notifications without wrapping it.
   final VoidCallback? onLoadOlder;
+
+  /// Starts selection from the month heading.
+  final VoidCallback? onSelect;
 
   /// Checked photos, or null outside selection mode.
   final Set<String>? selectedIds;
@@ -248,6 +252,7 @@ class _PhotosLibraryMonthThumbnailsState
           ),
           onThumbnailDemand: demand,
           onLoadOlder: widget.onLoadOlder,
+          onSelect: widget.onSelect,
           selectedIds: widget.selectedIds,
           onOpen: widget.onOpen,
           retryForAsset: (item) {

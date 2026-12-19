@@ -29,6 +29,7 @@ class PhotosLibraryMonthGrid extends StatelessWidget {
     this.imageForAsset,
     this.onThumbnailDemand,
     this.retryForAsset,
+    this.onSelect,
     this.selectedIds,
     this.onOpen,
     this.onLoadOlder,
@@ -57,6 +58,9 @@ class PhotosLibraryMonthGrid extends StatelessWidget {
   /// Returns the retry affordance for a tile whose thumbnail is unavailable.
   final PhotosLibraryTileRetry? Function(PhotosTimelineBucketItem item)?
   retryForAsset;
+
+  /// Starts selection from the month heading.
+  final VoidCallback? onSelect;
 
   /// Checked photos, or null outside selection mode.
   final Set<String>? selectedIds;
@@ -125,6 +129,7 @@ class PhotosLibraryMonthGrid extends StatelessWidget {
                   count: count,
                   compact: compactHeading,
                   headingFocus: headingFocus,
+                  onSelect: onSelect,
                 ),
               ),
             ),
@@ -192,11 +197,13 @@ class _PhotosLibraryMonthBlock extends StatelessWidget {
     required this.count,
     required this.compact,
     required this.headingFocus,
+    required this.onSelect,
   });
 
   final String monthLabel;
   final String count;
   final bool compact;
+  final VoidCallback? onSelect;
   final FocusNode? headingFocus;
 
   @override
@@ -219,16 +226,22 @@ class _PhotosLibraryMonthBlock extends StatelessWidget {
       style: text.bodySmall,
       softWrap: true,
     );
-    if (!compact) {
-      return Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: <Widget>[heading, meta],
-      );
-    }
-    return Wrap(
-      crossAxisAlignment: WrapCrossAlignment.end,
-      spacing: tokens.space2,
-      children: <Widget>[heading, meta],
+    final labels = compact
+        ? Wrap(
+            crossAxisAlignment: WrapCrossAlignment.end,
+            spacing: tokens.space2,
+            children: [heading, meta],
+          )
+        : Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [heading, meta],
+          );
+    if (onSelect == null) return labels;
+    return Row(
+      children: [
+        Expanded(child: labels),
+        TextButton(onPressed: onSelect, child: const Text('Select')),
+      ],
     );
   }
 }
