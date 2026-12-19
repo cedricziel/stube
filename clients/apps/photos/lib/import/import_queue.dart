@@ -6,6 +6,7 @@ import 'package:drift/drift.dart';
 import '../backup/account_scope.dart';
 import 'import_database.dart';
 import 'import_errors.dart';
+import 'send_gate.dart';
 
 export '../backup/account_scope.dart';
 export 'import_database.dart'
@@ -16,6 +17,7 @@ export 'import_database.dart'
         importItemParts,
         importItemStates;
 export 'import_errors.dart';
+export 'send_gate.dart';
 
 /// What a planning write did.
 enum PlanWrite {
@@ -477,12 +479,13 @@ const maxBlobMisses = 3;
 /// Drift's generated row classes print their field values in `toString`; do
 /// not log them. The queue's own exceptions print fixed codes only.
 final class ImportQueue {
-  ImportQueue._(this.scope, this._db, this._newKey);
+  ImportQueue._(this.scope, this._db, this._newKey, this._conditions);
 
   /// The server and account this queue answers for.
   final AccountScope scope;
   final ImportDatabase _db;
   final String Function() _newKey;
+  final SendConditionsReader? _conditions;
 
   static const int _drawLimit = 16;
 
@@ -497,6 +500,7 @@ final class ImportQueue {
     QueryExecutor executor,
     AccountScope scope, {
     String Function()? newKey,
+    SendConditionsReader? conditions,
   }) async {
     final db = ImportDatabase(executor);
     try {
@@ -525,7 +529,7 @@ final class ImportQueue {
       }
       rethrow;
     }
-    return ImportQueue._(scope, db, newKey ?? _randomKey);
+    return ImportQueue._(scope, db, newKey ?? _randomKey, conditions);
   }
 
   // The first open writes the scope; every open reads it back and refuses any
@@ -562,6 +566,7 @@ final class ImportQueue {
     DateTime? confirmedAt,
     String? albumId,
     String? albumRole,
+    bool cellularOk = false,
   }) async {
     if (owner != scope) throw const ImportScopeMismatch();
     return _tx(() async {
@@ -577,12 +582,57 @@ final class ImportQueue {
               householdId: householdId,
               albumId: Value(albumId),
               albumRole: Value(albumRole),
+              cellularOk: Value(cellularOk),
             ),
           );
       return (_db.select(
         _db.importBatches,
       )..where((b) => b.id.equals(id))).getSingle();
     });
+  }
+
+  /// The person allowed (or took back) mobile data for batch [id] only. No
+  /// other batch changes, and a batch that is missing or belongs to another
+  /// account changes nothing: returns whether a batch of this account was
+  /// updated.
+  Future<bool> allowCellular(String id, {required bool allowed}) => _tx(
+    () async =>
+        await (_db.update(_db.importBatches)
+              ..where((b) => b.id.equals(id) & _ownBatch(b)))
+            .write(ImportBatchesCompanion(cellularOk: Value(allowed))) >
+        0,
+  );
+
+  // The request-level gate (design D10, D11): why [owner] may send nothing at
+  // this moment, from the conditions as they are now. It fails closed: a queue
+  // opened without a reader, or a reader that fails, sends nothing.
+  String? _sendBlock(ImportBatchRow owner) {
+    final read = _conditions;
+    if (read == null) return 'no_conditions';
+    final SendConditions now;
+    try {
+      now = read();
+    } on Object {
+      return 'conditions_unavailable';
+    }
+    return sendBlock(
+      scope: scope,
+      householdId: owner.householdId,
+      cellularOk: owner.cellularOk,
+      now: now,
+    );
+  }
+
+  /// Why batch [id] may make no request now (`account_mismatch`,
+  /// `household_mismatch`, `offline`, `roaming`, `waiting_for_wifi`,
+  /// `no_conditions`, `conditions_unavailable`, or `batch_unknown` for a batch
+  /// that is missing, deleted or belongs to another account), or null. A step
+  /// that talks to the server for a whole batch (a plan, a folder check, a
+  /// listing) asks this before each request; a step of one item is gated by its
+  /// claim.
+  Future<String?> sendBlockFor(String id) async {
+    final owner = await batch(id);
+    return owner == null ? 'batch_unknown' : _sendBlock(owner);
   }
 
   /// The batch [id], or null.
@@ -1156,6 +1206,8 @@ final class ImportQueue {
         reason: owner?.reason ?? 'held',
       );
     }
+    final gate = _sendBlock(owner);
+    if (gate != null) return SendClaim._(SendClaimKind.waiting, reason: gate);
     if (body != null) {
       final recorded = await landingFolder(owner.householdId);
       if (identity.folder == null ||
@@ -2004,6 +2056,8 @@ final class ImportQueue {
         reason: owner?.reason ?? 'held',
       );
     }
+    final gate = _sendBlock(owner);
+    if (gate != null) return AlbumClaim._(SendClaimKind.waiting, reason: gate);
     if (row.reason == signInWait) {
       return const AlbumClaim._(SendClaimKind.waiting, reason: signInWait);
     }
