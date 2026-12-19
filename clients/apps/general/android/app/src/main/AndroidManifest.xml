@@ -59,6 +59,26 @@
                 <category android:name="android.intent.category.DEFAULT"/>
                 <data android:scheme="dev.stube.general"/>
             </intent-filter>
+            <!-- A Files folder or file link tapped on the verified build-time app-link domain
+                 (mobile-apps 26.1e), only under `/app/files/file/` and `/app/files/folder/`:
+                 every other path, module and host stays in the browser. Like the two filters
+                 above it only fills the review screen (SharedText.kt checks the scheme, the
+                 host and the path again, because an explicit intent skips this filter). The
+                 domain is the build setting the sign-in callback below uses; it names the
+                 instance's own domain, so a store build gets these links only when its
+                 domain is the family's. The code that signs in is not delivered here. -->
+            <intent-filter android:autoVerify="true">
+                <action android:name="android.intent.action.VIEW"/>
+                <category android:name="android.intent.category.DEFAULT"/>
+                <category android:name="android.intent.category.BROWSABLE"/>
+                <data android:scheme="https" android:host="${appLinkDomain}"/>
+                <data android:pathPrefix="/app/files/file/"/>
+                <data android:pathPrefix="/app/files/folder/"/>
+            </intent-filter>
+            <!-- The one place the domain is read back by the code that checks an intent. -->
+            <meta-data
+                android:name="dev.stube.general.APP_LINK_DOMAIN"
+                android:value="${appLinkDomain}"/>
             <!-- Off on purpose: with it on, Flutter hands a link's URL to the Navigator as a
                  route, which would skip the review screen. Links reach the app only through
                  SharedText. -->
