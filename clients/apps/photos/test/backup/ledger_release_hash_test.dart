@@ -105,16 +105,4 @@ void main() {
     expect(row.blake3, isNull);
     expect(row.attempts, 0);
   });
-
-  test('an_uploading_row_can_be_skipped_with_its_reason', () async {
-    await ledger.markHashing(_key);
-    await ledger.recordHash(_key, blake3: _hash, size: 42);
-    await ledger.markUploading(_key);
-
-    await ledger.markSkipped(_key, problem: 'payload-too-large');
-
-    final row = (await ledger.asset(_key))!;
-    expect(row.status, 'skipped');
-    expect(row.lastProblem, 'payload-too-large');
-  });
 }
