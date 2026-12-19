@@ -215,6 +215,41 @@ void main() {
     );
   });
 
+  testWidgets('a_long_upload_tray_keeps_the_page_and_last_task_reachable', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(320, 568);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(
+      app(
+        MediaQuery(
+          data: const MediaQueryData(
+            size: Size(320, 568),
+            textScaler: TextScaler.linear(2),
+          ),
+          child: StubeScaffold(
+            destinations: destinations(2),
+            onSelected: (_) {},
+            aboveNavigation: StubeProgressTray(
+              rows: [
+                for (var i = 1; i <= 16; i++)
+                  StubeProgressRow(label: 'Upload $i', done: i, total: 20),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+    expect(tester.takeException(), isNull);
+    expect(find.text('Page 0').hitTestable(), findsOneWidget);
+    await tester.ensureVisible(find.text('Upload 16'));
+    await tester.pumpAndSettle();
+    expect(find.text('Upload 16').hitTestable(), findsOneWidget);
+    expect(find.text('Page 0').hitTestable(), findsOneWidget);
+    expect(find.text('App 1').hitTestable(), findsOneWidget);
+  });
+
   testWidgets('a_tray_sits_above_the_bar_and_stays_across_destinations', (
     tester,
   ) async {
