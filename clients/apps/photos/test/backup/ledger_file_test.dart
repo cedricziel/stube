@@ -2,6 +2,7 @@
 // never creates, refuses links and foreign files before writing, and still lets the status
 // screen's Retry failed write.
 
+import 'dart:async';
 import 'dart:io';
 import 'dart:isolate';
 import 'dart:typed_data';
@@ -34,20 +35,42 @@ class _Vanishing implements File {
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
-/// Holds an exclusive lock on [path] in another isolate for [hold], returning once it is taken.
-/// (Same isolate would not do: a blocked read would also block the unlock.)
-Future<void> _lockFor(String path, Duration hold) async {
-  final ready = ReceivePort();
+/// The version 1 tables as that build created them: no storage or retry columns.
+const _v1Tables = [
+  'CREATE TABLE "device" ("id" TEXT NOT NULL, "server" TEXT NOT NULL, '
+      '"account" TEXT NOT NULL, "household" TEXT NOT NULL, "name" TEXT NOT NULL, '
+      '"root_folder_id" TEXT NULL, "created_at" INTEGER NOT NULL, PRIMARY KEY ("id"))',
+  'CREATE TABLE "asset" ("local_id" TEXT NOT NULL, "resource" TEXT NOT NULL, '
+      '"device_id" TEXT NOT NULL, "modified_at" INTEGER NOT NULL, "size" INTEGER NULL, '
+      '"blake3" TEXT NULL, "status" TEXT NOT NULL, "attempts" INTEGER NOT NULL DEFAULT 0, '
+      '"last_problem" TEXT NULL, "upload_url" TEXT NULL, "idem_key" TEXT NULL, '
+      '"upload_blake3" TEXT NULL, "upload_size" INTEGER NULL, "file_id" TEXT NULL, '
+      '"file_name" TEXT NULL, "file_blake3" TEXT NULL, "file_size" INTEGER NULL, '
+      '"taken_at" INTEGER NULL, PRIMARY KEY ("device_id", "local_id", "resource"))',
+  'CREATE TABLE "run" ("id" INTEGER NOT NULL, "started_at" INTEGER NULL, '
+      '"ended_at" INTEGER NULL, "trigger" TEXT NULL, "uploaded" INTEGER NULL, '
+      '"skipped" INTEGER NULL, "failed" INTEGER NULL, "bytes" INTEGER NULL, '
+      '"stop_reason" TEXT NULL, PRIMARY KEY ("id"))',
+];
+
+/// Holds an exclusive lock on [path] in another isolate for [hold]. Returns once it is taken,
+/// with a future that completes once it is released. (Same isolate would not do: a blocked read
+/// would also block the unlock.)
+Future<Future<void>> _lockFor(String path, Duration hold) async {
+  final locked = ReceivePort();
+  final released = ReceivePort();
   await Isolate.spawn((List<Object> args) {
-    final db = sqlite3.open(args[1] as String)..execute('BEGIN EXCLUSIVE');
+    final db = sqlite3.open(args[2] as String)..execute('BEGIN EXCLUSIVE');
     (args[0] as SendPort).send('locked');
-    sleep(args[2] as Duration);
+    sleep(args[3] as Duration);
     db
       ..execute('COMMIT')
       ..close();
-  }, <Object>[ready.sendPort, path, hold]);
-  await ready.first;
-  ready.close();
+    (args[1] as SendPort).send('released');
+  }, <Object>[locked.sendPort, released.sendPort, path, hold]);
+  await locked.first;
+  locked.close();
+  return released.first.whenComplete(released.close);
 }
 
 void main() {
@@ -325,23 +348,7 @@ void main() {
   });
 
   group('a version 1 file of another scope', () {
-    // The version 1 tables as that build created them: no storage or retry columns.
-    const v1 = [
-      'CREATE TABLE "device" ("id" TEXT NOT NULL, "server" TEXT NOT NULL, '
-          '"account" TEXT NOT NULL, "household" TEXT NOT NULL, "name" TEXT NOT NULL, '
-          '"root_folder_id" TEXT NULL, "created_at" INTEGER NOT NULL, PRIMARY KEY ("id"))',
-      'CREATE TABLE "asset" ("local_id" TEXT NOT NULL, "resource" TEXT NOT NULL, '
-          '"device_id" TEXT NOT NULL, "modified_at" INTEGER NOT NULL, "size" INTEGER NULL, '
-          '"blake3" TEXT NULL, "status" TEXT NOT NULL, "attempts" INTEGER NOT NULL DEFAULT 0, '
-          '"last_problem" TEXT NULL, "upload_url" TEXT NULL, "idem_key" TEXT NULL, '
-          '"upload_blake3" TEXT NULL, "upload_size" INTEGER NULL, "file_id" TEXT NULL, '
-          '"file_name" TEXT NULL, "file_blake3" TEXT NULL, "file_size" INTEGER NULL, '
-          '"taken_at" INTEGER NULL, PRIMARY KEY ("device_id", "local_id", "resource"))',
-      'CREATE TABLE "run" ("id" INTEGER NOT NULL, "started_at" INTEGER NULL, '
-          '"ended_at" INTEGER NULL, "trigger" TEXT NULL, "uploaded" INTEGER NULL, '
-          '"skipped" INTEGER NULL, "failed" INTEGER NULL, "bytes" INTEGER NULL, '
-          '"stop_reason" TEXT NULL, PRIMARY KEY ("id"))',
-    ];
+    const v1 = _v1Tables;
 
     void v1File(AccountScope owner) {
       final raw = sqlite3.open(file.path);
@@ -406,19 +413,120 @@ void main() {
     });
   });
 
-  test(
-    'a_brief_lock_by_another_connection_is_waited_out_before_any_read',
-    () async {
+  group('contention', () {
+    test('a_brief_lock_is_waited_out_without_blocking_the_app', () async {
       await seed(file);
-      await _lockFor(file.path, const Duration(milliseconds: 300));
+      final released = await _lockFor(
+        file.path,
+        const Duration(milliseconds: 300),
+      );
+      var ticks = 0;
+      final ticker = Timer.periodic(
+        const Duration(milliseconds: 10),
+        (_) => ticks++,
+      );
 
-      final ledger = await openExistingBackupLedger(file, _scope);
+      final ledger = await openExistingBackupLedger(
+        file,
+        _scope,
+        patience: const Duration(seconds: 5),
+      );
+      ticker.cancel();
       final devices = await ledger.devices();
       await ledger.close();
+      await released;
 
       expect(devices, hasLength(1));
-    },
-  );
+      expect(ticks, greaterThan(3), reason: 'the event loop kept running');
+    });
+
+    test('a_lock_that_lasts_fails_safely_as_busy_not_as_damage', () async {
+      await seed(file, failed: 1);
+      final released = await _lockFor(
+        file.path,
+        const Duration(milliseconds: 2500),
+      );
+      final clock = Stopwatch()..start();
+
+      final result = await refusal(
+        () => openExistingBackupLedger(
+          file,
+          _scope,
+          patience: const Duration(milliseconds: 300),
+        ),
+      );
+      final waited = clock.elapsed;
+      await released;
+
+      expect(result, isA<BackupLedgerBusy>());
+      expect(waited, lessThan(const Duration(milliseconds: 2000)));
+      final again = await openExistingBackupLedger(file, _scope);
+      expect((await again.devices()).single.id, 'dev-1');
+      await again.close();
+    });
+
+    test(
+      'an_older_foreign_file_stays_untouched_while_locked_and_after',
+      () async {
+        final raw = sqlite3.open(file.path);
+        for (final ddl in _v1Tables) {
+          raw.execute(ddl);
+        }
+        raw
+          ..execute(
+            "INSERT INTO device VALUES ('dev-1','https://other.example','ada','h1','Pixel',NULL,5)",
+          )
+          ..execute('PRAGMA user_version = 1')
+          ..close();
+        final before = file.readAsBytesSync();
+        final released = await _lockFor(
+          file.path,
+          const Duration(milliseconds: 600),
+        );
+
+        final locked = await refusal(
+          () => openExistingBackupLedger(
+            file,
+            _scope,
+            patience: const Duration(milliseconds: 100),
+          ),
+        );
+        await released;
+        final later = await refusal(
+          () => openExistingBackupLedger(file, _scope),
+        );
+
+        expect(locked, isA<BackupLedgerBusy>());
+        expect(later, isA<LedgerScopeMismatch>());
+        expect(file.readAsBytesSync(), before);
+      },
+    );
+
+    test('a_busy_ledger_reads_as_unreadable_and_not_as_not_set_up', () async {
+      await seed(file);
+      final released = await _lockFor(
+        file.path,
+        const Duration(milliseconds: 600),
+      );
+
+      final result = await resolveBackupEnrollment(
+        durable: dir,
+        scope: _scope,
+        openLedger: (f, s) =>
+            openExistingBackupLedger(f, s, patience: Duration.zero),
+      );
+      await released;
+
+      expect(
+        result,
+        isA<BackupEnrollmentUnresolved>().having(
+          (r) => r.reason,
+          'reason',
+          BackupEnrollmentProblem.unreadable,
+        ),
+      );
+    });
+  });
 
   test('a_version_1_ledger_is_upgraded_in_place_with_its_rows_kept', () async {
     await seed(file, failed: 1);
