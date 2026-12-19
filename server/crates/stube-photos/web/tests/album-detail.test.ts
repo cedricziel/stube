@@ -370,7 +370,15 @@ describe("album routes", () => {
   });
 
   it("route_outside_albums_is_not_an_album_route", () => {
-    for (const other of ["/", "/timeline", "/album", `/albumsx/${ALBUM}`, `/x/albums/${ALBUM}`, ""])
+    for (const other of ["/", "/timeline", "/asset", `/albumx/${ALBUM}`, `/albumsx/${ALBUM}`, `/x/albums/${ALBUM}`, ""])
       expect(parseAlbumRoute(other)).toBeNull();
+  });
+
+  it("canonical_album_route_reads_like_the_albums_route", () => {
+    const encoded = encodeURIComponent(ALBUM);
+    expect(parseAlbumRoute(`/album/${encoded}`)).toEqual({ kind: "detail", id: ALBUM });
+    expect(parseAlbumRoute(`/album/${encoded}/`)).toEqual({ kind: "detail", id: ALBUM });
+    expect(parseAlbumRoute("/album")).toEqual({ kind: "unavailable" });
+    expect(parseAlbumRoute(`/album/${encoded}/x`)).toEqual({ kind: "unavailable" });
   });
 });
