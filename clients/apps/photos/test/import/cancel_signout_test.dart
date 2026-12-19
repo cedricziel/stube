@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:drift/drift.dart' show QueryExecutor;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:photos/backup/backup_policy.dart';
 import 'package:photos/import/album_adder.dart';
 import 'package:photos/import/files_links.dart';
 import 'package:photos/import/import_cancellation.dart';
@@ -24,19 +25,33 @@ import 'support.dart';
 import 'upload_support.dart';
 
 final class Aborts implements UploadAborter {
+  Aborts(this.scope);
+
+  @override
+  AccountScope scope;
   final List<String> paths = [];
   bool fails = false;
+
+  /// Runs after an abort went out, with its path.
+  Future<void> Function(String path)? after;
 
   @override
   Future<void> abort(String uploadPath) async {
     paths.add(uploadPath);
+    await after?.call(uploadPath);
     if (fails) throw StateError('offline');
   }
 }
 
 /// One account's import, run against the synthetic servers.
 final class Rig {
-  Rig._(this.queue, this.area, this.stagingWorld, this.shared);
+  Rig._(this.queue, this.area, this.stagingWorld, this.shared, this._now);
+
+  final List<SendConditions> _now;
+
+  /// What the session and the network are now.
+  SendConditions get now => _now.single;
+  set now(SendConditions value) => _now[0] = value;
 
   static Future<Rig> open({
     QueryExecutor? executor,
@@ -44,16 +59,25 @@ final class Rig {
     AccountScope scope = ada,
   }) async {
     final stagingWorld = restartOf?.stagingWorld ?? staging.World();
+    final conditions = <SendConditions>[
+      SendConditions(
+        network: const NetworkState(link: NetworkLink.wifi),
+        session: scope,
+        household: 'h1',
+      ),
+    ];
     final queue = await openQueue(
       executor: executor,
       scope: scope,
       newKey: countingKeys(),
+      conditions: () => conditions.single,
     );
     final rig = Rig._(
       queue,
       stagingWorld.area(scope),
       stagingWorld,
       restartOf?.shared ?? Shared(),
+      conditions,
     );
     rig._wire(restartOf);
     return rig;
@@ -69,7 +93,7 @@ final class Rig {
   FakeFiles get landingFiles => shared.landingFiles;
   FakeAlbums get albums => shared.albums;
   late final FakeUploads uploads;
-  final Aborts aborts = Aborts();
+  late final Aborts aborts = Aborts(queue.scope);
   late final ImportUploader uploader;
   late final ImportLinker linker;
   late final LandingFolders landing;
@@ -400,6 +424,91 @@ void main() {
       expect(r.aborts.paths, [open.uploadPath]);
     });
 
+    for (final (name, session, household) in <(String, AccountScope?, String?)>[
+      ('another_account', grace, 'h1'),
+      ('another_household', ada, 'h2'),
+      ('no_session', null, null),
+    ]) {
+      test('no_abort_is_made_under_${name}_and_the_cleanup_still_is', () async {
+        await r.shareBatch('b1');
+        await r.addItem('i1', 'b1', 'uploading');
+        r.uploads.script.add(const Killed());
+        await r.uploader.upload('i1');
+        r.now = SendConditions(
+          network: const NetworkState(link: NetworkLink.wifi),
+          session: session,
+          household: household,
+        );
+
+        final report = await r.cancellation.cancelBatch('b1');
+
+        expect(
+          r.aborts.paths,
+          isEmpty,
+          reason: 'the account is not the batch\'s',
+        );
+        expect(report.uploadsAborted, 0);
+        expect(report.uploadsNotAborted, 1);
+        expect((await r.row('i1')).state, 'cancelled');
+        expect(await r.area.batch('b1'), isNull, reason: 'staging deleted');
+      });
+    }
+
+    test('an_aborter_of_another_account_is_never_used', () async {
+      await r.shareBatch('b1');
+      await r.addItem('i1', 'b1', 'uploading');
+      r.uploads.script.add(const Killed());
+      await r.uploader.upload('i1');
+      r.aborts.scope = grace;
+
+      final report = await r.cancellation.cancelBatch('b1');
+
+      expect(r.aborts.paths, isEmpty);
+      expect(report.uploadsNotAborted, 1);
+      expect(await r.area.batch('b1'), isNull);
+    });
+
+    test('the_session_is_asked_again_before_every_abort', () async {
+      await r.shareBatch('b1');
+      for (final (id, n) in [('i1', 1), ('i2', 2)]) {
+        await r.addItem(id, 'b1', 'uploading', n: n);
+        r.uploads.script.add(const Killed());
+        await r.uploader.upload(id);
+      }
+      r.aborts.after = (path) async {
+        r.now = const SendConditions(
+          network: NetworkState(link: NetworkLink.wifi),
+          session: grace,
+          household: 'h1',
+        );
+      };
+
+      final report = await r.cancellation.cancelBatch('b1');
+
+      expect(
+        r.aborts.paths,
+        hasLength(1),
+        reason: 'the second one was skipped',
+      );
+      expect((report.uploadsAborted, report.uploadsNotAborted), (1, 1));
+    });
+
+    test('an_abort_does_not_wait_for_wifi', () async {
+      await r.shareBatch('b1');
+      await r.addItem('i1', 'b1', 'uploading');
+      r.uploads.script.add(const Killed());
+      await r.uploader.upload('i1');
+      r.now = const SendConditions(
+        network: NetworkState(link: NetworkLink.cellular),
+        session: ada,
+        household: 'h1',
+      );
+
+      final report = await r.cancellation.cancelBatch('b1');
+
+      expect(report.uploadsAborted, 1);
+    });
+
     test('only_the_cancelled_batch_stops', () async {
       await r.shareBatch('b1');
       await r.shareBatch('b2');
@@ -496,6 +605,30 @@ void main() {
       // The wire never got a delete of a file: Files keeps what was linked.
       expect(r.files.sent, isEmpty);
     });
+
+    test(
+      'sign_out_makes_no_abort_under_another_account_and_cleans_up',
+      () async {
+        await r.shareBatch('b1');
+        await r.addItem('i1', 'b1', 'uploading');
+        r.uploads.script.add(const Killed());
+        await r.uploader.upload('i1');
+        // The session is already gone when the hook runs.
+        r.now = const SendConditions(
+          network: NetworkState(link: NetworkLink.wifi),
+          session: null,
+          household: null,
+        );
+
+        final report = await r.cancellation.signOut();
+
+        expect(r.aborts.paths, isEmpty);
+        expect(report.uploadsNotAborted, 1);
+        expect(report.batchesCleared, 1);
+        expect(await r.queue.batches(), isEmpty);
+        expect(await r.area.batch('b1'), isNull);
+      },
+    );
 
     test('a_request_answering_after_the_sign_out_writes_nothing', () async {
       await r.shareBatch('b1', album: 'album-1');
