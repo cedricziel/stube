@@ -19,12 +19,14 @@ Future<ImportQueue> openQueue({
   QueryExecutor? executor,
   AccountScope scope = ada,
   String Function()? newKey,
+  SendConditionsReader? conditions,
 }) {
   driftRuntimeOptions.dontWarnAboutMultipleDatabases = true;
   return ImportQueue.open(
     executor ?? NativeDatabase.memory(),
     scope,
     newKey: newKey ?? countingKeys(),
+    conditions: conditions,
   );
 }
 

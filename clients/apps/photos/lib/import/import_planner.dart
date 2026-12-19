@@ -81,7 +81,9 @@ final class PlanReport {
   /// really written. An item decided earlier does not appear again.
   final Map<String, PlanDecision> decisions;
 
-  /// The named cause when the whole run paused (`access`), else null.
+  /// The named cause when the whole run paused (`access`, or a send block of
+  /// the queue: `offline`, `waiting_for_wifi`, `roaming`, `account_mismatch`,
+  /// `household_mismatch`), else null.
   final String? pausedFor;
 
   /// Whether the run stopped because it was cancelled.
@@ -201,7 +203,7 @@ final class ImportPlanner {
       open[hashed] = item;
     }
     if (open.isNotEmpty && !run.cancel.isCancelled) {
-      await _resolve(open, run);
+      await _resolve(batchId, open, run);
     }
     return run.report(pending.length);
   }
@@ -255,8 +257,22 @@ final class ImportPlanner {
     return null;
   }
 
-  Future<void> _resolve(Map<String, ImportItemRow> open, _Run run) async {
+  Future<void> _resolve(
+    String batchId,
+    Map<String, ImportItemRow> open,
+    _Run run,
+  ) async {
     final cancel = run.cancel;
+    // Every request asks the gate first: the run pauses, writing nothing, while
+    // the network or the session does not allow the batch one, and the hashes
+    // it recorded are used again by the next run.
+    Future<bool> blocked() async {
+      final reason = await queue.sendBlockFor(batchId);
+      if (reason == null) return false;
+      run.pausedFor = reason;
+      return true;
+    }
+
     Future<void> pause(Iterable<ImportItemRow> items) async {
       for (final item in items) {
         await run.write(
@@ -273,6 +289,7 @@ final class ImportPlanner {
       if (!cancel.isCancelled) run.pausedFor = 'access';
     }
 
+    if (await blocked()) return;
     final Map<String, String> found;
     try {
       found = await library.lookup(open.keys.toList());
@@ -300,6 +317,7 @@ final class ImportPlanner {
     }
     if (misses.isEmpty || cancel.isCancelled) return;
 
+    if (await blocked()) return;
     final Set<String> present;
     try {
       present = await blobs.present(misses.keys.toList());

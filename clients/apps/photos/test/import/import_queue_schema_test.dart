@@ -33,7 +33,8 @@ void main() {
     expect((await select(q, 'PRAGMA user_version')).single['user_version'], 1);
     expect(await _columns(q, 'import_batch'), [
       'id', 'created_at', 'confirmed_at', 'server', 'account', 'household_id',
-      'album_id', 'album_role', 'album_ack', 'landing_folder', 'state',
+      'album_id', 'album_role', 'album_ack', 'landing_folder', 'cellular_ok',
+      'state',
       'reason', 'attention_since', //
     ]);
     expect(await _columns(q, 'import_item'), [

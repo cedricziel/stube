@@ -92,7 +92,9 @@ final class LandingOutcome {
   /// The named cause when the batch may not import: `folder_shared`,
   /// `folder_unknown` or `access` from this check; the batch's own hold reason
   /// when something else holds it (the check then reads nothing and writes
-  /// nothing); `superseded` when the folder checked was replaced meanwhile.
+  /// nothing); a send block of the queue (`offline`, `waiting_for_wifi`,
+  /// `roaming`, `account_mismatch`, `household_mismatch`), when no request may
+  /// be made now; `superseded` when the folder checked was replaced meanwhile.
   final String? reason;
 
   /// Whether the person may acknowledge the folder's audience and import
@@ -174,6 +176,11 @@ final class LandingFolders {
     // call is made while it stands.
     final own = await _otherHold(batch.id);
     if (own != null) return own;
+    // No request while the network or the session does not allow this batch
+    // one (design D10, D11): nothing is read and nothing is written, and the
+    // next run asks again.
+    final block = await queue.sendBlockFor(batch.id);
+    if (block != null) return LandingOutcome._notApplied(block);
     // The folder this check is about, as recorded when it began. It changes
     // only when this very run records a new one. A result for any other folder
     // than the one recorded when it is written is superseded, failure or not.
