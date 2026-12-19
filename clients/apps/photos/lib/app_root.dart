@@ -11,6 +11,8 @@ import 'package:stube_ui/stube_ui.dart';
 import 'account_labels.dart';
 import 'account_selection.dart';
 import 'app_storage.dart';
+import 'backup/backup_enrollment.dart';
+import 'photos_backup_page.dart';
 import 'photos_search_gate.dart';
 import 'photos_search_offer.dart';
 import 'photos_search_screen.dart';
@@ -29,7 +31,13 @@ const photosConnectIntro =
 
 /// What the app has once account storage is granted.
 class _Services {
-  _Services(this.registry, this.sessions, this.selection, this.discovery);
+  _Services(
+    this.registry,
+    this.sessions,
+    this.selection,
+    this.discovery,
+    this.directories,
+  );
 
   final ServerRegistry registry;
   final AccountSessions sessions;
@@ -37,6 +45,9 @@ class _Services {
 
   /// Keeps the active server's discovery capabilities current; bound to the open account.
   final DiscoveryAvailability discovery;
+
+  /// The account folders under the granted base, the same ones [sessions] uses.
+  final AccountDirectories directories;
 }
 
 /// Another signed-in account the person can open from a page that is about something else. It is
@@ -204,6 +215,7 @@ class AppRoot extends StatefulWidget {
     this.now,
     this.sendCopy,
     this.libraryContentBuilder,
+    this.openBackupLedger,
     super.key,
   });
 
@@ -256,6 +268,9 @@ class AppRoot extends StatefulWidget {
 
   /// Optional Library slot used by an integrating signed-in Photos shell.
   final Widget Function(AccountSession session)? libraryContentBuilder;
+
+  /// Opens an account's backup ledger file for the Backup screen; none in production yet.
+  final OpenBackupLedger? openBackupLedger;
 
   @override
   State<AppRoot> createState() => AppRootState();
@@ -677,6 +692,7 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
         afterWrite: widget.selectionAfterWrite,
       ),
       discovery,
+      AccountDirectories(base),
     );
   }
 
@@ -1969,6 +1985,78 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
     );
   }
 
+  Route<void>? _backupRoute;
+  AccountSession? _backupRouteSession;
+  NavigatorState? _backupNavigator;
+
+  /// Removes the Backup screen once the account it was opened for is no longer the signed-in one.
+  ///
+  /// The screen reads only this phone's own folder of one account, so a session replaced for the
+  /// same identity (a reauthentication) keeps it; a sign-out, another account or a server switch
+  /// removes it, and a new screen always starts from its own account's folder.
+  void _closeBackupRouteIfSessionEnded() {
+    final session = _backupRouteSession;
+    final page = _page;
+    if (_backupRoute == null ||
+        (session != null &&
+            page is _SignedIn &&
+            mounted &&
+            _sameIdentity(session, page.session))) {
+      return;
+    }
+    final route = _backupRoute!;
+    final navigator = _backupNavigator;
+    _backupRoute = null;
+    _backupRouteSession = null;
+    _backupNavigator = null;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (navigator != null && navigator.mounted && route.isActive) {
+        navigator.removeRoute(route);
+      }
+    });
+  }
+
+  /// Pushes the Backup screen of the active [session]'s account on this phone.
+  void _openBackup(AccountSession session) {
+    final services = _services;
+    if (services == null ||
+        !_isActiveSession(session) ||
+        _backupRoute != null) {
+      return;
+    }
+    final navigator = Navigator.of(context);
+    final record = session.record;
+    final durable = services.directories.durableFor(
+      record.server,
+      record.accountId,
+    );
+    final scope = backupScopeFor(record.server, record.accountId);
+    late final Route<void> route;
+    route = MaterialPageRoute<void>(
+      settings: const RouteSettings(name: 'photos.backup'),
+      builder: (_) => PhotosBackupPage(
+        key: ValueKey<String>(record.accountKey),
+        resolve: () => resolveBackupEnrollment(
+          durable: durable,
+          scope: scope,
+          openLedger: widget.openBackupLedger,
+        ),
+        now: widget.now ?? DateTime.now,
+      ),
+    );
+    _backupRoute = route;
+    _backupRouteSession = session;
+    _backupNavigator = navigator;
+    unawaited(
+      navigator.push<void>(route).whenComplete(() {
+        if (!identical(_backupRoute, route)) return;
+        _backupRoute = null;
+        _backupRouteSession = null;
+        _backupNavigator = null;
+      }),
+    );
+  }
+
   Widget _buildLibraryContent(AccountSession session) {
     final activeSession = session;
     final libraryClient = PhotosLibraryClient(
@@ -2387,6 +2475,7 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
     final page = _page;
     if (page is! _SignedIn) _dropSearchScope();
     _closeSearchRouteIfSessionEnded();
+    _closeBackupRouteIfSessionEnded();
     return switch (page) {
       _Opening() => const Scaffold(body: StubeLoading(label: 'Opening Photos')),
       _NotPrivate() => _Message(
@@ -2448,6 +2537,7 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
           onLibraryWillHide: _beginLibraryRefresh,
           searchOffered: (session) => _searchScopeOf(session)?.offer,
           onSearch: _openSearch,
+          onBackup: _openBackup,
         ),
     };
   }

@@ -8,6 +8,7 @@ import 'package:stube_ui/stube_ui.dart';
 
 import 'app_root.dart';
 import 'app_storage.dart';
+import 'backup/backup_enrollment.dart' show OpenBackupLedger;
 import 'photos_browser_authenticator.dart';
 
 const _photosDefaultLocale = Locale('en', 'US');
@@ -39,6 +40,7 @@ class StubeApp extends StatefulWidget {
     this.storedServerGone,
     this.now,
     this.libraryContentBuilder,
+    this.openBackupLedger,
     this.themeMode = ThemeMode.system,
     this.navigatorObservers = const <NavigatorObserver>[],
     super.key,
@@ -92,6 +94,10 @@ class StubeApp extends StatefulWidget {
   /// Optional signed-in Library content; production leaves it unset until loaded content exists.
   final Widget Function(AccountSession session)? libraryContentBuilder;
 
+  /// Opens the backup ledger file of an account; production has none yet, so a ledger file that
+  /// exists reads as unavailable rather than as "not set up".
+  final OpenBackupLedger? openBackupLedger;
+
   /// Which theme to show; a test pins one.
   final ThemeMode themeMode;
 
@@ -141,6 +147,7 @@ class _StubeAppState extends State<StubeApp> {
         storedServerGone: widget.storedServerGone,
         now: widget.now,
         libraryContentBuilder: widget.libraryContentBuilder,
+        openBackupLedger: widget.openBackupLedger,
       ),
     );
   }
