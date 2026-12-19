@@ -431,6 +431,7 @@ final class BackupRegistrar {
     required void Function() requireActive,
   }) async {
     final scope = request.scope;
+    requireActive();
     await _sweepTemporaries(durable);
     BackupSetup? earlier;
     try {
@@ -566,14 +567,16 @@ final class BackupRegistrar {
     }
   }
 
-  /// Removes what an interrupted write of the setup record left (only names this code gives its
-  /// temporary files; a link is removed itself, never followed).
+  /// Removes what an interrupted write of the setup record left: a plain file named exactly as
+  /// this code names its temporary files. Anything else, a lookalike name, a link and a folder
+  /// included, is somebody's and stays; nothing is followed.
   Future<void> _sweepTemporaries(Directory durable) async {
     try {
       await for (final entry in durable.list(followLinks: false)) {
         final name = entry.uri.pathSegments.lastWhere((p) => p.isNotEmpty);
-        if (name.startsWith('$backupSetupFileName.') &&
-            name.endsWith(_setupTemporarySuffix)) {
+        if (_setupTemporaryName.hasMatch(name) &&
+            await FileSystemEntity.type(entry.path, followLinks: false) ==
+                FileSystemEntityType.file) {
           await entry.delete();
         }
       }
@@ -675,18 +678,23 @@ final class BackupRegistrar {
     // A file of its own name, made only if nothing is there (never through a link), so a
     // leftover or planted name is never written through; it replaces the record in one step
     // and is removed on every other way out.
-    final temporary = File('$path.${temporaryToken()}$_setupTemporarySuffix');
+    final token = temporaryToken();
+    if (!_temporaryToken.hasMatch(token)) {
+      throw const BackupRegistrationFailure(BackupRegistrationProblem.storage);
+    }
+    final temporary = File('$path.$token$_setupTemporarySuffix');
+    var created = false;
     try {
       await temporary.create(exclusive: true);
+      created = true;
       await temporary.writeAsString(jsonEncode(record), flush: true);
       requireActive();
       await temporary.rename(path);
     } on Object {
+      // Only a file this call made is this call's to remove; a name that was already taken
+      // (a file, a link, a folder) is left exactly as it was.
       try {
-        if (await FileSystemEntity.type(temporary.path, followLinks: false) !=
-            FileSystemEntityType.notFound) {
-          await temporary.delete();
-        }
+        if (created) await temporary.delete();
       } on Object {
         // The registration's own outcome is the one to report.
       }
@@ -708,6 +716,14 @@ final class BackupRegistrar {
 }
 
 const _setupTemporarySuffix = '.tmp';
+
+/// The token of a temporary file's name: 16 lowercase hexadecimal digits.
+final _temporaryToken = RegExp(r'^[0-9a-f]{16}$');
+
+/// A temporary file of the setup record, as this code names them.
+final _setupTemporaryName = RegExp(
+  '^${RegExp.escape(backupSetupFileName)}\\.[0-9a-f]{16}${RegExp.escape(_setupTemporarySuffix)}\$',
+);
 
 String _randomToken() {
   final random = Random.secure();

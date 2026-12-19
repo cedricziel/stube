@@ -102,7 +102,8 @@ void main() {
     newDeviceId: () => 'dev-${++ids}',
     clock: () => _t0,
     createLedger: createLedger ?? createBackupLedger,
-    temporaryToken: temporaryToken ?? () => 'tmp${++tokens}x',
+    temporaryToken:
+        temporaryToken ?? () => (++tokens).toRadixString(16).padLeft(16, '0'),
   );
 
   BackupRegistrationRequest request({
@@ -1014,67 +1015,186 @@ void main() {
   });
 
   group('the setup record is written safely', () {
-    test('a_link_at_a_temporary_name_is_not_written_through', () async {
+    const taken = '0123456789abcdef';
+    late File outside;
+
+    setUp(() {
+      outside = File('${dir.path}/outside.txt')..writeAsStringSync('sentinel');
+    });
+
+    List<String> names() =>
+        durable.listSync().map((e) => e.path.split('/').last).toList()..sort();
+
+    // The session checks of a registration, in order: 1 at the start, 2 after the household was
+    // read, 3 before the clean-up of leftovers, 4 before the record is first written.
+    bool Function() atCheck(int n, {void Function()? act, bool end = false}) {
+      var seen = 0;
+      return () {
+        if (++seen != n) return current;
+        act?.call();
+        return !end;
+      };
+    }
+
+    test('entries_that_are_not_its_own_temporary_files_stay', () async {
       await durable.create(recursive: true);
-      final outside = File('${dir.path}/outside.txt')
-        ..writeAsStringSync('sentinel');
-      Link('${durable.path}/backup-setup.json.tmp').createSync(outside.path);
-      Link('${durable.path}/backup-setup.json.0000.tmp')
+      final plain = <String, String>{
+        'backup-setup.json.tmp': 'a',
+        'backup-setup.json.0123456789ABCDEF.tmp': 'b',
+        'backup-setup.json.0123456789abcde.tmp': 'c',
+        'backup-setup.json.0123456789abcdef0.tmp': 'd',
+        'backup-setup.json.0123456789abcdef.tmp.bak': 'e',
+        'backup-setup.json.0123456789abcdeg.tmp': 'f',
+        'other.0123456789abcdef.tmp': 'g',
+        'notes.tmp': 'h',
+      };
+      plain.forEach(
+        (name, text) => File('${durable.path}/$name').writeAsStringSync(text),
+      );
+      Directory('${durable.path}/backup-setup.json.fedcba9876543210.tmp')
+          .createSync();
+      Link('${durable.path}/backup-setup.json.00112233aabbccdd.tmp')
           .createSync(outside.path);
 
       await registrar().register(request());
 
-      expect(outside.readAsStringSync(), 'sentinel');
+      plain.forEach(
+        (name, text) => expect(
+          File('${durable.path}/$name').readAsStringSync(),
+          text,
+          reason: name,
+        ),
+      );
       expect(
-        durable.listSync().map((e) => e.path.split('/').last).toList()..sort(),
-        ['backup-setup.json', backupLedgerFileName],
-        reason: 'the planted links are gone, nothing else is left',
+        Directory('${durable.path}/backup-setup.json.fedcba9876543210.tmp')
+            .existsSync(),
+        isTrue,
+        reason: 'an empty folder is not a temporary file',
       );
-    });
-
-    test('a_link_planted_after_the_clean_up_is_not_written_through', () async {
-      final outside = File('${dir.path}/outside.txt')
-        ..writeAsStringSync('sentinel');
-      var planted = false;
-      final failure = await failureOf(
-        () => registrar(
-          temporaryToken: () => 'fixed',
-          isCurrent: () {
-            // After the leftovers were swept, before the record is written.
-            if (!planted && durable.existsSync()) {
-              planted = true;
-              Link('${durable.path}/backup-setup.json.fixed.tmp')
-                  .createSync(outside.path);
-              Link('${durable.path}/backup-setup.json.tmp')
-                  .createSync(outside.path);
-            }
-            return current;
-          },
-        ).register(request()),
-      );
-
-      expect(failure.problem, BackupRegistrationProblem.storage);
-      expect(outside.readAsStringSync(), 'sentinel');
-      expect(File('${durable.path}/backup-setup.json').existsSync(), isFalse);
-      expect(requests, isEmpty);
-    });
-
-    test('a_leftover_of_an_interrupted_write_is_removed', () async {
-      await durable.create(recursive: true);
-      File('${durable.path}/backup-setup.json.1234.tmp')
-          .writeAsStringSync('{"half');
-
-      await registrar().register(request());
-
       expect(
-        File('${durable.path}/backup-setup.json.1234.tmp').existsSync(),
-        isFalse,
+        FileSystemEntity.typeSync(
+          '${durable.path}/backup-setup.json.00112233aabbccdd.tmp',
+          followLinks: false,
+        ),
+        FileSystemEntityType.link,
+        reason: 'a link is never followed or removed',
       );
+      expect(outside.readAsStringSync(), 'sentinel');
       expect(
         (await readBackupSetup(durable, scope))!.state,
         BackupSetupState.complete,
       );
     });
+
+    test('a_genuine_stale_temporary_file_is_removed', () async {
+      await durable.create(recursive: true);
+      File('${durable.path}/backup-setup.json.$taken.tmp')
+          .writeAsStringSync('{"half');
+
+      await registrar().register(request());
+
+      expect(names(), ['backup-setup.json', backupLedgerFileName]);
+    });
+
+    test('the_sweep_waits_for_the_session', () async {
+      await durable.create(recursive: true);
+      final stale = File('${durable.path}/backup-setup.json.$taken.tmp')
+        ..writeAsStringSync('{"half');
+
+      final failure = await failureOf(
+        () => registrar(isCurrent: atCheck(3, end: true)).register(request()),
+      );
+
+      expect(failure.problem, BackupRegistrationProblem.sessionEnded);
+      expect(stale.readAsStringSync(), '{"half', reason: 'not swept');
+      expect(requests, isEmpty);
+    });
+
+    for (final kind in ['a file', 'a link', 'a folder']) {
+      test('a_name_taken_after_the_sweep_is_left_as_it_was: $kind', () async {
+        final path = '${durable.path}/backup-setup.json.$taken.tmp';
+        final failure = await failureOf(
+          () => registrar(
+            temporaryToken: () => taken,
+            isCurrent: atCheck(
+              4,
+              act: () {
+                switch (kind) {
+                  case 'a file':
+                    File(path).writeAsStringSync('theirs');
+                  case 'a link':
+                    Link(path).createSync(outside.path);
+                  default:
+                    Directory(path).createSync();
+                }
+              },
+            ),
+          ).register(request()),
+        );
+
+        expect(failure.problem, BackupRegistrationProblem.storage);
+        expect(requests, isEmpty);
+        expect(
+          FileSystemEntity.typeSync(path, followLinks: false),
+          switch (kind) {
+            'a file' => FileSystemEntityType.file,
+            'a link' => FileSystemEntityType.link,
+            _ => FileSystemEntityType.directory,
+          },
+          reason: 'still there, not replaced or removed',
+        );
+        if (kind == 'a file') {
+          expect(File(path).readAsStringSync(), 'theirs');
+        }
+        expect(outside.readAsStringSync(), 'sentinel');
+        expect(File('${durable.path}/backup-setup.json').existsSync(), isFalse);
+      });
+    }
+
+    test('a_temporary_file_it_made_is_removed_when_the_write_fails', () async {
+      var sawTemporary = false;
+      final failure = await failureOf(
+        () => registrar(
+          isCurrent: () {
+            sawTemporary =
+                sawTemporary ||
+                (durable.existsSync() &&
+                    durable.listSync().any(
+                      (e) => e.path.endsWith('.$taken.tmp'),
+                    ));
+            return !sawTemporary;
+          },
+          temporaryToken: () => taken,
+        ).register(request()),
+      );
+
+      expect(failure.problem, BackupRegistrationProblem.sessionEnded);
+      expect(sawTemporary, isTrue);
+      expect(
+        File('${durable.path}/backup-setup.json.$taken.tmp').existsSync(),
+        isFalse,
+      );
+      expect(File('${durable.path}/backup-setup.json').existsSync(), isFalse);
+    });
+
+    test(
+      'a_token_that_is_not_sixteen_lowercase_hex_digits_is_refused',
+      () async {
+        for (final token in [
+          'fixed',
+          '',
+          '0123456789ABCDEF',
+          '../etc/passwd0',
+        ]) {
+          final failure = await failureOf(
+            () => registrar(temporaryToken: () => token).register(request()),
+          );
+
+          expect(failure.problem, BackupRegistrationProblem.storage);
+          expect(requests, isEmpty);
+        }
+      },
+    );
   });
 
   group('a setup record that is not one this build wrote', () {
