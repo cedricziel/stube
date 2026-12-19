@@ -31,6 +31,18 @@ class NoModuleForObject implements Exception {
   String toString() => 'NoModuleForObject($id)';
 }
 
+/// The object is visible, but it is not a file the app can save.
+class ObjectNotSavable implements Exception {
+  /// Creates the failure for the object with global [id].
+  const ObjectNotSavable(this.id);
+
+  /// The global id that was asked for.
+  final String id;
+
+  @override
+  String toString() => 'ObjectNotSavable($id)';
+}
+
 /// Where the app takes the person to show an object.
 class ObjectTarget {
   /// Creates a target in [moduleId] at the module-qualified [route].

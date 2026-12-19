@@ -1,5 +1,5 @@
 /**
- * The web module contract (design D3), version 1.1.0: what a module bundle exports and what
+ * The web module contract (design D3), version 1.2.0: what a module bundle exports and what
  * every host (web shell, share page, mobile webview) hands it.
  */
 
@@ -100,6 +100,17 @@ export interface ObjectAccess {
     opts?: { readonly mime?: string; readonly newWindow?: boolean },
   ): Promise<void>;
   resolve(ids: readonly string[]): Promise<readonly ObjectRef[]>;
+  /**
+   * From 1.2.0, present only where the host has a place to save a file. The host reads the
+   * object's bytes itself and lets the person choose where they go; the page passes an id and
+   * receives no bytes. Resolves `saved: false` when the person cancels, which is not an error.
+   */
+  save?(idOrRef: string | ObjectRef): Promise<SaveResult>;
+}
+
+/** What `ObjectAccess.save` resolves. */
+export interface SaveResult {
+  readonly saved: boolean;
 }
 
 export type DropEffect = "copy" | "move" | "link";

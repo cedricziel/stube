@@ -3,7 +3,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:general/incoming_links.dart';
 
 /// The slot between the system and the shell, and the iOS channel that fills it (mobile-apps task
-/// 26.1b).
+/// 26.1d).
 void main() {
   late DateTime clock;
   late IncomingLinks links;

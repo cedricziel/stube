@@ -41,6 +41,23 @@ describe("host conformance", () => {
     }).not.toThrow();
   });
 
+  it("a_host_may_leave_out_save_but_not_break_it", () => {
+    const ctx = shellContext();
+
+    expect("save" in ctx.objects).toBe(false);
+    expect(checkHostConformance(ctx)).toEqual([]);
+    expect(
+      checkHostConformance(
+        replacing(ctx, { objects: { ...ctx.objects, save: () => undefined } }),
+      ),
+    ).toEqual([]);
+    expect(
+      checkHostConformance(
+        replacing(ctx, { objects: { ...ctx.objects, save: "later" } }),
+      ),
+    ).toEqual([expect.stringContaining("objects.save is string")]);
+  });
+
   it("unsupported_offer_fails", () => {
     const ctx = shellContext();
     const failures = checkHostConformance(

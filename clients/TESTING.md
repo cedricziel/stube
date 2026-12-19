@@ -161,6 +161,13 @@ verification remains **PENDING**.
   product decision. Confirm that and note any change.
 - **No writes.** The library's contents, favourites and albums are unchanged
   after a scan.
+- **Android free space and leftover copies.** `StagingSpacePlugin` reports the free
+  bytes of the volume holding the staging directory (inside the app's cache or files
+  folder; any other path is refused). Compare its figure with Settings > Storage on a
+  phone with little free space, with the folder missing, and on a device with an SD card
+  as the app's external cache. Kill the app during a copy, wait past the sweep's age (or
+  set it to a minute in a debug build), run `sweepStagingOrphans` and confirm that only
+  the orphaned `<16 hex>.part` file goes, and that a copy still queued for upload stays.
 
 ## Screen readers on the start screens (mobile-apps group 17)
 
@@ -212,16 +219,19 @@ The widget tests cover the host with a fake webview platform and a fake server (
 - [ ] **Sign-out and household switch** — with Files open, sign out, then sign in as another account: Files shows only that account's household. Repeat with a household switch.
 - [ ] **Links** — a link in Files that leaves the server opens the platform browser, not the webview.
 - [ ] **Upload files (Android, 25.7)** — tap "Upload files": the system document picker opens with no storage-permission prompt. Pick one file, then several (including one from a cloud provider): each reaches Files and uploads. Cancel: nothing uploads and the button works again. Open the picker, then sign out or switch households from another path and return: nothing uploads. `adb shell dumpsys package <package>` lists no storage or camera permission.
+- [ ] **Share a Files link (Android, 26.1b)** — in the browser or another app, share the address of a Files folder of your server to "Stube Hub" (text only; Hub does not appear for files or images). Cold (Hub not running) and warm (Hub open on another tab, then sent to the background): Hub shows "Open a link" with the address already in the field and opens nothing until you choose **Open**; then Files shows the folder. Share a link to another server, or text with extra words: the screen explains and nothing opens. Share while signed out: nothing happens and nothing opens after you sign in. After opening or closing the screen, press Home and bring Hub back from Recents: nothing reopens. Sign-in through the browser and the Files upload picker behave as before.
+- [ ] **Open a Files link from a shortcut (Android, 26.1c)** — build `dev.stube.general:/open?url=<percent-encoded address of a Files folder of your server>` and start it with a home-screen shortcut or `adb shell am start -a android.intent.action.VIEW -d '<link>' dev.stube.general`. Cold (Hub not running) and warm (Hub open on another tab, or in the background): Hub shows "Open a link" with the web address in the field and opens nothing until you choose **Open**; then Files shows the folder. Try `dev.stube.general://evil/open?url=…`, `…:/open?url=…&url=…`, an address that is not encoded, an address over 2048 characters and a link to another server: Hub shows nothing, or refuses it with the pasted-link message, and nothing opens. Send one while signed out: nothing happens, and nothing opens after you sign in. After opening or closing the screen, press Home and bring Hub back from Recents: nothing reopens. Confirm in the logs (`adb logcat`) that no address is printed, that Hub never shows a route error, and that sign-in through the browser still returns through the https callback. Sharing text (26.1b) behaves as before.
 
-## General private-use link (iOS, mobile-apps 26.1b)
+## General private-use link (iOS, mobile-apps 26.1d)
 
-The widget tests cover the shell with a fake server (`clients/apps/general/test/scheme_link_test.dart`), and `ios/RunnerTests/PrivateLinkTests.swift` covers the inbox; the Runner's `SceneDelegate` and `Info.plist` are only type-checked. These need a real iPhone, a server with the Files bundle and the example from `docs/general-links.md`:
+The widget tests cover the shell with a fake server (`clients/apps/general/test/scheme_link_test.dart`, with `link_intakes_test.dart` for the app root), `private_link_test.dart` covers the one strict reader that Android's review uses too, and `ios/RunnerTests/PrivateLinkTests.swift` covers the inbox; the Runner's `SceneDelegate` and `Info.plist` are only type-checked. These need a real iPhone, a server with the Files bundle and the example from `docs/general-links.md`:
 
 - [ ] **Cold link** — sign in, force-quit Hub, run a Shortcut with the **Open URLs** action on the link: Hub starts and shows the folder in the Files tab, once.
 - [ ] **Warm link** — with Hub on **Settings → Modules**, run it again: the Settings screen closes and Files shows the folder. Repeat with Hub in the background.
 - [ ] **Not Hub's** — a link to another server, to a folder in another household and a link with `//open` each show a notice and leave Files where it was.
+- [ ] **Same refusals as Android** — a link with a second `url`, an address that is not percent-encoded, a `+` in the address, an address over 2048 characters and a link with `#` each show the "isn't one Hub can open" notice and leave Files where it was, as the Android checks (26.1c) refuse them. A link that spells the scheme `DEV.STUBE.GENERAL:` opens like the lower case one.
 - [ ] **Sign-in is untouched** — sign out and sign in again through the browser sheet while a private link sits in the Shortcut: sign-in finishes, and no link opens a page by itself.
-- [ ] **Signed out** — run the link while signed out: nothing opens after sign-in if more than a minute went by.
+- [ ] **Signed out** — run the link while signed out, then sign in: nothing opens, whatever the time between. Run it while signed in and switch households before it settles: nothing opens in the new household.
 - [ ] **iOS prompt** — note whether iOS asks to open Hub from Shortcuts and from Safari, and update `docs/general-links.md` if it does.
 
 ## Getting an internal Photos build

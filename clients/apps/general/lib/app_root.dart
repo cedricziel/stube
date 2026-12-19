@@ -8,11 +8,13 @@ import 'package:stube_core/flutter.dart';
 import 'package:stube_core/stube_core.dart';
 import 'package:stube_module/module_web_view.dart'
     show HostPageAssets, WebviewCookieStore;
+import 'package:stube_module/stube_module.dart' show SaveDialog;
 import 'package:stube_ui/stube_ui.dart';
 
 import 'incoming_links.dart';
 import 'modules/module_shell.dart';
 import 'modules_index.dart';
+import 'shared_link.dart';
 import 'web_session_cleanup.dart';
 
 /// What General asks the server for when it signs in: its own claimed callback and the scopes of
@@ -72,8 +74,10 @@ class AppRoot extends StatefulWidget {
     required this.webviewCookies,
     this.openInBrowser = openInPlatformBrowser,
     this.loadHostPage,
+    this.saveDialog,
     this.debugServers,
     this.incomingLinks,
+    this.sharedText,
     super.key,
   });
 
@@ -102,20 +106,31 @@ class AppRoot extends StatefulWidget {
   /// browser.
   final Future<HostPageAssets> Function()? loadHostPage;
 
+  /// Where a hosted module saves a downloaded file; null leaves its save unavailable.
+  final SaveDialog? saveDialog;
+
   /// Whether plain-http servers on loopback are allowed; true in debug builds when null.
   final bool? debugServers;
+
+  /// Where text another app shared to Hub arrives; the Android share intake when null.
+  final SharedTextSource? sharedText;
 
   @override
   State<AppRoot> createState() => _AppRootState();
 }
 
-class _AppRootState extends State<AppRoot> {
+class _AppRootState extends State<AppRoot> with WidgetsBindingObserver {
   _Page _page = const _Opening();
   AppStorage? _storage;
   _Services? _services;
   int _run = 0;
   int _choice = 0;
   bool _keeping = false;
+
+  late final SharedTextSource _shared =
+      widget.sharedText ?? PlatformSharedText();
+  final SharedLinkInbox _inbox = SharedLinkInbox();
+  StreamSubscription<void>? _arrivals;
 
   late final WebSessionCleanup _webSession = WebSessionCleanup(
     widget.webviewCookies,
@@ -132,17 +147,55 @@ class _AppRootState extends State<AppRoot> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _arrivals = _shared.arrivals.listen((_) => unawaited(_receiveShared()));
+    widget.incomingLinks?.addListener(_dropLinkNobodyCanUse);
+    unawaited(_receiveShared());
     unawaited(_start());
   }
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    unawaited(_arrivals?.cancel());
+    widget.incomingLinks?.removeListener(_dropLinkNobodyCanUse);
+    _inbox.dispose();
     _run++;
     _flow.dispose();
     super.dispose();
   }
 
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) unawaited(_receiveShared());
+  }
+
+  /// Takes what another app shared. It is held only while the app is still opening, so a cold
+  /// start finds it once the account is restored, and handed to a signed-in screen. With no one
+  /// signed in it is dropped on the spot, so it cannot reach whoever signs in later.
+  Future<void> _receiveShared() async {
+    if (_page is _Opening || _page is _SignedIn) {
+      await _inbox.receive(_shared);
+    } else {
+      await _shared.take();
+    }
+  }
+
+  /// An iOS link is held only while the app is still opening, like a shared text, so a cold start
+  /// finds it once the account is restored. Arriving with no one signed in, it is dropped on the
+  /// spot, so it cannot reach whoever signs in later.
+  void _dropLinkNobodyCanUse() {
+    if (_page is! _Opening && _page is! _SignedIn) {
+      widget.incomingLinks?.clear();
+    }
+  }
+
   void _show(_Page page) {
+    // Only an app that was opening may carry a link to the account it restored.
+    if (!(_page is _Opening && page is _SignedIn)) {
+      _inbox.clear();
+      widget.incomingLinks?.clear();
+    }
     _choice++;
     setState(() => _page = page);
   }
@@ -298,6 +351,8 @@ class _AppRootState extends State<AppRoot> {
         openInBrowser: widget.openInBrowser,
         loadHostPage: widget.loadHostPage,
         incomingLinks: widget.incomingLinks,
+        sharedLinks: _inbox,
+        saveDialog: widget.saveDialog,
         onSignInAgain: () => _show(
           _SignIn(
             session.server,

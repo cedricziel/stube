@@ -4,7 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:general/files_link.dart';
 import 'package:general/private_link.dart';
 
-/// The guide's example is the link Hub accepts (mobile-apps task 26.1b).
+/// The guide's example is the link Hub accepts (mobile-apps task 26.1d).
 void main() {
   test('the_documented_example_opens_a_folder', () {
     final guide = File('../../../docs/general-links.md').readAsStringSync();

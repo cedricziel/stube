@@ -3,7 +3,7 @@ import 'package:stube_api/stube_api.dart';
 
 /// The web contract version the native contract mirrors (`@stube/sdk`'s
 /// `CONTRACT_VERSION`); the app reports it as `NativeModuleContext.contractVersion`.
-const String webContractVersion = '1.1.0';
+const String webContractVersion = '1.2.0';
 
 /// Stops a subscription or releases a registration.
 typedef Unsubscribe = void Function();
@@ -177,6 +177,22 @@ abstract interface class ObjectAccess {
 
   /// The summaries of the visible objects among [ids], in request order.
   Future<List<ObjectRef>> resolve(List<String> ids);
+
+  /// Lets the person save the file [ref] names where they choose, with the
+  /// platform's own save dialog (contract 1.2.0).
+  ///
+  /// Only the id is used; the app reads the bytes with the person's session.
+  /// Cancelling the dialog answers `saved: false`, which is not an error.
+  Future<SaveResult> save(ObjectRef ref);
+}
+
+/// What [ObjectAccess.save] answers.
+final class SaveResult {
+  /// Creates the answer.
+  const SaveResult({required this.saved});
+
+  /// False when the person cancelled.
+  final bool saved;
 }
 
 /// Drag and drop between modules.

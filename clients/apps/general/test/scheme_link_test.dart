@@ -21,7 +21,7 @@ import 'support/household_server.dart';
 import 'support/webview_platform.dart';
 
 /// `dev.stube.general:/open?url=…` from the real shell with a fake server and a fake webview
-/// platform (mobile-apps task 26.1b). The fakes stand where the network and the platform web view
+/// platform (mobile-apps task 26.1d). The fakes stand where the network and the platform web view
 /// are: the private-link check, the manifest and lookup reads, the Files host and the page's route
 /// are real code. A link is delivered the way the Runner delivers it, through [IncomingLinks].
 void main() {

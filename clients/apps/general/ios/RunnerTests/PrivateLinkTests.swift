@@ -3,7 +3,7 @@ import Testing
 
 @testable import Runner
 
-/// The inbox for `dev.stube.general:` links (mobile-apps task 26.1b). Dart refuses what is not
+/// The inbox for `dev.stube.general:` links (mobile-apps task 26.1d). Dart refuses what is not
 /// `/open?url=<web URL>`; these tests pin only what the native side promises: it claims its own
 /// scheme and nothing else, loses no link that arrives before Dart listens, delivers each link
 /// once, and never lets one reach another handler.
@@ -90,7 +90,7 @@ struct PrivateLinkTests {
   @Test func aLinkLongerThanAnyHubLinkIsClaimedAndDropped() {
     let inbox = PrivateLinkInbox()
     let long = URL(
-      string: "dev.stube.general:/open?url=" + String(repeating: "a", count: 5000)
+      string: "dev.stube.general:/open?url=" + String(repeating: "a", count: 7000)
     )!
 
     #expect(inbox.accept(long))

@@ -1,7 +1,7 @@
 import Foundation
 
 /// Holds the newest `dev.stube.general:` link the system handed to the app until Dart is
-/// listening (mobile-apps task 26.1b).
+/// listening (mobile-apps task 26.1d).
 ///
 /// The inbox decides nothing about the link: Dart refuses everything but
 /// `dev.stube.general:/open?url=<web URL>` and checks the web URL against the signed-in server.
@@ -13,8 +13,10 @@ final class PrivateLinkInbox {
 
   static let scheme = "dev.stube.general"
 
-  /// Longer than any link Hub opens; a longer one is claimed and dropped.
-  static let maxLength = 4096
+  /// Longer than any link Hub opens; a longer one is claimed and dropped. This is the longest
+  /// wrapper Dart reads (`PrivateLink.maxLength`: the fixed head and 2048 characters, each as a
+  /// three-byte `%XX` escape), so what Dart would refuse for length never reaches it.
+  static let maxLength = 6172
 
   private var pending: String?
   private var deliver: ((String) -> Void)?

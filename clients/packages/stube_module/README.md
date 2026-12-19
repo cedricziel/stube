@@ -56,6 +56,22 @@ browser could show it; nothing opens then.
 `appRoute('photos', '/asset/x')` is `/app/photos/asset/x`, and `modulePath` maps
 it back. `appRoute` refuses paths with empty or dot segments.
 
+## Saving a file
+
+`ObjectSaver` backs `ctx.objects.save` (web contract 1.2.0). The page gives a
+global id; the saver looks it up (`files/file` only), reads the content with the
+account session into a scratch directory the `SaveDialog` provides, checks the
+mount is still current, shows the dialog and deletes the directory after every
+outcome. Cancel answers `saved: false`. `ModuleWebViewHost(saveObject:)` takes
+`saver.save`; without it the page's call answers `unavailable`.
+
+Not covered by tests, so check by hand on a device before a release: on Android the
+create-document sheet offers the file's name and writes to a chosen provider (Drive,
+Downloads); on iOS the document picker's export sheet saves to Files; a file larger
+than the free cache space fails with the "could not be downloaded" toast and leaves
+no cache file; backgrounding the app while the sheet is open keeps or cancels it
+without a crash.
+
 ## Signing a webview in
 
 `ModuleWebViewHandoff` (`package:stube_module/webview_handoff.dart`, deliberately
