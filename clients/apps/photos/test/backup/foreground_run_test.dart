@@ -8,7 +8,8 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
-import 'package:drift/drift.dart' show driftRuntimeOptions;
+import 'package:drift/drift.dart'
+    show ApplyInterceptor, QueryExecutor, QueryInterceptor, driftRuntimeOptions;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -2483,6 +2484,198 @@ void main() {
       },
     );
 
+    group('the end of a run', () {
+      late _Gate gate;
+
+      setUp(() async {
+        // The same ledger file, through a gate that can fail statements on demand.
+        await ledger.close();
+        gate = _Gate();
+        ledger = await BackupLedger.open(
+          NativeDatabase(File('${dir.path}/ledger.sqlite')).interceptWith(gate),
+          _scope,
+        );
+      });
+
+      bool endRun(String sql) => sql.contains('"run"');
+      bool assetRead(String sql) => sql.contains('"asset"');
+
+      Future<Object?> thrownBy(ForegroundRun run) => run
+          .run(origin: RunOrigin.explicit)
+          .then<Object?>((_) => null, onError: (Object e) => e);
+
+      test('a_failing_final_read_of_the_waits_ends_the_events_with_an_error', () async {
+        policy = const BackupPolicy(cellular: CellularUse.photos);
+        now = _cellular;
+        library.assetList = [photo(2), photo(1)];
+        linker.answers.add(const LinkLater(wait: Duration(hours: 1)));
+        final run = watched(
+          observer: (p) {
+            events.add(p);
+            // Everything else is done: only the read of the left items remains.
+            if (p.itemsDone == 1 && p.itemsActive == 0 && p.itemsWaiting == 1) {
+              gate.failSelect = assetRead;
+            }
+          },
+        );
+
+        final thrown = await thrownBy(run);
+
+        expect(thrown, isA<LedgerReadFailed>());
+        expect(events.where((e) => e.isFinal), hasLength(1));
+        expect(events.last.isFinal, isTrue);
+        expect(events.last.stopReason, 'error');
+        gate.failSelect = null;
+        final row = (await ledger.run(events.last.runId))!;
+        expect(
+          (row.stopReason, row.endedAt != null),
+          ('error', true),
+          reason: 'the row is closed',
+        );
+      });
+
+      test('a_failing_end_of_the_run_row_is_an_error_not_a_good_run', () async {
+        library.assetList = [photo(1)];
+        gate.failUpdate = endRun;
+
+        final thrown = await thrownBy(watched());
+
+        expect(thrown, isNotNull);
+        expect(thrown.runtimeType.toString(), startsWith('Ledger'));
+        expect(events.where((e) => e.isFinal), hasLength(1));
+        expect(
+          events.last.stopReason,
+          'error',
+          reason: 'not a run that took everything',
+        );
+        expect(events.last.itemsDone, 1);
+      });
+
+      test('the_first_error_of_a_run_is_the_one_that_propagates', () async {
+        library.assetList = [photo(1)];
+        gate.failUpdate = endRun;
+
+        final thrown = await thrownBy(
+          runner(
+            observer: events.add,
+            verifyWith: () async => throw StateError('folder'),
+          ),
+        );
+
+        expect(thrown, isA<StateError>());
+        expect(events.last.stopReason, 'error');
+        expect(events.where((e) => e.isFinal), hasLength(1));
+      });
+
+      test('an_observer_that_throws_does_not_replace_the_error', () async {
+        library.assetList = [photo(1)];
+        gate.failUpdate = endRun;
+
+        final thrown = await thrownBy(
+          watched(observer: (p) => throw StateError('the screen is gone')),
+        );
+
+        expect(thrown.runtimeType.toString(), startsWith('Ledger'));
+      });
+    });
+
+    group('items left waiting that are gone before the end', () {
+      final edited = _t0.add(const Duration(days: 99));
+
+      setUp(() {
+        policy = const BackupPolicy(cellular: CellularUse.photos);
+        now = _cellular; // one transfer at a time: p2 first (it is the newest), then p1
+        library.assetList = [photo(2), photo(1)];
+        // p2's link is told to wait an hour: it is left for a later run.
+        linker.answers.add(const LinkLater(wait: Duration(hours: 1)));
+      });
+
+      void afterP2Waits(Future<void> Function() act) {
+        linker.hold = (r) => r.name == 'IMG_1.jpg' ? act() : null;
+      }
+
+      void expectOnlyP1Remains(RunProgress last, RunEnded ended) {
+        expect(ended.uploaded, 1);
+        expect(ended.retryNotBefore, isNull);
+        expect(last.phase, RunPhase.ended);
+        expect(
+          (last.itemsFound, last.itemsTotal, last.itemsWaiting, last.itemsDone),
+          (1, 1, 0, 1),
+        );
+        expect((last.bytesDone, last.bytesTotal), (10, 10));
+      }
+
+      test(
+        'a_replacement_before_the_end_leaves_only_the_remaining_work',
+        () async {
+          afterP2Waits(
+            () => ledger
+                .recordScan('dev-1', [
+                  ScannedResource(
+                    localId: 'p2',
+                    resource: 'photo',
+                    modifiedAt: edited,
+                  ),
+                ])
+                .then((_) {}),
+          );
+
+          final ended = await runOnce(with_: watched());
+
+          expectOnlyP1Remains(events.last, ended);
+        },
+      );
+
+      test('a_release_before_the_end_leaves_only_the_remaining_work', () async {
+        afterP2Waits(() async {
+          final row = (await ledger.asset(key('p2')))!;
+          await ledger.releaseHash(key('p2'), ifGeneration: row.generation);
+        });
+
+        final ended = await runOnce(with_: watched());
+
+        expectOnlyP1Remains(events.last, ended);
+      });
+    });
+
+    test(
+      'a_long_wait_replaced_by_staging_in_the_same_run_is_counted_once',
+      () async {
+        policy = const BackupPolicy(cellular: CellularUse.photos);
+        now = _cellular;
+        library.assetList = [photo(1)];
+        linker.answers.add(const LinkLater(wait: Duration(hours: 1)));
+        await runOnce(); // leaves p1 waiting an hour
+        await restart();
+        library.assetList = [
+          photo(1, modified: _t0.add(const Duration(days: 99))),
+        ];
+
+        final ended = await runOnce(with_: watched());
+
+        expect(ended.uploaded, 1);
+        final last = events.last;
+        expect(
+          (
+            last.itemsFound,
+            last.itemsTotal,
+            last.itemsWaiting,
+            last.itemsDone,
+            last.bytesTotal,
+          ),
+          (1, 1, 0, 1, 10),
+        );
+        for (final e in events) {
+          expect(e.itemsFound, lessThanOrEqualTo(1), reason: '$e');
+          expect(
+            e.itemsWaiting + processed(e),
+            lessThanOrEqualTo(1),
+            reason: '$e',
+          );
+        }
+      },
+    );
+
     test('an_event_names_no_asset', () async {
       library.assetList = [photo(2), photo(1)];
 
@@ -2742,5 +2935,31 @@ final class _Truthful implements BackupLinker {
     }
     _server.present.add(request.blake3);
     return Linked(fileId: 'stube:files:file:x', fileName: request.name);
+  }
+}
+
+/// A ledger executor that fails the statements a test names.
+final class _Gate extends QueryInterceptor {
+  bool Function(String sql)? failSelect;
+  bool Function(String sql)? failUpdate;
+
+  @override
+  Future<List<Map<String, Object?>>> runSelect(
+    QueryExecutor executor,
+    String statement,
+    List<Object?> args,
+  ) {
+    if (failSelect?.call(statement) ?? false) throw StateError('disk read');
+    return super.runSelect(executor, statement, args);
+  }
+
+  @override
+  Future<int> runUpdate(
+    QueryExecutor executor,
+    String statement,
+    List<Object?> args,
+  ) {
+    if (failUpdate?.call(statement) ?? false) throw StateError('disk write');
+    return super.runUpdate(executor, statement, args);
   }
 }

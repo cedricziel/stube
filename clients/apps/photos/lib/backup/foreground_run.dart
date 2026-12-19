@@ -360,8 +360,12 @@ final class _Session {
   var _runId = 0;
   RunProgress? _last;
   var _discovered = false;
+  // Only kept while there is an observer, and kept as counters, so a report costs the same
+  // however many items the run has taken in charge.
   final _planned = <(AssetKey, AssetGeneration?), int?>{};
-  final _parked = <_Item>{};
+  var _plannedBytes = 0;
+  var _plannedUnknownSizes = 0;
+  final _parked = <AssetKey, _Item>{};
 
   var _uploaded = 0;
   var _skipped = 0;
@@ -404,11 +408,19 @@ final class _Session {
       _fail(error, stack);
     }
     _release();
-    await producer;
-    await Future.wait(_active.toList());
-    final reason = _reason ?? _stageReason;
-    final retryNotBefore = await _earliestLeft();
+    // However the end goes, a run that started reports one last thing: how it ended, or that
+    // it ended in an error, and the first error is the one that propagates.
+    String? reason;
+    DateTime? retryNotBefore;
+    Object? endError;
+    StackTrace? endStack;
+    var rowClosed = false;
     try {
+      await producer;
+      await Future.wait(_active.toList());
+      reason = _reason ?? _stageReason;
+      retryNotBefore = await _earliestLeft();
+      rowClosed = true;
       await run.ledger.endRun(
         id,
         at: run.clock(),
@@ -418,11 +430,35 @@ final class _Session {
         bytes: _bytes,
         stopReason: reason,
       );
-    } finally {
-      _emit(stopReason: reason, last: true);
+    } on Object catch (error, stack) {
+      endError = error;
+      endStack = stack;
     }
-    final error = _error;
-    if (error != null) Error.throwWithStackTrace(error, _errorStack!);
+    final error = _error ?? endError;
+    if (error != null) {
+      if (!rowClosed) {
+        // The end could not even be worked out: close the row as an error if it can be.
+        try {
+          await run.ledger.endRun(
+            id,
+            at: run.clock(),
+            uploaded: _uploaded,
+            skipped: _skipped,
+            failed: _failed,
+            bytes: _bytes,
+            stopReason: 'error',
+          );
+        } on Object {
+          // The row stays open; the error below is the one that matters.
+        }
+      }
+      _emit(stopReason: 'error', last: true);
+      Error.throwWithStackTrace(
+        error,
+        _error != null ? _errorStack! : endStack!,
+      );
+    }
+    _emit(stopReason: reason, last: true);
     return RunEnded(
       runId: id,
       uploaded: _uploaded,
@@ -499,7 +535,7 @@ final class _Session {
           : DateTime.fromMillisecondsSinceEpoch(at, isUtc: true);
       _plan(item);
       if (deadline != null && deadline.isAfter(now)) {
-        _parked.add(item);
+        _setParked(item);
         if (deadline.difference(now) > run.maxInRunWait) {
           _leave(item, deadline);
           continue;
@@ -558,6 +594,12 @@ final class _Session {
             // item is for content that is gone, and its wait (if any) is not this one's.
             for (final old in _queue.where((i) => i.key == key).toList()) {
               _drop(old);
+            }
+            // One left for a later run (a long wait) is not this run's work either.
+            final left = _parked[key];
+            if (left != null) {
+              _unplan(left);
+              _unpark(left);
             }
             final item = _Item(row, fresh: true);
             _held.add(item);
@@ -776,7 +818,7 @@ final class _Session {
   void _drop(_Item item) {
     _queue.remove(item);
     _unplan(item);
-    _parked.remove(item);
+    _unpark(item);
     if (_held.remove(item)) _wake.wake();
   }
 
@@ -790,7 +832,15 @@ final class _Session {
       final row = await run.ledger.asset(item.key);
       if (row == null ||
           row.generation != item.row.generation ||
-          row.retryNotBefore != at.millisecondsSinceEpoch) {
+          (row.status != 'uploading' && row.status != 'linking')) {
+        // Replaced, released or finished meanwhile: not this run's work any more.
+        _unplan(item);
+        _unpark(item);
+        continue;
+      }
+      if (row.retryNotBefore != at.millisecondsSinceEpoch) {
+        // Still its work, but no longer waiting for that time.
+        _unpark(item);
         continue;
       }
       if (first == null || at.isBefore(first)) first = at;
@@ -810,7 +860,7 @@ final class _Session {
         generation != null &&
         await run.ledger.deferItem(item.key, at, ifGeneration: generation);
     if (!kept) _unplan(item);
-    if (kept) _parked.add(item);
+    if (kept) _setParked(item);
     if (kept && wait <= run.maxInRunWait && ++item.waits <= run.maxWaits) {
       item.notBefore = at;
       _queue.add(item);
@@ -823,16 +873,44 @@ final class _Session {
   (AssetKey, AssetGeneration?) _identity(_Item item) =>
       (item.key, item.row.generation);
 
-  void _plan(_Item item) => _planned[_identity(item)] = item.row.size;
+  void _plan(_Item item) {
+    if (_observer == null) return;
+    final id = _identity(item);
+    if (_planned.containsKey(id)) _unplan(item);
+    final size = item.row.size;
+    _planned[id] = size;
+    if (size == null) {
+      _plannedUnknownSizes++;
+    } else {
+      _plannedBytes += size;
+    }
+  }
 
-  void _unplan(_Item item) => _planned.remove(_identity(item));
+  void _unplan(_Item item) {
+    if (_observer == null) return;
+    final id = _identity(item);
+    if (!_planned.containsKey(id)) return;
+    final size = _planned.remove(id);
+    if (size == null) {
+      _plannedUnknownSizes--;
+    } else {
+      _plannedBytes -= size;
+    }
+  }
+
+  void _setParked(_Item item) {
+    if (_observer != null) _parked[item.key] = item;
+  }
+
+  void _unpark(_Item item) {
+    if (identical(_parked[item.key], item)) _parked.remove(item.key);
+  }
 
   // Tells the observer how the run stands, when that differs from the last report. Nothing
   // it does or throws reaches the run, and nothing is told once the last report is out.
   void _emit({String? stopReason, bool last = false}) {
     final observer = _observer;
     if (observer == null) return;
-    final sizes = _planned.values;
     final progress = RunProgress(
       runId: _runId,
       phase: last
@@ -849,8 +927,8 @@ final class _Session {
       itemsActive: _active.length,
       alreadyBackedUp: _discovered ? _already : null,
       bytesDone: _bytes,
-      bytesTotal: _discovered && !sizes.contains(null)
-          ? sizes.fold<int>(0, (sum, size) => sum + size!)
+      bytesTotal: _discovered && _plannedUnknownSizes == 0
+          ? _plannedBytes
           : null,
       stopReason: last ? stopReason : null,
     );
@@ -869,7 +947,7 @@ final class _Session {
 
   void _start(_Item item) {
     _queue.remove(item);
-    _parked.remove(item);
+    _unpark(item);
     late final Future<void> turn;
     turn = _upload(item).whenComplete(() {
       _active.remove(turn);
