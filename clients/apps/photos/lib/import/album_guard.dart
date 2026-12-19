@@ -8,6 +8,7 @@ final class AlbumListing {
     required this.id,
     required this.role,
     this.shared = false,
+    this.name,
   });
 
   /// The album's id.
@@ -19,6 +20,10 @@ final class AlbumListing {
   /// What the list says about sharing. Always false while albums are
   /// owner-only: a constant, not a measurement (design D7).
   final bool shared;
+
+  /// The album's title as the list shows it, for the words of a screen; null
+  /// when the list gave none.
+  final String? name;
 
   /// Whether [role] may add photos.
   bool get writable => albumWriterRoles.contains(role);
