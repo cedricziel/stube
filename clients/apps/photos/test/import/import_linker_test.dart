@@ -485,8 +485,8 @@ final class _Racing implements FilesLinks {
   Future<LinkedNode?> node(String id) => _inner.node(id);
 
   @override
-  Future<List<LinkedNode>> children(String folderId) =>
-      _inner.children(folderId);
+  Future<ChildrenPage> children(String folderId, {String? cursor}) =>
+      _inner.children(folderId, cursor: cursor);
 }
 
 // Answers the second create as lost, after the server carried it out.
@@ -509,6 +509,6 @@ final class _LoseSecond implements FilesLinks {
   Future<LinkedNode?> node(String id) => _inner.node(id);
 
   @override
-  Future<List<LinkedNode>> children(String folderId) =>
-      _inner.children(folderId);
+  Future<ChildrenPage> children(String folderId, {String? cursor}) =>
+      _inner.children(folderId, cursor: cursor);
 }

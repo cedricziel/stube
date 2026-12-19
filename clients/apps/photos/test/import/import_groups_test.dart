@@ -243,6 +243,33 @@ void main() {
       expect(server.sent.last.body['name'], 'IMG_1.HEIC');
     });
 
+    test('an_incomplete_listing_renames_and_sends_nothing', () async {
+      await livePhoto(queue);
+      server.addFile('a.jpg', blake3: blake3Of(bytesOf(1)));
+      server.addFile('IMG_1.HEIC', blake3: blake3Of(bytesOf(95)));
+      server.pageSize = 1;
+      server.truncateOnPage = 2;
+
+      final outcome = await linker.link('motion');
+
+      expect(outcome.result, LinkResult.waiting);
+      expect(outcome.reason, 'unavailable');
+      expect(server.sent, isEmpty);
+      expect((await row('motion')).displayName, 'IMG_1.MOV');
+      expect((await row('still')).displayName, 'IMG_1.HEIC');
+    });
+
+    test('names_taken_on_a_later_page_are_still_avoided', () async {
+      await livePhoto(queue);
+      server.addFile('a.jpg', blake3: blake3Of(bytesOf(1)));
+      server.addFile('IMG_1.HEIC', blake3: blake3Of(bytesOf(94)));
+      server.pageSize = 1;
+
+      await linker.link('motion');
+
+      expect(server.sent.single.body['name'], 'IMG_1 (2).MOV');
+    });
+
     test('a_held_batch_reads_nothing_for_the_names', () async {
       await livePhoto(queue);
       await queue.holdBatch('b1', reason: 'folder_shared', now: t0);
