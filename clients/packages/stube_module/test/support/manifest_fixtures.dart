@@ -29,13 +29,23 @@ Map<String, Object?> manifestModule(
   'content_reads': <String>[],
 };
 
+/// The household the fixture manifests are read for.
+const fixtureHouseholdId =
+    'stube:core:household:0190c1c2-0000-7000-8000-000000000002';
+
+/// The account the fixture sessions belong to.
+const fixtureAccountId =
+    'stube:core:account:0190c1c2-0000-7000-8000-000000000001';
+
 /// A manifest with [modules] and the server's web [contract] version.
 Map<String, Object?> manifestJson(
   List<Map<String, Object?>> modules, {
   String contract = '1.1.0',
+  String household = fixtureHouseholdId,
 }) => {
   'build': 'b1',
   'contract': contract,
+  'household': {'id': household, 'name': 'Synthetic home'},
   'modules': modules,
   'system_apps': <String>[],
 };

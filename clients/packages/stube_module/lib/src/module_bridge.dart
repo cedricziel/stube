@@ -9,6 +9,15 @@ const bridgeChannelName = 'StubeBridge';
 /// The largest message the page may post; anything bigger is dropped.
 const _maxMessageLength = 256 * 1024;
 
+/// The codes a page may fail with; any other code is read as `mount-failed`.
+const pageFailureCodes = {
+  'needs-newer-app',
+  'session-unavailable',
+  'session-unverified',
+  'session-mismatch',
+  'mount-failed',
+};
+
 /// What the app does for the members of the module's context that a bundle can
 /// call without any user interface of the app's own.
 ///
@@ -20,6 +29,7 @@ const _maxMessageLength = 256 * 1024;
 final class ModuleBridgeHandlers {
   /// Creates the handlers of one mounted module.
   const ModuleBridgeHandlers({
+    required this.verifySession,
     required this.onReady,
     required this.onFailed,
     required this.onUnauthenticated,
@@ -29,11 +39,15 @@ final class ModuleBridgeHandlers {
     this.onClose,
   });
 
+  /// Whether the web session the page read from `GET /bff/session` belongs to
+  /// the account and household this mount was opened for. The page asks before
+  /// it imports the bundle, so a bundle never runs in another person's session.
+  final bool Function(String accountId, String householdId) verifySession;
+
   /// The bundle mounted; [route] is the module-relative route it shows.
   final void Function(String route) onReady;
 
-  /// The page could not mount the bundle; [code] is `needs-newer-app`,
-  /// `session-unavailable` or `mount-failed`.
+  /// The page could not mount the bundle; [code] is one of [pageFailureCodes].
   final void Function(String code, String message) onFailed;
 
   /// A same-origin API call answered 401 `urn:stube:problem:unauthenticated`,
@@ -84,6 +98,9 @@ final class ModuleBridge {
   final _closeAnswers = <String, Completer<bool>>{};
   var _tokens = 0;
   var _closed = false;
+  var _verifyAsked = false;
+  var _verified = false;
+  var _ready = false;
 
   /// Calls the app refused as `unavailable`, by method, since the page loaded.
   Map<String, int> get unavailable => Map.unmodifiable(_unavailable);
@@ -202,11 +219,35 @@ final class ModuleBridge {
 
   Object? _dispatch(String method, Map<String, Object?> args) {
     switch (method) {
+      case 'session.verify':
+        if (_verifyAsked) {
+          throw const _Refusal('out-of-order', 'The session was checked');
+        }
+        _verifyAsked = true;
+        final matches = _handlers.verifySession(
+          _text(args, 'accountId', max: 200),
+          _text(args, 'householdId', max: 200),
+        );
+        if (!matches) {
+          throw const _Refusal(
+            'session-mismatch',
+            'The web session is not this account in this household',
+          );
+        }
+        _verified = true;
+        return {'verified': true};
       case 'ready':
-        _handlers.onReady(_text(args, 'route', max: 2048));
+        final route = _text(args, 'route', max: 2048);
+        if (!_verified || _ready) {
+          throw const _Refusal('out-of-order', 'The session is not verified');
+        }
+        _ready = true;
+        _handlers.onReady(route);
       case 'failed':
+        if (_ready) throw const _Refusal('out-of-order', 'Already mounted');
+        final code = _text(args, 'code', max: 64);
         _handlers.onFailed(
-          _text(args, 'code', max: 64),
+          pageFailureCodes.contains(code) ? code : 'mount-failed',
           _text(args, 'message', max: 512),
         );
       case 'unauthenticated':

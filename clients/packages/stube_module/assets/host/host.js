@@ -9,6 +9,11 @@
 //   app -> page   window.__stubeBridgeReply(id, { result } | { error: { code, message } })
 //                 window.__stubeBridgePush(type, payload)
 //
+// Before it imports the bundle the page sends `session.verify` with the account and household of
+// the web session it read; the app replies `{ verified: true }` only when they are the ones it
+// opened the module for, and the page fails with `session-mismatch` or `session-unverified`
+// otherwise.
+//
 // A service the app does not provide yet answers `{ error: { code: "unavailable" } }`: its
 // promise rejects with `BridgeUnavailableError`, and calls that cannot reject are logged and
 // reported once per method. Nothing here pretends a missing service worked.
@@ -379,7 +384,25 @@ export async function startHost(env) {
     fail("session-unavailable", "The web session could not be read");
     return null;
   }
-  const info = await response.json();
+  const info = await response.json().catch(() => null);
+  if (typeof info?.account_id !== "string" || typeof info.household_id !== "string") {
+    fail("session-unavailable", "The web session could not be read");
+    return null;
+  }
+  // The app knows which account and household it opened this module for. A bundle is only
+  // imported once the app has confirmed that the cookie's session is that one.
+  try {
+    const verdict = await transport.send("session.verify", {
+      accountId: info.account_id,
+      householdId: info.household_id,
+    });
+    if (verdict?.verified !== true) throw new Error("The session was not verified");
+  } catch (error) {
+    if (error?.code === "session-mismatch")
+      fail("session-mismatch", "The web session belongs to another account or household");
+    else fail("session-unverified", "The web session could not be checked");
+    return null;
+  }
   session = {
     kind: "user",
     accountId: info.account_id,

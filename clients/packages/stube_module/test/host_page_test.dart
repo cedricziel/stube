@@ -56,6 +56,20 @@ List<RegExpMatch> _scripts(String html) => RegExp(
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
+  test('host_page_matches_the_golden_the_browser_tests_render', () {
+    // `web/e2e/golden.test.ts` renders the same inputs in TypeScript, so the two
+    // renderers cannot drift apart. `UPDATE_GOLDEN=1` rewrites the file.
+    final html = _render(
+      bridge: '/*bridge*/',
+      importMap: {'svelte': '/assets/rt/svelte-abc.js'},
+    ).html;
+    final golden = File('test/fixtures/host_page.golden.html');
+    if (Platform.environment['UPDATE_GOLDEN'] == '1') {
+      golden.writeAsStringSync(html);
+    }
+    expect(html, golden.readAsStringSync());
+  });
+
   test('the_bundled_assets_load_as_the_files_on_disk', () async {
     final assets = await HostPageAssets.load();
     expect(assets.template, File('assets/host/host.html').readAsStringSync());
