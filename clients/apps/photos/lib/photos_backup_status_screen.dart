@@ -244,8 +244,7 @@ class _Headline extends StatelessWidget {
         style: style.titleMedium,
       ),
       PhotosBackupPhase.backingUp => Text(
-        'Backing up ${status.progress!.doneItems} of '
-        '${status.progress!.totalItems}',
+        _backingUp(status.progress!),
         style: style.titleMedium,
       ),
       PhotosBackupPhase.waiting || PhotosBackupPhase.paused =>
@@ -253,6 +252,7 @@ class _Headline extends StatelessWidget {
             ? StubeMessageBlock.error(message: hold.message)
             : Text(hold.message, style: style.titleMedium),
     };
+    final failed = status.lastRunError;
     final held =
         status.phase == PhotosBackupPhase.waiting ||
         status.phase == PhotosBackupPhase.paused;
@@ -263,6 +263,12 @@ class _Headline extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: <Widget>[
           lead,
+          if (failed) ...<Widget>[
+            SizedBox(height: tokens.space1),
+            const StubeMessageBlock.error(
+              message: 'The last backup stopped because of a problem.',
+            ),
+          ],
           if (held &&
               hold != null &&
               hold.hasNextTry &&
@@ -303,9 +309,14 @@ class _Progress extends StatelessWidget {
     final sent = progress.currentBytesSent;
     final total = progress.currentBytesTotal;
     final name = progress.currentName;
-    final bytes = sent == null || total == null
-        ? null
-        : '${_bytes(sent)} of ${_bytes(total)}';
+    final all = progress.totalBytes;
+    final bytes = sent != null && total != null
+        ? '${_bytes(sent)} of ${_bytes(total)}'
+        : all != null
+        ? '${_bytes(progress.doneBytes)} of ${_bytes(all)}'
+        : progress.doneBytes > 0
+        ? '${_bytes(progress.doneBytes)} so far'
+        : null;
     final detail = [?name, ?bytes].join(' · ');
     return Padding(
       padding: EdgeInsets.only(
@@ -359,6 +370,16 @@ String _idleHeadline(PhotosBackupStatus status) {
   }
   if (failed > 0) return '${_items(failed)} failed to back up';
   return '${_items(waiting)} not backed up';
+}
+
+/// The headline of a run in progress; while the library is still being read there is no total to
+/// say, so it says what is done so far and nothing about how much is left.
+String _backingUp(PhotosBackupProgress progress) {
+  final total = progress.totalItems;
+  if (total != null) return 'Backing up ${progress.doneItems} of $total';
+  return progress.doneItems == 0
+      ? 'Looking through your photos'
+      : 'Backing up, ${progress.doneItems} done so far';
 }
 
 String _items(int n) => n == 1 ? '1 item' : '$n items';
