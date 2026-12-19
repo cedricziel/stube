@@ -14,8 +14,11 @@ import type { ModuleContext, ObjectRef } from "./contract.ts";
 
 type Kind = "function" | "string" | "boolean" | "object";
 
-/** `Kind`, or `Kind | null` for members that are `null` when there is nothing to show. */
-type Expect = Kind | `${Kind}?`;
+/**
+ * `Kind`, `Kind | null` for members that are `null` when there is nothing to show, or
+ * `Kind | undefined` for members a host may leave out (`objects.save`).
+ */
+type Expect = Kind | `${Kind}?` | `${Kind}~`;
 
 /** Every member of `T`, so a member added to the contract fails type checking until listed. */
 type Members<T> = { readonly [K in keyof T]-?: Expect };
@@ -59,6 +62,7 @@ const NESTED = {
   objects: {
     open: "function",
     resolve: "function",
+    save: "function~",
   } satisfies Members<ModuleContext["objects"]>,
   dnd: {
     pointerDrag: "boolean",
@@ -90,13 +94,16 @@ const VERSION = /^\d+\.\d+\.\d+$/;
 const describe = (value: unknown): string =>
   value === null ? "null" : typeof value;
 
+const kindOf = (expected: Expect): string => expected.replace(/[?~]$/, "");
+
 function matches(value: unknown, expected: Expect): boolean {
   if (value === null) return expected.endsWith("?");
-  return typeof value === expected.replace("?", "");
+  if (value === undefined && expected.endsWith("~")) return true;
+  return typeof value === kindOf(expected);
 }
 
 const unsupported = (path: string, value: unknown, expected: Expect): string =>
-  `${path} is ${describe(value)}, expected ${expected.replace("?", "")}: the host answers it as unsupported`;
+  `${path} is ${describe(value)}, expected ${kindOf(expected)}: the host answers it as unsupported`;
 
 /**
  * Names every way `ctx` fails the host contract; empty when it conforms. Each entry starts with
