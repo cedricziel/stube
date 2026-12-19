@@ -44,6 +44,7 @@ dart-check:
 	cd clients/tools/stube_api_gen && dart test
 	cd clients/packages/stube_ui && flutter test
 	cd clients/packages/stube_module && flutter test
+	cd clients/packages/stube_photos && flutter test
 	cd clients/apps/photos && flutter test
 	cd clients/apps/general && flutter test
 

@@ -14,6 +14,7 @@ export 'src/photos_library_still_preview.dart';
 export 'src/photos_library_thumbnail_loader.dart';
 export 'src/photos_library_tile_return.dart';
 export 'src/photos_library_visibility.dart';
+export 'src/photos_native_module.dart';
 export 'src/photos_search_retry_after.dart';
 export 'src/photos_send_copy.dart';
 export 'src/photos_send_copy_panel.dart';
