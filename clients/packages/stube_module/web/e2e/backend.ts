@@ -36,13 +36,18 @@ export interface Recorded {
   readonly status: number;
 }
 
+/** What the synthetic API answers. `drop` closes the connection with no answer, as a lost response does; `until` holds the answer back. */
+export interface Answer {
+  status?: number;
+  body?: unknown;
+  headers?: Record<string, string>;
+  type?: string;
+  drop?: boolean;
+  until?: Promise<unknown>;
+}
+
 export interface Api {
-  (request: {
-    method: string;
-    path: string;
-    body: string;
-    headers: IncomingMessage["headers"];
-  }): { status?: number; body?: unknown; type?: string; headers?: Record<string, string> } | undefined;
+  (request: { method: string; path: string; body: string; headers: IncomingMessage["headers"] }): Answer | undefined;
 }
 
 export interface Backend {
@@ -77,7 +82,7 @@ export async function startBackend(options: { hostPage: string; api: Api }): Pro
   const server: Server = createServer((request, response) => {
     const chunks: Buffer[] = [];
     request.on("data", (chunk: Buffer) => chunks.push(chunk));
-    request.on("end", () => {
+    request.on("end", async () => {
       const { pathname } = new URL(request.url ?? "/", "http://stube.test");
       const path = request.url ?? "/";
       const method = request.method ?? "GET";
@@ -108,7 +113,14 @@ export async function startBackend(options: { hostPage: string; api: Api }): Pro
           return finish(403, { type: "urn:stube:problem:web:csrf-failed", title: "CSRF check failed", status: 403 }, "application/problem+json");
       }
       const answer = options.api({ method, path, body, headers: request.headers });
-      if (answer) return finish(answer.status ?? 200, answer.body ?? {}, answer.type, answer.headers);
+      if (answer?.drop) {
+        requests.push({ method, path, headers: request.headers, body, status: 0 });
+        return void request.socket.destroy();
+      }
+      if (answer) {
+        await answer.until;
+        return finish(answer.status ?? 200, answer.body ?? {}, answer.type, answer.headers);
+      }
       finish(404, { type: "urn:stube:problem:not-found", title: "Not found", status: 404 }, "application/problem+json");
     });
   });

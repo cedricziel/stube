@@ -163,6 +163,7 @@
 
   /** A new destination is a new attempt: the last failure and keys do not carry over. */
   function goto(next: readonly FileNode[] | null): void {
+    if (!next) listing = { kind: "ready", folders: [] };
     path = next;
     failure = undefined;
     focusNext = true;
@@ -174,12 +175,15 @@
 
   async function enterSpace(space: Space): Promise<void> {
     const mine = opening;
-    listing = { kind: "loading" };
+    const request = { kind: "loading" } as const;
+    listing = request;
+    const current = () =>
+      mine === opening && !signal.aborted && listing === request;
     try {
       const root = await getNode(api, space.root, signal);
-      if (mine === opening && !signal.aborted && !path) goto([root]);
+      if (current()) goto([root]);
     } catch (error) {
-      if (mine === opening && !signal.aborted && !path)
+      if (current())
         listing = { kind: "failed", message: toProblem(error).title };
     }
   }
@@ -228,6 +232,11 @@
     {/if}
     <div class="folders" bind:this={list}>
       {#if path === null}
+        {#if listing.kind === "loading"}
+          <p class="note" role="status">Opening space…</p>
+        {:else if listing.kind === "failed"}
+          <p class="failure" role="alert">{listing.message}</p>
+        {/if}
         {#each spaces as space (space.id)}
           <button
             type="button"

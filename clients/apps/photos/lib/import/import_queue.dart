@@ -16,6 +16,19 @@ export 'import_database.dart'
         importItemStates;
 export 'import_errors.dart';
 
+/// What a planning write did.
+enum PlanWrite {
+  /// The row was written.
+  applied,
+
+  /// The item was restaged since the work began: the work belongs to bytes that
+  /// are gone and nothing of it was written.
+  stale,
+
+  /// The item had already left the undecided states.
+  alreadyDecided,
+}
+
 /// Which `POST /files` body a create key belongs to.
 enum CreateBody {
   /// The body with `on_conflict: "fail"` (`create_key`).
@@ -303,14 +316,184 @@ final class ImportQueue {
     });
   }
 
+  /// Marks a staged item as being hashed. Any other state is left alone.
+  ///
+  /// Every planning write names the item's `create_key` as it was when the work
+  /// started ([ifCreateKey]). [restage] draws a new one, so work that began on
+  /// the old bytes finds a different key and is refused as [PlanWrite.stale]:
+  /// nothing of it is written.
+  Future<PlanWrite> beginHashing(
+    String itemId, {
+    required String ifCreateKey,
+  }) => _moveItem(
+    itemId,
+    ifCreateKey: ifCreateKey,
+    from: const ['staged'],
+    to: 'hashing',
+  );
+
+  /// Takes an item whose hashing was stopped back to `staged`.
+  Future<PlanWrite> abandonHashing(
+    String itemId, {
+    required String ifCreateKey,
+  }) => _moveItem(
+    itemId,
+    ifCreateKey: ifCreateKey,
+    from: const ['hashing'],
+    to: 'staged',
+  );
+
+  /// Records the hash of [itemId]'s staged copy, only while the item still has
+  /// [ifCreateKey] (see [beginHashing]).
+  Future<PlanWrite> recordPlannedHash(
+    String itemId, {
+    required String ifCreateKey,
+    required String blake3,
+    required int size,
+  }) {
+    if (!_hex64.hasMatch(blake3)) throw ArgumentError('blake3 is not hex');
+    return _tx(() async {
+      final row = await _requireItem(itemId);
+      if (row.createKey != ifCreateKey) return PlanWrite.stale;
+      if (row.blake3 == null) {
+        await _update(
+          itemId,
+          ImportItemsCompanion(blake3: Value(blake3), size: Value(size)),
+        );
+      } else if (row.blake3 != blake3 || row.size != size) {
+        throw const ImportContentChanged();
+      }
+      return PlanWrite.applied;
+    });
+  }
+
+  /// Records what the plan decided for an item that has not been decided yet
+  /// (`staged` or `hashing`) and still has [ifCreateKey]; an item in any other
+  /// state is left alone ([PlanWrite.alreadyDecided]), so a second run never
+  /// decides twice.
+  ///
+  /// [state] is where the plan sends the item: `uploading` (bytes needed),
+  /// `linking` (the household already stores them), `skipped` (the share holds
+  /// the same bytes twice) or `held`. [reason] is a fixed code, never error
+  /// text. A library hit goes through [decideInLibrary].
+  Future<PlanWrite> decide(
+    String itemId, {
+    required String ifCreateKey,
+    required String state,
+    String? reason,
+  }) {
+    const allowed = {'uploading', 'linking', 'skipped', 'held'};
+    if (!allowed.contains(state)) throw ArgumentError('not a plan state');
+    return _moveItem(
+      itemId,
+      ifCreateKey: ifCreateKey,
+      from: const ['staged', 'hashing'],
+      to: state,
+      reason: reason,
+    );
+  }
+
+  /// Records that [itemId] repeats the bytes of [ofItem] and is left out, only
+  /// if [ofItem] still stands for those bytes.
+  ///
+  /// The judgement was made against a snapshot of the share. Inside the write
+  /// the representative is read again: it must be another item of the same
+  /// batch that still has [ofCreateKey] (it was not restaged since), still has
+  /// [blake3], and is not itself skipped. Otherwise nothing is written
+  /// ([PlanWrite.stale]) and the twin stays undecided for the next run, which
+  /// elects a representative from what the batch holds then. The twin must also
+  /// still hold [blake3] and [ifCreateKey].
+  Future<PlanWrite> decideDuplicate(
+    String itemId, {
+    required String ifCreateKey,
+    required String blake3,
+    required String ofItem,
+    required String ofCreateKey,
+  }) => _tx(() async {
+    final row = await _requireItem(itemId);
+    if (row.createKey != ifCreateKey) return PlanWrite.stale;
+    if (!_undecidedStates.contains(row.state)) return PlanWrite.alreadyDecided;
+    if (row.blake3 != blake3) return PlanWrite.stale;
+    final twin = await (_db.select(
+      _db.importItems,
+    )..where((i) => i.id.equals(ofItem) & _ownItem(i))).getSingleOrNull();
+    if (twin == null ||
+        twin.id == itemId ||
+        twin.batchId != row.batchId ||
+        twin.createKey != ofCreateKey ||
+        twin.blake3 != blake3 ||
+        twin.state == 'skipped') {
+      return PlanWrite.stale;
+    }
+    await _update(
+      itemId,
+      const ImportItemsCompanion(
+        state: Value('skipped'),
+        reason: Value('duplicate'),
+      ),
+    );
+    return PlanWrite.applied;
+  });
+
+  static const _undecidedStates = ['staged', 'hashing'];
+
+  /// Records that the library holds [itemId]'s bytes as [assetId]: `done`, or
+  /// `adding_to_album` when the batch has an album *now*. The album is read in
+  /// the same transaction as the write, so a change of album while the lookup
+  /// was in flight is honoured, never decided against a stale choice.
+  Future<PlanWrite> decideInLibrary(
+    String itemId, {
+    required String ifCreateKey,
+    required String assetId,
+  }) => _tx(() async {
+    final row = await _requireItem(itemId);
+    if (row.createKey != ifCreateKey) return PlanWrite.stale;
+    if (!const ['staged', 'hashing'].contains(row.state)) {
+      return PlanWrite.alreadyDecided;
+    }
+    final batch = await this.batch(row.batchId);
+    await _update(
+      itemId,
+      ImportItemsCompanion(
+        state: Value(batch?.albumId == null ? 'done' : 'adding_to_album'),
+        reason: const Value('in_library'),
+        assetId: Value(assetId),
+      ),
+    );
+    return PlanWrite.applied;
+  });
+
+  Future<PlanWrite> _moveItem(
+    String itemId, {
+    required String ifCreateKey,
+    required List<String> from,
+    required String to,
+    String? reason,
+  }) => _tx(() async {
+    final row = await _requireItem(itemId);
+    if (row.createKey != ifCreateKey) return PlanWrite.stale;
+    if (!from.contains(row.state)) return PlanWrite.alreadyDecided;
+    await _update(
+      itemId,
+      ImportItemsCompanion(state: Value(to), reason: Value(reason)),
+    );
+    return PlanWrite.applied;
+  });
+
   /// Takes [itemId] back to a staged copy of [size] bytes that is not hashed.
   ///
   /// In one transaction it drops everything that came from the old bytes: hash,
   /// upload key and path, rename key, file and asset ids, album flag and
   /// attempts, and draws new create and add keys. No key of the old bytes
   /// survives next to the new ones.
+  ///
+  /// The bytes the item held may have been the only reason other items of the
+  /// batch were left out as their twins. In the same transaction, when no other
+  /// item of the batch still holds those bytes unskipped, every such twin goes
+  /// back to `staged` with its hash kept, and the next plan elects a new
+  /// representative.
   Future<void> restage(String itemId, {required int size}) => _tx(() async {
-    await _requireItem(itemId);
+    final old = await _requireItem(itemId);
     final createKey = await _freshKey(const {});
     final addKey = await _freshKey({createKey});
     await _update(
@@ -333,7 +516,44 @@ final class ImportQueue {
         keyReplaced: const Value('restaged'),
       ),
     );
+    final oldHash = old.blake3;
+    if (oldHash != null) {
+      await _reopenTwins(old.batchId, oldHash, except: itemId);
+    }
   });
+
+  // Twins left out because of [hash] go back to staged unless another item
+  // other than [except] still holds those bytes without being skipped.
+  Future<void> _reopenTwins(
+    String batchId,
+    String hash, {
+    required String except,
+  }) async {
+    final holders =
+        await (_db.select(_db.importItems)..where(
+              (i) =>
+                  i.batchId.equals(batchId) &
+                  i.blake3.equals(hash) &
+                  i.id.equals(except).not() &
+                  _ownItem(i),
+            ))
+            .get();
+    if (holders.any((i) => i.state != 'skipped')) return;
+    await (_db.update(_db.importItems)..where(
+          (i) =>
+              i.batchId.equals(batchId) &
+              i.blake3.equals(hash) &
+              i.state.equals('skipped') &
+              i.reason.equals('duplicate') &
+              _ownItem(i),
+        ))
+        .write(
+          const ImportItemsCompanion(
+            state: Value('staged'),
+            reason: Value(null),
+          ),
+        );
+  }
 
   /// Gives [itemId] a new key for the album add, for a changed destination (a
   /// new album). Nothing else of the row changes. Returns the new key.
@@ -465,7 +685,12 @@ final class ImportQueue {
           .insert(
             row,
             onConflict: DoUpdate(
-              (_) => row,
+              (_) => LandingFoldersCompanion(
+                folderId: row.folderId,
+                name: row.name,
+                createdAt: row.createdAt,
+                verifiedAt: const Value(null),
+              ),
               target: [
                 _db.landingFolders.server,
                 _db.landingFolders.account,
@@ -475,6 +700,108 @@ final class ImportQueue {
           ),
     );
   }
+
+  /// Holds [batchId] for the person's decision with the named [reason]. The
+  /// time it first needed attention is kept across repeated holds.
+  Future<bool> holdBatch(
+    String batchId, {
+    required String reason,
+    required DateTime now,
+  }) => _tx(() async {
+    final batch =
+        await this.batch(batchId) ?? (throw const ImportUnknownBatch());
+    return _hold(batch, reason: reason, now: now);
+  });
+
+  Future<bool> _hold(
+    ImportBatchRow batch, {
+    required String reason,
+    required DateTime now,
+  }) async {
+    if (_holdsForAnotherReason(batch)) return false;
+    await (_db.update(
+      _db.importBatches,
+    )..where((b) => b.id.equals(batch.id))).write(
+      ImportBatchesCompanion(
+        state: const Value('held'),
+        reason: Value(reason),
+        attentionSince: Value(batch.attentionSince ?? _ms(now)),
+      ),
+    );
+    return true;
+  }
+
+  /// Holds [batchId] because the check of [checkedFolder] failed with
+  /// [reason], only if [checkedFolder] is still the landing folder recorded for
+  /// the batch's household (null: none was recorded when the check began, and
+  /// none is now). A check that finished after the folder was replaced says
+  /// nothing about the replacement, so it writes nothing, exactly as a late
+  /// success is refused by [useLandingFolder]. A hold for another reason is
+  /// never replaced either. Returns whether the hold was written.
+  Future<bool> holdForLandingFolder(
+    String batchId, {
+    required String? checkedFolder,
+    required String reason,
+    required DateTime now,
+  }) => _tx(() async {
+    final batch =
+        await this.batch(batchId) ?? (throw const ImportUnknownBatch());
+    final recorded = await landingFolder(batch.householdId);
+    if (recorded?.folderId != checkedFolder) return false;
+    return _hold(batch, reason: reason, now: now);
+  });
+
+  /// Points [batchId] at its checked landing folder and stamps the recorded
+  /// folder as verified at [verifiedAt]. A hold the folder check put on the
+  /// batch (`folder_shared`, `folder_unknown`, `access`) is lifted.
+  ///
+  /// Returns false and changes nothing when the batch carries a hold for any
+  /// other reason, or when [folderId] is not the folder now recorded for the
+  /// batch's household: a check that finished after the folder was replaced
+  /// says nothing about the replacement.
+  Future<bool> useLandingFolder(
+    String batchId, {
+    required String folderId,
+    required DateTime verifiedAt,
+  }) => _tx(() async {
+    final batch =
+        await this.batch(batchId) ?? (throw const ImportUnknownBatch());
+    if (_holdsForAnotherReason(batch)) return false;
+    final stamped =
+        await (_db.update(_db.landingFolders)..where(
+              (f) =>
+                  f.server.equals(scope.server) &
+                  f.account.equals(scope.account) &
+                  f.householdId.equals(batch.householdId) &
+                  f.folderId.equals(folderId),
+            ))
+            .write(LandingFoldersCompanion(verifiedAt: Value(_ms(verifiedAt))));
+    if (stamped == 0) return false;
+    final release = batch.state == 'held';
+    await (_db.update(
+      _db.importBatches,
+    )..where((b) => b.id.equals(batchId))).write(
+      ImportBatchesCompanion(
+        landingFolder: Value(folderId),
+        state: release ? const Value('staged') : const Value.absent(),
+        reason: release ? const Value(null) : const Value.absent(),
+        attentionSince: release ? const Value(null) : const Value.absent(),
+      ),
+    );
+    return true;
+  });
+
+  /// Whether [batch] is held for a reason the landing-folder check did not put
+  /// there, which the check must neither replace nor lift.
+  static bool _holdsForAnotherReason(ImportBatchRow batch) =>
+      batch.state == 'held' && !landingFolderHolds.contains(batch.reason);
+
+  /// The reasons the landing-folder check holds a batch for.
+  static const landingFolderHolds = {
+    'folder_shared',
+    'folder_unknown',
+    'access',
+  };
 
   /// The landing folder of this account in [householdId], or null.
   Future<LandingFolderRow?> landingFolder(String householdId) => _read(

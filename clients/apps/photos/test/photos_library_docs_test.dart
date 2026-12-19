@@ -140,11 +140,24 @@ void main() {
     expect(section, contains('keyboard focus'));
   });
 
+  test('photos_library_guide_describes_send_copy_and_its_location_warning', () {
+    final section = openOnePhoto();
+    expect(section, contains('### Send a copy'));
+    expect(section, contains('where and when the photo was taken'));
+    expect(section, contains('nothing is sent until you choose'));
+    expect(section, contains('unchanged'));
+    expect(section, contains('never sends the smaller preview'));
+    expect(section, contains('deletes when the share sheet closes'));
+    expect(section, contains('does not claim a copy was sent'));
+    expect(section, contains('leaves every other file in that cache alone'));
+    expect(section, contains('never follows a shortcut'));
+  });
+
   test(
     'photos_library_guide_states_no_original_and_no_cross_month_navigation',
     () {
       final section = openOnePhoto();
-      expect(section, contains('no sharing, selection, original download'));
+      expect(section, contains('no share link, selection, video playback'));
       expect(section, contains('video playback'));
       expect(section, contains('never moves to another month'));
       expect(section, contains('previews, not the original'));

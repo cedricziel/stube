@@ -6,6 +6,7 @@ import { collectionOf } from "../src/live.ts";
 import { mount } from "../src/index.ts";
 import { axeViolations } from "./axe.ts";
 import {
+  FAMILY,
   HOME,
   SPACES,
   childrenPath,
@@ -14,6 +15,7 @@ import {
   folder,
   folderId,
   node,
+  nodePath,
   problem,
 } from "./fixtures.ts";
 
@@ -45,6 +47,8 @@ afterEach(async () => {
 function open(
   options: {
     answer?: (sent: Sent) => Response | Promise<Response> | undefined;
+    home?: () => Promise<Response>;
+    family?: () => Response | Promise<Response>;
     denied?: readonly string[];
     archive?: typeof ARCHIVE;
     /** The folders in Docs; the list shows three rows in jsdom, so keep folders and files few. */
@@ -72,6 +76,10 @@ function open(
   const archive = options.archive ?? ARCHIVE;
   const routes: Record<string, unknown> = {
     ...SPACES,
+    ...folder(ROOT, [DOCS]),
+    [nodePath(HOME)]: options.home ?? ROOT,
+    "GET /api/v1/ui/manifest": { modules: [] },
+    [nodePath(FAMILY)]: options.family ?? node(FAMILY, "Family"),
     ...folder(DOCS, [], [ROOT]),
     [childrenPath(DOCS.id)]: () =>
       Response.json({
@@ -189,6 +197,59 @@ const status = () =>
   dialog().querySelector("[role=status]")?.textContent.trim();
 
 describe("Files Move to…", () => {
+  async function spaces(el: HTMLElement) {
+    await select(el, A.id);
+    await openMove(el);
+    await folderRow("Archive");
+    fireEvent.click(buttonIn(dialog(), "Up"));
+    await folderRow("Docs");
+    fireEvent.click(buttonIn(dialog(), "Up"));
+    return folderRow("Family");
+  }
+
+  it("move_to_shows_a_denied_space", async () => {
+    const win = open({
+      family: () => problem(403, "urn:stube:problem:forbidden", "Access denied"),
+    });
+    fireEvent.click(await spaces(win.el));
+    await waitFor(() => {
+      expect(dialog().textContent).toContain("Access denied");
+    });
+    expect(buttonIn(dialog(), "Move here").disabled).toBe(true);
+    fireEvent.click(await folderRow("Home"));
+    await folderRow("Docs");
+    expect(dialog().textContent).not.toContain("Access denied");
+    expect(win.sent).toHaveLength(0);
+  });
+
+  it("move_to_uses_the_last_space_chosen", async () => {
+    let finish!: (response: Response) => void;
+    const pending = new Promise<Response>((resolve) => {
+      finish = resolve;
+    });
+    const family = vi.fn(() => pending);
+    let finishHome!: (response: Response) => void;
+    const home = vi.fn(() => new Promise<Response>((resolve) => {
+      finishHome = resolve;
+    }));
+    const win = open({ family, home });
+    fireEvent.click(await spaces(win.el));
+    await waitFor(() => {
+      expect(family).toHaveBeenCalledOnce();
+    });
+    fireEvent.click(await folderRow("Home"));
+    await waitFor(() => {
+      expect(home).toHaveBeenCalledOnce();
+    });
+    finish(Response.json(node(FAMILY, "Family")));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    finishHome(Response.json(ROOT));
+    expect(status()).not.toContain("Family");
+    await folderRow("Docs");
+    expect(status()).toContain("Home");
+    expect(win.sent).toHaveLength(0);
+  });
+
   it("move_to_keeps_destination_during_request", async () => {
     let finish!: (response: Response) => void;
     const pending = new Promise<Response>((resolve) => {

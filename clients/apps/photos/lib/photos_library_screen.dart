@@ -16,6 +16,7 @@ import 'photos_library_still_preview.dart';
 import 'photos_library_thumbnail_loader.dart';
 import 'photos_library_tile_return.dart';
 import 'photos_library_visibility.dart';
+import 'photos_send_copy.dart' show PhotosSendCopyService;
 
 /// Builds the currently accepted month from server-ordered items.
 ///
@@ -114,6 +115,7 @@ class PhotosLibraryScreen extends StatefulWidget {
     this.renderMonth,
     this.createThumbnailLoader,
     this.createPreviewClient,
+    this.sendCopy,
     this.stillPreviewDriver,
     this.now,
     this.refreshRequest = 0,
@@ -145,6 +147,9 @@ class PhotosLibraryScreen extends StatefulWidget {
   /// Builds the same account-bound client used by album still previews.
   /// The client must use Library policy and must not end the active session.
   final PhotosLibraryPreviewClientFactory? createPreviewClient;
+
+  /// Offers "Send copy" in the still preview when set.
+  final PhotosSendCopyService? sendCopy;
 
   /// Lets a test move the open still preview as a person will in group 2.
   @visibleForTesting
@@ -2508,6 +2513,7 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
         generation == _loadGeneration &&
         owner.containsAcceptedItem(accepted, item),
     createClient: createClient,
+    sendCopy: widget.sendCopy,
     now: widget.now ?? DateTime.now,
     retryDeadline: () {
       final own = _previewRetryDeadline(session, item);
