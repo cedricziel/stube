@@ -1,6 +1,7 @@
 import 'package:http/http.dart' as http;
 import 'package:material_ui/material_ui.dart';
 import 'package:stube_core/flutter.dart';
+import 'package:stube_module/webview_handoff.dart';
 import 'package:stube_ui/stube_ui.dart';
 
 import 'app_root.dart';
@@ -15,12 +16,13 @@ void main() {
 
 /// The app's root, which owns the theme and the start.
 class StubeApp extends StatefulWidget {
-  /// Creates the app; a test passes its own [httpClient], [openStorage], [secrets], [browser] and [openInBrowser].
+  /// Creates the app; a test passes its own [httpClient], [openStorage], [secrets], [browser], [webviewCookies] and [openInBrowser].
   const StubeApp({
     this.httpClient,
     this.openStorage,
     this.secrets,
     this.browser,
+    this.webviewCookies,
     this.openInBrowser,
     this.debugServers,
     this.themeMode = ThemeMode.system,
@@ -38,6 +40,9 @@ class StubeApp extends StatefulWidget {
 
   /// Opens the server's sign-in page; the platform's authentication browser when null.
   final BrowserAuthenticator? browser;
+
+  /// The webview cookie store a sign-out and a household switch clear; the platform's when null.
+  final WebviewCookieStore? webviewCookies;
 
   /// Opens a module's link in the platform browser; the external browser when null.
   final ModuleBrowserLauncher? openInBrowser;
@@ -68,6 +73,8 @@ class _StubeAppState extends State<StubeApp> {
         openStorage: widget.openStorage ?? openGeneralStorage,
         secrets: _secrets,
         browser: widget.browser ?? defaultGeneralBrowserAuthenticator(),
+        webviewCookies:
+            widget.webviewCookies ?? const PlatformWebviewCookieStore(),
         openInBrowser: widget.openInBrowser ?? openInPlatformBrowser,
         debugServers: widget.debugServers,
       ),
