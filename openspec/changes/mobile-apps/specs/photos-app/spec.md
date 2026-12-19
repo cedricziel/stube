@@ -286,6 +286,21 @@ The app SHALL share an album, or a single photo or video through Photos' asset l
 - **WHEN** the person chooses "Send copy, original" for a HEIC photo
 - **THEN** the original file is downloaded to a temporary file and offered to the system share sheet, and the temporary file is deleted afterwards
 
+#### Scenario: Send a copy from the library viewer
+
+- **WHEN** the person chooses "Send copy" on a photo open in the Library viewer
+- **THEN** the app says the original can include where and when the photo was taken, requests nothing until the person agrees, and then offers the unchanged original, metadata included, to the system share sheet; no link is created and nothing is sent to anyone by the app itself
+
+#### Scenario: Copy cannot be prepared
+
+- **WHEN** the original answers 403, 404 or any failure, or its download is cut off
+- **THEN** no share sheet opens, no preview or smaller rendition is sent in its place, no request goes to another host, and the temporary file is deleted
+
+#### Scenario: Copy interrupted
+
+- **WHEN** the person cancels, leaves the photo, or the signed-in account changes while the copy is prepared
+- **THEN** the download stops, no share sheet opens, and the partial temporary file is deleted; a copy left by an earlier run is deleted before the next one starts
+
 ### Requirement: Backup state in the library
 
 Items whose backing file came from this phone SHALL show a "from this phone" marker, and the Photos app SHALL offer a "Not backed up" view listing local assets that are not yet backed up.

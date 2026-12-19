@@ -56,7 +56,16 @@ To leave the preview, use **Back to Library**, your system Back, or Escape on a 
 
 If the photo you are looking at is no longer available to you, or your session or account changes, the preview closes by itself. The Library then puts keyboard focus on a safe place, the month heading or the Library itself, and does not go back to that photo's tile.
 
-There is no sharing, selection, original download, video playback or next and previous photo across months. The preview is not stored; it is dropped when you go back, and the months you already loaded stay on screen without being requested again.
+### Send a copy
+
+**Send copy** in the top bar hands the original file of the photo to your phone's share sheet, so you can pass it to an app or a person you pick there. Before anything is requested, the app tells you that the original can include where and when the photo was taken, and that nothing is sent until you choose where to send it. **Choose where to send** then fetches the original, unchanged and with its metadata, and opens the share sheet. **Cancel** stops it at any point.
+
+- The app makes no link and sends nothing to anyone itself. What happens next is up to the app or person you pick in the share sheet.
+- If the original is not available to you, or the download fails, nothing is shared and the app says so. It never sends the smaller preview instead.
+- The copy lives in a temporary file that the app deletes when the share sheet closes, when you cancel or leave the photo, or when your account changes. Android's share sheet keeps its own cached copy until the next share; the app removes copies older than an hour before the next send.
+- The file is named `Photo` with an ending that matches the photo's type, not its original file name.
+
+There is no share link, selection, video playback or next and previous photo across months. The preview is not stored; it is dropped when you go back, and the months you already loaded stay on screen without being requested again.
 
 ## Albums and your account
 
