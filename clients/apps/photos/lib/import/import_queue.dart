@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:math';
 
 import 'package:drift/drift.dart';
@@ -207,6 +208,150 @@ final class SendClaim {
 
   /// The folder an earlier create was claimed for, when it must be reconciled.
   final String? oldParent;
+}
+
+/// What the person acknowledged about an album's audience (design D7): the
+/// album, the role and the `shared` flag the list showed, and when. It is
+/// stored in `import_batch.album_ack` and asked again when any of it differs
+/// from what the live list says.
+final class AudienceAck {
+  /// An acknowledgement of [albumId] shown with [role] and [shared] at [at].
+  const AudienceAck({
+    required this.albumId,
+    required this.role,
+    required this.shared,
+    required this.at,
+  });
+
+  /// The album the person saw.
+  final String albumId;
+
+  /// The role the list showed for it.
+  final String role;
+
+  /// Whether the list said the album is shared.
+  final bool shared;
+
+  /// When it was acknowledged.
+  final DateTime at;
+
+  /// How far ahead of the clock an acknowledgement may be dated.
+  static const clockSkew = Duration(minutes: 5);
+
+  /// Whether [at] can be a time the person acknowledged at: not after [now]
+  /// (allowing [clockSkew]) and not before the batch existed at [createdAt]. An
+  /// acknowledgement outside that is not trusted and is asked for again.
+  bool plausible(DateTime now, DateTime createdAt) =>
+      !at.isAfter(now.add(clockSkew)) && !at.isBefore(createdAt);
+
+  /// The stored form.
+  String encode() => jsonEncode({
+    'album': albumId,
+    'role': role,
+    'shared': shared,
+    'at': at.toUtc().millisecondsSinceEpoch,
+  });
+
+  /// The acknowledgement in [stored], or null when there is none or it cannot
+  /// be read (then the person is asked again).
+  static AudienceAck? parse(String? stored) {
+    if (stored == null) return null;
+    try {
+      final j = jsonDecode(stored);
+      if (j is! Map<String, Object?>) return null;
+      final album = j['album'];
+      final role = j['role'];
+      final shared = j['shared'];
+      final at = j['at'];
+      if (album is! String ||
+          role is! String ||
+          shared is! bool ||
+          at is! int ||
+          at < 0) {
+        return null;
+      }
+      return AudienceAck(
+        albumId: album,
+        role: role,
+        shared: shared,
+        at: DateTime.fromMillisecondsSinceEpoch(at, isUtc: true),
+      );
+    } on Object {
+      // Any unreadable value (a time out of range included) is asked again.
+      return null;
+    }
+  }
+}
+
+/// Everything a verdict about an album's audience was made for: the batch, its
+/// household, the album, the role and the exact acknowledgement stored (value
+/// and timestamp). An add goes only while the batch still shows exactly this,
+/// so a verdict never outlives a change of album, role or acknowledgement.
+final class AlbumConsent {
+  /// A consent of the given parts.
+  const AlbumConsent({
+    required this.server,
+    required this.account,
+    required this.batchId,
+    required this.householdId,
+    required this.albumId,
+    required this.albumRole,
+    required this.ack,
+  });
+
+  /// The consent [batch] shows now.
+  factory AlbumConsent.of(ImportBatchRow batch) => AlbumConsent(
+    server: batch.server,
+    account: batch.account,
+    batchId: batch.id,
+    householdId: batch.householdId,
+    albumId: batch.albumId,
+    albumRole: batch.albumRole,
+    ack: batch.albumAck,
+  );
+
+  /// The server the batch belongs to.
+  final String server;
+
+  /// The account on that server.
+  final String account;
+
+  /// The batch.
+  final String batchId;
+
+  /// The household it is bound to.
+  final String householdId;
+
+  /// The album the batch points at.
+  final String? albumId;
+
+  /// The role the person confirmed.
+  final String? albumRole;
+
+  /// `album_ack` as stored.
+  final String? ack;
+
+  @override
+  bool operator ==(Object other) =>
+      other is AlbumConsent &&
+      other.server == server &&
+      other.account == account &&
+      other.batchId == batchId &&
+      other.householdId == householdId &&
+      other.albumId == albumId &&
+      other.albumRole == albumRole &&
+      other.ack == ack;
+
+  @override
+  int get hashCode => Object.hash(
+    server,
+    account,
+    batchId,
+    householdId,
+    albumId,
+    albumRole,
+    ack,
+  );
 }
 
 /// An item as an album step began: the add key belongs to one album's request
@@ -611,7 +756,11 @@ final class ImportQueue {
   /// Returns whether the item was moved.
   Future<bool> retryPart(String itemId) => _tx(() async {
     final row = await _requireItem(itemId);
-    if (!const ['held', 'failed'].contains(row.state) || row.fileId != null) {
+    // A file or an asset it already has is never made again: the item is
+    // past the upload and the link, and an album hold is not a retry of them.
+    if (!const ['held', 'failed'].contains(row.state) ||
+        row.fileId != null ||
+        row.assetId != null) {
       return false;
     }
     if (row.state == 'held' && _retryableByKey.contains(row.reason)) {
@@ -1212,7 +1361,8 @@ final class ImportQueue {
     // its `file_id`) is not an unconfirmed create.
     if (row.state != 'held' ||
         !_retryableByKey.contains(row.reason) ||
-        row.fileId != null) {
+        row.fileId != null ||
+        row.assetId != null) {
       throw const ImportItemNotHeld();
     }
     await replaceCreateKey(
@@ -1639,6 +1789,102 @@ final class ImportQueue {
             .getSingleOrNull(),
   );
 
+  /// Why an item is held at the album step for a reason only an
+  /// acknowledgement of the audience can lift.
+  static const audienceReasons = ['audience_unconfirmed', 'audience_changed'];
+
+  /// Why an item is held at the album step because of the album itself.
+  static const albumReasons = [
+    'album_changed',
+    'album_refused',
+    'album_full',
+    ...audienceReasons,
+  ];
+
+  /// The person acknowledged the audience of the batch's album as the list
+  /// showed it ([albumId], [role], [shared]). It records that and nothing else,
+  /// and lifts only the holds that asked for it: an item held because the
+  /// album is gone, unwritable or changed stays held, since the live check
+  /// runs again before every add. Returns how many items it released.
+  Future<int> acknowledgeAudience(
+    String batchId, {
+    required String albumId,
+    required String role,
+    required bool shared,
+    required DateTime now,
+  }) => _tx(() async {
+    await batch(batchId) ?? (throw const ImportUnknownBatch());
+    await (_db.update(
+      _db.importBatches,
+    )..where((b) => b.id.equals(batchId) & _ownBatch(b))).write(
+      ImportBatchesCompanion(
+        albumAck: Value(
+          AudienceAck(
+            albumId: albumId,
+            role: role,
+            shared: shared,
+            at: now,
+          ).encode(),
+        ),
+      ),
+    );
+    return _releaseHeld(batchId, audienceReasons);
+  });
+
+  /// "Choose another album": [changeAlbum] for [albumId] and [role], and every
+  /// item the album step held for the old album (refused, full, changed, or
+  /// waiting for an acknowledgement) now waits for the acknowledgement of the
+  /// new one. Nothing is added until it is given; nothing is uploaded or linked
+  /// again, since the items keep their file and asset.
+  Future<void> chooseAlbum(
+    String batchId, {
+    required String albumId,
+    required String role,
+  }) => _tx(() async {
+    final before = await batch(batchId);
+    await changeAlbum(batchId, albumId: albumId, albumRole: role);
+    if (before?.albumId == albumId) return;
+    for (final item in await items(batchId)) {
+      if (_inAlbumStep(item) &&
+          item.state == 'held' &&
+          albumReasons.contains(item.reason)) {
+        await _update(
+          item.id,
+          const ImportItemsCompanion(reason: Value('audience_unconfirmed')),
+        );
+      }
+    }
+  });
+
+  // Whether the item reached the album step: it has its Files entry, or (an
+  // item the library already held) only its asset.
+  static bool _inAlbumStep(ImportItemRow item) =>
+      item.fileId != null || item.assetId != null;
+
+  Future<int> _releaseHeld(String batchId, List<String> reasons) async {
+    var released = 0;
+    for (final item in await items(batchId)) {
+      if (item.state != 'held' ||
+          !_inAlbumStep(item) ||
+          !reasons.contains(item.reason)) {
+        continue;
+      }
+      await _update(
+        item.id,
+        ImportItemsCompanion(
+          state: Value(
+            item.assetId == null ? 'waiting_asset' : 'adding_to_album',
+          ),
+          reason: const Value(null),
+          attempts: const Value(0),
+          nextAttemptAt: const Value(null),
+        ),
+      );
+      released++;
+    }
+    return released;
+  }
+
   static const _albumStates = ['waiting_asset', 'adding_to_album'];
 
   /// The reason of an item whose asset did not appear within the foreground
@@ -1766,6 +2012,43 @@ final class ImportQueue {
       nextAttemptAt: Value(null),
     ),
   );
+
+  /// The claim that decides to send the add, in one transaction, right before
+  /// the request: it is [claimAlbumStep] and, on top of it, the item is still
+  /// `adding_to_album` for [assetId] and shows what the step saw ([at]), and
+  /// the batch still shows exactly the [consent] the verdict was made for, with
+  /// an acknowledgement for this album and role that is dated plausibly. Any
+  /// difference answers `stale`: nothing is sent for a consent that changed
+  /// while the list was read.
+  Future<AlbumClaim> claimAlbumAdd(
+    String itemId, {
+    required AlbumIdentity identity,
+    required AlbumConsent consent,
+    required AlbumSnapshot at,
+    required String assetId,
+    required DateTime now,
+  }) => _tx(() async {
+    final claim = await claimAlbumStep(itemId, identity: identity, now: now);
+    if (claim.kind != SendClaimKind.go) return claim;
+    final row = claim.item!;
+    final owner = await batch(row.batchId);
+    final ack = AudienceAck.parse(owner?.albumAck);
+    if (owner == null ||
+        AlbumConsent.of(owner) != consent ||
+        row.state != 'adding_to_album' ||
+        row.assetId != assetId ||
+        !at.matches(row) ||
+        ack == null ||
+        ack.albumId != owner.albumId ||
+        ack.role != owner.albumRole ||
+        !ack.plausible(
+          now,
+          DateTime.fromMillisecondsSinceEpoch(owner.createdAt, isUtc: true),
+        )) {
+      return const AlbumClaim._(SendClaimKind.stale);
+    }
+    return claim;
+  });
 
   /// Ends the album step of [itemId] without an add, keeping the library file
   /// (`file_id` and `asset_id` stay): `held` for the person's decision, or
