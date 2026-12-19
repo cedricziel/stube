@@ -1,11 +1,31 @@
 import 'dart:async';
 import 'dart:collection';
+import 'dart:math';
 
 import 'package:http/http.dart' as http;
 import 'package:stube_api/stube_api.dart';
 
 import 'account_session_auth_handler.dart';
 import 'account_sessions.dart';
+
+/// One named creation attempt. Keep this instance across lost responses.
+final class AlbumCreation {
+  /// Starts an independent creation, even if another album has this title.
+  AlbumCreation(this.title);
+
+  /// The exact title sent with every attempt.
+  final String title;
+
+  final String _key = _newKey();
+
+  static String _newKey() {
+    final random = Random.secure();
+    return List.generate(
+      16,
+      (_) => random.nextInt(256).toRadixString(16).padLeft(2, '0'),
+    ).join();
+  }
+}
 
 /// Outcome for the single photo submitted to an album.
 enum AlbumAddResult {
@@ -202,6 +222,27 @@ class OwnerAlbumContentsClient {
       throw StateError('Expected the requested owned album');
     }
     return (title: album.title, revision: album.revision);
+  }
+
+  /// Creates an owned album and returns the verified global ID for adding photos.
+  Future<String> createAlbum(AlbumCreation creation) async {
+    await _prepareRequest();
+    // The generated createAlbum method doesn't expose a caller-supplied key.
+    final album = await _client(transport: _guardedTransport(isCurrent))
+        .post<PhotosAlbum>(
+          '/api/photos/v1/albums',
+          body: PhotosNewAlbum(title: creation.title).toJson(),
+          idempotencyKey: creation._key,
+          decode: (json) => PhotosAlbum.fromJson(json as Map<String, dynamic>),
+        );
+    _checkCurrent();
+    final id = _localId(album.id, 'album');
+    if (album.id != 'stube:photos:album:$id' ||
+        album.role != 'owner' ||
+        album.title != creation.title) {
+      throw const FormatException('Unexpected created album');
+    }
+    return album.id;
   }
 
   /// Adds one existing photo and checks its individual result before confirming.

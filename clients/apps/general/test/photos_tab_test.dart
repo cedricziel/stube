@@ -678,10 +678,101 @@ void main() {
     await tester.tap(find.byTooltip('Add to album'));
     await idle(tester);
     expect(server.albumFilter, 'owned');
-    expect(find.text('Hillside'), findsOneWidget);
+    expect(
+      find.text(server.emptyAlbums ? 'No albums yet' : 'Hillside'),
+      findsOneWidget,
+    );
     expect(find.byTooltip('Rename Hillside'), findsNothing);
     expect(server.additions, isEmpty);
   }
+
+  Future<void> startAlbum(WidgetTester tester) async {
+    await pickAlbum(tester);
+    await tester.tap(find.text('New album'));
+    await idle(tester);
+    await tester.enterText(find.byType(TextField), '  Summer  ');
+    await tester.pump();
+    expect(server.creates, isEmpty);
+  }
+
+  testWidgets('create_album_from_still', (tester) async {
+    server.emptyAlbums = true;
+    await startAlbum(tester);
+    await tester.tap(find.text('Create and add'));
+    await tester.tap(find.text('Create and add'));
+    await idle(tester);
+    expect(server.creates.single.body, {'title': 'Summer'});
+    expect(server.creates.single.key, isNotEmpty);
+    expect(server.additions.single.body, {
+      'assets': [photosAsset],
+    });
+    expect(server.count('/api/photos/v1/albums/$newAlbumUuid/assets'), 1);
+    expect(find.text('Added to Summer'), findsOneWidget);
+    await tester.tap(find.text('Done'));
+    await idle(tester);
+    expect(find.text('Summer'), findsOneWidget);
+  });
+
+  testWidgets('album_create_retry_creates_one', (tester) async {
+    await startAlbum(tester);
+    server.lostCreates = 2;
+    await tester.tap(find.text('Create and add'));
+    await idle(tester);
+    expect(server.additions, isEmpty);
+    expect(server.creates, hasLength(2));
+    await tester.tap(find.text('Retry'));
+    await idle(tester);
+    expect(server.creates, hasLength(3));
+    expect(server.creates.map((r) => r.key).toSet().single, isNotEmpty);
+    expect(server.additions, hasLength(1));
+    expect(find.text('Added to Summer'), findsOneWidget);
+  });
+
+  testWidgets('album_create_retry_only_adds', (tester) async {
+    await startAlbum(tester);
+    server.skipAddition = 'forbidden';
+    await tester.tap(find.text('Create and add'));
+    await idle(tester);
+    expect(find.textContaining('Created Summer'), findsOneWidget);
+    expect(find.text('Added to Summer'), findsNothing);
+    server.skipAddition = null;
+    await tester.tap(find.text('Retry'));
+    await idle(tester);
+    expect(server.creates, hasLength(1));
+    expect(server.count('/api/photos/v1/albums/$newAlbumUuid/assets'), 2);
+    expect(find.text('Added to Summer'), findsOneWidget);
+  });
+
+  testWidgets('album_create_denied', (tester) async {
+    await startAlbum(tester);
+    server.createStatus = 403;
+    await tester.tap(find.text('Create and add'));
+    await idle(tester);
+    expect(find.text('problem'), findsOneWidget);
+    expect(server.additions, isEmpty);
+  });
+
+  testWidgets('album_create_cancel', (tester) async {
+    await startAlbum(tester);
+    await tester.tap(find.text('Cancel'));
+    await idle(tester);
+    expect(server.creates, isEmpty);
+    expect(server.additions, isEmpty);
+    expect(find.text('Hillside'), findsOneWidget);
+  });
+
+  testWidgets('retiring_photos_discards_late_create', (tester) async {
+    await startAlbum(tester);
+    server.holdCreate = Completer<void>();
+    await tester.tap(find.text('Create and add'));
+    await idle(tester);
+    expect(server.creates, hasLength(1));
+    await turnOffPhotos(tester);
+    server.holdCreate!.complete();
+    await idle(tester);
+    expect(server.additions, isEmpty);
+    expect(find.text('Added to Summer'), findsNothing);
+  });
 
   testWidgets('add_to_album_posts_once', (tester) async {
     await pickAlbum(tester);

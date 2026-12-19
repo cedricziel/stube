@@ -229,8 +229,15 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection> {
 
   String? _addingTo;
 
-  Future<void> _add(PhotosAlbumSummary album) async {
-    if (_busy || _remaining != null || album.role != 'owner') return;
+  bool _creating = false;
+  AlbumCreation? _creation;
+  String? _createdId;
+  bool _added = false;
+
+  Future<void> _add([PhotosAlbumSummary? album]) async {
+    if (_busy || _remaining != null || _added) return;
+    if (album == null ? !_creating : album.role != 'owner') return;
+    final title = album?.title ?? _name.text.trim();
     final session = widget.session;
     final asset = widget.addAssetId!;
     final generation = ++_generation;
@@ -239,19 +246,31 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection> {
     setState(() {
       _busy = true;
       _notice = null;
-      _addingTo = album.id;
+      _addingTo = album?.id;
     });
     try {
-      final result = await OwnerAlbumContentsClient(
+      final client = OwnerAlbumContentsClient(
         session: session,
         httpClient: widget.httpClient,
         isCurrent: current,
         onAuthenticationFailure: widget.onAuthenticationFailure,
-      ).addPhotoToAlbum(album.id, asset);
+      );
+      if (album == null && _createdId == null) {
+        if (_creation?.title != title) _creation = AlbumCreation(title);
+        _needsRefresh = true;
+        final id = await client.createAlbum(_creation!);
+        if (!current()) return;
+        _createdId = id;
+      }
+      final result = await client.addPhotoToAlbum(
+        album?.id ?? _createdId!,
+        asset,
+      );
       if (!current()) return;
+      _added = _creating && result != AlbumAddResult.unavailable;
       _notice = switch (result) {
-        AlbumAddResult.added => 'Added to ${album.title}',
-        AlbumAddResult.alreadyPresent => 'Already in ${album.title}',
+        AlbumAddResult.added => 'Added to $title',
+        AlbumAddResult.alreadyPresent => 'Already in $title',
         AlbumAddResult.unavailable => 'Could not add this photo.',
       };
     } on Object catch (error) {
@@ -262,7 +281,19 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection> {
         widget.onRetryAfter(session, _now.add(delay));
         _watchDeadline();
       }
-      _notice = problem?.title ?? 'Could not add this photo.';
+      if (_creating && _createdId == null) {
+        if (problem != null &&
+            problem.status >= 400 &&
+            problem.status < 500 &&
+            problem.status != 409) {
+          _creation = null;
+        }
+        _notice =
+            problem?.title ??
+            'Could not confirm album creation. Retry with the same name.';
+      } else {
+        _notice = problem?.title ?? 'Could not add this photo.';
+      }
     } finally {
       if (current()) setState(() => _busy = false);
     }
@@ -270,6 +301,11 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection> {
 
   void _closeEditor() {
     setState(() {
+      _creating = false;
+      _createdId = null;
+      _creation = null;
+      _added = false;
+      _addingTo = null;
       _editing = null;
       _name.clear();
       _notice = null;
@@ -342,7 +378,7 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection> {
     }
   }
 
-  Widget _editor(String id) {
+  Widget _editor(String? id) {
     final title = _name.text.trim();
     final invalid = title.isEmpty || title.runes.length > 200;
     final enabled = !_busy && _remaining == null;
@@ -354,39 +390,64 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection> {
         spacing: tokens.space3,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Text('Rename album', style: theme.textTheme.titleLarge),
+          Text(
+            _creating ? 'New album' : 'Rename album',
+            style: theme.textTheme.titleLarge,
+          ),
           if (_busy)
             StubeLoading(
-              label: _original == null ? 'Loading album' : 'Saving album',
+              label: _creating
+                  ? (_createdId == null
+                        ? 'Creating album and adding photo'
+                        : 'Adding photo')
+                  : _original == null
+                  ? 'Loading album'
+                  : 'Saving album',
             ),
           if (_notice != null)
             Semantics(liveRegion: true, child: Text(_notice!)),
-          if (_original != null)
+          if (_createdId != null && !_added && !_busy)
+            Text(
+              'Created ${_name.text.trim()}. Retry to add the photo to this album.',
+            ),
+          if ((_creating && _createdId == null) || _original != null)
             TextField(
               controller: _name,
               enabled: enabled,
-              onChanged: (_) => setState(() {}),
+              onChanged: (_) => setState(() {
+                if (_creating) _notice = null;
+              }),
               decoration: InputDecoration(
                 labelText: 'Album name',
-                errorText: invalid ? 'Use 1 to 200 characters.' : null,
+                errorText: invalid && (!_creating || _name.text.isNotEmpty)
+                    ? 'Use 1 to 200 characters.'
+                    : null,
               ),
             ),
           Wrap(
             children: [
               TextButton(
-                onPressed: _busy && _original != null ? null : _closeEditor,
-                child: const Text('Cancel'),
+                onPressed: _busy && (_creating || _original != null)
+                    ? null
+                    : _closeEditor,
+                child: Text(_createdId == null ? 'Cancel' : 'Done'),
               ),
-              if (_original != null)
+              if (_creating) ...[
+                if (!_added)
+                  TextButton(
+                    onPressed: enabled && !invalid ? () => _add() : null,
+                    child: Text(_notice == null ? 'Create and add' : 'Retry'),
+                  ),
+              ] else if (_original != null)
                 TextButton(
                   onPressed: enabled && !invalid && title != _original!.title
-                      ? () => _edit(id, save: true)
+                      ? () => _edit(id!, save: true)
                       : null,
                   child: const Text('Save'),
                 )
               else if (!_busy)
                 TextButton(
-                  onPressed: enabled ? () => _edit(id) : null,
+                  onPressed: enabled ? () => _edit(id!) : null,
                   child: const Text('Retry'),
                 ),
             ],
@@ -415,7 +476,7 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection> {
   @override
   Widget build(BuildContext context) {
     final editing = _editing;
-    if (editing != null) return _editor(editing);
+    if (_creating || editing != null) return _editor(editing);
     final openAlbum = _openAlbum;
     if (openAlbum != null) {
       return OwnerAlbumContentsView(
@@ -476,6 +537,18 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection> {
       children: [
         if (_loading) const StubeLoading(label: 'Refreshing albums'),
         if (_loadingMore) const StubeLoading(label: 'Loading more albums'),
+        if (widget.addAssetId != null && error == null)
+          TextButton.icon(
+            onPressed: _loading || _loadingMore || _busy || remaining != null
+                ? null
+                : () => setState(() {
+                    _creating = true;
+                    _notice = null;
+                    _addingTo = null;
+                  }),
+            icon: const Icon(Icons.add),
+            label: const Text('New album'),
+          ),
         _refreshButton(error),
         if (_albums.isEmpty)
           const StubeEmptyState(

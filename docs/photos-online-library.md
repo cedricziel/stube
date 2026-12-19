@@ -96,6 +96,8 @@ There is no share link, selection, video playback or next and previous photo acr
 
 Open a photo in the library and choose **Add to album**. Tap **Add** beside an album you own. If the photo already belongs to that album, you’ll see **Already in** followed by its name. Use **Back** to return to the photo.
 
+To start an album with that photo, choose **New album**, enter a name and tap **Create and add**. If the connection drops, keep the same name and tap **Retry** in the open editor. Once the app confirms it created the album, **Retry** only adds the photo. Tap **Done** to return to the album list.
+
 To take a photo out of an album you own, open it from **Albums**, choose **Remove from album**, check the album name and tap **Remove**. A motion photo’s paired clip leaves the album too. Both stay in your library.
 
 To rename an album you own, open **Albums**, choose **Load albums** and tap the pencil beside its name. Enter a name of up to 200 characters and choose **Save**. If someone changed the album while you were editing, Photos shows its latest name. Review it before trying again.
