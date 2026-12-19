@@ -3,7 +3,7 @@ import 'package:stube_api/stube_api.dart';
 
 /// The web contract version the native contract mirrors (`@stube/sdk`'s
 /// `CONTRACT_VERSION`); the app reports it as `NativeModuleContext.contractVersion`.
-const String webContractVersion = '1.2.0';
+const String webContractVersion = '1.3.0';
 
 /// Stops a subscription or releases a registration.
 typedef Unsubscribe = void Function();
