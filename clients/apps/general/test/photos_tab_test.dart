@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:general/modules/module_shell.dart';
 import 'package:general/modules/native_module_mount.dart';
@@ -253,6 +254,18 @@ void main() {
     expect(find.text('Still preview'), findsOneWidget);
     expect(server.count('$assetPath/thumbnail/preview'), 1);
     expect(server.count('$assetPath/original'), 0);
+  });
+
+  testWidgets('photo_info_keyboard_back_restores_opener_focus', (tester) async {
+    await photoInfo(tester);
+    await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await idle(tester);
+    final opener = tester.widget<IconButton>(
+      find.widgetWithIcon(IconButton, Icons.info_outline),
+    );
+    expect(opener.focusNode!.hasPrimaryFocus, isTrue);
   });
 
   testWidgets('photo_info_denied', (tester) async {

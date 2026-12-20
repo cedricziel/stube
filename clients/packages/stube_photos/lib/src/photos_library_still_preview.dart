@@ -706,6 +706,16 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
     _infoProblem = null;
   }
 
+  void _closeInfo() {
+    final generation = _generation;
+    setState(_clearInfo);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (_isCurrent(generation) && _infoFocus.context != null) {
+        _infoFocus.requestFocus();
+      }
+    });
+  }
+
   Future<void> _readInfo() async {
     final generation = _generation;
     if (!_isCurrent(generation)) return;
@@ -1076,11 +1086,7 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
     final order = canRender ? _shownOrder(widget.order) : null;
     final showImage = canRender && !_loading && _image != null;
     if (showImage && _infoRequest != null) {
-      return _panel(
-        'Photo info',
-        () => setState(_clearInfo),
-        _infoPanel(context),
-      );
+      return _panel('Photo info', _closeInfo, _infoPanel(context));
     }
     if (showImage && _choosingAlbum) return _albumPicker();
     final showReset = showImage && _zoomed;
