@@ -843,6 +843,72 @@ void main() {
       },
     );
 
+    group('a name that is taken', () {
+      late Completer<void> reached;
+      late Completer<void> go;
+
+      List<FilesSeen> renames() => [
+        for (final r in files.requests('POST', '/api/files/v1/files'))
+          if (r.body!['on_conflict'] == 'rename') r,
+      ];
+
+      setUp(() async {
+        await bare.bindRootFolder('dev-1', chosen.id);
+        files.claimed.add(request.blake3);
+        // Another content under the name asked for: the link has to be made again as a rename.
+        files.addFile('IMG_1.jpg', _hashOf(_bytes(2)), parent: deviceFolder.id);
+        reached = Completer<void>();
+        go = Completer<void>();
+        files.before = (s) async {
+          if (s.method == 'GET' &&
+              RegExp(r'^/api/files/v1/nodes/[0-9a-f-]{36}$').hasMatch(s.path) &&
+              !reached.isCompleted) {
+            reached.complete();
+            await go.future;
+          }
+        };
+      });
+
+      test('still bound, it is renamed around', () async {
+        final linking = target(
+          folder: chosen.id,
+          household: _home,
+        ).link(request);
+        await reached.future;
+        go.complete();
+        final result = await linking;
+
+        expect(result, isA<Linked>());
+        expect((result as Linked).fileName, 'IMG_1 (1).jpg');
+        expect(renames(), hasLength(1));
+      });
+
+      test(
+        'rebound while the sibling is read, nothing is renamed or made',
+        () async {
+          final other = files.addFolder('Tablet', parent: photosFolder.id);
+
+          final linking = target(
+            folder: chosen.id,
+            household: _home,
+          ).link(request);
+          await reached.future;
+          await bare.replaceRootFolder(
+            'dev-1',
+            other.id,
+            expectedOld: chosen.id,
+          );
+          go.complete();
+          final result = await linking;
+
+          expect((result as LinkPaused).reason, 'folder-changed');
+          expect(renames(), isEmpty, reason: 'only plain attempts were made');
+          expect(files.filesIn(other.id), isEmpty);
+          expect(files.requests('POST', '/api/files/v1/folders'), isEmpty);
+        },
+      );
+    });
+
     test(
       'an ordinary target still makes the folder of an unbound device',
       () async {

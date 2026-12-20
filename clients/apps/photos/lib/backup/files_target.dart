@@ -131,8 +131,6 @@ final class FilesTarget implements BackupLinker {
     try {
       final folder = await _folder();
       await _requirePrivate(folder);
-      // The privacy check asked Files; the binding may have moved meanwhile.
-      if (pinnedFolder != null) await _pinnedDevice();
       return await _create(request, folder);
     } on _Blocked catch (blocked) {
       return LinkPaused(blocked.reason);
@@ -465,6 +463,10 @@ final class FilesTarget implements BackupLinker {
     String folder,
     String onConflict,
   ) async {
+    // Every write of a file starts here, the plain attempt and the rename after a taken name
+    // alike: what Files was asked before (the privacy check, the sibling) took time, and the
+    // binding may have moved meanwhile.
+    if (pinnedFolder != null) await _pinnedDevice();
     final modifiedAt = request.modifiedAt.toUtc();
     final item = await files.createFile(
       parent: folder,
