@@ -43,6 +43,7 @@ void main() {
   late List<ExistingFolderChoice> chosen;
   late int skipped;
   var scope = _alex;
+  var session = Object();
 
   Future<ExistingDeviceFolders> held(AccountScope s) {
     asked.add(s);
@@ -57,6 +58,7 @@ void main() {
         home: Scaffold(
           body: PhotosExistingFolderChoice(
             scope: scope,
+            session: session,
             find: find ?? held,
             onChosen: chosen.add,
             onSkip: () => skipped++,
@@ -83,6 +85,7 @@ void main() {
     chosen = [];
     skipped = 0;
     scope = _alex;
+    session = Object();
   });
 
   testWidgets('existing_device_folder_offered', (tester) async {
@@ -228,6 +231,138 @@ void main() {
 
       expect(find.textContaining('could not be checked'), findsOneWidget);
       expect(find.textContaining('No earlier backup'), findsNothing);
+    });
+  });
+
+  group('the words are about candidates, not proven backups', () {
+    testWidgets('the offer says what the folders are, not what they hold', (
+      tester,
+    ) async {
+      await open(tester, const DeviceFoldersFound([_anna]));
+
+      expect(find.textContaining('could be earlier backups'), findsOneWidget);
+      expect(find.textContaining('already holds backups'), findsNothing);
+      expect(find.textContaining('other phones'), findsNothing);
+    });
+
+    testWidgets('none is said of folders', (tester) async {
+      await open(tester, const DeviceFoldersFound([]));
+
+      expect(find.textContaining('No earlier backup folder'), findsOneWidget);
+    });
+  });
+
+  group('a folder that changed while it was checked', () {
+    testWidgets('is said and can be looked for again, or a new backup made', (
+      tester,
+    ) async {
+      await open(
+        tester,
+        const DeviceFoldersUnknown(DeviceFoldersProblem.changed),
+      );
+
+      expect(find.textContaining('changed while'), findsOneWidget);
+      expect(find.textContaining('No earlier backup'), findsNothing);
+      expect(_retry, findsOneWidget);
+      expect(_new, findsOneWidget);
+      expect(find.textContaining('Continue backup of'), findsNothing);
+
+      await tester.tap(_retry);
+      await tester.pump();
+      expect(asked, hasLength(2));
+    });
+  });
+
+  group('the session behind the screen', () {
+    testWidgets('an ordinary rebuild keeps the folders and looks no more', (
+      tester,
+    ) async {
+      await open(tester, const DeviceFoldersFound([_anna]));
+
+      await tester.pumpWidget(screen());
+      await tester.pumpWidget(screen());
+      await tester.pump();
+
+      expect(asked, [_alex]);
+      expect(_continueOf(_anna), findsOneWidget);
+      expect(find.byType(StubeLoading), findsNothing);
+    });
+
+    testWidgets('a new session of the same account starts over at once', (
+      tester,
+    ) async {
+      await open(tester, const DeviceFoldersFound([_anna]));
+
+      session =
+          Object(); // the same scope, signed in again or another household
+      await tester.pumpWidget(screen());
+
+      expect(_continueOf(_anna), findsNothing);
+      expect(find.byType(StubeLoading), findsOneWidget);
+      expect(asked, [_alex, _alex]);
+    });
+
+    testWidgets('a delayed answer of the replaced session is dropped', (
+      tester,
+    ) async {
+      tall(tester);
+      await tester.pumpWidget(screen());
+      session = Object();
+      await tester.pumpWidget(screen());
+
+      replies.first.complete(const DeviceFoldersFound([_anna]));
+      await tester.pump();
+      expect(_continueOf(_anna), findsNothing);
+      expect(find.byType(StubeLoading), findsOneWidget);
+
+      replies.last.complete(const DeviceFoldersFound([_pixel]));
+      await tester.pump();
+      expect(_continueOf(_pixel), findsOneWidget);
+      expect(_continueOf(_anna), findsNothing);
+    });
+
+    testWidgets('an already shown choice cannot be pressed through a callback '
+        'captured before the replacement', (tester) async {
+      await open(tester, const DeviceFoldersFound([_anna]));
+      final staleContinue = tester
+          .widget<OutlinedButton>(_continueOf(_anna))
+          .onPressed!;
+      final staleNew = tester.widget<FilledButton>(_new).onPressed!;
+      final staleSkip = tester.widget<TextButton>(_skip).onPressed!;
+
+      session = Object();
+      await tester.pumpWidget(screen());
+      staleContinue();
+      staleNew();
+      staleSkip();
+      await tester.pump();
+
+      expect(chosen, isEmpty);
+      expect(skipped, 0);
+
+      // The new session's own answer works, and the old callbacks still do not.
+      replies.last.complete(const DeviceFoldersFound([_anna]));
+      await tester.pump();
+      staleContinue();
+      expect(chosen, isEmpty);
+      await tester.tap(_continueOf(_anna));
+      expect(chosen, hasLength(1));
+    });
+
+    testWidgets('a callback captured before a retry is stale too', (
+      tester,
+    ) async {
+      await open(tester, const DeviceFoldersFound([_anna]));
+      final stale = tester
+          .widget<OutlinedButton>(_continueOf(_anna))
+          .onPressed!;
+      // The folders are gone with a new look; a retry exists only in unknown, so an account
+      // change stands for it here.
+      scope = _bea;
+      await tester.pumpWidget(screen());
+      stale();
+
+      expect(chosen, isEmpty);
     });
   });
 

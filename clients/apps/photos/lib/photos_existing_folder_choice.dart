@@ -34,21 +34,24 @@ final class SetUpAsNew extends ExistingFolderChoice {
 /// (mobile-apps 17.2).
 ///
 /// It looks for earlier folders through the injected [find] when it opens (and again after a
-/// retry or an account change), and then only waits for the person: nothing is selected for them,
+/// retry, an account change or a replaced [session]), and then only waits for the person: nothing is selected for them,
 /// each folder has its own "Continue backup of …" button, and "Set up this phone as new" is always
 /// the other way, also when nothing could be found or the look failed. Three answers stay apart:
 /// folders to offer, none (a private home with no device folder, said so), and unknown (said,
 /// with a retry; never shown as none).
 ///
 /// [onChosen] is called once with the person's choice, or [onSkip] once when they leave; whatever
-/// is still out is dropped. An answer of an earlier look, or of a previous [scope], is dropped, and
-/// the folders of a previous look are gone as soon as a new look starts, so a folder with the same
-/// name but another id can never be continued by pressing the old button. The screen binds,
+/// is still out is dropped. An answer of an earlier look, or of a previous [scope] or [session], is
+/// dropped, and the folders of a previous look are gone as soon as a new look starts, so a folder
+/// with the same name but another id can never be continued by pressing the old button. Every
+/// button belongs to the look it was built for: a callback captured before the look was replaced
+/// does nothing. An ordinary rebuild with the same scope and session keeps everything. The screen binds,
 /// registers, writes and uploads nothing.
 class PhotosExistingFolderChoice extends StatefulWidget {
   /// The choice for [scope], over [find].
   const PhotosExistingFolderChoice({
     required this.scope,
+    required this.session,
     required this.find,
     required this.onChosen,
     required this.onSkip,
@@ -57,6 +60,10 @@ class PhotosExistingFolderChoice extends StatefulWidget {
 
   /// The account being set up.
   final AccountScope scope;
+
+  /// The signed-in session the folders are read through, by identity (`==`): the same account
+  /// signed in again, or on another household, is another session. A new value starts over.
+  final Object session;
 
   /// Looks for the account's earlier device folders. Only reads; a thrown error counts as
   /// unknown.
@@ -88,7 +95,7 @@ class _PhotosExistingFolderChoiceState
   @override
   void didUpdateWidget(PhotosExistingFolderChoice old) {
     super.didUpdateWidget(old);
-    if (old.scope != widget.scope) {
+    if (old.scope != widget.scope || old.session != widget.session) {
       _done = false;
       _look();
     }
@@ -117,15 +124,17 @@ class _PhotosExistingFolderChoiceState
     setState(_look);
   }
 
-  void _choose(ExistingFolderChoice choice) {
-    if (_done) return;
+  // The [look] a button was built for: a press of one built for an earlier look, or of an
+  // earlier session, is ignored.
+  void _choose(ExistingFolderChoice choice, int look) {
+    if (_done || look != _epoch) return;
     _done = true;
     _epoch++;
     widget.onChosen(choice);
   }
 
-  void _skip() {
-    if (_done) return;
+  void _skip(int look) {
+    if (_done || look != _epoch) return;
     _done = true;
     _epoch++;
     widget.onSkip();
@@ -135,14 +144,15 @@ class _PhotosExistingFolderChoiceState
   Widget build(BuildContext context) {
     final tokens = Theme.of(context).extension<StubeTokens>()!;
     final text = Theme.of(context).textTheme;
+    final look = _epoch;
     final skip = TextButton(
       key: const ValueKey('photos-existing-folder-skip'),
-      onPressed: _skip,
+      onPressed: () => _skip(look),
       child: const Text('Skip for now'),
     );
     Widget asNew({bool primary = true}) {
       const key = ValueKey('photos-existing-folder-new');
-      void press() => _choose(const SetUpAsNew());
+      void press() => _choose(const SetUpAsNew(), look);
       const label = Text('Set up this phone as new');
       return primary
           ? FilledButton(key: key, onPressed: press, child: label)
@@ -171,7 +181,7 @@ class _PhotosExistingFolderChoiceState
         StubeActionPage(
           body: StubeMessageBlock.info(
             message: withheld == 0
-                ? 'No earlier backup was found in your Photos folder.'
+                ? 'No earlier backup folder was found in your Photos folder.'
                 : '${_others(withheld)} in your Photos folder cannot be '
                       'continued: ${withheld == 1 ? 'it is' : 'they are'} shared, '
                       'or could not be checked.',
@@ -185,15 +195,15 @@ class _PhotosExistingFolderChoiceState
             Text('Continue an earlier backup?', style: text.headlineSmall),
             SizedBox(height: tokens.space4),
             const Text(
-              'Your server already holds backups of other phones. If you are '
-              'setting one of them up again, you can continue it. Nothing is '
-              'chosen for you.',
+              'These folders in your Photos folder could be earlier backups, '
+              'of this phone or of another. If one is a backup of this phone, '
+              'you can continue it. Nothing is chosen for you.',
             ),
             for (final folder in folders) ...<Widget>[
               SizedBox(height: tokens.space4),
               OutlinedButton(
                 key: ValueKey('photos-existing-folder-continue-${folder.id}'),
-                onPressed: () => _choose(ContinueExistingFolder(folder)),
+                onPressed: () => _choose(ContinueExistingFolder(folder), look),
                 child: Text('Continue backup of ${folder.name}'),
               ),
             ],
@@ -227,6 +237,9 @@ String _unknownWords(DeviceFoldersProblem problem) => switch (problem) {
         'as new.',
   DeviceFoldersProblem.sessionChanged =>
     'Your account changed while looking for earlier backups. Try again.',
+  DeviceFoldersProblem.changed =>
+    'A folder changed while it was being checked. Try again, or set this '
+        'phone up as new.',
   DeviceFoldersProblem.unverified =>
     'Earlier backups could not be checked. Try again, or set this phone up '
         'as new.',
