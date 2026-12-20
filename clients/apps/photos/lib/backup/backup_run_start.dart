@@ -1,0 +1,313 @@
+import 'dart:async';
+
+import 'package:http/http.dart' as http;
+import 'package:stube_core/stube_core.dart';
+
+import 'backup_enrollment.dart';
+import 'backup_ledger.dart';
+import 'backup_policy.dart';
+import 'backup_registration.dart';
+import 'foreground_backup.dart';
+import 'foreground_run.dart';
+import 'ledger_file.dart';
+import 'library_source.dart';
+import 'run_progress.dart';
+import 'staging_space.dart';
+
+/// Why a run was not prepared. A refusal happens before the library, Files, an upload, the
+/// staging folder or a run was touched (what it did do is the household question and, once the
+/// earlier checks passed, the opening of the existing ledger; see [BackupRunStart]), and it
+/// carries no name, path, id or server message.
+enum BackupRunRefusal {
+  /// The signed-in session ended (a sign-out, another account, a server switch).
+  sessionEnded,
+
+  /// There is no setup record: the device was never set up here for this account.
+  setupMissing,
+
+  /// The setup was started and not finished; it is continued by registering again.
+  setupUnfinished,
+
+  /// The setup record is not one this build wrote for this account and server.
+  setupUnreadable,
+
+  /// The household cannot be told: the session is bound to none, or the server did not name one.
+  householdUnknown,
+
+  /// The household of the setup, the ledger device, the session and the server do not agree.
+  householdChanged,
+
+  /// The setup has no device in a ledger of this account.
+  enrollmentMissing,
+
+  /// The ledger cannot give one device of this account (several, another account's, unreadable).
+  enrollmentUnresolved,
+
+  /// The setup record names another device than the ledger's.
+  deviceMismatch,
+
+  /// The ledger's device has no private folder in Files, though its setup is complete.
+  folderMissing,
+}
+
+/// A run that was not prepared.
+final class BackupRunRefused implements Exception {
+  /// Refused for [refusal].
+  const BackupRunRefused(this.refusal);
+
+  /// Why.
+  final BackupRunRefusal refusal;
+
+  @override
+  String toString() => 'BackupRunRefused(${refusal.name})';
+}
+
+/// A prepared run and the ledger it holds open: [close] when it is over, unused included.
+final class PreparedBackup {
+  /// [backup] over a ledger that [release] closes.
+  PreparedBackup({required this.backup, required this.release});
+
+  /// The foreground backup, with the confirmed policy and start day captured.
+  final ForegroundBackup backup;
+
+  /// Closes the ledger; [close] calls it once.
+  final Future<void> Function() release;
+
+  Future<void>? _closing;
+
+  /// Releases the ledger; safe to call again.
+  Future<void> close() => _closing ??= release();
+}
+
+/// Prepares the run of the device registration set up (mobile-apps 17.1): what the person
+/// confirmed, kept in the account's durable folder, is what the run is given.
+///
+/// **Everything must agree before anything happens.** The setup record must be there, finished,
+/// readable and of this account and server (`readBackupSetup`); its device must be the one device
+/// of the account's ledger on this phone and have its private folder; and the household of the
+/// record, the ledger's device, the session and the server (asked through [currentHousehold]) must
+/// be the same, none of them blank. Any other answer is a [BackupRunRefused] before the library
+/// was asked, a request went to Files or an upload, the staging folder or a run row was made, and
+/// before anything of the account was created (not even its folder). Two things are done on the
+/// way and are not undone by a refusal: the server is asked which household the account is
+/// bound to (one read request through [currentHousehold]), and, once the record and that answer
+/// agree, the existing ledger is opened, which may upgrade an older schema in place or roll back
+/// SQLite's journal (see `openExistingBackupLedger`); it is never created. The checks that need no
+/// ledger come first, so a refusal that does not depend on it never opens it.
+///
+/// **Captured once.** The policy and start day are read from the record while preparing and
+/// handed to [ForegroundBackup] as they were; a record changed afterwards counts from the next
+/// preparation.
+///
+/// **The session is guarded across every await.** [isCurrent] and [sessionEnded] are checked after
+/// each step; a ledger opened by then is closed again before the refusal is thrown.
+///
+/// It starts nothing by itself: [prepare] only builds, [run] builds, runs once and releases the
+/// ledger. Who calls it, and when, is the caller's.
+final class BackupRunStart {
+  /// A start for [session]. [directories] gives the account's durable folder; [currentHousehold]
+  /// asks the server which household the account's token is bound to; [openLedger] opens the
+  /// existing ledger (it must never create one). The rest is handed to [ForegroundBackup].
+  BackupRunStart({
+    required this.session,
+    required this.directories,
+    required this.source,
+    required this.conditions,
+    required this.isCurrent,
+    required this.sessionEnded,
+    required this.onAuthenticationFailure,
+    required this.httpClient,
+    required this.uploadClient,
+    required this.currentHousehold,
+    this.openLedger = openExistingBackupLedger,
+    this.stagingSpace = const MethodChannelStagingSpaceBridge(),
+    this.clock,
+    this.sleep,
+  });
+
+  /// The signed-in account.
+  final AccountSession session;
+
+  /// The app's account folders.
+  final AccountDirectories directories;
+
+  /// The phone's library.
+  final LibrarySource source;
+
+  /// The network, battery and power state now.
+  final Future<DeviceConditions> Function() conditions;
+
+  /// Whether [session] is still the active one.
+  final bool Function() isCurrent;
+
+  /// Completes, or fails, when [session] stops being the active one.
+  final Future<void> sessionEnded;
+
+  /// Ends the account after the server confirmed it no longer accepts the session.
+  final Future<void> Function(AccountSession session) onAuthenticationFailure;
+
+  /// The transport of the Files and sharing calls.
+  final http.Client httpClient;
+
+  /// The transport of the uploads.
+  final http.Client uploadClient;
+
+  /// The id of the household the account is bound to now (`currentHouseholdReader`), or `null`.
+  final Future<String?> Function() currentHousehold;
+
+  /// Opens the existing ledger of the account.
+  final OpenBackupLedger openLedger;
+
+  /// The free space of the staging volume.
+  final StagingSpaceBridge stagingSpace;
+
+  /// A clock for the run, for tests.
+  final DateTime Function()? clock;
+
+  /// How the run waits, for tests.
+  final Future<void> Function(Duration)? sleep;
+
+  /// Checks everything and builds the run, or throws [BackupRunRefused]. The caller closes the
+  /// result.
+  Future<PreparedBackup> prepare() async {
+    var over = false;
+    unawaited(
+      sessionEnded.then((_) => over = true, onError: (Object _) => over = true),
+    );
+    void requireActive() {
+      if (over || !isCurrent()) {
+        throw const BackupRunRefused(BackupRunRefusal.sessionEnded);
+      }
+    }
+
+    requireActive();
+    final record = session.record;
+    final scope = backupScopeFor(record.server, record.accountId);
+    final bound = record.household;
+    if (bound == null || bound.trim().isEmpty) {
+      throw const BackupRunRefused(BackupRunRefusal.householdUnknown);
+    }
+
+    final durable = directories.durableFor(record.server, record.accountId);
+    final BackupSetup? setup;
+    try {
+      setup = await readBackupSetup(durable, scope);
+    } on BackupSetupUnreadable {
+      throw const BackupRunRefused(BackupRunRefusal.setupUnreadable);
+    }
+    requireActive();
+    if (setup == null) {
+      throw const BackupRunRefused(BackupRunRefusal.setupMissing);
+    }
+    if (setup.state != BackupSetupState.complete) {
+      throw const BackupRunRefused(BackupRunRefusal.setupUnfinished);
+    }
+
+    final String? served;
+    try {
+      served = await currentHousehold();
+    } on Exception {
+      requireActive();
+      throw const BackupRunRefused(BackupRunRefusal.householdUnknown);
+    }
+    requireActive();
+    if (served == null || served.trim().isEmpty) {
+      throw const BackupRunRefused(BackupRunRefusal.householdUnknown);
+    }
+    if (served != bound || served != setup.household) {
+      throw const BackupRunRefused(BackupRunRefusal.householdChanged);
+    }
+
+    // Only an enrolled ledger is ours to close: the resolution already closed every other one.
+    BackupLedger? owned;
+    try {
+      final enrollment = await resolveBackupEnrollment(
+        durable: durable,
+        scope: scope,
+        openLedger: openLedger,
+      );
+      if (enrollment is BackupEnrolled) owned = enrollment.ledger;
+      // A lost session wins over any answer, a refusal included.
+      requireActive();
+      switch (enrollment) {
+        case BackupNotEnrolled():
+          throw const BackupRunRefused(BackupRunRefusal.enrollmentMissing);
+        case BackupEnrollmentUnresolved():
+          throw const BackupRunRefused(BackupRunRefusal.enrollmentUnresolved);
+        case BackupEnrolled():
+          if (enrollment.deviceId != setup.deviceId) {
+            throw const BackupRunRefused(BackupRunRefusal.deviceMismatch);
+          }
+          // Read again, because the household and the folder are the row's: the ledger may
+          // have changed since the enrollment saw it, and it must still be exactly this device.
+          final List<DeviceRow> rows;
+          try {
+            rows = await enrollment.ledger.devices();
+          } on Object {
+            requireActive();
+            throw const BackupRunRefused(BackupRunRefusal.enrollmentUnresolved);
+          }
+          requireActive();
+          if (rows.length != 1 || rows.single.id != enrollment.deviceId) {
+            throw const BackupRunRefused(BackupRunRefusal.enrollmentUnresolved);
+          }
+          final row = rows.single;
+          if (row.household.trim().isEmpty || row.household != served) {
+            throw const BackupRunRefused(BackupRunRefusal.householdChanged);
+          }
+          final folder = row.rootFolderId;
+          if (folder == null || folder.trim().isEmpty) {
+            throw const BackupRunRefused(BackupRunRefusal.folderMissing);
+          }
+          final ledger = enrollment.ledger;
+          final backup = ForegroundBackup(
+            session: session,
+            enrolled: enrollment,
+            directories: directories,
+            source: source,
+            conditions: conditions,
+            policy: () => setup!.policy,
+            since: () => setup!.since,
+            isCurrent: isCurrent,
+            sessionEnded: sessionEnded,
+            onAuthenticationFailure: onAuthenticationFailure,
+            httpClient: httpClient,
+            uploadClient: uploadClient,
+            stagingSpace: stagingSpace,
+            clock: clock,
+            sleep: sleep,
+          );
+          return PreparedBackup(backup: backup, release: ledger.close);
+      }
+    } on Object {
+      final ledger = owned;
+      if (ledger != null) {
+        try {
+          await ledger.close();
+        } on Object {
+          // The refusal is the outcome to report.
+        }
+      }
+      rethrow;
+    }
+  }
+
+  /// Prepares, runs once and releases the ledger, whatever happens. Throws [BackupRunRefused]
+  /// before anything is done; the rest is what [ForegroundBackup.run] returns or throws.
+  Future<ForegroundRunResult> run({
+    RunOrigin origin = RunOrigin.explicit,
+    RunObserver? observer,
+    Future<void>? cancel,
+  }) async {
+    final prepared = await prepare();
+    try {
+      return await prepared.backup.run(
+        origin: origin,
+        observer: observer,
+        cancel: cancel,
+      );
+    } finally {
+      await prepared.close();
+    }
+  }
+}

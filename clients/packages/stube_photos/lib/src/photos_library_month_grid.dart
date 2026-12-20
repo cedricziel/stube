@@ -670,9 +670,11 @@ class _PhotosLibraryTileState extends State<_PhotosLibraryTile> {
           key: ValueKey('photos-library-item-${item.id}'),
           label: open == null
               ? caption
-              : widget.selected == null
-              ? 'Open photo, $caption'
-              : 'Select photo, $caption',
+              : switch (widget.selected) {
+                  null => 'Open photo, $caption',
+                  false => 'Select photo, $caption',
+                  true => 'Deselect photo, $caption',
+                },
           selected: open == null ? null : widget.selected,
           image: item.kind == 'photo',
           button: open != null,
