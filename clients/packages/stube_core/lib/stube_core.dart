@@ -35,6 +35,7 @@ export 'src/owner_album_contents_client.dart';
 export 'src/owner_album_list_client.dart';
 export 'src/photos_albums_client.dart';
 export 'src/photos_library_client.dart';
+export 'src/photos_lookup_client.dart';
 export 'src/photos_search_client.dart';
 export 'src/secret_store.dart';
 export 'src/server.dart';
