@@ -104,6 +104,13 @@ class ShareCopyTest {
         files: ShareFiles = RealShareFiles,
     ) = ShareCopy(provider, granted, files, sync)
 
+    /** The closers close a stream off the copying thread: wait (at most 5 s) for that. */
+    private fun assertClosedSoon(isClosed: () -> Boolean) {
+        val end = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(5)
+        while (!isClosed() && System.nanoTime() < end) Thread.sleep(2)
+        assertTrue("the stream was closed", isClosed())
+    }
+
     private fun req(i: Int, name: String = "item$i", declared: Long = -1) =
         CopyRequest(permit.shareId, i, name, declared)
 
@@ -160,7 +167,7 @@ class ShareCopyTest {
         assertTrue("progress comes while copying, not once at the end", progress.size >= 12 * 2 - 1)
         assertEquals(size, progress.last())
         assertEquals(progress.sorted(), progress)
-        assertTrue(source.closed)
+        assertClosedSoon { source.closed }
     }
 
     @Test
@@ -210,8 +217,8 @@ class ShareCopyTest {
         )
         assertEquals("no partial file of either", listOf("item2"), names())
         assertEquals("what the failed items spent is given back", 10L, budget.spent)
-        assertTrue(provider.streams.getValue("content://p/0").closed)
-        assertTrue(provider.streams.getValue("content://p/1").closed)
+        assertClosedSoon { provider.streams.getValue("content://p/0").closed }
+        assertClosedSoon { provider.streams.getValue("content://p/1").closed }
     }
 
     @Test
@@ -228,7 +235,7 @@ class ShareCopyTest {
         assertEquals(50L, budget.spent)
         val source = provider.streams.getValue("content://p/0")
         assertTrue("the read stopped at the budget: ${source.position}", source.position <= 1024 * 1024 + ShareCopy.CHUNK)
-        assertTrue(source.closed)
+        assertClosedSoon { source.closed }
     }
 
     @Test
@@ -407,7 +414,7 @@ class ShareCopyTest {
         assertEquals(0L, budget.spent)
         val source = provider.streams.getValue("content://p/0")
         assertTrue(source.position < 400_000)
-        assertTrue(source.closed)
+        assertClosedSoon { source.closed }
         assertEquals("later items were never opened", listOf("content://p/0"), provider.opened)
     }
 
@@ -1181,7 +1188,7 @@ class ShareCopyTest {
             listOf(ItemOutcome.Cancelled(0), ItemOutcome.Cancelled(1)),
             running.result(),
         )
-        assertTrue(source.closed)
+        assertClosedSoon { source.closed }
         assertTrue("$ends: nothing left", dir.list()!!.isEmpty())
         assertEquals(0L, budget.spent)
         assertEquals(listOf("content://p/0"), provider.opened)
@@ -1297,7 +1304,9 @@ class ShareCopyTest {
 
         assertEquals(listOf<ItemOutcome>(ItemOutcome.Cancelled(0)), out)
         val stream = provider.streams.getValue("content://p/0")
-        assertTrue(stream.closed)
+        val end = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(5)
+        while (!stream.closed && System.nanoTime() < end) Thread.sleep(5)
+        assertTrue("the closers close it", stream.closed)
         assertEquals(0, stream.reads)
         assertTrue(dir.list()!!.isEmpty())
     }
@@ -1328,7 +1337,7 @@ class ShareCopyTest {
         assertEquals(listOf<ItemOutcome>(ItemOutcome.Cancelled(0)), out)
         val stream = provider.streams.getValue("content://p/0")
         assertEquals(0, stream.reads)
-        assertTrue(stream.closed)
+        assertClosedSoon { stream.closed }
         assertTrue(dir.list()!!.isEmpty())
     }
 
@@ -1520,7 +1529,7 @@ class ShareCopyTest {
 
         assertEquals(listOf<ItemOutcome>(ItemOutcome.Cancelled(0)), out)
         val stream = provider.streams.getValue("content://p/0")
-        assertTrue(stream.closed)
+        assertClosedSoon { stream.closed }
         assertEquals(0, stream.reads)
     }
 
@@ -1530,9 +1539,13 @@ class ShareCopyTest {
         val live = permit
         copier().copy(live, dir, listOf(req(0)), big())
         val stream = provider.streams.getValue("content://p/0")
+        // The closers close it, off this thread: wait for that, then ask again after a cancel.
+        val end = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(5)
+        while (stream.closes == 0 && System.nanoTime() < end) Thread.sleep(5)
         assertEquals(1, stream.closes)
 
         live.cancel()
+        Thread.sleep(100)
 
         assertEquals("a finished stream is not closed again by a later cancel", 1, stream.closes)
     }
@@ -1606,7 +1619,7 @@ class ShareCopyTest {
 
     @Test
     fun a_cancel_closes_what_was_registered_once() {
-        val control = CopyControl()
+        val control = CopyControl { it.run() }
         val a = Spy()
         val b = Spy()
         assertTrue(control.register(a))
@@ -1623,7 +1636,7 @@ class ShareCopyTest {
 
     @Test
     fun registering_after_the_cancel_closes_at_once_and_says_no() {
-        val control = CopyControl()
+        val control = CopyControl { it.run() }
         control.cancel()
         val late = Spy()
 
@@ -1634,7 +1647,7 @@ class ShareCopyTest {
 
     @Test
     fun a_closer_that_throws_does_not_stop_the_others() {
-        val control = CopyControl()
+        val control = CopyControl { it.run() }
         val bad = java.io.Closeable { throw IOException("stuck") }
         val good = Spy()
         control.register(bad)

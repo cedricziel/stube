@@ -1,0 +1,207 @@
+package dev.stube.photos
+
+import java.io.File
+
+/*
+ * The calls the Dart share intake makes, and what each answers (photos-share-import 4.2b, design D8,
+ * D12 and D14), over plain maps so that nothing here needs the Android framework.
+ *
+ *   activeShare                          what the intent said; no provider is asked
+ *   markEligible {shareId}               Dart's yes (the gate passed): the permit exists from here on
+ *   describe {shareId}                   the provider's name and size, only once the permit exists
+ *   copyItem {shareId, index, directory, name, capRoom, spaceRoom, declaredSize}
+ *                                        one item to `<directory>/<name>`; the URI is the intent's
+ *   cancel / finish {shareId}            stop the copy / end the share and promote the next one
+ *
+ * and, from this side, the pings `shareArrived`, `shareRefused` and `progress`.
+ *
+ * No call carries a URI: the URI of an item is the one the intent gave, found through the permit.
+ * The directory is the staging area's, and is refused unless it lies inside the app's own roots.
+ */
+
+/** What the content provider says about one shared item; the adapter is `ContentResolver` (4.2b). */
+data class ItemMetadata(val displayName: String?, val size: Long?)
+
+/** Asks the provider for an item's name and size. Called only through a permit. */
+interface ShareDescriber {
+    /** The metadata, or null when the provider could not say (a denied grant, a missing item). */
+    fun describe(uri: String): ItemMetadata?
+}
+
+sealed class ChannelReply {
+    data class Ok(val value: Any?) : ChannelReply()
+
+    /** A fixed [code] and, for the few calls that need it, a map of numbers; never a path or a URI. */
+    data class Error(val code: String, val details: Map<String, Any?>? = null) : ChannelReply()
+}
+
+class ShareChannel(
+    private val holder: ShareHolder,
+    /** A copier for the grants held now (the media-location grant can change while the app runs). */
+    private val copier: () -> ShareCopy,
+    private val describer: ShareDescriber,
+    private val roots: () -> List<File>,
+    private val notify: (method: String, args: Map<String, Any?>) -> Unit,
+    private val describeOpener: java.util.concurrent.Executor = ShareWorkers.describes,
+) {
+    /**
+     * A new intent arrived. A share is held (and announced if it became the active one) or refused
+     * with a reason; an intent that is not a share (the launcher's) is ignored.
+     */
+    fun onIntent(intent: IntentSnapshot) {
+        val parsed = ShareIntake.parse(intent)
+        if (parsed.refusal == ShareRefusal.UnsupportedAction) return
+        parsed.refusal?.let {
+            notify("shareRefused", mapOf("reason" to it.code))
+            return
+        }
+        when (val offer = holder.offer(parsed)) {
+            is Offer.Active -> notify("shareArrived", shareMap(offer.share))
+            is Offer.Queued -> Unit
+            is Offer.Refused -> notify("shareRefused", mapOf("reason" to offer.reason.code))
+        }
+    }
+
+    /**
+     * Answers [method]; never throws an exception: what goes wrong inside is the reply `internal`,
+     * which says nothing of the cause (it could name a path or a URI).
+     */
+    fun call(method: String, args: Map<String, Any?>): ChannelReply = try {
+        dispatch(method, args)
+    } catch (e: Exception) {
+        ChannelReply.Error("internal")
+    }
+
+    private fun dispatch(method: String, args: Map<String, Any?>): ChannelReply = when (method) {
+        "activeShare" -> ChannelReply.Ok(holder.active?.let { shareMap(it) })
+        "markEligible" -> withShare(args) { id ->
+            holder.markEligible(id)?.let { ChannelReply.Ok(it.size) } ?: ChannelReply.Error("not_active")
+        }
+        "describe" -> withShare(args) { id -> describe(id) }
+        "copyItem" -> copyItem(args)
+        "cancel" -> withShare(args) { id ->
+            if (holder.cancel(id)) ChannelReply.Ok(null) else ChannelReply.Error("unknown_share")
+        }
+        "finish" -> withShare(args) { id ->
+            holder.finish(id)?.let { notify("shareArrived", shareMap(it)) }
+            ChannelReply.Ok(null)
+        }
+        else -> ChannelReply.Error("unknown_method")
+    }
+
+    private fun withShare(args: Map<String, Any?>, body: (Long) -> ChannelReply): ChannelReply {
+        val id = number(args["shareId"]) ?: return ChannelReply.Error("bad_args")
+        return body(id)
+    }
+
+    private fun shareMap(share: HeldShare): Map<String, Any?> = mapOf(
+        "shareId" to share.id,
+        "itemCount" to share.parsed.items.size,
+        "leftOut" to share.parsed.leftOut,
+        "refused" to share.parsed.refused.map { mapOf("index" to it.index, "reason" to it.reason.code) },
+    )
+
+    private fun describe(id: Long): ChannelReply {
+        val permit = holder.permitOf(id) ?: return ChannelReply.Error("not_eligible")
+        val share = holder.active?.takeIf { it.id == id } ?: return ChannelReply.Error("not_active")
+        val items = ArrayList<Map<String, Any?>>()
+        for (item in share.parsed.items) {
+            // Asked before every query and again once it returns: a share that was cancelled or
+            // finished meanwhile is asked nothing more, and what a held query said is dropped.
+            if (!live(id, permit)) return ChannelReply.Error("cancelled")
+            val uri = permit.uriFor(id, item.index) ?: return ChannelReply.Error("not_eligible")
+            val meta = when (val read = readMetadata(permit, uri)) {
+                is Read.Meta -> read.value
+                Read.Cancelled -> return ChannelReply.Error("cancelled")
+                Read.Busy -> return ChannelReply.Error("busy")
+            }
+            if (!live(id, permit)) return ChannelReply.Error("cancelled")
+            items += mapOf(
+                "index" to item.index,
+                "displayName" to ShareIntake.sanitizedName(meta?.displayName),
+                "mediaType" to item.type,
+                "size" to (meta?.size?.takeIf { it >= 0 } ?: -1L),
+            )
+        }
+        return ChannelReply.Ok(items)
+    }
+
+    /** Whether [permit] is still the valid one of the active share [id]. */
+    private fun live(id: Long, permit: EligibilityPermit): Boolean = permit.isValid() && holder.permitOf(id) === permit
+
+    private sealed class Read {
+        class Meta(val value: ItemMetadata?) : Read()
+        object Cancelled : Read()
+        object Busy : Read()
+    }
+
+    /**
+     * The provider's metadata of one item, read on a thread of [describeOpener] that a cancel or a
+     * finish stops waiting for: the read, if it blocks, holds that place until it returns and
+     * nothing else. A provider that fails to say is no metadata, not an error.
+     */
+    private fun readMetadata(permit: EligibilityPermit, uri: String): Read {
+        val call = AbandonableValue<ItemMetadata?>()
+        val abandon = java.io.Closeable { call.abandon() }
+        if (!permit.control.register(abandon, quick = true)) return Read.Cancelled
+        try {
+            try {
+                describeOpener.execute { call.run { describer.describe(uri) } }
+            } catch (e: java.util.concurrent.RejectedExecutionException) {
+                return Read.Busy
+            }
+            val done = call.await() ?: return Read.Cancelled
+            return Read.Meta(if (done.error != null) null else done.value)
+        } finally {
+            permit.control.unregister(abandon)
+        }
+    }
+
+    private fun copyItem(args: Map<String, Any?>): ChannelReply {
+        val id = number(args["shareId"])
+        val index = number(args["index"])
+        val directory = args["directory"] as? String
+        val name = args["name"] as? String
+        val capRoom = number(args["capRoom"])
+        val spaceRoom = number(args["spaceRoom"])
+        val declared = number(args["declaredSize"]) ?: -1L
+        if (id == null || index == null || directory == null || name == null || capRoom == null || spaceRoom == null) {
+            return ChannelReply.Error("bad_args")
+        }
+        val permit = holder.permitOf(id) ?: return ChannelReply.Error("not_eligible")
+        val target = File(directory)
+        if (!inside(target)) return ChannelReply.Error("bad_directory")
+        val outcome = try {
+            copier().copy(
+                permit,
+                target,
+                listOf(CopyRequest(id, index.toInt(), name, declared)),
+                ShareBudget(capRoom, spaceRoom),
+                onProgress = { i, bytes -> notify("progress", mapOf("shareId" to id, "index" to i, "bytes" to bytes)) },
+            ).single()
+        } catch (e: ShareWriteFailed) {
+            return ChannelReply.Error(e.code, if (e.retainedBytes > 0) mapOf("retainedBytes" to e.retainedBytes) else null)
+        }
+        return ChannelReply.Ok(
+            when (outcome) {
+                is ItemOutcome.Copied -> mapOf("outcome" to "copied", "size" to outcome.size)
+                is ItemOutcome.Unreadable -> mapOf("outcome" to "unreadable", "cause" to outcome.cause.code)
+                is ItemOutcome.Refused -> mapOf("outcome" to "refused", "reason" to outcome.reason.code)
+                is ItemOutcome.BudgetExceeded -> mapOf("outcome" to "budget", "which" to outcome.which.code)
+                is ItemOutcome.Cancelled -> mapOf("outcome" to "cancelled")
+            },
+        )
+    }
+
+    // Only a directory inside the app's own roots, links resolved, is ever written to.
+    private fun inside(dir: File): Boolean {
+        val canonical = try {
+            dir.canonicalFile
+        } catch (e: java.io.IOException) {
+            return false
+        }
+        return roots().any { canonical.startsWith(it.canonicalFile) && canonical != it.canonicalFile }
+    }
+
+    private fun number(value: Any?): Long? = (value as? Number)?.toLong()
+}
