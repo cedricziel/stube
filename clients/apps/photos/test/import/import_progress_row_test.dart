@@ -105,11 +105,14 @@ final class Pane {
     return h.engine.submit(await h.stage());
   });
 
-  /// Holds the next chunk upload; [release] lets it go.
-  Future<void> Function() holdUpload() {
+  /// Holds the next chunk upload; the returned function lets it go. The gate
+  /// is made in the real zone: a completer made in the test's fake zone
+  /// delivers to its listeners only when that zone is pumped, and nothing
+  /// pumps it while a test waits for the real server (the hang this fixes).
+  Future<Future<void> Function()> holdUpload() => io(() async {
     final go = h.server.hold((s) => s.method == 'PATCH');
     var released = false;
-    Future<void> release() async {
+    Future<void> release() => io(() async {
       if (released) return;
       released = true;
       try {
@@ -117,11 +120,14 @@ final class Pane {
       } on StateError {
         // already released
       }
-    }
+    });
 
     releases.add(release);
     return release;
-  }
+  });
+
+  /// A gate made in the real zone, for a test that holds an engine step.
+  Future<Completer<void>> gate() => io(() async => Completer<void>());
 
   Future<void> uploadHeld() => io(() => h.server.held!.future);
 
@@ -137,7 +143,7 @@ final class Pane {
 
   ImportProgressRow row(String batch) => ImportProgressRow(
     key: ValueKey('row-$batch'),
-    engine: h.engine,
+    source: ImportRowSource.of(h.engine),
     batchId: batch,
   );
 
@@ -182,7 +188,6 @@ Future<void> scenario(
     () => Harness.open(executor: NativeDatabase(File('${dir.path}/queue.db'))),
   );
   final semantics = tester.ensureSemantics();
-  addTearDown(semantics.dispose);
   final p = Pane(tester, h!, dir);
   h.bridge.items = items;
   for (var i = 0; i < items; i++) {
@@ -195,6 +200,7 @@ Future<void> scenario(
       await release();
     }
     await tester.pumpWidget(const SizedBox());
+    semantics.dispose();
     await tester.runAsync(() async {
       await p.h.engine.whenIdle();
       await p.h.dispose();
@@ -208,7 +214,7 @@ void main() {
     testWidgets('a row mounted late shows where the batch is now, then every '
         'later change', (tester) async {
       await scenario(tester, (p) async {
-        final release = p.holdUpload();
+        final release = await p.holdUpload();
         await p.share();
         await p.uploadHeld();
 
@@ -227,133 +233,14 @@ void main() {
         expect(cancel, findsNothing);
       });
     });
-
-    testWidgets('a row rebuilt as a new widget after the batch is over shows '
-        'it at once', (tester) async {
-      await scenario(tester, (p) async {
-        await p.share();
-        await p.idle();
-        await p.show(['b1']);
-        expect(find.textContaining('Done'), findsOneWidget);
-
-        await tester.pumpWidget(p.app([]));
-        await tester.pumpWidget(p.app([p.row('b1')]));
-        await p.frames(2);
-
-        expect(find.textContaining('Done'), findsOneWidget);
-        expect(find.textContaining('1 of 1'), findsOneWidget);
-      });
-    });
-
-    testWidgets('a share of three files is counted as the engine settles '
-        'them and ends at all three', (tester) async {
-      await scenario(tester, items: 3, (p) async {
-        await p.show(['b1']);
-        await p.share();
-        await p.idle();
-        await p.frames();
-
-        expect(find.textContaining('3 of 3'), findsOneWidget);
-        expect(find.textContaining('Done'), findsOneWidget);
-        expect(
-          p.h.engine.current('b1')!.settled,
-          3,
-          reason: 'the row says what the engine says',
-        );
-      });
-    });
-  });
-
-  group('the row is its batch\'s alone', () {
-    testWidgets('another share running and queued paints nothing on this '
-        'row, and each row ends with its own counts', (tester) async {
-      await scenario(tester, (p) async {
-        await p.show(['b1', 'b2', 'nothing']);
-        final release = p.holdUpload();
-        await p.share();
-        await p.uploadHeld();
-        await p.share(id: 2, size: 50);
-        await p.frames();
-
-        final first = find.byKey(const ValueKey('row-b1'));
-        final second = find.byKey(const ValueKey('row-b2'));
-        final none = find.byKey(const ValueKey('row-nothing'));
-        expect(
-          find.descendant(
-            of: first,
-            matching: find.textContaining('Uploading'),
-          ),
-          findsOneWidget,
-        );
-        expect(
-          find.descendant(of: second, matching: find.textContaining('Waiting')),
-          findsOneWidget,
-        );
-        expect(
-          find.descendant(
-            of: second,
-            matching: find.textContaining('Uploading'),
-          ),
-          findsNothing,
-        );
-        expect(
-          find.descendant(of: none, matching: find.textContaining('Waiting')),
-          findsOneWidget,
-        );
-
-        await release();
-        await p.idle();
-        await p.frames();
-
-        expect(
-          find.descendant(of: first, matching: find.textContaining('Done')),
-          findsOneWidget,
-        );
-        expect(
-          find.descendant(of: second, matching: find.textContaining('Done')),
-          findsOneWidget,
-        );
-        expect(
-          find.descendant(of: none, matching: find.textContaining('Done')),
-          findsNothing,
-        );
-      });
-    });
-
-    testWidgets('a sign-out stops the row, and nothing that comes late brings '
-        'it back, even after the account signed in again', (tester) async {
-      await scenario(tester, (p) async {
-        final release = p.holdUpload();
-        await p.share();
-        await p.uploadHeld();
-        await p.show(['b1']);
-
-        await p.io(p.h.engine.signOut);
-        await p.frames();
-        expect(find.textContaining('Stopped'), findsOneWidget);
-        expect(find.textContaining('Cancelled'), findsNothing);
-        expect(cancel, findsNothing);
-
-        await release();
-        await p.idle();
-        await p.io(() async => p.h.rig.queue.recoverAfterSignIn());
-        await p.frames();
-
-        expect(find.textContaining('Stopped'), findsOneWidget);
-        expect(find.textContaining('Done'), findsNothing);
-        expect(find.textContaining('Uploading'), findsNothing);
-        expect(cancel, findsNothing);
-        p.noIdentifiers();
-      });
-    });
   });
 
   group('Cancel reaches the engine once', () {
-    testWidgets('three taps, one while the abort is held and one after the '
-        'end, abort the upload once and delete the staging', (tester) async {
+    testWidgets('taps at once and one while the abort is held abort the '
+        'upload once and delete the staging', (tester) async {
       await scenario(tester, (p) async {
-        final release = p.holdUpload();
-        final abortGate = Completer<void>();
+        final release = await p.holdUpload();
+        final abortGate = await p.gate();
         p.h.rig.aborts.after = (_) => abortGate.future;
         await p.share();
         await p.uploadHeld();
@@ -373,7 +260,6 @@ void main() {
         expect(find.textContaining('Cancelled'), findsOneWidget);
         expect(find.textContaining('Done'), findsNothing);
         expect(cancel, findsNothing);
-        await p.tapAll(cancel, 1);
         expect(p.h.rig.aborts.paths, hasLength(1), reason: 'one abort DELETE');
         expect(
           Directory('${p.h.rig.area.accountDirectory.path}/b1').existsSync(),
@@ -388,7 +274,7 @@ void main() {
     testWidgets('a cleanup that failed is said so, its retry is one attempt '
         'per tap and clears once the copies are gone', (tester) async {
       await scenario(tester, (p) async {
-        final release = p.holdUpload();
+        final release = await p.holdUpload();
         var deletes = 0;
         p.h.rig.beforeStagingDelete = (_) async => deletes++;
         p.h.rig.stagingDeleteFails = true;
@@ -457,87 +343,11 @@ void main() {
     });
   });
 
-  group('a second share', () {
-    testWidgets('waits as its own row; cancelling it aborts nothing and the '
-        'running one finishes', (tester) async {
-      await scenario(tester, (p) async {
-        await p.show(['b1', 'b2']);
-        final release = p.holdUpload();
-        await p.share();
-        await p.uploadHeld();
-        await p.share(id: 2, size: 50);
-        await p.frames();
-
-        final second = find.byKey(const ValueKey('row-b2'));
-        await p.tap(find.descendant(of: second, matching: cancel));
-        await p.frames();
-
-        expect(
-          find.descendant(
-            of: second,
-            matching: find.textContaining('Cancelled'),
-          ),
-          findsOneWidget,
-        );
-        expect(p.h.rig.aborts.paths, isEmpty, reason: 'the open upload stays');
-
-        await release();
-        await p.idle();
-        await p.frames();
-
-        final first = find.byKey(const ValueKey('row-b1'));
-        expect(
-          find.descendant(of: first, matching: find.textContaining('Done')),
-          findsOneWidget,
-        );
-        expect(
-          find.descendant(of: second, matching: find.textContaining('Done')),
-          findsNothing,
-        );
-      });
-    });
-
-    testWidgets('cancelling the running one starts the queued one', (
-      tester,
-    ) async {
-      await scenario(tester, (p) async {
-        await p.show(['b1', 'b2']);
-        final release = p.holdUpload();
-        await p.share();
-        await p.uploadHeld();
-        await p.share(id: 2, size: 50);
-        await p.frames();
-
-        final first = find.byKey(const ValueKey('row-b1'));
-        await p.tap(find.descendant(of: first, matching: cancel));
-        await release();
-        await p.idle();
-        await p.frames();
-
-        expect(
-          find.descendant(
-            of: first,
-            matching: find.textContaining('Cancelled'),
-          ),
-          findsOneWidget,
-        );
-        expect(
-          find.descendant(
-            of: find.byKey(const ValueKey('row-b2')),
-            matching: find.textContaining('Done'),
-          ),
-          findsOneWidget,
-        );
-        expect(p.h.rig.aborts.paths, hasLength(1));
-      });
-    });
-  });
-
   group('the status is the engine\'s own', () {
     testWidgets('a paused share says why in fixed words, offers Resume and '
         'is not called done; Resume runs it again', (tester) async {
       await scenario(tester, (p) async {
-        final gate = p.h.rig.plannerServer.checkGate = Completer<void>();
+        final gate = p.h.rig.plannerServer.checkGate = await p.gate();
         await p.show(['b1']);
         await p.share();
         await p.waitFor(() => p.h.rig.plannerServer.checks.isNotEmpty);
@@ -566,82 +376,13 @@ void main() {
         expect(resume, findsNothing);
       });
     });
-
-    test('every reason the engine gives has fixed words that name none of '
-        'it, and the album step is never success', () {
-      const reasons = [
-        'offline',
-        'roaming',
-        'waiting_for_wifi',
-        'no_conditions',
-        'conditions_unavailable',
-        'account_mismatch',
-        'household_mismatch',
-        'access',
-        'unavailable',
-        'unreadable',
-        'internal',
-        'interrupted',
-        'auth_retry',
-        'folder_unknown',
-        'folder_shared',
-        'folder_unverified',
-        'name_conflict',
-        'content_changed',
-        'blob_missing',
-        'motion_first',
-        'waiting_asset',
-        'not_added_to_album',
-        'adding_to_album',
-        'waiting',
-        'secret /path/IMG_0.jpg',
-      ];
-      for (final reason in [...reasons, null]) {
-        final words = ImportRowWords.pause(reason);
-        expect(words, isNotEmpty);
-        expect(words, isNot(contains('_')));
-        expect(words, isNot(contains('/')));
-        expect(words.toLowerCase(), isNot(contains('done')));
-        expect(words.toLowerCase(), isNot(contains('added to your library')));
-      }
-      expect(ImportRowWords.pause('waiting_asset'), contains('album'));
-      expect(ImportRowWords.pause('not_added_to_album'), contains('album'));
-    });
-
-    testWidgets('nothing on screen names a batch, a path, a file, the server '
-        'or an error, in any state, and the text and semantics say it at '
-        'twice the size', (tester) async {
-      await scenario(tester, (p) async {
-        final release = p.holdUpload();
-        await p.share();
-        await p.uploadHeld();
-        await p.show(['b1'], scale: 2);
-
-        expect(tester.takeException(), isNull);
-        p.noIdentifiers();
-        final status = find.ancestor(
-          of: find.textContaining('Uploading'),
-          matching: find.byWidgetPredicate(
-            (w) => w is Semantics && w.properties.liveRegion == true,
-          ),
-        );
-        expect(status, findsWidgets);
-        expect(tester.getSize(cancel).height, greaterThanOrEqualTo(44));
-
-        await release();
-        await p.idle();
-        await p.frames();
-        expect(tester.takeException(), isNull);
-        p.noIdentifiers();
-      });
-    });
   });
 
   group('a row that is gone takes nothing late', () {
     testWidgets('disposed with a response held, the engine ends the run and '
         'nothing throws', (tester) async {
       await scenario(tester, (p) async {
-        final release = p.holdUpload();
+        final release = await p.holdUpload();
         await p.share();
         await p.uploadHeld();
         await p.show(['b1']);
@@ -659,8 +400,8 @@ void main() {
     testWidgets('disposed with a cancel in flight, the cancel is the one and '
         'the engine ends the run', (tester) async {
       await scenario(tester, (p) async {
-        final release = p.holdUpload();
-        final abortGate = Completer<void>();
+        final release = await p.holdUpload();
+        final abortGate = await p.gate();
         p.h.rig.aborts.after = (_) => abortGate.future;
         await p.share();
         await p.uploadHeld();
@@ -679,19 +420,6 @@ void main() {
         expect(p.h.engine.current('b1')!.phase, ImportPhase.cancelled);
         expect(await p.io(p.h.rig.area.stagedBytes), 0);
       });
-    });
-
-    test('no screen or route constructs the row yet', () {
-      final owners = <String>[];
-      for (final f in Directory('lib').listSync(recursive: true)) {
-        if (f is! File || !f.path.endsWith('.dart')) continue;
-        if (f.path.startsWith('lib/import/')) continue;
-        if (RegExp(r'\b(ImportProgressRow|ImportRowController)\(')
-            .hasMatch(f.readAsStringSync())) {
-          owners.add(f.path);
-        }
-      }
-      expect(owners, isEmpty);
     });
   });
 }

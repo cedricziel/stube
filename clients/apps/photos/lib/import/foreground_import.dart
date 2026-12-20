@@ -50,6 +50,7 @@ final class ImportProgress {
     required this.phase,
     required this.total,
     required this.settled,
+    this.leftOut = 0,
     this.pausedFor,
   });
 
@@ -65,6 +66,11 @@ final class ImportProgress {
   /// How many of them are finished (linked, in the library, or left out). It
   /// never goes down during a run.
   final int settled;
+
+  /// How many of the [settled] files were left out, not added (a file already
+  /// in the library, or one the share did not keep): `settled - leftOut` files
+  /// were uploaded and linked.
+  final int leftOut;
 
   /// The engine's own reason when [phase] is [ImportPhase.paused] (an item's
   /// hold or wait reason, or a send block of the queue such as `offline`).
@@ -98,13 +104,14 @@ final class SubmitResult {
 }
 
 class _Run {
-  _Run(this.batchId, this.total) : settled = 0;
+  _Run(this.batchId, this.total) : settled = 0, leftOut = 0;
 
   final String batchId;
   final ImportCancel token = ImportCancel();
   ImportPhase phase = ImportPhase.queued;
   int total;
   int settled;
+  int leftOut;
   String? pausedFor;
 
   // The first reason a step of this pass gave for leaving an item as it was.
@@ -230,6 +237,7 @@ final class ForegroundImport {
     phase: run.phase,
     total: run.total,
     settled: run.settled,
+    leftOut: run.leftOut,
     pausedFor: run.phase == ImportPhase.paused ? run.pausedFor : null,
   );
 
@@ -623,6 +631,10 @@ final class ForegroundImport {
     run.settled = max(
       run.settled,
       rows.where((r) => _settled.contains(r.state)).length,
+    );
+    run.leftOut = max(
+      run.leftOut,
+      rows.where((r) => r.state == 'skipped').length,
     );
     if (run.phase != ImportPhase.cancelled) _events.add(_reading(run));
   }
