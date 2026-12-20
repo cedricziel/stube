@@ -9,6 +9,8 @@ import 'package:stube_ui/stube_ui.dart';
 import 'app_root.dart';
 import 'app_storage.dart';
 import 'backup/backup_enrollment.dart' show OpenBackupLedger;
+import 'import/import_composition.dart' show ImportSessionStamp;
+import 'import/import_queue_file.dart' show OpenImportQueue;
 import 'photos_backup_onboarding.dart' show PhotosBackupOnboardingPorts;
 import 'photos_browser_authenticator.dart';
 
@@ -42,6 +44,8 @@ class StubeApp extends StatefulWidget {
     this.now,
     this.libraryContentBuilder,
     this.openBackupLedger,
+    this.openImportQueue,
+    this.importStamp,
     this.backupOnboarding,
     this.themeMode = ThemeMode.system,
     this.navigatorObservers = const <NavigatorObserver>[],
@@ -100,6 +104,14 @@ class StubeApp extends StatefulWidget {
   /// opens an existing ledger and never creates one. Tests inject their own.
   final OpenBackupLedger? openBackupLedger;
 
+  /// Opens the import queue file of an account; none means `openExistingImportQueue`, which
+  /// opens an existing queue and never creates one. Tests inject their own.
+  final OpenImportQueue? openImportQueue;
+
+  /// A test's import binding for a session; none (production) means the app's own, made from the
+  /// session's live token (`ImportBinding`).
+  final ImportSessionStamp? Function(AccountSession session)? importStamp;
+
   /// What the backup onboarding flow calls; none means the flow is not offered (production until
   /// device registration and the first run exist).
   final PhotosBackupOnboardingPorts? backupOnboarding;
@@ -154,6 +166,8 @@ class _StubeAppState extends State<StubeApp> {
         now: widget.now,
         libraryContentBuilder: widget.libraryContentBuilder,
         openBackupLedger: widget.openBackupLedger,
+        openImportQueue: widget.openImportQueue,
+        importStamp: widget.importStamp,
         backupOnboarding: widget.backupOnboarding,
       ),
     );

@@ -829,15 +829,32 @@ void main() {
     }
   });
 
-  test('nothing outside lib/import/ constructs the screen yet', () {
+  test('only the app root builds the screen, from the live token\'s household '
+      'and with a read-only opener', () {
     final owners = <String>[];
+    final binders = <String>[];
     for (final f in Directory('lib').listSync(recursive: true)) {
       if (f is! File || !f.path.endsWith('.dart')) continue;
       if (f.path.startsWith('lib/import/')) continue;
-      if (RegExp(r'\bImportQueueScreen\(').hasMatch(f.readAsStringSync())) {
-        owners.add(f.path);
+      final text = f.readAsStringSync();
+      if (RegExp(r'\bImportQueueScreen\(').hasMatch(text)) owners.add(f.path);
+      // A binding handed to the app: only the pass-through of a widget's own parameter.
+      for (final m in RegExp(r'importStamp:\s*([^,)\n]+)').allMatches(text)) {
+        if (m.group(1)!.trim() != 'widget.importStamp') binders.add(f.path);
       }
     }
-    expect(owners, isEmpty, reason: 'no navigation entry before a live source');
+    expect(owners, ['lib/app_root.dart']);
+    expect(binders, isEmpty, reason: 'production binds from the token only');
+    expect(
+      File('lib/app_root.dart').readAsStringSync(),
+      allOf(
+        contains('session.tokens.household'),
+        contains('session.tokens.serverConfirmedRevocation'),
+      ),
+    );
+    final opener = File('lib/import/import_queue_file.dart').readAsStringSync();
+    expect(opener, contains('OpenMode.readOnly'));
+    expect(opener, isNot(contains('ImportQueue.open(')));
+    expect(opener, isNot(contains('readWrite')));
   });
 }

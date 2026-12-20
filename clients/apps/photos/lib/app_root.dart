@@ -13,6 +13,12 @@ import 'account_selection.dart';
 import 'app_storage.dart';
 import 'backup/backup_enrollment.dart';
 import 'backup/ledger_file.dart' show openExistingBackupLedger;
+import 'import/import_binding.dart';
+import 'import/import_composition.dart' show ImportSessionStamp;
+import 'import/import_queue_file.dart';
+import 'import/import_queue_holder.dart';
+import 'import/import_queue_screen.dart';
+import 'import/imports_offer.dart';
 import 'photos_backup_onboarding.dart';
 import 'photos_backup_page.dart';
 import 'signed_in_screen.dart';
@@ -215,6 +221,8 @@ class AppRoot extends StatefulWidget {
     this.sendCopy,
     this.libraryContentBuilder,
     this.openBackupLedger,
+    this.openImportQueue,
+    this.importStamp,
     this.backupOnboarding,
     super.key,
   });
@@ -272,6 +280,16 @@ class AppRoot extends StatefulWidget {
   /// Opens an account's existing backup ledger file for the Backup screen; none means
   /// `openExistingBackupLedger` (production). Tests inject a recorder or a failing opener.
   final OpenBackupLedger? openBackupLedger;
+
+  /// Opens an account's existing import queue file for the Imports screen; none means
+  /// `openExistingImportQueue` (production), which never creates one. Tests inject a recorder
+  /// or a failing opener.
+  final OpenImportQueue? openImportQueue;
+
+  /// A test's import binding for a session (household, token generation, ACL epoch), or null for
+  /// none. Without it (production) the binding is the app's own: the household of the session's
+  /// live token, hidden while it is blank, signed out or revoked, with no network refresh.
+  final ImportSessionStamp? Function(AccountSession session)? importStamp;
 
   /// What the backup onboarding flow calls (mobile-apps 17.1); none in production yet, so no
   /// signed-in person is offered it. When set, a signed-in account that has not finished or
@@ -411,6 +429,87 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
   AccountSession? _discoverySession;
 
   _SearchScope? _searchScope;
+  ImportQueueHolder? _imports;
+
+  /// What the screens listen to for the Imports entry: it follows whichever holder is current, so
+  /// a holder that was replaced (a resume, another household) takes its subscribers with it.
+  final _importsOffer = ImportsOffer();
+  AccountSession? _importsSession;
+  ImportSessionStamp? _importsBound;
+
+  final _importBinding = ImportBinding();
+
+  /// The import binding of [session] now, from its live token and nothing else (see
+  /// [ImportBinding]): null while the session is not the active one or the token has no
+  /// household or has been revoked by the server. No refresh is made.
+  ImportSessionStamp? _liveImportStamp(AccountSession session) {
+    if (!_isActiveSession(session)) return null;
+    // A revocation the server confirmed ends the binding at once: the token manager sets the
+    // flag before it awaits the keystore's delete and forgets the household only after it, so
+    // in that window the household is still there but the session is already dead.
+    final revoked = session.tokens.serverConfirmedRevocation;
+    return _importBinding.stamp(
+      session: session,
+      scope: backupScopeFor(session.record.server, session.record.accountId),
+      household: revoked ? null : session.tokens.household,
+    );
+  }
+
+  ImportSessionStamp? Function(AccountSession) get _importStampOf =>
+      widget.importStamp ?? _liveImportStamp;
+
+  /// What the Imports entry offers for [session]: its own holder, replaced (and the old one
+  /// disposed) when another session shows, none does, or the session's binding is no longer the
+  /// one the holder was made under (another household). The queue file is looked for once the
+  /// holder is made, after the frame, and never created. Asked on every build, when the menu
+  /// opens, when the entry is tapped and when the app resumes, so a stale holder never stays.
+  ImportQueueHolder? _importsOf(AccountSession session) {
+    final stampOf = _importStampOf;
+    final now = stampOf(session);
+    final kept = _imports;
+    if (now != null &&
+        kept != null &&
+        identical(_importsSession, session) &&
+        _importsBound == now) {
+      return kept;
+    }
+    _dropImports();
+    final services = _services;
+    if (now == null || services == null) return null;
+    final record = session.record;
+    final holder = ImportQueueHolder(
+      file: importQueueFileFor(
+        services.directories.durableFor(record.server, record.accountId),
+      ),
+      scope: backupScopeFor(record.server, record.accountId),
+      stamp: () => stampOf(session),
+      open: widget.openImportQueue,
+    );
+    _imports = holder;
+    _importsOffer.follow(holder.offered);
+    _importsSession = session;
+    _importsBound = now;
+    // Outside a build (a resume) nothing else asks for the frame that starts it.
+    WidgetsBinding.instance
+      ..addPostFrameCallback((_) {
+        if (identical(_imports, holder)) unawaited(holder.start());
+      })
+      ..ensureVisualUpdate();
+    return holder;
+  }
+
+  /// Disposes the holder once the frame that may still listen to it is done.
+  void _dropImports() {
+    final dropped = _imports;
+    if (dropped == null) return;
+    _imports = null;
+    _importsOffer.follow(null);
+    _importsSession = null;
+    _importsBound = null;
+    WidgetsBinding.instance
+      ..addPostFrameCallback((_) => dropped.dispose())
+      ..ensureVisualUpdate();
+  }
 
   /// The Search scope of [session], replaced when another session shows or none does.
   _SearchScope? _searchScopeOf(AccountSession session) {
@@ -460,6 +559,10 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
     _services?.discovery.unbind(reason: DiscoveryUnbind.signOut);
     _searchScope?.dispose();
     _searchScope = null;
+    _retireImportsRoute();
+    unawaited(_imports?.dispose());
+    _imports = null;
+    _importsOffer.dispose();
     unawaited(_gateIdleWatch?.cancel());
     _searchGate.dispose();
     unawaited(_foregroundConfirmed.close());
@@ -470,7 +573,10 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed) unawaited(_foregroundReturn());
+    if (state == AppLifecycleState.resumed) {
+      _reevaluateImports();
+      unawaited(_foregroundReturn());
+    }
   }
 
   /// The app's search-availability gate: "cannot confirm", the time a hold ends and the trigger
@@ -2026,6 +2132,93 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
     });
   }
 
+  Route<void>? _importsRoute;
+  ImportQueueHolder? _importsRouteHolder;
+  NavigatorState? _importsNavigator;
+  VoidCallback? _importsRouteWatch;
+
+  /// Removes the Imports screen, once the frame in progress is done.
+  void _retireImportsRoute() {
+    final route = _importsRoute;
+    if (route == null) return;
+    final navigator = _importsNavigator;
+    _importsRouteHolder?.offered.removeListener(_importsRouteWatch!);
+    _importsRoute = null;
+    _importsRouteHolder = null;
+    _importsNavigator = null;
+    _importsRouteWatch = null;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (navigator != null && navigator.mounted && route.isActive) {
+        navigator.removeRoute(route);
+      }
+    });
+  }
+
+  /// Retires the Imports screen once what it shows is not the shown session's current binding:
+  /// another session, even of the same account, another household, a signed-out or revoked
+  /// token, a holder that was replaced, or an offer that went away. Asked on every build and
+  /// when the app resumes, and by the holder's own offer going away.
+  void _retireImportsRouteIfStale() {
+    if (_importsRoute == null) return;
+    final page = _page;
+    if (mounted && page is _SignedIn) {
+      final holder = _importsOf(page.session);
+      if (holder != null &&
+          identical(holder, _importsRouteHolder) &&
+          holder.offered.value) {
+        return;
+      }
+    }
+    _retireImportsRoute();
+  }
+
+  /// Looks at the import binding again, outside a build: a holder made under another binding is
+  /// replaced and disposed (which takes its entry away), and a stale screen is retired.
+  void _reevaluateImports() {
+    final page = _page;
+    if (mounted && page is _SignedIn) {
+      _importsOf(page.session);
+    } else {
+      _dropImports();
+    }
+    _retireImportsRouteIfStale();
+  }
+
+  /// Pushes the Imports screen of the active [session] when it has imports to show now.
+  void _openImports(AccountSession session) {
+    if (!_isActiveSession(session) || _importsRoute != null) return;
+    final holder = _importsOf(session);
+    if (holder == null || !holder.offered.value) return;
+    final navigator = Navigator.of(context);
+    late final Route<void> route;
+    route = MaterialPageRoute<void>(
+      settings: const RouteSettings(name: 'photos.imports'),
+      builder: (_) => ValueListenableBuilder<ImportQueueSource?>(
+        valueListenable: holder.source,
+        builder: (_, source, _) => ImportQueueScreen(source: source),
+      ),
+    );
+    void watch() {
+      if (!holder.offered.value) _retireImportsRoute();
+    }
+
+    _importsRoute = route;
+    _importsRouteHolder = holder;
+    _importsNavigator = navigator;
+    _importsRouteWatch = watch;
+    holder.offered.addListener(watch);
+    unawaited(
+      navigator.push<void>(route).whenComplete(() {
+        if (!identical(_importsRoute, route)) return;
+        holder.offered.removeListener(watch);
+        _importsRoute = null;
+        _importsRouteHolder = null;
+        _importsNavigator = null;
+        _importsRouteWatch = null;
+      }),
+    );
+  }
+
   /// Pushes the Backup screen of the active [session]'s account on this phone.
   void _openBackup(AccountSession session) {
     final services = _services;
@@ -2483,7 +2676,15 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
   Widget _body(BuildContext context) {
     final services = _services;
     final page = _page;
-    if (page is! _SignedIn) _dropSearchScope();
+    if (page is! _SignedIn) {
+      _dropSearchScope();
+      _dropImports();
+    } else {
+      // Looks for the account's queue file once its screen shows, so the entry is there, or
+      // not, by the time the menu opens.
+      _importsOf(page.session);
+    }
+    _retireImportsRouteIfStale();
     _closeSearchRouteIfSessionEnded();
     _closeBackupRouteIfSessionEnded();
     return switch (page) {
@@ -2567,6 +2768,11 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
           searchOffered: (session) => _searchScopeOf(session)?.offer,
           onSearch: _openSearch,
           onBackup: _openBackup,
+          importsOffered: (session) {
+            _importsOf(session);
+            return _importsOffer;
+          },
+          onImports: _openImports,
         ),
     };
   }

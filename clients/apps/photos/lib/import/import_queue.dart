@@ -701,6 +701,86 @@ final class ImportQueue {
         (type) => ImportReadFailed(causeType: type),
       );
 
+  /// Opens the queue on [executor] to LOOK at it, and writes nothing: no scope is pinned, no
+  /// table is made, no migration runs and no epoch moves. The executor must be read-only (the
+  /// viewer's opener passes a handle opened read-only), so any write through the returned queue
+  /// fails; this method never relies on that and never issues one itself.
+  ///
+  /// It fails closed, closing [executor], when the file is not exactly this build's queue of
+  /// [scope]: its tables and their columns differ from the schema ([ImportReadFailed]), it has
+  /// no pinned scope row (an empty or never-used database, [ImportReadFailed]), the pinned
+  /// scope is another server or account ([ImportScopeMismatch]), or its account is signing out
+  /// ([ImportAccountClosing], the fence the sign-out wrote). The queue it returns works under
+  /// the epoch the file has now.
+  static Future<ImportQueue> openViewing(
+    QueryExecutor executor,
+    AccountScope scope,
+  ) async {
+    final db = ImportDatabase(executor);
+    try {
+      final epoch = await _mapDriverErrors(() async {
+        await _requireExactSchema(db);
+        final rows = await db
+            .customSelect(
+              'SELECT server, account, epoch, signing_out FROM import_scope',
+            )
+            .get();
+        if (rows.length != 1) {
+          throw const ImportReadFailed(causeType: 'NoScope');
+        }
+        final row = rows.single;
+        if (row.read<String>('server') != scope.server ||
+            row.read<String>('account') != scope.account) {
+          throw const ImportScopeMismatch();
+        }
+        if (row.read<int>('signing_out') != 0) {
+          throw const ImportAccountClosing();
+        }
+        return row.read<int>('epoch');
+      }, (type) => ImportReadFailed(causeType: type));
+      return ImportQueue._(scope, db, _randomKey, null, epoch);
+    } on Object {
+      try {
+        await db.close();
+      } on Object {
+        // The original failure is the one to report.
+      }
+      rethrow;
+    }
+  }
+
+  // The file's tables, and the columns of each, are exactly the schema's: nothing missing and
+  // nothing extra, so a foreign or altered database is never read as a queue.
+  static Future<void> _requireExactSchema(ImportDatabase db) async {
+    final found = {
+      for (final r
+          in await db
+              .customSelect(
+                "SELECT name FROM sqlite_master WHERE type = 'table' "
+                "AND name NOT LIKE 'sqlite_%'",
+              )
+              .get())
+        r.read<String>('name'),
+    };
+    final expected = {for (final t in db.allTables) t.actualTableName};
+    if (found.length != expected.length || !found.containsAll(expected)) {
+      throw const ImportReadFailed(causeType: 'Schema');
+    }
+    for (final t in db.allTables) {
+      final columns = {
+        for (final r
+            in await db
+                .customSelect('PRAGMA table_info(${t.actualTableName})')
+                .get())
+          r.read<String>('name'),
+      };
+      final wanted = {for (final c in t.$columns) c.name};
+      if (columns.length != wanted.length || !columns.containsAll(wanted)) {
+        throw const ImportReadFailed(causeType: 'Schema');
+      }
+    }
+  }
+
   /// The underlying database, for sibling queue code and tests.
   ImportDatabase get database => _db;
 
