@@ -90,6 +90,7 @@ final class Harness {
     Future<void> Function(String batchId)? beforeJoin,
     QueryExecutor? executor,
     Harness? restartOf,
+    bool albumStep = false,
   }) async {
     final h = Harness._(
       await Rig.open(
@@ -149,6 +150,7 @@ final class Harness {
       beforeCheck: beforeCheck,
       beforeRecover: beforeRecover,
       beforeJoin: beforeJoin,
+      albumAdder: albumStep ? h.rig.adder : null,
     );
     h.engine.progress.listen(h.events.add);
     return h;
