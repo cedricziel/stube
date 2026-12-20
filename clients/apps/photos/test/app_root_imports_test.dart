@@ -758,4 +758,83 @@ void main() {
       expect(find.widgetWithText(OutlinedButton, label), findsNothing);
     }
   });
+
+  // The household whose batches exist in these tests; the app starts on the other one.
+  const other = 'stube:identity:household:h2';
+
+  // The account menu is the only place AppRoot puts the entry: it always supplies a Library, so
+  // the details tile (the no-Library layout) is not reachable through the app. The open menu
+  // is: a resume does not rebuild it, so it has to hear the holder change itself.
+  testWidgets('an account menu that is already open gets the entry on a resume '
+      'that moves to a household with batches, and loses it again', (
+    tester,
+  ) async {
+    await arrange(tester);
+    await tester.runAsync(
+      () => seedQueue(queueOf(alex), scopeOf(alex), batches: [('b2', other)]),
+    );
+    await start(tester, inject: true);
+    await openMenu(tester);
+    expect(importsEntry, findsNothing);
+
+    injectedHousehold = other;
+    await resume(tester);
+    expect(importsEntry, findsOneWidget, reason: 'the open menu follows it');
+
+    injectedHousehold = _household;
+    await resume(tester);
+    expect(importsEntry, findsNothing);
+    expect(await tester.runAsync(() => closed(queues.first)), isTrue);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('an open menu loses the entry when the binding ends on a '
+      'resume', (tester) async {
+    await arrange(tester);
+    await tester.runAsync(
+      () => seedQueue(
+        queueOf(alex),
+        scopeOf(alex),
+        batches: [('b1', _household)],
+      ),
+    );
+    await start(tester, inject: true);
+    await openMenu(tester);
+    expect(importsEntry, findsOneWidget);
+
+    injectedGone = true;
+    await resume(tester);
+    expect(importsEntry, findsNothing);
+
+    injectedGone = false;
+    await resume(tester);
+    expect(
+      importsEntry,
+      findsOneWidget,
+      reason: 'and a binding that comes back',
+    );
+  });
+
+  testWidgets('a resume with the same binding keeps the entry and the same '
+      'holder: nothing is opened again', (tester) async {
+    await arrange(tester);
+    await tester.runAsync(
+      () => seedQueue(
+        queueOf(alex),
+        scopeOf(alex),
+        batches: [('b1', _household)],
+      ),
+    );
+    await start(tester, inject: true);
+    await openMenu(tester);
+    expect(importsEntry, findsOneWidget);
+    final reads = opens.length;
+
+    await resume(tester);
+    await resume(tester);
+
+    expect(importsEntry, findsOneWidget);
+    expect(opens, hasLength(reads), reason: 'the same holder, not a new one');
+    expect(await tester.runAsync(() => closed(queues.single)), isFalse);
+  });
 }

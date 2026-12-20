@@ -280,4 +280,128 @@ void main() {
       }
     });
   });
+
+  // A read-only open of a WAL-mode database can still create its -wal and -shm files, so the
+  // header is looked at first: bytes 18 and 19 (the file format's write and read version) say
+  // 2 for WAL, and either one refuses the file before SQLite is asked to open it.
+  group('a database in WAL mode is refused before SQLite opens it', () {
+    // Everything about the folder: names, sizes, times and the bytes of every file.
+    Map<String, (int, DateTime, List<int>)> full(Directory root) => {
+      for (final e in root.listSync(recursive: true, followLinks: false))
+        e.path: (
+          e is File ? e.lengthSync() : -1,
+          e.statSync().modified,
+          e is File ? e.readAsBytesSync() : const <int>[],
+        ),
+    };
+
+    List<String> names(Directory root) =>
+        [for (final e in root.listSync(recursive: true)) e.path.split('/').last]
+          ..sort();
+
+    Future<void> refusedUntouched() async {
+      // Let the clock move so a touched file would show a new mtime.
+      await Future<void>.delayed(const Duration(milliseconds: 1100));
+      final before = full(dir);
+      await expectLater(
+        openExistingImportQueue(file, ada),
+        throwsA(isA<ImportReadFailed>()),
+      );
+      final after = full(dir);
+      expect(after.keys, before.keys, reason: 'nothing was created');
+      for (final path in before.keys) {
+        expect(after[path]!.$1, before[path]!.$1, reason: 'size of $path');
+        expect(after[path]!.$2, before[path]!.$2, reason: 'mtime of $path');
+        expect(after[path]!.$3, before[path]!.$3, reason: 'bytes of $path');
+      }
+      expect(names(dir).where((n) => n.endsWith('-wal')), isEmpty);
+      expect(names(dir).where((n) => n.endsWith('-shm')), isEmpty);
+    }
+
+    void patch(int offset, int value) {
+      final raf = file.openSync(mode: FileMode.append);
+      raf
+        ..setPositionSync(offset)
+        ..writeByteSync(value)
+        ..closeSync();
+    }
+
+    test('a rollback-journal queue is the control: both header bytes say 1 '
+        'and it opens and lists its rows', () async {
+      await seedQueue(file, ada, batches: [('b1', 'h1')]);
+      final header = file.readAsBytesSync().sublist(0, 100);
+      expect([header[18], header[19]], [1, 1]);
+
+      final q = await openExistingImportQueue(file, ada);
+      addTearDown(() => q?.close());
+      expect([for (final b in await q!.batches()) b.id], ['b1']);
+    });
+
+    test('a real checkpointed WAL queue with no sidecars is refused and the '
+        'folder is identical before and after', () async {
+      await seedQueue(file, ada, batches: [('b1', 'h1')]);
+      // Made WAL through a normal handle, checkpointed and closed: no -wal or -shm remains.
+      final raw = sqlite.sqlite3.open(file.path);
+      raw
+        ..execute('PRAGMA journal_mode = WAL')
+        ..execute('PRAGMA wal_checkpoint(TRUNCATE)')
+        ..close();
+      final header = file.readAsBytesSync().sublist(0, 100);
+      expect([header[18], header[19]], [2, 2], reason: 'it really is WAL');
+      expect(names(dir).where((n) => n.endsWith('-wal')), isEmpty);
+      expect(names(dir).where((n) => n.endsWith('-shm')), isEmpty);
+
+      await refusedUntouched();
+    });
+
+    test('byte 18 alone saying 2 is refused', () async {
+      await seedQueue(file, ada, batches: [('b1', 'h1')]);
+      patch(18, 2);
+      expect(file.readAsBytesSync()[19], 1);
+      await refusedUntouched();
+    });
+
+    test('byte 19 alone saying 2 is refused', () async {
+      await seedQueue(file, ada, batches: [('b1', 'h1')]);
+      patch(19, 2);
+      expect(file.readAsBytesSync()[18], 1);
+      await refusedUntouched();
+    });
+
+    test('a file shorter than a header is refused', () async {
+      file.parent.createSync(recursive: true);
+      file.writeAsBytesSync(Uint8List(99));
+      await refusedUntouched();
+
+      file.writeAsBytesSync(Uint8List(0));
+      await refusedUntouched();
+    });
+
+    test(
+      'a header that cannot be read is refused, not treated as absent',
+      () async {
+        await seedQueue(file, ada, batches: [('b1', 'h1')]);
+        final before = names(dir);
+        Process.runSync('chmod', ['000', file.path]);
+        addTearDown(() => Process.runSync('chmod', ['600', file.path]));
+        await expectLater(
+          openExistingImportQueue(file, ada),
+          throwsA(isA<ImportReadFailed>()),
+        );
+        expect(names(dir), before, reason: 'nothing was created');
+      },
+    );
+
+    test('the refusal carries a code and no path', () async {
+      await seedQueue(file, ada);
+      patch(18, 2);
+      try {
+        await openExistingImportQueue(file, ada);
+        fail('should have been refused');
+      } on ImportQueueException catch (e) {
+        expect('$e', isNot(contains(dir.path)));
+        expect('$e', isNot(contains('queue.sqlite')));
+      }
+    });
+  });
 }

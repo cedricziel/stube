@@ -18,6 +18,7 @@ import 'import/import_composition.dart' show ImportSessionStamp;
 import 'import/import_queue_file.dart';
 import 'import/import_queue_holder.dart';
 import 'import/import_queue_screen.dart';
+import 'import/imports_offer.dart';
 import 'photos_backup_onboarding.dart';
 import 'photos_backup_page.dart';
 import 'signed_in_screen.dart';
@@ -429,6 +430,10 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
 
   _SearchScope? _searchScope;
   ImportQueueHolder? _imports;
+
+  /// What the screens listen to for the Imports entry: it follows whichever holder is current, so
+  /// a holder that was replaced (a resume, another household) takes its subscribers with it.
+  final _importsOffer = ImportsOffer();
   AccountSession? _importsSession;
   ImportSessionStamp? _importsBound;
 
@@ -481,11 +486,15 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
       open: widget.openImportQueue,
     );
     _imports = holder;
+    _importsOffer.follow(holder.offered);
     _importsSession = session;
     _importsBound = now;
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (identical(_imports, holder)) unawaited(holder.start());
-    });
+    // Outside a build (a resume) nothing else asks for the frame that starts it.
+    WidgetsBinding.instance
+      ..addPostFrameCallback((_) {
+        if (identical(_imports, holder)) unawaited(holder.start());
+      })
+      ..ensureVisualUpdate();
     return holder;
   }
 
@@ -494,6 +503,7 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
     final dropped = _imports;
     if (dropped == null) return;
     _imports = null;
+    _importsOffer.follow(null);
     _importsSession = null;
     _importsBound = null;
     WidgetsBinding.instance
@@ -552,6 +562,7 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
     _retireImportsRoute();
     unawaited(_imports?.dispose());
     _imports = null;
+    _importsOffer.dispose();
     unawaited(_gateIdleWatch?.cancel());
     _searchGate.dispose();
     unawaited(_foregroundConfirmed.close());
@@ -2757,7 +2768,10 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
           searchOffered: (session) => _searchScopeOf(session)?.offer,
           onSearch: _openSearch,
           onBackup: _openBackup,
-          importsOffered: (session) => _importsOf(session)?.offered,
+          importsOffered: (session) {
+            _importsOf(session);
+            return _importsOffer;
+          },
           onImports: _openImports,
         ),
     };
