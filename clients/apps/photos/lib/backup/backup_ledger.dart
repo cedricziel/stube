@@ -447,6 +447,7 @@ final class BackupLedger {
     required String fileId,
     required String fileName,
     AssetGeneration? ifGeneration,
+    String? ifFolder,
   }) => _transition(
     key,
     'done',
@@ -460,6 +461,7 @@ final class BackupLedger {
       lastProblem: const Value(null),
     ),
     ifGeneration: ifGeneration,
+    ifFolder: ifFolder,
   );
 
   /// Records a resource whose content the folder [folderId] already holds, as `done` in one
