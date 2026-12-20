@@ -35,6 +35,11 @@ On first launch the Photos app SHALL guide the person through adding a server, s
 - **WHEN** the app starts with a saved setup that is a pending Continue and the same account, household and session are still current
 - **THEN** the person sees that setup again with the exact folder name and Files id, the network, power and video choices and the start day, and nothing runs until they confirm it again; the saved setup is read again right before the choice is handed back, and a changed, replaced, finished, unreadable or other-household record, a folder with the same name but another id, or a session that is no longer current hands nothing back and says so; leaving keeps the setup pending; a finished setup, a new device's setup or no setup shows nothing, and nothing is registered, bound, deleted or started by looking
 
+#### Scenario: Resuming a pending Continue in onboarding
+
+- **WHEN** the person confirms the saved pending Continue after a restart
+- **THEN** the library access is read fresh and asked for if it is not yet decided, the person then consents once more to that exact folder, network, power and video choices and start day under the access just read, and only then are the saved setup, the session and the household looked at again and the existing prepare and start path run once with that folder id, policy and start day; leaving at any step keeps the setup pending; a saved setup that changed, cannot be read, belongs to another household or whose session is no longer current starts nothing and is shown again for a new confirmation, never replaced by a new device or another folder; broader access or a folder that cannot be continued asks again for the same folder; with no saved pending setup the ordinary onboarding runs unchanged
+
 ### Requirement: Timeline
 
 The timeline SHALL list the household's visible photos and videos newest first, grouped by month of capture, from the photos module's timeline buckets revalidated by ETag, in a virtualised grid with 3, 5 or 7 columns chosen by pinching, and SHALL load thumbnails lazily with caching.

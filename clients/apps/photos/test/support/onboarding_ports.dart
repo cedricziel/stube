@@ -44,6 +44,9 @@ class FakePorts {
 
   /// The start of a prepared Continue, present only when [withContinueStart] is also set.
   bool withContinueStart = false;
+
+  /// The pending Continue ports, given to the Continue ports when set before [ports] is read.
+  PhotosBackupPendingPorts? pending;
   final continueStarts = <BackupContinueSubmission>[];
   final continueStartReplies = <Completer<void>>[];
 
@@ -52,6 +55,7 @@ class FakePorts {
         ? null
         : PhotosBackupContinuePorts(
             session: continueSession,
+            pending: pending,
             find: (scope) {
               calls.add('find');
               findScopes.add(scope);
