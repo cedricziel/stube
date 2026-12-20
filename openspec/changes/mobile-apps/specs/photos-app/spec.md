@@ -23,7 +23,7 @@ On first launch the Photos app SHALL guide the person through adding a server, s
 #### Scenario: Existing device folder
 
 - **WHEN** the account's home space already contains the folder `Photos/Anna's iPhone`
-- **THEN** onboarding offers "Continue backup of Anna's iPhone" or a new name
+- **THEN** onboarding offers "Continue backup of Anna's iPhone" or a new name, selects neither for the person, and registers, binds and uploads nothing until a folder is explicitly chosen; skipping or choosing a new name never binds the existing folder
 
 ### Requirement: Timeline
 
