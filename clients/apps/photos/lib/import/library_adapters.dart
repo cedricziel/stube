@@ -2,10 +2,12 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:http/http.dart' as http;
-import 'package:stube_core/stube_core.dart' show StubeProblem;
+import 'package:stube_core/stube_core.dart'
+    show AccountSession, PhotosLookupClient, StubeProblem;
 import 'package:stube_core/upload.dart';
 
 import 'import_planner.dart';
+import 'landing_files_adapter.dart' show LandingGuard;
 import 'remote_access.dart';
 
 /// The most hashes one lookup or blob check carries: the server refuses more
@@ -88,17 +90,61 @@ final class _Cancelled {
 /// library answer would read as misses.
 final class HttpLibraryLookup implements LibraryLookup {
   /// A lookup over [send], for the run that [isCurrent] and [cancel] belong to.
+  ///
+  /// [send] is the authenticated client of the account the run is for
+  /// (`StubeClient.send`). The app library does not depend on `stube_api`, so
+  /// this form serves tests; [HttpLibraryLookup.forSession] is how the app
+  /// builds it.
   HttpLibraryLookup({
-    required this.send,
+    required AuthenticatedSend send,
     required this.isCurrent,
     this.cancel,
     this.timeout = const Duration(seconds: 60),
-  });
+  }) : _post = ((payload, abort) => send(
+         'POST',
+         _path,
+         headers: _headers,
+         body: Stream.value(payload),
+         contentLength: payload.length,
+         abortTrigger: abort,
+       ));
 
-  /// The authenticated client of the account the run is for: its
-  /// `StubeClient.send`. The app library does not depend on `stube_api`, and
-  /// `stube_core` exports neither the client nor the lookup models.
-  final AuthenticatedSend send;
+  /// A lookup for [session], over [httpClient] under one guard that looks at
+  /// [isCurrent] and [cancel] again just before each request is dispatched:
+  /// the request is the session's own (its server, its token, none that is
+  /// blank), so nothing else can carry it.
+  factory HttpLibraryLookup.forSession(
+    AccountSession session, {
+    required http.Client httpClient,
+    required bool Function() isCurrent,
+    required Future<void> Function(AccountSession session)
+    onAuthenticationFailure,
+    Future<void>? cancel,
+    Duration timeout = const Duration(seconds: 60),
+  }) {
+    final guard = LandingGuard(
+      isCurrent: isCurrent,
+      cancel: cancel,
+      timeout: timeout,
+    );
+    final sender = PhotosLookupClient.forSession(
+      session,
+      httpClient: guard.wrap(httpClient),
+      isCurrent: isCurrent,
+      onAuthenticationFailure: onAuthenticationFailure,
+    );
+    return HttpLibraryLookup._(
+      (payload, abort) => sender.lookup(payload, abortTrigger: abort),
+      isCurrent,
+      cancel,
+      timeout,
+    );
+  }
+
+  HttpLibraryLookup._(this._post, this.isCurrent, this.cancel, this.timeout);
+
+  final Future<http.Response> Function(List<int> payload, Future<void> abort)
+  _post;
 
   /// Whether the session, household and token generation the run started
   /// under are all still current. It is asked before every request and again
@@ -113,6 +159,10 @@ final class HttpLibraryLookup implements LibraryLookup {
   final Duration timeout;
 
   static const _path = '/api/photos/v1/assets/lookup';
+  static const _headers = {
+    'content-type': 'application/json',
+    'accept': 'application/json',
+  };
 
   @override
   Future<Map<String, String>> lookup(List<String> blake3) async {
@@ -150,17 +200,7 @@ final class HttpLibraryLookup implements LibraryLookup {
     );
     final http.Response response;
     try {
-      final call = send(
-        'POST',
-        _path,
-        headers: const {
-          'content-type': 'application/json',
-          'accept': 'application/json',
-        },
-        body: Stream.value(payload),
-        contentLength: payload.length,
-        abortTrigger: abort.future,
-      );
+      final call = _post(payload, abort.future);
       // The race ends the wait at the abort whatever the transport does with
       // it; what the call says afterwards is nobody's business.
       unawaited(call.then<void>((_) {}, onError: (Object _) {}));

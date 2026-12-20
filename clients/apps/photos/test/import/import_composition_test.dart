@@ -77,6 +77,22 @@ void main() {
     });
 
     test(
+      'the_lookup_goes_out_once_from_the_session_and_its_answer_is_used',
+      () async {
+        c.wire.library.library[blake3Of(shared(40))] = assetN(1);
+
+        await c.share();
+        await c.engine.whenIdle();
+
+        final lookups = c.wire.where('POST', '/api/photos/v1/assets/lookup');
+        expect(lookups, hasLength(1));
+        expect(lookups.single.auth, isTrue);
+        expect(c.wire.where('POST', '/api/v1/uploads'), isEmpty);
+        expect((await c.rows()).single.state, 'done');
+      },
+    );
+
+    test(
       'nothing_the_app_reports_carries_a_secret_a_title_or_a_path',
       () async {
         c.wire.reply = (r, n) =>
@@ -446,14 +462,6 @@ void main() {
           bridge: c.bridge,
           httpClient: c.wire,
           uploadClient: c.wire,
-          send: (
-            m,
-            p, {
-            headers = const {},
-            body,
-            contentLength,
-            abortTrigger,
-          }) => throw StateError('not called'),
           stamp: () => c.stamp.copy(scope: grace),
           sessionEnded: c.ended.future,
           onAuthenticationFailure: (_) async {},

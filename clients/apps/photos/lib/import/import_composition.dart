@@ -88,9 +88,9 @@ final class ImportSessionStamp {
 /// [sessionEnded] must complete only once the session's teardown is over: it
 /// ends the requests that are still in flight, abort included.
 ///
-/// [send] is `StubeClient.send` of the same session: the app library cannot
-/// import `stube_api`, and `stube_core` offers no way to get it from a session
-/// (a gap an SDK addition would close).
+/// No caller-supplied client carries a request: the library lookup goes through
+/// the SDK's session-bound `PhotosLookupClient` over the same guarded
+/// [httpClient] as the other adapters.
 final class ImportComposition {
   ImportComposition._(this.engine, this.intake, this.isCurrent);
 
@@ -108,7 +108,6 @@ final class ImportComposition {
     required ShareIntakeBridge bridge,
     required http.Client httpClient,
     required http.Client uploadClient,
-    required AuthenticatedSend send,
     required ImportSessionStamp Function() stamp,
     required Future<void> sessionEnded,
     required Future<void> Function(AccountSession session)
@@ -167,9 +166,11 @@ final class ImportComposition {
       onAuthenticationFailure: onAuthenticationFailure,
       store: ImportUploadStateStore(queue),
     );
-    final library = HttpLibraryLookup(
-      send: send,
+    final library = HttpLibraryLookup.forSession(
+      session,
+      httpClient: httpClient,
       isCurrent: runCurrent,
+      onAuthenticationFailure: onAuthenticationFailure,
       cancel: sessionEnded,
       timeout: requestTimeout,
     );

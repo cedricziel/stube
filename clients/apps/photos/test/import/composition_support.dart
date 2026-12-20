@@ -8,7 +8,6 @@ import 'package:photos/import/foreground_import.dart';
 import 'package:photos/import/import_composition.dart';
 import 'package:photos/import/import_queue.dart';
 import 'package:photos/import/share_eligibility.dart';
-import 'package:stube_api/stube_api.dart' show StubeClient;
 import 'package:stube_core/stube_core.dart';
 
 import '../support/app_fixture.dart' show FakeSecrets;
@@ -138,6 +137,7 @@ Future<(AccountSession, Directory)> compSession(
   Future<http.Response> Function(http.Request) refresh, {
   String originText = 'https://home.example',
   String accountId = 'ada',
+  String token = compToken,
 }) async {
   final dir = await Directory.systemTemp.createTemp('composition');
   final origin = Uri.parse(originText);
@@ -152,7 +152,7 @@ Future<(AccountSession, Directory)> compSession(
   );
   await tokens.adopt(
     TokenSet(
-      accessToken: compToken,
+      accessToken: token,
       refreshToken: compRefreshToken,
       expiresAt: DateTime.now().add(const Duration(hours: 1)),
       scopes: const ['openid'],
@@ -233,15 +233,6 @@ final class Composed {
     bridge: bridge,
     httpClient: wire,
     uploadClient: wire,
-    send: StubeClient(
-      baseUrl: session.server.origin,
-      httpClient: wire,
-      auth: AccountSessionAuthHandler(
-        session,
-        isCurrent: () => true,
-        onAuthenticationFailure: (_) async {},
-      ),
-    ).send,
     stamp: stamp.call,
     sessionEnded: ended.future,
     onAuthenticationFailure: (_) async => authFailures++,
