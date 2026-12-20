@@ -59,6 +59,12 @@ The General app SHALL ask for sign-in with its own claimed callback `/oauth/app-
 - **WHEN** the server finishes the sign-in but the account cannot be stored on the phone
 - **THEN** the app says nothing was kept and the previous state, if any, is unchanged
 
+#### Scenario: Reuse a saved server address
+
+- **WHEN** the person opens Saved servers on the address form
+- **THEN** Hub lists only saved server origins and choosing one fills the editable field without contacting a server or starting sign-in
+- **AND** dismissing the list preserves the draft, Connect follows the usual address checks and the list is unavailable when no server is saved
+
 ### Requirement: General signs out only after the person confirms
 
 The signed-in page SHALL offer Sign out. After a confirmation that can be cancelled, the app SHALL sign the account out through `AccountSessions.signOut` and return to that server's sign-in step. A blocked or partial sign-out SHALL be said plainly and keep the session when its secret may still be live.

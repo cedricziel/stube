@@ -36,6 +36,7 @@ void main() {
       ),
     );
     await settle(tester);
+    expect(find.text('Saved servers'), findsNothing);
     await tester.enterText(find.byType(TextField), 'home.example.org');
     await tester.pump();
     await tester.tap(find.widgetWithText(FilledButton, 'Connect'));
@@ -44,6 +45,63 @@ void main() {
       done: () => find.text('Sign in').evaluate().isNotEmpty,
     );
   }
+
+  Future<void> changeAddress(WidgetTester tester) async {
+    await tester.tap(find.text('Use a different address'));
+    await tester.pumpAndSettle();
+  }
+
+  testWidgets('saved_server_waits_for_connect', (tester) async {
+    await connect(tester);
+    await changeAddress(tester);
+    await tester.enterText(find.byType(TextField), 'work.example.org');
+    await tester.pump();
+    await tester.tap(find.text('Connect'));
+    await settle(
+      tester,
+      done: () => find.text('Sign in').evaluate().isNotEmpty,
+    );
+    await changeAddress(tester);
+    final requests = server.paths.length;
+    await tester.tap(find.text('Saved servers'));
+    await tester.pumpAndSettle();
+    expect(find.text('https://work.example.org'), findsOneWidget);
+    await tester.tap(find.text(home));
+    await tester.pumpAndSettle();
+    expect(
+      tester.widget<TextField>(find.byType(TextField)).controller!.text,
+      home,
+    );
+    expect(server.paths, hasLength(requests));
+    expect(browser.opened, isEmpty);
+    expect(phone.secrets.values, isEmpty);
+    await tester.tap(find.text('Connect'));
+    await settle(
+      tester,
+      done: () => find.text('Connected to $home').evaluate().isNotEmpty,
+    );
+    expect(find.text('Connected to $home'), findsOneWidget);
+    expect(browser.opened, isEmpty);
+  });
+
+  testWidgets('dismiss_saved_servers_keeps_the_draft', (tester) async {
+    await connect(tester);
+    await changeAddress(tester);
+    final requests = server.paths.length;
+    await tester.enterText(find.byType(TextField), 'http://unsafe.example.org');
+    await tester.pump();
+    await tester.tap(find.text('Saved servers'));
+    await tester.pumpAndSettle();
+    expect(find.text(home), findsOneWidget);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(find.text('http://unsafe.example.org'), findsOneWidget);
+    await tester.tap(find.text('Connect'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('not secure'), findsOneWidget);
+    expect(server.paths, hasLength(requests));
+    expect(browser.opened, isEmpty);
+  });
 
   testWidgets('connect_then_sign_in_opens_the_signed_in_page', (tester) async {
     await connect(tester);
