@@ -423,8 +423,10 @@ class FastlaneConfigTest(unittest.TestCase):
             'begin; puts JSON.generate(SignedEntitlements.app_link_domain(STDIN.read)); '
             'rescue => e; puts JSON.generate({"error" => e.class.name}); end'
         )
-        release = (ROOT / "clients/apps/photos/ios/Flutter/Release.xcconfig").read_text()
-        self.assertEqual(run_helper(script, release), "stube.58lab.org")
+        for app in ("photos", "general"):
+            with self.subTest(app=app):
+                release = (ROOT / f"clients/apps/{app}/ios/Flutter/Release.xcconfig").read_text()
+                self.assertEqual(run_helper(script, release), "stube.58lab.org")
         self.assertEqual(run_helper(script, "// APP_LINK_DOMAIN = no.example\nAPP_LINK_DOMAIN = a.example // x\n"), "a.example")
         for name, text in {
             "missing": "OTHER = 1\n",
@@ -437,19 +439,17 @@ class FastlaneConfigTest(unittest.TestCase):
             with self.subTest(case=name):
                 self.assertEqual(run_helper(script, text), {"error": "ArgumentError"})
 
-    def test_testflight_lane_verifies_photos_entitlements_before_upload(self):
+    def test_testflight_lane_verifies_each_app_before_upload(self):
         fastfile = FASTFILE.read_text()
         self.assertIn('require_relative "signed_entitlements"', fastfile)
-        self.assertEqual(fastfile.count("verify_entitlements: true"), 1)
-        photos = fastfile.split("photos: {", 1)[1].split("general: {", 1)[0]
-        self.assertIn("verify_entitlements: true", photos)
         lane = fastfile.split("lane :testflight", 1)[1].split("private_lane :build_signed_app", 1)[0]
         build = lane.index("build_signed_app(")
         verify = lane.index("verify_signed_entitlements")
         upload = lane.index("upload_to_testflight(")
         self.assertLess(build, verify)
         self.assertLess(verify, upload)
-        self.assertIn("app[:verify_entitlements]", lane)
+        self.assertIn("verify_signed_entitlements(app: name, ipa: ipa_path)", [line.strip() for line in lane.splitlines()])
+        self.assertNotIn("verify_entitlements", fastfile)
         for tool in ("/usr/bin/codesign", "/usr/bin/unzip", "/usr/bin/plutil"):
             self.assertIn(tool, fastfile)
 

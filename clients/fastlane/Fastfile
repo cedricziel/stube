@@ -13,7 +13,6 @@ FLUTTER_BIN = File.join(CLIENTS_DIR, ".fvm/flutter_sdk/bin/flutter")
 APPS = {
   photos: {
     bundle_id: "dev.stube.photos",
-    verify_entitlements: true,
     workspace: File.join(CLIENTS_DIR, "apps/photos/ios/Runner.xcworkspace"),
   },
   general: {
@@ -68,7 +67,7 @@ platform :ios do
         build_number: build_number,
       )
 
-      verify_signed_entitlements(app: name, ipa: ipa_path) if app[:verify_entitlements]
+      verify_signed_entitlements(app: name, ipa: ipa_path)
 
       upload_to_testflight(
         api_key_path: ENV.fetch("ASC_API_KEY_PATH"),
