@@ -2101,7 +2101,7 @@ void main() {
       await startPreviewTest(t, client);
       await tapAndSettle(t, find.text('Load more album contents'));
       await settle(t, done: () => mediaItems(t).length == 40);
-      final grid = t.state(find.byType(StubeMediaGrid));
+      final grid = t.state(find.byType(StubeMediaGridDensity));
       final thumb = mediaItems(t).first.thumb;
       final scrollable = find
           .descendant(
@@ -2121,7 +2121,10 @@ void main() {
       await t.tap(tile);
       await t.pump();
       await tapAndSettle(t, find.text('Back to album contents'));
-      expect(identical(t.state(find.byType(StubeMediaGrid)), grid), isTrue);
+      expect(
+        identical(t.state(find.byType(StubeMediaGridDensity)), grid),
+        isTrue,
+      );
       expect(identical(mediaItems(t).first.thumb, thumb), isTrue);
       expect(position.pixels, visibleOffset);
       expect(

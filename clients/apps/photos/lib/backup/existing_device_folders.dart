@@ -1,3 +1,5 @@
+import 'dart:collection' show UnmodifiableMapBase;
+
 import 'package:stube_core/stube_core.dart'
     show
         FilesAnswerMalformed,
@@ -89,22 +91,40 @@ sealed class DeviceFolderHashes {
   const DeviceFolderHashes();
 }
 
+/// A file of the chosen folder as Files holds it: its exact global id and its own name, kept
+/// together because they are one file's.
+final class DeviceFolderFile {
+  /// The file [id] named [name] in the folder.
+  const DeviceFolderFile({required this.id, required this.name});
+
+  /// The file's Files global id, `stube:files:file:<uuid>`.
+  final String id;
+
+  /// The file's name in Files, which is the server's and may differ from any local name.
+  final String name;
+}
+
 /// The files of the chosen folder, all pages read.
 final class DeviceFolderHashesRead extends DeviceFolderHashes {
-  /// The [files] of [folder].
-  const DeviceFolderHashesRead(
+  /// The [entries] of [folder].
+  DeviceFolderHashesRead(
     this.folder,
-    this.files, {
+    this.entries, {
     required this.withoutHash,
     required this.duplicates,
-  });
+  }) : files = _FileIds(entries);
 
   /// The folder that was read, as it was chosen.
   final ExistingDeviceFolder folder;
 
-  /// The BLAKE3 of each file (64 lowercase hex characters) to the file's Files global id. When
-  /// several files hold the same content the first one in Files' listing order (by name) is
-  /// named, the same file whatever the page size.
+  /// The BLAKE3 of each file (64 lowercase hex characters) to that file: its exact Files global
+  /// id and its name there. When several files hold the same content the first one in Files'
+  /// listing order (by name) is the one, id and name together, the same file whatever the page
+  /// size. There is one index; [files] is a view of it.
+  final Map<String, DeviceFolderFile> entries;
+
+  /// The BLAKE3 of each file to its Files global id: [entries] seen as ids only, for what needs
+  /// no name.
   final Map<String, String> files;
 
   /// Files with no hash to match (an external or unavailable file): never matched.
@@ -112,6 +132,25 @@ final class DeviceFolderHashesRead extends DeviceFolderHashes {
 
   /// Files whose content is already named by an earlier file in [files].
   final int duplicates;
+}
+
+/// [DeviceFolderHashesRead.entries] as the ids alone, without a second index.
+final class _FileIds extends UnmodifiableMapBase<String, String> {
+  _FileIds(this._entries);
+
+  final Map<String, DeviceFolderFile> _entries;
+
+  @override
+  String? operator [](Object? key) => _entries[key]?.id;
+
+  @override
+  Iterable<String> get keys => _entries.keys;
+
+  @override
+  int get length => _entries.length;
+
+  @override
+  bool containsKey(Object? key) => _entries.containsKey(key);
 }
 
 /// The files could not be read: not "the folder holds none", and never a partial map.
@@ -334,7 +373,7 @@ final class ExistingDeviceFolderFinder {
     // The files go straight into the map, page by page: a household's library is not bounded
     // by a page cutoff, and nothing is kept of a page but what it adds. A failure anywhere ends
     // in no map at all.
-    final byHash = <String, String>{};
+    final byHash = <String, DeviceFolderFile>{};
     var withoutHash = 0;
     var duplicates = 0;
     try {
@@ -348,7 +387,7 @@ final class ExistingDeviceFolderFinder {
         } else if (byHash.containsKey(hash)) {
           duplicates++;
         } else {
-          byHash[hash] = node.id;
+          byHash[hash] = DeviceFolderFile(id: node.id, name: node.name);
         }
       });
     } on StubeProblem catch (problem) {

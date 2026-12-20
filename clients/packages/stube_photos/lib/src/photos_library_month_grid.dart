@@ -111,13 +111,13 @@ class PhotosLibraryMonthGrid extends StatelessWidget {
             constraints.maxHeight.isFinite && constraints.maxHeight < 420;
         // Keep the compact grid's 360 dp budget for three columns.
         const widthPerColumn = 120.0;
-        final columns = switch (constraints.maxWidth / widthPerColumn) {
+        final initialColumns = switch (constraints.maxWidth / widthPerColumn) {
           < 3 => 2,
           < 5 => 3,
           < 7 => 5,
           _ => 7,
         };
-        return _PhotosLibraryVisibilityViewport(
+        Widget buildGrid(int columns) => _PhotosLibraryVisibilityViewport(
           key: ValueKey('$scrollIdentity:$bucketKey'),
           onLoadOlder: onLoadOlder,
           scrollIdentity: scrollIdentity,
@@ -192,6 +192,10 @@ class PhotosLibraryMonthGrid extends StatelessWidget {
               ),
             ],
           ],
+        );
+        return StubeMediaGridDensity(
+          initialColumns: initialColumns,
+          builder: buildGrid,
         );
       },
     );
@@ -322,7 +326,8 @@ class _PhotosLibraryVisibilityViewportState
   void didUpdateWidget(_PhotosLibraryVisibilityViewport oldWidget) {
     super.didUpdateWidget(oldWidget);
     // While the viewer covers the grid, Back owns the return position.
-    if (widget.paneWidth != oldWidget.paneWidth &&
+    if ((widget.paneWidth != oldWidget.paneWidth ||
+            widget.columns != oldWidget.columns) &&
         _controller.hasClients &&
         ModalRoute.isCurrentOf(context) != false) {
       _keepTopRow(oldWidget);
@@ -797,12 +802,23 @@ class _PhotosLibraryTileState extends State<_PhotosLibraryTile> {
             label: 'Retry thumbnail, $caption',
             excludeSemantics: true,
             onTap: retry.onRetry,
-            child: FilledButton.tonal(
-              style: FilledButton.styleFrom(
-                minimumSize: Size.square(tokens.targetMin),
-              ),
-              onPressed: retry.onRetry,
-              child: const Text('Retry'),
+            child: LayoutBuilder(
+              builder: (context, constraints) {
+                if (constraints.maxWidth < tokens.targetMin * 4) {
+                  return IconButton.filledTonal(
+                    tooltip: 'Retry',
+                    onPressed: retry.onRetry,
+                    icon: const Icon(Icons.refresh),
+                  );
+                }
+                return FilledButton.tonal(
+                  style: FilledButton.styleFrom(
+                    minimumSize: Size.square(tokens.targetMin),
+                  ),
+                  onPressed: retry.onRetry,
+                  child: const Text('Retry'),
+                );
+              },
             ),
           ),
         ),
