@@ -829,15 +829,21 @@ void main() {
     }
   });
 
-  test('nothing outside lib/import/ constructs the screen yet', () {
+  test('only the app root builds the screen, and production gives it no '
+      'binding', () {
     final owners = <String>[];
+    final binders = <String>[];
     for (final f in Directory('lib').listSync(recursive: true)) {
       if (f is! File || !f.path.endsWith('.dart')) continue;
       if (f.path.startsWith('lib/import/')) continue;
-      if (RegExp(r'\bImportQueueScreen\(').hasMatch(f.readAsStringSync())) {
-        owners.add(f.path);
+      final text = f.readAsStringSync();
+      if (RegExp(r'\bImportQueueScreen\(').hasMatch(text)) owners.add(f.path);
+      // A binding handed to the app: only the pass-through of a widget's own parameter.
+      for (final m in RegExp(r'importStamp:\s*([^,)\n]+)').allMatches(text)) {
+        if (m.group(1)!.trim() != 'widget.importStamp') binders.add(f.path);
       }
     }
-    expect(owners, isEmpty, reason: 'no navigation entry before a live source');
+    expect(owners, ['lib/app_root.dart']);
+    expect(binders, isEmpty, reason: 'no household for a session: not offered');
   });
 }

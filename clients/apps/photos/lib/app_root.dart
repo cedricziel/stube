@@ -13,6 +13,10 @@ import 'account_selection.dart';
 import 'app_storage.dart';
 import 'backup/backup_enrollment.dart';
 import 'backup/ledger_file.dart' show openExistingBackupLedger;
+import 'import/import_composition.dart' show ImportSessionStamp;
+import 'import/import_queue_file.dart';
+import 'import/import_queue_holder.dart';
+import 'import/import_queue_screen.dart';
 import 'photos_backup_onboarding.dart';
 import 'photos_backup_page.dart';
 import 'signed_in_screen.dart';
@@ -215,6 +219,8 @@ class AppRoot extends StatefulWidget {
     this.sendCopy,
     this.libraryContentBuilder,
     this.openBackupLedger,
+    this.openImportQueue,
+    this.importStamp,
     this.backupOnboarding,
     super.key,
   });
@@ -272,6 +278,17 @@ class AppRoot extends StatefulWidget {
   /// Opens an account's existing backup ledger file for the Backup screen; none means
   /// `openExistingBackupLedger` (production). Tests inject a recorder or a failing opener.
   final OpenBackupLedger? openBackupLedger;
+
+  /// Opens an account's existing import queue file for the Imports screen; none means
+  /// `openExistingImportQueue` (production), which never creates one. Tests inject a recorder
+  /// or a failing opener.
+  final OpenImportQueue? openImportQueue;
+
+  /// The import binding (household, token generation, ACL epoch) of a session now, or null while
+  /// it has none. None in production yet, so no account is ever offered the Imports screen: the
+  /// app has no household for a session, and the import queue never lists for a blank one. When
+  /// set, a session whose queue file holds a batch of that binding sees the entry.
+  final ImportSessionStamp? Function(AccountSession session)? importStamp;
 
   /// What the backup onboarding flow calls (mobile-apps 17.1); none in production yet, so no
   /// signed-in person is offered it. When set, a signed-in account that has not finished or
@@ -411,6 +428,44 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
   AccountSession? _discoverySession;
 
   _SearchScope? _searchScope;
+  ImportQueueHolder? _imports;
+  AccountSession? _importsSession;
+
+  /// What the Imports entry offers for [session]: its own holder, replaced (and the old one
+  /// disposed) when another session shows or none does. The queue file is looked for once the
+  /// holder is made, after the frame, and never created.
+  ImportQueueHolder? _importsOf(AccountSession session) {
+    final kept = _imports;
+    if (kept != null && identical(_importsSession, session)) return kept;
+    _dropImports();
+    final stampOf = widget.importStamp;
+    final services = _services;
+    if (stampOf == null || services == null) return null;
+    final record = session.record;
+    final holder = ImportQueueHolder(
+      file: importQueueFileFor(
+        services.directories.durableFor(record.server, record.accountId),
+      ),
+      scope: backupScopeFor(record.server, record.accountId),
+      stamp: () => _isActiveSession(session) ? stampOf(session) : null,
+      open: widget.openImportQueue,
+    );
+    _imports = holder;
+    _importsSession = session;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (identical(_imports, holder)) unawaited(holder.start());
+    });
+    return holder;
+  }
+
+  /// Disposes the holder once the frame that may still listen to it is done.
+  void _dropImports() {
+    final dropped = _imports;
+    if (dropped == null) return;
+    _imports = null;
+    _importsSession = null;
+    WidgetsBinding.instance.addPostFrameCallback((_) => dropped.dispose());
+  }
 
   /// The Search scope of [session], replaced when another session shows or none does.
   _SearchScope? _searchScopeOf(AccountSession session) {
@@ -460,6 +515,8 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
     _services?.discovery.unbind(reason: DiscoveryUnbind.signOut);
     _searchScope?.dispose();
     _searchScope = null;
+    unawaited(_imports?.dispose());
+    _imports = null;
     unawaited(_gateIdleWatch?.cancel());
     _searchGate.dispose();
     unawaited(_foregroundConfirmed.close());
@@ -2026,6 +2083,64 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
     });
   }
 
+  Route<void>? _importsRoute;
+  AccountSession? _importsRouteSession;
+  NavigatorState? _importsNavigator;
+
+  /// Removes the Imports screen once the session it was opened for is no longer the one shown.
+  /// Another session, even of the same account, is another binding, so none is kept.
+  void _closeImportsRouteIfSessionEnded() {
+    final route = _importsRoute;
+    if (route == null) return;
+    final page = _page;
+    if (mounted &&
+        page is _SignedIn &&
+        identical(page.session, _importsRouteSession)) {
+      return;
+    }
+    final navigator = _importsNavigator;
+    _importsRoute = null;
+    _importsRouteSession = null;
+    _importsNavigator = null;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (navigator != null && navigator.mounted && route.isActive) {
+        navigator.removeRoute(route);
+      }
+    });
+  }
+
+  /// Pushes the Imports screen of the active [session] when it has imports to show.
+  void _openImports(AccountSession session) {
+    final holder = _imports;
+    if (!_isActiveSession(session) ||
+        _importsRoute != null ||
+        holder == null ||
+        !identical(_importsSession, session) ||
+        !holder.offered.value) {
+      return;
+    }
+    final navigator = Navigator.of(context);
+    late final Route<void> route;
+    route = MaterialPageRoute<void>(
+      settings: const RouteSettings(name: 'photos.imports'),
+      builder: (_) => ValueListenableBuilder<ImportQueueSource?>(
+        valueListenable: holder.source,
+        builder: (_, source, _) => ImportQueueScreen(source: source),
+      ),
+    );
+    _importsRoute = route;
+    _importsRouteSession = session;
+    _importsNavigator = navigator;
+    unawaited(
+      navigator.push<void>(route).whenComplete(() {
+        if (!identical(_importsRoute, route)) return;
+        _importsRoute = null;
+        _importsRouteSession = null;
+        _importsNavigator = null;
+      }),
+    );
+  }
+
   /// Pushes the Backup screen of the active [session]'s account on this phone.
   void _openBackup(AccountSession session) {
     final services = _services;
@@ -2483,9 +2598,17 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
   Widget _body(BuildContext context) {
     final services = _services;
     final page = _page;
-    if (page is! _SignedIn) _dropSearchScope();
+    if (page is! _SignedIn) {
+      _dropSearchScope();
+      _dropImports();
+    } else {
+      // Looks for the account's queue file once its screen shows, so the entry is there, or
+      // not, by the time the menu opens.
+      _importsOf(page.session);
+    }
     _closeSearchRouteIfSessionEnded();
     _closeBackupRouteIfSessionEnded();
+    _closeImportsRouteIfSessionEnded();
     return switch (page) {
       _Opening() => const Scaffold(body: StubeLoading(label: 'Opening Photos')),
       _NotPrivate() => _Message(
@@ -2567,6 +2690,8 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
           searchOffered: (session) => _searchScopeOf(session)?.offer,
           onSearch: _openSearch,
           onBackup: _openBackup,
+          importsOffered: (session) => _importsOf(session)?.offered,
+          onImports: _openImports,
         ),
     };
   }

@@ -37,6 +37,8 @@ class SignedInScreen extends StatefulWidget {
     this.searchOffered,
     this.onSearch,
     this.onBackup,
+    this.importsOffered,
+    this.onImports,
     this.busy = false,
     super.key,
   });
@@ -88,6 +90,12 @@ class SignedInScreen extends StatefulWidget {
 
   /// Opens the Backup screen for [session]; null offers none.
   final void Function(AccountSession session)? onBackup;
+
+  /// Whether [session] has imports to show; null, or a listenable that is false, offers none.
+  final ValueListenable<bool>? Function(AccountSession session)? importsOffered;
+
+  /// Opens the Imports screen for [session]; null offers none.
+  final void Function(AccountSession session)? onImports;
 
   /// Whether an account action is already running.
   final bool busy;
@@ -330,6 +338,26 @@ class _SignedInScreenState extends State<SignedInScreen> {
                     ),
                   ],
                 ),
+                if (widget.importsOffered?.call(renderedSession)
+                    case final offered?)
+                  ValueListenableBuilder<bool>(
+                    valueListenable: offered,
+                    builder: (context, shown, _) => !shown
+                        ? const SizedBox.shrink()
+                        : StubeSettingsGroup(
+                            title: 'Imports',
+                            children: <Widget>[
+                              StubeValueTile(
+                                title: 'Shared photos',
+                                value: 'Progress and what was left out',
+                                icon: 'photos',
+                                onTap: widget.onImports == null || busy
+                                    ? null
+                                    : () => _openImports(renderedSession),
+                              ),
+                            ],
+                          ),
+                  ),
                 if (notice case final said?) ...<Widget>[
                   SizedBox(height: tokens.space4),
                   Semantics(
@@ -556,6 +584,24 @@ class _SignedInScreenState extends State<SignedInScreen> {
                     style: touchTarget(),
                     child: const Text('Backup'),
                   ),
+                if (widget.onImports != null)
+                  if (widget.importsOffered?.call(capturedSession)
+                      case final offered?)
+                    ValueListenableBuilder<bool>(
+                      valueListenable: offered,
+                      builder: (context, shown, _) => !shown
+                          ? const SizedBox.shrink()
+                          : TextButton(
+                              onPressed: busy
+                                  ? null
+                                  : () => _importsFromAccountPicker(
+                                      capturedSession,
+                                      route,
+                                    ),
+                              style: touchTarget(),
+                              child: const Text('Imports'),
+                            ),
+                    ),
                 if (onSignOut != null)
                   TextButton(
                     onPressed: busy
@@ -603,6 +649,25 @@ class _SignedInScreenState extends State<SignedInScreen> {
     if (_isCurrentSession(capturedSession) && !busy && !_routesDismissing) {
       widget.onBackup?.call(capturedSession);
     }
+  }
+
+  void _openImports(AccountSession capturedSession) {
+    if (_isCurrentSession(capturedSession) && !busy && !_routesDismissing) {
+      widget.onImports?.call(capturedSession);
+    }
+  }
+
+  void _importsFromAccountPicker(
+    AccountSession capturedSession,
+    ModalBottomSheetRoute<void> route,
+  ) {
+    if (!_ownsAccountPicker(route, capturedSession) ||
+        busy ||
+        widget.onImports == null ||
+        !_closeAccountPicker(route)) {
+      return;
+    }
+    _openImports(capturedSession);
   }
 
   void _backupFromAccountPicker(
