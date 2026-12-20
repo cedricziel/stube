@@ -21,6 +21,7 @@ import 'package:photos/import/share_intake.dart' show NativeShare;
 import 'package:stube_ui/stube_ui.dart';
 
 import 'foreground_support.dart';
+import 'planner_support.dart' show blake3Of;
 import 'support.dart';
 
 SendConditions household(String id) => SendConditions(
@@ -231,6 +232,26 @@ void main() {
         expect(find.textContaining('Done'), findsOneWidget);
         expect(find.textContaining('1 of 1'), findsOneWidget);
         expect(cancel, findsNothing);
+      });
+    });
+  });
+
+  group('the counts are what was added', () {
+    testWidgets('a share the library already holds says nothing was added', (
+      tester,
+    ) async {
+      await scenario(tester, (p) async {
+        p.h.rig.plannerServer.library[blake3Of(shared(40))] = 'asset-1';
+        await p.show(['b1']);
+        await p.share();
+        await p.idle();
+        await p.frames();
+
+        expect(find.textContaining('Done'), findsOneWidget);
+        expect(find.textContaining('0 of 1 added'), findsOneWidget);
+        expect(find.textContaining('1 left out'), findsOneWidget);
+        expect(find.textContaining('1 of 1'), findsNothing);
+        p.noIdentifiers();
       });
     });
   });

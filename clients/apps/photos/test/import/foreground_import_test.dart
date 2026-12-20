@@ -66,6 +66,55 @@ void main() {
       expect(h.events.last.phase, ImportPhase.done);
     });
 
+    test('a_file_the_library_holds_is_left_out_not_added', () async {
+      h.rig.plannerServer.library[blake3Of(shared(40))] = 'asset-1';
+
+      await shareAndSubmit();
+      await h.engine.whenIdle();
+
+      final row = (await items('b1')).single;
+      expect([row.state, row.fileId, row.assetId], ['done', null, 'asset-1']);
+      expect(h.events.last.phase, ImportPhase.done);
+      expect(h.events.last.settled, 1);
+      expect(h.events.last.leftOut, 1, reason: 'nothing of it was added');
+    });
+
+    test(
+      'one_new_link_and_one_library_hit_are_one_added_one_left_out',
+      () async {
+        h.bridge.items = 2;
+        h.bridge.declared
+          ..[0] = 40
+          ..[1] = 41;
+        h.rig.plannerServer.library[blake3Of(shared(41))] = 'asset-41';
+
+        await shareAndSubmit();
+        await h.engine.whenIdle();
+
+        expect(h.events.last.phase, ImportPhase.done);
+        expect(h.events.last.settled, 2);
+        expect(h.events.last.leftOut, 1);
+        expect(h.server.uploadCount, 1);
+      },
+    );
+
+    test(
+      'bytes_the_server_already_stores_are_linked_and_counted_added',
+      () async {
+        h.rig.plannerServer.blobs.add(blake3Of(shared(40)));
+        h.rig.files.claims.add(blake3Of(shared(40)));
+
+        await shareAndSubmit();
+        await h.engine.whenIdle();
+
+        final row = (await items('b1')).single;
+        expect(row.fileId, isNotNull, reason: 'a new link, no upload');
+        expect(h.server.uploadCount, 0);
+        expect(h.events.last.settled, 1);
+        expect(h.events.last.leftOut, 0);
+      },
+    );
+
     test('a_twin_in_the_share_is_left_out_and_not_counted_as_added', () async {
       h.bridge.items = 2;
       h.bridge.declared
