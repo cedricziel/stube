@@ -69,13 +69,20 @@ final class Harness {
   late final ShareIntake intake;
   late final ForegroundImport engine;
   late final StagedFiles files = StagedFiles(rig.area);
+  late final ImportPlanner planner;
+  late final ImportUploader uploader;
   final List<ImportProgress> events = [];
 
   /// Lets the held server answer go; set by a test that holds one.
   late void Function() release;
   int _batches = 0;
 
-  static Future<Harness> open({AccountScope scope = ada}) async {
+  static Future<Harness> open({
+    AccountScope scope = ada,
+    StagedSource Function(StagedFiles files)? readWith,
+    Duration watchEvery = const Duration(milliseconds: 10),
+    Future<void> Function()? beforeCheck,
+  }) async {
     final h = Harness._(await Rig.open(scope: scope));
     h.intake = ShareIntake(
       gate: ShareGate(
@@ -87,40 +94,43 @@ final class Harness {
       newBatchId: () => 'b${++h._batches}',
     );
     final queue = h.rig.queue;
+    h.planner = ImportPlanner(
+      queue: queue,
+      source: readWith == null ? h.files : readWith(h.files),
+      library: h.rig.plannerServer,
+      blobs: h.rig.plannerServer,
+    );
+    h.uploader = ImportUploader(
+      queue: queue,
+      uploads: ClaimingUploads(
+        ResumableBlobUploads(
+          ResumableUploader(
+            client: StubeClient(
+              baseUrl: Uri.parse('https://home.example.org'),
+              bearerToken: () => 'tok',
+              httpClient: h.server.client,
+            ),
+            store: ImportUploadStateStore(queue),
+            chunkBytes: 8,
+          ),
+        ),
+        h.rig.files.claims.add,
+      ),
+      sources: h.files,
+      now: () => h.rig.clock,
+      jitter: () => 1,
+    );
     h.engine = ForegroundImport(
       intake: h.intake,
       queue: queue,
       area: h.rig.area,
-      planner: ImportPlanner(
-        queue: queue,
-        source: h.files,
-        library: h.rig.plannerServer,
-        blobs: h.rig.plannerServer,
-      ),
-      uploader: ImportUploader(
-        queue: queue,
-        uploads: ClaimingUploads(
-          ResumableBlobUploads(
-            ResumableUploader(
-              client: StubeClient(
-                baseUrl: Uri.parse('https://home.example.org'),
-                bearerToken: () => 'tok',
-                httpClient: h.server.client,
-              ),
-              store: ImportUploadStateStore(queue),
-              chunkBytes: 8,
-            ),
-          ),
-          h.rig.files.claims.add,
-        ),
-        sources: h.files,
-        now: () => h.rig.clock,
-        jitter: () => 1,
-      ),
+      planner: h.planner,
+      uploader: h.uploader,
       linker: h.rig.linker,
       landing: h.rig.landing,
       cancellation: h.rig.cancellation,
-      watchEvery: const Duration(milliseconds: 10),
+      watchEvery: watchEvery,
+      beforeCheck: beforeCheck,
     );
     h.engine.progress.listen(h.events.add);
     return h;

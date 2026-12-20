@@ -65,4 +65,27 @@ void main() {
       throwsA(isA<FileSystemException>()),
     );
   });
+
+  test('a_name_that_climbs_out_of_the_batch_is_never_opened', () async {
+    File('${area.accountDirectory.path}/outside')
+        .writeAsBytesSync(List<int>.filled(20, 9));
+    final forged = await queue.addItem(
+      id: 'forged',
+      batchId: 'b1',
+      part: 'single',
+      stagedName: '../outside',
+      displayName: 'x.jpg',
+      mediaType: 'image/jpeg',
+      size: 20,
+    );
+    final files = StagedFiles(area);
+    final reader = await files.open(forged);
+
+    expect(await reader.read(), isNull);
+    await reader.close();
+    await expectLater(
+      files.of(forged).open(0, 20).toList(),
+      throwsA(isA<FileSystemException>()),
+    );
+  });
 }

@@ -4,9 +4,11 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:photos/backup/backup_policy.dart';
 import 'package:photos/import/foreground_import.dart';
+import 'package:photos/import/import_planner.dart';
 import 'package:photos/import/import_queue.dart';
 import 'package:photos/import/share_eligibility.dart';
 import 'package:photos/import/share_intake.dart';
+import 'package:photos/import/staged_files.dart';
 
 import 'foreground_support.dart';
 import 'planner_support.dart' show blake3Of;
@@ -14,6 +16,7 @@ import 'share_intake_support.dart';
 import 'support.dart';
 
 void main() {
+  stopsAndFailures();
   late Harness h;
 
   setUp(() async {
@@ -487,4 +490,235 @@ void main() {
       },
     );
   });
+}
+
+// Every way a run can stop ends in an explicit phase, and one share that fails
+// to read does not take the queued ones with it.
+void stopsAndFailures() {
+  late Harness h;
+
+  setUp(() async {
+    h = await Harness.open();
+    h.bridge.items = 1;
+    h.bridge.declared[0] = 40;
+  });
+  tearDown(() => h.dispose());
+
+  SendConditions household(String id) => SendConditions(
+    network: const NetworkState(link: NetworkLink.wifi),
+    session: ada,
+    household: id,
+  );
+
+  group('every stop has an outcome', () {
+    test(
+      'a_block_that_cleared_before_the_call_returned_leaves_a_resumable_pause',
+      () async {
+        final release = h.server.hold((s) => s.method == 'PATCH');
+        await h.engine.submit(await h.stage());
+        await h.server.held!.future;
+        h.rig.now = household('h2');
+        await Future<void>.delayed(const Duration(milliseconds: 80));
+        h.rig.now = household('h1');
+        release();
+        await h.engine.whenIdle();
+
+        expect(h.events.last.phase, ImportPhase.paused);
+        expect(h.events.last.pausedFor, isNotNull);
+
+        await h.engine.resume('b1');
+        await h.engine.whenIdle();
+
+        expect(h.events.last.phase, ImportPhase.done);
+        expect((await h.rig.queue.items('b1')).single.state, 'done');
+      },
+    );
+
+    test('a_new_reason_after_resume_replaces_the_old_one', () async {
+      final gate = h.rig.plannerServer.checkGate = Completer<void>();
+      await h.engine.submit(await h.stage());
+      await until(() => h.rig.plannerServer.checks.isNotEmpty);
+      h.rig.now = household('h2');
+      gate.complete();
+      await h.engine.whenIdle();
+      expect(h.events.last.pausedFor, 'household_mismatch');
+
+      h.rig.now = household('h1');
+      h.server.loseResponse = (r) => r.method == 'PATCH';
+      await h.engine.resume('b1');
+      await h.engine.whenIdle();
+
+      final row = (await h.rig.queue.items('b1')).single;
+      expect(h.events.last.phase, ImportPhase.paused);
+      expect(h.events.last.pausedFor, isNot('household_mismatch'));
+      expect(h.events.last.pausedFor, row.reason);
+    });
+
+    test(
+      'a_sign_out_by_someone_else_during_a_held_step_ends_the_run_cancelled',
+      () async {
+        final release = h.server.hold((s) => s.method == 'PATCH');
+        await h.engine.submit(await h.stage());
+        await h.server.held!.future;
+        final requests = h.server.seen.length;
+
+        // The account's teardown runs through the cancellation service, not the
+        // engine: the staging and the batches are its to remove.
+        await h.rig.cancellation.signOut();
+        release();
+        await h.engine.whenIdle();
+
+        expect(h.events.last.phase, ImportPhase.cancelled);
+        expect(h.server.seen.length, requests);
+        expect(h.rig.files.sent, isEmpty);
+        expect(await h.rig.area.stagedBytes(), 0);
+        expect(await h.rig.queue.batches(), isEmpty);
+      },
+    );
+  });
+
+  group('one failing share does not stop the others', () {
+    test('a_held_read_that_fails_leaves_the_queued_share_to_finish', () async {
+      await h.dispose();
+      final gate = Completer<void>();
+      h = await Harness.open(
+        readWith: (files) => FailingFirstSource(files, gate.future),
+      );
+      h.bridge.items = 1;
+      h.bridge.declared[0] = 40;
+      final errors = <Object>[];
+
+      await runZonedGuarded(() async {
+        await h.engine.submit(await h.stage());
+        h.bridge.declared[0] = 50;
+        h.bridge.active = NativeShare(shareId: 2, itemCount: 1);
+        await h.engine.submit(await h.stage());
+        expect(h.engine.current('b2')!.phase, ImportPhase.queued);
+
+        gate.complete();
+        await h.engine.whenIdle();
+      }, (e, s) => errors.add(e));
+
+      expect(errors, isEmpty);
+      expect(h.engine.current('b1')!.phase, ImportPhase.paused);
+      expect(h.engine.current('b1')!.pausedFor, 'unreadable');
+      expect((await h.rig.queue.items('b2')).single.state, 'done');
+      expect(h.engine.current('b2')!.phase, ImportPhase.done);
+      for (final e in h.events) {
+        expect('${e.batchId} ${e.pausedFor}', isNot(contains('secret')));
+      }
+    });
+
+    test(
+      'a_defect_in_one_share_pauses_it_is_reported_and_the_next_still_runs',
+      () async {
+        await h.dispose();
+        final gate = Completer<void>();
+        h = await Harness.open(
+          readWith: (files) =>
+              FailingFirstSource(files, gate.future, error: StateError('bug')),
+        );
+        h.bridge.items = 1;
+        h.bridge.declared[0] = 40;
+        final errors = <Object>[];
+
+        await runZonedGuarded(() async {
+          await h.engine.submit(await h.stage());
+          h.bridge.declared[0] = 50;
+          h.bridge.active = NativeShare(shareId: 2, itemCount: 1);
+          await h.engine.submit(await h.stage());
+          gate.complete();
+          await h.engine.whenIdle();
+        }, (e, s) => errors.add(e));
+
+        expect(errors.single, isA<StateError>());
+        expect(h.engine.current('b1')!.phase, ImportPhase.paused);
+        expect(h.engine.current('b1')!.pausedFor, 'internal');
+        expect(h.engine.current('b2')!.phase, ImportPhase.done);
+      },
+    );
+
+    test(
+      'a_check_that_fails_stops_the_upload_in_flight_and_pauses_the_run',
+      () async {
+        await h.dispose();
+        h = await Harness.open(beforeCheck: () async => throw StateError('db'));
+        h.bridge.items = 1;
+        h.bridge.declared[0] = 40;
+        final release = h.server.hold((s) => s.method == 'PATCH');
+        await h.engine.submit(await h.stage());
+        await h.server.held!.future;
+        await Future<void>.delayed(const Duration(milliseconds: 60));
+        release();
+        await h.engine.whenIdle();
+
+        expect(
+          h.server.seen.where((r) => r.method == 'PATCH'),
+          hasLength(1),
+          reason: 'no chunk is started after a check saw the stop',
+        );
+        expect(h.events.last.phase, ImportPhase.paused);
+        expect(h.events.last.pausedFor, 'interrupted');
+      },
+    );
+
+    test('checks_of_an_upload_in_flight_never_overlap', () async {
+      await h.dispose();
+      h = await Harness.open(
+        watchEvery: const Duration(milliseconds: 2),
+        beforeCheck: () =>
+            Future<void>.delayed(const Duration(milliseconds: 20)),
+      );
+      h.bridge.items = 1;
+      h.bridge.declared[0] = 40;
+      final release = h.server.hold((s) => s.method == 'PATCH');
+      await h.engine.submit(await h.stage());
+      await h.server.held!.future;
+      await Future<void>.delayed(const Duration(milliseconds: 150));
+      release();
+      await h.engine.whenIdle();
+
+      expect(h.engine.checksInFlightPeak, 1);
+    });
+  });
+}
+
+/// Reads like [StagedFiles], except that the first share's read waits for
+/// [gate] and then fails with an error that names a path.
+final class FailingFirstSource implements StagedSource {
+  FailingFirstSource(
+    this.files,
+    this.gate, {
+    this.error = const FileSystemException(
+      'read failed',
+      '/secret/outside/path',
+    ),
+  });
+
+  final StagedFiles files;
+  final Future<void> gate;
+  final Object error;
+
+  @override
+  Future<PieceReader> open(ImportItemRow item) async {
+    final inner = await files.open(item);
+    return item.batchId == 'b1' ? _Failing(inner, gate, error) : inner;
+  }
+}
+
+final class _Failing implements PieceReader {
+  _Failing(this.inner, this.gate, this.error);
+
+  final PieceReader inner;
+  final Future<void> gate;
+  final Object error;
+
+  @override
+  Future<List<int>?> read() async {
+    await gate;
+    throw error;
+  }
+
+  @override
+  Future<void> close() => inner.close();
 }

@@ -11,8 +11,9 @@ import 'staging_area.dart';
 /// Reads the staged copies of an account's items: the one place that turns an
 /// item row into a file under the [StagingArea], for hashing and for upload.
 ///
-/// A file that is not a plain file (a link, a directory, nothing) is never read:
-/// the item is reported as unreadable, as if it had changed.
+/// Nothing reached through a link is ever read, at any level of the path: a
+/// link in place of the server, account or batch directory or of the file is
+/// refused, and the item is reported as unreadable, as if it had changed.
 final class StagedFiles implements StagedSource, StagedUploadSources {
   /// Reads from [area]'s batch directories.
   const StagedFiles(this.area);
@@ -20,22 +21,39 @@ final class StagedFiles implements StagedSource, StagedUploadSources {
   /// The area the files are staged in.
   final StagingArea area;
 
-  File _file(ImportItemRow item) =>
-      File('${area.accountDirectory.path}/${item.batchId}/${item.stagedName}');
+  // The staged file of [item], or null when the path to it is not what staging
+  // made: the server and account directories are what the area expects
+  // ([StagingArea.directoriesAreSafe]), the batch directory is a real directory
+  // and the file a plain file, none of them a link. Asked again at every open,
+  // so a tree replaced after the item was hashed is not read for the upload. A
+  // link planted between this look and the open is not defended against (the
+  // same limit as the staging area itself).
+  File? _safe(ImportItemRow item) {
+    if (!_name(item.batchId) || !_name(item.stagedName)) return null;
+    if (!area.directoriesAreSafe) return null;
+    final directory = '${area.accountDirectory.path}/${item.batchId}';
+    if (FileSystemEntity.typeSync(directory, followLinks: false) !=
+        FileSystemEntityType.directory) {
+      return null;
+    }
+    final file = File('$directory/${item.stagedName}');
+    return FileSystemEntity.typeSync(file.path, followLinks: false) ==
+            FileSystemEntityType.file
+        ? file
+        : null;
+  }
 
-  bool _plain(File file) =>
-      FileSystemEntity.typeSync(file.path, followLinks: false) ==
-      FileSystemEntityType.file;
+  static bool _name(String s) =>
+      s.isNotEmpty && s != '.' && s != '..' && !s.contains(RegExp(r'[/\\]'));
 
   @override
   Future<PieceReader> open(ImportItemRow item) async {
-    final file = _file(item);
-    if (!_plain(file)) return _Reader(const Stream.empty());
-    return _Reader(file.openRead());
+    final file = _safe(item);
+    return _Reader(file == null ? const Stream.empty() : file.openRead());
   }
 
   @override
-  UploadSource of(ImportItemRow item) => _Source(_file(item), _plain);
+  UploadSource of(ImportItemRow item) => _Source(() => _safe(item));
 }
 
 final class _Reader implements PieceReader {
@@ -52,17 +70,17 @@ final class _Reader implements PieceReader {
 }
 
 final class _Source implements UploadSource {
-  const _Source(this._file, this._plain);
+  const _Source(this._file);
 
-  final File _file;
-  final bool Function(File) _plain;
+  final File? Function() _file;
 
   @override
   Stream<List<int>> open(int offset, int length) {
     if (length == 0) return const Stream.empty();
-    if (!_plain(_file)) {
+    final file = _file();
+    if (file == null) {
       return Stream.error(const FileSystemException('not a plain file'));
     }
-    return _file.openRead(offset, offset + length);
+    return file.openRead(offset, offset + length);
   }
 }

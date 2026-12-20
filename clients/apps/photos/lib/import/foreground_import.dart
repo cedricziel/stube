@@ -1,5 +1,8 @@
 import 'dart:async';
+import 'dart:io' show FileSystemException;
 import 'dart:math';
+
+import 'package:flutter/foundation.dart' show visibleForTesting;
 
 import 'import_cancellation.dart';
 import 'import_linker.dart';
@@ -7,6 +10,7 @@ import 'import_planner.dart';
 import 'import_queue.dart';
 import 'import_uploader.dart';
 import 'landing_folder.dart';
+import 'remote_access.dart';
 import 'share_eligibility.dart';
 import 'share_intake.dart';
 import 'staging_area.dart';
@@ -114,7 +118,12 @@ final class ForegroundImport {
     required this.landing,
     required this.cancellation,
     this.watchEvery = const Duration(seconds: 1),
+    @visibleForTesting this.beforeCheck,
   });
+
+  /// Runs at the start of each check of an upload in flight (tests slow it).
+  @visibleForTesting
+  final Future<void> Function()? beforeCheck;
 
   /// How often an upload in flight checks that its account's generation is
   /// still the live one.
@@ -150,6 +159,13 @@ final class ForegroundImport {
   final Set<String> _cleanupOwed = {};
   Future<void>? _worker;
   bool _signedOut = false;
+
+  /// The most checks of an upload's session that ran at once (tests).
+  @visibleForTesting
+  int get checksInFlightPeak => _peak;
+
+  int _checking = 0;
+  int _peak = 0;
 
   /// Every change of a batch's progress, in order.
   Stream<ImportProgress> get progress => _events.stream;
@@ -216,6 +232,9 @@ final class ForegroundImport {
     final run = _runs[batchId];
     if (run == null || run.phase != ImportPhase.paused || _signedOut) return;
     run.phase = ImportPhase.queued;
+    // The reason of the last run is not this run's.
+    run.note = null;
+    run.pausedFor = null;
     _events.add(_reading(run));
     _waiting.add(run);
     _start();
@@ -254,12 +273,29 @@ final class ForegroundImport {
           _set(run, ImportPhase.cancelled);
         } on ImportQueueException {
           _set(run, ImportPhase.paused, pausedFor: 'unavailable');
+        } on Exception catch (e) {
+          // One share failing must not orphan the ones behind it. The reason is
+          // the engine's own word for the class of failure, never the error's
+          // text, which can name a path.
+          _set(run, ImportPhase.paused, pausedFor: _classified(e));
+        } on Error catch (e, st) {
+          // A defect: the batch pauses so the rest go on, and the error is
+          // reported to the zone, not swallowed.
+          _set(run, ImportPhase.paused, pausedFor: 'internal');
+          Zone.current.handleUncaughtError(e, st);
         }
       }
     } finally {
       _worker = null;
     }
   }
+
+  static String _classified(Exception e) => switch (e) {
+    FileSystemException() => 'unreadable',
+    RemoteAccessDenied() => 'access',
+    RemoteFailure() => 'unavailable',
+    _ => 'internal',
+  };
 
   // Whether this run's generation is still the account's live one: the same
   // account, the epoch the staging was made under, not closing and not fenced.
@@ -274,26 +310,25 @@ final class ForegroundImport {
 
   Future<void> _execute(_Run run) async {
     final id = run.batchId;
-    if (!await _live(run)) return _set(run, ImportPhase.cancelled);
+    if (!await _live(run)) return _settle(run);
 
     _set(run, ImportPhase.preparing);
     final folder = await landing.prepare(id);
     if (!folder.isReady) {
       return _set(run, ImportPhase.paused, pausedFor: folder.reason);
     }
-    if (!await _live(run)) return;
+    if (!await _live(run)) return _settle(run);
 
     _set(run, ImportPhase.planning);
     final plan = await planner.plan(id, cancel: run.token);
     await _count(run);
-    if (plan.cancelled || !await _live(run)) return;
+    if (plan.cancelled || !await _live(run)) return _settle(run);
     if (plan.pausedFor != null) {
       return _set(run, ImportPhase.paused, pausedFor: plan.pausedFor);
     }
 
     _set(run, ImportPhase.sending);
-    final stopped = await _send(run);
-    if (stopped) return;
+    if (await _send(run)) return _settle(run);
     await _finish(run);
   }
 
@@ -309,7 +344,7 @@ final class ForegroundImport {
       if (state == 'uploading') {
         final out = await _upload(run, item.id, signal);
         await _count(run);
-        if (out.step == UploadStep.cancelled) return await _paused(run);
+        if (out.step == UploadStep.cancelled) return true;
         run.note ??= out.reason;
         if (out.step == UploadStep.uploaded ||
             out.step == UploadStep.alreadyPresent) {
@@ -326,23 +361,46 @@ final class ForegroundImport {
     return !await _live(run);
   }
 
-  // A stop nobody asked for: the batch may not send now (the network, the
-  // session or the household changed), so it waits for them.
-  Future<bool> _paused(_Run run) async {
-    if (!await _live(run)) return true;
+  // Every stop of a run ends in a phase of its own, whatever stopped it. The
+  // run is no longer live: the person cancelled it, the account signed out, or
+  // its generation was replaced; whoever did that removes the batch and its
+  // staging (the cancellation and sign-out contract), so the row is
+  // `cancelled`. Still live: the batch may not send right now (network,
+  // session or household), or a call was stopped by a block that has cleared
+  // since; it pauses with the block's name, or `interrupted`, and `resume` runs
+  // it again.
+  Future<void> _settle(_Run run) async {
+    if (!await _live(run)) return _set(run, ImportPhase.cancelled);
     final block = await queue.sendBlockFor(run.batchId);
-    if (block != null) _set(run, ImportPhase.paused, pausedFor: block);
-    return true;
+    _set(run, ImportPhase.paused, pausedFor: block ?? 'interrupted');
   }
 
-  // An upload is a run of requests inside one call: the watch stops it when the
-  // account's generation went away meanwhile, so no chunk is sent after it.
+  // An upload is a run of requests inside one call. While it runs, a watch
+  // looks every [watchEvery] at whether the run is still live and the batch may
+  // still send, and stops the upload when not. The granularity is the poll: a
+  // request or a chunk may already be on its way when a check sees the stop, and
+  // there is no promise of zero further chunks between two checks, only that no
+  // new call is started once a check has seen it. One check runs at a time; a
+  // check that fails stops the upload too (the step's own outcome decides what
+  // the item becomes).
   Future<UploadOutcome> _upload(_Run run, String itemId, Future<void> signal) {
     final lost = Completer<void>();
+    var checking = false;
     final watch = Timer.periodic(watchEvery, (_) async {
-      if (lost.isCompleted) return;
-      if (!await _live(run) || await queue.sendBlockFor(run.batchId) != null) {
+      if (checking || lost.isCompleted) return;
+      checking = true;
+      _peak = max(_peak, ++_checking);
+      try {
+        await beforeCheck?.call();
+        if (!await _live(run) ||
+            await queue.sendBlockFor(run.batchId) != null) {
+          if (!lost.isCompleted) lost.complete();
+        }
+      } on Object {
         if (!lost.isCompleted) lost.complete();
+      } finally {
+        _checking--;
+        checking = false;
       }
     });
     return uploader
