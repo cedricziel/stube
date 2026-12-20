@@ -12,6 +12,42 @@ import 'support/library_grid_viewport.dart';
 import 'support/semantics_labels.dart';
 
 void main() {
+  testWidgets('library_keys_preserve_selection_on_a_narrow_pane', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(320, 700);
+    addTearDown(tester.view.reset);
+    final items = _assets(10);
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: StubeTheme.light(),
+        home: Scaffold(
+          body: PhotosLibraryMonthGrid(
+            bucketKey: '2026-04',
+            items: items,
+            selectedIds: {items.first.id},
+            onOpen: (_) => fail('resizing changed selection'),
+          ),
+        ),
+      ),
+    );
+    final control = find.bySemanticsLabel('Photos per row');
+    expect(tester.getSemantics(control).value, '2');
+    await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.numpadSubtract);
+    await tester.pumpAndSettle();
+    expect(tester.getSemantics(control).value, '3');
+    await tester.sendKeyEvent(LogicalKeyboardKey.numpadAdd);
+    await tester.pumpAndSettle();
+    expect(tester.getSemantics(control).value, '2');
+    expect(
+      tester.widget<StubeMediaTile>(find.byType(StubeMediaTile).first).selected,
+      isTrue,
+    );
+  });
+
   testWidgets('library_pinch_keeps_top_photo_without_opening_it', (
     tester,
   ) async {
