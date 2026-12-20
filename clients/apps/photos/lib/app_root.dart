@@ -13,6 +13,7 @@ import 'account_selection.dart';
 import 'app_storage.dart';
 import 'backup/backup_enrollment.dart';
 import 'backup/ledger_file.dart' show openExistingBackupLedger;
+import 'photos_backup_onboarding.dart';
 import 'photos_backup_page.dart';
 import 'signed_in_screen.dart';
 
@@ -214,6 +215,7 @@ class AppRoot extends StatefulWidget {
     this.sendCopy,
     this.libraryContentBuilder,
     this.openBackupLedger,
+    this.backupOnboarding,
     super.key,
   });
 
@@ -270,6 +272,11 @@ class AppRoot extends StatefulWidget {
   /// Opens an account's existing backup ledger file for the Backup screen; none means
   /// `openExistingBackupLedger` (production). Tests inject a recorder or a failing opener.
   final OpenBackupLedger? openBackupLedger;
+
+  /// What the backup onboarding flow calls (mobile-apps 17.1); none in production yet, so no
+  /// signed-in person is offered it. When set, a signed-in account that has not finished or
+  /// skipped it in this run sees it before its Library.
+  final PhotosBackupOnboardingPorts? backupOnboarding;
 
   @override
   State<AppRoot> createState() => AppRootState();
@@ -1984,6 +1991,10 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
     );
   }
 
+  /// Accounts that finished or skipped the onboarding in this run. Nothing is stored: whether a
+  /// skip is remembered is for the registration wiring to decide.
+  final Set<String> _onboarded = <String>{};
+
   Route<void>? _backupRoute;
   AccountSession? _backupRouteSession;
   NavigatorState? _backupNavigator;
@@ -2517,6 +2528,25 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
           ),
         ),
       ),
+      _SignedIn(:final session)
+          when widget.backupOnboarding != null &&
+              !_onboarded.contains(session.record.accountKey) =>
+        Scaffold(
+          appBar: AppBar(title: const Text('Back up your photos')),
+          body: SafeArea(
+            child: PhotosBackupOnboarding(
+              key: ValueKey<String>(session.record.accountKey),
+              scope: backupScopeFor(
+                session.record.server,
+                session.record.accountId,
+              ),
+              ports: widget.backupOnboarding!,
+              now: widget.now ?? DateTime.now,
+              onFinished: (_) =>
+                  setState(() => _onboarded.add(session.record.accountKey)),
+            ),
+          ),
+        ),
       _SignedIn(:final session, :final notice, :final accountChoices) =>
         SignedInScreen(
           session: session,

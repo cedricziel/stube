@@ -116,10 +116,34 @@ The app SHALL list albums, create, rename and delete albums, and add and remove 
 - **WHEN** the signed-in account changes before an owner-list page answers
 - **THEN** the app immediately clears the prior account's loaded pages and cursor while the new account's first page loads, and ignores every late prior-account response so it cannot repopulate the list or cursor
 
+#### Scenario: Create an album from one Library still
+
+- **WHEN** a member chooses New album in the Add to album picker in Photos or Hub and confirms a valid name
+- **THEN** the app creates one album and adds the displayed photo only after a matching owner response
+- **AND** cancellation before submission, denied creation and a retired session send no membership request
+
+#### Scenario: Rate limiting interrupts creation or addition
+
+- **WHEN** a retry after an uncertain creation receives a rate limit
+- **THEN** the next retry with the same name keeps the original creation key
+- **AND** if the member closes the editor during a retry delay, the active picker refreshes the list once the delay ends without resubmitting either change
+
+#### Scenario: The album exists but the addition failed
+
+- **WHEN** creation succeeds and the server skips or refuses the photo
+- **THEN** the app says the album was created without confirming the addition
+- **AND** Retry adds the same photo to that album without repeating creation
+
 #### Scenario: Create album from selection
 
 - **WHEN** the person selects 12 photos in the timeline and creates album "Summer"
 - **THEN** the album exists with those 12 photos and appears in the album list
+
+#### Scenario: A selection contains unavailable photos
+
+- **WHEN** a member adds selected stills from one month to a new or existing album and some are no longer available
+- **THEN** the picker reports how many belong to the album and how many are unavailable, including photos already present in the membership count
+- **AND** retry after creation targets the same album, and retiring the session discards the selection and late replies
 
 #### Scenario: Retried creation
 

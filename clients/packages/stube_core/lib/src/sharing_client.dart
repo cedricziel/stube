@@ -1,4 +1,8 @@
+import 'package:http/http.dart' as http;
 import 'package:stube_api/stube_api.dart';
+
+import 'account_session_auth_handler.dart';
+import 'account_sessions.dart';
 
 /// A sharing answer that is not what the core documents: not a page, items that are not a
 /// list. Nothing can be told from it, so callers treat the object as not known to be private.
@@ -38,6 +42,28 @@ final class ObjectSharing {
 final class SharingClient {
   /// A sharing client over the account's session.
   SharingClient(this._client);
+
+  /// A client for the account of [session]: its requests go to the account's own server with
+  /// its token, and none is sent once [isCurrent] says this session is no longer the active
+  /// one. [onAuthenticationFailure] ends the account after the server confirmed it no longer
+  /// accepts it, as for every other request of the session.
+  SharingClient.forSession(
+    AccountSession session, {
+    required http.Client httpClient,
+    required bool Function() isCurrent,
+    required Future<void> Function(AccountSession session)
+    onAuthenticationFailure,
+  }) : this(
+         StubeClient(
+           baseUrl: session.server.origin,
+           httpClient: httpClient,
+           auth: AccountSessionAuthHandler(
+             session,
+             isCurrent: isCurrent,
+             onAuthenticationFailure: onAuthenticationFailure,
+           ),
+         ),
+       );
 
   final StubeClient _client;
 

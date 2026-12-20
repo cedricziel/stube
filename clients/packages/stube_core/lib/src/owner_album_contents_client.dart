@@ -1,11 +1,31 @@
 import 'dart:async';
 import 'dart:collection';
+import 'dart:math';
 
 import 'package:http/http.dart' as http;
 import 'package:stube_api/stube_api.dart';
 
 import 'account_session_auth_handler.dart';
 import 'account_sessions.dart';
+
+/// One named creation attempt. Keep this instance across lost responses.
+final class AlbumCreation {
+  /// Starts an independent creation, even if another album has this title.
+  AlbumCreation(this.title);
+
+  /// The exact title sent with every attempt.
+  final String title;
+
+  final String _key = _newKey();
+
+  static String _newKey() {
+    final random = Random.secure();
+    return List.generate(
+      16,
+      (_) => random.nextInt(256).toRadixString(16).padLeft(2, '0'),
+    ).join();
+  }
+}
 
 /// Outcome for the single photo submitted to an album.
 enum AlbumAddResult {
@@ -204,32 +224,68 @@ class OwnerAlbumContentsClient {
     return (title: album.title, revision: album.revision);
   }
 
+  /// Creates an owned album and returns the verified global ID for adding photos.
+  Future<String> createAlbum(AlbumCreation creation) async {
+    await _prepareRequest();
+    // The generated createAlbum method doesn't expose a caller-supplied key.
+    final album = await _client(transport: _guardedTransport(isCurrent))
+        .post<PhotosAlbum>(
+          '/api/photos/v1/albums',
+          body: PhotosNewAlbum(title: creation.title).toJson(),
+          idempotencyKey: creation._key,
+          decode: (json) => PhotosAlbum.fromJson(json as Map<String, dynamic>),
+        );
+    _checkCurrent();
+    final id = _localId(album.id, 'album');
+    if (album.id != 'stube:photos:album:$id' ||
+        album.role != 'owner' ||
+        album.title != creation.title) {
+      throw const FormatException('Unexpected created album');
+    }
+    return album.id;
+  }
+
   /// Adds one existing photo and checks its individual result before confirming.
   Future<AlbumAddResult> addPhotoToAlbum(String albumId, String assetId) async {
+    return (await addPhotosToAlbum(albumId, [assetId])).single;
+  }
+
+  /// Matches every requested photo to exactly one server outcome.
+  Future<List<AlbumAddResult>> addPhotosToAlbum(
+    String albumId,
+    List<String> assetIds,
+  ) async {
     final id = _localId(albumId, 'album');
-    final asset = 'stube:photos:asset:${_localId(assetId, 'asset')}';
+    final assets = [
+      for (final asset in assetIds)
+        'stube:photos:asset:${_localId(asset, 'asset')}',
+    ];
+    if (assets.isEmpty ||
+        assets.length > 500 ||
+        assets.toSet().length != assets.length) {
+      throw const FormatException('Expected 1 to 500 distinct photos');
+    }
     await _prepareRequest();
     final api = PhotosApi(_client(transport: _guardedTransport(isCurrent)));
     final result = await api.addAlbumAssets(
       id: id,
-      body: PhotosAddAssets(assets: [asset]),
+      body: PhotosAddAssets(assets: assets),
     );
     _checkCurrent();
-    if (result.added.length == 1 &&
-        result.added.single == asset &&
-        result.skipped.isEmpty) {
-      return AlbumAddResult.added;
+    final outcomes = {
+      for (final asset in result.added) asset: AlbumAddResult.added,
+      for (final skip in result.skipped)
+        skip.id: switch (skip.reason) {
+          PhotosSkipReason.alreadyPresent => AlbumAddResult.alreadyPresent,
+          PhotosSkipReason.forbidden ||
+          PhotosSkipReason.notFound => AlbumAddResult.unavailable,
+        },
+    };
+    if (result.added.length + result.skipped.length != assets.length ||
+        !assets.every(outcomes.containsKey)) {
+      throw const FormatException('Unexpected album membership response');
     }
-    if (result.added.isEmpty &&
-        result.skipped.length == 1 &&
-        result.skipped.single.id == asset) {
-      return switch (result.skipped.single.reason) {
-        PhotosSkipReason.alreadyPresent => AlbumAddResult.alreadyPresent,
-        PhotosSkipReason.forbidden ||
-        PhotosSkipReason.notFound => AlbumAddResult.unavailable,
-      };
-    }
-    throw const FormatException('Unexpected album membership response');
+    return [for (final asset in assets) outcomes[asset]!];
   }
 
   /// Removes only membership. False means the server skipped this asset.

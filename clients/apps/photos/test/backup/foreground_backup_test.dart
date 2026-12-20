@@ -1,0 +1,609 @@
+// A device's foreground backup run assembled from the signed-in account's session, its ledger
+// and its private folder, over the real Files target, uploader, staged copies and run, against
+// fake servers and a synthetic library. Nothing here touches a device, a real server or real
+// data.
+
+import 'dart:async';
+import 'dart:io';
+import 'dart:typed_data';
+
+import 'package:drift/drift.dart'
+    show ApplyInterceptor, QueryExecutor, QueryInterceptor, driftRuntimeOptions;
+import 'package:drift/native.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+import 'package:photos/backup/backup_enrollment.dart';
+import 'package:photos/backup/backup_ledger.dart';
+import 'package:photos/backup/backup_policy.dart';
+import 'package:photos/backup/foreground_backup.dart';
+import 'package:photos/backup/foreground_run.dart';
+import 'package:photos/backup/library_source.dart';
+import 'package:photos/backup/run_progress.dart';
+import 'package:photos/backup/staging_space.dart';
+import 'package:stube_core/hashing.dart';
+import 'package:stube_core/stube_core.dart';
+
+import '../../../../packages/stube_core/test/support/fake_upload_server.dart';
+import '../support/app_fixture.dart' show FakeSecrets;
+import 'support/fake_files_server.dart';
+
+final _t0 = DateTime.utc(2026, 3, 1);
+final _origin = Uri.parse('https://home.example.test');
+const _account = 'stube:identity:account:alex';
+const _wifi = DeviceConditions(network: NetworkState(link: NetworkLink.wifi));
+const _cellular = DeviceConditions(
+  network: NetworkState(link: NetworkLink.cellular),
+);
+
+Uint8List _bytes(int n) => Uint8List.fromList([
+  n >> 8 & 255,
+  n & 255,
+  for (var i = 2; i < 10; i++) (n * 7 + i) % 251,
+]);
+
+String _hashOf(List<int> bytes) =>
+    (Blake3Hasher()..update(bytes)).finalizeHex();
+
+final class _Library implements LibrarySource {
+  var assetList = <LibraryAsset>[];
+  var opened = 0;
+
+  @override
+  Future<LibraryAccess> access() async => LibraryAccess.full;
+
+  /// While set, the scan waits here before it lists anything.
+  Completer<void>? scanHold;
+  var scanStarted = Completer<void>();
+
+  @override
+  Stream<LibraryAsset> assets() async* {
+    if (!scanStarted.isCompleted) scanStarted.complete();
+    await scanHold?.future;
+    yield* Stream.fromIterable(assetList);
+  }
+
+  @override
+  Stream<List<int>> open(String localId, String resource) {
+    opened++;
+    return Stream.value(_bytes(int.parse(localId.substring(1))));
+  }
+}
+
+/// Holds the next read of the device table while [hold] is set.
+final class _DevicesGate extends QueryInterceptor {
+  Completer<void>? hold;
+  var reads = Completer<void>();
+
+  @override
+  Future<List<Map<String, Object?>>> runSelect(
+    QueryExecutor executor,
+    String statement,
+    List<Object?> args,
+  ) async {
+    if (statement.contains('FROM "device"') && hold != null) {
+      if (!reads.isCompleted) reads.complete();
+      await hold!.future;
+    }
+    return super.runSelect(executor, statement, args);
+  }
+}
+
+final class _Space implements StagingSpaceBridge {
+  _Space(this.free);
+  int free;
+  final asked = <String>[];
+
+  @override
+  Future<int> freeBytes(String path) async {
+    asked.add(path);
+    return free;
+  }
+}
+
+void main() {
+  driftRuntimeOptions.dontWarnAboutMultipleDatabases = true;
+  late Directory dir;
+  late AccountDirectories directories;
+  late Directory durable;
+  late _DevicesGate devicesGate;
+  late Completer<void> sessionEnd;
+  late Directory locks;
+  late BackupLedger ledger;
+  late AccountSession session;
+  late FakeFilesServer files;
+  late FakeUploadServer uploads;
+  late List<http.BaseRequest> requests;
+  late http.Client network;
+  late _Library library;
+  late _Space space;
+  var current = true;
+  var conditions = _wifi;
+  var policy = const BackupPolicy();
+
+  LibraryAsset photo(int n) => LibraryAsset(
+    localId: 'p$n',
+    kind: LibraryKind.photo,
+    originalName: 'IMG_$n.jpg',
+    modifiedAt: _t0.add(Duration(days: n)),
+    takenAt: _t0.add(Duration(days: n)),
+  );
+
+  AccountScope scopeOf(String account, [Uri? server]) =>
+      backupScopeFor(server ?? _origin, account);
+
+  Future<AccountSession> sessionFor(String account) async {
+    final tokens = TokenManager.forAccount(
+      secrets: FakeSecrets(),
+      accountId: account,
+      server: _origin,
+      tokenEndpoint: Uri.parse('https://home.example.test/token'),
+      clientId: 'stube-app-photos',
+      lockDirectory: locks,
+      httpClient: MockClient((_) async => http.Response('{}', 500)),
+    );
+    await tokens.adopt(
+      TokenSet(
+        accessToken: 'active-token',
+        refreshToken: 'refresh-token',
+        expiresAt: DateTime.now().add(const Duration(hours: 1)),
+        scopes: const ['openid'],
+      ),
+      SignedInAccount(subject: account, sessionId: 'session-1'),
+      server: _origin,
+    );
+    return AccountSession(
+      record: AccountRecord(server: _origin, accountId: account),
+      server: Server(
+        origin: _origin,
+        info: ServerInfo(name: 'Home', version: '1', modules: const {}),
+      ),
+      tokens: tokens,
+    );
+  }
+
+  ForegroundBackup assemble({
+    BackupLedger? onLedger,
+    String deviceId = 'dev-1',
+    AccountSession? as,
+    StagingSpaceBridge? bridge,
+    Future<void> Function(Directory)? makeDirectory,
+  }) => ForegroundBackup(
+    session: as ?? session,
+    enrolled: BackupEnrolled(
+      ledger: onLedger ?? ledger,
+      deviceId: deviceId,
+      deviceName: 'Pixel',
+    ),
+    directories: directories,
+    source: library,
+    conditions: () async => conditions,
+    policy: () => policy,
+    isCurrent: () => current,
+    sessionEnded: sessionEnd.future,
+    onAuthenticationFailure: (_) async {},
+    httpClient: network,
+    uploadClient: network,
+    stagingSpace: bridge ?? space,
+    clock: () => DateTime.utc(2026, 4, 1),
+    sleep: (_) async {},
+    makeDirectory: makeDirectory ?? (d) => d.create(recursive: true),
+  );
+
+  setUp(() async {
+    dir = Directory.systemTemp.createTempSync('fgb');
+    directories = AccountDirectories(Directory('${dir.path}/app'));
+    durable = directories.durableFor(_origin, _account)
+      ..createSync(recursive: true);
+    devicesGate = _DevicesGate();
+    sessionEnd = Completer<void>();
+    locks = Directory('${dir.path}/locks')..createSync();
+    ledger = await BackupLedger.open(
+      NativeDatabase.memory().interceptWith(devicesGate),
+      scopeOf(_account),
+    );
+    await ledger.registerDevice(
+      id: 'dev-1',
+      owner: scopeOf(_account),
+      household: 'h1',
+      name: 'Pixel',
+      createdAt: _t0,
+    );
+    session = await sessionFor(_account);
+    files = FakeFilesServer();
+    uploads = FakeUploadServer();
+    requests = [];
+    network = MockClient.streaming((request, body) async {
+      requests.add(request);
+      final path = request.url.path;
+      final target =
+          path.startsWith('/api/files/') ||
+              path == '/api/v1/shares' ||
+              path == '/api/v1/share-links'
+          ? files.client
+          : uploads.client;
+      return target.send(
+        http.Request(request.method, request.url)
+          ..headers.addAll(request.headers)
+          ..bodyBytes = await body.toBytes(),
+      );
+    });
+    library = _Library();
+    space = _Space(100 << 30);
+    current = true;
+    conditions = _wifi;
+    policy = const BackupPolicy();
+  });
+  tearDown(() async {
+    await ledger.close();
+    dir.deleteSync(recursive: true);
+  });
+
+  void claim(Iterable<int> ns) {
+    for (final n in ns) {
+      files.claimed.add(_hashOf(_bytes(n)));
+    }
+  }
+
+  List<String> filed() => [
+    for (final n in files.nodes.values)
+      if (n.kind == 'file' && n.live) n.name,
+  ];
+
+  group('a run for the signed-in account', () {
+    test(
+      'backs_up_through_the_accounts_session_into_its_private_folder',
+      () async {
+        library.assetList = [photo(3), photo(2), photo(1)];
+        claim([1, 2, 3]);
+        final reports = <RunProgress>[];
+
+        final result = await assemble().run(observer: reports.add);
+
+        final ended = result as RunEnded;
+        expect((ended.uploaded, ended.stopReason), (3, null));
+        expect(
+          filed(),
+          unorderedEquals(['IMG_3.jpg', 'IMG_2.jpg', 'IMG_1.jpg']),
+        );
+        expect(requests, isNotEmpty);
+        for (final r in requests) {
+          expect(r.url.origin, 'https://home.example.test');
+          expect(r.headers['authorization'], 'Bearer active-token');
+        }
+        expect(reports.last.isFinal, isTrue);
+        expect(
+          (reports.last.itemsDone, reports.last.bytesDone),
+          (ended.uploaded, ended.bytes),
+        );
+        expect(uploads.uploadCount, 3);
+      },
+    );
+
+    test('keeps_staging_and_its_lock_inside_the_accounts_folder', () async {
+      library.assetList = [photo(1)];
+      claim([1]);
+
+      await assemble().run();
+
+      final staging = backupStagingDirectory(durable, 'dev-1');
+      expect(assemble().durable.path, durable.path);
+      expect(
+        durable.path,
+        directories.durableFor(_origin, _account).path,
+        reason: 'the run never takes a folder from the caller',
+      );
+      expect(staging.path.startsWith('${durable.path}/'), isTrue);
+      expect(backupLockFile(durable).path, '${durable.path}/backup.lock');
+      expect(staging.existsSync(), isTrue);
+      expect(staging.listSync().whereType<File>(), isEmpty);
+      expect(space.asked, everyElement(staging.path));
+      expect(
+        backupStagingDirectory(durable, 'dev-2').path,
+        isNot(staging.path),
+        reason: 'one staging folder per device',
+      );
+    });
+
+    test('the_policy_is_read_at_every_run', () async {
+      library.assetList = [photo(2), photo(1)];
+      claim([1, 2]);
+      conditions = _cellular;
+      final runner = assemble();
+
+      final first = await runner.run() as RunEnded;
+      expect(first.stopReason, 'waiting-for-wifi');
+      expect(first.uploaded, 0);
+      expect(uploads.uploadCount, 0);
+      expect(
+        requests.where((r) => r.url.path.startsWith('/api/files/v1/files')),
+        isEmpty,
+      );
+
+      policy = const BackupPolicy(cellular: CellularUse.photos);
+      final second = await runner.run() as RunEnded;
+      expect((second.uploaded, second.stopReason), (2, null));
+    });
+
+    test(
+      'a_scheduled_run_honours_battery_saver_an_explicit_one_does_not',
+      () async {
+        library.assetList = [photo(1)];
+        claim([1]);
+        conditions = const DeviceConditions(
+          network: NetworkState(link: NetworkLink.wifi),
+          batterySaver: true,
+        );
+        final runner = assemble();
+
+        final scheduled =
+            await runner.run(origin: RunOrigin.scheduled) as RunEnded;
+        expect(scheduled.stopReason, 'battery-saver');
+
+        final explicit = await runner.run() as RunEnded;
+        expect((explicit.uploaded, explicit.stopReason), (1, null));
+      },
+    );
+
+    test('too_little_room_stops_before_anything_is_staged_or_sent', () async {
+      library.assetList = [photo(1)];
+      claim([1]);
+      space.free = 0;
+
+      final ended = await assemble().run() as RunEnded;
+
+      expect(ended.stopReason, 'waiting-for-space');
+      expect(library.opened, 0);
+      expect(uploads.uploadCount, 0);
+    });
+
+    test('a_cancel_stops_the_run_and_the_next_one_finishes_the_rest', () async {
+      library.assetList = [photo(3), photo(2), photo(1)];
+      claim([1, 2, 3]);
+      final cancel = Completer<void>();
+      files.before = (request) async {
+        if (request.method == 'POST' && request.path == '/api/files/v1/files') {
+          if (!cancel.isCompleted) cancel.complete();
+        }
+      };
+      final runner = assemble();
+
+      final first = await runner.run(cancel: cancel.future) as RunEnded;
+      expect(first.stopReason, 'cancelled');
+      expect(first.uploaded, lessThan(3));
+
+      files.before = null;
+      final second = await runner.run() as RunEnded;
+      expect(second.stopReason, isNull);
+      expect(filed(), unorderedEquals(['IMG_3.jpg', 'IMG_2.jpg', 'IMG_1.jpg']));
+    });
+
+    test('an_account_switch_ends_the_run', () async {
+      library.assetList = [photo(2), photo(1)];
+      claim([1, 2]);
+      files.before = (request) async {
+        if (request.method == 'POST' && request.path == '/api/files/v1/files') {
+          if (!sessionEnd.isCompleted) sessionEnd.complete();
+        }
+      };
+
+      final ended = await assemble().run() as RunEnded;
+
+      expect(ended.stopReason, 'account-switched');
+    });
+
+    test(
+      'a_second_run_of_the_account_waits_for_nobody_and_does_nothing',
+      () async {
+        library.assetList = [photo(1)];
+        claim([1]);
+        final gate = Completer<void>();
+        final started = Completer<void>();
+        files.before = (request) async {
+          if (request.method == 'POST' &&
+              request.path == '/api/files/v1/files') {
+            started.complete();
+            await gate.future;
+          }
+        };
+        final first = assemble().run();
+        await started.future;
+        final seenBefore = requests.length;
+
+        final second = await assemble().run();
+
+        expect(second, isA<RunNotStarted>());
+        expect(requests.length, seenBefore, reason: 'it sent nothing');
+        gate.complete();
+        expect((await first as RunEnded).uploaded, 1);
+      },
+    );
+  });
+
+  group('whose run it is', () {
+    test('a_ledger_of_another_account_is_refused', () async {
+      final other = await BackupLedger.open(
+        NativeDatabase.memory(),
+        scopeOf('stube:identity:account:bo'),
+      );
+      addTearDown(other.close);
+
+      expect(() => assemble(onLedger: other), throwsA(isA<ArgumentError>()));
+    });
+
+    test('a_ledger_of_another_server_is_refused', () async {
+      final other = await BackupLedger.open(
+        NativeDatabase.memory(),
+        scopeOf(_account, Uri.parse('https://other.example.test')),
+      );
+      addTearDown(other.close);
+
+      expect(() => assemble(onLedger: other), throwsA(isA<ArgumentError>()));
+    });
+
+    for (final id in ['', '../x', 'a/b', r'a\b', '.', '..']) {
+      test('a_device_id_that_is_not_a_folder_name_is_refused: "$id"', () {
+        expect(() => assemble(deviceId: id), throwsA(isA<ArgumentError>()));
+      });
+    }
+
+    test('a_session_that_is_no_longer_current_does_not_run', () async {
+      library.assetList = [photo(1)];
+      claim([1]);
+      current = false;
+
+      await expectLater(assemble().run(), throwsStateError);
+
+      expect(requests, isEmpty);
+      expect(library.opened, 0);
+      expect(await ledger.run(1), isNull, reason: 'no run row either');
+    });
+
+    test('the_device_must_be_one_of_the_ledger', () async {
+      library.assetList = [photo(1)];
+
+      await expectLater(
+        assemble(deviceId: 'dev-9').run(),
+        throwsA(isA<LedgerUnknownDevice>()),
+      );
+
+      expect(requests, isEmpty);
+      expect(
+        Directory('${durable.path}/backup-staging/dev-9').existsSync(),
+        isFalse,
+        reason: 'nothing staged for a device the ledger does not know',
+      );
+    });
+
+    group('the session ends', () {
+      void expectNothingStarted() {
+        expect(requests, isEmpty);
+        expect(library.opened, 0);
+        expect(uploads.uploadCount, 0);
+        expect(space.asked, isEmpty);
+      }
+
+      for (final how in ['signal', 'poll', 'failing_signal']) {
+        test('while_the_start_waits_for_the_ledger_($how)', () async {
+          library.assetList = [photo(1)];
+          claim([1]);
+          devicesGate.hold = Completer<void>();
+          final running = assemble().run();
+          final outcome = expectLater(running, throwsStateError);
+          await devicesGate.reads.future;
+
+          switch (how) {
+            case 'signal':
+              sessionEnd.complete();
+            case 'poll':
+              current = false;
+            default:
+              sessionEnd.completeError(StateError('gone'));
+          }
+          devicesGate.hold!.complete();
+          await outcome;
+
+          expectNothingStarted();
+          expect(
+            Directory('${durable.path}/backup-staging').existsSync(),
+            isFalse,
+            reason: 'no staging folder is made for a session that has ended',
+          );
+          expect(await ledger.run(1), isNull, reason: 'no run row either');
+        });
+      }
+
+      test('while_the_staging_folder_is_made', () async {
+        library.assetList = [photo(1)];
+        claim([1]);
+        final made = Completer<void>();
+        final hold = Completer<void>();
+        final running = assemble(
+          makeDirectory: (d) async {
+            await d.create(recursive: true);
+            made.complete();
+            await hold.future;
+          },
+        ).run();
+        final outcome = expectLater(running, throwsStateError);
+        await made.future;
+
+        sessionEnd.complete();
+        await Future<void>.delayed(Duration.zero);
+        hold.complete();
+        await outcome;
+
+        expect(requests, isEmpty);
+        expect(library.opened, 0);
+        expect(uploads.uploadCount, 0);
+        expect(await ledger.run(1), isNull, reason: 'no run row');
+      });
+
+      test('before_the_run_asks_for_anything', () async {
+        library.assetList = [photo(1)];
+        claim([1]);
+        sessionEnd.complete();
+
+        await expectLater(assemble().run(), throwsStateError);
+
+        expectNothingStarted();
+      });
+
+      test('while_the_library_is_scanned_nothing_more_is_opened', () async {
+        library.assetList = [photo(2), photo(1)];
+        claim([1, 2]);
+        library.scanHold = Completer<void>();
+        final running = assemble().run();
+        await library.scanStarted.future;
+
+        sessionEnd.complete();
+        await Future<void>.delayed(Duration.zero);
+        library.scanHold!.complete();
+        final ended = await running as RunEnded;
+
+        expect(ended.stopReason, 'account-switched');
+        expect(ended.uploaded, 0);
+        expect(library.opened, 0, reason: 'no photo was read after the end');
+        expect(uploads.uploadCount, 0);
+        expect(
+          requests.where((r) => r.url.path.startsWith('/api/files/v1/files')),
+          isEmpty,
+          reason: 'no file was made in the private folder',
+        );
+      });
+    });
+
+    test('a_session_that_ends_mid_run_stops_sending_its_token', () async {
+      library.assetList = [photo(2), photo(1)];
+      claim([1, 2]);
+      var flippedAt = -1;
+      files.before = (request) async {
+        if (flippedAt < 0 &&
+            request.method == 'POST' &&
+            request.path == '/api/files/v1/files') {
+          current = false;
+          flippedAt = requests.length;
+        }
+      };
+
+      await assemble().run();
+
+      expect(flippedAt, greaterThan(0));
+      final after = requests.skip(flippedAt);
+      expect(after, isNotEmpty);
+      for (final r in after) {
+        expect(r.headers['authorization'], isNull, reason: r.url.path);
+      }
+    });
+  });
+
+  group('the platform sources', () {
+    test('the_device_library_and_the_free_space_are_built_without_asking', () {
+      final source = deviceLibrarySource();
+      final free = freeBytesOf(durable, bridge: space);
+
+      expect(source, isA<LibrarySource>());
+      expect(free, isA<Future<int> Function()>());
+    });
+  });
+}

@@ -935,7 +935,7 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
           body: SafeArea(
             child: SingleChildScrollView(
               child: OwnerAlbumsSection(
-                addAssetId: widget.item.id,
+                addAssetIds: [widget.item.id],
                 loadOnOpen: true,
                 session: widget.session,
                 httpClient: client.httpClient,

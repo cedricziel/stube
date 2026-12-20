@@ -14,6 +14,7 @@ import UIKit
     GeneratedPluginRegistrant.register(with: engineBridge.pluginRegistry)
     registerBackupExclusion(messenger: engineBridge.applicationRegistrar.messenger())
     PhotoSaveChannel.register(messenger: engineBridge.applicationRegistrar.messenger())
+    DeviceConditionsChannel.register(messenger: engineBridge.applicationRegistrar.messenger())
     AuthenticationMethodHandler.shared.register(
       messenger: engineBridge.applicationRegistrar.messenger()
     )
