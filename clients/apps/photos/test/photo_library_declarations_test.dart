@@ -299,27 +299,86 @@ void main() {
     final photos = _read('android/app/src/main/AndroidManifest.xml');
     final components = _components(photos);
 
-    test('manifest_filters_accept_only_image_and_video', () {
+    // The two filters the app will register at final activation, as data: the
+    // Kotlin side (ShareIntake, ShareHolder, ShareCopy) is built and tested for
+    // exactly this set, and nothing may advertise a share target before the Dart
+    // side, the route and the confirmation sheet are live.
+    const activation = '''
+<intent-filter>
+    <action android:name="android.intent.action.SEND"/>
+    <category android:name="android.intent.category.DEFAULT"/>
+    <data android:mimeType="image/*"/>
+    <data android:mimeType="video/*"/>
+</intent-filter>
+<intent-filter>
+    <action android:name="android.intent.action.SEND_MULTIPLE"/>
+    <category android:name="android.intent.category.DEFAULT"/>
+    <data android:mimeType="image/*"/>
+    <data android:mimeType="video/*"/>
+</intent-filter>
+''';
+
+    test('manifest_registers_no_share_target_before_final_activation', () {
+      // ACTIVATION: when the share flow is live, add `activation` (below) to
+      // .MainActivity and replace this test with the one that asserts it.
       expect(components.keys, [
         '.MainActivity',
         'com.linusu.flutter_web_auth_2.CallbackActivity',
       ], reason: 'no alias and no second share activity');
+      for (final entry in components.entries) {
+        for (final f in _filters(entry.value)) {
+          expect(
+            f.actions,
+            isNot(anyOf(contains('SEND'), contains('SEND_MULTIPLE'))),
+            reason: '${entry.key} must not advertise a share target yet',
+          );
+        }
+      }
       final main = components['.MainActivity']!;
-      final filters = _filters(main);
-      final sends = [
-        for (final f in filters)
-          if (f.actions.any((a) => a == 'SEND' || a == 'SEND_MULTIPLE')) f,
-      ];
+      expect(
+        [for (final f in _filters(main)) f.actions],
+        [
+          ['MAIN'],
+        ],
+        reason: 'the launcher filter is all the activity declares',
+      );
+      final xml = _withoutComments(photos);
+      for (final media in ['image/', 'video/', '*/*']) {
+        expect(xml, isNot(contains('mimeType="$media')), reason: media);
+      }
+      expect(xml, isNot(contains('ACTION_SEND')));
+      expect(xml, isNot(contains('chooser_target')));
+      expect(xml, isNot(contains('android.app.shortcuts')));
+      expect(main, contains('android:exported="true"'));
+      expect(main, contains('android:launchMode="singleTop"'));
+      expect(main, contains('android:taskAffinity=""'));
+      final resources = Directory('android/app/src/main/res');
+      for (final f in resources.listSync(recursive: true)) {
+        if (f is File && f.path.endsWith('.xml')) {
+          expect(
+            f.readAsStringSync(),
+            isNot(contains('<share-target')),
+            reason: '${f.path} must not declare a direct share target',
+          );
+        }
+      }
+    });
+
+    test('share_filters_to_register_at_final_activation_are_image_and_video_'
+        'only', () {
+      // Not registered today (see the test above); this keeps the set that
+      // will be, so activation is one manifest addition and one test swap.
+      final filters = _filters(activation);
 
       expect(
-        [for (final f in sends) f.actions],
+        [for (final f in filters) f.actions],
         [
           ['SEND'],
           ['SEND_MULTIPLE'],
         ],
         reason: 'one filter for each action',
       );
-      for (final f in sends) {
+      for (final f in filters) {
         expect(f.categories, ['DEFAULT'], reason: 'no BROWSABLE, no other');
         expect(
           f.data,
@@ -327,30 +386,15 @@ void main() {
           reason: 'image/* and video/* and nothing else: no scheme, host, path',
         );
       }
-      // Everything else on the activity is what it was.
-      expect(
-        [
-          for (final f in filters)
-            if (!sends.contains(f)) f.actions,
-        ],
-        [
-          ['MAIN'],
-        ],
-      );
-      expect(
-        components['com.linusu.flutter_web_auth_2.CallbackActivity'],
-        isNot(contains('SEND')),
-      );
-      expect(main, contains('android:exported="true"'));
-      expect(main, contains('android:launchMode="singleTop"'));
-      expect(main, contains('android:taskAffinity=""'));
       for (final wider in ['*/*', 'application/', 'text/', 'audio/']) {
-        expect(
-          components.values.join(),
-          isNot(contains('mimeType="$wider')),
-          reason: wider,
-        );
+        expect(activation, isNot(contains('mimeType="$wider')), reason: wider);
       }
+      expect(activation, isNot(contains('uses-permission')));
+      expect(
+        photos,
+        contains('final activation'),
+        reason: 'the manifest says where the deferred filters are recorded',
+      );
     });
 
     test('manifest_adds_no_permission', () {
