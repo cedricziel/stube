@@ -14,67 +14,7 @@ import 'package:photos/import/foreground_import.dart';
 import 'package:photos/import/import_progress_row.dart';
 import 'package:stube_ui/stube_ui.dart';
 
-final class ScriptedSource implements ImportRowSource {
-  ScriptedSource(this.reading);
-
-  ImportProgress? reading;
-  final others = <String, ImportProgress>{};
-  final owedBatches = <String>{};
-  bool retryClears = true;
-  final changes = StreamController<ImportProgress>.broadcast(sync: true);
-  final calls = <String>[];
-  Completer<void>? hold;
-  Object? fail;
-
-  @override
-  Stream<ImportProgress> get progress => changes.stream;
-  @override
-  ImportProgress? current(String batchId) =>
-      reading?.batchId == batchId ? reading : others[batchId];
-  @override
-  bool cleanupOwed(String batchId) => owedBatches.contains(batchId);
-
-  set owed(bool value) =>
-      value ? owedBatches.add('b1') : owedBatches.remove('b1');
-
-  Future<void> close() => changes.close();
-
-  Future<void> _act(String name) async {
-    calls.add(name);
-    await hold?.future;
-    if (fail != null) throw fail!;
-  }
-
-  @override
-  Future<void> cancel(String batchId) => _act('cancel');
-  @override
-  Future<void> resume(String batchId) => _act('resume');
-  @override
-  Future<void> retryCleanup(String batchId) async {
-    await _act('retry:$batchId');
-    if (retryClears) owedBatches.remove(batchId);
-  }
-}
-
-ImportProgress at(
-  ImportPhase phase, {
-  int total = 3,
-  int settled = 0,
-  int leftOut = 0,
-  String? pausedFor,
-  String batch = 'b1',
-}) => ImportProgress(
-  batchId: batch,
-  phase: phase,
-  total: total,
-  settled: settled,
-  leftOut: leftOut,
-  pausedFor: pausedFor,
-);
-
-final cancel = find.byKey(const ValueKey('import-cancel'));
-final resume = find.byKey(const ValueKey('import-resume'));
-final retry = find.byKey(const ValueKey('import-retry'));
+import 'row_source_support.dart';
 
 final batch = ValueNotifier<String>('b1');
 
