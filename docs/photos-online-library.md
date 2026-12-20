@@ -25,6 +25,8 @@ A tile can carry small marks on a dark chip, so they read on any picture:
 
 In Photos and Hub, pinch two fingers together on the Library to fit more photos in each row. Spread them apart for larger thumbnails. Each gesture moves one step between three, five and seven columns. Narrow windows also offer two columns. On small tiles, tap the circular arrow to retry a failed thumbnail.
 
+With a photo focused in the grid, press **−** for smaller thumbnails or **+** for larger ones. The number pad works too. With a screen reader, adjust **Photos per row**. Increasing the count fits more photos across the screen.
+
 Resizing into another width range restores the default column count for that width. The grid fits five across at 600 dp and seven at 840 dp, measured after subtracting the width of any navigation rail. If you resize partway through a day, the first photo in the top row stays in that row where space allows. If a date is at the top, the first row beneath it stays in place. Near the end of the month, the grid stops at the last row.
 
 On a 390 dp wide screen the grid has three square columns with a 20 dp margin and a 4 dp gap:
