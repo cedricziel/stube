@@ -276,21 +276,21 @@ The widget tests cover the shell with a fake server (`scheme_link_test.dart`, gr
 - [ ] **Flutter route** — on a cold tap, confirm Hub opens on its normal first page with no error banner in a debug build (`FlutterDeepLinkingEnabled` is false and the app ignores system routes).
 - [ ] **Safari choice** — long-press a link and choose **Open in Safari**: later taps on that domain stay in Safari. Reset it by long-pressing and choosing **Open in Hub**.
 
-## Getting an internal Photos build
+## Getting an internal Hub or Photos build
 
 Open Actions, choose "iOS signed archives" and Run workflow on `main`. Set app
-to `photos`, tick the TestFlight input and enter a version as
-`MAJOR.MINOR.PATCH`. From a terminal:
+to `general` for Stube Hub or `photos` for Stube Photos. Choose one app, tick the TestFlight input and enter a version as
+`MAJOR.MINOR.PATCH`. For Hub, run this from a terminal. For Photos, use `app=photos` instead.
 
 ```sh
-gh workflow run ios-signing.yml --ref main -f app=photos -f testflight=true -f version=0.1.0
+gh workflow run ios-signing.yml --ref main -f app=general -f testflight=true -f version=0.1.0
 ```
 
 The build goes to internal testers only. It is never sent to external groups or
 to review. With the TestFlight box unticked the workflow only archives and
 uploads nothing.
 
-Manual uploads queue behind each other. If a third is dispatched while one runs
+Manual uploads queue separately for each app. If a third is dispatched while one runs
 and one waits, it replaces the waiting one; the running upload is never
 cancelled. Do not dispatch an upload while a Release Please TestFlight job is
 running (check Actions). If two uploads for the same version overlap, App Store
