@@ -8,8 +8,9 @@
 //
 // No test waits for a fixed time to let something happen: a copy answers only
 // once its heartbeat has entered its write (`entered`), the test reads the copy's
-// answer as a boundary (`answered`) and the end of the drain as the staging
-// call's own return, and every held write is released and every staging call
+// answer (`answered`) and the intake's stop of listening (`copyReturned`) as
+// boundaries and the end of the drain as the staging call's own return, and
+// every held write is released and every staging call
 // awaited in the tear-down, so nothing runs after the rig is disposed.
 
 import 'dart:async';
@@ -42,6 +43,10 @@ void main() {
   // platform copy has answered, and the staging calls the test left running.
   final entered = <({int count, Completer<void> done})>[];
   var answered = Completer<void>();
+  // The intake stopped listening to progress: the platform copy returned or
+  // threw, and the intake is now waiting for the held lease write (main's
+  // `onCancel` barrier). Completed at most once however often it fires.
+  var copyReturned = Completer<void>();
   final running = <Future<Object?>>[];
 
   setUp(() async {
@@ -54,10 +59,17 @@ void main() {
     batchDir = null;
     entered.clear();
     answered = Completer<void>();
+    copyReturned = Completer<void>();
     running.clear();
     rig = await Rig.open();
     reader = Reader();
     bridge = FakeBridge()..items = 1;
+    // ShareIntake stops listening to progress when the platform copy returns or
+    // throws, before it waits for the held lease write; the quiet checks that
+    // follow start from this point, so a premature return is caught.
+    bridge.controller.onCancel = () {
+      if (!copyReturned.isCompleted) copyReturned.complete();
+    };
     intake = ShareIntake(
       gate: ShareGate(read: reader.call, area: rig.area, queue: rig.queue),
       bridge: bridge,
@@ -149,11 +161,18 @@ void main() {
     };
   }
 
-  /// The copy has answered; a bounded number of event-loop turns lets what is
-  /// waiting for it (the drain) run as far as it can. The checks that follow are
-  /// about what must NOT have happened, so a slow machine cannot make them fail.
+  /// The copy has answered and the intake has stopped listening (it returned,
+  /// threw or was cancelled and now waits for its heartbeat); a bounded number of
+  /// event-loop turns lets what is waiting for that run as far as it can. The
+  /// checks that follow are about what must NOT have happened, so a slow machine
+  /// cannot make them fail. A copy that never stops listening fails here instead
+  /// of hanging the test.
   Future<void> afterAnswer() async {
     await answered.future;
+    await copyReturned.future.timeout(
+      const Duration(seconds: 20),
+      onTimeout: () => fail('the intake never stopped listening to progress'),
+    );
     await pumpEventQueue(times: 50);
   }
 
