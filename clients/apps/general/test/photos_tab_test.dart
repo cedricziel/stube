@@ -1425,6 +1425,47 @@ void main() {
     expect(find.text('Added to Summer'), findsNothing);
   });
 
+  testWidgets('album_filter_suggests_name', (tester) async {
+    server.secondAlbum = true;
+    await pickAlbum(tester);
+    await tester.enterText(find.byType(TextField), '  Summer Trip  ');
+    await tester.pump();
+    await tester.tap(find.text('New album'));
+    await idle(tester);
+    expect(find.text('Summer Trip'), findsOneWidget);
+    expect(server.creates, isEmpty);
+    await tester.tap(find.text('Cancel'));
+    await idle(tester);
+    expect(find.text('  Summer Trip  '), findsOneWidget);
+    expect(server.creates, isEmpty);
+    await tester.tap(find.text('New album'));
+    await idle(tester);
+    await tester.enterText(find.byType(TextField), 'Summer Trip 2026');
+    await tester.pump();
+    await tester.tap(find.text('Create and add'));
+    await idle(tester);
+    expect(server.creates.single.body, {'title': 'Summer Trip 2026'});
+    expect(server.additions, hasLength(1));
+    expect(server.count('/api/photos/v1/albums/$newAlbumUuid/assets'), 1);
+    expect(find.text('Added to Summer Trip 2026'), findsOneWidget);
+  });
+
+  testWidgets('album_filter_suggestion_denied', (tester) async {
+    server.secondAlbum = true;
+    await openAlbums(tester);
+    await tester.enterText(find.byType(TextField), 'Summer Trip');
+    await tester.pump();
+    await tester.tap(find.text('New album'));
+    await idle(tester);
+    expect(server.creates, isEmpty);
+    server.createStatus = 403;
+    await tester.tap(find.text('Create'));
+    await idle(tester);
+    expect(server.creates.single.body, {'title': 'Summer Trip'});
+    expect(find.text('problem'), findsOneWidget);
+    expect(server.additions, isEmpty);
+  });
+
   testWidgets('album_filter_targets_visible_album', (tester) async {
     server.secondAlbum = true;
     await pickAlbum(tester);
@@ -1434,7 +1475,7 @@ void main() {
     expect(server.additions, isEmpty);
     await tester.tap(find.text('Add'));
     await idle(tester);
-    expect(server.count('/api/photos/v1/albums/$newAlbumUuid/assets'), 1);
+    expect(server.count('/api/photos/v1/albums/$winterAlbumUuid/assets'), 1);
     expect(find.text('Added to Winter'), findsOneWidget);
   });
 

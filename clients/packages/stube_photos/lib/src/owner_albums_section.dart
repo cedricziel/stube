@@ -654,6 +654,9 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection> {
             onPressed: _loading || _loadingMore || _busy || remaining != null
                 ? null
                 : () => setState(() {
+                    if (_nextCursor == null && matches.isEmpty) {
+                      _name.text = _filter.text.trim();
+                    }
                     _creating = true;
                     _notice = null;
                     _addingTo = null;
