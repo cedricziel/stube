@@ -8,6 +8,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.Parcelable
 import android.provider.MediaStore
 import android.provider.OpenableColumns
 import io.flutter.embedding.engine.plugins.FlutterPlugin
@@ -114,39 +115,39 @@ class ShareIntakePlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
 /** An `Intent` as [IntentSnapshot]: the action, the declared type and the URIs, nothing opened. */
 object IntentReader {
     /** The snapshot of a share intent, or null for any other intent (the launcher's included). */
-    fun snapshot(intent: Intent): IntentSnapshot? {
-        val action = intent.action
-        if (action != Intent.ACTION_SEND && action != Intent.ACTION_SEND_MULTIPLE) return null
-        // A sender's extras can be of the wrong type or unreadable: that is a share with nothing in it,
-        // never a crash of this activity.
-        return try {
-            val extras = if (action == Intent.ACTION_SEND) listOfNotNull(streamExtra(intent)) else streamExtras(intent)
-            val clip = intent.clipData?.let { data ->
-                (0 until data.itemCount).map { IntentStream(data.getItemAt(it).uri?.toString(), null) }
-            } ?: emptyList()
-            IntentSnapshot(action, intent.type, extras.map { IntentStream(it.toString(), null) }, clip)
-        } catch (e: RuntimeException) {
-            IntentSnapshot(action, intent.type, emptyList(), emptyList())
-        }
-    }
+    fun snapshot(intent: Intent): IntentSnapshot? = IntentSnapshotReader.read(AndroidIntentSource(intent))
+}
 
-    private fun streamExtra(intent: Intent): Uri? =
+/**
+ * The platform answers, raw: the reader ([IntentSnapshotReader], on the JVM tests) decides what an
+ * unreadable, null or wrong-typed answer means. The typed getters are the API 33 ones; before it the
+ * untyped getter is read as a `Parcelable`, so a wrong type is null there too and never a cast here.
+ */
+private class AndroidIntentSource(private val intent: Intent) : IntentSource {
+    override fun action(): String? = intent.action
+
+    override fun type(): String? = intent.type
+
+    override fun streamExtra(): Any? =
         if (Build.VERSION.SDK_INT >= 33) {
             intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
         } else {
             @Suppress("DEPRECATION")
-            intent.getParcelableExtra(Intent.EXTRA_STREAM)
+            intent.getParcelableExtra<Parcelable>(Intent.EXTRA_STREAM)
         }
 
-    private fun streamExtras(intent: Intent): List<Uri> =
-        (
-            if (Build.VERSION.SDK_INT >= 33) {
-                intent.getParcelableArrayListExtra(Intent.EXTRA_STREAM, Uri::class.java)
-            } else {
-                @Suppress("DEPRECATION")
-                intent.getParcelableArrayListExtra<Uri>(Intent.EXTRA_STREAM)
-            }
-            ) ?: emptyList()
+    override fun streamExtras(): List<*>? =
+        if (Build.VERSION.SDK_INT >= 33) {
+            intent.getParcelableArrayListExtra(Intent.EXTRA_STREAM, Uri::class.java)
+        } else {
+            @Suppress("DEPRECATION")
+            intent.getParcelableArrayListExtra<Parcelable>(Intent.EXTRA_STREAM)
+        }
+
+    override fun clipUris(): List<String?>? =
+        intent.clipData?.let { data -> (0 until data.itemCount).map { data.getItemAt(it).uri?.toString() } }
+
+    override fun uriText(value: Any?): String? = (value as? Uri)?.toString()
 }
 
 /** Opens shared content; `setRequireOriginal` only for a MediaStore URI under a held location grant. */
