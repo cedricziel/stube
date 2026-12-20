@@ -12,57 +12,89 @@ package dev.stube.photos
  */
 
 /**
- * What a copy that is blocked in the provider is stopped with. [cancel] closes every stream and
- * open call registered so far, once, and from then on [register] closes what it is given at once
- * and says no: a stream that arrives after the cancel (the open returned meanwhile) is never read.
+ * What a copy that is blocked in the provider is stopped with. [cancel] marks the copy cancelled,
+ * stops the open calls registered so far (quick, never blocking) and hands every stream registered
+ * so far to [closer] to be closed, once. From then on [register] hands what it is given to [closer]
+ * at once and says no: a stream that arrives after the cancel (the open returned meanwhile) is never
+ * read. The closing of a stream can block, so it never happens on the thread that cancels (the main
+ * thread) nor under a lock: [cancel] returns once the work is handed over.
  */
-class CopyControl {
+class CopyControl(private val closer: java.util.concurrent.Executor = ShareClosers.default) {
     @Volatile
     var isCancelled = false
         private set
-    private val closers = ArrayList<java.io.Closeable>()
+    private val held = ArrayList<Held>()
+
+    private class Held(val closeable: java.io.Closeable, val quick: Boolean)
 
     fun cancel() {
-        val toClose: List<java.io.Closeable>
+        val toStop: List<Held>
         synchronized(this) {
             isCancelled = true
-            toClose = closers.toList()
-            closers.clear()
+            toStop = held.toList()
+            held.clear()
         }
-        toClose.forEach { closeQuietly(it) }
+        toStop.forEach { if (it.quick) closeQuietly(it.closeable) else closeSoon(closer, it.closeable) }
     }
 
-    /** Whether [closer] is now held; false, and closed already, when the cancel came first. */
-    fun register(closer: java.io.Closeable): Boolean {
+    /**
+     * Whether [closeable] is now held; false, and handed to the closer already, when the cancel
+     * came first. A [quick] one only signals (it must never block) and runs in the cancel itself.
+     */
+    fun register(closeable: java.io.Closeable, quick: Boolean = false): Boolean {
         synchronized(this) {
             if (!isCancelled) {
-                closers += closer
+                held += Held(closeable, quick)
                 return true
             }
         }
-        closeQuietly(closer)
+        if (quick) closeQuietly(closeable) else closeSoon(closer, closeable)
         return false
     }
 
-    fun unregister(closer: java.io.Closeable) {
-        synchronized(this) { closers.remove(closer) }
+    fun unregister(closeable: java.io.Closeable) {
+        synchronized(this) { held.removeAll { it.closeable === closeable } }
     }
+}
 
-    private fun closeQuietly(closer: java.io.Closeable) {
-        try {
-            closer.close()
-        } catch (_: Exception) {
-            // The cancel is what matters; a stream that will not close is abandoned.
-        }
+/** Hands [closeable] to [closer] to be closed there; a failure to close is of no use to anyone. */
+internal fun closeSoon(closer: java.util.concurrent.Executor, closeable: java.io.Closeable) {
+    closer.execute { closeQuietly(closeable) }
+}
+
+internal fun closeQuietly(closeable: java.io.Closeable?) {
+    try {
+        closeable?.close()
+    } catch (_: Exception) {
+        // The cancel is what matters; a stream that will not close is abandoned.
+    }
+}
+
+/** The threads that close streams: a few, so a slow close costs a thread of this pool and no more. */
+object ShareClosers {
+    const val THREADS = 4
+
+    val default: java.util.concurrent.Executor by lazy {
+        java.util.concurrent.ThreadPoolExecutor(
+            THREADS,
+            THREADS,
+            30,
+            java.util.concurrent.TimeUnit.SECONDS,
+            java.util.concurrent.LinkedBlockingQueue(),
+        ) { r -> Thread(r, "share-close").apply { isDaemon = true } }.apply { allowCoreThreadTimeOut(true) }
     }
 }
 
 /** The right to open the active share's URIs, given only once Dart says the share is eligible. */
-class EligibilityPermit internal constructor(val shareId: Long, items: List<IncomingMedia> = emptyList()) {
+class EligibilityPermit internal constructor(
+    val shareId: Long,
+    items: List<IncomingMedia> = emptyList(),
+    closer: java.util.concurrent.Executor = ShareClosers.default,
+) {
     private val uris: Map<Int, String> = items.associate { it.index to it.uri }
 
     /** What stops a copy of this share that is blocked in the provider. */
-    val control = CopyControl()
+    val control = CopyControl(closer)
 
     /** The accepted URI of item [index] of share [forShare]; none for anything else. */
     fun uriFor(forShare: Long, index: Int): String? = if (forShare == shareId) uris[index] else null
@@ -103,7 +135,11 @@ sealed class Offer {
  * One active share and up to [maxPending] waiting, [maxItems] items across all of them (two default
  * shares of the staging area's 100 items). Safe to call from the channel thread and the main thread.
  */
-class ShareHolder(val maxPending: Int = 1, val maxItems: Int = 200) {
+class ShareHolder(
+    val maxPending: Int = 1,
+    val maxItems: Int = 200,
+    private val closer: java.util.concurrent.Executor = ShareClosers.default,
+) {
     private var next = 1L
     private var current: HeldShare? = null
     private var permit: EligibilityPermit? = null
@@ -132,7 +168,7 @@ class ShareHolder(val maxPending: Int = 1, val maxItems: Int = 200) {
     @Synchronized
     fun markEligible(shareId: Long): EligibilityPermit? {
         if (current?.id != shareId) return null
-        return permit ?: EligibilityPermit(shareId, current!!.parsed.items).also { permit = it }
+        return permit ?: EligibilityPermit(shareId, current!!.parsed.items, closer).also { permit = it }
     }
 
     /** The permit of the active share [shareId] if [markEligible] gave it, else none; never grants one. */

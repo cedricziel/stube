@@ -1606,7 +1606,7 @@ class ShareCopyTest {
 
     @Test
     fun a_cancel_closes_what_was_registered_once() {
-        val control = CopyControl()
+        val control = CopyControl { it.run() }
         val a = Spy()
         val b = Spy()
         assertTrue(control.register(a))
@@ -1623,7 +1623,7 @@ class ShareCopyTest {
 
     @Test
     fun registering_after_the_cancel_closes_at_once_and_says_no() {
-        val control = CopyControl()
+        val control = CopyControl { it.run() }
         control.cancel()
         val late = Spy()
 
@@ -1634,7 +1634,7 @@ class ShareCopyTest {
 
     @Test
     fun a_closer_that_throws_does_not_stop_the_others() {
-        val control = CopyControl()
+        val control = CopyControl { it.run() }
         val bad = java.io.Closeable { throw IOException("stuck") }
         val good = Spy()
         control.register(bad)

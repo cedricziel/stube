@@ -88,6 +88,9 @@ enum class UnreadableCause(val code: String) {
     Denied("denied"),
     Missing("missing"),
     Io("io"),
+
+    /** Too many opens are still blocked in the provider (see [BoundedOpener]); a later try can work. */
+    Busy("busy"),
 }
 
 enum class CopyRefusal(val code: String) {
@@ -129,6 +132,7 @@ class ShareCopy(
     private val files: ShareFiles = RealShareFiles,
     private val sync: (java.nio.channels.FileChannel) -> Unit = { it.force(true) },
     private val opener: java.util.concurrent.Executor = defaultOpener,
+    private val closer: java.util.concurrent.Executor = ShareClosers.default,
 ) {
     /**
      * Copies [requests] in order into [directory], one outcome each. A failed item never stops the
@@ -232,6 +236,7 @@ class ShareCopy(
             val stream = when (val opened = openStopping(uri, permit)) {
                 is Opened.Stream -> opened.stream
                 Opened.Stopped -> return ItemOutcome.Cancelled(index)
+                Opened.Busy -> return ItemOutcome.Unreadable(index, UnreadableCause.Busy)
                 is Opened.Failed -> {
                     if (stopped(permit, isCancelled)) return ItemOutcome.Cancelled(index)
                     return ItemOutcome.Unreadable(index, causeOf(opened.error))
@@ -328,20 +333,27 @@ class ShareCopy(
         class Stream(val stream: InputStream) : Opened()
         class Failed(val error: Exception) : Opened()
         object Stopped : Opened()
+        object Busy : Opened()
     }
 
     /**
      * Opens [uri] on a worker thread and waits for it here, so the permit's cancel can end the wait:
      * the worker is interrupted and a stream it returns later is closed unread. A stream that comes
      * back is registered with the permit before it is handed on, so a cancel that came in between
-     * has already closed it and says [Opened.Stopped].
+     * has already closed it and says [Opened.Stopped]. When [opener] has no thread to give (too many
+     * opens are still blocked in the provider) nothing is opened and the answer is [Opened.Busy].
      */
     private fun openStopping(uri: String, permit: EligibilityPermit): Opened {
-        val call = OpenCall()
+        val call = OpenCall(closer)
         val abandon = java.io.Closeable { call.abandon() }
-        if (!permit.control.register(abandon)) return Opened.Stopped
+        if (!permit.control.register(abandon, quick = true)) return Opened.Stopped
         try {
-            opener.execute { call.run { provider.open(uri, mediaLocationGranted && isMediaStoreUri(uri)) } }
+            try {
+                opener.execute { call.run { provider.open(uri, mediaLocationGranted && isMediaStoreUri(uri)) } }
+            } catch (e: java.util.concurrent.RejectedExecutionException) {
+                call.abandon()
+                return Opened.Busy
+            }
             val result = call.await() ?: return Opened.Stopped
             result.error?.let { return Opened.Failed(it) }
             val stream = result.stream ?: return Opened.Stopped
@@ -351,68 +363,11 @@ class ShareCopy(
         }
     }
 
-    /** One open call that can be abandoned: what comes back after that is closed. */
-    private class OpenCall {
-        class Result(val stream: InputStream?, val error: Exception?)
-
-        private val lock = java.util.concurrent.locks.ReentrantLock()
-        private val changed = lock.newCondition()
-        private var result: Result? = null
-        private var abandoned = false
-        private var worker: Thread? = null
-
-        fun run(open: () -> InputStream) {
-            lock.withLock {
-                if (abandoned) return
-                worker = Thread.currentThread()
-            }
-            val outcome = try {
-                Result(open(), null)
-            } catch (e: Exception) {
-                Result(null, e)
-            }
-            lock.withLock {
-                worker = null
-                if (abandoned) {
-                    // The interrupt that abandoned the call must not reach the next task of this thread.
-                    Thread.interrupted()
-                    closeQuietly(outcome.stream)
-                    return
-                }
-                result = outcome
-                changed.signalAll()
-            }
-        }
-
-        /** The result, or none when the call was abandoned. */
-        fun await(): Result? = lock.withLock {
-            while (result == null && !abandoned) changed.awaitUninterruptibly()
-            if (abandoned) null else result
-        }
-
-        fun abandon() {
-            lock.withLock {
-                if (abandoned) return
-                abandoned = true
-                worker?.interrupt()
-                closeQuietly(result?.stream)
-                changed.signalAll()
-            }
-        }
-
-        private fun closeQuietly(stream: InputStream?) {
-            try {
-                stream?.close()
-            } catch (_: IOException) {
-                // Late and unwanted: nothing reads it.
-            }
-        }
-    }
-
     companion object {
-        private val defaultOpener: java.util.concurrent.Executor = java.util.concurrent.Executors.newCachedThreadPool { r ->
-            Thread(r, "share-open").apply { isDaemon = true }
-        }
+        /** Opens that may be blocked in the provider at once, abandoned ones included. */
+        const val MAX_OPENS = 8
+
+        private val defaultOpener: java.util.concurrent.Executor = BoundedOpener(MAX_OPENS)
 
         /** Bytes read, and so held, at a time. */
         const val CHUNK = 64 * 1024
@@ -431,6 +386,100 @@ class ShareCopy(
 
         /** The staging area's id rule (`_safe` and `_reserved` in `staging_area.dart`). */
         fun isSafeName(name: String): Boolean = SAFE_NAME.matches(name) && name.lowercase() != "lease"
+    }
+}
+
+/**
+ * One open call that can be abandoned: what comes back after that is closed. Nothing is closed
+ * under [lock] and no close is waited for: a slow close costs a thread of [closer], not the
+ * thread that abandons, not the waiter and not the worker.
+ */
+internal class OpenCall(private val closer: java.util.concurrent.Executor) {
+    class Result(val stream: InputStream?, val error: Exception?)
+
+    private val lock = java.util.concurrent.locks.ReentrantLock()
+    private val changed = lock.newCondition()
+    private var result: Result? = null
+    private var abandoned = false
+    private var worker: Thread? = null
+
+    fun run(open: () -> InputStream) {
+        lock.withLock {
+            if (abandoned) return
+            worker = Thread.currentThread()
+        }
+        val outcome = try {
+            Result(open(), null)
+        } catch (e: Exception) {
+            Result(null, e)
+        }
+        var late: InputStream? = null
+        lock.withLock {
+            worker = null
+            if (abandoned) {
+                // The interrupt that abandoned the call must not reach the next task of this thread.
+                Thread.interrupted()
+                late = outcome.stream
+            } else {
+                result = outcome
+                changed.signalAll()
+            }
+        }
+        late?.let { closeSoon(closer, it) }
+    }
+
+    /** The result, or none when the call was abandoned. */
+    fun await(): Result? = lock.withLock {
+        while (result == null && !abandoned) changed.awaitUninterruptibly()
+        if (abandoned) null else result
+    }
+
+    fun abandon() {
+        var stream: InputStream? = null
+        lock.withLock {
+            if (abandoned) return
+            abandoned = true
+            worker?.interrupt()
+            stream = result?.stream
+            changed.signalAll()
+        }
+        stream?.let { closeSoon(closer, it) }
+    }
+}
+
+/**
+ * Runs each open on a thread of its own, at most [max] at a time. An open that nobody waits for any
+ * more (cancelled) but that the provider does not return from keeps its thread, and so its place;
+ * past [max] a new open is refused at once ([java.util.concurrent.RejectedExecutionException]) and
+ * never queued, so threads cannot pile up without limit. A place is free again when its open returns.
+ */
+class BoundedOpener(
+    val max: Int,
+    private val newThread: (Runnable) -> Thread = { Thread(it, "share-open").apply { isDaemon = true } },
+) : java.util.concurrent.Executor {
+    private val running = java.util.concurrent.atomic.AtomicInteger()
+
+    /** Opens that hold a thread now. */
+    val outstanding: Int get() = running.get()
+
+    override fun execute(command: Runnable) {
+        while (true) {
+            val now = running.get()
+            if (now >= max) throw java.util.concurrent.RejectedExecutionException("busy")
+            if (running.compareAndSet(now, now + 1)) break
+        }
+        try {
+            newThread {
+                try {
+                    command.run()
+                } finally {
+                    running.decrementAndGet()
+                }
+            }.start()
+        } catch (e: Throwable) {
+            running.decrementAndGet()
+            throw java.util.concurrent.RejectedExecutionException("no thread", e)
+        }
     }
 }
 
