@@ -3,6 +3,7 @@ import 'backup/backup_access.dart';
 import 'backup/backup_registration.dart';
 import 'backup/backup_registration_port.dart';
 import 'backup/device_name.dart';
+import 'backup/existing_device_folders.dart';
 import 'backup/library_source.dart' show LibraryAccess;
 import 'photos_backup_onboarding.dart';
 import 'photos_backup_onboarding_library.dart';
@@ -78,14 +79,71 @@ Future<BackupOnboardingSubmission> submissionUnderLiveAccess(
 /// the flow waits for it to leave setup, so a launch failure is thrown for a retry, and a library
 /// that takes hours to upload must not hold the flow. The host that starts the run owns the longer
 /// run and its errors separately.
+///
+/// **Continuing an earlier backup** is offered only when [continueSession] is given (the signed-in
+/// session, by identity), and then through the same registrar: the folders come from
+/// [BackupRegistrar.findExistingFolders], and a Continue is [BackupRegistrar.prepareContinue]
+/// after the same live look at the session and the access as a registration. A folder that can
+/// no longer be continued is [OnboardingContinueFolderGone]; the session ending, Files being out
+/// of reach and every other failure are the registrar's own failure, retried with the same
+/// folder. No run is started for it: the setup stays pending.
 PhotosBackupOnboardingPorts composeBackupOnboardingPorts({
   required PhotosBackupOnboardingLibrary library,
   required BackupRegistrar? Function(AccountScope scope) registrarFor,
   required Future<void> Function(BackupOnboardingSubmission submission)
   startFirstRun,
   String Function(AccountScope scope)? suggestedName,
+  Object? continueSession,
 }) {
   return library.ports(
+    continuing: continueSession == null
+        ? null
+        : PhotosBackupContinuePorts(
+            session: continueSession,
+            find: (scope) async {
+              final registrar = registrarFor(scope);
+              if (registrar == null) {
+                return const DeviceFoldersUnknown(
+                  DeviceFoldersProblem.sessionChanged,
+                );
+              }
+              return registrar.findExistingFolders();
+            },
+            prepareContinue: (confirmed) async {
+              final live = await submissionUnderLiveAccess(
+                library,
+                BackupOnboardingSubmission(
+                  scope: confirmed.scope,
+                  choice: confirmed.choice,
+                  access: confirmed.access,
+                ),
+              );
+              final registrar = registrarFor(live.scope);
+              if (registrar == null) {
+                throw const BackupRegistrationFailure(
+                  BackupRegistrationProblem.sessionEnded,
+                );
+              }
+              try {
+                await registrar.prepareContinue(
+                  BackupContinueRequest(
+                    scope: live.scope,
+                    folder: confirmed.folder,
+                    policy: live.choice.policy,
+                    since: live.choice.since,
+                  ),
+                );
+              } on BackupRegistrationFailure catch (failure) {
+                if (failure.problem ==
+                        BackupRegistrationProblem.continueFolderChanged ||
+                    failure.problem ==
+                        BackupRegistrationProblem.folderBlocked) {
+                  throw const OnboardingContinueFolderGone();
+                }
+                rethrow;
+              }
+            },
+          ),
     suggestedDeviceName: suggestedName ?? (_) => suggestedDeviceName(),
     registerDevice: (confirmed) async {
       final submission = await submissionUnderLiveAccess(library, confirmed);

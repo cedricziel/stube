@@ -60,6 +60,12 @@ typedef BackupSetupCounter = Future<int> Function(
 /// it is under way and after it succeeded. A change of [scope] starts the form over, with the
 /// defaults and [suggestedDeviceName], and ignores what the previous account's calls answer.
 ///
+/// With [fixedDeviceName] the form continues an earlier backup instead (mobile-apps 17.2): the
+/// folder was chosen on its own screen, so its name is shown and cannot be edited, the policy and
+/// start day are asked as always, and the submitted choice carries that name. A different
+/// [fixedDeviceName] starts the form over; [onBack] (when given) returns to that choice and is
+/// off while a submit is under way.
+///
 /// It is a page body: put it under a `Scaffold`.
 class PhotosBackupSetupForm extends StatefulWidget {
   /// Creates the form for [scope].
@@ -70,8 +76,16 @@ class PhotosBackupSetupForm extends StatefulWidget {
     required this.onSubmit,
     required this.onSkip,
     this.now = DateTime.now,
+    this.fixedDeviceName,
+    this.onBack,
     super.key,
   });
+
+  /// The name of the folder being continued, or null for a new device whose name is edited.
+  final String? fixedDeviceName;
+
+  /// Goes back to the choice of an earlier folder; null shows no such button.
+  final VoidCallback? onBack;
 
   /// The account the device is set up for.
   final AccountScope scope;
@@ -148,7 +162,8 @@ class _PhotosBackupSetupFormState extends State<PhotosBackupSetupForm> {
   @override
   void didUpdateWidget(PhotosBackupSetupForm old) {
     super.didUpdateWidget(old);
-    if (old.scope != widget.scope) {
+    if (old.scope != widget.scope ||
+        old.fixedDeviceName != widget.fixedDeviceName) {
       _epoch++;
       _start();
     } else if ((old.countItems == null) != (widget.countItems == null)) {
@@ -167,7 +182,7 @@ class _PhotosBackupSetupFormState extends State<PhotosBackupSetupForm> {
     // The person's day is the phone's local day, whatever zone the clock answers in.
     final now = widget.now().toLocal();
     _today = DateTime(now.year, now.month, now.day);
-    _name.text = widget.suggestedDeviceName;
+    _name.text = widget.fixedDeviceName ?? widget.suggestedDeviceName;
     _cellular = CellularUse.never;
     _pauseOnBatterySaver = true;
     _onlyWhileCharging = false;
@@ -211,13 +226,14 @@ class _PhotosBackupSetupFormState extends State<PhotosBackupSetupForm> {
   void _recount() => setState(_startCount);
 
   String? get _trimmedName {
-    final name = _name.text.trim();
+    final name = (widget.fixedDeviceName ?? _name.text).trim();
     return name.isEmpty ? null : name;
   }
 
   /// Why the trimmed name would be refused as a Files folder name, or null. An empty name has
   /// no message: the action stays off until something is typed.
   String? get _nameProblem {
+    if (widget.fixedDeviceName != null) return null;
     final name = _trimmedName;
     return name == null ? null : deviceFolderNameProblem(name);
   }
@@ -269,26 +285,43 @@ class _PhotosBackupSetupFormState extends State<PhotosBackupSetupForm> {
       body: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: <Widget>[
-          Text('Set up backup', style: text.headlineSmall),
-          SizedBox(height: tokens.space4),
-          TextField(
-            key: const ValueKey('photos-backup-setup-name'),
-            controller: _name,
-            enabled: !locked,
-            textInputAction: TextInputAction.done,
-            onChanged: (_) => setState(() {}),
-            decoration: InputDecoration(
-              labelText: 'Device name',
-              errorText: _nameProblem,
-            ),
+          Text(
+            widget.fixedDeviceName == null
+                ? 'Set up backup'
+                : 'Continue this backup',
+            style: text.headlineSmall,
           ),
-          if (_valid) ...<Widget>[
+          SizedBox(height: tokens.space4),
+          if (widget.fixedDeviceName case final fixed?) ...<Widget>[
+            Text('Device name', style: text.bodySmall),
+            Text(fixed, style: text.bodyLarge),
             SizedBox(height: tokens.space2),
             Text(
-              'Your photos are saved in this folder on your server:',
+              'New photos are saved in this folder on your server, next to '
+              'what is already there:',
               style: text.bodySmall,
             ),
-            Text('Photos/${_trimmedName!}', style: text.bodyMedium),
+            Text('Photos/$fixed', style: text.bodyMedium),
+          ] else ...<Widget>[
+            TextField(
+              key: const ValueKey('photos-backup-setup-name'),
+              controller: _name,
+              enabled: !locked,
+              textInputAction: TextInputAction.done,
+              onChanged: (_) => setState(() {}),
+              decoration: InputDecoration(
+                labelText: 'Device name',
+                errorText: _nameProblem,
+              ),
+            ),
+            if (_valid) ...<Widget>[
+              SizedBox(height: tokens.space2),
+              Text(
+                'Your photos are saved in this folder on your server:',
+                style: text.bodySmall,
+              ),
+              Text('Photos/${_trimmedName!}', style: text.bodyMedium),
+            ],
           ],
           RadioGroup<CellularUse>(
             groupValue: _cellular,
@@ -393,6 +426,12 @@ class _PhotosBackupSetupFormState extends State<PhotosBackupSetupForm> {
           onPressed: locked || !_valid ? null : _submit,
           child: const Text('Set up backup'),
         ),
+        if (widget.onBack case final back?)
+          TextButton(
+            key: const ValueKey('photos-backup-setup-back'),
+            onPressed: locked ? null : back,
+            child: const Text('Choose another backup'),
+          ),
         TextButton(
           key: const ValueKey('photos-backup-setup-skip'),
           onPressed: _submitting ? null : widget.onSkip,

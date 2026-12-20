@@ -845,28 +845,34 @@ final class BackupRegistrar {
     }
   }
 
+  /// The account's earlier device folders (`Photos/<name>`), read through this session's own
+  /// Files clients ([ExistingDeviceFolderFinder.find]). It only reads and binds nothing; a
+  /// session that is no longer current is [DeviceFoldersProblem.sessionChanged].
+  Future<ExistingDeviceFolders> findExistingFolders() => _finder().find();
+
+  ExistingDeviceFolderFinder _finder() => ExistingDeviceFolderFinder(
+    files: FilesBackupClient.forSession(
+      session,
+      httpClient: httpClient,
+      isCurrent: isCurrent,
+      onAuthenticationFailure: onAuthenticationFailure,
+    ),
+    sharing: SharingClient.forSession(
+      session,
+      httpClient: httpClient,
+      isCurrent: isCurrent,
+      onAuthenticationFailure: onAuthenticationFailure,
+    ),
+    isCurrent: isCurrent,
+  );
+
   /// Confirms [folder] now, read-only, through the session's own Files clients. A session that
   /// ended outranks every other answer.
   Future<void> _confirmFolder(
     ExistingDeviceFolder folder,
     void Function() requireActive,
   ) async {
-    final finder = ExistingDeviceFolderFinder(
-      files: FilesBackupClient.forSession(
-        session,
-        httpClient: httpClient,
-        isCurrent: isCurrent,
-        onAuthenticationFailure: onAuthenticationFailure,
-      ),
-      sharing: SharingClient.forSession(
-        session,
-        httpClient: httpClient,
-        isCurrent: isCurrent,
-        onAuthenticationFailure: onAuthenticationFailure,
-      ),
-      isCurrent: isCurrent,
-    );
-    final confirmation = await finder.confirm(folder);
+    final confirmation = await _finder().confirm(folder);
     requireActive();
     if (confirmation case DeviceFolderUnconfirmed(:final problem)) {
       throw switch (problem) {

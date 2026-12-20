@@ -59,6 +59,8 @@ void main() {
     String deviceName = 'Pixel 8',
     bool counting = true,
     DateTime Function()? clock,
+    String? fixedDeviceName,
+    VoidCallback? onBack,
   }) => MaterialApp(
     theme: StubeTheme.light(),
     home: Scaffold(
@@ -70,6 +72,8 @@ void main() {
         onSubmit: caller.submit,
         onSkip: () => caller.skips++,
         now: clock ?? () => _now,
+        fixedDeviceName: fixedDeviceName,
+        onBack: onBack,
       ),
     ),
   );
@@ -633,6 +637,95 @@ void main() {
       await tester.tap(find.text('Include videos'));
       await tester.pump();
       expect(caller.counts.last.includeVideos, isFalse);
+    });
+  });
+
+  group('continuing an earlier folder', () {
+    Future<void> showFixed(
+      WidgetTester tester, {
+      String name = "Anna's iPhone",
+      VoidCallback? onBack,
+    }) async {
+      tall(tester);
+      await tester.pumpWidget(form(fixedDeviceName: name, onBack: onBack));
+    }
+
+    testWidgets('names the folder and offers no name to edit', (tester) async {
+      await showFixed(tester);
+
+      expect(_name, findsNothing);
+      expect(find.text("Anna's iPhone"), findsWidgets);
+      expect(find.text("Photos/Anna's iPhone"), findsOneWidget);
+      expect(find.text('Set up backup'), findsWidgets);
+    });
+
+    testWidgets('submits the folder name whatever was suggested', (
+      tester,
+    ) async {
+      tall(tester);
+      await tester.pumpWidget(
+        form(deviceName: 'Pixel 8', fixedDeviceName: 'Pixel 6'),
+      );
+      await tester.tap(_submit);
+      await tester.pump();
+
+      expect(caller.submits.single.deviceName, 'Pixel 6');
+    });
+
+    testWidgets('keeps the policy and the start day', (tester) async {
+      await showFixed(tester);
+      await tester.tap(find.text('Wi-Fi and mobile data for photos'));
+      await tester.pump();
+      await tester.tap(_allTime);
+      await tester.pump();
+      await tester.tap(_submit);
+      await tester.pump();
+
+      final choice = caller.submits.single;
+      expect(choice.policy.cellular, CellularUse.photos);
+      expect(choice.since, isNull);
+    });
+
+    testWidgets('a name that is not a folder name is no obstacle: it is the '
+        'folder\'s', (tester) async {
+      await showFixed(tester, name: 'Pixel 6');
+      expect(tester.widget<FilledButton>(_submit).onPressed, isNotNull);
+    });
+
+    testWidgets('going back is offered, and not while submitting', (
+      tester,
+    ) async {
+      var backs = 0;
+      await showFixed(tester, onBack: () => backs++);
+      final back = find.byKey(const ValueKey('photos-backup-setup-back'));
+      await tester.tap(back);
+      await tester.pump();
+      expect(backs, 1);
+
+      await tester.tap(_submit);
+      await tester.pump();
+      expect(tester.widget<TextButton>(back).onPressed, isNull);
+    });
+
+    testWidgets('no back button when none is given', (tester) async {
+      await showFixed(tester);
+      expect(
+        find.byKey(const ValueKey('photos-backup-setup-back')),
+        findsNothing,
+      );
+    });
+
+    testWidgets('another folder starts the form over', (tester) async {
+      await showFixed(tester, name: 'Pixel 6');
+      await tester.tap(_allTime);
+      await tester.pump();
+      await tester.pumpWidget(form(fixedDeviceName: 'Pixel 7'));
+
+      expect(find.text('Photos/Pixel 7'), findsOneWidget);
+      await tester.tap(_submit);
+      await tester.pump();
+      expect(caller.submits.single.deviceName, 'Pixel 7');
+      expect(caller.submits.single.since, _today, reason: 'defaults again');
     });
   });
 }

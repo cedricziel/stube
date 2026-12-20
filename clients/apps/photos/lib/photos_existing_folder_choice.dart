@@ -55,8 +55,12 @@ class PhotosExistingFolderChoice extends StatefulWidget {
     required this.find,
     required this.onChosen,
     required this.onSkip,
+    this.notice,
     super.key,
   });
+
+  /// Said above the choice: why the person is choosing again.
+  final String? notice;
 
   /// The account being set up.
   final AccountScope scope;
@@ -159,7 +163,7 @@ class _PhotosExistingFolderChoiceState
           : TextButton(key: key, onPressed: press, child: label);
     }
 
-    return switch (_result) {
+    final page = switch (_result) {
       null => StubeActionPage(
         body: const StubeLoading(label: 'Looking for earlier backups'),
         actions: <Widget>[skip],
@@ -221,6 +225,19 @@ class _PhotosExistingFolderChoiceState
         actions: <Widget>[asNew(), skip],
       ),
     };
+    final notice = widget.notice;
+    if (notice == null) return page;
+    return StubeActionPage(
+      body: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          StubeMessageBlock.info(message: notice),
+          SizedBox(height: tokens.space4),
+          page.body,
+        ],
+      ),
+      actions: page.actions,
+    );
   }
 }
 

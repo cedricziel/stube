@@ -84,7 +84,9 @@ final class PhotosBackupOnboardingLibrary {
     registerDevice,
     required Future<void> Function(BackupOnboardingSubmission submission)
     startFirstRun,
+    PhotosBackupContinuePorts? continuing,
   }) => PhotosBackupOnboardingPorts(
+    continuing: continuing,
     readAccess: readAccess,
     requestAccess: requestAccess,
     showSettings: showSettings,
