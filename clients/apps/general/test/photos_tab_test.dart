@@ -1129,6 +1129,53 @@ void main() {
     expect(server.creates, isEmpty);
   }
 
+  testWidgets('album_editor_returns_to_new', (tester) async {
+    await startAlbum(tester);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await idle(tester);
+    expect(Focus.of(tester.element(find.text('New album'))).hasFocus, isTrue);
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await idle(tester);
+    expect(find.byType(TextField), findsOneWidget);
+    expect(server.creates, isEmpty);
+  });
+
+  for (final (name, leave, denied) in [
+    ('album_editor_returns_to_rename', false, false),
+    ('album_editor_keeps_moved_focus', true, false),
+    ('album_editor_denied_refresh', false, true),
+  ]) {
+    testWidgets(name, (tester) async {
+      await editAlbum(tester);
+      server.holdAlbums = Completer<void>();
+      server.denyAlbums = denied;
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await idle(tester);
+      expect(find.text('Loading albums'), findsOneWidget);
+      final pending = FocusManager.instance.primaryFocus;
+      if (leave) {
+        await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+        await idle(tester);
+        expect(FocusManager.instance.primaryFocus, isNot(same(pending)));
+      }
+      final before = FocusManager.instance.primaryFocus;
+      server.holdAlbums!.complete();
+      await idle(tester);
+      if (denied) {
+        expect(find.byTooltip('Rename Summer'), findsNothing);
+        expect(find.text('Retry'), findsOneWidget);
+      } else if (leave) {
+        expect(FocusManager.instance.primaryFocus, same(before));
+      } else {
+        await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+        await idle(tester);
+        expect(find.text('Rename album'), findsOneWidget);
+        expect(find.text('Summer'), findsOneWidget);
+      }
+      expect(server.patches, hasLength(1));
+    });
+  }
+
   testWidgets('album_name_done_creates', (tester) async {
     server.emptyAlbums = true;
     await openAlbums(tester);
