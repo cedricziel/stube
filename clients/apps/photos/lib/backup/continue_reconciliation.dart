@@ -1,13 +1,7 @@
 import 'backup_ledger.dart';
+import 'continued_folder.dart';
 
 final _blake3Hex = RegExp(r'^[0-9a-f]{64}$');
-
-// A Files file id exactly as `stube-files` answers it and the client reads it
-// (`FilesNode.parse`): `stube:files:file:` and a lowercase hyphenated UUID in groups of
-// 8-4-4-4-12.
-final _fileGlobalId = RegExp(
-  r'^stube:files:file:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$',
-);
 
 /// A local resource whose content was hashed: what the reconciliation of a continued backup
 /// matches against the chosen folder (mobile-apps 17.2).
@@ -154,7 +148,7 @@ Future<ContinueReconciliation> reconcileContinuedDevice(
       unmatched++;
       continue;
     }
-    if (!_fileGlobalId.hasMatch(fileId)) {
+    if (!isFilesFileId(fileId)) {
       invalid++;
       continue;
     }
