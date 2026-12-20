@@ -116,6 +116,7 @@ class PhotosLibraryScreen extends StatefulWidget {
     this.renderMonth,
     this.createThumbnailLoader,
     this.createPreviewClient,
+    this.openSourceFile,
     this.sendCopy,
     this.stillPreviewDriver,
     this.now,
@@ -151,6 +152,9 @@ class PhotosLibraryScreen extends StatefulWidget {
 
   /// Offers "Send copy" in the still preview when set.
   final PhotosSendCopyService? sendCopy;
+
+  /// Opens a source file while the requesting panel is current, when hosted in Hub.
+  final SourceFileOpener? openSourceFile;
 
   /// Lets a test move the open still preview as a person will in group 2.
   @visibleForTesting
@@ -2561,6 +2565,7 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
         generation == _loadGeneration &&
         owner.containsAcceptedItem(accepted, item),
     createClient: createClient,
+    openSourceFile: widget.openSourceFile,
     sendCopy: widget.sendCopy,
     now: widget.now ?? DateTime.now,
     retryDeadline: () {

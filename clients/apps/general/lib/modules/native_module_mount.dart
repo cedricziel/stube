@@ -19,6 +19,7 @@ import 'native_module_context.dart';
 typedef NativeModuleFactory = host.NativeModule Function({
   required AccountSession session,
   required http.Client httpClient,
+  SourceFileOpener? openSourceFile,
   VoidCallback? onSignInAgain,
 });
 
@@ -66,8 +67,12 @@ final class NativeModuleMount extends ChangeNotifier {
     required this.onToast,
     required this.onAuthenticationFailure,
     required this.onSignInAgain,
+    this.openSourceFile,
     this.openProgress,
   }) : expectedHouseholdId = session.tokens.household;
+
+  /// Opens a source file while the requesting panel is current, when hosted in Hub.
+  final SourceFileOpener? openSourceFile;
 
   /// The module this mount shows.
   final String moduleId;
@@ -171,6 +176,10 @@ final class NativeModuleMount extends ChangeNotifier {
             session: session,
             httpClient: httpClient,
             onSignInAgain: onSignInAgain,
+            openSourceFile: openSourceFile == null
+                ? null
+                : (id, current) =>
+                      openSourceFile!(id, () => live() && current()),
           ),
       ];
       final parsed = host.UiManifest.fromJson(manifest);
