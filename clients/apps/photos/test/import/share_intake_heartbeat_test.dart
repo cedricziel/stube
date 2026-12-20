@@ -189,6 +189,27 @@ void main() {
       await quiet();
       expect(starts, before);
     });
+
+    test(
+      'an event that arrives after the copy returned starts no write',
+      () async {
+        copy(events: 1, held: true);
+        final out = stage();
+
+        await quiet();
+        expect(starts, 2);
+        bridge.controller.add(CopyProgress(1, 0, 9));
+        await quiet();
+        hold!.complete();
+        expect(await out, isA<Staged>());
+
+        expect(starts, 3, reason: 'the batch, the heartbeat, the end');
+        expect(maxInFlight, 1);
+        final before = starts;
+        await quiet();
+        expect(starts, before);
+      },
+    );
   });
 
   group('the heartbeat without a hold', () {
