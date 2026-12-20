@@ -814,6 +814,49 @@ void main() {
     expect(find.byType(StubeMediaTile), findsNothing);
   });
 
+  for (final leave in [false, true]) {
+    testWidgets(
+      leave
+          ? 'album_remove_failure_respects_moved_focus'
+          : 'album_remove_failure_focuses_cancel',
+      (tester) async {
+        await confirmRemoval(tester);
+        server.holdRemoval = Completer<void>();
+        server.removeStatus = 503;
+        await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+        await idle(tester);
+        expect(Focus.of(tester.element(find.text('Remove'))).hasFocus, isTrue);
+        await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+        await idle(tester);
+        expect(server.removals, hasLength(1));
+        if (leave) {
+          final pending = FocusManager.instance.primaryFocus;
+          await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+          await idle(tester);
+          expect(FocusManager.instance.primaryFocus, isNotNull);
+          expect(FocusManager.instance.primaryFocus, isNot(same(pending)));
+        }
+        final before = FocusManager.instance.primaryFocus;
+        server.holdRemoval!.complete();
+        await idle(tester);
+        expect(find.text('problem'), findsOneWidget);
+        if (leave) {
+          expect(FocusManager.instance.primaryFocus, same(before));
+        } else {
+          expect(
+            Focus.of(tester.element(find.text('Cancel'))).hasFocus,
+            isTrue,
+          );
+          await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+          await idle(tester);
+          expect(find.text('Remove from album'), findsOneWidget);
+        }
+        expect(server.removals, hasLength(1));
+        expect(server.removed, isFalse);
+      },
+    );
+  }
+
   testWidgets('remove_from_album_motion_retry', (tester) async {
     server.motionPhoto = true;
     await confirmRemoval(tester);
