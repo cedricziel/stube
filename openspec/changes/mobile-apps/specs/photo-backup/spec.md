@@ -110,7 +110,7 @@ Backup SHALL skip done, unchanged ledger entries without reading them, SHALL che
 #### Scenario: A Continue finishes only after its own clean run
 
 - **WHEN** the run started from a pending Continue ends having taken everything in the setup's range and policy, with no stop, no failed or waiting item and no unsettled resource, while the session, household, ledger device and folder are still the ones recorded and the setup record is still the pending one it started from
-- **THEN** that same record, with the same policy, start day, folder and confirmation time, is replaced in one step by its finished form; any other ending (a stop, a failure, a retry wait, a changed or replaced record, a rebound ledger, another household, a lost session, a busy lock, a crash) leaves the pending record exactly as it was and the same run can be tried again, and no earlier or unrelated run counts
+- **THEN** that same record, with the same policy, start day, folder and confirmation time, is replaced in one step by its finished form; any other ending (a stop, a failure, a retry wait, a changed or replaced record, a rebound ledger, another household, a lost session, a busy lock, a crash) leaves the pending record exactly as it was and the same run can be tried again, and no earlier or unrelated run counts; the chosen folder is looked at once more right before the record is finished, and one that was renamed, moved, deleted, shared or cannot be checked keeps the record pending
 
 ### Requirement: Uploads resume after interruption
 

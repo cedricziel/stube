@@ -938,6 +938,7 @@ void main() {
       RunEnded ended, {
       bool withVideos = true,
       bool stopped = false,
+      DeviceFolderConfirmation? confirmation,
     }) async {
       final captured = (await readBackupSetup(durable, scope))!;
       final ledger = await openExistingBackupLedger(
@@ -952,6 +953,8 @@ void main() {
         captured: captured,
         ledger: ledger,
         currentHousehold: () async => household,
+        confirmFolder: (folder) async =>
+            confirmation ?? DeviceFolderConfirmed(folder),
         active: () => current,
         recorder: recorder,
         before: () async {},
@@ -1135,6 +1138,207 @@ void main() {
           ContinueKeptReason.runNotRecorded,
         );
       }
+    });
+  });
+
+  group('the folder is looked at once more when the record is finished', () {
+    /// Calls [then] after the run has ended and before its judgement, and arms [afterEnd]: from
+    /// then on, what Files is asked is recorded.
+    final afterEnd = <String>[];
+    RunObserver changeAtEnd(void Function() then) {
+      return atEnd(() {
+        afterEnd.clear();
+        files.before = (seen) async =>
+            afterEnd.add('${seen.method} ${seen.path}');
+        then();
+      });
+    }
+
+    setUp(afterEnd.clear);
+
+    Future<(ContinuedRun, FakeNode, String)> runChanging(
+      void Function(FakeNode folder) change,
+    ) async {
+      final (folder, before) = await pendingAnna();
+      library.assetList = [_photo(1), _photo(3)];
+      claim([3]);
+      final run = await starter().runContinuingToCompletion(
+        observer: changeAtEnd(() => change(folder)),
+      );
+      return (run, folder, before);
+    }
+
+    test(
+      'an_unchanged_folder_is_asked_about_once_and_finishes_the_record',
+      () async {
+        final (folder, _) = await pendingAnna();
+        library.assetList = [_photo(1), _photo(3)];
+        claim([3]);
+
+        final run = await starter().runContinuingToCompletion(
+          observer: changeAtEnd(() {}),
+        );
+
+        expect(run.completion, isA<ContinueCompleted>());
+        expect(afterEnd, isNotEmpty, reason: 'the folder was looked at');
+        expect(
+          afterEnd.where(
+            (r) => r.contains(folder.uuid) && r.contains('children'),
+          ),
+          isEmpty,
+          reason: 'its files were not listed again',
+        );
+      },
+    );
+
+    test(
+      'a_folder_renamed_after_the_run_keeps_the_record_and_a_retry_finishes_it',
+      () async {
+        final (run, folder, before) = await runChanging(
+          (f) => f.name = 'Elsewhere',
+        );
+
+        expect(keptOf(run), ContinueKeptReason.folderChanged);
+        expect((run.result as RunEnded).stopReason, isNull);
+        expect(setupFile().readAsStringSync(), before);
+        folder.name = anna;
+        expect((await runIt()).completion, isA<ContinueCompleted>());
+      },
+    );
+
+    test('a_folder_deleted_after_the_run_keeps_the_record', () async {
+      final (run, _, before) = await runChanging(files.delete);
+
+      expect(keptOf(run), ContinueKeptReason.folderChanged);
+      expect(setupFile().readAsStringSync(), before);
+    });
+
+    test(
+      'a_folder_moved_out_of_photos_after_the_run_keeps_the_record',
+      () async {
+        final (run, _, before) = await runChanging(
+          (f) => f.parent = files.root.id,
+        );
+
+        expect(keptOf(run), ContinueKeptReason.folderChanged);
+        expect(setupFile().readAsStringSync(), before);
+      },
+    );
+
+    test('a_folder_shared_after_the_run_keeps_the_record_until_it_is_private_again', () async {
+      final (run, folder, before) = await runChanging(
+        (f) => files.grants.add(f.id),
+      );
+
+      expect(keptOf(run), ContinueKeptReason.folderShared);
+      expect(setupFile().readAsStringSync(), before);
+      files.grants.remove(folder.id);
+      expect((await runIt()).completion, isA<ContinueCompleted>());
+    });
+
+    test('a_public_link_on_photos_after_the_run_keeps_the_record', () async {
+      final (run, _, before) = await runChanging(
+        (_) => files.publicLinks.add(photosFolder().id),
+      );
+
+      expect(keptOf(run), ContinueKeptReason.folderShared);
+      expect(setupFile().readAsStringSync(), before);
+    });
+
+    test(
+      'files_that_cannot_be_reached_keep_the_record_and_a_retry_finishes_it',
+      () async {
+        final (run, _, before) = await runChanging(
+          (_) =>
+              files.intercept = (_) =>
+                  files.refuse(503, 'urn:stube:problem:core:unavailable'),
+        );
+
+        expect(keptOf(run), ContinueKeptReason.folderUnavailable);
+        expect(setupFile().readAsStringSync(), before);
+        files.intercept = null;
+        expect((await runIt()).completion, isA<ContinueCompleted>());
+      },
+    );
+
+    test('an_answer_that_does_not_hold_up_keeps_the_record', () async {
+      final (run, _, before) = await runChanging(
+        (_) => files.intercept = (_) => files.answer(200, {'unexpected': 1}),
+      );
+
+      expect(keptOf(run), ContinueKeptReason.folderUnverified);
+      expect(setupFile().readAsStringSync(), before);
+    });
+
+    test('a_session_lost_while_the_folder_is_asked_keeps_the_record', () async {
+      final (folder, before) = await pendingAnna();
+      library.assetList = [_photo(1), _photo(3)];
+      claim([3]);
+      final reached = Completer<void>();
+      final release = Completer<void>();
+      final running = starter().runContinuingToCompletion(
+        observer: atEnd(() {
+          files.before = (_) async {
+            if (!reached.isCompleted) reached.complete();
+            await release.future;
+          };
+        }),
+      );
+      await reached.future;
+      current = false;
+      release.complete();
+      final run = await running;
+
+      expect(keptOf(run), ContinueKeptReason.sessionEnded);
+      expect(setupFile().readAsStringSync(), before);
+      expect(folder.live, isTrue);
+    });
+
+    test('a_cancel_while_the_folder_is_asked_wins_over_what_it_finds_and_a_retry_finishes_it', () async {
+      final (folder, before) = await pendingAnna();
+      library.assetList = [_photo(1), _photo(3)];
+      claim([3]);
+      final reached = Completer<void>();
+      final release = Completer<void>();
+      final cancel = Completer<void>();
+      final running = starter().runContinuingToCompletion(
+        cancel: cancel.future,
+        observer: atEnd(() {
+          files.before = (_) async {
+            if (!reached.isCompleted) reached.complete();
+            await release.future;
+          };
+        }),
+      );
+      await reached.future;
+      cancel.complete();
+      await Future<void>.delayed(Duration.zero);
+      folder.name = 'Elsewhere';
+      release.complete();
+      final run = await running;
+
+      expect((run.result as RunEnded).stopReason, isNull);
+      expect(keptOf(run), ContinueKeptReason.cancelled);
+      expect(setupFile().readAsStringSync(), before);
+      folder.name = anna;
+      files.before = null;
+      expect((await runIt()).completion, isA<ContinueCompleted>());
+    });
+
+    test('a_cancel_that_comes_after_the_commit_changes_nothing', () async {
+      await pendingAnna();
+      library.assetList = [_photo(1), _photo(3)];
+      claim([3]);
+      final cancel = Completer<void>();
+
+      final run = await starter().runContinuingToCompletion(
+        cancel: cancel.future,
+      );
+      cancel.complete();
+      await Future<void>.delayed(Duration.zero);
+
+      expect(run.completion, isA<ContinueCompleted>());
+      expect(setupJson()['state'], 'complete', reason: 'there is no rollback');
     });
   });
 

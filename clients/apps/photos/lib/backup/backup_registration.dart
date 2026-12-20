@@ -1173,7 +1173,9 @@ Future<void> _replaceSetupFile(
 /// with its state `complete`. The version, the folder, the policy, the start day and the
 /// confirmation time stay exactly as they were. The caller holds the account's backup lock and
 /// has everything else checked; [requireActive] is asked right before the replacement, and a
-/// throw leaves the pending record as it was.
+/// throw leaves the pending record as it was. That last ask and the atomic rename are the
+/// commit boundary: once the rename has begun nothing, a cancel included, undoes it, and there
+/// is no rollback.
 ///
 /// Throws [BackupSetupChanged] when the record is another one (or gone), [BackupSetupUnreadable]
 /// when it cannot be read, and whatever [requireActive] throws.
