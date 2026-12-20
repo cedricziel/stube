@@ -51,6 +51,10 @@ A per-screen copy of a shared component is a bug to fix in the PR that touches i
 
 Use the shared Library Send copy panel for Original and Preview. Default to Original each time and keep JPEG metadata removal specific to Original. Save to device always uses the original.
 
+On manual Back, keep the exact grid offset for the source tile unless the viewport resized. After a resize, use the same nearest-edge reveal as after navigation. Automatic dismissal still targets a safe control.
+
+Let the shared Library month grid choose its column count from the available pane width. Both Photos and Hub use the same grid, including when a navigation rail takes part of the window.
+
 Store the Library still viewer’s zoom pivot relative to the image. Test the painted image against its clip after resizing so a stale pixel offset cannot move the photo out of view.
 
 Keep Photo info inside the Library still preview’s session and paint gate. Both apps use the same panel and request metadata only when it opens. Drop late replies on close and retire the preview if access is lost. Offer Open in Files only with a source file and a host opener. Hub checks the Files manifest and resolves the exact object on tap. A Files refusal leaves the authorized preview alone.

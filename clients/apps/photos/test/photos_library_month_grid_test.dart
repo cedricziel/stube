@@ -12,6 +12,41 @@ import 'support/library_grid_viewport.dart';
 import 'support/semantics_labels.dart';
 
 void main() {
+  testWidgets('library_month_reflows_with_content_width', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(1100, 900);
+    addTearDown(tester.view.reset);
+    final items = _assets(24);
+    final grid = PhotosLibraryMonthGrid(bucketKey: '2026-04', items: items);
+    Rect tile(int index) => tester.getRect(
+      find.byKey(ValueKey('photos-library-item-${items[index].id}')),
+    );
+
+    for (final (width, columns) in [
+      (390, 3),
+      (600, 5),
+      (840, 7),
+      (390, 3),
+      (320, 2),
+    ]) {
+      await tester.pumpWidget(
+        app(
+          Center(
+            child: SizedBox(width: width.toDouble(), child: grid),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final first = tile(0);
+      for (var i = 1; i < columns; i++) {
+        expect(tile(i).top, first.top, reason: 'item $i at $width');
+        expect(tile(i).left, greaterThan(tile(i - 1).right));
+      }
+      expect(tile(columns).left, first.left);
+      expect(tile(columns).top, greaterThan(first.bottom));
+    }
+  });
+
   testWidgets(
     'photos_library_grid_resets_dense_month_transition_but_keeps_same_month_offset',
     (tester) async {

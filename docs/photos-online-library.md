@@ -23,6 +23,8 @@ A tile can carry small marks on a dark chip, so they read on any picture:
 - A larger text setting makes the length larger up to 1.5 times, then the chip shrinks to fit the tile. The tile keeps its size.
 - A screen reader reads each tile once, as its date, then "video" and the length in words (such as 1 minute 5 seconds) for a video that has one, then "favourite" for a favourite. The heart and the length are not read separately.
 
+In Photos and Hub, widening the Library shows more photos in each row. The grid fits five across at 600 dp and seven at 840 dp, measured after subtracting the width of any navigation rail. Narrowing the window keeps the same photo order.
+
 On a 390 dp wide screen the grid has three square columns with a 20 dp margin and a 4 dp gap:
 
 ![The Library on a 390 dp wide screen, with Select beside July 2026 and three columns of synthetic photos under two day headings, a heart on two of the photos, a video showing its length 1:23, the Older action, the Library and Albums tabs and the Account avatar](images/photos-online-library/library.png)
@@ -54,7 +56,7 @@ To check when a photo was taken, open it in the Library and tap **Photo info** (
 
 To leave the preview, use **Back to Library**, your system Back, or Escape on a keyboard. All three return you to the Library tile you were on:
 
-- If you did not move to another photo, you come back to the same scroll position, and keyboard focus returns to the tile you opened.
+- If you stayed on the same photo, keyboard focus returns to the tile you opened. You keep the same scroll position unless resizing the window put the tile out of view. In that case the Library scrolls just enough to show it.
 - If you moved, you come back to the last photo you viewed. The Library keeps the grid where it is when that photo is already fully on screen. Otherwise it scrolls just far enough to bring it into view. Keyboard focus lands on that tile.
 
 If the photo you are looking at is no longer available to you, or your session or account changes, the preview closes by itself. The Library then puts keyboard focus on a safe place, the month heading or the Library itself, and does not go back to that photo's tile.
