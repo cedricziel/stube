@@ -83,6 +83,16 @@ enum Ineligible {
   /// The share ended (cancelled or finished) while the platform copied it:
   /// nothing was staged.
   shareEnded,
+
+  /// The person's choices are malformed (an album id that is not a global id,
+  /// a role that is not `owner` or `editor`, an acknowledgement that does not
+  /// fit its album or time): nothing was confirmed, the share stays staged for
+  /// a corrected choice.
+  choiceInvalid,
+
+  /// The person's choices were not made as this account, for this share,
+  /// household and epoch (or do not say): nothing was confirmed.
+  choiceStale,
 }
 
 /// What the app knows at one moment: the answer of an injected reader.
@@ -649,7 +659,10 @@ final class ShareGate {
   /// are exclusive and compare the batch they act on: a late refusal finds a
   /// batch another call confirmed and deletes nothing; of two confirms one
   /// wins and the other is [Ineligible.alreadyDecided].
-  Future<ConfirmOutcome> confirm(StagedShare share) async {
+  Future<ConfirmOutcome> confirm(
+    StagedShare share, {
+    ConfirmedChoices? choices,
+  }) async {
     final read = await _ask();
     return _exclusive(share.batchId, () async {
       if (share._account.scope != area.scope || share._epoch != area.epoch) {
@@ -692,7 +705,18 @@ final class ShareGate {
         );
       }
       try {
-        await staged.confirm(householdId: share._account.household);
+        await staged.confirm(
+          householdId: share._account.household,
+          choices: choices,
+        );
+      } on StagingChoiceRefused catch (refused) {
+        // Nothing was written: the share stays staged for a corrected choice.
+        return ConfirmRefused(
+          refused.fault == ChoiceFault.stale
+              ? Ineligible.choiceStale
+              : Ineligible.choiceInvalid,
+          deleted: false,
+        );
       } on StateError {
         return const ConfirmRefused(Ineligible.unavailable, deleted: false);
       }
