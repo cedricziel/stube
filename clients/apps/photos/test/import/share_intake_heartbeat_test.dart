@@ -98,6 +98,16 @@ void main() {
       Future<void>.delayed(Duration(milliseconds: ms));
 
   group('a held heartbeat', () {
+    late Completer<void> copyReturned;
+
+    setUp(() {
+      // ShareIntake stops listening to progress when the platform copy
+      // returns or throws, before it waits for the held lease write.
+      // Keep the quiet window after this point to catch a premature return.
+      copyReturned = Completer<void>();
+      bridge.controller.onCancel = () => copyReturned.complete();
+    });
+
     test('keeps the copy from returning, coalesces the rapid events into one '
         'follow-up and leaves no write after the copy', () async {
       copy(events: 5, held: true);
@@ -107,6 +117,7 @@ void main() {
         return o;
       });
 
+      await copyReturned.future;
       await quiet();
       expect(starts, 2, reason: 'the batch, and one heartbeat in flight');
       expect(inFlight, 1);
@@ -138,6 +149,7 @@ void main() {
         return o;
       });
 
+      await copyReturned.future;
       await quiet();
       expect(done, isFalse);
       expect(Directory(batchDir!).existsSync(), isTrue);
@@ -168,6 +180,7 @@ void main() {
         return o;
       });
 
+      await copyReturned.future;
       await quiet();
       expect(done, isFalse);
       expect(Directory(batchDir!).existsSync(), isTrue);
@@ -196,7 +209,7 @@ void main() {
         copy(events: 1, held: true);
         final out = stage();
 
-        await quiet();
+        await copyReturned.future;
         expect(starts, 2);
         bridge.controller.add(CopyProgress(1, 0, 9));
         await quiet();
