@@ -8,6 +8,7 @@ import 'backup_ledger.dart';
 import 'backup_policy.dart';
 import 'backup_registration.dart';
 import 'continue_completion.dart';
+import 'existing_device_folders.dart';
 import 'foreground_backup.dart';
 import 'foreground_run.dart';
 import 'ledger_file.dart';
@@ -61,6 +62,57 @@ enum BackupRunRefusal {
   /// The setup record on disk is not the pending Continue this run was prepared from (changed,
   /// replaced, finished or gone since), found under the run's lock before any work.
   continueChanged,
+
+  /// The pending Continue on disk is not the one the caller confirmed: another account, folder
+  /// (id or name), policy, start day or household. Found before the household was asked, the
+  /// ledger opened or anything else was touched.
+  continueBindingMismatch,
+}
+
+/// What a person confirmed for a Continue, in the engine's own types: the pending Continue a run
+/// is prepared from must be exactly this one (see [BackupRunStart.prepareContinuingToComplete]).
+final class ContinueBinding {
+  /// A confirmed Continue of [folder] for the account [scope], with [policy] and [since], into
+  /// [household] (a global household id).
+  const ContinueBinding({
+    required this.scope,
+    required this.folder,
+    required this.policy,
+    required this.since,
+    required this.household,
+  });
+
+  /// The account and server.
+  final AccountScope scope;
+
+  /// The folder, with the id and name it was chosen under.
+  final ExistingDeviceFolder folder;
+
+  /// The confirmed policy.
+  final BackupPolicy policy;
+
+  /// The confirmed start day, or `null` for all time.
+  final DateTime? since;
+
+  /// The household the choice was made in.
+  final String household;
+
+  bool _matches(AccountScope actual, BackupSetup setup) {
+    final chosen = setup.continueFolder;
+    final other = setup.since;
+    return scope == actual &&
+        household == setup.household &&
+        chosen != null &&
+        chosen.id == folder.id &&
+        chosen.name == folder.name &&
+        policy.cellular == setup.policy.cellular &&
+        policy.pauseOnBatterySaver == setup.policy.pauseOnBatterySaver &&
+        policy.onlyWhileCharging == setup.policy.onlyWhileCharging &&
+        policy.includeVideos == setup.policy.includeVideos &&
+        (since == null
+            ? other == null
+            : other != null && since!.isAtSameMomentAs(other));
+  }
 }
 
 /// A run that was not prepared.
@@ -215,12 +267,20 @@ final class BackupRunStart {
   /// Like [prepareContinuing], and the run it builds also finishes the setup record when it was
   /// a full success (see [continueLockSteps]); [PreparedBackup.completion] says what became of
   /// it. Nothing else can finish a Continue.
-  Future<PreparedBackup> prepareContinuingToComplete() =>
-      _prepare(continuing: true, completing: true);
+  ///
+  /// With [binding] the pending Continue read here, the very record this run captures and is
+  /// judged against under the lock, must be exactly what [binding] says (account, folder id and
+  /// name, policy, start day, household); anything else is
+  /// [BackupRunRefusal.continueBindingMismatch], before the household was asked, the ledger
+  /// opened or anything touched. There is no earlier read to race with.
+  Future<PreparedBackup> prepareContinuingToComplete({
+    ContinueBinding? binding,
+  }) => _prepare(continuing: true, completing: true, binding: binding);
 
   Future<PreparedBackup> _prepare({
     required bool continuing,
     bool completing = false,
+    ContinueBinding? binding,
   }) async {
     var over = false;
     unawaited(
@@ -256,6 +316,9 @@ final class BackupRunStart {
     if (continuing) {
       if (setup.state != BackupSetupState.pending || target == null) {
         throw const BackupRunRefused(BackupRunRefusal.continueNotPending);
+      }
+      if (binding != null && !binding._matches(scope, setup)) {
+        throw const BackupRunRefused(BackupRunRefusal.continueBindingMismatch);
       }
     } else if (setup.state != BackupSetupState.complete) {
       throw const BackupRunRefused(BackupRunRefusal.setupUnfinished);
@@ -425,8 +488,9 @@ final class BackupRunStart {
     RunOrigin origin = RunOrigin.explicit,
     RunObserver? observer,
     Future<void>? cancel,
+    ContinueBinding? binding,
   }) async {
-    final prepared = await prepareContinuingToComplete();
+    final prepared = await prepareContinuingToComplete(binding: binding);
     try {
       final result = await prepared.backup.run(
         origin: origin,
