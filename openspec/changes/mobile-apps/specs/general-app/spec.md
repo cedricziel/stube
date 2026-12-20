@@ -527,16 +527,23 @@ On iOS, in a build associated with the signed-in server's own domain, General SH
 - **WHEN** the link arrives while nobody is signed in, or waits longer than 60 seconds for session restoration, or the person signs out or switches household while it is checked
 - **THEN** it is dropped and opens nothing, in Files or in the browser
 
-### Requirement: A reviewed app address returns to its running tab
+### Requirement: A reviewed app address opens its tab
 
-On the existing Open a link screen, Hub SHALL also accept the exact address shown in Modules for a running Web or Native tab on the active server. This action SHALL only select that tab, preserving its current page. Files object links still require manifest and lookup checks.
+On the existing Open a link screen, Hub SHALL also accept the exact address shown in Modules for a running Web tab or a native destination on the active server. This action SHALL only select that tab, preserving its current page. Files object links still require manifest and lookup checks.
 
 #### Scenario: An app address arrives
 
 - **WHEN** a person pastes an app address or receives it for review from another app
 - **THEN** only choosing Open selects the running tab, without requesting an object, pushing a route or launching a browser
 
-#### Scenario: An address does not match a running tab
+#### Scenario: First visit to a native app
+
+- **WHEN** the person chooses Open for an enabled native destination they have not yet visited
+- **THEN** Hub SHALL select the tab and run the same session and manifest checks as a direct tab visit
+- **AND** a denial SHALL show the normal access message without reading library data or launching a browser
+- **AND** if the server is incompatible, Hub SHALL show the normal browser landing without launching it
+
+#### Scenario: An address does not match a hosted tab
 
 - **WHEN** the server or household changed, the app is unavailable or browser-only, or the address contains credentials, a query, a fragment or a path alias
 - **THEN** the app address selects nothing and opens no browser
