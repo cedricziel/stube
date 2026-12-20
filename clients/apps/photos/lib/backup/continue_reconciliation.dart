@@ -1,7 +1,13 @@
 import 'backup_ledger.dart';
 
 final _blake3Hex = RegExp(r'^[0-9a-f]{64}$');
-final _fileGlobalId = RegExp(r'^stube:files:file:[0-9a-f-]{36}$');
+
+// A Files file id exactly as `stube-files` answers it and the client reads it
+// (`FilesNode.parse`): `stube:files:file:` and a lowercase hyphenated UUID in groups of
+// 8-4-4-4-12.
+final _fileGlobalId = RegExp(
+  r'^stube:files:file:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$',
+);
 
 /// A local resource whose content was hashed: what the reconciliation of a continued backup
 /// matches against the chosen folder (mobile-apps 17.2).
@@ -107,14 +113,17 @@ final class ContinueRefused implements Exception {
 /// matched. Nothing is written for a resource that did not match, so no row is made for it (the
 /// library scan does that).
 ///
-/// **Work is preserved.** A resource is marked only when its row is absent, or `pending` with no
-/// link and the candidate's modification time; a row with a link of its own or of another
-/// modification is [ContinueReconciliation.kept] untouched, and so is one in any other state
-/// (`hashing`, `uploading`, `linking`, `done`, `skipped`, `failed`): the ledger's own transition
-/// refuses to start from it. One that another writer moves meanwhile is kept too. The moves are the ledger's own, each in its own guarded transaction: a row made `pending`
-/// (if absent), `hashing`, hashed, `linking`, `done`. A write that fails puts the row back to
-/// `pending` and the error is thrown; what was marked before it stays, and a retry finishes the
-/// rest.
+/// **Work is preserved.** One match is one guarded ledger write
+/// ([BackupLedger.adoptContinuedFile]): the row becomes `done` with its link only if, at that
+/// moment, the device still has [folderId] as its folder and the row is absent, or `pending`
+/// with no link and the candidate's modification time. A row with a link of its own or of
+/// another modification, or in any other state (`hashing`, `uploading`, `linking`, `done`,
+/// `skipped`, `failed`: active work, finished work, an earlier backup), is
+/// [ContinueReconciliation.kept] untouched, also when another writer got to it meanwhile. The
+/// row is never `hashing` or `linking` on the way, so an interruption cannot strand it there.
+/// A write that fails rolls back with nothing of it left and the error is thrown; the matches
+/// before it stay, and a retry finishes the rest. A folder that stops being the device's folder
+/// meanwhile ends the run with [ContinueRefused], the matches before it as they were.
 ///
 /// The caller holds the account's backup lock (no run is going) while this runs; it is the lock
 /// that keeps a run from reading the same rows.
@@ -149,31 +158,27 @@ Future<ContinueReconciliation> reconcileContinuedDevice(
       invalid++;
       continue;
     }
-    final key = AssetKey(
-      deviceId: deviceId,
-      localId: candidate.localId,
-      resource: candidate.resource,
+    final outcome = await ledger.adoptContinuedFile(
+      AssetKey(
+        deviceId: deviceId,
+        localId: candidate.localId,
+        resource: candidate.resource,
+      ),
+      folderId: folderId,
+      modifiedAt: candidate.modifiedAt,
+      takenAt: candidate.takenAt,
+      blake3: candidate.blake3,
+      size: candidate.size,
+      fileId: fileId,
+      fileName: candidate.fileName,
     );
-    final modified = candidate.modifiedAt.toUtc().millisecondsSinceEpoch;
-    final row = await ledger.asset(key);
-    if (row != null && (row.fileId != null || row.modifiedAt != modified)) {
-      kept++;
-      continue;
-    }
-    if (row == null) {
-      await ledger.recordScan(deviceId, [
-        ScannedResource(
-          localId: candidate.localId,
-          resource: candidate.resource,
-          modifiedAt: candidate.modifiedAt,
-          takenAt: candidate.takenAt,
-        ),
-      ]);
-    }
-    if (await _link(ledger, key, candidate, fileId)) {
-      marked++;
-    } else {
-      kept++;
+    switch (outcome) {
+      case AdoptOutcome.adopted:
+        marked++;
+      case AdoptOutcome.kept:
+        kept++;
+      case AdoptOutcome.folderNotBound:
+        throw const ContinueRefused(ContinueRefusal.folderNotBound);
     }
   }
   return ContinueReconciliation(
@@ -182,38 +187,4 @@ Future<ContinueReconciliation> reconcileContinuedDevice(
     kept: kept,
     invalid: invalid,
   );
-}
-
-/// The ledger's moves from `pending` to `done` for one resource; false when another writer
-/// moved the row first.
-Future<bool> _link(
-  BackupLedger ledger,
-  AssetKey key,
-  LocalCandidate candidate,
-  String fileId,
-) async {
-  try {
-    await ledger.markHashing(key);
-  } on LedgerInvalidTransition {
-    return false;
-  }
-  try {
-    await ledger.recordHash(
-      key,
-      blake3: candidate.blake3,
-      size: candidate.size,
-    );
-    await ledger.markLinking(key);
-    await ledger.markDone(key, fileId: fileId, fileName: candidate.fileName);
-    return true;
-  } on LedgerInvalidTransition {
-    return false; // another writer moved the row: it is theirs now
-  } on Object {
-    try {
-      await ledger.releaseHash(key);
-    } on Object {
-      // The write that failed is the error to report.
-    }
-    rethrow;
-  }
 }

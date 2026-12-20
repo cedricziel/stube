@@ -3,12 +3,15 @@
 // local resources whose content was hashed, and exactly the matching ones become `done` in the
 // explicitly chosen device's ledger without anything being sent. Real ledger, synthetic
 // candidates and a confirmed map; nothing here reads a library, a folder or the network.
+import 'dart:async';
+
 import 'package:drift/drift.dart'
     show ApplyInterceptor, QueryExecutor, QueryInterceptor, driftRuntimeOptions;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:photos/backup/backup_ledger.dart';
 import 'package:photos/backup/continue_reconciliation.dart';
+import 'package:stube_core/stube_core.dart' show FilesNode;
 
 const _scope = AccountScope(server: 'https://home.example', account: 'alex');
 const _folder = 'stube:files:folder:00000000-0000-4000-8000-0000000000f1';
@@ -36,12 +39,32 @@ LocalCandidate _candidate(
   size: size,
 );
 
-/// Fails the writes that move a row to `linking`, once armed.
-final class _FailLinking extends QueryInterceptor {
-  var armed = false;
+/// Sees every write to the asset table; with [failFor] set, fails the one that makes that local
+/// id `done`, the way a full disk would.
+final class _Writes extends QueryInterceptor {
+  /// The asset writes so far, statement and arguments.
+  final writes = <List<Object?>>[];
 
-  /// Answers the move to `linking` the way the ledger does when another writer moved the row.
-  var movedByAnother = false;
+  /// The local id whose write to `done` fails, if any.
+  String? failFor;
+
+  void _see(String statement, List<Object?> args) {
+    if (!statement.contains('"asset"')) return;
+    writes.add(args);
+    if (failFor != null && args.contains('done') && args.contains(failFor)) {
+      throw StateError('disk full /secret/path');
+    }
+  }
+
+  @override
+  Future<int> runInsert(
+    QueryExecutor executor,
+    String statement,
+    List<Object?> args,
+  ) {
+    _see(statement, args);
+    return super.runInsert(executor, statement, args);
+  }
 
   @override
   Future<int> runUpdate(
@@ -49,12 +72,7 @@ final class _FailLinking extends QueryInterceptor {
     String statement,
     List<Object?> args,
   ) {
-    if (movedByAnother && args.contains('linking')) {
-      throw const LedgerInvalidTransition(from: 'done', to: 'linking');
-    }
-    if (armed && args.contains('linking')) {
-      throw StateError('disk full /secret/path');
-    }
+    _see(statement, args);
     return super.runUpdate(executor, statement, args);
   }
 }
@@ -62,7 +80,7 @@ final class _FailLinking extends QueryInterceptor {
 void main() {
   driftRuntimeOptions.dontWarnAboutMultipleDatabases = true;
   late BackupLedger ledger;
-  late _FailLinking failing;
+  late _Writes failing;
 
   Future<void> device(String id, {String? folder = _folder}) async {
     await ledger.registerDevice(
@@ -105,7 +123,7 @@ void main() {
   Future<int> assetCount() async => (await ledger.uploadQueue('dev-a')).length;
 
   setUp(() async {
-    failing = _FailLinking();
+    failing = _Writes();
     ledger = await BackupLedger.open(
       NativeDatabase.memory().interceptWith(failing),
       _scope,
@@ -135,6 +153,10 @@ void main() {
     expect(photo.size, 111);
     expect(photo.fileBlake3, _hash(1));
     expect(photo.fileSize, 111);
+    expect(
+      photo.takenAt,
+      _t0.add(const Duration(days: 1)).millisecondsSinceEpoch,
+    );
     expect((photo.attempts, photo.uploadUrl, photo.idemKey), (0, null, null));
     expect(
       photo.modifiedAt,
@@ -226,6 +248,59 @@ void main() {
       expect(await ledger.asset(key('p1', 'photo')), isNull);
     });
 
+    test('a file id of the wrong shape is not believed', () async {
+      const uuid = '0193a4f2-7c1e-7b3a-9f00-4d2c1a7e5b10';
+      final shapes = [
+        'stube:files:file:${'-' * 36}',
+        'stube:files:file:0193a4-f27c1e-7b3a-9f00-4d2c1a7e5b10',
+        'stube:files:file:0193a4f27c-1e7-b3a9-f004-d2c1a7e5b10a',
+        'stube:files:file:${uuid.toUpperCase()}',
+        'stube:files:file:${uuid.replaceAll('-', '')}',
+        'stube:files:file:$uuid\n',
+        'stube:files:file: $uuid',
+        'stube:files:file:$uuid:x',
+        'stube:Files:file:$uuid',
+        'stube:files:folder:$uuid',
+        'urn:files:file:$uuid',
+      ];
+      final candidates = [
+        for (var i = 0; i < shapes.length; i++)
+          _candidate('p$i', 'photo', i + 1),
+      ];
+
+      final result = await reconcile(candidates, {
+        for (var i = 0; i < shapes.length; i++) _hash(i + 1): shapes[i],
+      });
+
+      expect((result.marked, result.invalid), (0, shapes.length));
+      expect(await assetCount(), 0);
+      for (var i = 0; i < shapes.length; i++) {
+        expect(
+          await ledger.asset(key('p$i', 'photo')),
+          isNull,
+          reason: shapes[i],
+        );
+      }
+    });
+
+    test('the id Files answers for a file is the shape that is believed', () async {
+      // What the client reads off the wire, as `FilesNode`, not a hand-made id.
+      final node = FilesNode.parse({
+        'id': 'stube:files:file:0193a4f2-7c1e-7b3a-9f00-4d2c1a7e5b10',
+        'kind': 'file',
+        'name': 'IMG_0001.jpg',
+        'blake3': _hash(1),
+      }, 'listChildren');
+
+      final result = await reconcile(
+        [_candidate('p1', 'photo', 1)],
+        {_hash(1): node.id},
+      );
+
+      expect((result.marked, result.invalid), (1, 0));
+      expect((await row(key('p1', 'photo'))).fileId, node.id);
+    });
+
     test(
       'the same content twice links both resources to the one file',
       () async {
@@ -272,12 +347,41 @@ void main() {
       () async {
         await scan('p1', 'photo');
         final result = await reconcile(
-          [_candidate('p1', 'photo', 1)],
+          [_candidate('p1', 'photo', 1, size: 111)],
           {_hash(1): _fileId(1)},
         );
 
         expect(result.marked, 1);
-        expect((await row(key('p1', 'photo'))).status, 'done');
+        final r = await row(key('p1', 'photo'));
+        expect((r.status, r.fileBlake3, r.fileSize), ('done', _hash(1), 111));
+      },
+    );
+
+    test(
+      'a stored upload of a pending row is cleared once it is done',
+      () async {
+        final k = key('p1', 'photo');
+        await scan('p1', 'photo');
+        await ledger.markHashing(k);
+        await ledger.recordHash(k, blake3: _hash(5), size: 5);
+        await ledger.markUploading(k);
+        await ledger.saveUploadState(
+          k,
+          blake3: _hash(5),
+          size: 5,
+          idemKey: 'idem',
+          uploadUrl: 'https://upload.example/u',
+        );
+        await ledger.releaseHash(k);
+        expect((await row(k)).uploadUrl, isNotNull);
+
+        await reconcile([_candidate('p1', 'photo', 1)], {_hash(1): _fileId(1)});
+
+        final r = await row(k);
+        expect(
+          (r.status, r.uploadUrl, r.idemKey, r.uploadBlake3, r.uploadSize),
+          ('done', null, null, null, null),
+        );
       },
     );
 
@@ -414,6 +518,13 @@ void main() {
       },
     );
 
+    test('a wrong folder is refused even when nothing matches', () async {
+      await expectLater(
+        reconcile([_candidate('p1', 'photo', 1)], {}, folder: _other),
+        throwsA(isA<ContinueRefused>()),
+      );
+    });
+
     test('a device with no bound folder is refused', () async {
       await device('dev-c', folder: null);
 
@@ -510,55 +621,221 @@ void main() {
     });
   });
 
-  test(
-    'a write that fails leaves the row back at pending and stops there',
-    () async {
-      final first = _candidate('p1', 'photo', 1);
-      final second = _candidate('p2', 'photo', 2);
-      failing.armed = true;
+  group('one guarded write per match', () {
+    test(
+      'a match is a single write: no hashing or linking in between',
+      () async {
+        await scan('p2', 'photo');
+        failing.writes.clear();
+
+        await reconcile(
+          [_candidate('p1', 'photo', 1), _candidate('p2', 'photo', 2)],
+          {_hash(1): _fileId(1), _hash(2): _fileId(2)},
+        );
+
+        final states = failing.writes
+            .expand((w) => w)
+            .whereType<String>()
+            .where(
+              (v) => const {
+                'pending',
+                'hashing',
+                'uploading',
+                'linking',
+                'done',
+              }.contains(v),
+            )
+            .toList();
+        expect(states, [
+          'done',
+          'done',
+        ], reason: 'no state the row never holds');
+        expect(failing.writes, hasLength(2), reason: 'one write per resource');
+      },
+    );
+
+    for (final existing in [false, true]) {
+      test('a failed write rolls back, keeps the earlier match and a retry finishes '
+          '(${existing ? 'pending' : 'absent'} row)', () async {
+        if (existing) await scan('p2', 'photo');
+        final before = existing ? await row(key('p2', 'photo')) : null;
+        final candidates = [
+          _candidate('p1', 'photo', 1),
+          _candidate('p2', 'photo', 2),
+          _candidate('p3', 'photo', 3),
+        ];
+        final files = {
+          _hash(1): _fileId(1),
+          _hash(2): _fileId(2),
+          _hash(3): _fileId(3),
+        };
+        failing.failFor = 'p2';
+
+        await expectLater(
+          reconcile(candidates, files),
+          throwsA(isA<LedgerWriteFailed>()),
+        );
+
+        failing.failFor = null;
+        expect((await row(key('p1', 'photo'))).status, 'done');
+        final after = await ledger.asset(key('p2', 'photo'));
+        if (existing) {
+          expect(after!.status, 'pending');
+          expect(
+            (after.blake3, after.size, after.fileId, after.attempts),
+            (before!.blake3, before.size, before.fileId, before.attempts),
+            reason: 'nothing of the failed match is left behind',
+          );
+        } else {
+          expect(after, isNull);
+        }
+        expect(await ledger.asset(key('p3', 'photo')), isNull);
+
+        final again = await reconcile(candidates, files);
+        expect((again.marked, again.kept), (2, 1));
+      });
+    }
+
+    test('a folder that is rebound meanwhile stops the run at once', () async {
+      Iterable<LocalCandidate> candidates() sync* {
+        yield _candidate('p1', 'photo', 1);
+        // The device's folder is replaced (the old one was deleted) before the next match.
+        unawaited(
+          ledger.replaceRootFolder('dev-a', _other, expectedOld: _folder),
+        );
+        yield _candidate('p2', 'photo', 2);
+      }
 
       await expectLater(
-        reconcile(
-          [first, second],
-          {_hash(1): _fileId(1), _hash(2): _fileId(2)},
+        reconcileContinuedDevice(
+          ledger,
+          deviceId: 'dev-a',
+          folderId: _folder,
+          files: {_hash(1): _fileId(1), _hash(2): _fileId(2)},
+          candidates: candidates(),
         ),
-        throwsA(isA<LedgerWriteFailed>()),
+        throwsA(
+          isA<ContinueRefused>().having(
+            (e) => e.reason,
+            'reason',
+            ContinueRefusal.folderNotBound,
+          ),
+        ),
       );
 
-      failing.armed = false;
-      final r = await row(key('p1', 'photo'));
-      expect(
-        (r.status, r.blake3, r.size, r.fileId),
-        ('pending', null, null, null),
-      );
+      // The rebinding dropped the earlier link with the folder it pointed into; the second
+      // resource was never written for the folder that is gone.
       expect(await ledger.asset(key('p2', 'photo')), isNull);
+      final first = await row(key('p1', 'photo'));
+      expect((first.status, first.fileId), ('pending', null));
+    });
+  });
 
-      final again = await reconcile(
-        [first, second],
-        {_hash(1): _fileId(1), _hash(2): _fileId(2)},
-      );
-      expect(again.marked, 2, reason: 'a retry finishes what the failure left');
-    },
-  );
+  group('the ledger move', () {
+    Future<AdoptOutcome> adopt(
+      AssetKey k, {
+      String folder = _folder,
+      int day = 1,
+      String fileId = 'stube:files:file:00000000-0000-4000-8000-000000000001',
+    }) => ledger.adoptContinuedFile(
+      k,
+      folderId: folder,
+      modifiedAt: _t0.add(Duration(days: day)),
+      takenAt: _t0,
+      blake3: _hash(7),
+      size: 70,
+      fileId: fileId,
+      fileName: 'a.jpg',
+    );
 
-  test(
-    'a row another writer moves meanwhile is theirs and is not released',
-    () async {
-      failing.movedByAnother = true;
+    test('an absent row is made done in the same write', () async {
+      expect(await adopt(key('p1', 'photo')), AdoptOutcome.adopted);
 
-      final result = await reconcile(
-        [_candidate('p1', 'photo', 1)],
-        {_hash(1): _fileId(1)},
-      );
-
-      failing.movedByAnother = false;
-      expect((result.marked, result.kept), (0, 1));
       final r = await row(key('p1', 'photo'));
+      expect((r.status, r.fileId, r.fileName), ('done', _fileId(1), 'a.jpg'));
       expect(
-        (r.status, r.blake3),
-        ('hashing', _hash(1)),
-        reason: 'what the other writer holds is not undone',
+        (r.blake3, r.size, r.fileBlake3, r.fileSize),
+        (_hash(7), 70, _hash(7), 70),
       );
-    },
-  );
+      expect(r.takenAt, _t0.millisecondsSinceEpoch);
+    });
+
+    test('a folder other than the bound one writes nothing', () async {
+      expect(
+        await adopt(key('p1', 'photo'), folder: _other),
+        AdoptOutcome.folderNotBound,
+      );
+      expect(await ledger.asset(key('p1', 'photo')), isNull);
+    });
+
+    test('an unknown device is refused', () async {
+      await expectLater(
+        adopt(key('p1', 'photo', device: 'nope')),
+        throwsA(isA<LedgerUnknownDevice>()),
+      );
+    });
+
+    test('a pending row of another modification is kept', () async {
+      await scan('p1', 'photo', day: 5);
+
+      expect(await adopt(key('p1', 'photo')), AdoptOutcome.kept);
+      expect((await row(key('p1', 'photo'))).status, 'pending');
+    });
+
+    test('a pending row that has a link is kept', () async {
+      await scan('p1', 'photo');
+      await ledger.markHashing(key('p1', 'photo'));
+      await ledger.recordHash(key('p1', 'photo'), blake3: _hash(3), size: 3);
+      await ledger.markLinking(key('p1', 'photo'));
+      await ledger.markDone(
+        key('p1', 'photo'),
+        fileId: _fileId(9),
+        fileName: 'old.jpg',
+      );
+      await ledger.recordScan('dev-a', [
+        ScannedResource(
+          localId: 'p1',
+          resource: 'photo',
+          modifiedAt: _t0.add(const Duration(days: 1)),
+        ),
+      ]);
+      await ledger.recordScan('dev-a', [
+        ScannedResource(
+          localId: 'p1',
+          resource: 'photo',
+          modifiedAt: _t0.add(const Duration(days: 2)),
+        ),
+      ]);
+
+      expect(await adopt(key('p1', 'photo'), day: 2), AdoptOutcome.kept);
+      expect((await row(key('p1', 'photo'))).fileId, _fileId(9));
+    });
+
+    for (final status in ['hashing', 'uploading', 'linking', 'done']) {
+      test('a $status row is kept as it is', () async {
+        final k = key('p1', 'photo');
+        await scan('p1', 'photo');
+        await ledger.markHashing(k);
+        if (status != 'hashing') {
+          await ledger.recordHash(k, blake3: _hash(3), size: 3);
+          if (status == 'uploading') await ledger.markUploading(k);
+          if (status == 'linking' || status == 'done') {
+            await ledger.markLinking(k);
+          }
+          if (status == 'done') {
+            await ledger.markDone(k, fileId: _fileId(9), fileName: 'x.jpg');
+          }
+        }
+        final before = await row(k);
+
+        expect(await adopt(k), AdoptOutcome.kept);
+
+        final after = await row(k);
+        expect(
+          (after.status, after.blake3, after.fileId),
+          (before.status, before.blake3, before.fileId),
+        );
+      });
+    }
+  });
 }
