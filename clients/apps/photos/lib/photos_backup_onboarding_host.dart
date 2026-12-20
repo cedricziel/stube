@@ -54,7 +54,10 @@ import 'photos_backup_onboarding_ports.dart';
 /// day, account) and to the household the registrar bound the Continue under, which the host
 /// pinned when the flow registered it through this host's own ports ([offerContinue]); it is never
 /// the household asked for later. A Continue this host did not register, or a changed submission,
-/// has no pin and is [OnboardingContinueUnbound]: nothing is prepared or opened. The check, asked
+/// has no pin and is [OnboardingContinueUnbound]: nothing is prepared or opened. The pin is also
+/// of the media access the person saw when they confirmed, so a copy of the submission that claims
+/// a broader grant shares no pin, and the original is still refused as [OnboardingAccessBroadened]
+/// when the library grew; the person confirms again under the new access to get a new pin. The check, asked
 /// with the ledger prepared and held, is the same live look at the library as the ordinary
 /// launch's (access that grew refuses, access that narrowed is taken). What the saved record, the
 /// server's household and the ledger then say is `BackupRunStart`'s to refuse.
@@ -165,7 +168,8 @@ final class PhotosBackupOnboardingHost {
   /// default, so a host that is built as before shows the flow it showed.
   final bool offerContinue;
 
-  // The household each Continue was bound under, by the exact submission it was registered for.
+  // The household each Continue was bound under, by what was confirmed: folder, policy, start
+  // day and the media access seen then.
   final _pins = <String, String>{};
 
   static String _pinKey(BackupContinueSubmission s) {
@@ -180,6 +184,9 @@ final class PhotosBackupOnboardingHost {
       p.onlyWhileCharging,
       p.includeVideos,
       s.choice.since?.millisecondsSinceEpoch,
+      // The grant the person saw when they confirmed: a submission that claims a broader one
+      // was not confirmed under it and shares no pin.
+      s.access.media.name,
     ].join('\u0000');
   }
 

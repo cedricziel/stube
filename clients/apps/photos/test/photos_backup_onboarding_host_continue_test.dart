@@ -534,9 +534,58 @@ void main() {
       expectLedgersClosedOnce();
       expect(setupJson()['state'], 'pending');
 
-      // The person confirms again under the new access: the same Continue starts.
-      await host.launchContinue(submission());
+      // The person confirms again under the new access, which pins the grant they saw.
+      final again = submission();
+      await register(again);
+      await host.launchContinue(again);
       await host.launcher.settled;
+      expect(host.launcher.state.phase, FirstRunPhase.ended);
+      expectLedgersClosedOnce();
+    });
+
+    test('a_copy_claiming_everything_cannot_reuse_a_limited_pin', () async {
+      source.level = LibraryAccess.limited;
+      await register(submission(media: LibraryAccess.limited));
+      source.level = LibraryAccess.full;
+      requests.clear();
+
+      // Identical folder, policy and start day, but it says everything was confirmed.
+      final copy = submission(media: LibraryAccess.full);
+      final refused = await failureOf(() => host.launchContinue(copy));
+
+      expect(refused, isA<OnboardingContinueUnbound>());
+      expect(ledgers, isEmpty);
+      expect(requests, isEmpty);
+      expectNothingStarted();
+      expect(setupJson()['state'], 'pending');
+    });
+
+    test(
+      'the_original_limited_submission_is_still_judged_on_its_own',
+      () async {
+        source.level = LibraryAccess.limited;
+        final original = submission(media: LibraryAccess.limited);
+        await register(original);
+        source.level = LibraryAccess.full;
+
+        final refused = await failureOf(() => host.launchContinue(original));
+
+        expect(refused, isA<OnboardingAccessBroadened>());
+        expectNothingStarted();
+        expectLedgersClosedOnce();
+      },
+    );
+
+    test('a_fresh_confirmation_under_everything_pins_and_starts', () async {
+      source.level = LibraryAccess.limited;
+      await register(submission(media: LibraryAccess.limited));
+      source.level = LibraryAccess.full;
+      final fresh = submission(media: LibraryAccess.full);
+
+      await register(fresh);
+      await host.launchContinue(fresh);
+      await host.launcher.settled;
+
       expect(host.launcher.state.phase, FirstRunPhase.ended);
       expectLedgersClosedOnce();
     });
