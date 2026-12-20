@@ -123,10 +123,22 @@ final class ForegroundImport {
     @visibleForTesting this.beforeCheck,
     @visibleForTesting this.beforeRecover,
     @visibleForTesting this.beforeJoin,
-  });
+  }) {
+    // Fail closed before any request: an adder over another handle would claim
+    // and write rows this engine's generation does not own.
+    final adder = albumAdder;
+    if (adder != null && !identical(adder.queue, queue)) {
+      throw ArgumentError.value(
+        albumAdder,
+        'albumAdder',
+        'is not bound to the queue of this import',
+      );
+    }
+  }
 
   /// The album step, for a batch whose destination is an album: null (the
-  /// default) drives no album step, as before.
+  /// default) drives no album step, as before. It must work over [queue]
+  /// itself, else the constructor throws an [ArgumentError].
   final AlbumAdder? albumAdder;
 
   /// Runs in [submit] and [resumePending] once a share's items are read and
@@ -449,7 +461,13 @@ final class ForegroundImport {
     for (final item in await queue.items(run.batchId)) {
       if (!_albumStates.contains(item.state)) continue;
       if (!await _live(run)) return true;
-      final out = await adder.step(item.id, run: pass, wake: true);
+      final out = await adder.step(
+        item.id,
+        run: pass,
+        wake: true,
+        epoch: area.epoch,
+        isCurrent: () => _bound && !run.token.isCancelled,
+      );
       // An answer that came after the run lost its generation is not counted.
       if (!await _live(run)) return true;
       await _count(run);

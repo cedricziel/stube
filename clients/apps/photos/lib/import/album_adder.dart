@@ -173,17 +173,31 @@ final class AlbumAdder {
   /// read for this call alone, so every retry re-checks the album. An item
   /// parked for its asset is looked for again only with [wake], the engine's
   /// own run; without it the step returns `parked` and asks nothing.
+  ///
+  /// [epoch] and [isCurrent] bind the step to its caller's generation, for this
+  /// call alone: every claim and result is written only while the account is
+  /// still on [epoch] (an older run's write is refused with
+  /// [ImportStaleGeneration]), and [isCurrent] is asked right before each
+  /// request (the lookup, the list, the add): once it says no, nothing more is
+  /// sent and the step ends `stale`. Absent, the step is bound to the handle's
+  /// own epoch only.
   Future<AlbumOutcome> step(
     String itemId, {
     AlbumRun? run,
     bool wake = false,
+    int? epoch,
+    bool Function()? isCurrent,
   }) async {
     final item = await queue.item(itemId);
     if (item == null ||
         !const ['waiting_asset', 'adding_to_album'].contains(item.state)) {
       return const AlbumOutcome(AlbumResult.notDue);
     }
-    final identity = AlbumIdentity.of(item, await queue.batch(item.batchId));
+    final identity = AlbumIdentity.of(
+      item,
+      await queue.batch(item.batchId),
+    ).bound(epoch: epoch, isCurrent: isCurrent);
+    if (!_current(identity)) return const AlbumOutcome(AlbumResult.stale);
     var claim = await _claim(itemId, identity, wake: wake);
     if (claim.kind != SendClaimKind.go) return _refused(claim);
     var row = claim.item!;
@@ -217,6 +231,8 @@ final class AlbumAdder {
       now: _now(),
     );
     if (send.kind != SendClaimKind.go) return _refused(send);
+    // Nothing awaits between this check and the request of [_add].
+    if (!_current(identity)) return const AlbumOutcome(AlbumResult.stale);
     return _add(send.item!, identity);
   }
 
@@ -246,6 +262,9 @@ final class AlbumAdder {
     // A retry of an item reads the list again: rights may have changed while
     // it waited. Only first adds of a run share one verdict.
     final kept = row.attempts == 0 ? run?._verdicts[consent] : null;
+    if (kept == null && !_current(identity)) {
+      return (outcome: const AlbumOutcome(AlbumResult.stale), consent: consent);
+    }
     final verdict = kept ?? await _guardOf.check(owner, now: _now());
     // A list that could not be read is asked again, never kept.
     if (verdict != AlbumVerdict.unavailable) run?._verdicts[consent] = verdict;
@@ -264,6 +283,10 @@ final class AlbumAdder {
         );
     }
   }
+
+  // Whether the caller's run is still the live one (always, for a step with no
+  // binding of its own).
+  bool _current(AlbumIdentity identity) => identity.isCurrent?.call() ?? true;
 
   Future<AlbumClaim> _claim(
     String itemId,
@@ -323,6 +346,7 @@ final class AlbumAdder {
     final hash = row.blake3;
     if (hash == null) return _hold(row, identity, 'asset_unknown');
     final Map<String, String> found;
+    if (!_current(identity)) return const AlbumOutcome(AlbumResult.stale);
     try {
       found = await library.lookup([hash]);
     } on RemoteAccessDenied {
