@@ -157,6 +157,12 @@ The app SHALL list albums, create, rename and delete albums, and add and remove 
 - **WHEN** the person selects 12 photos in the timeline and creates album "Summer"
 - **THEN** the album exists with those 12 photos and appears in the album list
 
+#### Scenario: Review an album selection with a screen reader
+
+- **WHEN** a member selects or deselects a Library still for an album
+- **THEN** the tile exposes its selected state, capture day and the action the next tap performs, and the count updates in a live region
+- **AND** resizing the window preserves both the selection and those actions
+
 #### Scenario: A selection contains unavailable photos
 
 - **WHEN** a member adds selected stills from one month to a new or existing album and some are no longer available

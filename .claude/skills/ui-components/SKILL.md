@@ -53,6 +53,8 @@ Use the shared Library Send copy panel for Original and Preview. Default to Orig
 
 Keep Photo info inside the Library still preview’s session and paint gate. Both apps use the same panel and request metadata only when it opens. Drop late replies on close and retire the preview if access is lost. Offer Open in Files only with a source file and a host opener. Hub checks the Files manifest and resolves the exact object on tap. A Files refusal leaves the authorized preview alone.
 
+In Library selection mode, keep the count in one live region. Give each still its capture day, selected state and next action (Select photo or Deselect photo).
+
 For owner albums, use `OwnerAlbumsSection` from `stube_photos` in both apps. It owns paging, the contents grid, the still preview and the owner-only rename editor. Pass `addAssetIds` from the Library preview or one accepted month’s selection to show the same list as an owner-only destination picker. Reuse the name editor for New album. Keep the same creation key when the outcome is uncertain. Once the server confirms creation, retry only the photo addition. Keep removal in the owned album preview, with confirmation and a fresh count on return. Check the individual photo result before confirming either change. Keep the editor bound to the list session and read the revision before saving. Set `loadOnOpen` only for an explicitly opened route so a retained tab does not fetch hidden albums.
 
 ## Table contract
