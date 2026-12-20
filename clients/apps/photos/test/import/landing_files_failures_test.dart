@@ -16,7 +16,11 @@ void main() {
   tearDown(() => t.close());
 
   String text(Object? e) => '$e';
-  const fixed = {'RemoteFailure', 'RemoteAccessDenied', 'FolderNameTaken'};
+  const fixed = {
+    'RemoteFailure(unavailable)',
+    'RemoteAccessDenied',
+    'FolderNameTaken',
+  };
 
   group('the reads', () {
     final badSpaces = <String, http.Response>{
@@ -393,7 +397,7 @@ void main() {
         'https://home.example/x?token=tok-secret-4711',
       );
       final e = await thrownBy(t.adapter().homeRoot());
-      expect(text(e), 'RemoteFailure');
+      expect(text(e), 'RemoteFailure(unavailable)');
     });
   });
 }

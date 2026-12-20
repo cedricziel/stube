@@ -3,10 +3,6 @@ import 'dart:convert';
 
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
-import 'package:photos/import/landing_files_adapter.dart';
-import 'package:stube_api/stube_api.dart';
-import 'package:stube_core/stube_core.dart'
-    show FilesBackupClient, SharingClient;
 
 /// The global id of Files node number [n], `kind` being `folder` or `file`.
 String gid(int n, {String kind = 'folder'}) =>
@@ -41,8 +37,6 @@ final class FilesWire {
   }
 
   static const api = '/api/files/v1';
-  static const bearer = 'tok-secret-4711';
-  static final origin = Uri.parse('https://home.example');
   static const conflictType = 'urn:stube:problem:files:name-conflict';
 
   /// The home root.
@@ -127,19 +121,6 @@ final class FilesWire {
       headers: response.headers,
     );
   });
-
-  /// The SDK clients over [guard]'s wrapped transport, as the app builds them.
-  ({FilesBackupClient files, SharingClient sharing}) clients(
-    LandingGuard guard, {
-    http.Client? over,
-  }) {
-    final stube = StubeClient(
-      baseUrl: origin,
-      httpClient: guard.wrap(over ?? client),
-      bearerToken: () => bearer,
-    );
-    return (files: FilesBackupClient(stube), sharing: SharingClient(stube));
-  }
 
   static http.Response json(
     int status,

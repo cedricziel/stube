@@ -1,27 +1,80 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart' show pumpEventQueue;
 import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 import 'package:photos/import/import_queue.dart';
 import 'package:photos/import/landing_files_adapter.dart';
 import 'package:photos/import/landing_folder.dart';
+import 'package:stube_core/stube_core.dart';
 
+import '../support/app_fixture.dart' show FakeSecrets;
 import 'files_wire_support.dart';
 import 'support.dart';
 
+/// The token every request of the session carries.
+const sessionToken = 'session-token-4711';
+
 /// A queue, a fake Files server and the real adapter and `LandingFolders`.
 final class Landing {
-  Landing._(this.queue, this.wire);
+  Landing._(this.queue, this.wire, this.session, this._dir);
 
   /// A batch `b1` of account `ada` in household `h1`.
   static Future<Landing> open() async {
     final queue = await openQueue();
     await batch(queue);
-    return Landing._(queue, FilesWire());
+    final dir = await Directory.systemTemp.createTemp('landing-files');
+    final origin = Uri.parse('https://home.example');
+    final tokens = TokenManager.forAccount(
+      secrets: FakeSecrets(),
+      accountId: 'stube:identity:account:ada',
+      server: origin,
+      tokenEndpoint: origin.resolve('/token'),
+      clientId: 'stube-app-photos',
+      lockDirectory: dir,
+      httpClient: MockClient((_) async => http.Response('{}', 500)),
+    );
+    await tokens.adopt(
+      TokenSet(
+        accessToken: sessionToken,
+        refreshToken: 'refresh-token',
+        expiresAt: DateTime.now().add(const Duration(hours: 1)),
+        scopes: const ['openid'],
+      ),
+      const SignedInAccount(
+        subject: 'stube:identity:account:ada',
+        sessionId: 'session-1',
+      ),
+      server: origin,
+    );
+    final session = AccountSession(
+      record: AccountRecord(
+        server: origin,
+        accountId: 'stube:identity:account:ada',
+        household: 'stube:core:household:01a26f42-61de-7532-a567-24ef9be60008',
+      ),
+      server: Server(
+        origin: origin,
+        info: ServerInfo(name: 'Home', version: '1', modules: const {}),
+      ),
+      tokens: tokens,
+    );
+    return Landing._(queue, FilesWire(), session, dir);
   }
 
   final ImportQueue queue;
   final FilesWire wire;
+
+  /// The one signed-in session every request of the adapter is for.
+  final AccountSession session;
+  final Directory _dir;
+
+  /// How often the session reported that it no longer holds.
+  int authenticationFailures = 0;
+
+  /// How often the run was asked whether it is still current.
+  int asked = 0;
 
   /// What `isCurrent` answers: the run's account, household and ACL epoch.
   bool current = true;
@@ -34,16 +87,20 @@ final class Landing {
 
   final DateTime now = DateTime.utc(2026, 4, 1, 12);
 
-  /// A fresh adapter for one run.
-  SdkLandingFiles adapter({Duration? timeout, http.Client? over}) {
-    final guard = LandingGuard(
-      isCurrent: () => current,
-      cancel: cancelFuture ?? cancel?.future,
-      timeout: timeout ?? const Duration(seconds: 5),
-    );
-    final c = wire.clients(guard, over: over);
-    return SdkLandingFiles(files: c.files, sharing: c.sharing, guard: guard);
-  }
+  /// A fresh adapter for one run, built the way the app builds it: from the
+  /// one session, over [over] or the fake server.
+  SdkLandingFiles adapter({Duration? timeout, http.Client? over}) =>
+      SdkLandingFiles.forSession(
+        session,
+        httpClient: over ?? wire.client,
+        isCurrent: () {
+          asked++;
+          return current;
+        },
+        onAuthenticationFailure: (_) async => authenticationFailures++,
+        cancel: cancelFuture ?? cancel?.future,
+        timeout: timeout ?? const Duration(hours: 1),
+      );
 
   LandingFolders landing() =>
       LandingFolders(queue: queue, files: adapter(), now: () => now);
@@ -61,7 +118,10 @@ final class Landing {
     return id;
   }
 
-  Future<void> close() => queue.close();
+  Future<void> close() async {
+    await queue.close();
+    await _dir.delete(recursive: true);
+  }
 }
 
 /// The error [call] throws, or null.

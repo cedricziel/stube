@@ -2,7 +2,12 @@ import 'dart:async';
 
 import 'package:http/http.dart' as http;
 import 'package:stube_core/stube_core.dart'
-    show FilesBackupClient, ObjectSharing, SharingClient, StubeProblem;
+    show
+        AccountSession,
+        FilesBackupClient,
+        ObjectSharing,
+        SharingClient,
+        StubeProblem;
 
 import 'landing_folder.dart';
 import 'remote_access.dart';
@@ -142,31 +147,62 @@ final class _GuardedClient extends http.BaseClient {
 /// `GET /api/v1/shares` and `GET /api/v1/share-links` with `object` (one item
 /// or a next cursor is "shared").
 ///
-/// [files] and [sharing] must be built over a client wrapped by
-/// [LandingGuard.wrap]: that is what guards each request inside an SDK call.
-/// Here every call also looks at [guard] before and after it, a failure is
-/// read only after that look, and nothing a request said survives a run that
-/// was cancelled or is no longer current.
+/// [SdkLandingFiles.forSession] is the one way to build it: it makes both SDK
+/// clients itself, over one session and under one [LandingGuard], so a caller
+/// cannot leave a client unguarded or mix two sessions. The guard sits under
+/// every request inside an SDK call; here every call also looks at [guard]
+/// before and after it, a failure is read only after that look, and nothing a
+/// request said survives a run that was cancelled or is no longer current.
 ///
 /// Anything that is not a clear answer is a [RemoteFailure]; a `403` is
 /// [RemoteAccessDenied]. A missing folder is `null` only for the documented
 /// `404 not-found`; a conflict is only the exact documented `409`.
 final class SdkLandingFiles implements LandingFiles {
-  /// An adapter over [files] and [sharing], guarded by [guard].
-  SdkLandingFiles({
-    required this.files,
-    required this.sharing,
-    required this.guard,
-  });
+  /// The adapter for one run of [session]'s account.
+  ///
+  /// Both SDK clients go to the session's own server with its token over
+  /// [httpClient], and send nothing once [isCurrent] says the run no longer
+  /// holds: it is asked before and after every request, so it must compose the
+  /// account, household, token generation, ACL epoch and policy of the run.
+  /// [cancel] ends the run when it completes, with a value or an error; one
+  /// request may take [timeout].
+  factory SdkLandingFiles.forSession(
+    AccountSession session, {
+    required http.Client httpClient,
+    required bool Function() isCurrent,
+    required Future<void> Function(AccountSession session)
+    onAuthenticationFailure,
+    Future<void>? cancel,
+    Duration timeout = const Duration(seconds: 60),
+  }) {
+    final guard = LandingGuard(
+      isCurrent: isCurrent,
+      cancel: cancel,
+      timeout: timeout,
+    );
+    final guarded = guard.wrap(httpClient);
+    return SdkLandingFiles._(
+      FilesBackupClient.forSession(
+        session,
+        httpClient: guarded,
+        isCurrent: isCurrent,
+        onAuthenticationFailure: onAuthenticationFailure,
+      ),
+      SharingClient.forSession(
+        session,
+        httpClient: guarded,
+        isCurrent: isCurrent,
+        onAuthenticationFailure: onAuthenticationFailure,
+      ),
+      guard,
+    );
+  }
 
-  /// The Files client.
-  final FilesBackupClient files;
+  SdkLandingFiles._(this._files, this._sharing, this._guard);
 
-  /// The sharing client.
-  final SharingClient sharing;
-
-  /// The run's guard.
-  final LandingGuard guard;
+  final FilesBackupClient _files;
+  final SharingClient _sharing;
+  final LandingGuard _guard;
 
   // What the last sharing read said, kept for the one call that follows it for
   // the same folder: the SDK answers both lists in one call, the seam asks for
@@ -175,17 +211,17 @@ final class SdkLandingFiles implements LandingFiles {
   ObjectSharing? _memo;
 
   Future<T> _run<T>(Future<T> Function() call) async {
-    guard.check();
-    await guard.settle();
-    guard.check();
+    _guard.check();
+    await _guard.settle();
+    _guard.check();
     final T answer;
     try {
       answer = await call();
     } on Object catch (error) {
-      guard.check();
+      _guard.check();
       throw _failure(error);
     }
-    guard.check();
+    _guard.check();
     return answer;
   }
 
@@ -198,18 +234,18 @@ final class SdkLandingFiles implements LandingFiles {
   }
 
   @override
-  Future<String> homeRoot() => _run(files.homeRoot);
+  Future<String> homeRoot() => _run(_files.homeRoot);
 
   @override
   Future<String> createFolder(NewFolderRequest request) => _run(() async {
     try {
-      return (await files.createFolder(
+      return (await _files.createFolder(
         parent: request.parent,
         name: request.name,
       )).id;
     } on StubeProblem catch (problem) {
       if (problem.status == 409 && problem.type == _nameConflict) {
-        guard.check();
+        _guard.check();
         throw const FolderNameTaken();
       }
       rethrow;
@@ -219,7 +255,7 @@ final class SdkLandingFiles implements LandingFiles {
   @override
   Future<LandingFolderInfo?> folder(String id) => _run(() async {
     try {
-      final node = await files.getNode(id);
+      final node = await _files.getNode(id);
       return node.kind == 'folder' ? LandingFolderInfo(name: node.name) : null;
     } on StubeProblem catch (problem) {
       if (problem.status == 404 && problem.type == _notFound) return null;
@@ -229,27 +265,27 @@ final class SdkLandingFiles implements LandingFiles {
 
   @override
   Future<List<String>> chain(String id) => _run(() async {
-    final path = await files.nodePath(id);
+    final path = await _files.nodePath(id);
     return [for (final step in path.items) step.id];
   });
 
   @override
   Future<int> shareCount(String folderId) async =>
-      (await _sharing(folderId)).grants ? 1 : 0;
+      (await _read(folderId)).grants ? 1 : 0;
 
   @override
   Future<int> linkCount(String folderId) async =>
-      (await _sharing(folderId, reuse: true)).publicLinks ? 1 : 0;
+      (await _read(folderId, reuse: true)).publicLinks ? 1 : 0;
 
-  Future<ObjectSharing> _sharing(String id, {bool reuse = false}) async {
+  Future<ObjectSharing> _read(String id, {bool reuse = false}) async {
     final kept = _memoFolder == id ? _memo : null;
     _memoFolder = null;
     _memo = null;
     if (reuse && kept != null) {
-      guard.check();
+      _guard.check();
       return kept;
     }
-    final read = await _run(() => sharing.of(id));
+    final read = await _run(() => _sharing.of(id));
     if (!reuse) {
       _memoFolder = id;
       _memo = read;
