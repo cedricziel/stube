@@ -1118,6 +1118,59 @@ void main() {
     expect(server.creates, isEmpty);
   }
 
+  Future<void> startEmptyAlbum(WidgetTester tester) async {
+    server.emptyAlbums = true;
+    await openAlbums(tester);
+    await tester.tap(find.text('New album'));
+    await idle(tester);
+    expect(find.text('Create and add'), findsNothing);
+    await tester.enterText(find.byType(TextField), '  Summer  ');
+    await tester.pump();
+    expect(server.creates, isEmpty);
+  }
+
+  testWidgets('empty_album_from_albums', (tester) async {
+    await startEmptyAlbum(tester);
+    await tester.tap(find.text('Cancel'));
+    await idle(tester);
+    expect(server.creates, isEmpty);
+    await tester.tap(find.text('New album'));
+    await idle(tester);
+    await tester.enterText(find.byType(TextField), '  Summer  ');
+    await tester.pump();
+    await tester.tap(find.text('Create'));
+    await tester.tap(find.text('Create'));
+    await idle(tester);
+    expect(server.creates.single.body, {'title': 'Summer'});
+    expect(server.creates.single.key, isNotEmpty);
+    expect(server.additions, isEmpty);
+    expect(find.text('Summer'), findsOneWidget);
+    expect(find.byType(TextField), findsNothing);
+  });
+
+  testWidgets('empty_album_denied', (tester) async {
+    await startEmptyAlbum(tester);
+    server.createStatus = 403;
+    await tester.tap(find.text('Create'));
+    await idle(tester);
+    expect(find.text('problem'), findsOneWidget);
+    expect(find.byType(TextField), findsOneWidget);
+    expect(server.additions, isEmpty);
+  });
+
+  testWidgets('empty_album_retries_same_creation', (tester) async {
+    await startEmptyAlbum(tester);
+    server.lostCreates = 2;
+    await tester.tap(find.text('Create'));
+    await idle(tester);
+    await tester.tap(find.text('Retry'));
+    await idle(tester);
+    expect(server.creates, hasLength(3));
+    expect(server.creates.map((r) => r.key).toSet().single, isNotEmpty);
+    expect(server.additions, isEmpty);
+    expect(find.text('Summer'), findsOneWidget);
+  });
+
   testWidgets('create_album_from_still', (tester) async {
     server.emptyAlbums = true;
     await startAlbum(tester);

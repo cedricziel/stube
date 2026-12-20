@@ -159,6 +159,8 @@ To check when a photo was taken, open it in the Library and tap **Photo info** (
 
 If the photo has a backing file, choose **Open in Files** in Photo info to see it in the Files tab. Hub checks that your current household can still open that file. If the check fails, you stay in Photo info.
 
+To make an album before choosing photos, go to **Albums → New album**, enter a name and tap **Create**. If the connection drops, keep the same name and tap **Retry** to avoid creating a duplicate.
+
 Open a photo in the library and choose **Add to album**. Tap **Add** beside an album you own. If the photo already belongs to that album, you’ll see **Already in** followed by its name. Use **Back** to return to the photo.
 
 To start an album with that photo, choose **New album**, enter a name and tap **Create and add**. If the connection drops, keep the same name and tap **Retry** in the open editor. Once the app confirms it created the album, **Retry** only adds the photo. Tap **Done** to return to the album list.

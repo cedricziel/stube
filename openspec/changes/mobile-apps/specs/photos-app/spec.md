@@ -182,6 +182,12 @@ The app SHALL list albums, create, rename and delete albums, and add and remove 
 - **WHEN** the signed-in account changes before an owner-list page answers
 - **THEN** the app immediately clears the prior account's loaded pages and cursor while the new account's first page loads, and ignores every late prior-account response so it cannot repopulate the list or cursor
 
+#### Scenario: Create an empty album
+
+- **WHEN** a member chooses New album in the owned Albums list in Hub or Photos and confirms a valid name
+- **THEN** the app creates an album without adding any photos and refreshes the list on confirmation
+- **AND** cancellation sends nothing, a refusal stays in the editor and retrying an uncertain creation with the same name reuses its key
+
 #### Scenario: Create an album from one Library still
 
 - **WHEN** a member chooses New album in the Add to album picker in Photos or Hub and confirms a valid name
