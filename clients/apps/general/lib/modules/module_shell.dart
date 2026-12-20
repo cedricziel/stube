@@ -412,9 +412,15 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
     );
   }
 
-  bool _selectHostedTab(ModuleItem module) {
-    if (moduleDestination(module) == null ||
-        _hostModeOf(module) == ModuleHostMode.browser) {
+  bool _selectHostedTab(ModuleItem module, {bool allowNativeVisit = false}) {
+    if (moduleDestination(module) == null) return false;
+    // Before the first visit a native tab has no mount to report its mode.
+    // Selecting it runs the same checks as a tap on the tab.
+    final nativeVisit =
+        allowNativeVisit &&
+        widget.nativeModules.containsKey(module.id) &&
+        _nativeMounts[module.id]?.phase != NativeMountPhase.browser;
+    if (!nativeVisit && _hostModeOf(module) == ModuleHostMode.browser) {
       return false;
     }
     setState(() => _open = module.id);
@@ -526,7 +532,9 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
           for (final module in _modules.value ?? const <ModuleItem>[]) {
             if (module.enabled &&
                 moduleAppUrl(origin, module.id)?.toString() == address) {
-              if (_selectHostedTab(module)) return null;
+              if (_selectHostedTab(module, allowNativeVisit: true)) {
+                return null;
+              }
               return 'That app is not running in Hub. Check Settings → Modules.';
             }
           }
@@ -1123,7 +1131,7 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
             StubeValueTile(
               icon: 'files',
               title: 'Open a link',
-              value: 'A running app, Files folder or file',
+              value: 'An app address, Files folder or file',
               onTap: _openLink,
             ),
         ],

@@ -34,9 +34,9 @@ While Files uploads, Hub shows a row above the tab bar with what is uploading an
 
 ![Hub Settings with the Return to Files arrow beside an upload (real widgets, synthetic data)](images/general-modules/upload-progress.png)
 
-## Return to an app from its address
+## Open an app from its address
 
-In **Settings → Open a link**, paste the address copied from **Modules** and choose **Open**. On Android you can also share the address as plain text to Hub and review it there. If the app is running in Hub on the same server, you’ll return to the tab where you left it. For an app listed as **Browser**, use **Settings → Modules → Open in browser**.
+In **Settings → Open a link**, paste the address copied from **Modules** and choose **Open**. On Android you can also share the address as plain text to Hub and review it there. A Photos address on your server opens the Photos tab, even on your first visit. Hub checks access just as it does when you tap **Photos**. If Photos or Files is already open, you’ll return to the tab where you left it. For a browser-only app, use **Settings → Modules → Open in browser**.
 
 ## Open a Files link
 

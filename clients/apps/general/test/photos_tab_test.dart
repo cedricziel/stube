@@ -317,10 +317,7 @@ void main() {
       await idle(tester);
     }
 
-    testWidgets('app_address_returns_to_the_native_library', (tester) async {
-      await open(tester);
-      await openPhotos(tester);
-      final reads = server.libraryReads();
+    Future<void> submitPhotosAddress(WidgetTester tester) async {
       await openSettings(tester);
       await tester.ensureVisible(find.text('Open a link'));
       await tester.pump();
@@ -332,6 +329,62 @@ void main() {
       );
       await tester.tap(find.widgetWithText(FilledButton, 'Open'));
       await idle(tester);
+    }
+
+    testWidgets('app_address_starts_the_native_library', (tester) async {
+      await open(tester);
+      expect(server.libraryReads(), 0);
+      await submitPhotosAddress(tester);
+      await settle(
+        tester,
+        done: () => find.byType(StubeMediaTile).evaluate().isNotEmpty,
+      );
+      expect(find.byType(StubeMediaTile), findsOneWidget);
+      expect(server.libraryReads(), greaterThan(0));
+      expect(households.resolves, isEmpty);
+      expect(launched, isEmpty);
+    });
+
+    testWidgets('app_address_handles_incompatible_native_contract', (
+      tester,
+    ) async {
+      server.contract = '2.0.0';
+      await open(tester);
+      await submitPhotosAddress(tester);
+      final browser = find.text('Open in browser');
+      await settle(tester, done: () => browser.evaluate().isNotEmpty);
+      expect(browser, findsOneWidget);
+      expect(server.libraryReads(), 0);
+      expect(launched, isEmpty);
+    });
+
+    testWidgets('app_address_respects_native_denial', (tester) async {
+      server.photosAuthorized[homeId] = false;
+      await open(tester);
+      await submitPhotosAddress(tester);
+      final denied = find.text('No access to Photos');
+      await settle(tester, done: () => denied.evaluate().isNotEmpty);
+      expect(denied, findsOneWidget);
+      expect(server.libraryReads(), 0);
+      expect(server.count('/api/v1/me/session'), 0);
+      expect(launched, isEmpty);
+    });
+
+    testWidgets('app_address_without_a_native_package_stays_in_review', (
+      tester,
+    ) async {
+      await open(tester, nativeModules: const {});
+      await submitPhotosAddress(tester);
+      expect(find.textContaining('Check Settings → Modules'), findsOneWidget);
+      expect(server.libraryReads(), 0);
+      expect(launched, isEmpty);
+    });
+
+    testWidgets('app_address_returns_to_the_native_library', (tester) async {
+      await open(tester);
+      await openPhotos(tester);
+      final reads = server.libraryReads();
+      await submitPhotosAddress(tester);
       expect(find.byType(StubeMediaTile), findsOneWidget);
       expect(server.libraryReads(), reads);
       expect(households.resolves, isEmpty);
