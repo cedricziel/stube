@@ -639,4 +639,53 @@ void main() {
       });
     });
   });
+
+  group('what a host may read', () {
+    testWidgets('deciding is true while Add or Cancel is being worked on and '
+        'only then, though busy is true for Add alone', (tester) async {
+      await scenario(tester, (e) async {
+        expect(e.decision.deciding, isFalse);
+
+        e.holds['delete'] = Completer<void>();
+        await e.tap(cancel);
+        await e.waitFor(() => e.steps.contains('delete'));
+        expect(e.decision.state, DecisionState.dismissing);
+        expect(e.decision.deciding, isTrue);
+        expect(e.decision.busy, isFalse, reason: 'busy is Add\'s alone');
+
+        e.holds['delete']!.complete();
+        await e.settled();
+        expect(e.decision.state, DecisionState.dismissed);
+        expect(e.decision.deciding, isFalse);
+      });
+    });
+
+    testWidgets('deciding holds across a held Add and ends with the terminal '
+        'state', (tester) async {
+      await scenario(tester, (e) async {
+        e.holds['adopt'] = Completer<void>();
+        await e.tap(add);
+        await e.waitFor(() => e.steps.contains('adopt'));
+        expect(e.decision.state, DecisionState.confirming);
+        expect(e.decision.deciding, isTrue);
+        expect(e.decision.busy, isTrue);
+
+        e.holds['adopt']!.complete();
+        await e.settled();
+        expect(e.decision.state, DecisionState.added);
+        expect(e.decision.deciding, isFalse);
+      });
+    });
+
+    testWidgets('a failed Cancel is not deciding any more', (tester) async {
+      await scenario(tester, (e) async {
+        e.fails.add('delete');
+        await e.tap(cancel);
+        await e.settled();
+
+        expect(e.decision.state, DecisionState.ready);
+        expect(e.decision.deciding, isFalse);
+      });
+    });
+  });
 }
