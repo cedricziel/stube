@@ -6,6 +6,10 @@ Stube Hub shows the apps your household has turned on. **Files** and **Photos** 
 
 The screens below are synthetic real-widget renders of the Hub UI. They use a fake account at `https://home.example.org` and synthetic modules, not a screenshot of a person's device or account.
 
+## Connect another app to the same server
+
+In **Settings**, tap **Share server address** beside the address under your name and choose a messaging app. To set up Stube Photos on the same device, tap **Copy server address** instead and paste it into the server field in Photos. The address contains no sign-in details. Each person still needs to sign in.
+
 ## Use Files in Hub
 
 Choose the **Files** tab. Hub signs the page in for you, shows "Opening Files…" and then your household's files. Files uses Hub's colors, shows its messages as Hub notices and opens links to other sites in your browser. Opening a file from a folder shows it in Files, and Back returns to that folder. The Back button goes to the folder you came from before it leaves Hub, and switching to another tab keeps your place in Files.
@@ -22,9 +26,9 @@ Hub opens Files only for the account and household it is signed in to. If someth
 
 To download a file, open it in Files and choose **Download**. Hub asks your phone where to save it, with the phone's own save sheet, and shows "Saved <name>." once the file is written. If you dismiss the sheet, nothing is saved and Hub shows no message. If the file can no longer be read, for example after you switch households, Hub shows "<name> could not be downloaded." and saves nothing. Hub reads the file with your own sign-in and keeps it only in its cache while the sheet is open.
 
-While Files uploads, Hub shows a row above the tab bar with what is uploading and how far it is, whichever tab you are on. The upload keeps running when you switch tabs, and the row goes when the upload ends. It also goes when you sign out, switch households, or someone turns Files off, so a row never carries over to another household. A file that your household can no longer see, or that another app would show, is not opened.
+While Files uploads, Hub shows a row above the tab bar with what is uploading and how far it is, whichever tab you are on. The upload keeps running when you switch tabs. Tap the arrow beside the progress bar (**Return to Files**) to go back to the same folder without reloading Files. The row disappears when the upload ends. It also goes when you sign out, switch households, or someone turns Files off, so a row never carries over to another household. A file that your household can no longer see, or that another app would show, is not opened.
 
-![Hub on another tab, with an upload row above the tab bar](images/general-modules/upload-progress.png)
+![Hub Settings with the Return to Files arrow beside an upload (real widgets, synthetic data)](images/general-modules/upload-progress.png)
 
 ## Open a Files link
 
@@ -187,9 +191,9 @@ If the browser cannot open, the page says so. Choose **Try again** to repeat it.
 
 ## See every app
 
-Choose **Settings**, then **Modules**. The list shows every app your household has turned on, including apps that have no tab. This is where each app's version, how Hub runs it and its full address are. Each row has its own **Open in browser**. Choose Back to return to Settings.
+Choose **Settings**, then **Modules**. The list shows every app your household has turned on, including apps that have no tab. This is where each app's version, how Hub runs it and its full address are. Choose **Open in Hub** on a Web or Native row to return to the running tab where you left it. Each row also has **Open in browser**, which uses your browser’s own sign-in. Choose Back to return to Settings.
 
-![Settings → Modules with an Open in browser action on each row](images/general-modules/modules.png)
+![Settings → Modules with Open in Hub and Open in browser for Files (real widgets, synthetic data)](images/general-modules/modules.png)
 
 Choose **Refresh apps** at the top right to check for changes without leaving Hub. This works even when the list is empty. Hub also refreshes when you return to the app. If an app was turned off, its row and tab disappear. If your sign-in can no longer read the list, Hub asks you to sign in again and shows no app until you do.
 

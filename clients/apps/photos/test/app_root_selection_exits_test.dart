@@ -228,6 +228,14 @@ void main() {
 
       await tap(tester, button(openBea));
       expect(find.bySemanticsLabel('Account, Bea'), findsOneWidget);
+      // The account screen shows before the selection write finishes: wait for the durable file.
+      await settleOrFail(
+        tester,
+        done: () =>
+            stored()['account'] == bea.record.accountKey &&
+            stored()['pendingServer'] == null,
+        what: 'the selected account to reach the selection file',
+      );
       expect(stored(), {
         'account': bea.record.accountKey,
         'pendingServer': null,

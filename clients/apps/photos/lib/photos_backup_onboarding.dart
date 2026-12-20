@@ -7,8 +7,11 @@ import 'backup/account_scope.dart';
 import 'backup/backup_access.dart';
 import 'backup/existing_device_folders.dart';
 import 'backup/library_source.dart' show LibraryAccess;
+import 'backup/pending_continue.dart';
 import 'photos_backup_setup_form.dart';
 import 'photos_existing_folder_choice.dart';
+import 'photos_pending_consent.dart';
+import 'photos_pending_continue.dart';
 
 /// What the person confirmed, and the access it was confirmed under, for one account.
 final class BackupOnboardingSubmission {
@@ -78,6 +81,27 @@ final class OnboardingContinuePinned implements Exception {
   String toString() => 'OnboardingContinuePinned';
 }
 
+/// What the flow needs to offer a saved, pending Continue again after a restart (mobile-apps
+/// 17.2), injected like the rest. Nothing here writes: it reads the saved setup and the household
+/// and asks whether the session is still the active one.
+final class PhotosBackupPendingPorts {
+  /// The pending-Continue ports of one signed-in session.
+  const PhotosBackupPendingPorts({
+    required this.read,
+    required this.currentHousehold,
+    required this.isCurrent,
+  });
+
+  /// Reads the saved setup of the account; it only reads (see `readPendingContinue`).
+  final Future<PendingContinueRead> Function(AccountScope scope) read;
+
+  /// The household the session is in now, or null when it cannot be told.
+  final Future<String?> Function() currentHousehold;
+
+  /// Whether the session is still the active one.
+  final bool Function() isCurrent;
+}
+
 /// What the flow needs to continue an earlier backup (mobile-apps 17.2), injected like the rest.
 final class PhotosBackupContinuePorts {
   /// The Continue ports of one signed-in [session].
@@ -85,6 +109,8 @@ final class PhotosBackupContinuePorts {
     required this.session,
     required this.find,
     required this.prepareContinue,
+    this.startContinue,
+    this.pending,
   });
 
   /// The signed-in session the folders are read and bound through, by identity (`==`): another
@@ -102,6 +128,26 @@ final class PhotosBackupContinuePorts {
   /// which can be submitted again with the same folder.
   final Future<void> Function(BackupContinueSubmission submission)
   prepareContinue;
+
+  /// Starts the first run of the Continue [prepareContinue] bound, given the exact submission
+  /// that was bound. Null for a prepare-only caller: the flow then leaves as
+  /// [BackupOnboardingOutcome.continuePending] and starts nothing. When given, the flow calls it
+  /// once the binding succeeded, and it completes when a run has been *accepted* for start, not
+  /// when the backup is done: the flow leaves as [BackupOnboardingOutcome.continueStarted] and
+  /// whoever launched the run owns it from then on. A failure is shown with a retry that calls
+  /// this again and binds nothing again. It may throw [OnboardingAccessBroadened]: the flow
+  /// shows the form for the same folder under the new access, with the policy and start day
+  /// chosen, and only an explicit confirmation there binds again and launches.
+  final Future<void> Function(BackupContinueSubmission submission)?
+  startContinue;
+
+  /// Offers a saved, pending Continue again when the flow opens, before anything else: the saved
+  /// setup is shown to be confirmed, the library access is read fresh, the person consents to
+  /// exactly what was saved, and only then [prepareContinue] and [startContinue] run, with that
+  /// folder, policy and start day. A saved setup that is gone or finished is the ordinary flow;
+  /// one that cannot be read, is another household's or no longer matches is never replaced by a
+  /// new device. Null where there is nothing to look for.
+  final PhotosBackupPendingPorts? pending;
 }
 
 /// Thrown by a port when the library now shows more than the person confirmed: they chose with
@@ -125,15 +171,22 @@ enum BackupOnboardingOutcome {
   /// The device was registered and its first backup started.
   setUp,
 
-  /// The person chose not to set backup up now; nothing was registered, counted or scanned.
+  /// The person chose not to set backup up now; nothing was registered, counted or scanned. Never
+  /// the outcome of leaving a Continue whose setup was saved: that is [continuePending].
   skipped,
 
   /// The device was registered but its first backup did not start, and the person left.
   registeredNotStarted,
 
   /// The device was bound to the earlier folder the person chose, and its setup is pending: the
-  /// ledger still has to be reconciled with that folder, and no backup was started.
+  /// ledger still has to be reconciled with that folder, and no backup was started. Also what
+  /// leaving a bound Continue says when its launch failed or access grew before it, and the person
+  /// did not go on.
   continuePending,
+
+  /// The device was bound to the earlier folder the person chose and its first run was accepted
+  /// for start. The backup itself is not done: it runs on, owned by whoever launched it.
+  continueStarted,
 }
 
 /// What the onboarding flow needs from the app, every part injected and scoped to the account
@@ -234,6 +287,22 @@ final class _Reading extends _Step {
   const _Reading();
 }
 
+/// A saved, pending Continue is being looked for, shown or (after a refusal) shown again with
+/// [notice].
+final class _Pending extends _Step {
+  const _Pending({this.notice, this.afterRefusal = false});
+  final String? notice;
+
+  /// The person was already resuming and the saved setup was refused: should nothing be pending
+  /// any more, that is said, and the ordinary onboarding does not take its place.
+  final bool afterRefusal;
+}
+
+/// A setup the person was resuming is gone or finished: nothing was started.
+final class _Changed extends _Step {
+  const _Changed();
+}
+
 final class _ReadFailed extends _Step {
   const _ReadFailed();
 }
@@ -246,6 +315,15 @@ final class _Registered extends _Step {
   /// The library showed more than was confirmed when the start was tried: the person starts
   /// with this access, or leaves.
   final BackupAccess? broadened;
+
+  /// The last start failed and none is under way.
+  final bool failed;
+}
+
+/// A Continue is bound with [submission]; its first run is starting, or did not start.
+final class _ContinueStarting extends _Step {
+  const _ContinueStarting(this.submission, {required this.failed});
+  final BackupContinueSubmission submission;
 
   /// The last start failed and none is under way.
   final bool failed;
@@ -292,19 +370,43 @@ class _PhotosBackupOnboardingState extends State<PhotosBackupOnboarding> {
   var _openingSettings = false;
   var _settingsFailed = false;
 
+  /// The saved, pending Continue the person confirmed after a restart: set once they did, until
+  /// the flow is left or starts over. While it is set the flow is the resume of that exact
+  /// setup, never the choice or the form.
+  PendingContinueConfirmation? _resuming;
+
+  /// The existing prepare ran for [_resuming] and rewrote the saved setup with a later
+  /// confirmation time: that rewrite is ours and is not a change.
+  var _prepared = false;
+
   @override
   void initState() {
     super.initState();
-    _read();
+    _begin();
+  }
+
+  /// Starts the flow: the saved pending Continue first when it can be looked for, otherwise the
+  /// access.
+  void _begin() {
+    _resuming = null;
+    _prepared = false;
+    if (widget.ports.continuing?.pending != null) {
+      _epoch++;
+      _step = const _Pending();
+    } else {
+      _read();
+    }
   }
 
   @override
   void didUpdateWidget(PhotosBackupOnboarding old) {
     super.didUpdateWidget(old);
     if (old.scope != widget.scope ||
-        old.ports.continuing?.session != widget.ports.continuing?.session) {
+        old.ports.continuing?.session != widget.ports.continuing?.session ||
+        (old.ports.continuing?.pending == null) !=
+            (widget.ports.continuing?.pending == null)) {
       _finished = false;
-      _read();
+      _begin();
     }
   }
 
@@ -376,16 +478,28 @@ class _PhotosBackupOnboardingState extends State<PhotosBackupOnboarding> {
   }
 
   void _skip() {
-    // Once registered, skipping would claim nothing was.
-    if (_step is _Registered) return;
-    _finish(BackupOnboardingOutcome.skipped);
+    final step = _step;
+    // Once registered or bound, skipping would claim nothing was.
+    if (step is _Registered || step is _ContinueStarting) return;
+    // A saved Continue the person is resuming (or was shown) stays pending whatever they leave.
+    if (_resuming != null || step is _Pending) {
+      _finish(BackupOnboardingOutcome.continuePending);
+      return;
+    }
+    // A form shown again for a Continue whose setup was saved (pinned) is leaving a bound device:
+    // it stays pending for that folder, so the outcome says so instead of "nothing was done".
+    _finish(
+      step is _Access && step.pinned
+          ? BackupOnboardingOutcome.continuePending
+          : BackupOnboardingOutcome.skipped,
+    );
   }
 
   /// Registers the device. A failure goes back to the form, which stays editable; once it is
   /// registered the form is gone and only the start of the run is left to do, with exactly what
   /// was confirmed.
   Future<void> _submit(BackupSetupChoice choice, BackupAccess access) async {
-    if (_finished || _step is _Registered) return;
+    if (_finished || _step is _Registered || _step is _ContinueStarting) return;
     final submission = BackupOnboardingSubmission(
       scope: widget.scope,
       choice: choice,
@@ -425,7 +539,13 @@ class _PhotosBackupOnboardingState extends State<PhotosBackupOnboarding> {
     BackupAccess access,
   ) async {
     final continuing = widget.ports.continuing;
-    if (_finished || _step is _Registered || continuing == null) return;
+    if (_finished ||
+        _step is _Registered ||
+        _step is _ContinueStarting ||
+        continuing == null) {
+      return;
+    }
+    final resumed = _resuming != null;
     final wasPinned = switch (_step) {
       _Access(:final pinned) => pinned,
       _ => false,
@@ -476,6 +596,20 @@ class _PhotosBackupOnboardingState extends State<PhotosBackupOnboarding> {
       return;
     } on OnboardingContinueFolderGone {
       if (!mounted || epoch != _epoch || _finished) return;
+      if (resumed) {
+        // The setup is saved for this folder: it stays, nothing else is offered.
+        setState(() {
+          _formGeneration++;
+          _step = _Access(
+            access,
+            notice:
+                '“${folder.name}” cannot be continued right now: it changed, '
+                'is shared or could not be checked. Your setup is saved for '
+                'it, so try again when it is back.',
+          );
+        });
+        return;
+      }
       setState(() {
         _formGeneration++;
         _step = _Access(
@@ -488,7 +622,163 @@ class _PhotosBackupOnboardingState extends State<PhotosBackupOnboarding> {
       return;
     }
     if (!mounted || epoch != _epoch) return;
-    _finish(BackupOnboardingOutcome.continuePending);
+    if (resumed) _prepared = true;
+    if (continuing.startContinue == null) {
+      _finish(BackupOnboardingOutcome.continuePending);
+      return;
+    }
+    setState(() => _step = _ContinueStarting(submission, failed: false));
+    unawaited(_startContinue(continuing, submission, epoch));
+  }
+
+  /// Launches the bound Continue with exactly what was bound. A failure leaves it bound and
+  /// offers the launch again; broader access sends the person back to the form of the same
+  /// folder, whose submit binds under the new access and launches again. An answer of an earlier
+  /// epoch, a disposed flow or another account or session is dropped.
+  Future<void> _startContinue(
+    PhotosBackupContinuePorts continuing,
+    BackupContinueSubmission submission,
+    int epoch,
+  ) async {
+    var started = true;
+    BackupAccess? broadened;
+    try {
+      await continuing.startContinue!(submission);
+    } on OnboardingAccessBroadened catch (e) {
+      started = false;
+      broadened = e.access;
+    } on Object {
+      started = false;
+    }
+    if (!mounted || epoch != _epoch) return;
+    if (started) {
+      _finish(BackupOnboardingOutcome.continueStarted);
+    } else if (broadened != null) {
+      setState(() {
+        _formGeneration++;
+        _step = _Access(
+          broadened!,
+          picked: ContinueExistingFolder(submission.folder),
+          pinned: true,
+          kept: submission.choice,
+          notice:
+              'What this app may read changed before your backup started, so '
+              'please check the settings again.',
+        );
+      });
+    } else {
+      setState(() => _step = _ContinueStarting(submission, failed: true));
+    }
+  }
+
+  /// Nothing is pending after all (no saved setup, or a finished one): the ordinary flow.
+  void _pendingNothing() {
+    final step = _step;
+    if (_finished || step is! _Pending) return;
+    if (step.afterRefusal) {
+      setState(() => _step = const _Changed());
+      return;
+    }
+    setState(_read);
+  }
+
+  /// Looks for the saved setup again after it was told gone; still never the ordinary flow.
+  void _lookAgain() {
+    if (_finished || _step is! _Changed) return;
+    setState(() {
+      _formGeneration++;
+      _step = const _Pending(afterRefusal: true);
+    });
+  }
+
+  /// The person confirmed the saved setup after the restart: the library access is read fresh
+  /// and asked for if need be, then the consent follows. Nothing is bound.
+  void _pendingConfirmed(PendingContinueConfirmation confirmed) {
+    if (_finished || _step is! _Pending) return;
+    setState(() {
+      _resuming = confirmed;
+      _read();
+    });
+  }
+
+  /// The resumed setup is no longer what the person confirmed: nothing was bound, and the saved
+  /// setup is shown again for a new confirmation (never replaced by a new device).
+  void _resumeRefused() {
+    setState(() {
+      _resuming = null;
+      _prepared = false;
+      _formGeneration++;
+      _step = const _Pending(
+        afterRefusal: true,
+        notice:
+            'Your saved backup changed or could not be checked while you were '
+            'deciding, so nothing was started. Please look at it again.',
+      );
+    });
+  }
+
+  bool _resumeStill(int epoch) =>
+      mounted && epoch == _epoch && !_finished && _resuming != null;
+
+  /// The consent was given: the saved setup, the session and the household are looked at again
+  /// and, only if all of it is still what the person confirmed, the existing prepare and start
+  /// path runs with the exact saved folder, policy and start day under [access]. A failure of
+  /// that path is thrown to the consent, which says so and can press again.
+  Future<void> _launchResumed(BackupAccess access) async {
+    final confirmed = _resuming;
+    final pending = widget.ports.continuing?.pending;
+    if (confirmed == null || pending == null) return;
+    if (_step is! _Access) return;
+    final epoch = _epoch;
+    // The household first, the saved setup last: whatever is slow is behind us when the record
+    // is looked at, so it is looked at as close to the handoff as the ports allow.
+    String? household;
+    try {
+      household = await pending.currentHousehold();
+    } on Object {
+      household = null;
+    }
+    if (!_resumeStill(epoch)) return;
+    // The saved household is never blank (the saved setup was read as one), so an unknown or
+    // blank answer is a mismatch too.
+    if (household != confirmed.household) return _resumeRefused();
+    PendingContinueRead saved;
+    try {
+      saved = await pending.read(widget.scope);
+    } on Object {
+      saved = const PendingContinueUnreadable();
+    }
+    if (!_resumeStill(epoch)) return;
+    if (!pending.isCurrent() || saved is! PendingContinueFound) {
+      return _resumeRefused();
+    }
+    final setup = saved.setup;
+    var consent = confirmed;
+    if (!setup.matches(confirmed.setup)) {
+      // Only our own earlier preparation rewrites it, with a later confirmation time.
+      if (!_prepared || !isRepreparedSetup(confirmed.setup, setup)) {
+        return _resumeRefused();
+      }
+      consent = PendingContinueConfirmation(
+        scope: confirmed.scope,
+        setup: setup,
+      );
+      _resuming = consent;
+    }
+    await _submitContinue(consent.folder, consent.choice, access);
+  }
+
+  void _startContinueAgain() {
+    final step = _step;
+    final continuing = widget.ports.continuing;
+    if (_finished ||
+        step is! _ContinueStarting ||
+        !step.failed ||
+        continuing?.startContinue == null) {
+      return;
+    }
+    setState(() => _step = _ContinueStarting(step.submission, failed: false));
+    unawaited(_startContinue(continuing!, step.submission, _epoch));
   }
 
   /// The person chose on the choice step: a folder to continue, or a new device.
@@ -550,11 +840,44 @@ class _PhotosBackupOnboardingState extends State<PhotosBackupOnboarding> {
     final step = _step;
     if (step is _Registered && step.failed) {
       _finish(BackupOnboardingOutcome.registeredNotStarted);
+    } else if (step is _ContinueStarting && step.failed) {
+      // Bound to the earlier folder, nothing started: the setup stays pending.
+      _finish(BackupOnboardingOutcome.continuePending);
     }
   }
 
   @override
   Widget build(BuildContext context) => switch (_step) {
+    _Pending(:final notice) => PhotosPendingContinue(
+      key: ValueKey(('pending', _formGeneration)),
+      scope: widget.scope,
+      session: widget.ports.continuing!.session,
+      read: () => widget.ports.continuing!.pending!.read(widget.scope),
+      currentHousehold: widget.ports.continuing!.pending!.currentHousehold,
+      isCurrent: widget.ports.continuing!.pending!.isCurrent,
+      onConfirmed: _pendingConfirmed,
+      onLeave: () => _finish(BackupOnboardingOutcome.continuePending),
+      onNothing: _pendingNothing,
+      notice: notice,
+      now: widget.now,
+    ),
+    _Changed() => _Choice(
+      body: const StubeMessageBlock.error(
+        message:
+            'Your saved backup is not there any more or was already '
+            'finished, so nothing was started.',
+      ),
+      primary: (
+        'photos-backup-onboarding-changed-again',
+        'Look again',
+        _lookAgain,
+      ),
+      exit: (
+        'photos-backup-onboarding-changed-leave',
+        'Leave',
+        () => _finish(BackupOnboardingOutcome.skipped),
+      ),
+    ),
     _Reading() => const StubeLoading(label: 'Checking access to your photos'),
     _ReadFailed() => _Choice(
       body: const StubeMessageBlock.error(
@@ -584,6 +907,28 @@ class _PhotosBackupOnboardingState extends State<PhotosBackupOnboarding> {
               'photos-backup-onboarding-start-again',
               broadened == null ? 'Try again' : 'Back up with this access',
               _startAgain,
+            )
+          : ('photos-backup-onboarding-start-again', 'Starting…', null),
+      exit: (
+        'photos-backup-onboarding-leave',
+        'Leave without starting',
+        failed ? _leave : null,
+      ),
+    ),
+    _ContinueStarting(:final submission, :final failed) => _Choice(
+      body: failed
+          ? StubeMessageBlock.error(
+              message:
+                  '“${submission.folder.name}” is continued with the settings '
+                  'you confirmed, but its backup did not start. Nothing is '
+                  'being backed up yet.',
+            )
+          : const Text('Starting your backup…'),
+      primary: failed
+          ? (
+              'photos-backup-onboarding-start-again',
+              'Try again',
+              _startContinueAgain,
             )
           : ('photos-backup-onboarding-start-again', 'Starting…', null),
       exit: (
@@ -664,42 +1009,53 @@ class _PhotosBackupOnboardingState extends State<PhotosBackupOnboarding> {
                 ),
               ),
             Expanded(
-              child: switch ((widget.ports.continuing, picked)) {
-                (final continuing?, null) => PhotosExistingFolderChoice(
-                  key: ValueKey(('choice', _formGeneration)),
-                  scope: widget.scope,
-                  session: continuing.session,
-                  find: continuing.find,
-                  notice: choiceNotice,
-                  onChosen: _picked,
-                  onSkip: _skip,
-                ),
-                (_, ContinueExistingFolder(:final folder)) =>
-                  PhotosBackupSetupForm(
-                    key: ValueKey(('continue', _formGeneration, folder.id)),
-                    scope: widget.scope,
-                    suggestedDeviceName: folder.name,
-                    fixedDeviceName: folder.name,
-                    countItems: widget.ports.countItems,
-                    onSubmit: (choice) =>
-                        _submitContinue(folder, choice, access),
-                    onSkip: _skip,
-                    onBack: pinned ? null : _chooseAgain,
-                    initialChoice: kept,
-                    now: widget.now,
-                  ),
-                _ => PhotosBackupSetupForm(
-                  key: ValueKey(_formGeneration),
-                  scope: widget.scope,
-                  suggestedDeviceName: widget.ports.suggestedDeviceName(
-                    widget.scope,
-                  ),
-                  countItems: widget.ports.countItems,
-                  onSubmit: (choice) => _submit(choice, access),
-                  onSkip: _skip,
-                  now: widget.now,
-                ),
-              },
+              child: _resuming != null
+                  ? PhotosPendingConsent(
+                      key: ValueKey(('consent', _formGeneration)),
+                      confirmation: _resuming!,
+                      onStart: () => _launchResumed(access),
+                      onLeave: _skip,
+                    )
+                  : switch ((widget.ports.continuing, picked)) {
+                      (final continuing?, null) => PhotosExistingFolderChoice(
+                        key: ValueKey(('choice', _formGeneration)),
+                        scope: widget.scope,
+                        session: continuing.session,
+                        find: continuing.find,
+                        notice: choiceNotice,
+                        onChosen: _picked,
+                        onSkip: _skip,
+                      ),
+                      (_, ContinueExistingFolder(:final folder)) =>
+                        PhotosBackupSetupForm(
+                          key: ValueKey((
+                            'continue',
+                            _formGeneration,
+                            folder.id,
+                          )),
+                          scope: widget.scope,
+                          suggestedDeviceName: folder.name,
+                          fixedDeviceName: folder.name,
+                          countItems: widget.ports.countItems,
+                          onSubmit: (choice) =>
+                              _submitContinue(folder, choice, access),
+                          onSkip: _skip,
+                          onBack: pinned ? null : _chooseAgain,
+                          initialChoice: kept,
+                          now: widget.now,
+                        ),
+                      _ => PhotosBackupSetupForm(
+                        key: ValueKey(_formGeneration),
+                        scope: widget.scope,
+                        suggestedDeviceName: widget.ports.suggestedDeviceName(
+                          widget.scope,
+                        ),
+                        countItems: widget.ports.countItems,
+                        onSubmit: (choice) => _submit(choice, access),
+                        onSkip: _skip,
+                        now: widget.now,
+                      ),
+                    },
             ),
           ],
         ),

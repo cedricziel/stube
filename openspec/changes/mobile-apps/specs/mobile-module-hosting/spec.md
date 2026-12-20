@@ -199,6 +199,12 @@ The bridge SHALL implement `ctx.progress(taskId, state)` as one native row per m
 - **WHEN** the files bundle reports `ctx.progress('u1', {label: 'Uploading report.pdf', done: 2097152, total: 4194304})` and the person switches to Photos
 - **THEN** a progress row "Uploading report.pdf" at 50% stays visible above the navigation
 
+#### Scenario: Return to the tab reporting progress
+
+- **WHEN** a person chooses the progress row’s return button while another tab is open
+- **THEN** Hub SHALL select the reporting module’s existing tab without reloading it or changing its route or history
+- **AND** the button SHALL name the destination and appear only for a different tab, and an ended task or a previous household’s button SHALL do nothing
+
 #### Scenario: Task ends
 
 - **WHEN** the files bundle calls `ctx.progress('u1', null)`
