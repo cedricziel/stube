@@ -151,6 +151,8 @@ Open a photo in the library and choose **Add to album**. Tap **Add** beside an a
 
 To start an album with that photo, choose **New album**, enter a name and tap **Create and add**. If the connection drops, keep the same name and tap **Retry** in the open editor. Once the app confirms it created the album, **Retry** only adds the photo. Tap **Done** to return to the album list.
 
+To add several photos from one month, tap **Select** above the grid, tap each photo, then choose **Add to album**. Tap **Add** beside an album you own or choose **New album**. **Back** lets you change the selection. You can select up to 500 stills at once. Photos already in the album count toward the total. If any are unavailable, the picker tells you how many.
+
 To take a photo out of an album you own, open it from **Albums**, choose **Remove from album**, check the album name and tap **Remove**. A motion photo’s paired clip leaves the album too. Both stay in your library.
 
 Choose **Albums** in Photos to browse albums you own. Open an album and tap a photo for a still preview. **Back to album contents** returns to the photos and **Back to Albums** returns to the list. Use the top back arrow to return to the library. To rename an album, choose the pencil beside its name, enter a new name and choose **Save**. If the album changed elsewhere, Hub loads its latest name. Review it before editing again.

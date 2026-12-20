@@ -18,6 +18,9 @@ abstract interface class UploadAborter {
   Future<void> abort(String uploadPath);
 }
 
+/// The time since a cancel or sign-out started, read from a monotonic clock.
+typedef ElapsedClock = Duration Function();
+
 /// What a cancel or a sign-out did.
 final class CancelReport {
   /// A report.
@@ -123,11 +126,13 @@ final class ImportCancellation {
     this.abortBudget = const Duration(seconds: 30),
     this.lease = const Duration(minutes: 2),
     DateTime Function()? now,
+    @visibleForTesting ElapsedClock Function()? startClock,
   }) : deleteStaging = area.deleteBatch,
        deleteUnadopted = area.deleteAll,
        _scope = area.scope,
        _epoch = area.epoch,
-       _now = now ?? DateTime.now;
+       _now = now ?? DateTime.now,
+       _startClock = startClock ?? _monotonicClock;
 
   /// For tests that stand in for the staging area. It is bound the same way,
   /// to [boundEpoch] of the account of [queue]; production code uses the default
@@ -143,9 +148,11 @@ final class ImportCancellation {
     this.abortBudget = const Duration(seconds: 30),
     this.lease = const Duration(minutes: 2),
     DateTime Function()? now,
+    ElapsedClock Function()? startClock,
   }) : _scope = queue.scope,
        _epoch = boundEpoch,
-       _now = now ?? DateTime.now;
+       _now = now ?? DateTime.now,
+       _startClock = startClock ?? _monotonicClock;
 
   final AccountScope _scope;
   final int _epoch;
@@ -181,6 +188,12 @@ final class ImportCancellation {
   final Duration lease;
 
   final DateTime Function() _now;
+  final ElapsedClock Function() _startClock;
+
+  static ElapsedClock _monotonicClock() {
+    final watch = Stopwatch()..start();
+    return () => watch.elapsed;
+  }
 
   final Map<String, Completer<void>> _signals = {};
 
@@ -207,7 +220,7 @@ final class ImportCancellation {
       return _refused(TeardownRefusal.stale);
     }
     if (stopped == null) return _none;
-    final aborted = await _abort(batchId, stopped.uploadPaths, _clock());
+    final aborted = await _abort(batchId, stopped.uploadPaths, _budget());
     final kept = _bound && await _delete(batchId) ? 0 : 1;
     return CancelReport(
       items: stopped.items,
@@ -279,11 +292,11 @@ final class ImportCancellation {
       _fire(id);
     }
     var items = 0, aborted = 0, notAborted = 0;
-    final clock = _clock();
+    final budget = _budget();
     for (final id in ids) {
       items += stopped[id]!.items;
       await _hold(teardown);
-      final result = await _abort(id, stopped[id]!.uploadPaths, clock);
+      final result = await _abort(id, stopped[id]!.uploadPaths, budget);
       aborted += result.$1;
       notAborted += result.$2;
     }
@@ -361,17 +374,20 @@ final class ImportCancellation {
     batchesKept: 0,
   );
 
-  Stopwatch _clock() => Stopwatch()..start();
+  _AbortBudget _budget() => _AbortBudget(abortBudget, _startClock());
 
+  /// Aborts [paths], each within [abortTimeout] and all of them within what [budget] has left.
+  /// Whatever is not tried or does not answer is counted as not aborted.
   Future<(int, int)> _abort(
     String batchId,
     List<String> paths,
-    Stopwatch spent,
+    _AbortBudget budget,
   ) async {
     var done = 0, failed = 0;
     for (final path in paths) {
-      final left = abortBudget - spent.elapsed;
-      if (left <= Duration.zero) {
+      // Spent already (by the time or by an abort that ran into the end of it): nothing more
+      // goes out, in this batch or any other.
+      if (budget.spent) {
         failed++;
         continue;
       }
@@ -381,13 +397,30 @@ final class ImportCancellation {
         failed++;
         continue;
       }
+      // What is left is read now, after that wait, so a request never gets time that passed.
+      final left = budget.left;
+      if (left == null) {
+        failed++;
+        continue;
+      }
+      final limit = left < abortTimeout ? left : abortTimeout;
+      var cutOff = false;
       try {
         await uploads
             .abort(path)
-            .timeout(left < abortTimeout ? left : abortTimeout);
+            .timeout(
+              limit,
+              onTimeout: () {
+                cutOff = true;
+                throw TimeoutException('abort', limit);
+              },
+            );
         done++;
       } on Object {
         failed++;
+        // The cut-off that was the end of the budget is the end of it, whatever the clock reads
+        // a moment later: a timer can fire a little early.
+        if (cutOff && left <= abortTimeout) budget.end();
       }
     }
     return (done, failed);
@@ -412,4 +445,33 @@ final class ImportCancellation {
       return false;
     }
   }
+}
+
+/// What is left of the time all the aborts of one cancel or sign-out may take together.
+final class _AbortBudget {
+  _AbortBudget(this._total, this._elapsed);
+
+  /// The shortest time a request can be given: the timer's tick.
+  static const _tick = Duration(milliseconds: 1);
+
+  final Duration _total;
+  final ElapsedClock _elapsed;
+  bool _ended = false;
+
+  /// Nothing more can be sent: the budget is used up, or what is left is less than a tick.
+  bool get spent => _ended || left == null;
+
+  /// What is left, read now; null when it is less than a tick (and then it stays spent).
+  Duration? get left {
+    if (_ended) return null;
+    final rest = _total - _elapsed();
+    if (rest < _tick) {
+      _ended = true;
+      return null;
+    }
+    return rest;
+  }
+
+  /// Ends the budget.
+  void end() => _ended = true;
 }

@@ -9,6 +9,7 @@ import 'support/library_grid_viewport.dart';
 
 const _syntheticText = {
   'July 2026',
+  'Select',
   '8 items',
   '1:23',
   'Sun, Jul 5',
@@ -153,6 +154,7 @@ void main() {
     expect(fourth.top - first.bottom, closeTo(4, 0.01));
     expect(visibleTileIds(tester), hasLength(8));
     expect(find.text('July 2026'), findsOneWidget);
+    expect(find.text('Select').hitTestable(), findsOneWidget);
     expect(find.text('8 items'), findsOneWidget);
     expect(find.byKey(StubeMediaTile.favouriteBadgeKey), findsNWidgets(2));
     expect(find.byKey(StubeMediaTile.durationBadgeKey), findsOneWidget);
