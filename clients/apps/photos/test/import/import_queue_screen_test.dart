@@ -10,12 +10,14 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:photos/import/foreground_import.dart';
 import 'package:photos/import/import_progress_row.dart';
+import 'package:photos/import/import_queue.dart' show ImportAccountClosing;
 import 'package:photos/import/import_queue_screen.dart';
 import 'package:stube_ui/stube_ui.dart';
 
 import 'row_source_support.dart';
 
 final source = ValueNotifier<ImportQueueSource?>(null);
+final retryQueue = find.byKey(const ValueKey('import-queue-retry'));
 
 Future<void> mount(
   WidgetTester tester,
@@ -134,7 +136,6 @@ void main() {
   group('what cannot be read is not called empty', () {
     final unavailable = find.text("Couldn't read your imports");
     final stale = find.textContaining("Couldn't update your imports");
-    final retryQueue = find.byKey(const ValueKey('import-queue-retry'));
 
     testWidgets('a first read that fails says it cannot read, offers a retry '
         'and never says "No imports"; the retry brings the rows', (
@@ -259,6 +260,107 @@ void main() {
     });
   });
 
+  group('a slow reload does not overwrite newer data', () {
+    Future<ScriptedQueue> failedThenRetrying(WidgetTester tester) async {
+      final q = ScriptedQueue('a', null, {'b1': b('b1', ImportPhase.sending)});
+      sources.add(q);
+      await mount(tester, q);
+      q.lists.addError(StateError('boom'));
+      await tester.pump();
+      q.reloadHold = Completer<void>();
+      await tester.tap(retryQueue);
+      await tester.pump();
+      expect(find.text('Trying again'), findsOneWidget);
+      // The live list answers while the reload is still out.
+      q.lists.add(['b1']);
+      await tester.pump();
+      expect(find.byType(ImportProgressRow), findsOneWidget);
+      return q;
+    }
+
+    void expectFresh(WidgetTester tester) {
+      expect(find.byType(ImportProgressRow), findsOneWidget);
+      expect(find.text('No imports'), findsNothing);
+      expect(find.textContaining("Couldn't"), findsNothing);
+    }
+
+    testWidgets('an older empty answer does not empty the fresh rows', (
+      tester,
+    ) async {
+      final q = await failedThenRetrying(tester);
+      q.reloadResult = [];
+
+      q.reloadHold!.complete();
+      await tester.pump();
+
+      expectFresh(tester);
+      // The retry is not in flight any more: a later failure offers it again.
+      q.lists.addError(StateError('later'));
+      await tester.pump();
+      expect(find.text('Try again'), findsOneWidget);
+      expect(tester.widget<TextButton>(retryQueue).onPressed, isNotNull);
+      expect(find.byType(ImportProgressRow), findsOneWidget);
+    });
+
+    testWidgets('an older failure does not mark the fresh rows unreadable', (
+      tester,
+    ) async {
+      final q = await failedThenRetrying(tester);
+      q.reloadFails = StateError('old');
+
+      q.reloadHold!.complete();
+      await tester.pump();
+
+      expectFresh(tester);
+      q.lists.addError(StateError('later'));
+      await tester.pump();
+      expect(find.text('Try again'), findsOneWidget);
+      expect(tester.widget<TextButton>(retryQueue).onPressed, isNotNull);
+    });
+
+    testWidgets('a failure the source reports meanwhile is newer than the '
+        'reload that was out', (tester) async {
+      final q = ScriptedQueue('a', null, {'b1': b('b1', ImportPhase.sending)});
+      sources.add(q);
+      await mount(tester, q);
+      q.lists.addError(StateError('boom'));
+      await tester.pump();
+      q.reloadHold = Completer<void>();
+      await tester.tap(retryQueue);
+      await tester.pump();
+      q.lists.addError(StateError('newer'));
+      await tester.pump();
+      q.reloadResult = ['b1'];
+
+      q.reloadHold!.complete();
+      await tester.pump();
+
+      expect(find.byType(ImportProgressRow), findsNothing);
+      expect(find.text("Couldn't read your imports"), findsOneWidget);
+      expect(tester.widget<TextButton>(retryQueue).onPressed, isNotNull);
+    });
+
+    testWidgets('a reload with nothing newer in between still applies', (
+      tester,
+    ) async {
+      final q = ScriptedQueue('a', null, {'b1': b('b1', ImportPhase.sending)});
+      sources.add(q);
+      await mount(tester, q);
+      q.lists.addError(StateError('boom'));
+      await tester.pump();
+      q
+        ..reloadHold = Completer<void>()
+        ..reloadResult = ['b1'];
+      await tester.tap(retryQueue);
+      await tester.pump();
+
+      q.reloadHold!.complete();
+      await tester.pump();
+
+      expectFresh(tester);
+    });
+  });
+
   group('the rows are the account\'s batches', () {
     testWidgets('each batch once, in the order given, as the shared row', (
       tester,
@@ -334,6 +436,28 @@ void main() {
       expect(find.text('Cancel'), findsOneWidget);
       expect(tester.widget<TextButton>(cancel).onPressed, isNotNull);
       expect(find.textContaining('0 of 3 added'), findsOneWidget);
+    });
+
+    testWidgets('a binding that ends clears its rows and offers no stale '
+        'cancel', (tester) async {
+      final q = make('a', {'b1': b('b1', ImportPhase.sending)});
+      await mount(tester, q);
+      expect(find.byType(ImportProgressRow), findsOneWidget);
+      expect(cancel, findsOneWidget);
+
+      q.lists.addError(const ImportAccountClosing());
+      await tester.pump();
+
+      expect(find.byType(ImportProgressRow), findsNothing);
+      expect(cancel, findsNothing);
+      expect(find.text('No imports'), findsNothing);
+      expect(find.text("Couldn't read your imports"), findsOneWidget);
+      // A retry of an ended binding stays unreadable and shows no old row.
+      q.reloadFails = const ImportAccountClosing();
+      await tester.tap(find.byKey(const ValueKey('import-queue-retry')));
+      await tester.pump();
+      expect(find.byType(ImportProgressRow), findsNothing);
+      expect(find.text("Couldn't read your imports"), findsOneWidget);
     });
 
     testWidgets('what the first account says late is dropped: a list, a '

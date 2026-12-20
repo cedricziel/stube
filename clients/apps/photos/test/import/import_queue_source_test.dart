@@ -344,8 +344,6 @@ void main() {
       expect(
         phases,
         containsAllInOrder([
-          ImportPhase.queued,
-          ImportPhase.sending,
           ImportPhase.paused,
           ImportPhase.queued,
           ImportPhase.sending,
@@ -534,23 +532,21 @@ void main() {
 
       expect(await source.reload(), ['early', 'late', 'tie-a', 'tie-b']);
 
-      final viewer = QueueImportSource(
-        queue: q,
-        stamp: ImportSessionStamp(
-          scope: scope,
-          household: '',
-          tokenGeneration: 0,
-          aclEpoch: 0,
-        ),
-      );
-      sources.add(viewer);
-      expect(await viewer.reload(), [
-        'early',
-        'other-household',
-        'late',
-        'tie-a',
-        'tie-b',
-      ], reason: 'a viewer bound to no household lists the whole account');
+      for (final blank in ['', '  ']) {
+        expect(
+          () => QueueImportSource(
+            queue: q,
+            stamp: ImportSessionStamp(
+              scope: scope,
+              household: blank,
+              tokenGeneration: 1,
+              aclEpoch: 1,
+            ),
+          ),
+          throwsArgumentError,
+          reason: 'no household is not every household',
+        );
+      }
     }, timeout: _limit);
 
     test(
@@ -612,6 +608,223 @@ void main() {
     );
   });
 
+  group('only what is listed, under the live binding', () {
+    // A batch run by this process (held by a lost response), listed by a
+    // source whose app stamp [moved] can move.
+    Future<({Harness h, QueueImportSource source, _Moved flag, _Seen seen})>
+    held({
+      ImportSessionStamp Function(Harness h)? movedTo,
+      String name = 'g.db',
+    }) async {
+      final h = await boot(name: name);
+      configure(h, [40]);
+      h.server.loseResponse = (r) => r.method == 'PATCH';
+      await h.engine.submit(await h.stage());
+      await h.engine.whenIdle();
+      final flag = _Moved();
+      final source = sourceOf(
+        h,
+        current: () => flag.moved && movedTo != null ? movedTo(h) : stampOf(h),
+      );
+      final seen = listen(source);
+      await until(() => seen.lists.isNotEmpty);
+      expect(source.batches, ['b1']);
+      expect(source.rows.canResume('b1'), isTrue);
+      return (h: h, source: source, flag: flag, seen: seen);
+    }
+
+    Future<void> refused(QueueImportSource s, String id, Object error) async {
+      await expectLater(s.rows.cancel(id), throwsA(error));
+      await expectLater(s.rows.resume(id), throwsA(error));
+      await expectLater(s.rows.retryCleanup(id), throwsA(error));
+    }
+
+    test('an engine that runs on another queue is refused', () async {
+      final a = await boot(name: 'a.db');
+      final c = await boot(name: 'c.db');
+      expect(
+        () => QueueImportSource(
+          queue: a.rig.queue,
+          stamp: stampOf(a),
+          engine: c.engine,
+        ),
+        throwsArgumentError,
+      );
+    }, timeout: _limit);
+
+    test('a household that is not this binding\'s is never listed, shown or '
+        'actionable by its id', () async {
+      final h = await boot();
+      configure(h, [40]);
+      h.server.loseResponse = (r) => r.method == 'PATCH';
+      await h.engine.submit(await h.stage());
+      await h.engine.whenIdle();
+      final scope = h.rig.queue.scope;
+      await h.rig.queue.createBatch(
+        id: 'hidden',
+        owner: scope,
+        householdId: 'h2',
+        createdAt: DateTime.utc(2026),
+        confirmedAt: DateTime.utc(2026),
+      );
+      await h.rig.queue.addItem(
+        id: 'hidden-i',
+        batchId: 'hidden',
+        part: 'single',
+        stagedName: 'hidden.bin',
+        displayName: 'hidden.jpg',
+        mediaType: 'image/jpeg',
+        size: 4,
+      );
+      final source = sourceOf(h);
+      final seen = listen(source);
+      await until(() => seen.lists.isNotEmpty);
+
+      expect(source.batches, ['b1']);
+      expect(source.rows.current('hidden'), isNull);
+      expect(source.rows.canCancel('hidden'), isFalse);
+      expect(source.rows.cleanupOwed('hidden'), isFalse);
+      await refused(source, 'hidden', isA<ImportUnknownBatch>());
+      expect((await h.rig.queue.batch('hidden'))!.state, isNot('cancelled'));
+    }, timeout: _limit);
+
+    test('a binding of another household sees nothing of this engine\'s '
+        'batch, not even what it owes', () async {
+      final h = await boot();
+      configure(h, [40]);
+      h.server.loseResponse = (r) => r.method == 'PATCH';
+      await h.engine.submit(await h.stage());
+      await h.engine.whenIdle();
+      h.rig.stagingDeleteFails = true;
+      await h.engine.cancel('b1');
+      expect(h.engine.cleanupOwed('b1'), isTrue);
+      final other = sourceOf(h, stamp: stampOf(h, household: 'h2'));
+      final seen = listen(other);
+      await until(() => seen.lists.isNotEmpty);
+
+      expect(other.batches, isEmpty);
+      expect(other.rows.current('b1'), isNull);
+      expect(other.rows.cleanupOwed('b1'), isFalse);
+      expect(other.rows.canResume('b1'), isFalse);
+      await refused(other, 'b1', isA<ImportUnknownBatch>());
+    }, timeout: _limit);
+
+    test(
+      'an engine event for a batch that is not listed is not a row\'s',
+      () async {
+        final spy = Spy();
+        final h = await boot(spy: spy);
+        configure(h, [40]);
+        final source = sourceOf(h);
+        spy.arm();
+        final seen = listen(source);
+        await spy.hit.future;
+        final phases = <ImportPhase>[];
+        source.rows.progress.listen((p) => phases.add(p.phase));
+
+        await h.engine.submit(await h.stage());
+        await h.engine.whenIdle();
+        expect(phases, isEmpty, reason: 'b1 was not listed while it ran');
+        expect(source.rows.current('b1'), isNull);
+
+        spy.release();
+        await until(() => seen.lists.any((l) => l.contains('b1')));
+        expect(source.rows.current('b1')!.phase, ImportPhase.done);
+      },
+      timeout: _limit,
+    );
+
+    for (final move in <(String, ImportSessionStamp Function(Harness))>[
+      ('a new token generation', (h) => stampOf(h, generation: 2)),
+      ('another ACL epoch', (h) => stampOf(h, epoch: 2)),
+    ]) {
+      test(
+        '${move.$1}: rows are cleared, actions refused before the engine',
+        () async {
+          final r = await held(movedTo: move.$2);
+          final before = r.h.events.length;
+          r.flag.moved = true;
+
+          expect(r.source.rows.current('b1'), isNull);
+          expect(r.source.rows.canCancel('b1'), isFalse);
+          expect(r.source.rows.canResume('b1'), isFalse);
+          await refused(r.source, 'b1', isA<ImportAccountClosing>());
+          await Future<void>.delayed(const Duration(milliseconds: 50));
+
+          expect(r.seen.errors.whereType<ImportAccountClosing>(), hasLength(1));
+          expect(r.source.batches, isNull);
+          expect(
+            r.h.events,
+            hasLength(before),
+            reason: 'the engine heard nothing',
+          );
+          expect((await r.h.rig.queue.batch('b1'))!.state, isNot('cancelled'));
+        },
+        timeout: _limit,
+      );
+    }
+
+    test('after a sign-out and a recovery on the same handle the old source '
+        'cannot act on the id the new binding reuses', () async {
+      final r = await held();
+      final q = r.h.rig.queue;
+      final owner = await q.beginTeardown(
+        now: DateTime.utc(2026, 1, 1),
+        lease: const Duration(minutes: 5),
+      );
+      await q.forgetBatch('b1', teardown: owner.teardown!.token);
+      await q.endSignOut(owner.teardown!.token);
+      await q.recoverAfterSignIn();
+      await q.createBatch(
+        id: 'b1',
+        owner: q.scope,
+        householdId: 'h1',
+        createdAt: DateTime.utc(2026, 2, 1),
+        confirmedAt: DateTime.utc(2026, 2, 1),
+      );
+      await q.addItem(
+        id: 'new-i',
+        batchId: 'b1',
+        part: 'single',
+        stagedName: 'new.bin',
+        displayName: 'new.jpg',
+        mediaType: 'image/jpeg',
+        size: 4,
+      );
+      final events = r.h.events.length;
+
+      expect(q.isClosing, isFalse, reason: 'the handle works again');
+      expect(r.source.rows.current('b1'), isNull);
+      await refused(r.source, 'b1', isA<ImportAccountClosing>());
+      await expectLater(
+        r.source.reload(),
+        throwsA(isA<ImportAccountClosing>()),
+      );
+
+      expect((await q.batch('b1'))!.state, isNot('cancelled'));
+      expect(r.h.events, hasLength(events));
+      expect(r.seen.errors.whereType<ImportAccountClosing>(), hasLength(1));
+    }, timeout: _limit);
+
+    test('the fence of the file is read before the engine is called', () async {
+      final r = await held();
+      final other = await ImportQueue.open(
+        NativeDatabase(File('${dir.path}/g.db')),
+        r.h.rig.queue.scope,
+      );
+      addTearDown(() => other.database.close());
+      await other.database.customStatement(
+        'UPDATE import_scope SET signing_out = 1',
+      );
+      final events = r.h.events.length;
+
+      await refused(r.source, 'b1', isA<ImportAccountClosing>());
+
+      expect(r.h.events, hasLength(events));
+      expect((await r.h.rig.queue.batch('b1'))!.state, isNot('cancelled'));
+    }, timeout: _limit);
+  });
+
   group('what cannot be read is reported, not swallowed', () {
     test(
       'a failed first read is an error on the stream and a retry reads',
@@ -630,6 +843,34 @@ void main() {
       },
       timeout: _limit,
     );
+
+    test('reads publish in the order they began: an older list never follows '
+        'a newer one, and the older ask is answered with the newer', () async {
+      final spy = Spy();
+      final h = await boot(spy: spy);
+      configure(h, [40]);
+      final source = sourceOf(h);
+      expect(await source.reload(), isEmpty);
+      final seen = listen(source);
+
+      spy.arm();
+      final first = source.reload();
+      await spy.hit.future;
+      await h.engine.submit(await h.stage());
+      await h.engine.whenIdle();
+      spy.release();
+      final answer = await first;
+
+      expect(answer, ['b1']);
+      await Future<void>.delayed(Duration.zero);
+      expect(seen.lists.last, ['b1']);
+      final newest = seen.lists.indexWhere((l) => l.contains('b1'));
+      expect(
+        seen.lists.skip(newest).every((l) => l.contains('b1')),
+        isTrue,
+        reason: 'no older, empty list after the newer one',
+      );
+    }, timeout: _limit);
 
     test('a reload asked for twice at once runs once more, and one alone '
         'runs once', () async {
@@ -772,6 +1013,6 @@ void main() {
     configure(h, [40]);
     await h.engine.submit(await h.stage());
     await h.engine.whenIdle();
-    expect(source.batches, isEmpty, reason: 'a closed source hears nothing');
+    expect(source.batches, isNull, reason: 'a closed source says nothing');
   }, timeout: _limit);
 }

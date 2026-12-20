@@ -5,6 +5,7 @@ import 'package:stube_ui/stube_ui.dart';
 
 import 'import_composition.dart' show ImportSessionStamp;
 import 'import_progress_row.dart';
+import 'import_queue.dart' show ImportAccountClosing;
 
 /// What the import queue screen needs of one live binding (photos-share-import task
 /// 4.4): the batches of one server, account, household and session generation, and
@@ -85,6 +86,10 @@ class _ImportQueueScreenState extends State<ImportQueueScreen> {
   /// answers late, is dropped.
   int _shown = 0;
 
+  /// Counts the answers of the source's `changes` stream, a list or a failure: a
+  /// reload that began before one is older than it and does not overwrite it.
+  int _answers = 0;
+
   @override
   void initState() {
     super.initState();
@@ -113,13 +118,21 @@ class _ImportQueueScreenState extends State<ImportQueueScreen> {
       (batches) {
         if (shown == _shown && mounted) {
           setState(() {
+            _answers++;
             _batches = _once(batches);
             _failed = false;
           });
         }
       },
-      onError: (Object _) {
-        if (shown == _shown && mounted) setState(() => _failed = true);
+      onError: (Object error) {
+        if (shown == _shown && mounted) {
+          setState(() {
+            _answers++;
+            _failed = true;
+            // The binding is over: nothing of it stays on the screen.
+            if (error is ImportAccountClosing) _batches = null;
+          });
+        }
       },
     );
     final now = source.batches;
@@ -132,18 +145,25 @@ class _ImportQueueScreenState extends State<ImportQueueScreen> {
     final source = widget.source;
     if (source == null || _reloading) return;
     final shown = _shown;
+    final answers = _answers;
     setState(() => _reloading = true);
     List<String>? read;
+    var over = false;
     try {
       read = await source.reload();
+    } on ImportAccountClosing {
+      over = true;
     } on Object {
       read = null;
     }
     if (shown != _shown || !mounted) return;
     setState(() {
       _reloading = false;
+      // The source answered on its own while this read was out: that is newer.
+      if (answers != _answers) return;
       if (read == null) {
         _failed = true;
+        if (over) _batches = null;
       } else {
         _batches = _once(read);
         _failed = false;

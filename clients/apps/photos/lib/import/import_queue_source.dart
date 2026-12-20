@@ -17,37 +17,56 @@ import 'import_queue_screen.dart';
 /// existing path and only on the person's tap.
 ///
 /// **What is listed.** The confirmed batches of this binding's server, account
-/// and household (a stamp with no household, a viewer that is bound to none,
-/// lists every household of the account), oldest first. A batch an earlier process left is listed too,
-/// read from its persisted items: `settled` is the items `done` or `skipped`,
-/// `leftOut` follows [ForegroundImport.isLeftOut], and a batch with work left is
-/// `paused` for `not_running` (nothing runs it in this process). Such a row has
-/// no Resume: the engine has no per-batch path to take it up, only the
-/// account-wide [ForegroundImport.resumePending], which is not a viewer's call.
-/// It does keep Cancel, which works on the queue's rows alone.
+/// and household, oldest first. The household must be named: a stamp with an
+/// empty one is refused, never read as "every household". A batch an earlier
+/// process left is listed too, read from its persisted items: `settled` is the
+/// items `done` or `skipped`, `leftOut` follows [ForegroundImport.isLeftOut], and
+/// a batch with work left is `paused` for `not_running` (nothing runs it in this
+/// process). Such a row has no Resume: the engine has no per-batch path to take
+/// it up, only the account-wide [ForegroundImport.resumePending], which is not a
+/// viewer's call. It does keep Cancel, which works on the queue's rows alone.
+///
+/// **Only what is listed.** The batches of the last good read are the whole
+/// world of the rows: an engine event, a reading, a Cancel, a Resume or a cleanup
+/// retry for any other id (a hidden household's batch, a batch of another
+/// handle, an id nobody listed) is ignored or refused, and refused before the
+/// engine is called. The [engine], when there is one, must run on this same
+/// queue object.
 ///
 /// **No change is missed.** The list is read after the screen subscribed to
 /// [changes] (the first listener starts the first read). Every engine event for a
-/// batch not in the list asks for a new read; a read
-/// asked for while one is in flight makes the in-flight one run once more, so a
-/// batch added between that read's select and its answer is in the next one.
+/// batch not in the list asks for a new read; a read asked for while one is in
+/// flight makes the in-flight one run once more, so a batch added between that
+/// read's select and its answer is in the next one, and the reads publish in the
+/// order they began.
 ///
-/// **One binding.** The source answers for [stamp] only. Once the app's
-/// [current] stamp differs, the queue is closing or fenced, or the source is
-/// [close]d, a read in flight is dropped and later reads fail with
-/// [ImportAccountClosing]; nothing of another binding is ever published.
+/// **One binding, ended for good.** The source answers for [stamp] under the
+/// queue epoch it was made in. Once the app's [current] stamp differs, the
+/// queue is closing, fenced or on another epoch (a sign-out ended, and a
+/// recovery on the same handle reused its batch ids), or the source is [close]d,
+/// it has ended: a read in flight is dropped, `changes` says
+/// [ImportAccountClosing] so the screen clears its rows, readings are empty and
+/// every action is refused, whatever the id. Nothing of another binding is ever
+/// published, and an ended source does not come back.
 final class QueueImportSource implements ImportQueueSource {
   /// A source for [stamp], reading [queue]. [engine] is the binding's foreground
   /// import, when there is one: without it every row is read-only. [current]
-  /// reads the app's session stamp now; the source is stale once it differs.
+  /// reads the app's session stamp now; the source has ended once it differs.
   QueueImportSource({
     required this.queue,
     required this.stamp,
     ForegroundImport? engine,
     this.current,
-  }) : _engine = engine {
+  }) : _engine = engine,
+       _epoch = queue.epoch {
     if (queue.scope != stamp.scope) {
       throw ArgumentError('The queue is not the stamp\'s account.');
+    }
+    if (stamp.household.trim().isEmpty) {
+      throw ArgumentError('A binding with no household lists nothing.');
+    }
+    if (engine != null && !identical(engine.queue, queue)) {
+      throw ArgumentError('The engine does not run on this queue.');
     }
     rows = _Rows(this);
     _changes = StreamController<List<String>>.broadcast(
@@ -65,6 +84,7 @@ final class QueueImportSource implements ImportQueueSource {
   final ImportSessionStamp stamp;
 
   final ForegroundImport? _engine;
+  final int _epoch;
 
   /// Reads the app's session stamp now, when the owner has one.
   final ImportSessionStamp Function()? current;
@@ -74,10 +94,12 @@ final class QueueImportSource implements ImportQueueSource {
   StreamSubscription<ImportProgress>? _engineSub;
 
   List<String>? _batches;
+  Set<String> _listed = const {};
   Map<String, ImportProgress> _derived = const {};
   Future<List<String>>? _inflight;
   bool _dirty = false;
   bool _closed = false;
+  bool _ended = false;
 
   @override
   late final ImportRowSource rows;
@@ -88,10 +110,30 @@ final class QueueImportSource implements ImportQueueSource {
   @override
   Stream<List<String>> get changes => _changes.stream;
 
-  // Whether this source may still answer: not closed, the app's stamp is still
-  // this one, and the queue is this account's live generation.
-  bool get _bound =>
-      !_closed && !queue.isClosing && (current?.call() ?? stamp) == stamp;
+  // Whether this source may still answer: not closed or ended, the app's stamp is
+  // still this one, and the queue is this account's live generation, under the
+  // epoch the source was made in. One look that finds otherwise ends it.
+  bool get _bound {
+    if (_closed || _ended) return false;
+    if (queue.isClosing ||
+        queue.epoch != _epoch ||
+        (current?.call() ?? stamp) != stamp) {
+      _end();
+      return false;
+    }
+    return true;
+  }
+
+  // The binding is over: rows, readings and actions are gone with it, and the
+  // screen is told once so it clears what it shows.
+  void _end() {
+    if (_ended) return;
+    _ended = true;
+    _batches = null;
+    _listed = const {};
+    _derived = const {};
+    if (!_closed) _changes.addError(const ImportAccountClosing());
+  }
 
   @override
   Future<List<String>> reload() {
@@ -118,7 +160,10 @@ final class QueueImportSource implements ImportQueueSource {
   }
 
   Future<List<String>> _read() async {
-    if (!_bound || await queue.isFenced()) throw const ImportAccountClosing();
+    if (!_bound || await queue.isFenced()) {
+      _end();
+      throw const ImportAccountClosing();
+    }
     final listed = await queue.batches();
     final ids = <String>[];
     final derived = <String, ImportProgress>{};
@@ -128,8 +173,7 @@ final class QueueImportSource implements ImportQueueSource {
               (b) =>
                   b.server == stamp.scope.server &&
                   b.account == stamp.scope.account &&
-                  (stamp.household.isEmpty ||
-                      b.householdId == stamp.household) &&
+                  b.householdId == stamp.household &&
                   b.confirmedAt != null,
             )
             .toList()
@@ -149,9 +193,13 @@ final class QueueImportSource implements ImportQueueSource {
     }
     // The answer of a binding that has ended is not published.
     final fenced = await queue.isFenced();
-    if (fenced || !_bound) throw const ImportAccountClosing();
+    if (fenced || !_bound) {
+      _end();
+      throw const ImportAccountClosing();
+    }
     final before = _derived;
     _derived = derived;
+    _listed = ids.toSet();
     _batches = List.unmodifiable(ids);
     _changes.add(_batches!);
     for (final e in derived.entries) {
@@ -191,21 +239,26 @@ final class QueueImportSource implements ImportQueueSource {
 
   // A read asked for by an event: its failure is the list's, said on [changes].
   void _ask() {
-    if (_closed) return;
+    if (_closed || _ended) return;
     unawaited(
       reload().then<void>(
         (_) {},
         onError: (Object error, StackTrace stack) {
-          if (!_closed && _bound) _changes.addError(error, stack);
+          if (!_closed && !_ended) _changes.addError(error, stack);
         },
       ),
     );
   }
 
+  // An engine event is a row's only when its batch is listed; another batch's is
+  // at most a reason to read the list again.
   void _onEngine(ImportProgress p) {
-    if (_closed) return;
-    _progress.add(p);
-    if (!(_batches?.contains(p.batchId) ?? false)) _ask();
+    if (!_bound) return;
+    if (_listed.contains(p.batchId)) {
+      _progress.add(p);
+    } else {
+      _ask();
+    }
   }
 
   /// Ends the source: later reads fail, an answer in flight is dropped and the
@@ -213,6 +266,9 @@ final class QueueImportSource implements ImportQueueSource {
   Future<void> close() async {
     if (_closed) return;
     _closed = true;
+    _batches = null;
+    _listed = const {};
+    _derived = const {};
     await _engineSub?.cancel();
     await _changes.close();
     await _progress.close();
@@ -226,15 +282,24 @@ final class _Rows implements ImportRowSource {
 
   ForegroundImport? get _engine => _source._engine;
 
+  bool _listedNow(String batchId) =>
+      _source._bound && _source._listed.contains(batchId);
+
+  // The engine of this binding, when the id is one of its listed batches.
+  ForegroundImport? _live(String batchId) =>
+      _listedNow(batchId) ? _engine : null;
+
   @override
   Stream<ImportProgress> get progress => _source._progress.stream;
 
   @override
-  ImportProgress? current(String batchId) =>
-      _engine?.current(batchId) ?? _source._derived[batchId];
+  ImportProgress? current(String batchId) => !_listedNow(batchId)
+      ? null
+      : _engine?.current(batchId) ?? _source._derived[batchId];
 
   @override
-  bool cleanupOwed(String batchId) => _engine?.cleanupOwed(batchId) ?? false;
+  bool cleanupOwed(String batchId) =>
+      _live(batchId)?.cleanupOwed(batchId) ?? false;
 
   static bool _over(ImportProgress? p) =>
       p == null ||
@@ -247,12 +312,29 @@ final class _Rows implements ImportRowSource {
   // Only a batch the engine itself holds can be run again.
   @override
   bool canResume(String batchId) =>
-      _engine?.current(batchId)?.phase == ImportPhase.paused;
+      _live(batchId)?.current(batchId)?.phase == ImportPhase.paused;
+
+  // The one door of every action: the batch is listed under the live binding,
+  // and the file's fence and epoch are looked at again, all before the engine is
+  // called. Refused with [ImportAccountClosing] when the binding is over and
+  // with [ImportUnknownBatch] for an id it did not list.
+  Future<ForegroundImport> _admit(String batchId) async {
+    final engine = _engine;
+    if (engine == null) throw StateError('No engine to act with.');
+    if (!_source._bound) throw const ImportAccountClosing();
+    if (!_source._listed.contains(batchId)) throw const ImportUnknownBatch();
+    final fenced = await _source.queue.isFenced();
+    if (fenced || !_source._bound) {
+      _source._end();
+      throw const ImportAccountClosing();
+    }
+    if (!_source._listed.contains(batchId)) throw const ImportUnknownBatch();
+    return engine;
+  }
 
   @override
   Future<void> cancel(String batchId) async {
-    final engine = _engine;
-    if (engine == null) throw StateError('No engine to cancel with.');
+    final engine = await _admit(batchId);
     await engine.cancel(batchId);
     // A batch the engine did not hold has no event of its own: read it again.
     _source._ask();
@@ -260,15 +342,13 @@ final class _Rows implements ImportRowSource {
 
   @override
   Future<void> resume(String batchId) async {
-    final engine = _engine;
-    if (engine == null) throw StateError('No engine to resume with.');
+    final engine = await _admit(batchId);
     await engine.resume(batchId);
   }
 
   @override
   Future<void> retryCleanup(String batchId) async {
-    final engine = _engine;
-    if (engine == null) throw StateError('No engine to clean up with.');
+    final engine = await _admit(batchId);
     await engine.retryCleanup(batchId: batchId);
   }
 }
