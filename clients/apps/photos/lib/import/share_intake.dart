@@ -452,10 +452,9 @@ final class ShareIntake {
 
   Future<PlatformCopy> _copy(int shareId, PlatformCall call) async {
     final index = int.parse(call.item.id.substring(1));
+    final heartbeat = _Heartbeat(call.touchLease);
     final beats = bridge.events.listen((event) {
-      if (event is CopyProgress && event.shareId == shareId) {
-        unawaited(_quietly(call.touchLease));
-      }
+      if (event is CopyProgress && event.shareId == shareId) heartbeat.beat();
     });
     try {
       final answer = await bridge.copyItem(
@@ -482,7 +481,11 @@ final class ShareIntake {
           throw PlatformCopyFailed('refused_$reason');
       }
     } finally {
+      // No new event, then the last lease write ended: nothing of this copy
+      // writes once it returned or threw, so the final lease write, a
+      // cancellation and the deletion of the batch never race one.
       await beats.cancel();
+      await heartbeat.drain();
     }
   }
 
@@ -513,5 +516,54 @@ final class ShareIntake {
     } on Object {
       // Best effort: the share is over either way.
     }
+  }
+}
+
+/// Keeps a batch's lease alive from a copy's progress events: at most one lease
+/// write at a time, however fast the events come, and the events that arrive
+/// while one runs are one follow-up (never a queue).
+///
+/// A failing lease write is dropped, as it always was: the heartbeat is best
+/// effort, and the copy's own final lease write, which is awaited and not
+/// dropped, still reports a batch that is gone. [drain] lets the write in
+/// flight and the follow-up end and takes no more events; it never throws, so a
+/// heartbeat can never mask the copy's own result or error.
+final class _Heartbeat {
+  _Heartbeat(this._touch);
+
+  final Future<void> Function() _touch;
+  bool _busy = false;
+  bool _again = false;
+  bool _stopped = false;
+  Future<void> _running = Future<void>.value();
+
+  void beat() {
+    if (_stopped) return;
+    if (_busy) {
+      _again = true;
+      return;
+    }
+    _busy = true;
+    _running = _run();
+  }
+
+  Future<void> _run() async {
+    try {
+      do {
+        _again = false;
+        try {
+          await _touch();
+        } on Object {
+          // Best effort: see the class.
+        }
+      } while (_again);
+    } finally {
+      _busy = false;
+    }
+  }
+
+  Future<void> drain() {
+    _stopped = true;
+    return _running;
   }
 }

@@ -454,10 +454,14 @@ final class StagingBatch {
 
   /// Rewrites the lease heartbeat; the app and the extension call it at least
   /// once a minute while they copy or upload.
-  Future<void> touchLease() => _writeAtomic(
-    _lease,
-    _area.now().toUtc().millisecondsSinceEpoch.toString(),
-  );
+  Future<void> touchLease() async {
+    await _area.atStep('lease');
+    await _writeAtomic(
+      _lease,
+      _area.now().toUtc().millisecondsSinceEpoch.toString(),
+    );
+    await _area.atStep('leased');
+  }
 
   /// When the lease was last refreshed. A directory with no readable lease
   /// counts from its manifest's creation time (for one with no manifest either,
@@ -638,7 +642,8 @@ final class StagingArea {
   final Directory _server;
 
   /// Runs before a deletion step ('list' before the account's directories are
-  /// read, 'delete' before each entry or batch is removed); tests pause here.
+  /// read, 'delete' before each entry or batch is removed) and around a lease
+  /// write ('lease' before it, 'leased' after it); tests pause here.
   @visibleForTesting
   Future<void> Function(String step)? onStep;
 
