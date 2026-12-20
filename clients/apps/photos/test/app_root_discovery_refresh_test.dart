@@ -12,6 +12,7 @@ import 'package:http/testing.dart';
 import 'package:jose_plus/jose.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:photos/app_root.dart';
+import 'package:photos/app_storage.dart';
 import 'package:photos/main.dart';
 import 'package:stube_core/stube_core.dart';
 
@@ -115,19 +116,37 @@ void main() {
     );
   });
 
-  Future<AppRootState> pump(WidgetTester tester) async {
+  Future<AppRootState> pump(
+    WidgetTester tester, {
+    Future<AppStorage> Function()? openStorage,
+  }) async {
     await real(tester, () => phone.seed());
     await tester.pumpWidget(
       StubeApp(
         httpClient: network(),
-        openStorage: phone.open,
+        openStorage: openStorage ?? phone.open,
         secrets: phone.secrets,
         lockTimeout: const Duration(milliseconds: 200),
         now: () => clock,
       ),
     );
-    await settle(tester);
-    return tester.state<AppRootState>(find.byType(AppRoot));
+    // `settle` gives up quietly after about two real seconds, which a slow start (opening the
+    // storage, restoring the account) can exceed; wait for what the tests rely on instead: the
+    // launch round was sent and, unless the test holds it back with [gate], has been answered.
+    AppRootState? root() => find.byType(AppRoot).evaluate().isEmpty
+        ? null
+        : tester.state<AppRootState>(find.byType(AppRoot));
+    await settleOrFail(
+      tester,
+      what: 'the launch discovery round',
+      done: () {
+        final discovery = root()?.discovery;
+        if (discovery == null || refreshes() == 0) return false;
+        return gate != null ||
+            discovery.snapshot.status != DiscoveryStatus.pending;
+      },
+    );
+    return root()!;
   }
 
   Future<void> foreground(WidgetTester tester) async {
@@ -184,6 +203,41 @@ void main() {
       expect(refreshes(), 2);
     },
   );
+
+  testWidgets('a_launch_round_held_back_is_pending_and_counted_once', (
+    tester,
+  ) async {
+    gate = Completer<void>();
+    final state = await pump(tester);
+
+    expect(refreshes(), 1);
+    expect(state.discovery!.snapshot.status, DiscoveryStatus.pending);
+    expect(state.discovery!.snapshot.generation, 1);
+
+    gate!.complete();
+    await settleOrFail(
+      tester,
+      what: 'the held launch round to be answered',
+      done: () => state.discovery!.snapshot.status == DiscoveryStatus.succeeded,
+    );
+    expect(refreshes(), 1, reason: 'answering it asks nothing more');
+  });
+
+  testWidgets('a_start_slower_than_settle_waits_is_waited_for', (tester) async {
+    final state = await pump(
+      tester,
+      openStorage: () async {
+        // Real time, as a slow device spends it: longer than `settle` is willing to wait.
+        await Zone.root.run(
+          () => Future<void>.delayed(const Duration(seconds: 3)),
+        );
+        return phone.open();
+      },
+    );
+
+    expect(refreshes(), 1);
+    expect(state.discovery!.snapshot.status, DiscoveryStatus.succeeded);
+  });
 
   testWidgets('no_listener_or_timer_survives_dispose', (tester) async {
     final state = await pump(tester);
