@@ -7,9 +7,6 @@ import 'package:stube_core/stube_core.dart'
         FilesAnswerMalformed,
         FilesBackupClient,
         FilesNode,
-        FilesPath,
-        ObjectSharing,
-        SharingAnswerMalformed,
         SharingClient,
         StubeProblem;
 import 'package:stube_core/upload.dart';
@@ -17,6 +14,7 @@ import 'package:unorm_dart/unorm_dart.dart' as unorm;
 
 import 'backup_ledger.dart';
 import 'backup_problem.dart';
+import 'folder_privacy.dart';
 import 'upload_pipeline.dart';
 
 const _nameConflict = 'urn:stube:problem:files:name-conflict';
@@ -107,7 +105,7 @@ final class FilesTarget implements BackupLinker {
   // clears it, so an instance that serves several runs asks again at the start of each, a
   // resumed one included, before it puts a file anywhere.
   String? _privateFolder;
-  String? _homeRoot;
+  late final _privacy = FolderPrivacy(files: files, sharing: sharing);
 
   @override
   Future<LinkResult> link(LinkRequest request) async {
@@ -316,48 +314,10 @@ final class FilesTarget implements BackupLinker {
   /// a step the account may not ask about (`backup-folder-unverified`).
   Future<void> _requirePrivate(String folder) async {
     if (_privateFolder == folder) return;
-    final FilesPath path;
     try {
-      path = await files.nodePath(folder);
-    } on StubeProblem catch (problem) {
-      if (problem.status == 404) throw const _Blocked('backup-folder-deleted');
-      if (problem.status == 403) {
-        throw const _Blocked('backup-folder-unverified');
-      }
-      rethrow;
-    } on FilesAnswerMalformed {
-      throw const _Blocked('backup-folder-unverified');
-    }
-    final String home;
-    try {
-      home = _homeRoot ??= await files.homeRoot();
-    } on StubeProblem catch (problem) {
-      if (problem.status == 403 || problem.status == 404) {
-        throw const _Blocked('backup-folder-unverified');
-      }
-      rethrow;
-    } on FilesAnswerMalformed {
-      throw const _Blocked('backup-folder-unverified');
-    }
-    // The chain has to reach the root of the account's own home space: a cut path, and a
-    // path that ends at the root of another space (shared, handed-over), say nothing about
-    // who can see what is above.
-    if (!path.startsAt(home) || path.items.last.kind != 'folder') {
-      throw const _Blocked('backup-folder-unverified');
-    }
-    for (final step in path.items) {
-      final ObjectSharing found;
-      try {
-        found = await sharing.of(step.id);
-      } on StubeProblem catch (problem) {
-        if (problem.status == 403 || problem.status == 404) {
-          throw const _Blocked('backup-folder-unverified');
-        }
-        rethrow;
-      } on SharingAnswerMalformed {
-        throw const _Blocked('backup-folder-unverified');
-      }
-      if (found.shared) throw const _Blocked('backup-folder-shared');
+      await _privacy.require(folder);
+    } on FolderNotPrivate catch (refused) {
+      throw _Blocked(refused.reason);
     }
     _privateFolder = folder;
   }
@@ -371,7 +331,7 @@ final class FilesTarget implements BackupLinker {
   /// that was lost is replayed rather than found taken.
   Future<DeviceFolderResult> ensureDeviceFolder() async {
     _privateFolder = null;
-    _homeRoot = null;
+    _privacy.forgetHome();
     try {
       final folder = await _folder();
       await _requirePrivate(folder);
@@ -396,7 +356,7 @@ final class FilesTarget implements BackupLinker {
     // A check is never answered from an earlier one: a share made since is seen, and so is a
     // home root that changed. Only the links of this run reuse what this check finds.
     _privateFolder = null;
-    _homeRoot = null;
+    _privacy.forgetHome();
     try {
       final known = (await _device()).rootFolderId;
       if (known == null) return const DeviceFolderDone();

@@ -529,6 +529,118 @@ void main() {
     },
   );
 
+  group('the children of a folder', () {
+    const photos = 'stube:files:folder:00000000-0000-4000-8000-000000000009';
+
+    test('one_page_is_asked_by_the_uuid_with_its_cursor_and_limit', () async {
+      answer = {
+        'items': [
+          _node(
+            id: _folder,
+            kind: 'folder',
+            name: "Anna's iPhone",
+            parent: photos,
+            blake3: null,
+          ),
+          _node(),
+        ],
+        'next_cursor': 'c2',
+        'state': 's1',
+      };
+
+      final page = await client().listChildren(
+        photos,
+        cursor: 'c1',
+        limit: 200,
+      );
+
+      expect(seen.single.method, 'GET');
+      expect(
+        seen.single.url.path,
+        '/api/files/v1/folders/00000000-0000-4000-8000-000000000009/children',
+      );
+      expect(seen.single.url.queryParameters, {'cursor': 'c1', 'limit': '200'});
+      expect(page.items.map((n) => (n.kind, n.name, n.parent)), [
+        ('folder', "Anna's iPhone", photos),
+        ('file', 'IMG_1.jpg', _folder),
+      ]);
+      expect(page.items.last.blake3, _hash);
+      expect(page.nextCursor, 'c2');
+    });
+
+    test('the_first_page_sends_no_cursor_and_the_last_has_none', () async {
+      answer = {'items': <Object?>[], 'next_cursor': null, 'state': 's1'};
+
+      final page = await client().listChildren(photos);
+
+      expect(seen.single.url.queryParameters, isEmpty);
+      expect(page.items, isEmpty);
+      expect(page.nextCursor, isNull);
+    });
+
+    test('an_id_that_is_not_a_files_id_is_refused_before_any_request', () {
+      expect(
+        () => client().listChildren('stube:photos:album:1'),
+        throwsArgumentError,
+      );
+      expect(seen, isEmpty);
+    });
+
+    for (final (label, body) in <(String, Object?)>[
+      ('not_an_object', <Object?>[]),
+      ('no_items', {'next_cursor': null}),
+      ('no_cursor_member', {'items': <Object?>[]}),
+      (
+        'no_cursor_member_with_items',
+        {
+          'items': [_node()],
+          'state': 's1',
+        },
+      ),
+      ('items_not_a_list', {'items': 'x', 'next_cursor': null}),
+      ('a_cursor_that_is_not_text', {'items': <Object?>[], 'next_cursor': 3}),
+      ('an_empty_cursor', {'items': <Object?>[], 'next_cursor': ''}),
+      (
+        'an_item_that_is_not_a_node',
+        {
+          'items': [
+            {'id': 'x'},
+          ],
+          'next_cursor': null,
+        },
+      ),
+    ]) {
+      test('a_page_that_is_${label}_is_malformed', () async {
+        answer = body;
+
+        await expectLater(
+          client().listChildren(photos),
+          throwsA(
+            isA<FilesAnswerMalformed>().having(
+              (e) => e.operation,
+              'operation',
+              'listChildren',
+            ),
+          ),
+        );
+      });
+    }
+
+    test('a_gone_folder_is_a_404_problem', () async {
+      status = 404;
+      answer = {
+        'type': 'urn:stube:problem:not-found',
+        'title': 't',
+        'status': 404,
+      };
+
+      await expectLater(
+        client().listChildren(photos),
+        throwsA(isA<StubeProblem>().having((p) => p.status, 'status', 404)),
+      );
+    });
+  });
+
   test('a_problem_keeps_its_type_and_extensions', () async {
     status = 409;
     answer = {
