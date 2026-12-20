@@ -82,6 +82,19 @@ final class ShareItem {
   final int copied;
 }
 
+/// Why a decision did not go through, in words the sheet can show: reasons and
+/// counts only, never a path, a name or an error text.
+final class ShareProblem {
+  /// [words] to show; [retry] says whether Add may be pressed again.
+  const ShareProblem(this.words, {this.retry = true});
+
+  /// What to tell the person.
+  final String words;
+
+  /// Whether the same share can be submitted again.
+  final bool retry;
+}
+
 /// What the person confirmed: the identity (server, account, household), where it goes, the acknowledgement of that
 /// destination (null for the library only) and the per-share mobile data choice.
 final class ShareConfirmation {
@@ -134,6 +147,8 @@ class ShareConfirmationSheet extends StatefulWidget {
     required this.onConfirm,
     required this.onDismiss,
     this.leftOut = const [],
+    this.busy = false,
+    this.problem,
     this.initial,
     this.now = DateTime.now,
     super.key,
@@ -153,6 +168,13 @@ class ShareConfirmationSheet extends StatefulWidget {
 
   /// Whether the current network may carry the upload (D10); false offers the opt-in.
   final bool networkAllowed;
+
+  /// Whether the owner is working on a decision: Add waits.
+  final bool busy;
+
+  /// Why the last decision did not go through; a new one lets Add be pressed
+  /// again when it says so.
+  final ShareProblem? problem;
 
   /// The identity selected first; the first of [accounts] when null or unknown.
   final ShareIdentity? initial;
@@ -209,6 +231,10 @@ class _ShareConfirmationSheetState extends State<ShareConfirmationSheet> {
   @override
   void didUpdateWidget(ShareConfirmationSheet old) {
     super.didUpdateWidget(old);
+    // A new answer that says the decision did not go through frees the sheet for
+    // another try; what the person chose stays.
+    final problem = widget.problem;
+    if (problem != null && !identical(problem, old.problem)) _done = false;
     final selected = _account;
     if (selected == null) return;
     for (final candidate in widget.accounts) {
@@ -241,6 +267,8 @@ class _ShareConfirmationSheetState extends State<ShareConfirmationSheet> {
 
   bool get _canConfirm =>
       !_done &&
+      !widget.busy &&
+      (widget.problem?.retry ?? true) &&
       _account != null &&
       _staged &&
       (_destination is! AlbumDestination || _acknowledged);
@@ -316,6 +344,16 @@ class _ShareConfirmationSheetState extends State<ShareConfirmationSheet> {
               ),
             ),
           ),
+          if (widget.busy)
+            const StubeLoading(label: 'Adding')
+          else if (widget.problem case final problem?)
+            Padding(
+              padding: EdgeInsets.symmetric(horizontal: tokens.space4),
+              child: Semantics(
+                liveRegion: true,
+                child: StubeMessageBlock.error(message: problem.words),
+              ),
+            ),
           Padding(
             padding: EdgeInsets.all(tokens.space4),
             child: Row(

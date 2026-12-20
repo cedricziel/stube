@@ -1,0 +1,294 @@
+import 'dart:async';
+
+import 'package:flutter/widgets.dart';
+
+import 'album_guard.dart' show AlbumList;
+import 'foreground_import.dart';
+import 'share_eligibility.dart';
+import 'share_sheet.dart';
+import 'staging_area.dart';
+
+/// Where the decision on one staged share is.
+enum DecisionState {
+  /// Nothing is decided: Add and Cancel are open (a refused or failed try
+  /// leaves it here, with a [ShareDecision.problem]).
+  ready,
+
+  /// Add is being checked, confirmed and adopted.
+  confirming,
+
+  /// Add took effect: the share is confirmed, whether adopted yet or not.
+  added,
+
+  /// Cancel is deleting the unconfirmed staging.
+  dismissing,
+
+  /// Cancel deleted the unconfirmed staging.
+  dismissed,
+
+  /// The share can take no decision any more (signed out, replaced, decided
+  /// elsewhere): nothing more is done for it.
+  ended,
+}
+
+/// What one call of [ShareDecision.confirm] or [ShareDecision.dismiss] did.
+enum DecisionOutcome {
+  /// The share is confirmed (adopted, parked or waiting to be adopted).
+  added,
+
+  /// Nothing was confirmed; the share stays staged and Add may be tried again.
+  refused,
+
+  /// Nothing was confirmed and nothing can be: the share is over.
+  ended,
+
+  /// The unconfirmed staging was deleted.
+  dismissed,
+
+  /// Nothing was deleted: the staging is not this share's unconfirmed copy.
+  kept,
+
+  /// The unconfirmed staging could not be deleted; Cancel may be tried again.
+  failed,
+
+  /// Another decision of this share is in flight: this call did nothing.
+  busy,
+
+  /// A decision of this share already took effect: this call did nothing.
+  closed,
+}
+
+/// The decisions the confirmation sheet makes for ONE staged share, bound to
+/// that share when it is made (task 4.3e).
+///
+/// The batch, the server and account, the household and the staging epoch all
+/// come from the [share]; none is read again from whatever account is current
+/// later. The person's Add goes to [ForegroundImport.submitDetailed] with
+/// choices carrying exactly that binding, so a sheet of an old share, of
+/// another account or of an earlier generation is refused by the gate and
+/// never redirected. Cancel goes to [ShareGate.discard], which deletes only
+/// this share's own unconfirmed copy.
+///
+/// Of Add and Cancel exactly one takes effect: the state moves before anything
+/// is awaited, a call made while another is in flight is [DecisionOutcome.busy]
+/// and one made after a terminal state is [DecisionOutcome.closed]; neither does
+/// anything. A refused or failed Add leaves the share staged and the sheet open
+/// ([ShareDecision.problem]); an Add that did land (confirmed, even when the
+/// adoption did not follow) is never run again, deleted or called a failure. The
+/// owner (the future route) closes the sheet on a terminal [state].
+///
+/// Nothing here constructs the engine or the gate: they are injected, and
+/// nothing in the shipped app builds a [ShareDecision] yet.
+final class ShareDecision extends ChangeNotifier {
+  /// Binds the decisions to [share], taken by [engine].
+  ShareDecision({required this.share, required this.engine})
+    : _identity = ShareIdentity(
+        scope: share.account.scope,
+        household: share.account.household,
+      );
+
+  /// The share the decisions are bound to.
+  final StagedShare share;
+
+  /// The engine that confirms and imports it.
+  final ForegroundImport engine;
+
+  final ShareIdentity _identity;
+  DecisionState _state = DecisionState.ready;
+  ShareProblem? _problem;
+  Submission? _submission;
+
+  /// Where the decision is.
+  DecisionState get state => _state;
+
+  /// Whether Add is being worked on.
+  bool get busy => _state == DecisionState.confirming;
+
+  /// Why the last try did not go through, in words; null when none did.
+  ShareProblem? get problem => _problem;
+
+  /// How the engine took the share; null until it did, and when it confirmed it
+  /// but the adoption has not happened (a restart's `resumePending` does it).
+  Submission? get submission => _submission;
+
+  ShareGate get _gate => engine.intake.gate;
+
+  void _move(DecisionState to, {ShareProblem? problem, Submission? taken}) {
+    _state = to;
+    _problem = problem;
+    _submission = taken ?? _submission;
+    notifyListeners();
+  }
+
+  /// The person pressed Add with [confirmation].
+  Future<DecisionOutcome> confirm(ShareConfirmation confirmation) async {
+    final early = _earlyOutcome();
+    if (early != null) return early;
+    _move(DecisionState.confirming);
+    if (confirmation.identity != _identity) {
+      return _refuse(Ineligible.choiceStale);
+    }
+    final destination = confirmation.destination;
+    final choices = ConfirmedChoices(
+      scope: share.account.scope,
+      batchId: share.batchId,
+      householdId: share.account.household,
+      epoch: share.epoch,
+      albumId: destination.albumId,
+      albumRole: destination.albumRole,
+      ack: confirmation.ack,
+      cellular: confirmation.cellular,
+    );
+    final SubmitResult result;
+    try {
+      result = await engine.submitDetailed(share, choices: choices);
+    } on Object {
+      // Whatever it was, the share may have been confirmed before it threw.
+      return await _confirmed()
+          ? _added(null)
+          : _refuse(Ineligible.unavailable);
+    }
+    final decided = result.confirmation;
+    if (decided is Confirmed) {
+      final taken = result.submission;
+      return _added(taken == Submission.refused ? null : taken);
+    }
+    if (decided is ConfirmRefused &&
+        !decided.deleted &&
+        _again.contains(decided.reason)) {
+      return _refuse(decided.reason);
+    }
+    return _end(
+      decided is ConfirmRefused ? decided.reason : Ineligible.signedOut,
+      DecisionOutcome.ended,
+    );
+  }
+
+  /// The person pressed Cancel or closed the route.
+  Future<DecisionOutcome> dismiss() async {
+    final early = _earlyOutcome();
+    if (early != null) return early;
+    _move(DecisionState.dismissing);
+    DiscardOutcome outcome;
+    try {
+      outcome = await _gate.discard(share);
+    } on Object {
+      outcome = const DiscardFailed();
+    }
+    switch (outcome) {
+      case Discarded():
+        _move(DecisionState.dismissed);
+        return DecisionOutcome.dismissed;
+      case DiscardRefused(:final reason):
+        return _end(reason, DecisionOutcome.kept);
+      case DiscardFailed():
+        _move(
+          DecisionState.ready,
+          problem: const ShareProblem(
+            "Couldn't remove the copies right now. Try again.",
+          ),
+        );
+        return DecisionOutcome.failed;
+    }
+  }
+
+  /// [ShareConfirmationSheet.onConfirm].
+  void onConfirm(ShareConfirmation confirmation) =>
+      unawaited(confirm(confirmation));
+
+  /// [ShareConfirmationSheet.onDismiss].
+  Future<void> onDismiss() async {
+    await dismiss();
+  }
+
+  /// The confirmation sheet wired to this controller: Add and Cancel go to it
+  /// and its busy and problem states come from it.
+  Widget sheet({
+    required List<ShareAccount> accounts,
+    required AlbumList Function(ShareAccount account) albumsFor,
+    required List<ShareItem> items,
+    required bool networkAllowed,
+    List<String> leftOut = const [],
+    ShareIdentity? initial,
+    DateTime Function() now = DateTime.now,
+  }) => ListenableBuilder(
+    listenable: this,
+    builder: (context, _) => ShareConfirmationSheet(
+      accounts: accounts,
+      albumsFor: albumsFor,
+      items: items,
+      leftOut: leftOut,
+      networkAllowed: networkAllowed,
+      initial: initial,
+      busy: busy,
+      problem: problem,
+      now: now,
+      onConfirm: onConfirm,
+      onDismiss: onDismiss,
+    ),
+  );
+
+  DecisionOutcome? _earlyOutcome() => switch (_state) {
+    DecisionState.confirming ||
+    DecisionState.dismissing => DecisionOutcome.busy,
+    DecisionState.added ||
+    DecisionState.dismissed ||
+    DecisionState.ended => DecisionOutcome.closed,
+    DecisionState.ready => null,
+  };
+
+  // The refusals a person can answer by choosing again; the rest end the share.
+  static const _again = {
+    Ineligible.choiceInvalid,
+    Ineligible.choiceStale,
+    Ineligible.unavailable,
+  };
+
+  DecisionOutcome _added(Submission? taken) {
+    _move(DecisionState.added, taken: taken);
+    return DecisionOutcome.added;
+  }
+
+  DecisionOutcome _refuse(Ineligible reason) {
+    _move(DecisionState.ready, problem: ShareProblem(_words(reason)));
+    return DecisionOutcome.refused;
+  }
+
+  DecisionOutcome _end(Ineligible reason, DecisionOutcome outcome) {
+    _move(
+      DecisionState.ended,
+      problem: ShareProblem(_words(reason), retry: false),
+    );
+    return outcome;
+  }
+
+  // Whether this very share is confirmed on disk, read after an error.
+  Future<bool> _confirmed() async {
+    try {
+      final staged = await engine.area.batch(share.batchId);
+      final manifest = staged?.manifest;
+      return manifest != null &&
+          manifest.createdAt == share.result.createdAt &&
+          (manifest.phase == StagingPhase.confirmed ||
+              manifest.phase == StagingPhase.adopted);
+    } on Object {
+      return false;
+    }
+  }
+
+  static String _words(Ineligible reason) => switch (reason) {
+    Ineligible.choiceInvalid =>
+      "That choice can't be used. Check it and try again.",
+    Ineligible.choiceStale =>
+      'This was staged for another account. Choose that account to add it.',
+    Ineligible.unavailable => "Couldn't add this right now. Try again.",
+    Ineligible.alreadyDecided => 'This share was already added.',
+    Ineligible.signedOut ||
+    Ineligible.householdChanged ||
+    Ineligible.generationChanged ||
+    Ineligible.noAccount ||
+    Ineligible.noHousehold =>
+      'This account is not signed in here any more. Nothing was added.',
+    _ => "This share can't be added any more.",
+  };
+}
