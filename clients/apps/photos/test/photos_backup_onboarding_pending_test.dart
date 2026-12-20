@@ -33,6 +33,12 @@ final _skip = find.byKey(const ValueKey('photos-backup-onboarding-skip'));
 final _startAgain = find.byKey(
   const ValueKey('photos-backup-onboarding-start-again'),
 );
+final _changedAgain = find.byKey(
+  const ValueKey('photos-backup-onboarding-changed-again'),
+);
+final _changedLeave = find.byKey(
+  const ValueKey('photos-backup-onboarding-changed-leave'),
+);
 final _name = find.byKey(const ValueKey('photos-backup-setup-name'));
 
 void main() {
@@ -47,7 +53,8 @@ void main() {
   PhotosBackupOnboardingPorts? replaced;
   Completer<void>? readGate;
   Completer<void>? householdGate;
-  var householdAsks = 0;
+  late PhotosBackupPendingPorts pendingPorts;
+  var readAsks = 0;
 
   Widget flow() => MaterialApp(
     theme: StubeTheme.light(),
@@ -103,6 +110,28 @@ void main() {
   }
 
   /// The same ports under another signed-in session.
+  /// The same ports and the same session, with the pending ports present or not.
+  void rebuild({required bool pending}) {
+    final ports = fake.ports;
+    final c = ports.continuing!;
+    replaced = PhotosBackupOnboardingPorts(
+      continuing: PhotosBackupContinuePorts(
+        session: c.session,
+        find: c.find,
+        prepareContinue: c.prepareContinue,
+        startContinue: c.startContinue,
+        pending: pending ? pendingPorts : null,
+      ),
+      readAccess: ports.readAccess,
+      requestAccess: ports.requestAccess,
+      showSettings: ports.showSettings,
+      countItems: ports.countItems,
+      suggestedDeviceName: ports.suggestedDeviceName,
+      registerDevice: ports.registerDevice,
+      startFirstRun: ports.startFirstRun,
+    );
+  }
+
   void swapSession({bool withPending = true}) {
     final ports = fake.ports;
     final c = ports.continuing!;
@@ -136,21 +165,22 @@ void main() {
     replaced = null;
     readGate = null;
     householdGate = null;
-    householdAsks = 0;
+    readAsks = 0;
     anna = f.folder('Anna');
-    fake.pending = PhotosBackupPendingPorts(
+    pendingPorts = PhotosBackupPendingPorts(
       read: (scope) async {
+        readAsks++;
         final read = await readPendingContinue(f.durable, scope);
         await readGate?.future;
         return read;
       },
       currentHousehold: () async {
-        householdAsks++;
         await householdGate?.future;
         return household;
       },
       isCurrent: () => current,
     );
+    fake.pending = pendingPorts;
   });
 
   group('after a restart with a saved pending Continue', () {
@@ -485,7 +515,7 @@ void main() {
       await open(tester);
       await confirmSaved(LibraryAccess.full);
       expect(_start, findsOneWidget);
-      householdAsks = 0;
+      readAsks = 0;
     }
 
     testWidgets('a session that stopped being current', (tester) async {
@@ -594,7 +624,6 @@ void main() {
       await settle();
 
       expect(finished, [BackupOnboardingOutcome.continuePending]);
-      expect(householdAsks, 0, reason: 'dropped before the household is asked');
       expect(fake.prepares, isEmpty);
     });
 
@@ -613,11 +642,6 @@ void main() {
       gate.complete();
       await settle();
 
-      expect(
-        householdAsks,
-        1,
-        reason: 'only the restarted view asks, not the dropped launch',
-      );
       expect(fake.prepares, isEmpty);
       expect(finished, isEmpty);
     });
@@ -634,7 +658,6 @@ void main() {
       gate.complete();
       await settle();
 
-      expect(householdAsks, 0, reason: 'dropped before the household is asked');
       expect(fake.prepares, isEmpty);
       expect(finished, isEmpty);
     });
@@ -654,6 +677,11 @@ void main() {
       await settle();
 
       expect(finished, [BackupOnboardingOutcome.continuePending]);
+      expect(
+        readAsks,
+        0,
+        reason: 'the saved setup is read last, at the handoff',
+      );
       expect(fake.prepares, isEmpty);
     });
 
@@ -846,6 +874,325 @@ void main() {
         find.textContaining('cannot be continued right now'),
         findsOneWidget,
       );
+    });
+  });
+
+  group('the pending ports can come and go under the same session', () {
+    testWidgets('removed while the saved setup is on screen: the ordinary '
+        'flow, nothing dereferenced', (tester) async {
+      t = tester;
+      await prep();
+      await open(tester);
+      expect(_confirmSaved, findsOneWidget);
+
+      rebuild(pending: false);
+      await tester.pumpWidget(flow());
+      await settle();
+
+      expect(_confirmSaved, findsNothing);
+      expect(fake.reads, hasLength(1));
+      fake.reads.single.complete(access(LibraryAccess.full));
+      await settle();
+      expect(fake.calls, ['read', 'find']);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('removed while the saved setup is being read: the old answer '
+        'moves nothing', (tester) async {
+      t = tester;
+      await prep();
+      final gate = readGate = Completer<void>();
+      await open(tester);
+
+      rebuild(pending: false);
+      await tester.pumpWidget(flow());
+      await settle();
+      readGate = null;
+      gate.complete();
+      await settle();
+
+      expect(_confirmSaved, findsNothing);
+      expect(fake.reads, hasLength(1), reason: 'the ordinary read, once');
+      expect(fake.prepares, isEmpty);
+      expect(finished, isEmpty);
+    });
+
+    testWidgets('removed at the consent: no consent is left behind', (
+      tester,
+    ) async {
+      t = tester;
+      await prep();
+      await open(tester);
+      await confirmSaved(LibraryAccess.full);
+      expect(_start, findsOneWidget);
+
+      rebuild(pending: false);
+      await tester.pumpWidget(flow());
+      await settle();
+      expect(_start, findsNothing);
+      fake.reads.last.complete(access(LibraryAccess.full));
+      await settle();
+
+      expect(_start, findsNothing);
+      expect(fake.prepares, isEmpty);
+    });
+
+    testWidgets('added while the ordinary access read is out: recovery comes '
+        'first and the old answer is dropped', (tester) async {
+      t = tester;
+      await prep();
+      fake.pending = null;
+      await open(tester);
+      expect(fake.reads, hasLength(1));
+
+      rebuild(pending: true);
+      await tester.pumpWidget(flow());
+      await settle();
+      fake.reads.first.complete(access(LibraryAccess.full));
+      await settle();
+
+      expect(_confirmSaved, findsOneWidget);
+      expect(fake.calls, ['read'], reason: 'no discovery from the old answer');
+    });
+  });
+
+  group('our own preparation rewrites the saved setup', () {
+    Future<void> prepareAndBroaden(WidgetTester tester) async {
+      await prep(since: DateTime(2026, 2, 3));
+      await open(tester);
+      await confirmSaved(LibraryAccess.limited, selected: 2);
+      await tester.tap(_start);
+      await settle();
+      // The real registration binds the saved folder again, stamping a later confirmation.
+      f.advanceClock();
+      await t.runAsync(
+        () => f.prepareContinue(anna, since: DateTime(2026, 2, 3)),
+      );
+      fake.prepareReplies.single.complete();
+      await settle();
+      fake.continueStartReplies.single.completeError(
+        OnboardingAccessBroadened(access(LibraryAccess.full)),
+      );
+      await settle();
+      expect(_start, findsOneWidget, reason: 'consent again, explicitly');
+    }
+
+    testWidgets('an explicit new consent launches once with the new grant', (
+      tester,
+    ) async {
+      t = tester;
+      await prepareAndBroaden(tester);
+      f.advanceClock();
+      await t.runAsync(
+        () => f.prepareContinue(anna, since: DateTime(2026, 2, 3)),
+      );
+
+      await tester.tap(_start);
+      await settle();
+
+      expect(_confirmSaved, findsNothing, reason: 'not refused as changed');
+      expect(fake.prepares, hasLength(2));
+      expect(fake.prepares.last.access.media, LibraryAccess.full);
+      expect(fake.prepares.last.folder.id, anna.id);
+      expect(fake.prepares.last.choice.since, DateTime(2026, 2, 3));
+      fake.prepareReplies.last.complete();
+      await settle();
+      expect(fake.continueStarts, hasLength(2));
+      fake.continueStartReplies.last.complete();
+      await settle();
+      expect(finished, [BackupOnboardingOutcome.continueStarted]);
+      expect(fake.continueStarts, hasLength(2));
+    });
+
+    testWidgets('the rewrite is accepted without another rewrite too', (
+      tester,
+    ) async {
+      t = tester;
+      await prepareAndBroaden(tester);
+
+      await tester.tap(_start);
+      await settle();
+
+      expect(_confirmSaved, findsNothing);
+      expect(fake.prepares, hasLength(2));
+    });
+
+    testWidgets('an unrelated replacement after it is still refused', (
+      tester,
+    ) async {
+      t = tester;
+      await prepareAndBroaden(tester);
+      final other = f.folder('Anna');
+      f.rewrite((json) => json['continueFolderId'] = other.id);
+
+      await tester.tap(_start);
+      await settle();
+
+      expect(fake.prepares, hasLength(1));
+      expect(find.text(other.id), findsOneWidget);
+    });
+
+    testWidgets('a changed policy after it is still refused', (tester) async {
+      t = tester;
+      await prepareAndBroaden(tester);
+      f.rewrite((json) {
+        final policy = Map<String, Object?>.of(
+          json['policy']! as Map<String, Object?>,
+        );
+        policy['onlyWhileCharging'] = true;
+        json['policy'] = policy;
+      });
+
+      await tester.tap(_start);
+      await settle();
+
+      expect(fake.prepares, hasLength(1));
+      expect(find.text('Only while charging: yes'), findsOneWidget);
+    });
+
+    testWidgets('an earlier confirmation time is not a rewrite of ours', (
+      tester,
+    ) async {
+      t = tester;
+      await prepareAndBroaden(tester);
+      f.rewrite((json) => json['confirmedAt'] = 1000);
+
+      await tester.tap(_start);
+      await settle();
+
+      expect(fake.prepares, hasLength(1));
+    });
+
+    testWidgets('a rewrite by someone else before any of ours is refused', (
+      tester,
+    ) async {
+      t = tester;
+      await prep(since: DateTime(2026, 2, 3));
+      await open(tester);
+      await confirmSaved(LibraryAccess.full);
+      f.advanceClock();
+      await t.runAsync(
+        () => f.prepareContinue(anna, since: DateTime(2026, 2, 3)),
+      );
+
+      await tester.tap(_start);
+      await settle();
+
+      expect(fake.prepares, isEmpty);
+      expect(_confirmSaved, findsOneWidget, reason: 'shown again to confirm');
+    });
+  });
+
+  group('the saved setup is read last, at the handoff', () {
+    Future<void> atConsent(WidgetTester tester) async {
+      await prep(since: DateTime(2026, 2, 3));
+      await open(tester);
+      await confirmSaved(LibraryAccess.full);
+      readAsks = 0;
+    }
+
+    testWidgets('a policy replaced while the household is being asked is '
+        'neither started nor overwritten', (tester) async {
+      t = tester;
+      await atConsent(tester);
+      final gate = householdGate = Completer<void>();
+
+      await tester.tap(_start);
+      await settle();
+      f.rewrite((json) {
+        final policy = Map<String, Object?>.of(
+          json['policy']! as Map<String, Object?>,
+        );
+        policy['onlyWhileCharging'] = true;
+        json['policy'] = policy;
+      });
+      final replaced = f.record;
+      householdGate = null;
+      gate.complete();
+      await settle();
+
+      expect(fake.prepares, isEmpty);
+      expect(fake.continueStarts, isEmpty);
+      expect(f.record, replaced);
+      expect(find.text('Only while charging: yes'), findsOneWidget);
+      expect(_confirmSaved, findsOneWidget);
+    });
+
+    testWidgets('a record removed while the household is being asked is told '
+        'and never the ordinary onboarding', (tester) async {
+      t = tester;
+      await atConsent(tester);
+      final gate = householdGate = Completer<void>();
+
+      await tester.tap(_start);
+      await settle();
+      f.setupFile.deleteSync();
+      householdGate = null;
+      gate.complete();
+      await settle();
+
+      expect(find.textContaining('not there any more'), findsOneWidget);
+      expect(_changedLeave, findsOneWidget);
+      expect(_name, findsNothing);
+      expect(fake.calls, ['read'], reason: 'no second read, no discovery');
+      expect(fake.prepares, isEmpty);
+      expect(finished, isEmpty);
+
+      await tester.tap(_changedLeave);
+      await settle();
+      expect(finished, [BackupOnboardingOutcome.skipped]);
+    });
+
+    testWidgets('looking again still never becomes the ordinary onboarding', (
+      tester,
+    ) async {
+      t = tester;
+      await atConsent(tester);
+      f.setupFile.deleteSync();
+      await tester.tap(_start);
+      await settle();
+      expect(_changedAgain, findsOneWidget);
+
+      await tester.tap(_changedAgain);
+      await settle();
+
+      expect(find.textContaining('not there any more'), findsOneWidget);
+      expect(fake.calls, ['read']);
+      expect(_name, findsNothing);
+    });
+
+    testWidgets('looking again finds the setup if it is back', (tester) async {
+      t = tester;
+      await atConsent(tester);
+      final saved = f.record;
+      f.setupFile.deleteSync();
+      await tester.tap(_start);
+      await settle();
+      f.setupFile.writeAsStringSync(saved);
+
+      await tester.tap(_changedAgain);
+      await settle();
+
+      expect(_confirmSaved, findsOneWidget);
+    });
+
+    testWidgets('a record finished while the household is being asked', (
+      tester,
+    ) async {
+      t = tester;
+      await atConsent(tester);
+      final gate = householdGate = Completer<void>();
+
+      await tester.tap(_start);
+      await settle();
+      f.rewrite((json) => json['state'] = 'complete');
+      householdGate = null;
+      gate.complete();
+      await settle();
+
+      expect(find.textContaining('not there any more'), findsOneWidget);
+      expect(fake.prepares, isEmpty);
+      expect(fake.calls, ['read']);
     });
   });
 }

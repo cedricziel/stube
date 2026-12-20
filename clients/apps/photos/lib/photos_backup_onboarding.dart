@@ -290,8 +290,17 @@ final class _Reading extends _Step {
 /// A saved, pending Continue is being looked for, shown or (after a refusal) shown again with
 /// [notice].
 final class _Pending extends _Step {
-  const _Pending({this.notice});
+  const _Pending({this.notice, this.afterRefusal = false});
   final String? notice;
+
+  /// The person was already resuming and the saved setup was refused: should nothing be pending
+  /// any more, that is said, and the ordinary onboarding does not take its place.
+  final bool afterRefusal;
+}
+
+/// A setup the person was resuming is gone or finished: nothing was started.
+final class _Changed extends _Step {
+  const _Changed();
 }
 
 final class _ReadFailed extends _Step {
@@ -366,6 +375,10 @@ class _PhotosBackupOnboardingState extends State<PhotosBackupOnboarding> {
   /// setup, never the choice or the form.
   PendingContinueConfirmation? _resuming;
 
+  /// The existing prepare ran for [_resuming] and rewrote the saved setup with a later
+  /// confirmation time: that rewrite is ours and is not a change.
+  var _prepared = false;
+
   @override
   void initState() {
     super.initState();
@@ -376,6 +389,7 @@ class _PhotosBackupOnboardingState extends State<PhotosBackupOnboarding> {
   /// access.
   void _begin() {
     _resuming = null;
+    _prepared = false;
     if (widget.ports.continuing?.pending != null) {
       _epoch++;
       _step = const _Pending();
@@ -388,7 +402,9 @@ class _PhotosBackupOnboardingState extends State<PhotosBackupOnboarding> {
   void didUpdateWidget(PhotosBackupOnboarding old) {
     super.didUpdateWidget(old);
     if (old.scope != widget.scope ||
-        old.ports.continuing?.session != widget.ports.continuing?.session) {
+        old.ports.continuing?.session != widget.ports.continuing?.session ||
+        (old.ports.continuing?.pending == null) !=
+            (widget.ports.continuing?.pending == null)) {
       _finished = false;
       _begin();
     }
@@ -606,6 +622,7 @@ class _PhotosBackupOnboardingState extends State<PhotosBackupOnboarding> {
       return;
     }
     if (!mounted || epoch != _epoch) return;
+    if (resumed) _prepared = true;
     if (continuing.startContinue == null) {
       _finish(BackupOnboardingOutcome.continuePending);
       return;
@@ -656,8 +673,22 @@ class _PhotosBackupOnboardingState extends State<PhotosBackupOnboarding> {
 
   /// Nothing is pending after all (no saved setup, or a finished one): the ordinary flow.
   void _pendingNothing() {
-    if (_finished || _step is! _Pending) return;
+    final step = _step;
+    if (_finished || step is! _Pending) return;
+    if (step.afterRefusal) {
+      setState(() => _step = const _Changed());
+      return;
+    }
     setState(_read);
+  }
+
+  /// Looks for the saved setup again after it was told gone; still never the ordinary flow.
+  void _lookAgain() {
+    if (_finished || _step is! _Changed) return;
+    setState(() {
+      _formGeneration++;
+      _step = const _Pending(afterRefusal: true);
+    });
   }
 
   /// The person confirmed the saved setup after the restart: the library access is read fresh
@@ -675,8 +706,10 @@ class _PhotosBackupOnboardingState extends State<PhotosBackupOnboarding> {
   void _resumeRefused() {
     setState(() {
       _resuming = null;
+      _prepared = false;
       _formGeneration++;
       _step = const _Pending(
+        afterRefusal: true,
         notice:
             'Your saved backup changed or could not be checked while you were '
             'deciding, so nothing was started. Please look at it again.',
@@ -697,18 +730,8 @@ class _PhotosBackupOnboardingState extends State<PhotosBackupOnboarding> {
     if (confirmed == null || pending == null) return;
     if (_step is! _Access) return;
     final epoch = _epoch;
-    PendingContinueRead saved;
-    try {
-      saved = await pending.read(widget.scope);
-    } on Object {
-      saved = const PendingContinueUnreadable();
-    }
-    if (!_resumeStill(epoch)) return;
-    if (!pending.isCurrent() ||
-        saved is! PendingContinueFound ||
-        !saved.setup.matches(confirmed.setup)) {
-      return _resumeRefused();
-    }
+    // The household first, the saved setup last: whatever is slow is behind us when the record
+    // is looked at, so it is looked at as close to the handoff as the ports allow.
     String? household;
     try {
       household = await pending.currentHousehold();
@@ -718,10 +741,31 @@ class _PhotosBackupOnboardingState extends State<PhotosBackupOnboarding> {
     if (!_resumeStill(epoch)) return;
     // The saved household is never blank (the saved setup was read as one), so an unknown or
     // blank answer is a mismatch too.
-    if (!pending.isCurrent() || household != confirmed.household) {
+    if (household != confirmed.household) return _resumeRefused();
+    PendingContinueRead saved;
+    try {
+      saved = await pending.read(widget.scope);
+    } on Object {
+      saved = const PendingContinueUnreadable();
+    }
+    if (!_resumeStill(epoch)) return;
+    if (!pending.isCurrent() || saved is! PendingContinueFound) {
       return _resumeRefused();
     }
-    await _submitContinue(confirmed.folder, confirmed.choice, access);
+    final setup = saved.setup;
+    var consent = confirmed;
+    if (!setup.matches(confirmed.setup)) {
+      // Only our own earlier preparation rewrites it, with a later confirmation time.
+      if (!_prepared || !isRepreparedSetup(confirmed.setup, setup)) {
+        return _resumeRefused();
+      }
+      consent = PendingContinueConfirmation(
+        scope: confirmed.scope,
+        setup: setup,
+      );
+      _resuming = consent;
+    }
+    await _submitContinue(consent.folder, consent.choice, access);
   }
 
   void _startContinueAgain() {
@@ -816,6 +860,23 @@ class _PhotosBackupOnboardingState extends State<PhotosBackupOnboarding> {
       onNothing: _pendingNothing,
       notice: notice,
       now: widget.now,
+    ),
+    _Changed() => _Choice(
+      body: const StubeMessageBlock.error(
+        message:
+            'Your saved backup is not there any more or was already '
+            'finished, so nothing was started.',
+      ),
+      primary: (
+        'photos-backup-onboarding-changed-again',
+        'Look again',
+        _lookAgain,
+      ),
+      exit: (
+        'photos-backup-onboarding-changed-leave',
+        'Leave',
+        () => _finish(BackupOnboardingOutcome.skipped),
+      ),
     ),
     _Reading() => const StubeLoading(label: 'Checking access to your photos'),
     _ReadFailed() => _Choice(

@@ -52,3 +52,22 @@ Future<PendingContinueRead> readPendingContinue(
   }
   return PendingContinueFound(setup);
 }
+
+/// Whether [later] is [earlier] prepared again by the registration: the same Continue in
+/// every field (device, household, policy, start day, folder id and name) except the
+/// confirmation time, which a resumed preparation stamps anew and never earlier. Anything else is
+/// another record.
+bool isRepreparedSetup(BackupSetup earlier, BackupSetup later) =>
+    !later.confirmedAt.isBefore(earlier.confirmedAt) &&
+    earlier.matches(
+      BackupSetup(
+        state: later.state,
+        deviceId: later.deviceId,
+        deviceName: later.deviceName,
+        household: later.household,
+        policy: later.policy,
+        since: later.since,
+        confirmedAt: earlier.confirmedAt,
+        continueFolder: later.continueFolder,
+      ),
+    );

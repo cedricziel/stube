@@ -7,6 +7,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:photos/backup/account_scope.dart';
 import 'package:photos/backup/backup_policy.dart';
 import 'package:photos/backup/backup_registration.dart';
+import 'package:photos/backup/existing_device_folders.dart';
 import 'package:photos/backup/pending_continue.dart';
 
 import 'support/pending_continue_fixture.dart';
@@ -149,5 +150,100 @@ void main() {
       await readPendingContinue(f.durable, f.scope),
       isA<PendingContinueUnreadable>(),
     );
+  });
+
+  group('a pending Continue prepared again', () {
+    Future<(BackupSetup, BackupSetup)> rewritten(
+      PendingContinueFixture f,
+      ExistingDeviceFolder folder,
+    ) async {
+      await f.prepareContinue(folder, since: DateTime(2026, 2, 3));
+      final before = await readPendingContinue(f.durable, f.scope);
+      f.advanceClock();
+      await f.prepareContinue(folder, since: DateTime(2026, 2, 3));
+      final after = await readPendingContinue(f.durable, f.scope);
+      return (
+        (before as PendingContinueFound).setup,
+        (after as PendingContinueFound).setup,
+      );
+    }
+
+    test(
+      'only the confirmation time moves and it is the same Continue',
+      () async {
+        final f = await fixtureForTest();
+        final (before, after) = await rewritten(f, f.folder('Anna'));
+
+        expect(before.matches(after), isFalse);
+        expect(isRepreparedSetup(before, after), isTrue);
+        expect(isRepreparedSetup(before, before), isTrue);
+      },
+    );
+
+    test('an earlier confirmation time is not a rewrite', () async {
+      final f = await fixtureForTest();
+      final (before, after) = await rewritten(f, f.folder('Anna'));
+
+      expect(isRepreparedSetup(after, before), isFalse);
+    });
+
+    for (final (name, change)
+        in <(String, void Function(Map<String, Object?>))>[
+          ('start day', (json) => json['since'] = null),
+          ('device', (json) => json['deviceId'] = 'dev-9'),
+          (
+            'household',
+            (json) => json['household'] = 'stube:core:household:other',
+          ),
+          (
+            'policy',
+            (json) {
+              final policy = Map<String, Object?>.of(
+                json['policy']! as Map<String, Object?>,
+              );
+              policy['includeVideos'] = false;
+              json['policy'] = policy;
+            },
+          ),
+        ]) {
+      test('another $name is not', () async {
+        final f = await fixtureForTest();
+        final (before, _) = await rewritten(f, f.folder('Anna'));
+        f.rewrite(change);
+
+        final read = await readPendingContinue(f.durable, f.scope);
+
+        expect(read, isA<PendingContinueFound>());
+        expect(
+          isRepreparedSetup(before, (read as PendingContinueFound).setup),
+          isFalse,
+        );
+      });
+    }
+
+    test('another folder is not', () async {
+      final f = await fixtureForTest();
+      final (before, _) = await rewritten(f, f.folder('Anna'));
+      final other = f.folder('Anna');
+      f.rewrite((json) => json['continueFolderId'] = other.id);
+
+      final read = await readPendingContinue(f.durable, f.scope);
+
+      expect(
+        isRepreparedSetup(before, (read as PendingContinueFound).setup),
+        isFalse,
+      );
+    });
+
+    test('a finished record is not', () async {
+      final f = await fixtureForTest();
+      final (before, _) = await rewritten(f, f.folder('Anna'));
+      f.rewrite((json) => json['state'] = 'complete');
+      final read = await readPendingContinue(f.durable, f.scope);
+
+      expect(read, isA<NoPendingContinue>());
+      final finished = readBackupSetup(f.durable, f.scope);
+      expect(isRepreparedSetup(before, (await finished)!), isFalse);
+    });
   });
 }
