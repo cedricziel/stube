@@ -165,7 +165,7 @@ To find a photo by name, choose **Search** in Photos, type part of the name and 
 
 Hub reads Photos the first time you open its tab, for the account and household you are signed in to. If you switch household or sign out, the library disappears at once and nothing it was still loading shows up.
 
-To send a photo to another app, open it and choose **Send copy**. The original can include where and when you took it. For supported JPEGs, turn on **Remove metadata** to leave that information out. If Hub cannot remove it, nothing is shared. Choose **Cancel** to go back without downloading the original, or confirm and pick a destination in your phone’s share sheet. This sends a file and grants no access to the rest of the library.
+To send a photo to another app, open it and choose **Send copy**. Choose **Preview** for a screen-sized copy or keep **Original** for the full file. Both may include metadata such as where and when you took the photo. For supported JPEGs, choose **Original** and turn on **Remove metadata** to leave that information out. If Hub cannot remove it, nothing is shared. Choose **Cancel** to go back without downloading the original, or confirm and pick a destination in your phone’s share sheet. This sends a file and grants no access to the rest of the library.
 
 To save a photo to your device’s library, use **Save to device** in the standalone Stube Photos app.
 
