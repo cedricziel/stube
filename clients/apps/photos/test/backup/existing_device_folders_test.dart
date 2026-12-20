@@ -92,6 +92,24 @@ void main() {
       expect((await found()).folders, isEmpty);
     });
 
+    test(
+      'a_private_home_without_photos_was_checked_before_it_says_none',
+      () async {
+        final result = await found();
+
+        expect(result.folders, isEmpty);
+        expect(
+          server.seen.where(
+            (r) =>
+                r.path.startsWith('/api/v1/share') &&
+                r.query['object'] == server.root.id,
+          ),
+          hasLength(2),
+          reason: 'shares and public links of the home root were read',
+        );
+      },
+    );
+
     test('an_empty_photos_folder', () async {
       photos();
       expect((await found()).folders, isEmpty);
@@ -131,6 +149,41 @@ void main() {
     // `photos` is the one `ensure` finds, so it is the one that holds the devices.
     server.addFolder("Anna's iPhone", parent: server.folderAt('photos')!.id);
     expect(names(await found()), isNotEmpty);
+  });
+
+  group('a home without Photos is only none if it is private', () {
+    test('a_share_on_the_home_root_is_shared_not_none', () async {
+      server.grants.add(server.root.id);
+
+      expect(await unknown(), DeviceFoldersProblem.shared);
+    });
+
+    test('a_public_link_on_the_home_root_is_shared_not_none', () async {
+      server.publicLinks.add(server.root.id);
+
+      expect(await unknown(), DeviceFoldersProblem.shared);
+    });
+
+    test('sharing_of_the_home_root_that_cannot_be_read_is_not_none', () async {
+      final id = server.root.id;
+      server.intercept = (r) =>
+          r.path.startsWith('/api/v1/share') && r.query['object'] == id
+          ? server.refuse(403, 'urn:stube:problem:forbidden')
+          : null;
+
+      expect(await unknown(), DeviceFoldersProblem.unverified);
+    });
+
+    test('a_session_that_ends_during_that_check_is_not_none', () async {
+      final id = server.root.id;
+      server.before = (r) async {
+        if (r.path == '/api/v1/shares' && r.query['object'] == id) {
+          current = false;
+        }
+      };
+
+      expect(await unknown(), DeviceFoldersProblem.sessionChanged);
+    });
   });
 
   group('pagination', () {
