@@ -52,7 +52,10 @@ void main() {
   late Object? transportError;
   var current = true;
 
-  Future<AccountSession> openSession({bool withToken = true}) async {
+  Future<AccountSession> openSession({
+    bool withToken = true,
+    String token = 'active-token',
+  }) async {
     final origin = Uri.parse('https://home.example.test');
     final tokens = TokenManager.forAccount(
       secrets: _Store(),
@@ -69,7 +72,7 @@ void main() {
     if (withToken) {
       await tokens.adopt(
         TokenSet(
-          accessToken: 'active-token',
+          accessToken: token,
           refreshToken: 'refresh-token',
           expiresAt: DateTime.now().add(const Duration(hours: 1)),
           scopes: const ['openid'],
@@ -357,6 +360,105 @@ void main() {
     );
   });
 
+  // The access token is whatever the manager holds: `adopt` and a refresh store any string,
+  // so the canceller itself must refuse a credential it cannot send as a bearer token.
+  group('a token that is not a usable bearer credential', () {
+    final bearer = RegExp(r'^Bearer [\x21-\x7e]+$');
+
+    test(
+      'is held as it is by the manager, so nothing upstream stops it',
+      () async {
+        for (final token in ['', '   ', '\t', '\n', ' tok ']) {
+          final held = await openSession(token: token);
+          expect(held.tokens.accessToken, token);
+        }
+      },
+    );
+
+    final unusable = <String, String>{
+      'empty': '',
+      'a space': ' ',
+      'spaces': '     ',
+      'a tab': '\t',
+      'a newline': '\n',
+      'every kind of whitespace': ' \t\r\n\u000b\f ',
+      'a padded token': ' real-token ',
+      'a trailing newline': 'real-token\n',
+      'an inner space': 'real token',
+      'a header split': 'real-token\r\nX-Evil: 1',
+      'a control character': 'real\u0000token',
+      'a non-ASCII character': 'real-tök',
+    };
+    for (final entry in unusable.entries) {
+      test('${entry.key} is noToken and nothing is dispatched', () async {
+        session = await openSession(token: entry.value);
+
+        final result = await canceller().cancel(_path);
+
+        expect(result.kind, UploadCancelKind.noToken);
+        expect(result.done, isFalse);
+        expect(result.toString(), isNot(contains('real')));
+        expect(
+          seen.map((r) => r.headers['authorization']),
+          isEmpty,
+          reason:
+              'no request, and never one with a blank or altered credential',
+        );
+      });
+    }
+
+    test('a usable token is sent byte for byte, never trimmed', () async {
+      for (final token in ['a.b-c_d~e+f/g==', 'x', 'A' * 2000]) {
+        seen.clear();
+        session = await openSession(token: token);
+
+        final result = await canceller().cancel(_path);
+
+        expect(result.kind, UploadCancelKind.cancelled);
+        expect(seen.single.headers['authorization'], 'Bearer $token');
+      }
+    });
+
+    // The token is read once for the check and once for the request: a manager that changes it
+    // in between (a refresh, a sign-out) must still never put a blank credential on the wire.
+    for (final later in ['', '   ', '\t', 'x y', 'a\r\nb']) {
+      test('${jsonEncode(later)} read after the check is never sent', () async {
+        final tokens = _ScriptedTokens(['active-token'], later);
+        final scripted = AccountSession(
+          record: session.record,
+          server: session.server,
+          tokens: tokens,
+        );
+        final c = UploadCanceller.forSession(
+          scripted,
+          httpClient: MockClient((request) async {
+            seen.add(request);
+            return http.Response('', 204);
+          }),
+          isCurrent: () => true,
+        );
+
+        final result = await c.cancel(_path);
+
+        expect(result.kind, isNot(UploadCancelKind.cancelled));
+        for (final request in seen) {
+          expect(request.headers['authorization'], matches(bearer));
+        }
+        expect(seen, isEmpty);
+      });
+    }
+
+    test(
+      'every request that reaches the transport carries a well formed bearer',
+      () async {
+        await canceller().cancel(_path);
+        for (final request in seen) {
+          expect(request.headers['authorization'], matches(bearer));
+        }
+      },
+    );
+  });
+
   group('what a result says', () {
     test('holds no body, header, URL, token or exception text', () async {
       answer = (_) => _problem(
@@ -405,4 +507,20 @@ void main() {
       expect('$result', isNot(contains('active-token')));
     });
   });
+}
+
+/// A token manager whose access token is [first] on its first reads, then [later].
+final class _ScriptedTokens implements TokenManager {
+  _ScriptedTokens(this._first, this._later);
+
+  final List<String> _first;
+  final String _later;
+  int _reads = 0;
+
+  @override
+  String? get accessToken => _reads < _first.length ? _first[_reads++] : _later;
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) =>
+      throw UnsupportedError('${invocation.memberName}');
 }

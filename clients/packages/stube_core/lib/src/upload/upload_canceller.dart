@@ -20,7 +20,8 @@ enum UploadCancelKind {
   /// Not sent: the session is no longer the current one.
   stale,
 
-  /// Not sent: the session holds no access token.
+  /// Not sent: the session holds no usable access token (none, or one that is blank, padded or
+  /// not made of visible ASCII, which is never trimmed into another credential).
   noToken,
 
   /// The request failed before an answer (network, timeout, a transport fault).
@@ -109,7 +110,7 @@ final class UploadCanceller {
     if (!_isCurrent()) {
       return const UploadCancelResult._(UploadCancelKind.stale);
     }
-    if (_session.tokens.accessToken == null) {
+    if (!_isBearerToken(_session.tokens.accessToken)) {
       return const UploadCancelResult._(UploadCancelKind.noToken);
     }
     final http.Response response;
@@ -163,7 +164,11 @@ final class _NoRefresh implements AuthHandler {
   final bool Function() _isCurrent;
 
   @override
-  String? get accessToken => _isCurrent() ? _session.tokens.accessToken : null;
+  String? get accessToken {
+    if (!_isCurrent()) return null;
+    final token = _session.tokens.accessToken;
+    return _isBearerToken(token) ? token : null;
+  }
 
   @override
   Future<String?> refresh() async => null;
@@ -175,7 +180,17 @@ final class _NoRefresh implements AuthHandler {
   Future<void> signOut() async {}
 }
 
-// A request that carries no bearer token is never handed to the transport.
+// A credential that can be sent as `Authorization: Bearer <token>` exactly as it is held: one or
+// more visible ASCII characters. Blank, whitespace, padded, control and non-ASCII tokens are
+// refused, never trimmed into a different credential (the manager stores any string it is
+// given, and a CR or LF in a header value would split it).
+bool _isBearerToken(String? token) =>
+    token != null && _bearerToken.hasMatch(token);
+
+final _bearerToken = RegExp(r'^[\x21-\x7e]+$');
+final _bearerHeader = RegExp(r'^Bearer [\x21-\x7e]+$');
+
+// A request that carries no well formed bearer token is never handed to the transport.
 final class _NeverAnonymous extends http.BaseClient {
   _NeverAnonymous(this._inner);
 
@@ -184,7 +199,7 @@ final class _NeverAnonymous extends http.BaseClient {
   @override
   Future<http.StreamedResponse> send(http.BaseRequest request) {
     final authorization = request.headers['authorization'];
-    if (authorization == null || !authorization.startsWith('Bearer ')) {
+    if (authorization == null || !_bearerHeader.hasMatch(authorization)) {
       throw http.ClientException('no credentials');
     }
     return _inner.send(request);
