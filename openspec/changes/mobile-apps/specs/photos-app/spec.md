@@ -375,6 +375,19 @@ The app SHALL preview one still selected from current owner album contents by fe
 - **THEN** the preview gives keyboard focus to Back to album contents, and activating Back returns focus to the same tile if it remains available
 - **AND** a forbidden preview (`urn:stube:problem:forbidden`, HTTP 403) removes the tile and Back never focuses it
 
+#### Scenario: Cancel removal with the keyboard
+
+- **WHEN** a member activates Remove from album, the confirmation puts focus on Cancel
+- **THEN** Escape cancels the confirmation without sending a removal request and restores focus to Remove from album
+- **AND** Escape in the preview acts like Back to album contents, including after a forbidden preview. It cannot interrupt a removal in progress.
+
+#### Scenario: Recover from a temporary album removal failure
+
+- **WHEN** a member confirms removal by keyboard and the request fails temporarily (HTTP 503)
+- **THEN** focus returns to Cancel so Escape can dismiss the confirmation without retrying
+- **AND** if the member moved focus elsewhere while waiting, the reply leaves that focus alone
+- **AND** loss of access still clears the preview and offers no retry
+
 #### Scenario: Still preview does not open the full viewer
 
 - **WHEN** the person opens a still preview from owner album contents

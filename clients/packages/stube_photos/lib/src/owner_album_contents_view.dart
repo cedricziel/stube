@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:typed_data';
 
+import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:http/http.dart' as http;
 import 'package:material_ui/material_ui.dart';
 import 'package:stube_core/stube_core.dart';
@@ -84,7 +85,10 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
   int _generation = 0;
   int _pageRequestId = 0;
   Timer? _deadlineTimer;
+  final _previewFocus = FocusNode();
   final _previewBack = FocusNode();
+  final _removeButton = FocusNode();
+  final _cancelButton = FocusNode();
   FocusNode? _opener;
   PhotosTimelineBucketItem? _previewAsset;
   StubeProblem? _previewProblem;
@@ -128,7 +132,10 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
 
   @override
   void dispose() {
+    _previewFocus.dispose();
     _previewBack.dispose();
+    _removeButton.dispose();
+    _cancelButton.dispose();
     ++_generation;
     ++_previewGeneration;
     _deadlineTimer?.cancel();
@@ -670,6 +677,8 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
         _previewImage == null) {
       return;
     }
+    // The confirmation buttons leave the tree while the request runs.
+    if (_previewFocus.hasFocus) _previewFocus.requestFocus();
     setState(() {
       _removing = true;
       _removalError = null;
@@ -710,6 +719,14 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
         _removalError =
             problem?.title ?? 'Could not remove this photo. Try again.';
       });
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (current() &&
+            _previewFocus.hasPrimaryFocus &&
+            _confirmRemoval &&
+            !_removing) {
+          _cancelButton.requestFocus();
+        }
+      });
     }
   }
 
@@ -717,6 +734,22 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
     final tileContext = node?.context;
     if (tileContext == null || !tileContext.mounted) return null;
     return tileContext.findAncestorWidgetOfExactType<StubeMediaTile>()?.item.id;
+  }
+
+  void _cancelRemoval() {
+    setState(() {
+      _confirmRemoval = false;
+      _removalError = null;
+    });
+    _removeButton.requestFocus();
+  }
+
+  void _escapePreview() {
+    if (_previewAsset != null) {
+      if (_removing) return;
+      if (_confirmRemoval) return _cancelRemoval();
+    }
+    _backToContents();
   }
 
   void _backToContents() {
@@ -847,7 +880,16 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
           child: _buildContents(context),
         ),
         if (previewAsset != null || _previewUnavailable)
-          _buildStillPreview(context),
+          CallbackShortcuts(
+            bindings: {
+              const SingleActivator(LogicalKeyboardKey.escape): _escapePreview,
+            },
+            child: Focus(
+              focusNode: _previewFocus,
+              skipTraversal: true,
+              child: _buildStillPreview(context),
+            ),
+          ),
       ],
     );
   }
@@ -884,9 +926,13 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
             widget.album.role == 'owner')
           if (!_confirmRemoval)
             TextButton(
+              focusNode: _removeButton,
               onPressed: _loading || _remaining != null
                   ? null
-                  : () => setState(() => _confirmRemoval = true),
+                  : () {
+                      setState(() => _confirmRemoval = true);
+                      _cancelButton.requestFocus();
+                    },
               child: const Text('Remove from album'),
             )
           else ...[
@@ -901,10 +947,8 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
               Wrap(
                 children: [
                   TextButton(
-                    onPressed: () => setState(() {
-                      _confirmRemoval = false;
-                      _removalError = null;
-                    }),
+                    focusNode: _cancelButton,
+                    onPressed: _cancelRemoval,
                     child: const Text('Cancel'),
                   ),
                   TextButton(
