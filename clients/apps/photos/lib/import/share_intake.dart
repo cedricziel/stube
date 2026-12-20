@@ -289,7 +289,9 @@ final class MethodChannelShareIntake implements ShareIntakeBridge {
       final retained = details is Map ? details['retainedBytes'] : null;
       throw PlatformCopyFailed(
         e.code,
-        retainedBytes: retained is num ? retained.toInt() : 0,
+        retainedBytes: retained is num && retained.isFinite && retained > 0
+            ? retained.toInt()
+            : 0,
       );
     }
     switch (answer?['outcome']) {
@@ -387,6 +389,10 @@ final class ShareIntake {
       );
       if (early != null) return early;
       await bridge.markEligible(share.shareId);
+      // The permit took time: the account may have signed out or the share
+      // ended meanwhile, and then nothing more is asked of the platform.
+      final stale = await gate.stillEligible(account, generation);
+      if (stale != null) return stale;
       final infos = await bridge.describe(share.shareId);
       final items = [
         for (final info in infos)
@@ -407,6 +413,10 @@ final class ShareIntake {
       );
     } on PlatformCopyFailed {
       return const StageRefused(Ineligible.unavailable);
+    } on PlatformException catch (e) {
+      return _platformRefusal(e.code);
+    } on MissingPluginException {
+      return const StageRefused(Ineligible.unavailable);
     } on Object {
       await _quietly(() => bridge.cancel(share.shareId));
       rethrow;
@@ -414,6 +424,17 @@ final class ShareIntake {
       await _quietly(() => bridge.finish(share.shareId));
     }
   }
+
+  // A platform that says no is an outcome, not an exception: the share is gone
+  // (cancelled, not active, unknown, no permit) or the platform cannot say now.
+  static StageRefused _platformRefusal(String code) =>
+      StageRefused(switch (code) {
+        'cancelled' ||
+        'not_active' ||
+        'unknown_share' ||
+        'not_eligible' => Ineligible.shareEnded,
+        _ => Ineligible.unavailable,
+      }, platformCode: code);
 
   StageOutcome? _unsuitable(
     Eligible ok,

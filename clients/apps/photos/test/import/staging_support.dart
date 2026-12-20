@@ -21,13 +21,14 @@ final class World {
     AccountScope scope, {
     StagingBounds bounds = const StagingBounds(),
     int epoch = 0,
+    Future<int> Function()? freeSpace,
   }) => StagingArea(
     root: root,
     scope: scope,
     bounds: bounds,
     epoch: epoch,
     now: () => now,
-    freeSpace: () async => free - _written(),
+    freeSpace: freeSpace ?? () async => free - _written(),
   );
 
   // The disk gets fuller as files are staged, like a real one.

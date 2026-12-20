@@ -336,11 +336,15 @@ final class StageFull extends StageOutcome {
 
 /// The share was not eligible: no file was opened and nothing was staged.
 final class StageRefused extends StageOutcome {
-  /// Refused for [reason].
-  const StageRefused(this.reason);
+  /// Refused for [reason]; [platformCode] is the platform's fixed code when it
+  /// is what said no (`not_active`, `cancelled`, `busy`, ...).
+  const StageRefused(this.reason, {this.platformCode});
 
   /// The cause.
   final Ineligible reason;
+
+  /// The platform's fixed code, when the platform refused.
+  final String? platformCode;
 }
 
 /// The result of the confirmation check.
@@ -540,6 +544,19 @@ final class ShareGate {
       return const StageRefused(Ineligible.shareEnded);
     }
     return _bindStaged(batchId, account, checked as Eligible, result);
+  }
+
+  /// Whether [account] may still stage at [generation] after something was
+  /// awaited (the platform's permit, say): the checks made before the first
+  /// call again, and this generation's fence. A [StageRefused] when not.
+  Future<StageRefused?> stillEligible(
+    EligibleAccount account,
+    int generation,
+  ) async {
+    final checked = await _checkStage(account, generation);
+    if (checked is StageRefused) return checked;
+    if (!await _live()) return const StageRefused(Ineligible.generationChanged);
+    return null;
   }
 
   // The check both ways of staging make before any file is created or opened:

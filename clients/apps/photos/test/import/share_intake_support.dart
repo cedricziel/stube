@@ -61,6 +61,9 @@ final class FakeBridge implements ShareIntakeBridge {
   Future<NativeCopy?> Function(int index, String directory, String name)?
   onCopy;
   Future<void> Function()? onDescribe;
+
+  /// Runs inside `markEligible` before it answers; may throw.
+  Future<void> Function()? onMarkEligible;
   final StreamController<ShareEvent> controller = StreamController.broadcast();
 
   FakeBridge() {
@@ -81,6 +84,7 @@ final class FakeBridge implements ShareIntakeBridge {
   @override
   Future<int> markEligible(int shareId) async {
     log.add('markEligible');
+    await onMarkEligible?.call();
     eligible = true;
     return items;
   }

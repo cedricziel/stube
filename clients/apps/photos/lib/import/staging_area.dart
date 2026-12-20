@@ -1034,6 +1034,11 @@ final class StagingArea {
         await volume.begin(_freeSpace);
         final ({int size, StagingRefusal? refusal}) copy;
         try {
+          // The free-space read above can take long: the generation may have
+          // ended meanwhile, and no call to the platform follows if it did.
+          if (mayCreate != null && !await mayCreate()) {
+            throw const StagingFenced();
+          }
           final room = volume.free - bounds.freeSpaceFloor - volume.spent;
           if (item.size >= 0) {
             if (item.size > room) {

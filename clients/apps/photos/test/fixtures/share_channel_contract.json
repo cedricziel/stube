@@ -1,5 +1,5 @@
 {
-  "about": "The share intake channel contract (photos-share-import 4.2b): one file read by the Dart adapter test (test/import/share_intake_contract_test.dart) and by the Kotlin dispatcher test (android/app/src/test/kotlin/dev/stube/photos/ShareChannelContractTest.kt). Each case is one exchange: the request the Dart side sends and the reply the Kotlin side gives, or a ping the Kotlin side sends alone. Dart must emit exactly each request and parse exactly each reply; Kotlin must accept exactly each request and answer exactly each reply. '$batch' stands for a directory inside the staging roots and '$outside' for one outside them. A case has either request and reply, or ping. A case marked malformed is a request the Dart side never sends (missing arguments, an unknown method): only the Kotlin dispatcher is held to it. 'pings' lists what a call sends meanwhile. Change a name, a code or a shape here and both suites say so.",
+  "about": "The share intake channel contract (photos-share-import 4.2b): one file read by the Dart adapter test (test/import/share_intake_contract_test.dart) and by the Kotlin dispatcher test (android/app/src/test/kotlin/dev/stube/photos/ShareChannelContractTest.kt). Each case is one exchange: the request the Dart side sends and the reply the Kotlin side gives, or a ping the Kotlin side sends alone. Dart must emit exactly each request and parse exactly each reply; Kotlin must accept exactly each request and answer exactly each reply. '$batch' stands for a directory inside the staging roots and '$outside' for one outside them. The Kotlin test goes through the same ShareCalls (worker pool, one reply, safe errors) the plugin uses. A case has either request and reply, or ping. A case marked malformed is a request the Dart side never sends (missing arguments, an unknown method): only the Kotlin dispatcher is held to it. 'pings' lists what a call sends meanwhile. Change a name, a code or a shape here and both suites say so.",
   "version": 1,
   "channel": "dev.stube.photos/share_intake",
   "codes": {
@@ -12,11 +12,11 @@
     "errors": {
       "activeShare": [],
       "markEligible": ["bad_args", "not_active"],
-      "describe": ["bad_args", "not_eligible"],
-      "copyItem": ["bad_args", "not_eligible", "bad_directory", "write_failed", "cleanup_failed"],
+      "describe": ["bad_args", "not_eligible", "cancelled", "busy"],
+      "copyItem": ["bad_args", "not_eligible", "bad_directory", "write_failed", "cleanup_failed", "busy"],
       "cancel": ["bad_args"],
       "finish": ["bad_args"],
-      "any": ["unknown_method"]
+      "any": ["unknown_method", "internal"]
     },
     "errorDetails": {
       "cleanup_failed": ["retainedBytes"]
@@ -219,6 +219,32 @@
         "args": { "shareId": 1, "index": 0, "directory": "$batch", "name": "s0", "capRoom": 1048576, "spaceRoom": 1048576, "declaredSize": -1 }
       },
       "reply": { "error": { "code": "cleanup_failed", "details": { "retainedBytes": 70000 } } }
+    },
+    {
+      "id": "describe_error_cancelled",
+      "request": { "method": "describe", "args": { "shareId": 1 } },
+      "reply": { "error": { "code": "cancelled" } }
+    },
+    {
+      "id": "describe_error_busy",
+      "request": { "method": "describe", "args": { "shareId": 1 } },
+      "reply": { "error": { "code": "busy" } }
+    },
+    {
+      "id": "copy_error_busy",
+      "request": {
+        "method": "copyItem",
+        "args": { "shareId": 1, "index": 0, "directory": "$batch", "name": "s0", "capRoom": 1048576, "spaceRoom": 1048576, "declaredSize": -1 }
+      },
+      "reply": { "error": { "code": "busy" } }
+    },
+    {
+      "id": "copy_error_internal",
+      "request": {
+        "method": "copyItem",
+        "args": { "shareId": 1, "index": 0, "directory": "$batch", "name": "s0", "capRoom": 1048576, "spaceRoom": 1048576, "declaredSize": -1 }
+      },
+      "reply": { "error": { "code": "internal" } }
     },
     {
       "id": "cancel_ok",
