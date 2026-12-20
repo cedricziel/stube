@@ -288,6 +288,53 @@ void main() {
       ];
     });
 
+    testWidgets('browser_fallback_hides_native_link_action', (tester) async {
+      server.contract = '2.0.0';
+      await open(tester);
+      await openPhotos(
+        tester,
+        done: () => find.text('Open in browser').evaluate().isNotEmpty,
+      );
+      expect(find.text('Open in browser'), findsOneWidget);
+      await openSettings(tester);
+      expect(find.text('Modules'), findsOneWidget);
+      expect(find.text('Open a link'), findsNothing);
+    });
+
+    testWidgets('paste_native_address_without_files', (tester) async {
+      await open(tester);
+      await openSettings(tester);
+      expect(find.text('An app address'), findsOneWidget);
+      await tester.ensureVisible(find.text('Open a link'));
+      await tester.pump();
+      await tester.tap(find.text('Open a link'));
+      await idle(tester);
+      expect(find.textContaining('Files'), findsNothing);
+      final field = tester.widget<TextField>(find.byType(TextField));
+      expect(field.decoration!.hintText, isNot(contains('/files')));
+      await tester.enterText(
+        find.byType(TextField),
+        '${session.server.origin.origin}/app/files/file/stube:files:file:0190aa00-0000-7000-8000-000000000002',
+      );
+      await tester.tap(find.widgetWithText(FilledButton, 'Open'));
+      await idle(tester);
+      expect(find.textContaining("Files isn't available here"), findsOneWidget);
+      expect(server.count('/api/v1/ui/manifest'), 0);
+      expect(households.resolves, isEmpty);
+      await tester.enterText(
+        find.byType(TextField),
+        '${session.server.origin.origin}/app/photos',
+      );
+      expect(server.libraryReads(), 0);
+      await tester.tap(find.widgetWithText(FilledButton, 'Open'));
+      await settle(
+        tester,
+        done: () => find.byType(StubeMediaTile).evaluate().isNotEmpty,
+      );
+      expect(find.byType(StubeMediaTile), findsOneWidget);
+      expect(launched, isEmpty);
+    });
+
     Future<void> review(WidgetTester tester) async {
       await open(tester, inbox: inbox);
       inbox.offer('${session.server.origin.origin}/app/photos');

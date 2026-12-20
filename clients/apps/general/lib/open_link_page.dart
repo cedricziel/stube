@@ -17,10 +17,14 @@ class OpenLinkPage extends StatefulWidget {
   /// put in the field for the person to check, never opened by itself.
   const OpenLinkPage({
     required this.serverHost,
+    required this.hostsFiles,
     required this.open,
     this.sharedText,
     super.key,
   });
+
+  /// Whether this household can open Files object links in Hub.
+  final bool hostsFiles;
 
   /// The signed-in server's host, named in the intro.
   final String serverHost;
@@ -90,6 +94,9 @@ class _OpenLinkPageState extends State<OpenLinkPage> {
     final tokens = Theme.of(context).extension<StubeTokens>()!;
     final text = Theme.of(context).textTheme;
     final error = _error;
+    final accepted = widget.hostsFiles
+        ? 'an address from Modules or a Files link'
+        : 'an address from Modules';
     return Scaffold(
       appBar: AppBar(title: const Text('Open a link')),
       body: StubeActionPage(
@@ -98,8 +105,8 @@ class _OpenLinkPageState extends State<OpenLinkPage> {
           children: <Widget>[
             Text(
               widget.sharedText == null
-                  ? 'Paste an address from Modules or a Files link on ${widget.serverHost}.'
-                  : 'Another app shared this. Check it is an app address or Files link on ${widget.serverHost}, then open it.',
+                  ? 'Paste $accepted on ${widget.serverHost}.'
+                  : 'Another app shared this. Check it is $accepted on ${widget.serverHost}, then open it.',
               style: text.bodyLarge,
             ),
             SizedBox(height: tokens.space6),
@@ -135,7 +142,7 @@ class _OpenLinkPageState extends State<OpenLinkPage> {
                             onPressed: _busy ? null : _clearLink,
                             icon: const Icon(Icons.close),
                           ),
-                    hintText: 'https://${widget.serverHost}/app/files/…',
+                    hintText: 'https://${widget.serverHost}/app/…',
                     error: error == null
                         ? null
                         // Visual only: the field carries the message as its hint and says it is
