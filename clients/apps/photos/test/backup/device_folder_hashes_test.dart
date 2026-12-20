@@ -278,6 +278,65 @@ void main() {
       expect(await unknown(selected), DeviceFoldersProblem.changed);
     });
 
+    group('between the listing and the path that is checked', () {
+      /// Runs [change] when the path of the chosen folder is asked: after `Photos` listed it,
+      /// before any of its files is read.
+      void atPath(FakeNode folder, void Function() change) {
+        var done = false;
+        server.before = (r) async {
+          if (!done && r.path == '/api/files/v1/nodes/${folder.uuid}/path') {
+            done = true;
+            change();
+          }
+        };
+      }
+
+      test('a_move_under_another_private_parent_reads_nothing', () async {
+        final folder = device(_anna);
+        server.addFile('IMG_1.jpg', _h1, parent: folder.id);
+        final elsewhere = server.addFolder('Elsewhere', parent: server.root.id);
+        atPath(folder, () => folder.parent = elsewhere.id);
+
+        expect(await unknown(chosen(folder)), DeviceFoldersProblem.changed);
+        expect(server.seen.where((r) => listsChildren(r, folder)), isEmpty);
+      });
+
+      test('a_move_into_another_folder_of_photos_reads_nothing', () async {
+        final folder = device(_anna);
+        server.addFile('IMG_1.jpg', _h1, parent: folder.id);
+        final old = server.addFolder('Old', parent: photos().id);
+        atPath(folder, () => folder.parent = old.id);
+
+        expect(await unknown(chosen(folder)), DeviceFoldersProblem.changed);
+        expect(server.seen.where((r) => listsChildren(r, folder)), isEmpty);
+      });
+
+      test('a_rename_reads_nothing', () async {
+        final folder = device(_anna);
+        server.addFile('IMG_1.jpg', _h1, parent: folder.id);
+        atPath(folder, () => folder.name = 'Anna phone');
+
+        expect(await unknown(chosen(folder)), DeviceFoldersProblem.changed);
+        expect(server.seen.where((r) => listsChildren(r, folder)), isEmpty);
+      });
+
+      test('a_path_that_is_not_home_photos_chosen_reads_nothing', () async {
+        final folder = device(_anna);
+        server.addFile('IMG_1.jpg', _h1, parent: folder.id);
+        server.intercept = (r) => r.path.endsWith('/${folder.uuid}/path')
+            ? server.answer(200, {
+                'items': [
+                  {'id': server.root.id, 'kind': 'folder', 'name': 'Home'},
+                  {'id': folder.id, 'kind': 'folder', 'name': _anna},
+                ],
+              })
+            : null;
+
+        expect(await unknown(chosen(folder)), DeviceFoldersProblem.changed);
+        expect(server.seen.where((r) => listsChildren(r, folder)), isEmpty);
+      });
+    });
+
     test('another_folder_of_the_same_name_is_not_the_chosen_one', () async {
       final folder = device(_anna);
       final selected = chosen(folder);

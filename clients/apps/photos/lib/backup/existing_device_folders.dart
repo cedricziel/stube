@@ -255,8 +255,19 @@ final class ExistingDeviceFolderFinder {
           node.name == chosen.name,
     );
     if (!stillThere) throw const _Changed();
-    await _privacy.require(chosen.id);
+    // The chain that is checked private is the chain the folder lies on: home, that `Photos`,
+    // the chosen folder under its name. A move or rename since the listing shows here, before
+    // any file is read.
+    final path = (await _privacy.require(chosen.id)).items;
     _stillCurrent();
+    final shape = [for (final step in path) step.id];
+    if (shape.length != 3 ||
+        shape[0] != home ||
+        shape[1] != photos ||
+        shape[2] != chosen.id ||
+        path.last.name != chosen.name) {
+      throw const _Changed();
+    }
 
     final files = <String, String>{};
     var withoutHash = 0;
