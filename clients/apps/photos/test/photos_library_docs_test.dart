@@ -207,8 +207,17 @@ void main() {
     'photos_library_guide_states_no_original_and_no_cross_month_navigation',
     () {
       final section = openOnePhoto();
-      expect(section, contains('no share link, selection, video playback'));
-      expect(section, contains('video playback'));
+      expect(section, contains('Videos do not open'));
+      expect(
+        section,
+        contains('return to the Library grid and tap **Select**'),
+      );
+      expect(section, contains('The app makes no link'));
+      expect(section, contains('**Photo info**'));
+      expect(
+        section,
+        contains('Opening the panel doesn’t download the original'),
+      );
       expect(section, contains('never moves to another month'));
       expect(section, contains('previews, not the original'));
 
