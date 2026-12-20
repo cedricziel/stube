@@ -712,4 +712,44 @@ void main() {
       },
     );
   });
+
+  group('a Photos folder renamed while the path is read', () {
+    bool readsPath(FilesSeen r, FakeNode of) =>
+        r.path == '/api/files/v1/nodes/${of.uuid}/path';
+
+    test('is_changed_for_confirm_and_reads_no_file', () async {
+      final folder = device(_anna);
+      server.before = (r) async {
+        if (readsPath(r, folder)) photos().name = 'Elsewhere';
+      };
+
+      final confirmed = await finder().confirm(chosen(folder));
+      final read = await finder().readHashes(chosen(folder));
+
+      expect(
+        (confirmed as DeviceFolderUnconfirmed).problem,
+        DeviceFoldersProblem.changed,
+      );
+      expect(
+        (read as DeviceFolderHashesUnknown).problem,
+        DeviceFoldersProblem.changed,
+      );
+      expect(server.seen.where((r) => listsChildren(r, folder)), isEmpty);
+    });
+
+    test('a_case_only_rename_still_holds_up', () async {
+      final folder = device(_anna);
+      final file = server.addFile('A.jpg', _h1, parent: folder.id);
+      server.before = (r) async {
+        if (readsPath(r, folder)) photos().name = 'PHOTOS';
+      };
+
+      expect(
+        await finder().confirm(chosen(folder)),
+        isA<DeviceFolderConfirmed>(),
+      );
+      final read = await finder().readHashes(chosen(folder));
+      expect((read as DeviceFolderHashesRead).files, {_h1: file.id});
+    });
+  });
 }

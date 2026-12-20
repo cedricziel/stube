@@ -541,11 +541,16 @@ final class BackupRegistrar {
         BackupRegistrationProblem.backupBusy,
       );
     }
+    final T done;
     try {
-      return await run(name, household, durable, requireActive);
+      done = await run(name, household, durable, requireActive);
     } finally {
       await lock.finish();
     }
+    // Closing the ledger and releasing the lock are awaits too: what was committed stays (a
+    // retry resumes it), but a session that ended meanwhile is no success.
+    requireActive();
+    return done;
   }
 
   /// The household the server says the account is bound to now, or a failure: none, or a session
@@ -816,6 +821,7 @@ final class BackupRegistrar {
             rootFolderId: folder.id,
           ),
         );
+        requireActive();
       } else {
         resumed = true;
       }

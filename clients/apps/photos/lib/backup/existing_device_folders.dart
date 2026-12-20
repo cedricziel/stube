@@ -324,6 +324,7 @@ final class ExistingDeviceFolderFinder {
         shape[0] != home ||
         shape[1] != photos ||
         shape[2] != chosen.id ||
+        path[1].name.toLowerCase() != _photosFolder ||
         path.last.name != chosen.name) {
       throw const _Changed();
     }

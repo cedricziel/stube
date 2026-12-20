@@ -729,6 +729,115 @@ void main() {
     });
   });
 
+  group('a session that ends after the device was written', () {
+    CreateBackupLedger through(_Gate gate) =>
+        (file, scope) =>
+            BackupLedger.open(NativeDatabase(file).interceptWith(gate), scope);
+
+    Future<void> expectCommittedAndRetryable(
+      FakeNode folder,
+      BackupRegistrationFailure failure,
+    ) async {
+      expect(failure.problem, BackupRegistrationProblem.sessionEnded);
+      expect((await devicesOnDisk()).single.rootFolderId, folder.id);
+      expect(recordJson()['state'], 'pending');
+      expectFilesUntouched();
+
+      current = true;
+      final again = await registrar().prepareContinue(
+        continuing(chosen(folder)),
+      );
+
+      expect(again.deviceId, 'dev-1');
+      expect(again.resumed, isTrue);
+      expect(ids, 1, reason: 'one id was ever drawn');
+      expect((await devicesOnDisk()).length, 1, reason: 'no second device');
+    }
+
+    test('during_the_write_is_no_success_and_a_retry_resumes', () async {
+      final folder = device(_anna);
+      final gate = _Gate()
+        ..afterInsert = (sql) {
+          if (sql.contains('"device"')) current = false;
+        };
+
+      final failure = await failureOf(
+        () =>
+            registrar(createLedger: through(gate))
+                .prepareContinue(continuing(chosen(folder))),
+      );
+
+      await expectCommittedAndRetryable(folder, failure);
+    });
+
+    test(
+      'while_the_ledger_is_closed_is_no_success_and_a_retry_resumes',
+      () async {
+        final folder = device(_anna);
+        final gate = _Gate();
+        gate.afterClose = () => current = false;
+
+        final failure = await failureOf(
+          () =>
+              registrar(createLedger: through(gate))
+                  .prepareContinue(continuing(chosen(folder))),
+        );
+
+        await expectCommittedAndRetryable(folder, failure);
+      },
+    );
+
+    test('a_new_device_is_no_success_either', () async {
+      final gate = _Gate();
+      gate.afterClose = () => current = false;
+
+      final failure = await failureOf(
+        () => registrar(createLedger: through(gate)).register(fresh()),
+      );
+
+      expect(failure.problem, BackupRegistrationProblem.sessionEnded);
+    });
+  });
+
+  group('a parent that is renamed while the path is read', () {
+    bool readsPath(FilesSeen r, FakeNode of) =>
+        r.path == '/api/files/v1/nodes/${of.uuid}/path';
+
+    test('the_final_confirmation_binds_nothing', () async {
+      final folder = device(_anna);
+      var paths = 0;
+      files.before = (r) async {
+        if (readsPath(r, folder) && ++paths == 2) {
+          photos().name = 'Elsewhere';
+        }
+      };
+
+      final failure = await failureOf(
+        () => registrar().prepareContinue(continuing(chosen(folder))),
+      );
+
+      expect(failure.problem, BackupRegistrationProblem.continueFolderChanged);
+      expect(await devicesOnDisk(), isEmpty);
+      expect(recordJson()['state'], 'pending');
+      expectFilesUntouched();
+    });
+
+    test('a_case_only_change_still_holds_up', () async {
+      final folder = device(_anna);
+      var paths = 0;
+      files.before = (r) async {
+        if (readsPath(r, folder) && ++paths == 2) photos().name = 'PHOTOS';
+      };
+
+      final done = await registrar().prepareContinue(
+        continuing(chosen(folder)),
+      );
+
+      expect(done.folder.id, folder.id);
+      expect((await devicesOnDisk()).single.rootFolderId, folder.id);
+    });
+  });
+
   group('an interrupted Continue', () {
     test(
       'a_ledger_that_fails_to_write_the_device_leaves_a_pending_setup',
@@ -980,6 +1089,18 @@ void main() {
 final class _Gate extends QueryInterceptor {
   bool Function(String sql)? failInsert;
 
+  /// Runs right after an insert was committed.
+  void Function(String sql)? afterInsert;
+
+  /// Runs right after the database was closed.
+  void Function()? afterClose;
+
+  @override
+  Future<void> close(QueryExecutor inner) async {
+    await super.close(inner);
+    afterClose?.call();
+  }
+
   @override
   Future<int> runInsert(
     QueryExecutor executor,
@@ -987,6 +1108,9 @@ final class _Gate extends QueryInterceptor {
     List<Object?> args,
   ) {
     if (failInsert?.call(statement) ?? false) throw StateError('disk write');
-    return super.runInsert(executor, statement, args);
+    return super.runInsert(executor, statement, args).then((id) {
+      afterInsert?.call(statement);
+      return id;
+    });
   }
 }
