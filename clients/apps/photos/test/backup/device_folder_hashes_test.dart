@@ -749,7 +749,104 @@ void main() {
         isA<DeviceFolderConfirmed>(),
       );
       final read = await finder().readHashes(chosen(folder));
-      expect((read as DeviceFolderHashesRead).files, {_h1: file.id});
+      final entry = (read as DeviceFolderHashesRead).entries[_h1]!;
+      expect((entry.id, entry.name), (file.id, 'A.jpg'));
+    });
+  });
+
+  group('the file name of a matched hash', () {
+    test('is_kept_with_the_exact_file_id', () async {
+      final folder = device(_anna);
+      final a = server.addFile('Sunset (1).jpg', _h1, parent: folder.id);
+      final b = server.addFile('IMG_2.jpg', _h2, parent: folder.id);
+
+      final result = await read(folder);
+
+      expect(result.entries.keys.toSet(), {_h1, _h2});
+      expect(result.entries[_h1]!.id, a.id);
+      expect(result.entries[_h1]!.name, 'Sunset (1).jpg');
+      expect(result.entries[_h2]!.id, b.id);
+      expect(result.entries[_h2]!.name, 'IMG_2.jpg');
+    });
+
+    test('is_the_servers_even_when_it_is_not_a_local_name', () async {
+      final folder = device(_anna);
+      server.addFile(
+        'IMG_0042 (edited 2026-11-20).HEIC',
+        _h1,
+        parent: folder.id,
+      );
+
+      final result = await read(folder);
+
+      expect(result.entries[_h1]!.name, 'IMG_0042 (edited 2026-11-20).HEIC');
+    });
+
+    test('the_files_map_is_the_same_ids_as_before', () async {
+      final folder = device(_anna);
+      final a = server.addFile('A.jpg', _h1, parent: folder.id);
+      final b = server.addFile('B.jpg', _h2, parent: folder.id);
+      server.addFile('C.jpg', null, parent: folder.id);
+
+      final result = await read(folder);
+
+      expect(result.files, {_h1: a.id, _h2: b.id});
+      expect(result.files.length, 2);
+      expect(result.files[_h3], isNull);
+      expect(result.files.containsKey(_h1), isTrue);
+      expect(() => result.files[_h3] = 'x', throwsUnsupportedError);
+      expect(() => result.entries.remove(_h1), throwsUnsupportedError);
+    });
+
+    test(
+      'a_duplicate_across_pages_keeps_the_first_id_and_name_together',
+      () async {
+        final folder = device(_anna);
+        final first = server.addFile('A first.jpg', _h1, parent: folder.id);
+        server.addFile('B.jpg', _h2, parent: folder.id);
+        server.addFile('C second.jpg', _h1, parent: folder.id);
+        server.addFile('D third.jpg', _h1, parent: folder.id);
+        server.childrenPageSize = 1;
+
+        final result = await read(folder);
+
+        expect(result.entries[_h1]!.id, first.id);
+        expect(result.entries[_h1]!.name, 'A first.jpg');
+        expect(result.duplicates, 2);
+        expect(result.entries.length, 2);
+        expect(result.files[_h1], first.id);
+      },
+    );
+
+    test('files_without_a_hash_have_no_entry_and_no_name', () async {
+      final folder = device(_anna);
+      server.addFile('External.jpg', null, parent: folder.id);
+      server.addFile('B.jpg', _h2, parent: folder.id);
+
+      final result = await read(folder);
+
+      expect(result.entries.keys, [_h2]);
+      expect(result.withoutHash, 1);
+      expect(
+        result.entries.values.map((e) => e.name),
+        isNot(contains('External.jpg')),
+      );
+    });
+
+    test('a_late_failure_gives_no_names_at_all', () async {
+      final folder = device(_anna);
+      for (var i = 1; i <= 5; i++) {
+        server.addFile('IMG_$i.jpg', '$i' * 64, parent: folder.id);
+      }
+      server.childrenPageSize = 2;
+      answerOnce(
+        (r) => listsChildren(r, folder) && r.query['cursor'] == 'at-4',
+        () => server.refuse(503, 'urn:stube:problem:unavailable'),
+      );
+
+      final result = await finder().readHashes(chosen(folder));
+
+      expect(result, isA<DeviceFolderHashesUnknown>());
     });
   });
 }
