@@ -54,6 +54,12 @@ class _OpenLinkPageState extends State<OpenLinkPage> {
     super.dispose();
   }
 
+  void _clearLink() {
+    _link.clear();
+    setState(() => _error = null);
+    _focus.requestFocus();
+  }
+
   Future<void> _submit() async {
     if (_busy) return;
     setState(() {
@@ -112,12 +118,17 @@ class _OpenLinkPageState extends State<OpenLinkPage> {
                 autocorrect: false,
                 enableSuggestions: false,
                 textInputAction: TextInputAction.go,
-                onChanged: (_) {
-                  if (_error != null) setState(() => _error = null);
-                },
+                onChanged: (_) => setState(() => _error = null),
                 onSubmitted: (_) => unawaited(_submit()),
                 decoration: InputDecoration(
                   labelText: 'Link',
+                  suffixIcon: _link.text.isEmpty
+                      ? null
+                      : IconButton(
+                          tooltip: 'Clear link',
+                          onPressed: _busy ? null : _clearLink,
+                          icon: const Icon(Icons.close),
+                        ),
                   hintText: 'https://${widget.serverHost}/app/files/…',
                   error: error == null
                       ? null

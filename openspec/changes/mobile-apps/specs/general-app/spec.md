@@ -548,6 +548,12 @@ While the app hosts Files, Settings SHALL offer "Open a link", where the person 
 - **WHEN** the screen closes or the household changes while the check runs
 - **THEN** nothing is shown in Files
 
+#### Scenario: Replace an incorrect link
+
+- **WHEN** the person chooses "Clear link" beside a pasted or shared address
+- **THEN** the app removes the text and any error, focuses the empty field and makes no request
+- **AND** the control is absent when empty and disabled while a lookup is running
+
 ### Requirement: A link shared to the app is reviewed before it opens
 
 On Android Hub SHALL accept plain text only from the Share sheet. It MAY hold text in memory while restoring an existing session. Hub SHALL discard shares when signed out, on failed restoration or when the account or household changes, including during delivery. Hub SHALL show the text for review without logging it and apply the pasted Files link checks only when the person chooses Open.

@@ -193,6 +193,39 @@ void main() {
 
   Finder refusal(String text) => find.textContaining(text);
 
+  testWidgets('clear_link_resets_the_field_until_open', (tester) async {
+    await openShell(tester);
+    await mountFiles(tester);
+    await openLinkScreen(tester);
+    final clear = find.byTooltip('Clear link');
+    expect(clear, findsNothing);
+    await paste(tester, 'https://other.example.net/app/files/folder/$folderId');
+    await submit(tester);
+    expect(refusal('another server'), findsOneWidget);
+    final reads = server.manifestReads.length;
+    await tester.tap(clear);
+    await idle(tester);
+    final field = tester.widget<TextField>(find.byType(TextField));
+    expect(field.controller!.text, isEmpty);
+    expect(field.focusNode!.hasFocus, isTrue);
+    expect(clear, findsNothing);
+    expect(refusal('another server'), findsNothing);
+    expect(server.manifestReads, hasLength(reads));
+    expect(server.resolves, isEmpty);
+
+    await paste(tester, folderLink);
+    final gate = server.holdNextResolve = Completer<void>();
+    await tester.tap(find.widgetWithText(FilledButton, 'Open'));
+    await settle(tester, done: () => server.resolves.isNotEmpty);
+    final button = tester.widget<IconButton>(
+      find.widgetWithIcon(IconButton, Icons.close),
+    );
+    gate.complete();
+    expect(button.onPressed, isNull);
+    await idle(tester);
+    expect(routePushes().last, contains('/folder/$folderId'));
+  });
+
   testWidgets('a_pasted_folder_link_opens_that_folder_in_files', (
     tester,
   ) async {
@@ -736,7 +769,13 @@ void main() {
         expect(server.resolves, isEmpty);
         expect(routePushes().where((p) => p.contains(folderId)), isEmpty);
 
-        // The person removes the extra words and opens it.
+        await tester.tap(find.byTooltip('Clear link'));
+        await idle(tester);
+        expect(fieldText(tester), isEmpty);
+        expect(refusal("isn't a web link"), findsNothing);
+        expect(server.resolves, isEmpty);
+
+        // Paste just the link and open it.
         await paste(tester, folderLink);
         await submit(tester);
         expect(routePushes().last, contains('/folder/$folderId'));
