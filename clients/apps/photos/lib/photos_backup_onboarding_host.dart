@@ -57,7 +57,9 @@ import 'photos_backup_onboarding_ports.dart';
 /// has no pin and is [OnboardingContinueUnbound]: nothing is prepared or opened. The pin is also
 /// of the media access the person saw when they confirmed, so a copy of the submission that claims
 /// a broader grant shares no pin, and the original is still refused as [OnboardingAccessBroadened]
-/// when the library grew; the person confirms again under the new access to get a new pin. The check, asked
+/// when the library grew; the person confirms again under the new access to get a new pin. The host
+/// keeps only the latest pin (one setup is pending per host), so confirming again replaces it and an
+/// earlier confirmation no longer authorizes. The check, asked
 /// with the ledger prepared and held, is the same live look at the library as the ordinary
 /// launch's (access that grew refuses, access that narrowed is taken). What the saved record, the
 /// server's household and the ledger then say is `BackupRunStart`'s to refuse.
@@ -110,7 +112,10 @@ final class PhotosBackupOnboardingHost {
         await submissionUnderLiveAccess(library, submission);
       },
       prepareContinue: (submission) {
-        final household = _pins[_pinKey(submission)];
+        final pin = _pin;
+        final household = pin != null && pin.key == _pinKey(submission)
+            ? pin.household
+            : null;
         if (household == null) {
           return Future.error(const OnboardingContinueUnbound());
         }
@@ -168,9 +173,11 @@ final class PhotosBackupOnboardingHost {
   /// default, so a host that is built as before shows the flow it showed.
   final bool offerContinue;
 
-  // The household each Continue was bound under, by what was confirmed: folder, policy, start
-  // day and the media access seen then.
-  final _pins = <String, String>{};
+  // The household the latest Continue was bound under, by what was confirmed then: folder,
+  // policy, start day and the media access seen. One setup is pending per host, so a later
+  // registration replaces the pin: an earlier confirmation (say, under full access, before the
+  // person confirmed again under limited) no longer authorizes anything.
+  ({String key, String household})? _pin;
 
   static String _pinKey(BackupContinueSubmission s) {
     final p = s.choice.policy;
@@ -220,7 +227,8 @@ final class PhotosBackupOnboardingHost {
     suggestedName: _suggestedName,
     continueSession: offerContinue ? session : null,
     continuePrepared: (submission, bound) {
-      if (!_closed) _pins[_pinKey(submission)] = bound.household;
+      if (_closed) return;
+      _pin = (key: _pinKey(submission), household: bound.household);
     },
   );
 
@@ -235,7 +243,7 @@ final class PhotosBackupOnboardingHost {
   /// comes after. Safe to call again.
   Future<void> close() {
     _closed = true;
-    _pins.clear();
+    _pin = null;
     return launcher.close();
   }
 }

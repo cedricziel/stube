@@ -590,6 +590,68 @@ void main() {
       expectLedgersClosedOnce();
     });
 
+    group('only the latest confirmation of the setup holds the pin', () {
+      // Full, then confirmed again under limited, then the library is full again.
+      Future<(BackupContinueSubmission, BackupContinueSubmission)>
+      fullThenLimitedThenFull() async {
+        final first = submission(media: LibraryAccess.full);
+        await register(first);
+        source.level = LibraryAccess.limited;
+        final latest = submission(media: LibraryAccess.limited);
+        await register(latest);
+        source.level = LibraryAccess.full;
+        requests.clear();
+        return (first, latest);
+      }
+
+      test('the_earlier_full_submission_no_longer_authorizes', () async {
+        final (first, _) = await fullThenLimitedThenFull();
+
+        final refused = await failureOf(() => host.launchContinue(first));
+
+        expect(refused, isA<OnboardingContinueUnbound>());
+        expect(ledgers, isEmpty);
+        expect(requests, isEmpty);
+        expectNothingStarted();
+        expect(setupJson()['state'], 'pending');
+      });
+
+      test('a_copy_claiming_full_is_no_better', () async {
+        await fullThenLimitedThenFull();
+
+        final refused = await failureOf(
+          () => host.launchContinue(submission(media: LibraryAccess.full)),
+        );
+
+        expect(refused, isA<OnboardingContinueUnbound>());
+        expect(ledgers, isEmpty);
+        expectNothingStarted();
+      });
+
+      test('the_latest_limited_submission_is_judged_on_its_own', () async {
+        final (_, latest) = await fullThenLimitedThenFull();
+
+        final refused = await failureOf(() => host.launchContinue(latest));
+
+        expect(refused, isA<OnboardingAccessBroadened>());
+        expectNothingStarted();
+        expectLedgersClosedOnce();
+        expect(setupJson()['state'], 'pending');
+      });
+
+      test('a_fresh_full_confirmation_launches', () async {
+        await fullThenLimitedThenFull();
+        final fresh = submission(media: LibraryAccess.full);
+
+        await register(fresh);
+        await host.launchContinue(fresh);
+        await host.launcher.settled;
+
+        expect(host.launcher.state.phase, FirstRunPhase.ended);
+        expectLedgersClosedOnce();
+      });
+    });
+
     test('access_that_was_withdrawn_refuses', () async {
       final confirmed = submission();
       await register(confirmed);
