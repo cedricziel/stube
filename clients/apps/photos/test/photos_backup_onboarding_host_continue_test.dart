@@ -677,6 +677,91 @@ void main() {
     });
   });
 
+  group('the flow\'s own start through the ports', () {
+    Future<void> Function(BackupContinueSubmission) start() =>
+        host.ports.continuing!.startContinue!;
+
+    test('a_host_that_offers_continue_gives_the_flow_the_launch', () async {
+      expect(host.ports.continuing!.startContinue, isNotNull);
+      final plain = makeHost(offerContinue: false);
+      addTearDown(plain.close);
+      expect(plain.ports.continuing, isNull);
+    });
+
+    test(
+      'the_flow_launches_what_it_bound_and_the_run_is_the_ordinary_one',
+      () async {
+        final confirmed = submission();
+        await register(confirmed);
+        requests.clear();
+
+        await start()(confirmed);
+        await host.launcher.settled;
+
+        final result = host.launcher.state.result as RunEnded;
+        expect(
+          (result.alreadyBackedUp, result.uploaded, result.stopReason),
+          (2, 1, null),
+        );
+        expect(setupJson()['state'], 'complete');
+        expectLedgersClosedOnce();
+      },
+    );
+
+    test('a_launch_the_flow_did_not_bind_is_refused_unbound', () async {
+      await register(submission());
+      requests.clear();
+
+      final refused = await failureOf(
+        () => start()(submission(media: LibraryAccess.limited)),
+      );
+
+      expect(refused, isA<OnboardingContinueUnbound>());
+      expect(ledgers, isEmpty);
+      expect(requests, isEmpty);
+      expectNothingStarted();
+    });
+
+    test('grown_access_is_reported_to_the_flow_and_only_a_new_confirmation_launches', () async {
+      source.level = LibraryAccess.limited;
+      final limited = submission(media: LibraryAccess.limited);
+      await register(limited);
+      source.level = LibraryAccess.full;
+
+      final refused = await failureOf(() => start()(limited));
+
+      expect(
+        (refused as OnboardingAccessBroadened).access.media,
+        LibraryAccess.full,
+      );
+      expectNothingStarted();
+      expect(setupJson()['state'], 'pending');
+
+      // The flow shows the form again; its explicit confirmation binds under full and launches
+      // that submission, with the policy and start day kept.
+      final again = submission();
+      await register(again);
+      await start()(again);
+      await host.launcher.settled;
+      expect(host.launcher.state.phase, FirstRunPhase.ended);
+      expectLedgersClosedOnce();
+    });
+
+    test('a_refused_launch_can_be_tried_again_without_binding_again', () async {
+      final confirmed = submission();
+      await register(confirmed);
+      signedIn = null;
+      final refused = await failureOf(() => start()(confirmed));
+      expect(refused, isA<OnboardingSessionChanged>());
+      expectNothingStarted();
+
+      signedIn = scope;
+      await start()(confirmed);
+      await host.launcher.settled;
+      expect(host.launcher.state.phase, FirstRunPhase.ended);
+    });
+  });
+
   group('the host closing and the session ending', () {
     test(
       'closing_while_preparing_refuses_and_closes_the_ledger_once',

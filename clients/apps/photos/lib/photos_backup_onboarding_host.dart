@@ -169,7 +169,8 @@ final class PhotosBackupOnboardingHost {
   /// The account and server this host is for.
   final AccountScope scope;
 
-  /// Whether the flow offers to continue an earlier device folder through [ports]. Off by
+  /// Whether the flow offers to continue an earlier device folder through [ports], and then
+  /// launches the Continue it bound through [launchContinue] (the flow's own start). Off by
   /// default, so a host that is built as before shows the flow it showed.
   final bool offerContinue;
 
@@ -226,6 +227,7 @@ final class PhotosBackupOnboardingHost {
     startFirstRun: startFirstRunThrough(launcher),
     suggestedName: _suggestedName,
     continueSession: offerContinue ? session : null,
+    startContinue: launchContinue,
     continuePrepared: (submission, bound) {
       if (_closed) return;
       _pin = (key: _pinKey(submission), household: bound.household);
