@@ -107,7 +107,14 @@ class PhotosLibraryMonthGrid extends StatelessWidget {
       builder: (context, constraints) {
         final compactHeading =
             constraints.maxHeight.isFinite && constraints.maxHeight < 420;
-        final columns = constraints.maxWidth < 360 ? 2 : 3;
+        // Keep the compact grid's 360 dp budget for three columns.
+        const widthPerColumn = 120.0;
+        final columns = switch (constraints.maxWidth / widthPerColumn) {
+          < 3 => 2,
+          < 5 => 3,
+          < 7 => 5,
+          _ => 7,
+        };
         return _PhotosLibraryVisibilityViewport(
           key: ValueKey('$scrollIdentity:$bucketKey'),
           onLoadOlder: onLoadOlder,
