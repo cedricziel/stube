@@ -34,6 +34,9 @@ class NativeServer extends http.BaseClient {
   int? manifestStatus;
   int? sessionStatus;
   final creates = <({String? key, Map<String, dynamic> body})>[];
+  int? infoStatus;
+  Completer<void>? holdInfo;
+  String infoId = photosAsset;
   int lostCreates = 0;
   List<String> libraryIds = [photosAsset];
   String? existingAsset;
@@ -349,6 +352,33 @@ class NativeServer extends http.BaseClient {
     }
     final photo = preview;
     final asset = '/api/photos/v1/assets/${photosAsset.split(':').last}';
+    if (path == asset) {
+      await holdInfo?.future;
+      if (infoStatus != null) return _problem(infoStatus!, request);
+      return _json({
+        'id': infoId,
+        'kind': 'photo',
+        'file_name': 'Harbour.jpg',
+        'width': 2048,
+        'height': 1536,
+        'size': 12345,
+        'revision': 1,
+        'media_type': 'image/jpeg',
+        'state': 'ready',
+        'has_motion': false,
+        'taken_local': '2026-07-05 9:17:00.0',
+        'taken_at': '2026-07-05T07:17:00Z',
+        'camera': {'make': 'Example', 'model': 'Lens 2'},
+        'place': {'city': 'Kiel', 'country': 'Germany'},
+        'file_path': 'private/path',
+        'sources': {'taken': 'exif'},
+        'account_state': {
+          'favourite': false,
+          'hidden': false,
+          'archived': false,
+        },
+      }, request);
+    }
     if (photo != null &&
         (path.endsWith('/thumbnail/thumb') ||
             path == '$asset/thumbnail/preview' ||

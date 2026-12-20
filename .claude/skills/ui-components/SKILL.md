@@ -49,6 +49,8 @@ A per-screen copy of a shared component is a bug to fix in the PR that touches i
 | States | `StubeEmptyState` (scrolls in a short region instead of overflowing at a large text scale), `StubeLoading`, `StubeOfflineBanner`, `StubeProblemView`, `StubeMessageBlock` (info or error icon plus words; the caller decides how it is read), `showStubeToast` (the one transient notice: kind icon, spoken kind, dismiss button, a newer toast replaces it, errors stay longer; takes the app's `ScaffoldMessengerState` so the module bridge can call it) |
 | Missing, build here first | `StubeTable` (large screens), `StubeStat`/`StubeStatGrid` |
 
+Keep Photo info inside the Library still preview’s session and paint gate. Both apps use the same panel and request metadata only when it opens. Drop late replies on close and retire the preview if access is lost.
+
 For owner albums, use `OwnerAlbumsSection` from `stube_photos` in both apps. It owns paging, the contents grid, the still preview and the owner-only rename editor. Pass `addAssetIds` from the Library preview or one accepted month’s selection to show the same list as an owner-only destination picker. Reuse the name editor for New album. Keep the same creation key when the outcome is uncertain. Once the server confirms creation, retry only the photo addition. Keep removal in the owned album preview, with confirmation and a fresh count on return. Check the individual photo result before confirming either change. Keep the editor bound to the list session and read the revision before saving. Set `loadOnOpen` only for an explicitly opened route so a retained tab does not fetch hidden albums.
 
 ## Table contract
