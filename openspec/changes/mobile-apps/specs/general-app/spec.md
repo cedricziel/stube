@@ -598,6 +598,12 @@ While the app hosts Files, Settings SHALL offer "Open a link", where the person 
 
 On Android Hub SHALL accept plain text only from the Share sheet. It MAY hold text in memory while restoring an existing session. Hub SHALL discard shares when signed out, on failed restoration or when the account or household changes, including during delivery. Hub SHALL show the text for review without logging it and apply the pasted Files link checks only when the person chooses Open.
 
+#### Scenario: Share a native app address without Files
+
+- **WHEN** a signed-in person shares the exact address of an enabled native destination with Hub on Android and Files is unavailable
+- **THEN** Hub SHALL offer review without starting a lookup and perform the normal tab access checks only on Open
+- **AND** other shares SHALL dismiss any previous review and show a notice, and editing the address to a Files object SHALL cause no Files lookup
+
 #### Scenario: An oversized share cannot open a partial link
 
 - **WHEN** another app shares more than 2048 characters, even if the first part is a valid Files link

@@ -526,17 +526,13 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
             return 'Open the link again in the current household.';
           }
 
-          // Match the exact text Modules emits before parsing any object path.
-          final address = text.trim();
-          final origin = widget.session.server.origin;
-          for (final module in _modules.value ?? const <ModuleItem>[]) {
-            if (module.enabled &&
-                moduleAppUrl(origin, module.id)?.toString() == address) {
-              if (_selectHostedTab(module, allowNativeVisit: true)) {
-                return null;
-              }
-              return 'That app is not running in Hub. Check Settings → Modules.';
-            }
+          final module = _appForAddress(text);
+          if (module != null) {
+            if (_selectHostedTab(module, allowNativeVisit: true)) return null;
+            return 'That app is not running in Hub. Check Settings → Modules.';
+          }
+          if (sharedText != null && !_hostsFiles) {
+            return _filesUnavailable;
           }
           return _filesLinkOpener(
             isCurrent: current,
@@ -719,9 +715,30 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
     _deliverShared();
   }
 
+  // Match only the exact addresses Modules emits, without fetching a pasted URL.
+  ModuleItem? _appForAddress(String text) {
+    final address = text.trim();
+    final origin = widget.session.server.origin;
+    for (final module in _modules.value ?? const <ModuleItem>[]) {
+      if (module.enabled &&
+          moduleAppUrl(origin, module.id)?.toString() == address) {
+        return module;
+      }
+    }
+    return null;
+  }
+
+  static const _filesUnavailable =
+      "Hub can't open that link. Files isn't available here.";
+
+  bool get _hostsFiles =>
+      widget.loadHostPage != null &&
+      moduleDestinations(_modules.value ?? const <ModuleItem>[])
+          .any((m) => m.id == _filesId);
+
   /// Opens the shared text on the Open a link screen, for the person to check and open. It waits
   /// for the first list of modules, and is dropped, never kept, when the account is being
-  /// changed or Files cannot be shown.
+  /// changed. Native app addresses can be reviewed independently of Files.
   void _deliverShared() {
     final text = _sharedText;
     if (text == null) return;
@@ -736,14 +753,20 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
       return;
     }
     _sharedText = null;
-    if (widget.loadHostPage == null ||
-        !moduleDestinations(modules).any((m) => m.id == _filesId)) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text("Files isn't available here, so that link can't open."),
-        ),
-      );
-      return;
+    if (!_hostsFiles) {
+      final app = _appForAddress(text);
+      if (app == null ||
+          !widget.nativeModules.containsKey(app.id) ||
+          moduleDestination(app) == null) {
+        final earlier = _linkRoute;
+        if (earlier != null && earlier.isActive) {
+          _linkRun++;
+          _navigator?.removeRoute(earlier);
+        }
+        ScaffoldMessenger.of(context)
+            .showSnackBar(const SnackBar(content: Text(_filesUnavailable)));
+        return;
+      }
     }
     _openLink(sharedText: text);
   }

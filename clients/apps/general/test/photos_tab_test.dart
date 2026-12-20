@@ -9,6 +9,7 @@ import 'package:general/modules/module_shell.dart';
 import 'package:general/modules/native_module_mount.dart';
 import 'package:general/modules/native_modules.dart';
 import 'package:general/modules_index.dart';
+import 'package:general/shared_link.dart';
 import 'package:general/web_session_cleanup.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:stube_core/stube_core.dart';
@@ -74,6 +75,7 @@ void main() {
   HostPageAssets? assets;
   Future<void> open(
     WidgetTester tester, {
+    SharedLinkInbox? inbox,
     Map<String, NativeModuleFactory> nativeModules = hubNativeModules,
   }) async {
     tester.view.physicalSize = const Size(390, 844);
@@ -88,6 +90,7 @@ void main() {
           httpClient: server,
           webSession: cleanup,
           nativeModules: nativeModules,
+          sharedLinks: inbox,
           loadHostPage: assets == null ? null : () async => assets!,
           openInBrowser: (url) async {
             launched.add(url);
@@ -273,6 +276,68 @@ void main() {
       find.widgetWithIcon(IconButton, Icons.info_outline),
     );
     expect(opener.focusNode!.hasPrimaryFocus, isTrue);
+  });
+
+  group('shared app addresses without Files', () {
+    late SharedLinkInbox inbox;
+    setUp(() {
+      inbox = SharedLinkInbox();
+      households.modules[homeId] = [
+        navModule('notes', 'Notes', icon: 'file-text'),
+        navModule('photos', 'Photos', icon: 'image'),
+      ];
+    });
+
+    Future<void> review(WidgetTester tester) async {
+      await open(tester, inbox: inbox);
+      inbox.offer('${session.server.origin.origin}/app/photos');
+      await idle(tester);
+      expect(find.byType(TextField), findsOneWidget);
+      expect(server.libraryReads(), 0);
+      expect(server.count('/api/v1/me/session'), 0);
+    }
+
+    testWidgets('share_photos_without_files_waits_for_open', (tester) async {
+      await review(tester);
+      await tester.tap(find.widgetWithText(FilledButton, 'Open'));
+      await settle(
+        tester,
+        done: () => find.byType(StubeMediaTile).evaluate().isNotEmpty,
+      );
+      expect(find.byType(StubeMediaTile), findsOneWidget);
+      expect(launched, isEmpty);
+    });
+
+    testWidgets('share_photos_without_files_checks_access', (tester) async {
+      server.photosAuthorized[homeId] = false;
+      await review(tester);
+      await tester.tap(find.widgetWithText(FilledButton, 'Open'));
+      final denied = find.text('No access to Photos');
+      await settle(tester, done: () => denied.evaluate().isNotEmpty);
+      expect(denied, findsOneWidget);
+      expect(server.libraryReads(), 0);
+      expect(launched, isEmpty);
+    });
+
+    testWidgets('without_files_a_rejected_share_replaces_the_old_review', (
+      tester,
+    ) async {
+      await review(tester);
+      await tester.enterText(
+        find.byType(TextField),
+        '${session.server.origin.origin}/app/files/file/stube:files:file:0190aa00-0000-7000-8000-000000000002',
+      );
+      await tester.tap(find.widgetWithText(FilledButton, 'Open'));
+      await idle(tester);
+      expect(server.count('/api/v1/ui/manifest'), 0);
+      expect(households.resolves, isEmpty);
+      inbox.offer('https://other.example.org/app/photos');
+      await idle(tester);
+      expect(find.byType(TextField), findsNothing);
+      expect(find.textContaining("Files isn't available here"), findsOneWidget);
+      expect(server.libraryReads(), 0);
+      expect(launched, isEmpty);
+    });
   });
 
   group('source file', () {
