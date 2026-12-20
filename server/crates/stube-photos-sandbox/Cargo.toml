@@ -11,9 +11,12 @@ publish.workspace = true
 [package.metadata.stube]
 kind = "helper"
 
-[dependencies]
-landlock.workspace = true
+# Landlock, seccomp and the linux syscall bindings only exist on Linux. The decoder helpers
+# below (image decode, request parse, thumbhash) are Linux-only too: off-Linux `run` refuses
+# before touching any runner request, so no external dependency is needed there.
+[target.'cfg(target_os = "linux")'.dependencies]
 image = { workspace = true, default-features = false, features = ["jpeg", "webp"] }
+landlock.workspace = true
 nix = { workspace = true, features = ["fs", "process", "resource"] }
 seccompiler.workspace = true
 serde = { workspace = true, features = ["derive"] }
