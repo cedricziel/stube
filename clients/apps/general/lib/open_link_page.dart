@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/semantics.dart';
+import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:material_ui/material_ui.dart';
 import 'package:stube_ui/stube_ui.dart';
 
@@ -102,41 +103,47 @@ class _OpenLinkPageState extends State<OpenLinkPage> {
               style: text.bodyLarge,
             ),
             SizedBox(height: tokens.space6),
-            Semantics(
-              hint: error,
-              validationResult: error == null
-                  ? SemanticsValidationResult.none
-                  : SemanticsValidationResult.invalid,
-              child: TextField(
-                controller: _link,
-                focusNode: _focus,
-                readOnly: _busy,
-                keyboardType: TextInputType.url,
-                // A share can carry more than one line; show them so the person can fix it.
-                maxLines: widget.sharedText == null ? 1 : 4,
-                minLines: 1,
-                autocorrect: false,
-                enableSuggestions: false,
-                textInputAction: TextInputAction.go,
-                onChanged: (_) => setState(() => _error = null),
-                onSubmitted: (_) => unawaited(_submit()),
-                decoration: InputDecoration(
-                  labelText: 'Link',
-                  suffixIcon: _link.text.isEmpty
-                      ? null
-                      : IconButton(
-                          tooltip: 'Clear link',
-                          onPressed: _busy ? null : _clearLink,
-                          icon: const Icon(Icons.close),
-                        ),
-                  hintText: 'https://${widget.serverHost}/app/files/…',
-                  error: error == null
-                      ? null
-                      // Visual only: the field carries the message as its hint and says it is
-                      // invalid, so a screen reader reads it once, where focus lands.
-                      : ExcludeSemantics(
-                          child: StubeMessageBlock.error(message: error),
-                        ),
+            CallbackShortcuts(
+              bindings: {
+                if (!_busy && _link.text.isNotEmpty)
+                  const SingleActivator(LogicalKeyboardKey.escape): _clearLink,
+              },
+              child: Semantics(
+                hint: error,
+                validationResult: error == null
+                    ? SemanticsValidationResult.none
+                    : SemanticsValidationResult.invalid,
+                child: TextField(
+                  controller: _link,
+                  focusNode: _focus,
+                  readOnly: _busy,
+                  keyboardType: TextInputType.url,
+                  // A share can carry more than one line; show them so the person can fix it.
+                  maxLines: widget.sharedText == null ? 1 : 4,
+                  minLines: 1,
+                  autocorrect: false,
+                  enableSuggestions: false,
+                  textInputAction: TextInputAction.go,
+                  onChanged: (_) => setState(() => _error = null),
+                  onSubmitted: (_) => unawaited(_submit()),
+                  decoration: InputDecoration(
+                    labelText: 'Link',
+                    suffixIcon: _link.text.isEmpty
+                        ? null
+                        : IconButton(
+                            tooltip: 'Clear link',
+                            onPressed: _busy ? null : _clearLink,
+                            icon: const Icon(Icons.close),
+                          ),
+                    hintText: 'https://${widget.serverHost}/app/files/…',
+                    error: error == null
+                        ? null
+                        // Visual only: the field carries the message as its hint and says it is
+                        // invalid, so a screen reader reads it once, where focus lands.
+                        : ExcludeSemantics(
+                            child: StubeMessageBlock.error(message: error),
+                          ),
+                  ),
                 ),
               ),
             ),

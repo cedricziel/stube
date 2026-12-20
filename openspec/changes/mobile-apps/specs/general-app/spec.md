@@ -554,6 +554,12 @@ While the app hosts Files, Settings SHALL offer "Open a link", where the person 
 - **THEN** the app removes the text and any error, focuses the empty field and makes no request
 - **AND** the control is absent when empty and disabled while a lookup is running
 
+#### Scenario: Clear a link from the keyboard
+
+- **WHEN** the person presses plain Escape in a focused, nonempty link field while editing
+- **THEN** Hub does the same as "Clear link" and keeps the screen open
+- **AND** the shortcut leaves a lookup in progress alone
+
 ### Requirement: A link shared to the app is reviewed before it opens
 
 On Android Hub SHALL accept plain text only from the Share sheet. It MAY hold text in memory while restoring an existing session. Hub SHALL discard shares when signed out, on failed restoration or when the account or household changes, including during delivery. Hub SHALL show the text for review without logging it and apply the pasted Files link checks only when the person chooses Open.
