@@ -1460,6 +1460,17 @@ void main() {
     );
   });
 
+  testWidgets('modules_returns_to_native_photos', (tester) async {
+    await open(tester);
+    await openPhotos(tester);
+    await modes(tester);
+    final reads = server.libraryReads();
+    await tester.tap(find.text('Open in Hub'));
+    await idle(tester);
+    expect(find.byType(PhotosLibraryScreen), findsOneWidget);
+    expect(server.libraryReads(), reads);
+  });
+
   testWidgets('settings_says_native_only_while_photos_is_mounted', (
     tester,
   ) async {
