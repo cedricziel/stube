@@ -93,6 +93,7 @@ final class ForegroundBackup {
     required this.source,
     required this.conditions,
     required this.policy,
+    this.since = _allTime,
     required this.isCurrent,
     required this.sessionEnded,
     required this.onAuthenticationFailure,
@@ -142,6 +143,12 @@ final class ForegroundBackup {
 
   /// The person's backup policy; a run reads it once, when it starts.
   final BackupPolicy Function() policy;
+
+  /// The first day of the backup (`null`: all time); a run reads it once, when it starts, like
+  /// [policy]. What is dated before it is not scanned, staged or sent.
+  final DateTime? Function() since;
+
+  static DateTime? _allTime() => null;
 
   /// Whether [session] is still the active one.
   final bool Function() isCurrent;
@@ -247,6 +254,7 @@ final class ForegroundBackup {
       ),
       verifyFolder: target.verifyDeviceFolder,
       policy: policy(),
+      since: since(),
       conditions: conditions,
       lockFile: backupLockFile(durable),
       freeBytes: freeBytesOf(_staging, bridge: stagingSpace),
