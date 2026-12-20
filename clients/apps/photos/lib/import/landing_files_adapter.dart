@@ -6,6 +6,8 @@ import 'package:stube_core/stube_core.dart'
         AccountSession,
         FilesBackupClient,
         ObjectSharing,
+        RequestDeadline,
+        RequestPastDeadline,
         SharingClient,
         StubeProblem;
 
@@ -78,10 +80,23 @@ final class _GuardedClient extends http.BaseClient {
 
   @override
   Future<http.StreamedResponse> send(http.BaseRequest request) async {
+    // The deadline the caller gave this request, if any: a local of this call, read
+    // before the first await, never kept on the guard or the client.
+    final deadline = RequestDeadline.current;
     _guard.check();
     final bytes = await request.finalize().toBytes();
     await _guard.settle();
     _guard.check();
+    // The last look: the awaits above are over and nothing is awaited from here to the
+    // send, so a request that leaves does so within its deadline. A cancel or a stale
+    // run was reported by the checks above and wins.
+    try {
+      RequestDeadline.checkBeforeSend(deadline);
+    } on RequestPastDeadline {
+      rethrow;
+    } on Object {
+      throw http.ClientException('the request failed');
+    }
     final abort = Completer<void>();
     final timer = Timer(_guard.timeout, () {
       if (!abort.isCompleted) abort.complete();

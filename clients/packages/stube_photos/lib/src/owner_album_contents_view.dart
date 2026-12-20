@@ -85,6 +85,7 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
   int _generation = 0;
   int _pageRequestId = 0;
   Timer? _deadlineTimer;
+  final _albumsBack = FocusNode();
   final _previewFocus = FocusNode();
   final _previewBack = FocusNode();
   final _removeButton = FocusNode();
@@ -132,6 +133,7 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
 
   @override
   void dispose() {
+    _albumsBack.dispose();
     _previewFocus.dispose();
     _previewBack.dispose();
     _removeButton.dispose();
@@ -752,26 +754,12 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
     _backToContents();
   }
 
-  void _backToContents() {
-    final opener = _opener;
-    final asset = _previewAsset;
-    _returnToContents();
-    if (opener == null || asset == null) return;
-    final generation = _previewGeneration;
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted ||
-          generation != _previewGeneration ||
-          !widget.isSessionActive(widget.session) ||
-          _accessLost ||
-          ModalRoute.isCurrentOf(context) == false ||
-          _tileId(opener) != asset.id) {
-        return;
-      }
-      opener.requestFocus();
-    });
-  }
+  void _backToContents() => _returnToContents(restoreTile: true);
 
-  void _returnToContents() {
+  void _returnToContents({bool restoreTile = false}) {
+    final restoreFocus = _previewFocus.hasFocus;
+    final opener = restoreTile ? _opener : null;
+    final asset = _previewAsset;
     _opener = null;
     ++_previewGeneration;
     final iterator = _previewIterator;
@@ -786,6 +774,24 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
       _previewImage = null;
       _previewLoading = false;
       _previewWaitingForDeadline = false;
+    });
+    if (!restoreFocus) return;
+    final generation = _previewGeneration;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted ||
+          generation != _previewGeneration ||
+          !widget.isSessionActive(widget.session) ||
+          ModalRoute.isCurrentOf(context) == false) {
+        return;
+      }
+      if (!_accessLost &&
+          opener != null &&
+          asset != null &&
+          _tileId(opener) == asset.id) {
+        opener.requestFocus();
+      } else {
+        _albumsBack.requestFocus();
+      }
     });
   }
 
@@ -1024,6 +1030,7 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             TextButton.icon(
+              focusNode: _albumsBack,
               onPressed: widget.onBack,
               icon: const Icon(Icons.arrow_back),
               label: const Text('Back to Albums', softWrap: true),
