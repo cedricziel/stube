@@ -1048,23 +1048,39 @@ void main() {
         library.assetList = [_photo(1)];
         final first = launcher();
         final closesAtEnd = <int>[];
-        var again = true;
+        // The second run's preparation is held, so the listener's launch is accepted (and
+        // replaces `settled`) only when the test lets it, never by the luck of the event queue.
+        final releaseSecond = Completer<void>();
+        addTearDown(() {
+          if (!releaseSecond.isCompleted) releaseSecond.complete();
+        });
+        Future<void>? second;
         first.states.listen((s) {
           if (s.phase != FirstRunPhase.ended) return;
           closesAtEnd.add(gates.last.closes);
-          if (again) {
-            again = false;
-            unawaited(first.launch(sub));
+          if (second == null) {
+            holdPreparing = releaseSecond;
+            preparing = Completer<void>();
+            second = first.launch(sub);
           }
         });
 
         await first.launch(sub);
         await first.settled;
-        await pumpEventQueue();
+
+        // Run 1 is settled and its terminal state was published after its ledger closed; run 2
+        // is only preparing, so nothing of it has ended.
+        await preparing!.future;
+        expect(closesAtEnd, [1], reason: 'closed before run 1 was published');
+        expect(gates, hasLength(2), reason: 'run 2 opened its own ledger');
+        expect(gates.last.closes, 0, reason: 'and holds it while it prepares');
+
+        releaseSecond.complete();
+        await second;
         await first.settled;
 
         expect(closesAtEnd, [1, 1], reason: 'closed before each was published');
-        expect(prepares, 2, reason: 'the listener started a second run');
+        expect(prepares, 2, reason: 'the listener started a second run, once');
         expectNothingLeaked();
       },
     );
