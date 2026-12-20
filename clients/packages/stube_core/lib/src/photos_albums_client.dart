@@ -183,28 +183,27 @@ final class PhotosAlbumsClient {
     List<String> assetIds, {
     required String idempotencyKey,
   }) async {
+    // The caller's list is theirs to change once this call is made: the one snapshot below
+    // is validated, serialized and checked against the answer.
+    final asked = List<String>.unmodifiable(assetIds);
     final album = _albumId.firstMatch(albumId);
     if (album == null) {
       throw ArgumentError.value('shape', 'albumId', 'not a global album id');
     }
-    if (assetIds.isEmpty || assetIds.length > _maxAssets) {
-      throw ArgumentError.value(
-        assetIds.length,
-        'assetIds',
-        'must be 1 to 500',
-      );
+    if (asked.isEmpty || asked.length > _maxAssets) {
+      throw ArgumentError.value(asked.length, 'assetIds', 'must be 1 to 500');
     }
-    if (assetIds.toSet().length != assetIds.length) {
+    if (asked.toSet().length != asked.length) {
       throw ArgumentError.value('duplicate', 'assetIds', 'must be distinct');
     }
-    if (!assetIds.every(_assetId.hasMatch)) {
+    if (!asked.every(_assetId.hasMatch)) {
       throw ArgumentError.value('shape', 'assetIds', 'not global asset ids');
     }
     if (!_keyShape.hasMatch(idempotencyKey)) {
       throw ArgumentError.value('shape', 'idempotencyKey', 'not a usable key');
     }
     _ready();
-    final bytes = utf8.encode(jsonEncode({'assets': assetIds}));
+    final bytes = utf8.encode(jsonEncode({'assets': asked}));
     final response = await _client.send(
       'POST',
       '$_albumsPath/${album.group(1)}/assets',
@@ -215,7 +214,7 @@ final class PhotosAlbumsClient {
       body: Stream.value(bytes),
       contentLength: bytes.length,
     );
-    return _added(_ok(response), assetIds);
+    return _added(_ok(response), asked);
   }
 
   // Nothing is sent for a session that is not the run's, or that holds no usable token.

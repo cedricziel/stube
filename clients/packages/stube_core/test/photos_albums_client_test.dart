@@ -674,6 +674,88 @@ void main() {
       );
       expect(seen, hasLength(1));
     });
+
+    // The caller's list is theirs to change once the call has started: the request and
+    // the check of the answer both rest on the list as it was when the call was made.
+    group('a list the caller changes while the answer is awaited', () {
+      final mutations = <String, void Function(List<String>)>{
+        'an element replaced': (ids) => ids[0] = _asset(9),
+        'an element appended': (ids) => ids.add(_asset(9)),
+        'cleared': (ids) => ids.clear(),
+      };
+
+      // Sends [original], changes the caller's list once the request is captured, then
+      // lets [reply] answer (given the ids as they were) and returns what the call did.
+      Future<Object?> held(
+        void Function(List<String>) mutate,
+        Object? Function(List<String> original) reply,
+        List<http.Request> sent,
+      ) async {
+        final original = [_asset(1), _asset(2)];
+        final ids = [...original];
+        final captured = Completer<void>();
+        final release = Completer<void>();
+        final held = PhotosAlbumsClient.forSession(
+          session,
+          httpClient: MockClient((request) async {
+            sent.add(request);
+            captured.complete();
+            await release.future;
+            return _json(reply(original));
+          }),
+          isCurrent: () => current,
+          onAuthenticationFailure: (_) async => authFailures++,
+        );
+        final call = held.addAssets(_albumId, ids, idempotencyKey: _key);
+        await captured.future;
+        mutate(ids);
+        release.complete();
+        try {
+          return await call;
+        } on Object catch (e) {
+          return e;
+        }
+      }
+
+      for (final entry in mutations.entries) {
+        test(
+          '${entry.key}: the answer for what was sent is accepted',
+          () async {
+            final sent = <http.Request>[];
+
+            final result = await held(
+              entry.value,
+              (original) => {'added': original, 'skipped': <Object?>[]},
+              sent,
+            );
+
+            expect(result, isA<AlbumAssetsAdded>());
+            expect((result as AlbumAssetsAdded).added, {_asset(1), _asset(2)});
+            expect(
+              utf8.decode(sent.single.bodyBytes),
+              '{"assets":["${_asset(1)}","${_asset(2)}"]}',
+            );
+          },
+        );
+
+        test(
+          '${entry.key}: an answer that fits only the changed list is malformed',
+          () async {
+            final sent = <http.Request>[];
+            final changed = [_asset(1), _asset(2)];
+            entry.value(changed);
+
+            final result = await held(
+              entry.value,
+              (_) => {'added': changed, 'skipped': <Object?>[]},
+              sent,
+            );
+
+            expect(result, isA<PhotosAlbumsMalformed>());
+          },
+        );
+      }
+    });
   });
 
   group('a 401', () {
