@@ -278,6 +278,7 @@ class _Rig {
   Future<List<String>> tabbing(LogicalKeyboardKey key, int stops) async {
     final names = {
       'back': back,
+      'info': find.byTooltip('Photo info'),
       'album': find.byTooltip('Add to album'),
       'image': image,
       'previous': previous,
@@ -379,9 +380,10 @@ void main() {
         }
       }
 
-      await fit([rig.back, rig.previous, rig.next]);
+      final info = find.byTooltip('Photo info');
+      await fit([rig.back, info, rig.previous, rig.next]);
       await rig.zoomIn();
-      await fit([rig.back, rig.previous, rig.next, rig.reset]);
+      await fit([rig.back, info, rig.previous, rig.next, rig.reset]);
     });
   }
 
@@ -444,8 +446,9 @@ void main() {
     await rig.zoomIn();
     FocusManager.instance.primaryFocus?.unfocus();
     await tester.pump();
-    expect(await rig.tabbing(LogicalKeyboardKey.tab, 5), [
+    expect(await rig.tabbing(LogicalKeyboardKey.tab, 6), [
       'back',
+      'info',
       'album',
       'image',
       'reset',
@@ -485,8 +488,9 @@ void main() {
     tester,
   ) async {
     final rig = await _Rig.open(tester, shows: true);
-    expect(await rig.tabbing(LogicalKeyboardKey.tab, 6), [
+    expect(await rig.tabbing(LogicalKeyboardKey.tab, 7), [
       'back',
+      'info',
       'album',
       'image',
       'previous',
@@ -506,8 +510,9 @@ void main() {
     await rig.zoomIn();
     FocusManager.instance.primaryFocus?.unfocus();
     await tester.pump();
-    expect(await rig.tabbing(LogicalKeyboardKey.tab, 7), [
+    expect(await rig.tabbing(LogicalKeyboardKey.tab, 8), [
       'back',
+      'info',
       'album',
       'image',
       'previous',

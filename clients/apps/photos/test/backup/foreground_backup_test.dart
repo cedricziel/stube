@@ -168,6 +168,7 @@ void main() {
     AccountSession? as,
     StagingSpaceBridge? bridge,
     Future<void> Function(Directory)? makeDirectory,
+    DateTime? Function()? since,
   }) => ForegroundBackup(
     session: as ?? session,
     enrolled: BackupEnrolled(
@@ -179,6 +180,7 @@ void main() {
     source: library,
     conditions: () async => conditions,
     policy: () => policy,
+    since: since ?? () => null,
     isCurrent: () => current,
     sessionEnded: sessionEnd.future,
     onAuthenticationFailure: (_) async {},
@@ -324,6 +326,28 @@ void main() {
       final second = await runner.run() as RunEnded;
       expect((second.uploaded, second.stopReason), (2, null));
     });
+
+    test(
+      'the_start_day_is_read_once_per_run_and_limits_what_is_backed_up',
+      () async {
+        library.assetList = [photo(5), photo(1), photo(4)];
+        claim([1, 4, 5]);
+        var reads = 0;
+        final day = _t0.add(const Duration(days: 3));
+        final runner = assemble(
+          since: () {
+            reads++;
+            return day;
+          },
+        );
+
+        final first = await runner.run() as RunEnded;
+
+        expect(first.uploaded, 2);
+        expect(reads, 1, reason: 'once, when the run starts');
+        expect(filed().toSet(), {'IMG_5.jpg', 'IMG_4.jpg'});
+      },
+    );
 
     test(
       'a_scheduled_run_honours_battery_saver_an_explicit_one_does_not',
