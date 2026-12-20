@@ -87,7 +87,23 @@ final class FilesTarget implements BackupLinker {
     required this.sharing,
     required this.ledger,
     required this.deviceId,
-  });
+    this.pinnedFolder,
+    this.pinnedHousehold,
+  }) : assert(
+         (pinnedFolder == null) == (pinnedHousehold == null),
+         'a pin is a folder and the household it was chosen in',
+       );
+
+  /// For a continued run (mobile-apps 17.2): the one folder this target may put files in, by
+  /// its Files global id. The device must be bound to exactly it every time the target picks a
+  /// folder, before a link and again before the file is made; a device bound to another folder
+  /// or to none is [LinkPaused] `folder-changed` and nothing is asked of Files, never
+  /// switched, found by name or made. `null`: the ordinary target, which follows the ledger.
+  final String? pinnedFolder;
+
+  /// With [pinnedFolder]: the household the folder was chosen in, which the device must hold
+  /// too (`household-changed` otherwise).
+  final String? pinnedHousehold;
 
   /// The account's Files calls.
   final FilesBackupClient files;
@@ -115,6 +131,8 @@ final class FilesTarget implements BackupLinker {
     try {
       final folder = await _folder();
       await _requirePrivate(folder);
+      // The privacy check asked Files; the binding may have moved meanwhile.
+      if (pinnedFolder != null) await _pinnedDevice();
       return await _create(request, folder);
     } on _Blocked catch (blocked) {
       return LinkPaused(blocked.reason);
@@ -242,6 +260,18 @@ final class FilesTarget implements BackupLinker {
   Future<DeviceRow> _device() async =>
       (await ledger.devices()).firstWhere((d) => d.id == deviceId);
 
+  // A pinned target's device, read now and held to the pin; any other target's, as it is.
+  Future<DeviceRow> _pinnedDevice() async {
+    final device = await _device();
+    final pinned = pinnedFolder;
+    if (pinned == null) return device;
+    if (device.rootFolderId != pinned) throw const _Blocked('folder-changed');
+    if (device.household != pinnedHousehold) {
+      throw const _Blocked('household-changed');
+    }
+    return device;
+  }
+
   static String _folderName(String deviceName) =>
       deviceName.replaceAll('/', '-');
 
@@ -249,7 +279,7 @@ final class FilesTarget implements BackupLinker {
 
   /// The folder's id from the ledger, or the folder made (or found) and recorded.
   Future<String> _folder() async {
-    final device = await _device();
+    final device = await _pinnedDevice();
     final known = device.rootFolderId;
     if (known != null) {
       if (!_folderId.hasMatch(known)) throw const _Unexpected();
@@ -358,7 +388,7 @@ final class FilesTarget implements BackupLinker {
     _privateFolder = null;
     _privacy.forgetHome();
     try {
-      final known = (await _device()).rootFolderId;
+      final known = (await _pinnedDevice()).rootFolderId;
       if (known == null) return const DeviceFolderDone();
       if (!_folderId.hasMatch(known)) throw const _Unexpected();
       await _requirePrivate(known);

@@ -268,6 +268,8 @@ final class ForegroundBackup {
       sharing: sharing,
       ledger: ledger,
       deviceId: deviceId,
+      pinnedFolder: continuing?.folder.id,
+      pinnedHousehold: continuing?.household,
     );
     final chosen = continuing;
     final copies = StagedCopies(_staging, deviceId: deviceId);
@@ -281,6 +283,7 @@ final class ForegroundBackup {
         deviceId: deviceId,
         copies: copies,
         linker: target,
+        pinnedFolder: chosen?.folder.id,
         uploaderFor: (store) => accountUploader(
           session: session,
           httpClient: uploadClient,
@@ -289,9 +292,7 @@ final class ForegroundBackup {
           store: store,
         ),
       ),
-      verifyFolder: chosen == null
-          ? target.verifyDeviceFolder
-          : () => _verifyContinued(chosen, target),
+      verifyFolder: target.verifyDeviceFolder,
       continuedFolder: chosen == null
           ? null
           : _continuedReader(
@@ -311,26 +312,6 @@ final class ForegroundBackup {
       clock: clock,
       sleep: sleep,
     ).run(origin: origin, cancel: cancel, accountSwitched: ended.future);
-  }
-
-  // The device is bound to exactly the chosen folder, in the chosen household, or nothing is
-  // asked: an unbound device would otherwise have its folder made by name on the first link, and
-  // another binding means the person chose something else since.
-  Future<DeviceFolderResult> _verifyContinued(
-    ContinuedBackupTarget chosen,
-    FilesTarget target,
-  ) async {
-    final device = (await enrolled.ledger.devices())
-        .where((d) => d.id == enrolled.deviceId)
-        .firstOrNull;
-    if (device == null) throw const LedgerUnknownDevice();
-    if (device.rootFolderId != chosen.folder.id) {
-      return const DeviceFolderBlocked('folder-changed');
-    }
-    if (device.household != chosen.household) {
-      return const DeviceFolderBlocked('household-changed');
-    }
-    return target.verifyDeviceFolder();
   }
 
   // The household the session is in now must be the chosen one before the folder is listed; a

@@ -21,10 +21,12 @@ import 'package:photos/backup/backup_ledger.dart';
 import 'package:photos/backup/backup_policy.dart';
 import 'package:photos/backup/backup_run.dart';
 import 'package:photos/backup/existing_device_folders.dart';
+import 'package:photos/backup/files_target.dart';
 import 'package:photos/backup/foreground_backup.dart';
 import 'package:photos/backup/foreground_run.dart';
 import 'package:photos/backup/library_source.dart';
 import 'package:photos/backup/staging_space.dart';
+import 'package:photos/backup/upload_pipeline.dart';
 import 'package:stube_core/hashing.dart';
 import 'package:stube_core/stube_core.dart';
 
@@ -41,6 +43,9 @@ const _wifi = DeviceConditions(network: NetworkState(link: NetworkLink.wifi));
 const _offline = DeviceConditions(
   network: NetworkState(link: NetworkLink.none),
 );
+
+String _uuid(int n) =>
+    '01a26f42-61de-7532-a567-24ef9be6${n.toString().padLeft(4, '0')}';
 
 Uint8List _bytes(int n) => Uint8List.fromList([
   n >> 8 & 255,
@@ -620,5 +625,234 @@ void main() {
     expect(ended.stopReason, 'folder-changed');
     expect(files.requests('POST', '/api/files/v1/files'), isEmpty);
     expect((await ledger.asset(key('p1')))!.status, 'uploading');
+  });
+
+  group('the binding changes while an item is in flight', () {
+    late FakeNode other;
+    var held = false;
+
+    Future<void> rebind() async {
+      expect(
+        await ledger.replaceRootFolder(
+          'dev-1',
+          other.id,
+          expectedOld: deviceFolder.id,
+        ),
+        isNotNull,
+      );
+    }
+
+    void holdFirst(Completer<void> reached, Completer<void> go) {
+      held = false;
+      files.before = null;
+      uploads.intercept = (_) async {
+        if (!held) {
+          held = true;
+          reached.complete();
+          await go.future;
+        }
+        return null;
+      };
+    }
+
+    setUp(() {
+      other = files.addFolder('Tablet', parent: photosFolder.id);
+      library.assetList = [photo(1)];
+      files.claimed.add(_hashOf(_bytes(1)));
+    });
+
+    void expectNothingMadeElsewhere() {
+      expect(
+        files.filesIn(other.id),
+        isEmpty,
+        reason: 'no file went to the folder the device was rebound to',
+      );
+      expect(
+        files.requests('POST', '/api/files/v1/folders'),
+        isEmpty,
+        reason: 'no folder was made as a fallback',
+      );
+    }
+
+    test('an upload that outlives the binding links nowhere', () async {
+      final reached = Completer<void>();
+      final go = Completer<void>();
+      holdFirst(reached, go);
+
+      final running = run();
+      await reached.future;
+      await rebind();
+      go.complete();
+      final ended = await running;
+
+      expect(ended.stopReason, 'folder-changed');
+      expect(files.requests('POST', '/api/files/v1/files'), isEmpty);
+      expectNothingMadeElsewhere();
+      expect((await ledger.asset(key('p1')))!.status, isNot('done'));
+    });
+
+    test('a link that outlives the binding is not recorded as done', () async {
+      final reached = Completer<void>();
+      final go = Completer<void>();
+      files.before = (s) async {
+        if (s.method == 'POST' && s.path == '/api/files/v1/files') {
+          reached.complete();
+          await go.future;
+        }
+      };
+
+      final running = run();
+      await reached.future;
+      await rebind();
+      go.complete();
+      final ended = await running;
+
+      expect(ended.stopReason, 'folder-changed');
+      expectNothingMadeElsewhere();
+      final row = (await ledger.asset(key('p1')))!;
+      expect(row.status, 'linking');
+      expect(row.fileId, isNull);
+    });
+
+    test('a row an earlier run left is held to the folder too', () async {
+      library.onOpen = (_) => conditions = _offline;
+      expect((await run()).stopReason, 'offline');
+      library.onOpen = null;
+      conditions = _wifi;
+      final reached = Completer<void>();
+      final go = Completer<void>();
+      holdFirst(reached, go);
+
+      final running = run();
+      await reached.future;
+      await rebind();
+      go.complete();
+      final ended = await running;
+
+      expect(ended.stopReason, 'folder-changed');
+      expect(files.requests('POST', '/api/files/v1/files'), isEmpty);
+      expectNothingMadeElsewhere();
+      expect((await ledger.asset(key('p1')))!.status, isNot('done'));
+    });
+  });
+
+  group('the Files target of a continued run', () {
+    late BackupLedger bare;
+    late FilesTarget Function({String? folder, String? household}) target;
+    final request = LinkRequest(
+      key: AssetKey(deviceId: 'dev-1', localId: 'p1', resource: 'photo'),
+      name: 'IMG_1.jpg',
+      blake3: _hashOf(_bytes(1)),
+      size: 10,
+      modifiedAt: _t0,
+    );
+
+    setUp(() async {
+      bare = await BackupLedger.open(
+        NativeDatabase.memory(),
+        backupScopeFor(_origin, _account),
+      );
+      await bare.registerDevice(
+        id: 'dev-1',
+        owner: backupScopeFor(_origin, _account),
+        household: _home,
+        name: 'Pixel',
+        createdAt: _t0,
+      );
+      target = ({folder, household}) => FilesTarget(
+        files: FilesBackupClient.forSession(
+          session,
+          httpClient: network,
+          isCurrent: () => true,
+          onAuthenticationFailure: (_) async {},
+        ),
+        sharing: SharingClient.forSession(
+          session,
+          httpClient: network,
+          isCurrent: () => true,
+          onAuthenticationFailure: (_) async {},
+        ),
+        ledger: bare,
+        deviceId: 'dev-1',
+        pinnedFolder: folder,
+        pinnedHousehold: household,
+      );
+    });
+    tearDown(() => bare.close());
+
+    test('a device without the folder makes none and links nowhere', () async {
+      final result = await target(
+        folder: chosen.id,
+        household: _home,
+      ).link(request);
+
+      expect(result, isA<LinkPaused>());
+      expect((result as LinkPaused).reason, 'folder-changed');
+      expect(remote(), isEmpty);
+    });
+
+    test('a device bound elsewhere is refused before any request', () async {
+      await bare.bindRootFolder('dev-1', 'stube:files:folder:${_uuid(7)}');
+
+      final result = await target(
+        folder: chosen.id,
+        household: _home,
+      ).link(request);
+
+      expect((result as LinkPaused).reason, 'folder-changed');
+      expect(remote(), isEmpty);
+    });
+
+    test('a device of another household is refused', () async {
+      await bare.bindRootFolder('dev-1', chosen.id);
+
+      final result = await target(
+        folder: chosen.id,
+        household: _cabin,
+      ).link(request);
+
+      expect((result as LinkPaused).reason, 'household-changed');
+      expect(remote(), isEmpty);
+    });
+
+    test(
+      'a binding that moves while the folder is checked links nowhere',
+      () async {
+        await bare.bindRootFolder('dev-1', chosen.id);
+        final other = files.addFolder('Tablet', parent: photosFolder.id);
+        final reached = Completer<void>();
+        final go = Completer<void>();
+        files.before = (s) async {
+          if (s.path == '/api/v1/shares' && !reached.isCompleted) {
+            reached.complete();
+            await go.future;
+          }
+        };
+
+        final linking = target(
+          folder: chosen.id,
+          household: _home,
+        ).link(request);
+        await reached.future;
+        await bare.replaceRootFolder('dev-1', other.id, expectedOld: chosen.id);
+        go.complete();
+        final result = await linking;
+
+        expect((result as LinkPaused).reason, 'folder-changed');
+        expect(files.requests('POST', '/api/files/v1/files'), isEmpty);
+      },
+    );
+
+    test(
+      'an ordinary target still makes the folder of an unbound device',
+      () async {
+        files.delete(deviceFolder);
+
+        final result = await target().link(request);
+
+        expect(result, isNot(isA<LinkPaused>()));
+        expect(files.requests('POST', '/api/files/v1/folders'), isNotEmpty);
+      },
+    );
   });
 }
