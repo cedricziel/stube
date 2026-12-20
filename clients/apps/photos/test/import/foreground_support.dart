@@ -87,6 +87,7 @@ final class Harness {
     Duration watchEvery = const Duration(milliseconds: 10),
     Future<void> Function()? beforeCheck,
     Future<void> Function(String batchId)? beforeRecover,
+    Future<void> Function(String batchId)? beforeJoin,
     QueryExecutor? executor,
     Harness? restartOf,
   }) async {
@@ -147,6 +148,7 @@ final class Harness {
       watchEvery: watchEvery,
       beforeCheck: beforeCheck,
       beforeRecover: beforeRecover,
+      beforeJoin: beforeJoin,
     );
     h.engine.progress.listen(h.events.add);
     return h;

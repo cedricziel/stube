@@ -120,7 +120,13 @@ final class ForegroundImport {
     this.watchEvery = const Duration(seconds: 1),
     @visibleForTesting this.beforeCheck,
     @visibleForTesting this.beforeRecover,
+    @visibleForTesting this.beforeJoin,
   });
+
+  /// Runs in [submit] and [resumePending] once a share's items are read and
+  /// before the run is entered or joined (tests let another call in there).
+  @visibleForTesting
+  final Future<void> Function(String batchId)? beforeJoin;
 
   /// Runs before [resumePending] looks at each adopted batch it found (tests
   /// move the session or the generation there).
@@ -217,9 +223,13 @@ final class ForegroundImport {
         return Submission.refused;
     }
     if (_signedOut) return Submission.refused;
-    if (!_runs.containsKey(batchId)) {
-      _enqueue(batchId, (await queue.items(batchId)).length);
-    }
+    final total = (await queue.items(batchId)).length;
+    await beforeJoin?.call(batchId);
+    // Another call may have taken the batch while the items were read, and the
+    // session may have ended: look at both now, with no await from here to the
+    // run's entry in [_runs].
+    if (!_bound) return Submission.refused;
+    if (!_runs.containsKey(batchId)) _enqueue(batchId, total);
     return Submission.queued;
   }
 

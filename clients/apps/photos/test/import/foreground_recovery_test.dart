@@ -2,6 +2,7 @@
 // `resumePending` runs them again from the step each item persisted, inside the
 // session's own scope only, and never twice.
 
+import 'dart:async';
 import 'dart:io';
 
 import 'package:drift/native.dart';
@@ -24,11 +25,13 @@ void main() {
   Future<Harness> boot({
     Harness? restartOf,
     Future<void> Function(String batchId)? beforeRecover,
+    Future<void> Function(String batchId)? beforeJoin,
     Duration watchEvery = const Duration(milliseconds: 10),
   }) => Harness.open(
     executor: NativeDatabase(file),
     restartOf: restartOf,
     beforeRecover: beforeRecover,
+    beforeJoin: beforeJoin,
     watchEvery: watchEvery,
   );
 
@@ -564,6 +567,127 @@ void main() {
       expect(b.server.uploadCount, 1);
       expect(b.rig.files.sent, hasLength(1));
     });
+
+    group(
+      'a call that is still taking a share when another one recovers it',
+      () {
+        // The first call adopts the confirmed share and is held right after it
+        // read the items, the second finds the adopted batch and runs it.
+        late Harness b;
+        late Completer<void> entered;
+        late Completer<void> letGo;
+
+        Future<void> held() async {
+          configure(a, [40, 41]);
+          await a.intake.gate.confirm(await a.stage());
+          await a.crash();
+          entered = Completer<void>();
+          letGo = Completer<void>();
+          var first = true;
+          b = await boot(
+            restartOf: a,
+            beforeJoin: (_) async {
+              if (!first) return;
+              first = false;
+              entered.complete();
+              await letGo.future;
+            },
+          );
+          addTearDown(b.rig.dispose);
+        }
+
+        int count(ImportPhase phase) =>
+            b.events.where((e) => e.batchId == 'b1' && e.phase == phase).length;
+
+        test('joins the run the other started: one run, not two', () async {
+          await held();
+          final release = b.server.hold((s) => s.method == 'PATCH');
+
+          final first = b.engine.resumePending();
+          await entered.future;
+          final second = await b.engine.resumePending();
+          expect(second, {'b1': Submission.queued});
+          await b.server.held!.future;
+          letGo.complete();
+          final out = await first;
+          release();
+          await b.engine.whenIdle();
+
+          expect(out, {'b1': Submission.queued});
+          expect(count(ImportPhase.queued), 1);
+          expect(count(ImportPhase.preparing), 1);
+          expect(b.server.uploadCount, 2);
+          expect(b.rig.files.sent, hasLength(2));
+        });
+
+        test(
+          'a run that already finished is joined, not started again',
+          () async {
+            await held();
+
+            final first = b.engine.resumePending();
+            await entered.future;
+            await b.engine.resumePending();
+            await b.engine.whenIdle();
+            letGo.complete();
+            final out = await first;
+            await b.engine.whenIdle();
+
+            expect(out, {'b1': Submission.queued});
+            expect(count(ImportPhase.queued), 1);
+            expect(count(ImportPhase.preparing), 1);
+            expect(b.rig.files.sent, hasLength(2));
+          },
+        );
+
+        test('a sign-out meanwhile enqueues nothing', () async {
+          await held();
+
+          final first = b.engine.resumePending();
+          await entered.future;
+          await b.engine.signOut();
+          letGo.complete();
+          final out = await first;
+          await b.engine.whenIdle();
+
+          expect(out, {'b1': Submission.refused});
+          expect(count(ImportPhase.queued), 0);
+          expect(b.engine.current('b1'), isNull);
+          expect(b.server.seen, isEmpty);
+        });
+
+        test('an epoch that moved meanwhile enqueues nothing', () async {
+          await held();
+
+          final first = b.engine.resumePending();
+          await entered.future;
+          await b.rig.queue.database.customStatement(
+            'UPDATE import_scope SET epoch = epoch + 1',
+          );
+          await b.rig.queue.recoverAfterSignIn();
+          letGo.complete();
+          final out = await first;
+          await b.engine.whenIdle();
+
+          expect(out, {'b1': Submission.refused});
+          expect(count(ImportPhase.queued), 0);
+          expect(b.engine.current('b1'), isNull);
+          expect(b.server.seen, isEmpty);
+        });
+
+        test('with nobody else in between, the share is taken once', () async {
+          await held();
+          letGo.complete();
+
+          final out = await b.engine.resumePending();
+          await b.engine.whenIdle();
+
+          expect(out, {'b1': Submission.queued});
+          expect(count(ImportPhase.queued), 1);
+          expect(b.rig.files.sent, hasLength(2));
+        });
+      },
+    );
 
     test('a paused run is not started again by a call', () async {
       await adopt(a, [40]);
