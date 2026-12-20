@@ -240,6 +240,13 @@ Settings SHALL contain a "Modules" screen listing every enabled module with its 
 - **WHEN** the person opens Settings and taps "Modules"
 - **THEN** the screen lists every enabled module of the signed-in household, including one with no navigation entry, from the same module list as the navigation, and Back returns to Settings
 
+#### Scenario: Find an enabled app in Modules
+
+- **WHEN** a person filters a list of multiple enabled modules
+- **THEN** Hub SHALL match the trimmed text against the name or module id without regard to case, locally and in the existing order
+- **AND** refreshed results SHALL exclude disabled or removed apps and explain when nothing matches
+- **AND** Clear or Escape in the field SHALL restore the current enabled list without opening an app
+
 #### Scenario: Copy an app address
 
 - **WHEN** a person chooses the copy button for an enabled app in Settings → Modules

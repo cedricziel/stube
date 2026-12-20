@@ -555,30 +555,12 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection> {
     );
   }
 
-  void _clearFilter() => setState(_filter.clear);
-
-  Widget _albumFilter() => CallbackShortcuts(
-    bindings: {
-      if (!_busy && _filter.text.isNotEmpty)
-        const SingleActivator(LogicalKeyboardKey.escape): _clearFilter,
-    },
-    child: TextField(
-      controller: _filter,
-      enabled: !_busy,
-      autocorrect: false,
-      enableSuggestions: false,
-      onChanged: (_) => setState(() {}),
-      decoration: InputDecoration(
-        labelText: 'Filter loaded albums',
-        suffixIcon: _filter.text.isEmpty
-            ? null
-            : IconButton(
-                tooltip: 'Clear album filter',
-                icon: const Icon(Icons.close),
-                onPressed: _busy ? null : _clearFilter,
-              ),
-      ),
-    ),
+  Widget _albumFilter() => StubeFilterField(
+    controller: _filter,
+    enabled: !_busy,
+    label: 'Filter loaded albums',
+    clearTooltip: 'Clear album filter',
+    onChanged: () => setState(() {}),
   );
 
   Widget _refreshButton(StubeProblem? error) => Align(
