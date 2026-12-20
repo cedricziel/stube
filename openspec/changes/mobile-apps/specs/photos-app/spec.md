@@ -30,6 +30,11 @@ On first launch the Photos app SHALL guide the person through adding a server, s
 - **WHEN** the person chooses "Continue backup of Anna's iPhone"
 - **THEN** the setup form shows that folder's name without a field to edit, keeps the network, power, video and start-day choices, and confirming binds only that folder; if it was renamed, moved, replaced or shared before anything was saved the person is sent back to choose again, and if the pending setup was already saved the person is told it is kept for that folder and can only retry it with the network, power, video and start-day choices they made; either way nothing is bound to another folder, no backup starts, and the setup stays pending until the ledger is reconciled
 
+#### Scenario: Pending Continue after a restart
+
+- **WHEN** the app starts with a saved setup that is a pending Continue and the same account, household and session are still current
+- **THEN** the person sees that setup again with the exact folder name and Files id, the network, power and video choices and the start day, and nothing runs until they confirm it again; the saved setup is read again right before the choice is handed back, and a changed, replaced, finished, unreadable or other-household record, a folder with the same name but another id, or a session that is no longer current hands nothing back and says so; leaving keeps the setup pending; a finished setup, a new device's setup or no setup shows nothing, and nothing is registered, bound, deleted or started by looking
+
 ### Requirement: Timeline
 
 The timeline SHALL list the household's visible photos and videos newest first, grouped by month of capture, from the photos module's timeline buckets revalidated by ETag, in a virtualised grid with 3, 5 or 7 columns chosen by pinching, and SHALL load thumbnails lazily with caching.
