@@ -54,6 +54,12 @@ The viewer SHALL page horizontally through the current list, zoom by pinch and d
 - **THEN** the viewer reads only that asset through the active session and shows the file name, capture wall clock, size and available dimensions, camera and place text without fetching the original
 - **AND** Back returns to the same preview without reloading it
 
+#### Scenario: Open a Library still in Files from Hub
+
+- **WHEN** a member chooses Open in Files from Photo info for a still with a backing file
+- **THEN** Hub checks the Files manifest and resolves that exact file in the current household before opening its Files route
+- **AND** a refused or missing file leaves the member in Photo info, and closing the panel or changing households discards a pending answer
+
 #### Scenario: The photo becomes unavailable while reading info
 
 - **WHEN** the server refuses the asset or reports it missing

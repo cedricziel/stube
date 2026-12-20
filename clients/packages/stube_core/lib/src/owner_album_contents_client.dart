@@ -8,9 +8,17 @@ import 'package:stube_api/stube_api.dart';
 import 'account_session_auth_handler.dart';
 import 'account_sessions.dart';
 
+/// Opens a backing file only if [current] still holds after checking access.
+/// Returns false when the host cannot show the file.
+typedef SourceFileOpener = Future<bool> Function(
+  String id,
+  bool Function() current,
+);
+
 /// Display fields from an authorized still. No file paths or coordinates.
 typedef LibraryPhotoInfo = ({
   String name,
+  String? sourceFile,
   String takenLocal,
   int bytes,
   String? dimensions,
@@ -241,6 +249,7 @@ class OwnerAlbumContentsClient {
         .join(separator);
     final place = asset.place;
     return (
+      sourceFile: asset.source?.file,
       name: asset.fileName,
       takenLocal: asset.takenLocal,
       bytes: asset.size,

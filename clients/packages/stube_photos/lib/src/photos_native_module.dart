@@ -30,6 +30,7 @@ final class PhotosNativeModule implements NativeModule {
     required this.session,
     required this.httpClient,
     this.onSignInAgain,
+    this.openSourceFile,
     this.sendCopy,
     this.discovery,
   }) : householdId = session.tokens.household;
@@ -49,6 +50,9 @@ final class PhotosNativeModule implements NativeModule {
 
   /// Enables the shared viewer's copy actions when supplied by the app.
   final PhotosSendCopyService? sendCopy;
+
+  /// Opens a source file while the requesting panel is current, when hosted in Hub.
+  final SourceFileOpener? openSourceFile;
 
   /// Availability coordinator dedicated to this mount. Without one Search stays hidden.
   final DiscoveryAvailability? discovery;
@@ -143,6 +147,7 @@ class _PhotosLibraryHostState extends State<_PhotosLibraryHost>
     );
     final library = PhotosLibraryScreen(
       readSucceeded: _read,
+      openSourceFile: _module.openSourceFile,
       sendCopy: _module.sendCopy,
       session: session,
       createLoader: (active) => PhotosLibraryMonthLoader(
