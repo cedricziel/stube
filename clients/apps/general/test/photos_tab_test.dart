@@ -1389,6 +1389,18 @@ void main() {
     expect(inBar('Photos'), findsNothing);
   });
 
+  testWidgets('hub_escape_keeps_search_results', (tester) async {
+    await startSearch(tester);
+    await tester.tap(find.byType(StubeMediaTile));
+    await idle(tester);
+    expect(find.byType(PhotosSearchStillPreview), findsOneWidget);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    expect(find.byType(PhotosSearchStillPreview), findsNothing);
+    expect(find.byType(StubeMediaTile), findsOneWidget);
+    expect(server.searches, hasLength(1));
+  });
+
   testWidgets('retiring_photos_clears_search', (tester) async {
     await startSearch(tester);
     await tester.tap(find.byType(StubeMediaTile));

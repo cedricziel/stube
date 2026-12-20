@@ -1,3 +1,4 @@
+import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:material_ui/material_ui.dart';
 import 'package:stube_core/stube_core.dart';
 import 'package:stube_ui/stube_ui.dart';
@@ -40,7 +41,21 @@ class PhotosSearchStillPreview extends StatelessWidget {
   final DateTime Function()? now;
 
   @override
-  Widget build(BuildContext context) => Scaffold(
+  Widget build(BuildContext context) => CallbackShortcuts(
+    bindings: {
+      const SingleActivator(
+        LogicalKeyboardKey.escape,
+        includeRepeats: false,
+      ): () {
+        if (ModalRoute.isCurrentOf(context) == true) {
+          Navigator.of(context).maybePop();
+        }
+      },
+    },
+    child: Focus(autofocus: true, child: _preview()),
+  );
+
+  Widget _preview() => Scaffold(
     appBar: AppBar(title: Text(title)),
     body: ListenableBuilder(
       listenable: loader,
