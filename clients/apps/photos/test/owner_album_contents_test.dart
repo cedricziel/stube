@@ -2150,6 +2150,10 @@ void main() {
       if (denied) {
         expect(find.bySemanticsLabel(id), findsNothing);
         expect(focused(), isNot(id));
+        expect(
+          Focus.of(t.element(find.text('Back to Albums'))).hasFocus,
+          isTrue,
+        );
       } else {
         expect(focused(), id);
       }

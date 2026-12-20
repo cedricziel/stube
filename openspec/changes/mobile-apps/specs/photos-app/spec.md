@@ -388,6 +388,13 @@ The app SHALL preview one still selected from current owner album contents by fe
 - **AND** if the member moved focus elsewhere while waiting, the reply leaves that focus alone
 - **AND** loss of access still clears the preview and offers no retry
 
+#### Scenario: Leave an album preview without a source tile
+
+- **WHEN** a keyboard user removes a photo from an album or leaves a preview whose photo is no longer available
+- **THEN** Back to Albums receives focus if the preview still held focus and the session is active
+- **AND** a forbidden removal (HTTP 403) clears the preview and leaves Back to Albums available without focusing a hidden tile
+- **AND** a reply after focus moved elsewhere leaves that focus alone
+
 #### Scenario: Still preview does not open the full viewer
 
 - **WHEN** the person opens a still preview from owner album contents
