@@ -182,7 +182,7 @@ class _PhotosBackupSetupFormState extends State<PhotosBackupSetupForm> {
     // The person's day is the phone's local day, whatever zone the clock answers in.
     final now = widget.now().toLocal();
     _today = DateTime(now.year, now.month, now.day);
-    _name.text = widget.fixedDeviceName ?? widget.suggestedDeviceName;
+    _name.text = widget.suggestedDeviceName;
     _cellular = CellularUse.never;
     _pauseOnBatterySaver = true;
     _onlyWhileCharging = false;
