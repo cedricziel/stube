@@ -99,11 +99,22 @@ final class _Space implements StagingSpaceBridge {
   Future<int> freeBytes(String path) async => 100 << 30;
 }
 
-/// Holds the next read of the device table while [hold] is set, and counts the reads.
+/// Counts the reads of the device table and the closes of the database, holds the next read
+/// while [hold] is set, and can replace what the [replaceRead]th read answers.
 final class _DevicesGate extends QueryInterceptor {
   Completer<void>? hold;
   final reached = Completer<void>();
   var reads = 0;
+  var closes = 0;
+  int? replaceRead;
+  Future<List<Map<String, Object?>>> Function(List<Map<String, Object?>> real)?
+  replacement;
+
+  @override
+  Future<void> close(QueryExecutor inner) {
+    closes++;
+    return super.close(inner);
+  }
 
   @override
   Future<List<Map<String, Object?>>> runSelect(
@@ -116,7 +127,11 @@ final class _DevicesGate extends QueryInterceptor {
       if (!reached.isCompleted) reached.complete();
       await hold!.future;
     }
-    return super.runSelect(executor, statement, args);
+    final real = await super.runSelect(executor, statement, args);
+    if (statement.contains('FROM "device"') && reads == replaceRead) {
+      return replacement!(real);
+    }
+    return real;
   }
 }
 
@@ -138,6 +153,14 @@ void main() {
   String? household = _household;
   var conditions = _wifi;
   var ids = 0;
+  final gates = <_DevicesGate>[];
+
+  /// Opens the existing ledger through a gate that counts reads and closes.
+  Future<BackupLedger> countingOpen(File file, AccountScope scope) async {
+    final gate = _DevicesGate();
+    gates.add(gate);
+    return BackupLedger.open(NativeDatabase(file).interceptWith(gate), scope);
+  }
 
   Future<AccountSession> sessionFor({
     String account = _account,
@@ -221,7 +244,7 @@ void main() {
     httpClient: network,
     uploadClient: network,
     currentHousehold: currentHousehold ?? () async => household,
-    openLedger: openLedger ?? openExistingBackupLedger,
+    openLedger: openLedger ?? countingOpen,
     stagingSpace: _Space(),
     clock: () => DateTime.utc(2026, 4, 1),
     sleep: (_) async {},
@@ -298,6 +321,13 @@ void main() {
   /// Nothing was touched by a refused start: no request, the library never opened, no staging
   /// folder, no run row and the record exactly as it was.
   Future<void> expectZeroWork({String? recordBefore}) async {
+    for (final gate in gates) {
+      expect(
+        gate.closes,
+        1,
+        reason: 'every ledger that was opened closed once',
+      );
+    }
     expect(requests, isEmpty, reason: 'nothing was sent anywhere');
     expect(library.untouched, isTrue, reason: 'the library was not touched');
     expect(
@@ -351,6 +381,7 @@ void main() {
     household = _household;
     conditions = _wifi;
     ids = 0;
+    gates.clear();
   });
   tearDown(() => dir.delete(recursive: true));
 
@@ -637,6 +668,22 @@ void main() {
       expect(library.untouched, isTrue);
     });
 
+    test('a_ledger_with_no_device_is_refused_and_closed_once', () async {
+      await durable.create(recursive: true);
+      final empty = await createBackupLedger(
+        File('${durable.path}/$backupLedgerFileName'),
+        scope,
+      );
+      await empty.close();
+      writeCompleteSetup();
+
+      final refused = await refusalOf(() => starter().run());
+
+      expect(refused.refusal, BackupRunRefusal.enrollmentMissing);
+      expect(gates, hasLength(1));
+      await expectZeroWork();
+    });
+
     test('a_ledger_with_several_devices', () async {
       await register();
       final ledger = await openExistingBackupLedger(
@@ -707,7 +754,133 @@ void main() {
     });
   });
 
+  group('the device read again after the ledger was resolved', () {
+    // Reads of the device table: 1 when the ledger opens, 2 in the enrollment, 3 in the start.
+    Future<void> changeThirdRead(
+      Future<List<Map<String, Object?>>> Function(
+        List<Map<String, Object?>> real,
+      )
+      replacement, {
+      required BackupRunRefusal expected,
+    }) async {
+      await register();
+      final refused = await refusalOf(
+        () => starter(
+          openLedger: (file, scope) async {
+            final gate = _DevicesGate()
+              ..replaceRead = 3
+              ..replacement = replacement;
+            gates.add(gate);
+            return BackupLedger.open(
+              NativeDatabase(file).interceptWith(gate),
+              scope,
+            );
+          },
+        ).run(),
+      );
+
+      expect(refused.refusal, expected);
+      expect(gates.single.reads, 3, reason: 'the change was seen on this read');
+      await expectZeroWork();
+    }
+
+    test('a_device_removed_between_the_reads_is_refused', () async {
+      await changeThirdRead(
+        (_) async => [],
+        expected: BackupRunRefusal.enrollmentUnresolved,
+      );
+    });
+
+    test('an_extra_device_between_the_reads_is_refused', () async {
+      await changeThirdRead(
+        (real) async => [
+          ...real,
+          {...real.single, 'id': 'dev-extra'},
+        ],
+        expected: BackupRunRefusal.enrollmentUnresolved,
+      );
+    });
+
+    test('another_device_in_place_of_it_is_refused', () async {
+      await changeThirdRead(
+        (real) async => [
+          {...real.single, 'id': 'dev-swapped'},
+        ],
+        expected: BackupRunRefusal.enrollmentUnresolved,
+      );
+    });
+
+    test('a_read_that_fails_is_a_refusal_not_an_exception', () async {
+      await changeThirdRead(
+        (_) async => throw StateError('disk read'),
+        expected: BackupRunRefusal.enrollmentUnresolved,
+      );
+    });
+
+    test('a_household_changed_between_the_reads_is_refused', () async {
+      await changeThirdRead(
+        (real) async => [
+          {...real.single, 'household': _other},
+        ],
+        expected: BackupRunRefusal.householdChanged,
+      );
+    });
+  });
+
   group('a session that ends while the start is waiting', () {
+    test(
+      'while_an_unusable_ledger_opens_the_session_wins_and_it_is_closed_once',
+      () async {
+        for (final several in [false, true]) {
+          await durable.create(recursive: true);
+          final path = '${durable.path}/$backupLedgerFileName';
+          if (File(path).existsSync()) File(path).deleteSync();
+          final ledger = await createBackupLedger(File(path), scope);
+          if (several) {
+            for (final id in ['dev-1', 'dev-2']) {
+              await ledger.registerDevice(
+                id: id,
+                owner: scope,
+                household: _household,
+                name: 'Phone $id',
+                createdAt: _t0,
+              );
+            }
+          }
+          await ledger.close();
+          writeCompleteSetup();
+          gates.clear();
+          current = true;
+          final gate = Completer<void>();
+          final opening = Completer<void>();
+          final running = refusalOf(
+            () => starter(
+              openLedger: (file, scope) async {
+                final opened = await countingOpen(file, scope);
+                opening.complete();
+                await gate.future;
+                return opened;
+              },
+            ).run(),
+          );
+          await opening.future;
+
+          current = false;
+          gate.complete();
+          final refused = await running;
+
+          expect(
+            refused.refusal,
+            BackupRunRefusal.sessionEnded,
+            reason: several ? 'several devices' : 'no device',
+          );
+          expect(gates.single.closes, 1);
+          expect(requests, isEmpty);
+          expect(library.untouched, isTrue);
+        }
+      },
+    );
+
     test('before_anything', () async {
       await register();
       current = false;
@@ -755,7 +928,7 @@ void main() {
       final running = refusalOf(
         () => starter(
           openLedger: (file, scope) async {
-            opened = await openExistingBackupLedger(file, scope);
+            opened = await countingOpen(file, scope);
             opening.complete();
             await gate.future;
             return opened;
@@ -780,6 +953,7 @@ void main() {
       final running = refusalOf(
         () => starter(
           openLedger: (file, scope) async {
+            gates.add(gate);
             opened = await BackupLedger.open(
               NativeDatabase(file).interceptWith(gate),
               scope,
@@ -820,6 +994,7 @@ void main() {
             },
             openLedger: (file, scope) async {
               opens++;
+              gates.add(gate);
               return opened = await BackupLedger.open(
                 NativeDatabase(file).interceptWith(gate),
                 scope,

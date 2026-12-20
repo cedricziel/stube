@@ -14,8 +14,10 @@ import 'library_source.dart';
 import 'run_progress.dart';
 import 'staging_space.dart';
 
-/// Why a run was not prepared. A refusal happens before the library, Files, an upload or the
-/// ledger's runs were touched, and carries no name, path, id or server message.
+/// Why a run was not prepared. A refusal happens before the library, Files, an upload, the
+/// staging folder or a run was touched (what it did do is the household question and, once the
+/// earlier checks passed, the opening of the existing ledger; see [BackupRunStart]), and it
+/// carries no name, path, id or server message.
 enum BackupRunRefusal {
   /// The signed-in session ended (a sign-out, another account, a server switch).
   sessionEnded,
@@ -84,10 +86,14 @@ final class PreparedBackup {
 /// readable and of this account and server (`readBackupSetup`); its device must be the one device
 /// of the account's ledger on this phone and have its private folder; and the household of the
 /// record, the ledger's device, the session and the server (asked through [currentHousehold]) must
-/// be the same, none of them blank. Any other answer is a [BackupRunRefused] and nothing was
-/// written, made, opened for reading or sent: the folder of the account is not even created, the
-/// library is not asked, no run row exists. The checks that need no ledger come first, so a
-/// refusal that does not depend on it never opens it.
+/// be the same, none of them blank. Any other answer is a [BackupRunRefused] before the library
+/// was asked, a request went to Files or an upload, the staging folder or a run row was made, and
+/// before anything of the account was created (not even its folder). Two things are done on the
+/// way and are not undone by a refusal: the server is asked which household the account is
+/// bound to (one read request through [currentHousehold]), and, once the record and that answer
+/// agree, the existing ledger is opened, which may upgrade an older schema in place or roll back
+/// SQLite's journal (see `openExistingBackupLedger`); it is never created. The checks that need no
+/// ledger come first, so a refusal that does not depend on it never opens it.
 ///
 /// **Captured once.** The policy and start day are read from the record while preparing and
 /// handed to [ForegroundBackup] as they were; a record changed afterwards counts from the next
@@ -212,27 +218,40 @@ final class BackupRunStart {
       throw const BackupRunRefused(BackupRunRefusal.householdChanged);
     }
 
-    BackupLedger? held;
+    // Only an enrolled ledger is ours to close: the resolution already closed every other one.
+    BackupLedger? owned;
     try {
       final enrollment = await resolveBackupEnrollment(
         durable: durable,
         scope: scope,
-        openLedger: (file, scope) async => held = await openLedger(file, scope),
+        openLedger: openLedger,
       );
+      if (enrollment is BackupEnrolled) owned = enrollment.ledger;
+      // A lost session wins over any answer, a refusal included.
+      requireActive();
       switch (enrollment) {
         case BackupNotEnrolled():
           throw const BackupRunRefused(BackupRunRefusal.enrollmentMissing);
         case BackupEnrollmentUnresolved():
           throw const BackupRunRefused(BackupRunRefusal.enrollmentUnresolved);
         case BackupEnrolled():
-          held = enrollment.ledger;
-          requireActive();
           if (enrollment.deviceId != setup.deviceId) {
             throw const BackupRunRefused(BackupRunRefusal.deviceMismatch);
           }
-          final rows = await enrollment.ledger.devices();
+          // Read again, because the household and the folder are the row's: the ledger may
+          // have changed since the enrollment saw it, and it must still be exactly this device.
+          final List<DeviceRow> rows;
+          try {
+            rows = await enrollment.ledger.devices();
+          } on Object {
+            requireActive();
+            throw const BackupRunRefused(BackupRunRefusal.enrollmentUnresolved);
+          }
           requireActive();
-          final row = rows.singleWhere((d) => d.id == enrollment.deviceId);
+          if (rows.length != 1 || rows.single.id != enrollment.deviceId) {
+            throw const BackupRunRefused(BackupRunRefusal.enrollmentUnresolved);
+          }
+          final row = rows.single;
           if (row.household.trim().isEmpty || row.household != served) {
             throw const BackupRunRefused(BackupRunRefusal.householdChanged);
           }
@@ -261,7 +280,7 @@ final class BackupRunStart {
           return PreparedBackup(backup: backup, release: ledger.close);
       }
     } on Object {
-      final ledger = held;
+      final ledger = owned;
       if (ledger != null) {
         try {
           await ledger.close();
