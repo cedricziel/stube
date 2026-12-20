@@ -8,7 +8,7 @@ The screens below are synthetic real-widget renders of the Hub UI. They use a fa
 
 ## Connect another app to the same server
 
-In **Settings**, tap **Copy server address** beside the address under your name. Paste it into the server field in Stube Photos or send it to someone setting up Hub. The address contains no sign-in details. Each person still needs to sign in.
+In **Settings**, tap **Share server address** beside the address under your name and choose a messaging app. To set up Stube Photos on the same device, tap **Copy server address** instead and paste it into the server field in Photos. The address contains no sign-in details. Each person still needs to sign in.
 
 ## Use Files in Hub
 
