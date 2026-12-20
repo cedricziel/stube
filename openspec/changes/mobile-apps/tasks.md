@@ -156,6 +156,7 @@ Requires: photos group 10 ("Asset reads, originals and lookup"); photos group 12
 - [x] 19.1b Keep the top row's first photo in place when the shared month grid changes column count. Failing widget test `month_reflow_keeps_the_same_photo_at_the_top`.
 - [x] 19.1c Keep the top photo in view when the visible Library changes width within one column count. Extend `month_reflow_keeps_the_same_photo_at_the_top` with three- and five-column resizes.
 - [x] 19.1d Keep the next row in place when resizing at a day heading or in the gap between rows. Extend `month_reflow_keeps_the_same_photo_at_the_top` across both boundaries.
+- [x] 19.1e Pinch the shared Library month grid one density step at a time without losing the top photo. Failing widget test `library_pinch_keeps_top_photo_without_opening_it`.
 - [ ] 19.2 Timeline screen on `StubeMediaGrid` with `?v=` thumbnail caching and offline banner; failing widget tests `timeline_offline_shows_cached_thumbnails`, `empty_timeline_offers_backup_setup`; integration benchmark `timeline_scroll_60k_no_jank` (frame build p90 under 8 ms on the reference emulator).
 - [x] 19.3 Search screen through core search restricted to `photos/asset`; failing widget tests `search_results_render_in_grid`, `search_forbidden_shows_problem`.
 - [x] 19.3a Share the existing Photos search implementation with Hub (A23). Keep `photos_search_uses_no_persistence_api` inspecting the moved sources and run the standalone search suite.

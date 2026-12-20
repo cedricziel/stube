@@ -12,6 +12,91 @@ import 'support/library_grid_viewport.dart';
 import 'support/semantics_labels.dart';
 
 void main() {
+  testWidgets('library_pinch_keeps_top_photo_without_opening_it', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(390, 700);
+    addTearDown(tester.view.reset);
+    final items = _assets(180);
+    var opened = 0;
+    var retries = 0;
+    Widget grid() => app(
+      PhotosLibraryMonthGrid(
+        bucketKey: '2026-04',
+        items: items,
+        onOpen: (_) => opened++,
+        retryForAsset: (item) => item.id == _assetId(8)
+            ? PhotosLibraryTileRetry(onRetry: () => retries++)
+            : null,
+      ),
+    );
+    await tester.pumpWidget(grid());
+    final view = find.byType(PhotosLibraryMonthGrid);
+    final centre = tester.getCenter(view);
+    Finder tile(int i) =>
+        find.byKey(ValueKey('photos-library-item-${_assetId(i)}'));
+    Future<void> pinch(double from, double to) async {
+      final left = await tester.createGesture();
+      final right = await tester.createGesture();
+      await left.down(centre - Offset(from, 0));
+      await right.down(centre + Offset(from, 0));
+      await tester.pump();
+      await left.moveTo(centre - Offset(to, 0));
+      await tester.pump();
+      await right.moveTo(centre + Offset(to, 0));
+      await tester.pump();
+      await left.up();
+      await right.up();
+      await tester.pumpAndSettle();
+    }
+
+    await pinch(100, 20);
+    expect(tester.getTopLeft(tile(4)).dy, tester.getTopLeft(tile(0)).dy);
+    expect(
+      tester.getTopLeft(tile(5)).dy,
+      greaterThan(tester.getTopLeft(tile(0)).dy),
+    );
+    await pinch(100, 20);
+    expect(tester.getTopLeft(tile(6)).dy, tester.getTopLeft(tile(0)).dy);
+    await tester.tap(find.byIcon(Icons.refresh));
+    await tester.pumpAndSettle();
+    expect(retries, 1);
+    tester.view.physicalSize = const Size(610, 700);
+    await tester.pumpAndSettle();
+    expect(tester.getTopLeft(tile(4)).dy, tester.getTopLeft(tile(0)).dy);
+    expect(
+      tester.getTopLeft(tile(5)).dy,
+      greaterThan(tester.getTopLeft(tile(0)).dy),
+    );
+    tester.view.physicalSize = const Size(390, 700);
+    await tester.pumpAndSettle();
+    expect(
+      tester.getTopLeft(tile(3)).dy,
+      greaterThan(tester.getTopLeft(tile(0)).dy),
+    );
+    await pinch(100, 20);
+    await pinch(100, 20);
+    await tester.drag(view, const Offset(0, -320));
+    await tester.pumpAndSettle();
+    final top = tester.getTopLeft(view).dy;
+    final first = List.generate(180, (i) => i).firstWhere(
+      (i) =>
+          tile(i).evaluate().isNotEmpty &&
+          tester.getBottomLeft(tile(i)).dy > top,
+    );
+    final before = tester.getRect(tile(first));
+    await pinch(20, 100);
+    expect(tester.getRect(tile(first)).width, greaterThan(before.width));
+    expect(tester.getRect(tile(first)).top, closeTo(before.top, 0.1));
+    expect(tester.getRect(tile(first)).bottom, greaterThan(top));
+    items.removeAt(first);
+    await tester.pumpWidget(grid());
+    await pinch(20, 100);
+    expect(tile(first), findsNothing);
+    expect(opened, 0);
+  });
+
   testWidgets('month_reflow_keeps_the_same_photo_at_the_top', (tester) async {
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = const Size(1100, 800);
