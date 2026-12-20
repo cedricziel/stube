@@ -190,6 +190,7 @@ final class ForegroundRun {
     this.presenceBatchLimit = maxPresenceHashes,
     this.sweepOrphans = sweepStagingOrphans,
     this.observer,
+    this.lockSteps,
     DateTime Function()? clock,
     Future<void> Function(Duration)? sleep,
   }) : clock = clock ?? DateTime.now,
@@ -285,6 +286,10 @@ final class ForegroundRun {
   /// Waits, a parameter for tests.
   final Future<void> Function(Duration) sleep;
 
+  /// What only the continued run does under the lock (mobile-apps 17.2); `null` for every other
+  /// run.
+  final RunLockSteps? lockSteps;
+
   /// Runs once for [origin]; an explicit run ignores battery saver (see [BackupPolicy.decide]).
   Future<ForegroundRunResult> run({
     required RunOrigin origin,
@@ -297,11 +302,45 @@ final class ForegroundRun {
     final lock = await BackupRun.tryStart(lockFile);
     if (lock == null) return const RunNotStarted();
     try {
-      return await session.start();
+      final steps = lockSteps;
+      // A refusal before any work leaves no run row, and no trace of this run.
+      if (steps?.before case final before?) await before();
+      final result = await session.start();
+      if (result is RunEnded && steps?.after != null) {
+        await steps!.after!(
+          result,
+          withVideos: session.withVideos,
+          stopped: () => session.signalled,
+        );
+      }
+      return result;
     } finally {
       await lock.finish();
     }
   }
+}
+
+/// The two moments of a run that are inside the account's lock and outside its work: before
+/// anything was read, written or sent, and after the run ended, before the lock is released.
+/// Nothing here takes the lock again; a [before] that throws ends the run before it started
+/// (no run row), and an [after] runs only for a run that ended, never for one that threw.
+final class RunLockSteps {
+  /// Steps for one run; either may be absent.
+  const RunLockSteps({this.before, this.after});
+
+  /// Asked once the lock is held and before the run starts.
+  final Future<void> Function()? before;
+
+  /// Given the result of the run that just ended and whether videos were part of its scan
+  /// (they are not when the policy leaves them out, nor when the network does not take them),
+  /// asked with the lock still held. `stopped` answers, live, whether the caller cancelled or the
+  /// account switched at any time, also after the run ended: its own stop reason is fixed by then. It must not throw: the run's result is returned as it is.
+  final Future<void> Function(
+    RunEnded ended, {
+    required bool withVideos,
+    required bool Function() stopped,
+  })?
+  after;
 }
 
 final class _Item {
@@ -344,17 +383,35 @@ final class _Session {
   _Session(this.run, this.origin, this.cancel, this.accountSwitched) {
     unawaited(
       cancel?.then(
-        (_) => _stopWith('cancelled'),
-        onError: (Object _) => _stopWith('cancelled'),
+        (_) {
+          _signalled = true;
+          _stopWith('cancelled');
+        },
+        onError: (Object _) {
+          _signalled = true;
+          _stopWith('cancelled');
+        },
       ),
     );
     unawaited(
       accountSwitched?.then(
-        (_) => _stopWith('account-switched'),
-        onError: (Object _) => _stopWith('account-switched'),
+        (_) {
+          _signalled = true;
+          _stopWith('account-switched');
+        },
+        onError: (Object _) {
+          _signalled = true;
+          _stopWith('account-switched');
+        },
       ),
     );
   }
+
+  // Whether the caller cancelled, or the account switched, at any time so far: unlike the
+  // run's stop reason, which the first cause fixes, it keeps answering after the run ended.
+  var _signalled = false;
+
+  bool get signalled => _signalled;
 
   final ForegroundRun run;
   final RunOrigin origin;
@@ -637,6 +694,9 @@ final class _Session {
   // Videos that cannot go now (left out, or mobile data for photos only) are not staged: they
   // would fill the lookahead and hold the photos behind them back. A later run takes them.
   var _withVideos = true;
+
+  /// Whether the scan of this run took videos in.
+  bool get withVideos => _withVideos;
 
   // What the folder a continued backup carries on in holds, once it was read.
   ContinuedFolder? _continued;
