@@ -62,8 +62,9 @@ final class FolderPrivacy {
   /// merely looks like a root), an answer that is not the documented shape, and a step the
   /// account may not ask about (`backup-folder-unverified`). A share or public link anywhere on
   /// the chain is `backup-folder-shared`. Other failures (network, server) are thrown as they
-  /// are.
-  Future<void> require(String folder) async {
+  /// are. Returns the chain that was checked, so a caller that also needs to know where the
+  /// folder lies reads it from this one answer and not from another.
+  Future<FilesPath> require(String folder) async {
     final FilesPath path;
     try {
       path = await files.nodePath(folder);
@@ -88,6 +89,7 @@ final class FolderPrivacy {
     for (final step in path.items) {
       await requireUnshared(step.id);
     }
+    return path;
   }
 
   /// Completes only if nothing is shared on the object [id] itself (no share role, no public

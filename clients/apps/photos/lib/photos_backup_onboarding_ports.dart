@@ -20,6 +20,35 @@ final class OnboardingAccessLost implements Exception {
   String toString() => 'OnboardingAccessLost';
 }
 
+/// The submission as the library allows it now: the live access in place of the one read when
+/// the person confirmed. A narrower grant (everything to selected items, or location lost) is
+/// taken as it is; a broader media grant is not, because the person confirmed with only some
+/// items in view ([OnboardingAccessBroadened]). A location permission gained meanwhile is taken:
+/// it only lets photos go as taken, which is what backup asks for. Throws
+/// [OnboardingSessionChanged] when the account is no longer the signed-in one, and
+/// [OnboardingAccessLost] when nothing can be read.
+///
+/// Registration, the start of the first run and the last look before a prepared run begins all
+/// ask this one question.
+Future<BackupOnboardingSubmission> submissionUnderLiveAccess(
+  PhotosBackupOnboardingLibrary library,
+  BackupOnboardingSubmission submission,
+) async {
+  final BackupAccess now = await library.readAccess(submission.scope);
+  if (now.media != LibraryAccess.full && now.media != LibraryAccess.limited) {
+    throw OnboardingAccessLost(now.media);
+  }
+  if (submission.access.media == LibraryAccess.limited &&
+      now.media == LibraryAccess.full) {
+    throw OnboardingAccessBroadened(now);
+  }
+  return BackupOnboardingSubmission(
+    scope: submission.scope,
+    choice: submission.choice,
+    access: now,
+  );
+}
+
 /// The onboarding flow's ports (mobile-apps 17.1), composed from what Photos has:
 ///
 /// * access, settings and count from [library] (never prompting or reading on its own);
@@ -56,34 +85,10 @@ PhotosBackupOnboardingPorts composeBackupOnboardingPorts({
   startFirstRun,
   String Function(AccountScope scope)? suggestedName,
 }) {
-  /// The submission as the library allows it now: the live access in place of the one read when
-  /// the person confirmed. A narrower grant (everything to selected items, or location lost) is
-  /// taken as it is; a broader media grant is not, because the person confirmed with only some
-  /// items in view ([OnboardingAccessBroadened]). A location permission gained meanwhile is taken:
-  /// it only lets photos go as taken, which is what backup asks for.
-  Future<BackupOnboardingSubmission> underLiveAccess(
-    BackupOnboardingSubmission submission,
-  ) async {
-    // Throws OnboardingSessionChanged when the account is no longer the signed-in one.
-    final BackupAccess now = await library.readAccess(submission.scope);
-    if (now.media != LibraryAccess.full && now.media != LibraryAccess.limited) {
-      throw OnboardingAccessLost(now.media);
-    }
-    if (submission.access.media == LibraryAccess.limited &&
-        now.media == LibraryAccess.full) {
-      throw OnboardingAccessBroadened(now);
-    }
-    return BackupOnboardingSubmission(
-      scope: submission.scope,
-      choice: submission.choice,
-      access: now,
-    );
-  }
-
   return library.ports(
     suggestedDeviceName: suggestedName ?? (_) => suggestedDeviceName(),
     registerDevice: (confirmed) async {
-      final submission = await underLiveAccess(confirmed);
+      final submission = await submissionUnderLiveAccess(library, confirmed);
       final registrar = registrarFor(submission.scope);
       if (registrar == null) {
         throw const BackupRegistrationFailure(
@@ -93,7 +98,7 @@ PhotosBackupOnboardingPorts composeBackupOnboardingPorts({
       await registerDeviceThrough(registrar)(submission);
     },
     startFirstRun: (confirmed) async {
-      await startFirstRun(await underLiveAccess(confirmed));
+      await startFirstRun(await submissionUnderLiveAccess(library, confirmed));
     },
   );
 }

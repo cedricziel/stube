@@ -123,6 +123,7 @@ class PhotosLibraryMonthGrid extends StatelessWidget {
           tileReturn: tileReturn,
           positions: positions,
           columns: columns,
+          paneWidth: constraints.maxWidth,
           slivers: <Widget>[
             SliverToBoxAdapter(
               child: Padding(
@@ -271,6 +272,7 @@ class _PhotosLibraryVisibilityViewport extends StatefulWidget {
     required this.scrollIdentity,
     required this.positions,
     required this.columns,
+    required this.paneWidth,
     this.tileReturn,
     this.onLoadOlder,
     super.key,
@@ -281,6 +283,7 @@ class _PhotosLibraryVisibilityViewport extends StatefulWidget {
   /// Each tile's day group and index in it, by its [PhotosLibraryTileReturn] key.
   final Map<String, (int, int)> positions;
   final int columns;
+  final double paneWidth;
   final List<Widget> slivers;
   final String bucketKey;
   final int scrollIdentity;
@@ -316,7 +319,10 @@ class _PhotosLibraryVisibilityViewportState
   @override
   void didUpdateWidget(_PhotosLibraryVisibilityViewport oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (widget.columns != oldWidget.columns && _controller.hasClients) {
+    // While the viewer covers the grid, Back owns the return position.
+    if (widget.paneWidth != oldWidget.paneWidth &&
+        _controller.hasClients &&
+        ModalRoute.isCurrentOf(context) != false) {
       _keepTopRow(oldWidget);
     }
     if (oldWidget.tileReturn != widget.tileReturn) {
@@ -327,7 +333,7 @@ class _PhotosLibraryVisibilityViewportState
     }
   }
 
-  // Keep the original photo through successive column changes. It may
+  // Keep the original photo through successive width changes. It may
   // no longer be the first tile in its row after the first resize.
   String? _anchor;
 
