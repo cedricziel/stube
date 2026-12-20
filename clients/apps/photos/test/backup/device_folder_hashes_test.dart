@@ -201,6 +201,164 @@ void main() {
     });
   });
 
+  group('a large library', () {
+    String hashOf(int n) => n.toRadixString(16).padLeft(64, '0');
+
+    test(
+      'more_than_20000_files_are_all_read_and_the_last_one_matches',
+      () async {
+        final folder = device(_anna);
+        const count = 20001;
+        late FakeNode last;
+        for (var i = 0; i < count; i++) {
+          last = server.addFile(
+            'IMG_${i.toString().padLeft(6, '0')}.jpg',
+            hashOf(i),
+            parent: folder.id,
+          );
+        }
+
+        final result = await read(folder);
+
+        expect(result.files, hasLength(count));
+        expect(result.files[hashOf(count - 1)], last.id);
+        expect(result.files[hashOf(0)], isNotNull);
+        expect(
+          server.seen.where((r) => listsChildren(r, folder)).length,
+          greaterThan(100),
+          reason: 'more pages than any fixed cutoff would have allowed',
+        );
+      },
+    );
+
+    test('a_later_page_that_fails_gives_no_partial_map', () async {
+      final folder = device(_anna);
+      for (var i = 0; i < 1000; i++) {
+        server.addFile(
+          'IMG_${i.toString().padLeft(4, '0')}.jpg',
+          hashOf(i),
+          parent: folder.id,
+        );
+      }
+      server.childrenPageSize = 10;
+      answerOnce(
+        (r) => listsChildren(r, folder) && r.query['cursor'] == 'at-900',
+        () => server.refuse(503, 'urn:stube:problem:unavailable'),
+      );
+
+      expect(await unknown(chosen(folder)), DeviceFoldersProblem.unavailable);
+    });
+
+    test('a_page_that_makes_no_progress_is_rejected', () async {
+      final folder = device(_anna);
+      for (var i = 0; i < 5; i++) {
+        server.addFile('IMG_$i.jpg', hashOf(i), parent: folder.id);
+      }
+      server.childrenPageSize = 2;
+      server.intercept = (r) =>
+          listsChildren(r, folder) && r.query['cursor'] == 'at-2'
+          ? server.answer(200, {
+              'items': <Object?>[],
+              'next_cursor': 'at-2',
+              'state': 's1',
+            })
+          : null;
+
+      expect(await unknown(chosen(folder)), DeviceFoldersProblem.unverified);
+    });
+
+    test('a_cursor_that_comes_back_is_a_cycle', () async {
+      final folder = device(_anna);
+      for (var i = 0; i < 8; i++) {
+        server.addFile('IMG_$i.jpg', hashOf(i), parent: folder.id);
+      }
+      server.childrenPageSize = 2;
+      server.intercept = (r) =>
+          listsChildren(r, folder) && r.query['cursor'] == 'at-4'
+          ? server.answer(200, {
+              'items': <Object?>[],
+              'next_cursor': 'at-2',
+              'state': 's1',
+            })
+          : null;
+
+      expect(await unknown(chosen(folder)), DeviceFoldersProblem.unverified);
+    });
+  });
+
+  group('a folder that is gone', () {
+    test('a_path_that_says_deleted_is_changed', () async {
+      final folder = device(_anna);
+      server.addFile('IMG_1.jpg', _h1, parent: folder.id);
+      server.intercept = (r) => r.path.endsWith('/${folder.uuid}/path')
+          ? server.refuse(404, 'urn:stube:problem:not-found')
+          : null;
+
+      expect(await unknown(chosen(folder)), DeviceFoldersProblem.changed);
+      expect(server.seen.where((r) => listsChildren(r, folder)), isEmpty);
+    });
+
+    test('a_first_page_that_says_not_found_is_changed', () async {
+      final folder = device(_anna);
+      server.intercept = (r) => listsChildren(r, folder)
+          ? server.refuse(404, 'urn:stube:problem:not-found')
+          : null;
+
+      expect(await unknown(chosen(folder)), DeviceFoldersProblem.changed);
+    });
+
+    test('a_later_page_that_says_not_found_is_changed', () async {
+      final folder = device(_anna);
+      for (var i = 0; i < 6; i++) {
+        server.addFile('IMG_$i.jpg', '$i' * 64, parent: folder.id);
+      }
+      server.childrenPageSize = 2;
+      answerOnce(
+        (r) => listsChildren(r, folder) && r.query['cursor'] == 'at-2',
+        () => server.refuse(404, 'urn:stube:problem:not-found'),
+      );
+
+      expect(await unknown(chosen(folder)), DeviceFoldersProblem.changed);
+    });
+
+    test('a_session_that_ended_comes_before_changed', () async {
+      final folder = device(_anna);
+      server.before = (r) async {
+        if (listsChildren(r, folder)) current = false;
+      };
+      server.intercept = (r) => listsChildren(r, folder)
+          ? server.refuse(404, 'urn:stube:problem:not-found')
+          : null;
+
+      expect(
+        await unknown(chosen(folder)),
+        DeviceFoldersProblem.sessionChanged,
+      );
+    });
+
+    test('forbidden_still_fails_closed', () async {
+      final folder = device(_anna);
+      server.intercept = (r) => listsChildren(r, folder)
+          ? server.refuse(403, 'urn:stube:problem:forbidden')
+          : null;
+      expect(await unknown(chosen(folder)), DeviceFoldersProblem.unverified);
+
+      server.intercept = (r) => r.path.endsWith('/${folder.uuid}/path')
+          ? server.refuse(403, 'urn:stube:problem:forbidden')
+          : null;
+      expect(await unknown(chosen(folder)), DeviceFoldersProblem.unverified);
+    });
+
+    test('a_photos_listing_that_is_gone_stays_unverified', () async {
+      final folder = device(_anna);
+      server.intercept = (r) => listsChildren(r, photos())
+          ? server.refuse(404, 'urn:stube:problem:not-found')
+          : null;
+
+      expect(await unknown(chosen(folder)), DeviceFoldersProblem.unverified);
+    });
+  });
+
   group('hashes', () {
     test('a_file_without_a_hash_is_counted_and_never_matched', () async {
       final folder = device(_anna);

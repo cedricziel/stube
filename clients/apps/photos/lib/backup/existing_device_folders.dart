@@ -3,6 +3,7 @@ import 'package:stube_core/stube_core.dart'
         FilesAnswerMalformed,
         FilesBackupClient,
         FilesNode,
+        FilesPathItem,
         SharingAnswerMalformed,
         SharingClient,
         StubeProblem;
@@ -258,7 +259,14 @@ final class ExistingDeviceFolderFinder {
     // The chain that is checked private is the chain the folder lies on: home, that `Photos`,
     // the chosen folder under its name. A move or rename since the listing shows here, before
     // any file is read.
-    final path = (await _privacy.require(chosen.id)).items;
+    final List<FilesPathItem> path;
+    try {
+      path = (await _privacy.require(chosen.id)).items;
+    } on FolderNotPrivate catch (refused) {
+      // The folder was listed a moment ago: if its path says it is gone, it changed.
+      if (refused.reason == 'backup-folder-deleted') throw const _Changed();
+      rethrow;
+    }
     _stillCurrent();
     final shape = [for (final step in path) step.id];
     if (shape.length != 3 ||
@@ -269,25 +277,34 @@ final class ExistingDeviceFolderFinder {
       throw const _Changed();
     }
 
-    final files = <String, String>{};
+    // The files go straight into the map, page by page: a household's library is not bounded
+    // by a page cutoff, and nothing is kept of a page but what it adds. A failure anywhere ends
+    // in no map at all.
+    final byHash = <String, String>{};
     var withoutHash = 0;
     var duplicates = 0;
-    for (final node in await _children(chosen.id)) {
-      if (node.kind != 'file') continue;
-      final hash = node.blake3;
-      if (hash == null) {
-        withoutHash++;
-      } else if (!_blake3Hex.hasMatch(hash)) {
-        throw const _Unverified();
-      } else if (files.containsKey(hash)) {
-        duplicates++;
-      } else {
-        files[hash] = node.id;
-      }
+    try {
+      await _eachChild(chosen.id, (node) {
+        if (node.kind != 'file') return;
+        final hash = node.blake3;
+        if (hash == null) {
+          withoutHash++;
+        } else if (!_blake3Hex.hasMatch(hash)) {
+          throw const _Unverified();
+        } else if (byHash.containsKey(hash)) {
+          duplicates++;
+        } else {
+          byHash[hash] = node.id;
+        }
+      });
+    } on StubeProblem catch (problem) {
+      // Not found, on any page: the folder is gone since it was listed.
+      if (problem.status == 404) throw const _Changed();
+      rethrow;
     }
     return DeviceFolderHashesRead(
       chosen,
-      Map.unmodifiable(files),
+      Map.unmodifiable(byHash),
       withoutHash: withoutHash,
       duplicates: duplicates,
     );
@@ -304,13 +321,29 @@ final class ExistingDeviceFolderFinder {
     return null;
   }
 
-  /// Every child of [folder], all pages, each saying it is a child of [folder] and none twice.
+  /// Every child of [folder], all pages, for the listings of folders a household holds few of
+  /// (the home folder, `Photos`): kept, each saying it is a child of [folder] and none twice, and
+  /// bounded in pages so that a server that never stops is not believed.
   Future<List<FilesNode>> _children(String folder) async {
     final all = <FilesNode>[];
+    await _eachChild(folder, all.add, maxPages: _maxPages);
+    return all;
+  }
+
+  /// Hands every child of [folder] to [visit] page by page, without keeping the pages: each says
+  /// it is a child of [folder], none comes twice, and the cursors only move forward (a cursor
+  /// that returns, or a next cursor equal to the one just used, ends in [_Unverified]). It stops
+  /// only at the page whose `next_cursor` is an explicit null, with no limit on how many pages
+  /// that takes unless [maxPages] says so; the session is checked after every page.
+  Future<void> _eachChild(
+    String folder,
+    void Function(FilesNode node) visit, {
+    int? maxPages,
+  }) async {
     final seen = <String>{};
     final cursors = <String>{};
     String? cursor;
-    for (var page = 0; page < _maxPages; page++) {
+    for (var page = 0; maxPages == null || page < maxPages; page++) {
       final listed = await files.listChildren(
         folder,
         cursor: cursor,
@@ -321,10 +354,10 @@ final class ExistingDeviceFolderFinder {
         if (node.parent != folder || !seen.add(node.id)) {
           throw const _Unverified();
         }
-        all.add(node);
+        visit(node);
       }
       cursor = listed.nextCursor;
-      if (cursor == null) return all;
+      if (cursor == null) return;
       if (!cursors.add(cursor)) throw const _Unverified();
     }
     throw const _Unverified();
