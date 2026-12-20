@@ -42,6 +42,8 @@ final _startAgain = find.byKey(
 );
 final _failedSetUp = find.textContaining('could not be set up');
 final _failedStart = find.textContaining('first backup did not start');
+final _widened = find.textContaining('changed while you were setting up');
+final _widenedStart = find.textContaining('changed before its first backup');
 
 void main() {
   driftRuntimeOptions.dontWarnAboutMultipleDatabases = true;
@@ -328,6 +330,69 @@ void main() {
       expect(ids, 1);
     });
 
+    testWidgets('selected items became everything: nothing is registered until '
+        'the person confirms the form again', (tester) async {
+      library.level = LibraryAccess.limited;
+      await show(tester, compose(), until: _submit);
+      await tester.enterText(_name, 'Kitchen tablet');
+      final counted = library.enumerations;
+
+      library.level = LibraryAccess.full; // widened before the press
+      await tester.tap(_submit);
+      await tester.pump();
+      await waitFor(tester, _widened, 'the notice');
+
+      expect(find.textContaining('all photos and videos'), findsOneWidget);
+      expect(requests, isEmpty);
+      expect(nothingOnDisk(), isTrue);
+      expect(starts, isEmpty);
+      expect(finished, isEmpty);
+      expect(requester.requests, 0);
+      expect(
+        tester.widget<TextField>(_name).controller!.text,
+        'Android device',
+        reason: 'a fresh form, not the one confirmed under less',
+      );
+      await settleOrFail(
+        tester,
+        done: () => library.enumerations > counted,
+        what: 'the count of the new form',
+      );
+
+      await tester.tap(_submit);
+      await tester.pump();
+      await settleOrFail(
+        tester,
+        done: () => finished.isNotEmpty,
+        what: 'the flow to finish',
+      );
+
+      expect(finished, [BackupOnboardingOutcome.setUp]);
+      expect(starts.single.access.media, LibraryAccess.full);
+      expect(ids, 1);
+      expect(await devicesOnDisk(tester), hasLength(1));
+    });
+
+    testWidgets('everything became selected items: it carries on, with what '
+        'is allowed now', (tester) async {
+      await show(tester, compose(), until: _submit);
+
+      library.level = LibraryAccess.limited;
+      await tester.tap(_submit);
+      await tester.pump();
+      await settleOrFail(
+        tester,
+        done: () => finished.isNotEmpty,
+        what: 'the flow to finish',
+      );
+
+      expect(finished, [BackupOnboardingOutcome.setUp]);
+      expect(starts.single.access.media, LibraryAccess.limited);
+      expect(starts.single.access.selectedOnly, isTrue);
+      expect(await devicesOnDisk(tester), hasLength(1));
+      expect(ids, 1);
+    });
+
     testWidgets('the account changed: nothing is registered', (tester) async {
       await show(tester, compose(), until: _submit);
 
@@ -432,6 +497,94 @@ void main() {
       expect(requests.length, before, reason: 'Files was not asked again');
     });
 
+    testWidgets(
+      'selected items became everything: the device stays registered, '
+      'no run starts until the person starts it knowing',
+      (tester) async {
+        library.level = LibraryAccess.limited;
+        await show(tester, compose(), until: _submit);
+        duringRegistration(() => library.level = LibraryAccess.full);
+
+        await tester.tap(_submit);
+        await tester.pump();
+        await waitFor(tester, _widenedStart, 'the registered state');
+
+        expect(find.textContaining('all photos and videos'), findsOneWidget);
+        expect(await devicesOnDisk(tester), hasLength(1));
+        expect(starts, isEmpty);
+        expect(finished, isEmpty);
+        final before = requests.length;
+
+        await tester.tap(_startAgain);
+        await tester.pump();
+        await settleOrFail(
+          tester,
+          done: () => finished.isNotEmpty,
+          what: 'the flow to finish',
+        );
+
+        expect(finished, [BackupOnboardingOutcome.setUp]);
+        expect(starts.single.access.media, LibraryAccess.full);
+        expect(ids, 1, reason: 'registered once');
+        expect(requests.length, before, reason: 'Files was not asked again');
+        expect(await devicesOnDisk(tester), hasLength(1));
+      },
+    );
+
+    testWidgets('everything became selected items: the run starts with what '
+        'is allowed now', (tester) async {
+      await show(tester, compose(), until: _submit);
+      duringRegistration(() => library.level = LibraryAccess.limited);
+
+      await tester.tap(_submit);
+      await tester.pump();
+      await settleOrFail(
+        tester,
+        done: () => finished.isNotEmpty,
+        what: 'the flow to finish',
+      );
+
+      expect(finished, [BackupOnboardingOutcome.setUp]);
+      expect(starts.single.access.media, LibraryAccess.limited);
+      expect(ids, 1);
+    });
+
+    testWidgets('the location permission lost meanwhile reaches the start, '
+        'never the one shown before', (tester) async {
+      await show(tester, compose(), until: _submit);
+      duringRegistration(() => location.held = false);
+
+      await tester.tap(_submit);
+      await tester.pump();
+      await settleOrFail(
+        tester,
+        done: () => finished.isNotEmpty,
+        what: 'the flow to finish',
+      );
+
+      expect(starts.single.access.media, LibraryAccess.full);
+      expect(starts.single.access.location, isFalse);
+    });
+
+    testWidgets('the location permission gained meanwhile reaches the start '
+        'too: photos then go as taken, which is what was asked for', (
+      tester,
+    ) async {
+      location.held = false;
+      await show(tester, compose(), until: _submit);
+      duringRegistration(() => location.held = true);
+
+      await tester.tap(_submit);
+      await tester.pump();
+      await settleOrFail(
+        tester,
+        done: () => finished.isNotEmpty,
+        what: 'the flow to finish',
+      );
+
+      expect(starts.single.access.location, isTrue);
+    });
+
     testWidgets('the account changed: no run starts for it', (tester) async {
       await show(tester, compose(), until: _submit);
       duringRegistration(() => signedIn = null);
@@ -445,7 +598,7 @@ void main() {
       expect(await devicesOnDisk(tester), hasLength(1));
     });
 
-    testWidgets('a start that fails is retried with the same submission and '
+    testWidgets('a start that fails is retried with what was confirmed and '
         'no second registration', (tester) async {
       startFailure = StateError('no');
       await show(tester, compose(), until: _submit);
@@ -466,7 +619,8 @@ void main() {
       );
 
       expect(starts, hasLength(2));
-      expect(starts.last, same(starts.first));
+      expect(starts.last.choice, same(starts.first.choice));
+      expect(starts.last.access.media, starts.first.access.media);
       expect(finished, [BackupOnboardingOutcome.setUp]);
       expect(ids, 1);
       expect(await devicesOnDisk(tester), hasLength(1));

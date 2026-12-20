@@ -37,6 +37,14 @@ final class OnboardingAccessLost implements Exception {
 /// form stays editable and can be submitted again; a failed start can be tried again without
 /// registering twice).
 ///
+/// That look is also what the injected [startFirstRun] receives: a submission carrying the
+/// access read at that moment, never the one the person saw earlier. When it is narrower (all
+/// photos became selected items, or the location permission was lost) the run starts with that.
+/// When it is broader, because the person confirmed with selected items in view and everything is
+/// readable now, nothing is registered or started: the call throws [OnboardingAccessBroadened]
+/// and the flow asks the person again, before registration with a fresh form, and after it with
+/// the start offered under the new access (never registering twice).
+///
 /// [startFirstRun] completes when a run has been accepted for start, not when it has finished:
 /// the flow waits for it to leave setup, so a launch failure is thrown for a retry, and a library
 /// that takes hours to upload must not hold the flow. The host that starts the run owns the longer
@@ -48,18 +56,34 @@ PhotosBackupOnboardingPorts composeBackupOnboardingPorts({
   startFirstRun,
   String Function(AccountScope scope)? suggestedName,
 }) {
-  Future<void> stillAllowed(AccountScope scope) async {
+  /// The submission as the library allows it now: the live access in place of the one read when
+  /// the person confirmed. A narrower grant (everything to selected items, or location lost) is
+  /// taken as it is; a broader media grant is not, because the person confirmed with only some
+  /// items in view ([OnboardingAccessBroadened]). A location permission gained meanwhile is taken:
+  /// it only lets photos go as taken, which is what backup asks for.
+  Future<BackupOnboardingSubmission> underLiveAccess(
+    BackupOnboardingSubmission submission,
+  ) async {
     // Throws OnboardingSessionChanged when the account is no longer the signed-in one.
-    final BackupAccess now = await library.readAccess(scope);
+    final BackupAccess now = await library.readAccess(submission.scope);
     if (now.media != LibraryAccess.full && now.media != LibraryAccess.limited) {
       throw OnboardingAccessLost(now.media);
     }
+    if (submission.access.media == LibraryAccess.limited &&
+        now.media == LibraryAccess.full) {
+      throw OnboardingAccessBroadened(now);
+    }
+    return BackupOnboardingSubmission(
+      scope: submission.scope,
+      choice: submission.choice,
+      access: now,
+    );
   }
 
   return library.ports(
     suggestedDeviceName: suggestedName ?? (_) => suggestedDeviceName(),
-    registerDevice: (submission) async {
-      await stillAllowed(submission.scope);
+    registerDevice: (confirmed) async {
+      final submission = await underLiveAccess(confirmed);
       final registrar = registrarFor(submission.scope);
       if (registrar == null) {
         throw const BackupRegistrationFailure(
@@ -68,9 +92,8 @@ PhotosBackupOnboardingPorts composeBackupOnboardingPorts({
       }
       await registerDeviceThrough(registrar)(submission);
     },
-    startFirstRun: (submission) async {
-      await stillAllowed(submission.scope);
-      await startFirstRun(submission);
+    startFirstRun: (confirmed) async {
+      await startFirstRun(await underLiveAccess(confirmed));
     },
   );
 }

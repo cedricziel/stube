@@ -27,6 +27,22 @@ final class BackupOnboardingSubmission {
   final BackupAccess access;
 }
 
+/// Thrown by a port when the library now shows more than the person confirmed: they chose with
+/// only selected items in view, and everything is readable now. Nothing was registered or started
+/// by the call that threw it. The flow does not carry on under the broader grant on its own: it
+/// says what changed, and the person confirms again (before registration) or starts the first run
+/// (after it) knowing [access].
+final class OnboardingAccessBroadened implements Exception {
+  /// The library reads as [access] now.
+  const OnboardingAccessBroadened(this.access);
+
+  /// What the app may read now.
+  final BackupAccess access;
+
+  @override
+  String toString() => 'OnboardingAccessBroadened';
+}
+
 /// How the person left the flow.
 enum BackupOnboardingOutcome {
   /// The device was registered and its first backup started.
@@ -72,14 +88,17 @@ final class PhotosBackupOnboardingPorts {
   final String Function(AccountScope scope) suggestedDeviceName;
 
   /// Registers the device (and its Files folder) as confirmed. Called once per setup, even if
-  /// starting the run is retried.
+  /// starting the run is retried. It may throw [OnboardingAccessBroadened]: nothing was
+  /// registered, and the flow asks the person to confirm again under the broader access.
   final Future<void> Function(BackupOnboardingSubmission submission)
   registerDevice;
 
   /// Starts the first backup run of the registered device. It completes when a run has been
   /// accepted for start, not when it has finished: the flow waits for it to leave setup, so a
   /// launch failure is thrown for a retry (which registers nothing again), and a long upload must
-  /// not hold the flow. Whoever starts the run owns it and its errors from then on.
+  /// not hold the flow. Whoever starts the run owns it and its errors from then on. It may throw
+  /// [OnboardingAccessBroadened]; the flow then offers the start with that access, to be pressed
+  /// by the person, and never registers again.
   final Future<void> Function(BackupOnboardingSubmission submission)
   startFirstRun;
 }
@@ -135,22 +154,32 @@ final class _ReadFailed extends _Step {
 
 /// The device is registered with [submission]; its first run is starting, or did not start.
 final class _Registered extends _Step {
-  const _Registered(this.submission, {required this.failed});
+  const _Registered(this.submission, {required this.failed, this.broadened});
   final BackupOnboardingSubmission submission;
+
+  /// The library showed more than was confirmed when the start was tried: the person starts
+  /// with this access, or leaves.
+  final BackupAccess? broadened;
 
   /// The last start failed and none is under way.
   final bool failed;
 }
 
 final class _Access extends _Step {
-  const _Access(this.access, {this.asking = false});
+  const _Access(this.access, {this.asking = false, this.notice});
   final BackupAccess access;
   final bool asking;
+
+  /// Said above the form: why it starts over.
+  final String? notice;
 }
 
 class _PhotosBackupOnboardingState extends State<PhotosBackupOnboarding> {
   _Step _step = const _Reading();
   var _epoch = 0;
+
+  /// Changes when the form must start over (new fields, a new count) under a new access.
+  var _formGeneration = 0;
   var _finished = false;
   var _openingSettings = false;
   var _settingsFailed = false;
@@ -254,23 +283,52 @@ class _PhotosBackupOnboardingState extends State<PhotosBackupOnboarding> {
       access: access,
     );
     final epoch = _epoch;
-    await widget.ports.registerDevice(submission);
+    try {
+      await widget.ports.registerDevice(submission);
+    } on OnboardingAccessBroadened catch (broadened) {
+      // The person confirmed what they saw; more is readable now. Nothing was registered: show
+      // the form again for the new access, so that pressing "Set up" is a new confirmation.
+      if (!mounted || epoch != _epoch || _finished) return;
+      setState(() {
+        _formGeneration++;
+        _step = _Access(
+          broadened.access,
+          notice:
+              'What this app may read changed while you were setting up, so '
+              'please check the settings again.',
+        );
+      });
+      return;
+    }
     if (!mounted || epoch != _epoch) return;
     setState(() => _step = _Registered(submission, failed: false));
     unawaited(_start(submission, epoch));
   }
 
+  /// Starts again after a failure, or with the broader access the person was just told about.
   void _startAgain() {
     final step = _step;
     if (_finished || step is! _Registered || !step.failed) return;
-    setState(() => _step = _Registered(step.submission, failed: false));
-    unawaited(_start(step.submission, _epoch));
+    final submission = switch (step.broadened) {
+      final access? => BackupOnboardingSubmission(
+        scope: step.submission.scope,
+        choice: step.submission.choice,
+        access: access,
+      ),
+      null => step.submission,
+    };
+    setState(() => _step = _Registered(submission, failed: false));
+    unawaited(_start(submission, _epoch));
   }
 
   Future<void> _start(BackupOnboardingSubmission submission, int epoch) async {
     var started = true;
+    BackupAccess? broadened;
     try {
       await widget.ports.startFirstRun(submission);
+    } on OnboardingAccessBroadened catch (e) {
+      started = false;
+      broadened = e.access;
     } on Object {
       started = false;
     }
@@ -278,7 +336,10 @@ class _PhotosBackupOnboardingState extends State<PhotosBackupOnboarding> {
     if (started) {
       _finish(BackupOnboardingOutcome.setUp);
     } else {
-      setState(() => _step = _Registered(submission, failed: true));
+      setState(
+        () =>
+            _step = _Registered(submission, failed: true, broadened: broadened),
+      );
     }
   }
 
@@ -299,17 +360,28 @@ class _PhotosBackupOnboardingState extends State<PhotosBackupOnboarding> {
       primary: ('photos-backup-onboarding-retry', 'Try again', _recheck),
       onSkip: _skip,
     ),
-    _Registered(:final submission, :final failed) => _Choice(
-      body: failed
-          ? StubeMessageBlock.error(
-              message:
-                  '“${submission.choice.deviceName}” is set up with the settings '
-                  'you confirmed, but its first backup did not start. Nothing is '
-                  'being backed up yet.',
-            )
-          : const Text('Starting your first backup…'),
+    _Registered(:final submission, :final failed, :final broadened) => _Choice(
+      body: switch ((failed, broadened)) {
+        (true, final access?) => StubeMessageBlock.error(
+          message:
+              '“${submission.choice.deviceName}” is set up, but access to your '
+              'library changed before its first backup started. '
+              '${access.summary} Nothing is being backed up yet.',
+        ),
+        (true, null) => StubeMessageBlock.error(
+          message:
+              '“${submission.choice.deviceName}” is set up with the settings '
+              'you confirmed, but its first backup did not start. Nothing is '
+              'being backed up yet.',
+        ),
+        (false, _) => const Text('Starting your first backup…'),
+      },
       primary: failed
-          ? ('photos-backup-onboarding-start-again', 'Try again', _startAgain)
+          ? (
+              'photos-backup-onboarding-start-again',
+              broadened == null ? 'Try again' : 'Back up with this access',
+              _startAgain,
+            )
           : ('photos-backup-onboarding-start-again', 'Starting…', null),
       exit: (
         'photos-backup-onboarding-leave',
@@ -317,79 +389,85 @@ class _PhotosBackupOnboardingState extends State<PhotosBackupOnboarding> {
         failed ? _leave : null,
       ),
     ),
-    _Access(:final access, :final asking) => switch (access.media) {
-      LibraryAccess.notDetermined => _Choice(
-        body: const _Explanation(),
-        primary: asking
-            ? ('photos-backup-onboarding-allow', 'Asking…', null)
-            : ('photos-backup-onboarding-allow', 'Allow access', _ask),
-        onSkip: asking ? null : _skip,
-      ),
-      LibraryAccess.denied => _Choice(
-        body: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: <Widget>[
-            StubeMessageBlock.error(message: access.summary),
-            if (_settingsFailed) ...<Widget>[
-              SizedBox(
-                height: Theme.of(context).extension<StubeTokens>()!.space4,
-              ),
-              const StubeMessageBlock.error(
-                message:
-                    'The settings could not be opened. Try again, or open '
-                    'them from your phone, then check again.',
-              ),
+    _Access(:final access, :final asking, :final notice) =>
+      switch (access.media) {
+        LibraryAccess.notDetermined => _Choice(
+          body: const _Explanation(),
+          primary: asking
+              ? ('photos-backup-onboarding-allow', 'Asking…', null)
+              : ('photos-backup-onboarding-allow', 'Allow access', _ask),
+          onSkip: asking ? null : _skip,
+        ),
+        LibraryAccess.denied => _Choice(
+          body: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: <Widget>[
+              StubeMessageBlock.error(message: access.summary),
+              if (_settingsFailed) ...<Widget>[
+                SizedBox(
+                  height: Theme.of(context).extension<StubeTokens>()!.space4,
+                ),
+                const StubeMessageBlock.error(
+                  message:
+                      'The settings could not be opened. Try again, or open '
+                      'them from your phone, then check again.',
+                ),
+              ],
             ],
+          ),
+          primary: (
+            'photos-backup-onboarding-settings',
+            'Open settings',
+            _openingSettings ? null : _showSettings,
+          ),
+          secondary: (
+            'photos-backup-onboarding-check-again',
+            'Check again',
+            _recheck,
+          ),
+          onSkip: _skip,
+        ),
+        LibraryAccess.restricted => _Choice(
+          body: StubeMessageBlock.error(message: access.summary),
+          primary: (
+            'photos-backup-onboarding-check-again',
+            'Check again',
+            _recheck,
+          ),
+          onSkip: _skip,
+        ),
+        LibraryAccess.full || LibraryAccess.limited => Column(
+          children: <Widget>[
+            if (notice != null || access.selectedOnly || !access.location)
+              Padding(
+                padding: EdgeInsets.fromLTRB(
+                  Theme.of(context).extension<StubeTokens>()!.space6,
+                  Theme.of(context).extension<StubeTokens>()!.space4,
+                  Theme.of(context).extension<StubeTokens>()!.space6,
+                  0,
+                ),
+                child: StubeMessageBlock.info(
+                  message: notice == null
+                      ? access.summary
+                      : '$notice ${access.summary}',
+                ),
+              ),
+            Expanded(
+              child: PhotosBackupSetupForm(
+                key: ValueKey(_formGeneration),
+                scope: widget.scope,
+                suggestedDeviceName: widget.ports.suggestedDeviceName(
+                  widget.scope,
+                ),
+                countItems: widget.ports.countItems,
+                onSubmit: (choice) => _submit(choice, access),
+                onSkip: _skip,
+                now: widget.now,
+              ),
+            ),
           ],
         ),
-        primary: (
-          'photos-backup-onboarding-settings',
-          'Open settings',
-          _openingSettings ? null : _showSettings,
-        ),
-        secondary: (
-          'photos-backup-onboarding-check-again',
-          'Check again',
-          _recheck,
-        ),
-        onSkip: _skip,
-      ),
-      LibraryAccess.restricted => _Choice(
-        body: StubeMessageBlock.error(message: access.summary),
-        primary: (
-          'photos-backup-onboarding-check-again',
-          'Check again',
-          _recheck,
-        ),
-        onSkip: _skip,
-      ),
-      LibraryAccess.full || LibraryAccess.limited => Column(
-        children: <Widget>[
-          if (access.selectedOnly || !access.location)
-            Padding(
-              padding: EdgeInsets.fromLTRB(
-                Theme.of(context).extension<StubeTokens>()!.space6,
-                Theme.of(context).extension<StubeTokens>()!.space4,
-                Theme.of(context).extension<StubeTokens>()!.space6,
-                0,
-              ),
-              child: StubeMessageBlock.info(message: access.summary),
-            ),
-          Expanded(
-            child: PhotosBackupSetupForm(
-              scope: widget.scope,
-              suggestedDeviceName: widget.ports.suggestedDeviceName(
-                widget.scope,
-              ),
-              countItems: widget.ports.countItems,
-              onSubmit: (choice) => _submit(choice, access),
-              onSkip: _skip,
-              now: widget.now,
-            ),
-          ),
-        ],
-      ),
-    },
+      },
   };
 }
 

@@ -483,6 +483,87 @@ void main() {
     });
   });
 
+  group('access that grew while setting up', () {
+    final nameField = find.byKey(const ValueKey('photos-backup-setup-name'));
+
+    testWidgets('before registering: says so, starts the form over and '
+        'registers nothing until it is confirmed again', (tester) async {
+      await open(tester, LibraryAccess.limited);
+      await tester.enterText(nameField, 'Kitchen tablet');
+      await tester.tap(_submit);
+      await tester.pump();
+      expect(fake.registrations, hasLength(1));
+
+      fake.registerReplies.single.completeError(
+        OnboardingAccessBroadened(access(LibraryAccess.full)),
+      );
+      await tester.pump();
+
+      expect(find.textContaining('changed'), findsOneWidget);
+      expect(find.textContaining('all photos and videos'), findsOneWidget);
+      expect(tester.widget<TextField>(nameField).controller!.text, 'Pixel 8');
+      expect(fake.starts, isEmpty);
+      expect(finished, isEmpty);
+      expect(fake.counts, hasLength(2), reason: 'counted again, for the form');
+
+      await tester.tap(_submit);
+      await tester.pump();
+      expect(fake.registrations, hasLength(2));
+      expect(fake.registrations.last.access.media, LibraryAccess.full);
+    });
+
+    testWidgets('after registering: offers the start with the new access, '
+        'once, and registers nothing again', (tester) async {
+      await open(tester, LibraryAccess.limited);
+      await tester.tap(_submit);
+      await tester.pump();
+      fake.registerReplies.single.complete();
+      await tester.pump();
+
+      fake.startReplies.single.completeError(
+        OnboardingAccessBroadened(access(LibraryAccess.full)),
+      );
+      await tester.pump();
+
+      expect(_submit, findsNothing);
+      expect(_skip, findsNothing);
+      expect(find.textContaining('all photos and videos'), findsOneWidget);
+      expect(find.textContaining('Nothing is being backed up'), findsOneWidget);
+      expect(finished, isEmpty);
+      await tester.tap(_startAgain);
+      await tester.pump();
+      await tester.tap(_startAgain, warnIfMissed: false);
+      fake.startReplies.last.complete();
+      await tester.pump();
+
+      expect(fake.registrations, hasLength(1));
+      expect(fake.starts, hasLength(2));
+      expect(fake.starts.last.access.media, LibraryAccess.full);
+      expect(fake.starts.last.choice, same(fake.starts.first.choice));
+      expect(fake.starts.last.scope, _alex);
+      expect(finished, [BackupOnboardingOutcome.setUp]);
+    });
+
+    testWidgets('after registering, and not acknowledged: leaving is honest', (
+      tester,
+    ) async {
+      await open(tester, LibraryAccess.limited);
+      await tester.tap(_submit);
+      await tester.pump();
+      fake.registerReplies.single.complete();
+      await tester.pump();
+      fake.startReplies.single.completeError(
+        OnboardingAccessBroadened(access(LibraryAccess.full)),
+      );
+      await tester.pump();
+
+      await tester.tap(_leave);
+
+      expect(finished, [BackupOnboardingOutcome.registeredNotStarted]);
+      expect(fake.starts, hasLength(1), reason: 'never started with it');
+    });
+  });
+
   group('skipping', () {
     for (final (label, media) in [
       ('before being asked', LibraryAccess.notDetermined),
