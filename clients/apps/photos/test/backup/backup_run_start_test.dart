@@ -1,0 +1,909 @@
+// The start of a run (mobile-apps 17.1): what registration persisted is what the run is given.
+// A complete setup record of this account and device, a ledger device of the same household and
+// scope, the session's household and the server's current one must all agree; the confirmed
+// policy and start day are read once and handed to the foreground backup. Anything else is a
+// refusal before the library, the ledger's runs, Files or an upload were touched. Real session,
+// real ledger file, real registration (`BackupRegistrar`) to make the state; the servers are
+// fakes.
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+import 'dart:typed_data';
+
+import 'package:drift/drift.dart'
+    show ApplyInterceptor, QueryExecutor, QueryInterceptor, driftRuntimeOptions;
+import 'package:drift/native.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+import 'package:photos/backup/backup_enrollment.dart';
+import 'package:photos/backup/backup_ledger.dart';
+import 'package:photos/backup/backup_policy.dart';
+import 'package:photos/backup/backup_registration.dart';
+import 'package:photos/backup/backup_run_start.dart';
+import 'package:photos/backup/foreground_run.dart';
+import 'package:photos/backup/ledger_file.dart';
+import 'package:photos/backup/library_source.dart';
+import 'package:photos/backup/staging_space.dart';
+import 'package:stube_core/hashing.dart';
+import 'package:stube_core/stube_core.dart';
+
+import '../../../../packages/stube_core/test/support/fake_upload_server.dart';
+import '../support/app_fixture.dart' show FakeSecrets;
+import 'support/fake_files_server.dart';
+
+final _origin = Uri.parse('https://home.example.test');
+const _account = 'stube:identity:account:alex';
+const _household = 'stube:core:household:01a26f42-61de-7532-a567-24ef9be60008';
+const _other = 'stube:core:household:01a26f42-61de-7532-a567-24ef9be60009';
+final _t0 = DateTime.utc(2026, 3, 1);
+const _wifi = DeviceConditions(network: NetworkState(link: NetworkLink.wifi));
+const _cellular = DeviceConditions(
+  network: NetworkState(link: NetworkLink.cellular),
+);
+
+Uint8List _bytes(int n) => Uint8List.fromList([
+  n >> 8 & 255,
+  n & 255,
+  for (var i = 2; i < 10; i++) (n * 7 + i) % 251,
+]);
+
+String _hashOf(List<int> bytes) =>
+    (Blake3Hasher()..update(bytes)).finalizeHex();
+
+LibraryAsset _photo(int n) => LibraryAsset(
+  localId: 'p$n',
+  kind: LibraryKind.photo,
+  originalName: 'IMG_$n.jpg',
+  modifiedAt: _t0.add(Duration(days: n)),
+  takenAt: _t0.add(Duration(days: n)),
+);
+
+LibraryAsset _video(int n) => LibraryAsset(
+  localId: 'v$n',
+  kind: LibraryKind.video,
+  originalName: 'MOV_$n.mp4',
+  modifiedAt: _t0.add(Duration(days: n)),
+  takenAt: _t0.add(Duration(days: n)),
+);
+
+final class _Library implements LibrarySource {
+  var assetList = <LibraryAsset>[];
+  var opened = <String>[];
+  var enumerations = 0;
+  var accessAsked = 0;
+
+  bool get untouched => enumerations == 0 && opened.isEmpty && accessAsked == 0;
+
+  @override
+  Future<LibraryAccess> access() async {
+    accessAsked++;
+    return LibraryAccess.full;
+  }
+
+  @override
+  Stream<LibraryAsset> assets() async* {
+    enumerations++;
+    yield* Stream.fromIterable(assetList);
+  }
+
+  @override
+  Stream<List<int>> open(String localId, String resource) {
+    opened.add(localId);
+    return Stream.value(_bytes(int.parse(localId.substring(1))));
+  }
+}
+
+final class _Space implements StagingSpaceBridge {
+  @override
+  Future<int> freeBytes(String path) async => 100 << 30;
+}
+
+/// Holds the next read of the device table while [hold] is set, and counts the reads.
+final class _DevicesGate extends QueryInterceptor {
+  Completer<void>? hold;
+  final reached = Completer<void>();
+  var reads = 0;
+
+  @override
+  Future<List<Map<String, Object?>>> runSelect(
+    QueryExecutor executor,
+    String statement,
+    List<Object?> args,
+  ) async {
+    if (statement.contains('FROM "device"')) reads++;
+    if (statement.contains('FROM "device"') && hold != null) {
+      if (!reached.isCompleted) reached.complete();
+      await hold!.future;
+    }
+    return super.runSelect(executor, statement, args);
+  }
+}
+
+void main() {
+  driftRuntimeOptions.dontWarnAboutMultipleDatabases = true;
+  late Directory dir;
+  late Directory locks;
+  late AccountDirectories directories;
+  late Directory durable;
+  late AccountScope scope;
+  late AccountSession session;
+  late FakeFilesServer files;
+  late FakeUploadServer uploads;
+  late List<http.BaseRequest> requests;
+  late http.Client network;
+  late _Library library;
+  var current = true;
+  var sessionEnd = Completer<void>();
+  String? household = _household;
+  var conditions = _wifi;
+  var ids = 0;
+
+  Future<AccountSession> sessionFor({
+    String account = _account,
+    String? bound = _household,
+    String token = 'active-token',
+  }) async {
+    final tokens = TokenManager.forAccount(
+      secrets: FakeSecrets(),
+      accountId: account,
+      server: _origin,
+      tokenEndpoint: Uri.parse('https://home.example.test/token'),
+      clientId: 'stube-app-photos',
+      lockDirectory: locks,
+      httpClient: MockClient((_) async => http.Response('{}', 500)),
+    );
+    await tokens.adopt(
+      TokenSet(
+        accessToken: token,
+        refreshToken: 'refresh-$token',
+        expiresAt: DateTime.now().add(const Duration(hours: 1)),
+        scopes: const ['openid'],
+      ),
+      SignedInAccount(subject: account, sessionId: 'session-$token'),
+      server: _origin,
+    );
+    return AccountSession(
+      record: AccountRecord(
+        server: _origin,
+        accountId: account,
+        household: bound,
+      ),
+      server: Server(
+        origin: _origin,
+        info: ServerInfo(name: 'Home', version: '1', modules: const {}),
+      ),
+      tokens: tokens,
+    );
+  }
+
+  BackupRegistrar registrar() => BackupRegistrar(
+    session: session,
+    directories: directories,
+    isCurrent: () => true,
+    onAuthenticationFailure: (_) async {},
+    httpClient: network,
+    currentHousehold: () async => _household,
+    newDeviceId: () => 'dev-${++ids}',
+    clock: () => _t0,
+    temporaryToken: () => '0123456789abcdef',
+  );
+
+  Future<void> register({
+    BackupPolicy policy = const BackupPolicy(),
+    DateTime? since,
+    String name = 'Pixel 8',
+  }) async {
+    await registrar().register(
+      BackupRegistrationRequest(
+        scope: scope,
+        deviceName: name,
+        policy: policy,
+        since: since,
+      ),
+    );
+    requests.clear();
+  }
+
+  BackupRunStart starter({
+    AccountSession? as,
+    Future<String?> Function()? currentHousehold,
+    OpenBackupLedger? openLedger,
+    bool Function()? isCurrent,
+  }) => BackupRunStart(
+    session: as ?? session,
+    directories: directories,
+    source: library,
+    conditions: () async => conditions,
+    isCurrent: isCurrent ?? () => current,
+    sessionEnded: sessionEnd.future,
+    onAuthenticationFailure: (_) async {},
+    httpClient: network,
+    uploadClient: network,
+    currentHousehold: currentHousehold ?? () async => household,
+    openLedger: openLedger ?? openExistingBackupLedger,
+    stagingSpace: _Space(),
+    clock: () => DateTime.utc(2026, 4, 1),
+    sleep: (_) async {},
+  );
+
+  Future<BackupRunRefused> refusalOf(Future<Object?> Function() action) async {
+    try {
+      await action();
+    } on BackupRunRefused catch (e) {
+      return e;
+    }
+    fail('expected the run start to be refused');
+  }
+
+  File setupFile() => File('${durable.path}/backup-setup.json');
+
+  Map<String, Object?> setupJson() =>
+      jsonDecode(setupFile().readAsStringSync()) as Map<String, Object?>;
+
+  void rewriteSetup(void Function(Map<String, Object?>) change) {
+    final json = setupJson();
+    change(json);
+    setupFile().writeAsStringSync(jsonEncode(json));
+  }
+
+  void writeCompleteSetup() {
+    setupFile().writeAsStringSync(
+      jsonEncode({
+        'version': 1,
+        'state': 'complete',
+        'server': scope.server,
+        'account': scope.account,
+        'deviceId': 'dev-1',
+        'deviceName': 'Pixel 8',
+        'household': _household,
+        'policy': {
+          'cellular': 'never',
+          'pauseOnBatterySaver': true,
+          'onlyWhileCharging': false,
+          'includeVideos': true,
+        },
+        'since': null,
+        'confirmedAt': _t0.millisecondsSinceEpoch,
+      }),
+    );
+  }
+
+  void claim(Iterable<int> ns) {
+    for (final n in ns) {
+      files.claimed.add(_hashOf(_bytes(n)));
+    }
+  }
+
+  List<String> filed() => [
+    for (final n in files.nodes.values)
+      if (n.kind == 'file' && n.live) n.name,
+  ];
+
+  List<String> durableNames() =>
+      durable.existsSync()
+            ? durable.listSync().map((e) => e.path.split('/').last).toList()
+            : <String>[]
+        ..sort();
+
+  Future<List<DeviceRow>> ledgerDevices() async {
+    final ledger = await openExistingBackupLedger(
+      File('${durable.path}/$backupLedgerFileName'),
+      scope,
+    );
+    addTearDown(ledger.close);
+    return ledger.devices();
+  }
+
+  /// Nothing was touched by a refused start: no request, the library never opened, no staging
+  /// folder, no run row and the record exactly as it was.
+  Future<void> expectZeroWork({String? recordBefore}) async {
+    expect(requests, isEmpty, reason: 'nothing was sent anywhere');
+    expect(library.untouched, isTrue, reason: 'the library was not touched');
+    expect(
+      durableNames().where(
+        (n) => n != 'ledger.sqlite' && n != 'backup-setup.json',
+      ),
+      isEmpty,
+      reason: 'no staging folder or lock',
+    );
+    if (recordBefore != null) {
+      expect(setupFile().readAsStringSync(), recordBefore);
+    }
+    if (File('${durable.path}/$backupLedgerFileName').existsSync()) {
+      final ledger = await openExistingBackupLedger(
+        File('${durable.path}/$backupLedgerFileName'),
+        scope,
+      );
+      expect(await ledger.run(1), isNull, reason: 'no run row');
+      await ledger.close();
+    }
+  }
+
+  setUp(() async {
+    dir = Directory.systemTemp.createTempSync('start');
+    locks = Directory('${dir.path}/locks')..createSync();
+    directories = AccountDirectories(Directory('${dir.path}/app'));
+    durable = directories.durableFor(_origin, _account);
+    scope = backupScopeFor(_origin, _account);
+    session = await sessionFor();
+    files = FakeFilesServer();
+    uploads = FakeUploadServer();
+    requests = [];
+    network = MockClient.streaming((request, body) async {
+      requests.add(request);
+      final path = request.url.path;
+      final target =
+          path.startsWith('/api/files/') ||
+              path == '/api/v1/shares' ||
+              path == '/api/v1/share-links'
+          ? files.client
+          : uploads.client;
+      return target.send(
+        http.Request(request.method, request.url)
+          ..headers.addAll(request.headers)
+          ..bodyBytes = await body.toBytes(),
+      );
+    });
+    library = _Library();
+    current = true;
+    sessionEnd = Completer<void>();
+    household = _household;
+    conditions = _wifi;
+    ids = 0;
+  });
+  tearDown(() => dir.delete(recursive: true));
+
+  group('a registered device', () {
+    test('runs_with_the_confirmed_start_day_and_policy', () async {
+      await register(
+        since: _t0.add(const Duration(days: 3)),
+        policy: const BackupPolicy(includeVideos: false),
+      );
+      library.assetList = [_photo(5), _photo(1), _photo(4), _video(6)];
+      claim([4, 5]);
+
+      final result = await starter().run() as RunEnded;
+
+      expect((result.uploaded, result.stopReason), (2, null));
+      expect(filed().toSet(), {'IMG_5.jpg', 'IMG_4.jpg'});
+      expect(library.opened.toSet(), {
+        'p5',
+        'p4',
+      }, reason: 'older photos and videos are never read');
+      expect(
+        files.folderAt('Photos/Pixel 8')!.id,
+        (await ledgerDevices()).single.rootFolderId,
+      );
+      for (final r in requests) {
+        expect(r.headers['authorization'], 'Bearer active-token');
+      }
+    });
+
+    test('the_confirmed_policy_holds_on_the_network_it_names', () async {
+      await register(); // wifi only, the default
+      library.assetList = [_photo(1)];
+      claim([1]);
+      conditions = _cellular;
+
+      final result = await starter().run() as RunEnded;
+
+      expect((result.uploaded, result.stopReason), (0, 'waiting-for-wifi'));
+      expect(library.untouched, isTrue);
+    });
+
+    test('no_start_day_is_all_time', () async {
+      await register();
+      library.assetList = [_photo(1), _photo(2)];
+      claim([1, 2]);
+
+      final result = await starter().run() as RunEnded;
+
+      expect(result.uploaded, 2);
+    });
+
+    test('the_record_is_read_once_when_the_run_is_prepared', () async {
+      await register(since: _t0.add(const Duration(days: 3)));
+      library.assetList = [_photo(1), _photo(4)];
+      claim([1, 4]);
+      final prepared = await starter().prepare();
+      addTearDown(prepared.close);
+
+      setupFile().writeAsStringSync('not json');
+      final result = await prepared.backup.run() as RunEnded;
+
+      expect(result.uploaded, 1, reason: 'the captured start day held');
+      expect(filed(), ['IMG_4.jpg']);
+    });
+
+    test(
+      'a_second_run_after_the_first_is_prepared_again_from_the_record',
+      () async {
+        await register(since: _t0.add(const Duration(days: 3)));
+        library.assetList = [_photo(4)];
+        claim([4]);
+        await starter().run();
+
+        rewriteSetup((m) => m['since'] = null);
+        library.assetList = [_photo(1)];
+        claim([1]);
+        final second = await starter().run() as RunEnded;
+
+        expect(second.uploaded, 1, reason: 'the new record counted');
+      },
+    );
+
+    test('the_ledger_is_closed_when_the_run_ends', () async {
+      await register();
+      late BackupLedger opened;
+      final start = starter(
+        openLedger: (file, scope) async =>
+            opened = await openExistingBackupLedger(file, scope),
+      );
+
+      await start.run();
+
+      await expectLater(opened.devices(), throwsA(anything));
+    });
+  });
+
+  group('a setup that is not there or not finished', () {
+    test('nothing_on_disk_is_refused_and_nothing_is_created', () async {
+      final refused = await refusalOf(() => starter().prepare());
+
+      expect(refused.refusal, BackupRunRefusal.setupMissing);
+      expect(
+        Directory(directories.directoryFor(_origin, _account).path)
+            .existsSync(),
+        isFalse,
+        reason: 'not even the account folder',
+      );
+      expect(requests, isEmpty);
+      expect(library.untouched, isTrue);
+    });
+
+    test('a_ledger_without_a_record_is_refused', () async {
+      await register();
+      setupFile().deleteSync();
+      requests.clear();
+
+      final refused = await refusalOf(() => starter().prepare());
+
+      expect(refused.refusal, BackupRunRefusal.setupMissing);
+      await expectZeroWork();
+    });
+
+    test('a_pending_setup_is_refused', () async {
+      files.loseResponse = (r) =>
+          r.method == 'POST' &&
+          r.path == '/api/files/v1/folders' &&
+          r.body!.containsKey('parent');
+      await expectLater(register(), throwsA(isA<BackupRegistrationFailure>()));
+      requests.clear();
+      final before = setupFile().readAsStringSync();
+      expect(setupJson()['state'], 'pending');
+
+      final refused = await refusalOf(() => starter().run());
+
+      expect(refused.refusal, BackupRunRefusal.setupUnfinished);
+      await expectZeroWork(recordBefore: before);
+    });
+
+    final malformed = <String, void Function(Map<String, Object?>)>{
+      'no since key': (m) => m.remove('since'),
+      'since text': (m) => m['since'] = 'today',
+      'unknown policy': (m) => (m['policy'] as Map)['cellular'] = 'always',
+      'policy flag not a bool': (m) =>
+          (m['policy'] as Map)['includeVideos'] = 'yes',
+      'blank household': (m) => m['household'] = ' ',
+      'device id with a slash': (m) => m['deviceId'] = 'a/b',
+      'name that climbs': (m) => m['deviceName'] = '..',
+      'unknown state': (m) => m['state'] = 'done',
+      'another account': (m) => m['account'] = 'stube:identity:account:bo',
+      'another server': (m) => m['server'] = 'https://other.example.test',
+      'another version': (m) => m['version'] = 2,
+    };
+    malformed.forEach((what, change) {
+      test('a_malformed_record_is_refused_and_kept: $what', () async {
+        await register();
+        rewriteSetup(change);
+        final before = setupFile().readAsStringSync();
+
+        final refused = await refusalOf(() => starter().run());
+
+        expect(refused.refusal, BackupRunRefusal.setupUnreadable);
+        await expectZeroWork(recordBefore: before);
+      });
+    });
+
+    test('bytes_that_are_not_json_and_a_link_are_refused', () async {
+      await register();
+      setupFile().writeAsStringSync('{"half');
+      expect(
+        (await refusalOf(() => starter().prepare())).refusal,
+        BackupRunRefusal.setupUnreadable,
+      );
+      setupFile().deleteSync();
+      final outside = File('${dir.path}/outside.json')..writeAsStringSync('{}');
+      Link(setupFile().path).createSync(outside.path);
+      expect(
+        (await refusalOf(() => starter().prepare())).refusal,
+        BackupRunRefusal.setupUnreadable,
+      );
+      expect(outside.readAsStringSync(), '{}');
+      await expectZeroWork();
+    });
+  });
+
+  group('the device and the household must agree', () {
+    test('a_setup_of_another_device_than_the_ledgers', () async {
+      await register();
+      rewriteSetup((m) => m['deviceId'] = 'dev-other');
+      final before = setupFile().readAsStringSync();
+
+      final refused = await refusalOf(() => starter().run());
+
+      expect(refused.refusal, BackupRunRefusal.deviceMismatch);
+      await expectZeroWork(recordBefore: before);
+    });
+
+    test('a_setup_household_other_than_the_devices', () async {
+      await register();
+      rewriteSetup((m) => m['household'] = _other);
+
+      final refused = await refusalOf(() => starter().run());
+
+      expect(refused.refusal, BackupRunRefusal.householdChanged);
+      await expectZeroWork();
+    });
+
+    test('a_session_bound_to_another_household_than_the_record', () async {
+      await register();
+      final moved = await sessionFor(bound: _other);
+
+      final refused = await refusalOf(() => starter(as: moved).run());
+
+      expect(refused.refusal, BackupRunRefusal.householdChanged);
+      await expectZeroWork();
+    });
+
+    test('a_server_whose_current_household_is_another', () async {
+      await register();
+      household = _other;
+
+      final refused = await refusalOf(() => starter().run());
+
+      expect(refused.refusal, BackupRunRefusal.householdChanged);
+      await expectZeroWork();
+    });
+
+    test('a_household_the_server_cannot_name', () async {
+      await register();
+      for (final read in <Future<String?> Function()>[
+        () async => null,
+        () async => '',
+        () async => '  ',
+        () async => throw http.ClientException('down'),
+      ]) {
+        final refused = await refusalOf(
+          () => starter(currentHousehold: read).run(),
+        );
+        expect(refused.refusal, BackupRunRefusal.householdUnknown);
+      }
+      await expectZeroWork();
+    });
+
+    test('a_session_bound_to_no_household', () async {
+      await register();
+      for (final bound in [null, '', '   ']) {
+        final unbound = await sessionFor(bound: bound);
+
+        final refused = await refusalOf(() => starter(as: unbound).run());
+
+        expect(refused.refusal, BackupRunRefusal.householdUnknown);
+      }
+      await expectZeroWork();
+    });
+
+    test('a_record_without_its_ledger', () async {
+      await register();
+      File('${durable.path}/$backupLedgerFileName').deleteSync();
+      expect(
+        (await refusalOf(() => starter().prepare())).refusal,
+        BackupRunRefusal.enrollmentMissing,
+      );
+    });
+
+    test('a_ledger_of_another_account', () async {
+      await register();
+      File('${durable.path}/$backupLedgerFileName').deleteSync();
+      final foreign = await createBackupLedger(
+        File('${durable.path}/$backupLedgerFileName'),
+        backupScopeFor(_origin, 'stube:identity:account:bo'),
+      );
+      await foreign.registerDevice(
+        id: 'dev-1',
+        owner: backupScopeFor(_origin, 'stube:identity:account:bo'),
+        household: _household,
+        name: 'Pixel 8',
+        createdAt: _t0,
+      );
+      await foreign.close();
+
+      final refused = await refusalOf(() => starter().run());
+
+      expect(refused.refusal, BackupRunRefusal.enrollmentUnresolved);
+      expect(requests, isEmpty);
+      expect(library.untouched, isTrue);
+    });
+
+    test('a_ledger_with_several_devices', () async {
+      await register();
+      final ledger = await openExistingBackupLedger(
+        File('${durable.path}/$backupLedgerFileName'),
+        scope,
+      );
+      await ledger.registerDevice(
+        id: 'dev-2',
+        owner: scope,
+        household: _household,
+        name: 'Second',
+        createdAt: _t0,
+      );
+      await ledger.close();
+
+      final refused = await refusalOf(() => starter().run());
+
+      expect(refused.refusal, BackupRunRefusal.enrollmentUnresolved);
+      await expectZeroWork();
+    });
+
+    test('a_ledger_device_of_another_household_than_the_record', () async {
+      await durable.create(recursive: true);
+      final ledger = await createBackupLedger(
+        File('${durable.path}/$backupLedgerFileName'),
+        scope,
+      );
+      await ledger.registerDevice(
+        id: 'dev-1',
+        owner: scope,
+        household: _other,
+        name: 'Pixel 8',
+        createdAt: _t0,
+      );
+      await ledger.bindRootFolder(
+        'dev-1',
+        'stube:files:folder:01a26f42-61de-7532-a567-24ef9be60011',
+      );
+      await ledger.close();
+      writeCompleteSetup();
+
+      final refused = await refusalOf(() => starter().run());
+
+      expect(refused.refusal, BackupRunRefusal.householdChanged);
+      await expectZeroWork();
+    });
+
+    test('a_device_without_its_private_folder', () async {
+      await durable.create(recursive: true);
+      final ledger = await createBackupLedger(
+        File('${durable.path}/$backupLedgerFileName'),
+        scope,
+      );
+      await ledger.registerDevice(
+        id: 'dev-1',
+        owner: scope,
+        household: _household,
+        name: 'Pixel 8',
+        createdAt: _t0,
+      );
+      await ledger.close();
+      writeCompleteSetup();
+
+      final refused = await refusalOf(() => starter().run());
+
+      expect(refused.refusal, BackupRunRefusal.folderMissing);
+      await expectZeroWork();
+    });
+  });
+
+  group('a session that ends while the start is waiting', () {
+    test('before_anything', () async {
+      await register();
+      current = false;
+
+      final refused = await refusalOf(() => starter().run());
+
+      expect(refused.refusal, BackupRunRefusal.sessionEnded);
+      await expectZeroWork();
+    });
+
+    test('while_the_server_is_asked_for_the_household', () async {
+      await register();
+      final gate = Completer<void>();
+      final asked = Completer<void>();
+      var opens = 0;
+      final running = refusalOf(
+        () => starter(
+          currentHousehold: () async {
+            asked.complete();
+            await gate.future;
+            return household;
+          },
+          openLedger: (f, s) {
+            opens++;
+            return openExistingBackupLedger(f, s);
+          },
+        ).run(),
+      );
+      await asked.future;
+
+      current = false;
+      gate.complete();
+      final refused = await running;
+
+      expect(refused.refusal, BackupRunRefusal.sessionEnded);
+      expect(opens, 0, reason: 'the ledger was not even opened');
+      await expectZeroWork();
+    });
+
+    test('while_the_ledger_opens_it_is_closed_again', () async {
+      await register();
+      final gate = Completer<void>();
+      final opening = Completer<void>();
+      late BackupLedger opened;
+      final running = refusalOf(
+        () => starter(
+          openLedger: (file, scope) async {
+            opened = await openExistingBackupLedger(file, scope);
+            opening.complete();
+            await gate.future;
+            return opened;
+          },
+        ).run(),
+      );
+      await opening.future;
+
+      current = false;
+      gate.complete();
+      final refused = await running;
+
+      expect(refused.refusal, BackupRunRefusal.sessionEnded);
+      await expectLater(opened.devices(), throwsA(anything));
+      await expectZeroWork();
+    });
+
+    test('while_the_devices_are_read_it_is_closed_again', () async {
+      await register();
+      final gate = _DevicesGate();
+      late BackupLedger opened;
+      final running = refusalOf(
+        () => starter(
+          openLedger: (file, scope) async {
+            opened = await BackupLedger.open(
+              NativeDatabase(file).interceptWith(gate),
+              scope,
+            );
+            gate.hold = Completer<void>();
+            return opened;
+          },
+        ).run(),
+      );
+      await gate.reached.future;
+
+      current = false;
+      gate.hold!.complete();
+      final refused = await running;
+
+      expect(refused.refusal, BackupRunRefusal.sessionEnded);
+      await expectLater(opened.devices(), throwsA(anything));
+      await expectZeroWork();
+    });
+
+    test('at_every_check_nothing_further_is_done', () async {
+      await register();
+      // The start asks `isCurrent` at five points: at the beginning, after the record was read,
+      // after the server answered, after the ledger was opened and after its device was read.
+      // Ending the session from the nth question on must stop right there.
+      for (var n = 1; n <= 5; n++) {
+        var asked = 0;
+        var servers = 0;
+        var opens = 0;
+        final gate = _DevicesGate();
+        late BackupLedger opened;
+        final refused = await refusalOf(
+          () => starter(
+            isCurrent: () => ++asked < n,
+            currentHousehold: () async {
+              servers++;
+              return household;
+            },
+            openLedger: (file, scope) async {
+              opens++;
+              return opened = await BackupLedger.open(
+                NativeDatabase(file).interceptWith(gate),
+                scope,
+              );
+            },
+          ).prepare(),
+        );
+
+        expect(refused.refusal, BackupRunRefusal.sessionEnded, reason: 'n=$n');
+        expect(servers, n <= 2 ? 0 : 1, reason: 'the server, n=$n');
+        expect(opens, n <= 3 ? 0 : 1, reason: 'the ledger, n=$n');
+        expect(
+          gate.reads,
+          n <= 3 ? 0 : n - 2,
+          reason:
+              'device reads, n=$n (opening reads one, the enrollment one, '
+              'and the start one more)',
+        );
+        if (n >= 4) {
+          await expectLater(
+            opened.devices(),
+            throwsA(anything),
+            reason: 'n=$n',
+          );
+        }
+      }
+      await expectZeroWork();
+    });
+
+    test('the_end_signal_counts_as_well_as_the_poll', () async {
+      await register();
+      final gate = Completer<void>();
+      final asked = Completer<void>();
+      final running = refusalOf(
+        () => starter(
+          currentHousehold: () async {
+            asked.complete();
+            await gate.future;
+            return household;
+          },
+        ).run(),
+      );
+      await asked.future;
+
+      sessionEnd.complete();
+      await Future<void>.delayed(Duration.zero);
+      gate.complete();
+      final refused = await running;
+
+      expect(refused.refusal, BackupRunRefusal.sessionEnded);
+      await expectZeroWork();
+    });
+
+    test('after_the_start_the_run_itself_does_not_begin', () async {
+      await register();
+      final prepared = await starter().prepare();
+      addTearDown(prepared.close);
+
+      current = false;
+
+      await expectLater(prepared.backup.run(), throwsStateError);
+      await prepared.close();
+      await expectZeroWork();
+    });
+  });
+
+  group('two accounts', () {
+    test('the_other_accounts_record_is_never_read_or_used', () async {
+      await register();
+      final bo = await sessionFor(
+        account: 'stube:identity:account:bo',
+        token: 'bo-token',
+      );
+
+      final refused = await refusalOf(() => starter(as: bo).run());
+
+      expect(refused.refusal, BackupRunRefusal.setupMissing);
+      expect(requests, isEmpty, reason: 'nothing was sent for either account');
+      expect(library.untouched, isTrue);
+      expect(
+        (await ledgerDevices()).single.account,
+        _account,
+        reason: "alex's ledger is unchanged",
+      );
+    });
+  });
+}
