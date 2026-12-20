@@ -53,6 +53,16 @@ final class LedgerInvalidTransition extends LedgerException {
   String toString() => 'LedgerInvalidTransition';
 }
 
+/// A write guarded by the folder a device is bound to found another one (or none): the folder
+/// the caller worked for is gone, and nothing was written.
+final class LedgerFolderChanged extends LedgerException {
+  /// A write for a folder the device no longer has.
+  const LedgerFolderChanged();
+
+  @override
+  String toString() => 'LedgerFolderChanged';
+}
+
 /// The row is no longer the one the caller worked on: its content or its modified time moved
 /// on (the library item was edited and scanned again, or the row was released and staged
 /// anew). Nothing was written; the caller drops what it was doing.

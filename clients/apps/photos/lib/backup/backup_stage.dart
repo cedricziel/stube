@@ -329,10 +329,17 @@ Future<StagePassOutcome> stageBackup({
                   await ledger.markUploading(
                     key,
                     ifGeneration: fresh.generation,
+                    ifFolder: continued?.folderId,
                   );
                 } on LedgerRowReplaced {
                   counts = counts.copy(skippedStale: counts.skippedStale + 1);
                   break;
+                } on LedgerFolderChanged {
+                  // The device was rebound while the handover was held: nothing is announced,
+                  // the row goes back to `pending` (only while it is still this pass's), and
+                  // the copy stays with the receiver, which replaces or sweeps it.
+                  await _releaseQuietly(ledger, key, fresh.generation!);
+                  throw const ContinueRefused(ContinueRefusal.folderNotBound);
                 }
                 counts = counts.copy(staged: counts.staged + 1);
                 await onUploading?.call(key);

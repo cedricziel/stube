@@ -409,14 +409,21 @@ final class BackupLedger {
 
   /// `hashing` to `uploading`; the content must have been hashed.
   ///
-  /// With [ifGeneration] only for that generation of the row, else [LedgerRowReplaced].
-  Future<void> markUploading(AssetKey key, {AssetGeneration? ifGeneration}) =>
-      _transition(
-        key,
-        'uploading',
-        const AssetsCompanion(),
-        ifGeneration: ifGeneration,
-      );
+  /// With [ifGeneration] only for that generation of the row, else [LedgerRowReplaced]. With
+  /// [ifFolder] only while the device still has that folder, checked in the same transaction
+  /// after the row's own guards, else [LedgerFolderChanged] and nothing is written (a continued
+  /// backup's handover that outlived a rebinding of the device).
+  Future<void> markUploading(
+    AssetKey key, {
+    AssetGeneration? ifGeneration,
+    String? ifFolder,
+  }) => _transition(
+    key,
+    'uploading',
+    const AssetsCompanion(),
+    ifGeneration: ifGeneration,
+    ifFolder: ifFolder,
+  );
 
   /// `hashing` (the server already has the content) or `uploading` to
   /// `linking`.
@@ -972,6 +979,7 @@ final class BackupLedger {
     String to,
     AssetsCompanion values, {
     AssetGeneration? ifGeneration,
+    String? ifFolder,
   }) => _tx(() async {
     final row = await _require(key);
     _requireGeneration(row, ifGeneration);
@@ -979,6 +987,9 @@ final class BackupLedger {
     if (!(_allowed[row.status]?.contains(to) ?? false) ||
         (needsHash && (row.blake3 == null || row.size == null))) {
       throw LedgerInvalidTransition(from: row.status, to: to);
+    }
+    if (ifFolder != null && !await _folderIsBound(key.deviceId, ifFolder)) {
+      throw const LedgerFolderChanged();
     }
     // Done records which content the Files link holds.
     final linked = to == 'done'

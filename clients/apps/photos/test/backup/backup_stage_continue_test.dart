@@ -636,6 +636,152 @@ void main() {
     );
   }
 
+  group('a folder rebound while the handover is held', () {
+    final k = key(primary, 1);
+    Future<void> rebind() =>
+        ledger.replaceRootFolder('dev-1', _other, expectedOld: _folder);
+
+    // Holds the handover of IMG_1 until the test lets it go; the others pass at once.
+    Future<StagePassOutcome> held({
+      required ContinuedFolder? continuing,
+      required Future<void> Function() meanwhile,
+      required List<AssetKey> told,
+    }) async {
+      final reached = Completer<void>();
+      final release = Completer<void>();
+      final running = pass(
+        continuing: continuing,
+        onStaged: (item) async {
+          handed.add(item);
+          if (item.key == k) {
+            reached.complete();
+            await release.future;
+          }
+        },
+        onUploading: (key) async => told.add(key),
+      );
+      // The pass may end with an error before the hold is released; see it only afterwards.
+      final settled = running.then<Object>((o) => o, onError: (Object e) => e);
+      await reached.future;
+      await meanwhile();
+      release.complete();
+      final result = await settled;
+      if (result is StagePassOutcome) return result;
+      throw result;
+    }
+
+    test(
+      'refuses at the mark: nothing is announced and the row is released',
+      () async {
+        final told = <AssetKey>[];
+
+        await expectLater(
+          held(continuing: continued(), meanwhile: rebind, told: told),
+          throwsA(
+            isA<ContinueRefused>().having(
+              (e) => e.reason,
+              'reason',
+              ContinueRefusal.folderNotBound,
+            ),
+          ),
+        );
+
+        expect(told, isEmpty, reason: 'zero announcements to the uploader');
+        final r = await row(k);
+        expect(
+          (r.status, r.blake3, r.fileId),
+          ('pending', null, null),
+          reason: 'not uploading, not linked, and free for a retry',
+        );
+        expect(handed.map((i) => i.key), [
+          k,
+        ], reason: 'nothing after the refusal');
+        expect(
+          handed.single.staged.file.existsSync(),
+          isTrue,
+          reason: 'the receiver\'s copy is its own to keep or sweep',
+        );
+      },
+    );
+
+    test('the refusal does not depend on a later resource', () async {
+      store.rows['external_primary'] = [row0(1, 'IMG_1.jpg', 300)];
+      store.rows['0A1B-2C3D'] = [];
+      final told = <AssetKey>[];
+
+      await expectLater(
+        held(continuing: continued(), meanwhile: rebind, told: told),
+        throwsA(isA<ContinueRefused>()),
+      );
+
+      expect(told, isEmpty);
+      expect((await row(k)).status, 'pending');
+    });
+
+    test('a retry for the folder that is bound now goes through', () async {
+      await expectLater(
+        held(continuing: continued(), meanwhile: rebind, told: <AssetKey>[]),
+        throwsA(isA<ContinueRefused>()),
+      );
+      looked.clear();
+      final told = <AssetKey>[];
+
+      final outcome = await pass(
+        continuing: continued(folder: _other),
+        onUploading: (key) async => told.add(key),
+      );
+
+      expect((outcome as StageFinished).counts.staged, 3);
+      expect((await row(k)).status, 'uploading');
+      expect(told, contains(k));
+    });
+
+    test('a replacement writer\'s row is kept', () async {
+      final told = <AssetKey>[];
+
+      await expectLater(
+        held(
+          continuing: continued(),
+          meanwhile: () async {
+            await rebind();
+            await ledger.recordScan('dev-1', [
+              ScannedResource(
+                localId: idOf(primary, 1),
+                resource: 'photo',
+                modifiedAt: DateTime.utc(2027, 1, 1),
+              ),
+            ]);
+            await ledger.markHashing(k);
+            await ledger.recordHash(k, blake3: 'e' * 64, size: 9);
+          },
+          told: told,
+        ),
+        throwsA(isA<ContinueRefused>()),
+      );
+
+      expect(told, isEmpty);
+      final r = await row(k);
+      expect((r.status, r.blake3, r.size), ('hashing', 'e' * 64, 9));
+    });
+
+    test(
+      'an ordinary pass is not tied to a folder and marks as ever',
+      () async {
+        final told = <AssetKey>[];
+
+        final outcome = await held(
+          continuing: null,
+          meanwhile: rebind,
+          told: told,
+        );
+
+        expect((outcome as StageFinished).counts.staged, 3);
+        expect((await row(k)).status, 'uploading');
+        expect(told, contains(k));
+      },
+    );
+  });
+
   group('cancelling', () {
     test(
       'a cancel during the lookup still ends the pass at the next resource',
