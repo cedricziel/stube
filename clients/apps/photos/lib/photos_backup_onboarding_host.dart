@@ -48,6 +48,17 @@ import 'photos_backup_onboarding_ports.dart';
 /// and `prepare` reads back (see [BackupRunStart]); nothing of the submission but the account and
 /// the access reaches the run.
 ///
+/// **A confirmed Continue** (mobile-apps 17.2) is launched through [launchContinue], by the
+/// launcher's continued preparation ([BackupRunStart.prepareContinuingToComplete]) and its
+/// required check. The run is bound to the exact submission (folder id and name, policy, start
+/// day, account) and to the household the registrar bound the Continue under, which the host
+/// pinned when the flow registered it through this host's own ports ([offerContinue]); it is never
+/// the household asked for later. A Continue this host did not register, or a changed submission,
+/// has no pin and is [OnboardingContinueUnbound]: nothing is prepared or opened. The check, asked
+/// with the ledger prepared and held, is the same live look at the library as the ordinary
+/// launch's (access that grew refuses, access that narrowed is taken). What the saved record, the
+/// server's household and the ledger then say is `BackupRunStart`'s to refuse.
+///
 /// It is not wired into `AppRoot` and starts no run by itself.
 final class PhotosBackupOnboardingHost {
   /// A host for [session]. [library] gives access, count and settings; [source] is the library
@@ -66,6 +77,7 @@ final class PhotosBackupOnboardingHost {
     required http.Client uploadClient,
     required this.currentHousehold,
     RunObserver? observer,
+    this.offerContinue = false,
     this._suggestedName,
     OpenBackupLedger openLedger = openExistingBackupLedger,
     StagingSpaceBridge stagingSpace = const MethodChannelStagingSpaceBridge(),
@@ -93,6 +105,31 @@ final class PhotosBackupOnboardingHost {
       prepare: start.prepare,
       beforeStart: (submission) async {
         await submissionUnderLiveAccess(library, submission);
+      },
+      prepareContinue: (submission) {
+        final household = _pins[_pinKey(submission)];
+        if (household == null) {
+          return Future.error(const OnboardingContinueUnbound());
+        }
+        return start.prepareContinuingToComplete(
+          binding: ContinueBinding(
+            scope: submission.scope,
+            folder: submission.folder,
+            policy: submission.choice.policy,
+            since: submission.choice.since,
+            household: household,
+          ),
+        );
+      },
+      beforeContinue: (submission) async {
+        await submissionUnderLiveAccess(
+          library,
+          BackupOnboardingSubmission(
+            scope: submission.scope,
+            choice: submission.choice,
+            access: submission.access,
+          ),
+        );
       },
       isCurrent: isCurrent,
       sessionEnded: sessionEnded,
@@ -124,6 +161,28 @@ final class PhotosBackupOnboardingHost {
   /// The account and server this host is for.
   final AccountScope scope;
 
+  /// Whether the flow offers to continue an earlier device folder through [ports]. Off by
+  /// default, so a host that is built as before shows the flow it showed.
+  final bool offerContinue;
+
+  // The household each Continue was bound under, by the exact submission it was registered for.
+  final _pins = <String, String>{};
+
+  static String _pinKey(BackupContinueSubmission s) {
+    final p = s.choice.policy;
+    return [
+      s.scope.server,
+      s.scope.account,
+      s.folder.id,
+      s.folder.name,
+      p.cellular.name,
+      p.pauseOnBatterySaver,
+      p.onlyWhileCharging,
+      p.includeVideos,
+      s.choice.since?.millisecondsSinceEpoch,
+    ].join('\u0000');
+  }
+
   /// The first run's lifecycle: its state, progress and terminal result, for whoever shows it.
   late final FirstRunLauncher launcher;
 
@@ -152,12 +211,24 @@ final class PhotosBackupOnboardingHost {
     registrarFor: _registrarFor,
     startFirstRun: startFirstRunThrough(launcher),
     suggestedName: _suggestedName,
+    continueSession: offerContinue ? session : null,
+    continuePrepared: (submission, bound) {
+      if (!_closed) _pins[_pinKey(submission)] = bound.household;
+    },
   );
+
+  /// Launches the first run of a Continue the flow registered through this host's [ports]: bound
+  /// to that submission and to the household pinned then (see the class). Throws what the
+  /// launcher does, [OnboardingContinueUnbound] without a pin, and the live access look's
+  /// errors ([OnboardingAccessBroadened], [OnboardingAccessLost], [OnboardingSessionChanged]).
+  Future<void> launchContinue(BackupContinueSubmission submission) =>
+      launcher.launchContinue(submission);
 
   /// Stops a preparation or run that goes, waits for its ledger to be closed, and refuses what
   /// comes after. Safe to call again.
   Future<void> close() {
     _closed = true;
+    _pins.clear();
     return launcher.close();
   }
 }
