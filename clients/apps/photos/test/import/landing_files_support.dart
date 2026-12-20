@@ -16,6 +16,48 @@ import 'support.dart';
 /// The token every request of the session carries.
 const sessionToken = 'session-token-4711';
 
+/// A signed-in session on `https://home.example` with [sessionToken], and the
+/// directory its token lock lives in (the caller deletes it).
+Future<(AccountSession, Directory)> openSession() async {
+  final dir = await Directory.systemTemp.createTemp('landing-files');
+  final origin = Uri.parse('https://home.example');
+  final tokens = TokenManager.forAccount(
+    secrets: FakeSecrets(),
+    accountId: 'stube:identity:account:ada',
+    server: origin,
+    tokenEndpoint: origin.resolve('/token'),
+    clientId: 'stube-app-photos',
+    lockDirectory: dir,
+    httpClient: MockClient((_) async => http.Response('{}', 500)),
+  );
+  await tokens.adopt(
+    TokenSet(
+      accessToken: sessionToken,
+      refreshToken: 'refresh-token',
+      expiresAt: DateTime.now().add(const Duration(hours: 1)),
+      scopes: const ['openid'],
+    ),
+    const SignedInAccount(
+      subject: 'stube:identity:account:ada',
+      sessionId: 'session-1',
+    ),
+    server: origin,
+  );
+  final session = AccountSession(
+    record: AccountRecord(
+      server: origin,
+      accountId: 'stube:identity:account:ada',
+      household: 'stube:core:household:01a26f42-61de-7532-a567-24ef9be60008',
+    ),
+    server: Server(
+      origin: origin,
+      info: ServerInfo(name: 'Home', version: '1', modules: const {}),
+    ),
+    tokens: tokens,
+  );
+  return (session, dir);
+}
+
 /// A queue, a fake Files server and the real adapter and `LandingFolders`.
 final class Landing {
   Landing._(this.queue, this.wire, this.session, this._dir);
@@ -24,42 +66,7 @@ final class Landing {
   static Future<Landing> open() async {
     final queue = await openQueue();
     await batch(queue);
-    final dir = await Directory.systemTemp.createTemp('landing-files');
-    final origin = Uri.parse('https://home.example');
-    final tokens = TokenManager.forAccount(
-      secrets: FakeSecrets(),
-      accountId: 'stube:identity:account:ada',
-      server: origin,
-      tokenEndpoint: origin.resolve('/token'),
-      clientId: 'stube-app-photos',
-      lockDirectory: dir,
-      httpClient: MockClient((_) async => http.Response('{}', 500)),
-    );
-    await tokens.adopt(
-      TokenSet(
-        accessToken: sessionToken,
-        refreshToken: 'refresh-token',
-        expiresAt: DateTime.now().add(const Duration(hours: 1)),
-        scopes: const ['openid'],
-      ),
-      const SignedInAccount(
-        subject: 'stube:identity:account:ada',
-        sessionId: 'session-1',
-      ),
-      server: origin,
-    );
-    final session = AccountSession(
-      record: AccountRecord(
-        server: origin,
-        accountId: 'stube:identity:account:ada',
-        household: 'stube:core:household:01a26f42-61de-7532-a567-24ef9be60008',
-      ),
-      server: Server(
-        origin: origin,
-        info: ServerInfo(name: 'Home', version: '1', modules: const {}),
-      ),
-      tokens: tokens,
-    );
+    final (session, dir) = await openSession();
     return Landing._(queue, FilesWire(), session, dir);
   }
 

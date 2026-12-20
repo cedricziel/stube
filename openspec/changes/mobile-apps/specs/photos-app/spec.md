@@ -364,6 +364,12 @@ The app SHALL preview one still selected from current owner album contents by fe
 - **THEN** the app reports the problem without claiming success and clears inaccessible content
 - **AND** a reply after session retirement cannot change the next view
 
+#### Scenario: Browse an owned album with a keyboard
+
+- **WHEN** a member tabs to a still in an owned album and presses Enter or Space
+- **THEN** the preview gives keyboard focus to Back to album contents, and activating Back returns focus to the same tile if it remains available
+- **AND** a forbidden preview (`urn:stube:problem:forbidden`, HTTP 403) removes the tile and Back never focuses it
+
 #### Scenario: Still preview does not open the full viewer
 
 - **WHEN** the person opens a still preview from owner album contents

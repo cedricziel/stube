@@ -84,6 +84,8 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
   int _generation = 0;
   int _pageRequestId = 0;
   Timer? _deadlineTimer;
+  final _previewBack = FocusNode();
+  FocusNode? _opener;
   PhotosTimelineBucketItem? _previewAsset;
   StubeProblem? _previewProblem;
   MemoryImage? _previewImage;
@@ -126,6 +128,7 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
 
   @override
   void dispose() {
+    _previewBack.dispose();
     ++_generation;
     ++_previewGeneration;
     _deadlineTimer?.cancel();
@@ -489,6 +492,9 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
         _deniedBeforePageRequest.containsKey(asset.id)) {
       return;
     }
+    final focus = FocusManager.instance.primaryFocus;
+    _opener = _tileId(focus) == assetId ? focus : null;
+    if (_opener != null) _previewBack.requestFocus();
     final generation = ++_previewGeneration;
     setState(() {
       _previewAsset = asset;
@@ -707,7 +713,33 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
     }
   }
 
+  String? _tileId(FocusNode? node) {
+    final tileContext = node?.context;
+    if (tileContext == null || !tileContext.mounted) return null;
+    return tileContext.findAncestorWidgetOfExactType<StubeMediaTile>()?.item.id;
+  }
+
+  void _backToContents() {
+    final opener = _opener;
+    final asset = _previewAsset;
+    _returnToContents();
+    if (opener == null || asset == null) return;
+    final generation = _previewGeneration;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted ||
+          generation != _previewGeneration ||
+          !widget.isSessionActive(widget.session) ||
+          _accessLost ||
+          ModalRoute.isCurrentOf(context) == false ||
+          _tileId(opener) != asset.id) {
+        return;
+      }
+      opener.requestFocus();
+    });
+  }
+
   void _returnToContents() {
+    _opener = null;
     ++_previewGeneration;
     final iterator = _previewIterator;
     _previewIterator = null;
@@ -836,7 +868,8 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             TextButton.icon(
-              onPressed: _removing && asset != null ? null : _returnToContents,
+              focusNode: _previewBack,
+              onPressed: _removing && asset != null ? null : _backToContents,
               icon: const Icon(Icons.arrow_back),
               label: const Text('Back to album contents', softWrap: true),
             ),
@@ -1011,6 +1044,7 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
           SizedBox(
             height: MediaQuery.sizeOf(context).height * 0.48,
             child: StubeMediaGrid(
+              focusableTiles: true,
               onOpen: (item) => _openStillPreview(item.id),
               canOpen: (item) => !item.video,
               sections: [
