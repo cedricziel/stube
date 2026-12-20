@@ -12,6 +12,59 @@ import 'support/library_grid_viewport.dart';
 import 'support/semantics_labels.dart';
 
 void main() {
+  testWidgets('month_reflow_keeps_the_same_photo_at_the_top', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(1100, 800);
+    addTearDown(tester.view.reset);
+    final items = _assets(240);
+    for (var i = 0; i < 12; i++) {
+      items[i] = _asset(i, '2026-04-11T12:00:00');
+    }
+    Finder tile(int index) =>
+        find.byKey(ValueKey('photos-library-item-${items[index].id}'));
+    Future<void> resize(double width) async {
+      await tester.pumpWidget(
+        app(
+          Center(
+            child: SizedBox(
+              width: width,
+              child: PhotosLibraryMonthGrid(bucketKey: '2026-04', items: items),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+    }
+
+    await resize(390);
+    final scroll = find.descendant(
+      of: find.byType(PhotosLibraryMonthGrid),
+      matching: find.byType(Scrollable),
+    );
+    final position = tester.state<ScrollableState>(scroll).position;
+    final top = tester.getTopLeft(scroll).dy;
+    position.jumpTo(1500);
+    await tester.pumpAndSettle();
+    position.jumpTo(
+      position.pixels + tester.getTopLeft(tile(39)).dy - top + 20,
+    );
+    await tester.pumpAndSettle();
+    for (final width in [600.0, 840.0, 390.0]) {
+      await resize(width);
+      expect(tile(39), findsOneWidget);
+      expect(tester.getTopLeft(tile(39)).dy, closeTo(top - 20, 1));
+    }
+
+    final offset = position.pixels;
+    items.removeAt(39);
+    await resize(600);
+    expect(
+      find.byKey(ValueKey('photos-library-item-${_assetId(39)}')),
+      findsNothing,
+    );
+    expect(position.pixels, offset);
+  });
+
   testWidgets('library_month_reflows_with_content_width', (tester) async {
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = const Size(1100, 900);

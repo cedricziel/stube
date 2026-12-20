@@ -122,6 +122,7 @@ class PhotosLibraryMonthGrid extends StatelessWidget {
           bucketKey: bucketKey,
           tileReturn: tileReturn,
           positions: positions,
+          columns: columns,
           slivers: <Widget>[
             SliverToBoxAdapter(
               child: Padding(
@@ -269,6 +270,7 @@ class _PhotosLibraryVisibilityViewport extends StatefulWidget {
     required this.bucketKey,
     required this.scrollIdentity,
     required this.positions,
+    required this.columns,
     this.tileReturn,
     this.onLoadOlder,
     super.key,
@@ -278,6 +280,7 @@ class _PhotosLibraryVisibilityViewport extends StatefulWidget {
 
   /// Each tile's day group and index in it, by its [PhotosLibraryTileReturn] key.
   final Map<String, (int, int)> positions;
+  final int columns;
   final List<Widget> slivers;
   final String bucketKey;
   final int scrollIdentity;
@@ -313,6 +316,9 @@ class _PhotosLibraryVisibilityViewportState
   @override
   void didUpdateWidget(_PhotosLibraryVisibilityViewport oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (widget.columns != oldWidget.columns && _controller.hasClients) {
+      _keepTopRow(oldWidget);
+    }
     if (oldWidget.tileReturn != widget.tileReturn) {
       if (identical(oldWidget.tileReturn?.scrollTo, _scrollToCallback)) {
         oldWidget.tileReturn?.scrollTo = null;
@@ -321,14 +327,50 @@ class _PhotosLibraryVisibilityViewportState
     }
   }
 
-  /// Whether the tile named by [key] is fully in view; when it is not and
-  /// [jump] is set, jumps by the least that brings its nearest edge into view.
-  /// The tile's own offset comes from its day group's laid-out grid, so a tile
-  /// that was never built is placed too.
-  bool _scrollTo(String key, {required bool jump}) {
-    final at = widget.positions[key];
-    final render = context.findRenderObject();
-    if (at == null || render == null || !_controller.hasClients) return false;
+  // Keep the original photo through successive column changes. It may
+  // no longer be the first tile in its row after the first resize.
+  String? _anchor;
+
+  void _keepTopRow(_PhotosLibraryVisibilityViewport oldWidget) {
+    final pixels = _controller.position.pixels;
+    final grids = _dayGrids();
+    for (var day = 0; day < grids.length; day++) {
+      final grid = grids[day];
+      if (grid.geometry == null) continue;
+      final offset = pixels - grid.constraints.precedingScrollExtent;
+      if (offset < 0 || offset >= grid.geometry!.scrollExtent) continue;
+      final layout = grid.gridDelegate.getLayout(grid.constraints);
+      final first = layout.getMinChildIndexForScrollOffset(offset);
+      final previous = oldWidget.positions[_anchor];
+      if (previous == null ||
+          previous.$1 != day ||
+          previous.$2 < first ||
+          previous.$2 >= first + oldWidget.columns) {
+        _anchor = oldWidget.positions.entries
+            .where((entry) => entry.value == (day, first))
+            .firstOrNull
+            ?.key;
+      }
+      final key = _anchor;
+      if (key == null) return;
+      final clipped =
+          offset - layout.getGeometryForChildIndex(first).scrollOffset;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted || !_controller.hasClients) return;
+        final tile = _tileBounds(key);
+        if (tile == null || tile.height < 1) return;
+        final position = _controller.position;
+        final target = (tile.top + clipped.clamp(0, tile.height - 1)).clamp(
+          position.minScrollExtent,
+          position.maxScrollExtent,
+        );
+        if (target != position.pixels) _controller.jumpTo(target);
+      });
+      return;
+    }
+  }
+
+  List<RenderSliverGrid> _dayGrids() {
     final grids = <RenderSliverGrid>[];
     void walk(RenderObject node) {
       if (node is RenderSliverGrid) {
@@ -338,19 +380,38 @@ class _PhotosLibraryVisibilityViewportState
       }
     }
 
-    walk(render);
-    if (at.$1 >= grids.length) return false;
+    walk(context.findRenderObject()!);
+    return grids;
+  }
+
+  ({double top, double height})? _tileBounds(String key) {
+    final at = widget.positions[key];
+    if (at == null) return null;
+    final grids = _dayGrids();
+    if (at.$1 >= grids.length) return null;
     final grid = grids[at.$1];
     final box = grid.gridDelegate
         .getLayout(grid.constraints)
         .getGeometryForChildIndex(at.$2);
     final top = grid.constraints.precedingScrollExtent + box.scrollOffset;
+    return (top: top, height: box.mainAxisExtent);
+  }
+
+  /// Whether the tile named by [key] is fully in view; when it is not and
+  /// [jump] is set, jumps by the least that brings its nearest edge into view.
+  /// The tile's own offset comes from its day group's laid-out grid, so a tile
+  /// that was never built is placed too.
+  bool _scrollTo(String key, {required bool jump}) {
+    if (!_controller.hasClients) return false;
+    final tile = _tileBounds(key);
+    if (tile == null) return false;
+    final top = tile.top;
     final position = _controller.position;
     var target = position.pixels;
     if (top < target) {
       target = top;
-    } else if (top + box.mainAxisExtent > target + position.viewportDimension) {
-      target = top + box.mainAxisExtent - position.viewportDimension;
+    } else if (top + tile.height > target + position.viewportDimension) {
+      target = top + tile.height - position.viewportDimension;
     }
     target = target.clamp(position.minScrollExtent, position.maxScrollExtent);
     if ((target - position.pixels).abs() < 0.01) return true;
@@ -393,6 +454,7 @@ class _PhotosLibraryVisibilityViewportState
   }
 
   void _beginUserDrag() {
+    _anchor = null;
     _userDragActive = true;
     _olderRequestedInDrag = false;
     _gestureOlderCallback = widget.onLoadOlder;

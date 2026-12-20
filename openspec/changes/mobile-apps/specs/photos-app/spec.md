@@ -91,6 +91,12 @@ The timeline SHALL adjust the number of tiles that fit the content area. Compact
 - **THEN** each day's grid shows three, five and seven columns respectively and returns to three, keeping the photos in order
 - **AND** a narrow 320 logical pixel pane retains two columns even in a wide window
 
+#### Scenario: Resize partway through a month
+
+- **WHEN** a member scrolls partway through a day and the Library changes column count
+- **THEN** the first photo of the top visible row stays in the top row as far as the scroll limits allow
+- **AND** if access to that photo ends during the resize, it disappears and the grid skips its repositioning
+
 #### Scenario: Resize while inspecting a still
 
 - **WHEN** a member pans a zoomed Library still and resizes the window
