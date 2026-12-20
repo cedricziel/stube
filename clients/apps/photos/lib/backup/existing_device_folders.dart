@@ -162,6 +162,29 @@ final class DeviceFolderHashesUnknown extends DeviceFolderHashes {
   final DeviceFoldersProblem problem;
 }
 
+/// What [ExistingDeviceFolderFinder.confirm] could tell.
+sealed class DeviceFolderConfirmation {
+  const DeviceFolderConfirmation();
+}
+
+/// The folder is still the one that was chosen, and private.
+final class DeviceFolderConfirmed extends DeviceFolderConfirmation {
+  /// [folder] holds up, now.
+  const DeviceFolderConfirmed(this.folder);
+
+  /// The folder, as it was chosen.
+  final ExistingDeviceFolder folder;
+}
+
+/// The folder could not be confirmed.
+final class DeviceFolderUnconfirmed extends DeviceFolderConfirmation {
+  /// Not confirmed because of [problem].
+  const DeviceFolderUnconfirmed(this.problem);
+
+  /// What went wrong.
+  final DeviceFoldersProblem problem;
+}
+
 /// Finds the devices a person could continue after a reinstall (mobile-apps 17.2): the direct
 /// subfolders of `Photos` in the account's own home space. It only reads, and it makes nothing:
 /// no `Photos`, no folder, no claim on any of them; continuing is a later, explicit step, and a
@@ -196,6 +219,28 @@ final class ExistingDeviceFolderFinder {
 
   /// Reads the folders now.
   Future<ExistingDeviceFolders> find() => _run(_read, DeviceFoldersUnknown.new);
+
+  /// Checks that [chosen] is still the folder that was offered, now, and that it is private:
+  /// the check [readHashes] makes before it reads a file, without reading any. A folder is
+  /// confirmed only if its id is a direct child of the `Photos` that lies directly in this
+  /// account's home root, under the same name (which can be a device name), the path Files gives
+  /// for the id is exactly home, that `Photos`, the folder, and nothing on it or above it is
+  /// shared ([FolderPrivacy]). Anything else is [DeviceFolderUnconfirmed]: a folder that is gone,
+  /// renamed, moved or replaced is [DeviceFoldersProblem.changed], whatever a name says, and a
+  /// session that is no longer [isCurrent] is [DeviceFoldersProblem.sessionChanged]. It writes
+  /// nothing.
+  Future<DeviceFolderConfirmation> confirm(ExistingDeviceFolder chosen) async {
+    if (!isCurrent()) {
+      return const DeviceFolderUnconfirmed(DeviceFoldersProblem.sessionChanged);
+    }
+    _privacy.forgetHome();
+    try {
+      await _confirm(chosen);
+      return DeviceFolderConfirmed(chosen);
+    } on Object catch (error) {
+      return DeviceFolderUnconfirmed(_problemOf(error));
+    }
+  }
 
   /// The files of the folder [chosen], with their BLAKE3 and Files ids: the read-only half of
   /// "Continue backup of `<device>`", for the ledger to mark matching local assets done later.
@@ -284,6 +329,12 @@ final class ExistingDeviceFolderFinder {
   Future<DeviceFolderHashesRead> _readHashes(
     ExistingDeviceFolder chosen,
   ) async {
+    await _confirm(chosen);
+    return _readFiles(chosen);
+  }
+
+  Future<void> _confirm(ExistingDeviceFolder chosen) async {
+    if (!isDeviceFolderName(chosen.name)) throw const _Changed();
     final home = await _privacy.homeRoot();
     _stillCurrent();
     final photos = await _photos(home);
@@ -312,10 +363,13 @@ final class ExistingDeviceFolderFinder {
         shape[0] != home ||
         shape[1] != photos ||
         shape[2] != chosen.id ||
+        path[1].name.toLowerCase() != _photosFolder ||
         path.last.name != chosen.name) {
       throw const _Changed();
     }
+  }
 
+  Future<DeviceFolderHashesRead> _readFiles(ExistingDeviceFolder chosen) async {
     // The files go straight into the map, page by page: a household's library is not bounded
     // by a page cutoff, and nothing is kept of a page but what it adds. A failure anywhere ends
     // in no map at all.

@@ -655,6 +655,105 @@ void main() {
     expect(await unknown(chosen(folder)), DeviceFoldersProblem.unavailable);
   });
 
+  group('confirm', () {
+    Future<DeviceFolderConfirmation> confirm(ExistingDeviceFolder folder) =>
+        finder().confirm(folder);
+
+    test('says_the_chosen_folder_holds_up_and_reads_no_file', () async {
+      final folder = device(_anna);
+      server.addFile('IMG_1.jpg', _h1, parent: folder.id);
+
+      final result = await confirm(chosen(folder));
+
+      expect((result as DeviceFolderConfirmed).folder.id, folder.id);
+      expect(server.seen.map((r) => r.method).toSet(), {'GET'});
+      expect(server.seen.where((r) => listsChildren(r, folder)), isEmpty);
+    });
+
+    test('a_name_alone_or_a_replaced_folder_is_changed', () async {
+      final folder = device(_anna);
+      final offered = chosen(folder);
+      server.delete(folder);
+      device(_anna);
+
+      final result = await confirm(offered);
+
+      expect(
+        (result as DeviceFolderUnconfirmed).problem,
+        DeviceFoldersProblem.changed,
+      );
+    });
+
+    test('a_shared_folder_is_shared', () async {
+      final folder = device(_anna);
+      server.grants.add(folder.id);
+
+      final result = await confirm(chosen(folder));
+
+      expect(
+        (result as DeviceFolderUnconfirmed).problem,
+        DeviceFoldersProblem.shared,
+      );
+    });
+
+    test(
+      'a_session_that_ended_is_a_changed_session_and_asks_nothing',
+      () async {
+        final folder = device(_anna);
+        current = false;
+
+        final result = await confirm(chosen(folder));
+
+        expect(
+          (result as DeviceFolderUnconfirmed).problem,
+          DeviceFoldersProblem.sessionChanged,
+        );
+        expect(server.seen, isEmpty);
+      },
+    );
+  });
+
+  group('a Photos folder renamed while the path is read', () {
+    bool readsPath(FilesSeen r, FakeNode of) =>
+        r.path == '/api/files/v1/nodes/${of.uuid}/path';
+
+    test('is_changed_for_confirm_and_reads_no_file', () async {
+      final folder = device(_anna);
+      server.before = (r) async {
+        if (readsPath(r, folder)) photos().name = 'Elsewhere';
+      };
+
+      final confirmed = await finder().confirm(chosen(folder));
+      final read = await finder().readHashes(chosen(folder));
+
+      expect(
+        (confirmed as DeviceFolderUnconfirmed).problem,
+        DeviceFoldersProblem.changed,
+      );
+      expect(
+        (read as DeviceFolderHashesUnknown).problem,
+        DeviceFoldersProblem.changed,
+      );
+      expect(server.seen.where((r) => listsChildren(r, folder)), isEmpty);
+    });
+
+    test('a_case_only_rename_still_holds_up', () async {
+      final folder = device(_anna);
+      final file = server.addFile('A.jpg', _h1, parent: folder.id);
+      server.before = (r) async {
+        if (readsPath(r, folder)) photos().name = 'PHOTOS';
+      };
+
+      expect(
+        await finder().confirm(chosen(folder)),
+        isA<DeviceFolderConfirmed>(),
+      );
+      final read = await finder().readHashes(chosen(folder));
+      final entry = (read as DeviceFolderHashesRead).entries[_h1]!;
+      expect((entry.id, entry.name), (file.id, 'A.jpg'));
+    });
+  });
+
   group('the file name of a matched hash', () {
     test('is_kept_with_the_exact_file_id', () async {
       final folder = device(_anna);
