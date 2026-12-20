@@ -43,8 +43,10 @@ final _gone = find.textContaining('That folder changed');
 void main() {
   late FakePorts fake;
   late List<BackupOnboardingOutcome> finished;
+  var clock = DateTime(2026, 12, 19, 14);
 
   setUp(() {
+    clock = DateTime(2026, 12, 19, 14);
     fake = FakePorts()..withContinuing = true;
     finished = [];
   });
@@ -56,7 +58,7 @@ void main() {
         scope: scope,
         ports: (ports ?? fake).ports,
         onFinished: finished.add,
-        now: () => DateTime(2026, 12, 19, 14),
+        now: () => clock,
       ),
     ),
   );
@@ -360,6 +362,154 @@ void main() {
       expect(fake.prepares, hasLength(2));
       expect(fake.prepares.last.folder.id, _anna.id);
       expect(fake.starts, isEmpty);
+    });
+  });
+
+  group('what the person chose is kept for the same folder', () {
+    Future<void> chooseNonDefaults(WidgetTester tester) async {
+      await tester.tap(find.text('Wi-Fi and mobile data for photos'));
+      await tester.pump();
+      await tester.tap(find.text('Include videos'));
+      await tester.pump();
+      await tester.tap(find.text('Only while charging'));
+      await tester.pump();
+      await tester.tap(_fromAll);
+      await tester.pump();
+    }
+
+    void expectChosen(BackupContinueSubmission sent) {
+      expect(sent.choice.policy.cellular, CellularUse.photos);
+      expect(sent.choice.policy.includeVideos, isFalse);
+      expect(sent.choice.policy.onlyWhileCharging, isTrue);
+      expect(sent.choice.policy.pauseOnBatterySaver, isTrue);
+      expect(sent.choice.since, isNull);
+    }
+
+    testWidgets('a kept setup, then broadened access, shows the chosen values '
+        'again, offers no way back and reconfirms the same folder', (
+      tester,
+    ) async {
+      await openContinueForm(tester);
+      await chooseNonDefaults(tester);
+      await tester.tap(_submit);
+      await tester.pump();
+      fake.prepareReplies.last.completeError(const OnboardingContinuePinned());
+      await tester.pump();
+      expect(_back, findsNothing);
+
+      // The saved setup is retried; the access grew meanwhile.
+      await tester.tap(_submit);
+      await tester.pump();
+      expectChosen(fake.prepares.last);
+      fake.prepareReplies.last.completeError(
+        OnboardingAccessBroadened(access(LibraryAccess.full)),
+      );
+      await tester.pump();
+
+      expect(
+        find.textContaining('changed while you were setting up'),
+        findsOneWidget,
+      );
+      expect(_back, findsNothing, reason: 'the setup is still kept');
+      expect(_name, findsNothing);
+      expect(find.text('Photos/${_anna.name}'), findsOneWidget);
+      expect(fake.finds, hasLength(1), reason: 'no redirect to the choice');
+      final sentBefore = fake.prepares.length;
+      await tester.tap(_submit);
+      await tester.pump();
+
+      expect(fake.prepares, hasLength(sentBefore + 1), reason: 'explicit');
+      expect(fake.prepares.last.folder.id, _anna.id);
+      expectChosen(fake.prepares.last);
+      expect(fake.prepares.last.access.media, LibraryAccess.full);
+      expect(fake.starts, isEmpty);
+    });
+
+    testWidgets('the kept setup alone shows the chosen values on the retry', (
+      tester,
+    ) async {
+      await openContinueForm(tester);
+      await chooseNonDefaults(tester);
+      await tester.tap(_submit);
+      await tester.pump();
+      fake.prepareReplies.single.completeError(
+        const OnboardingContinuePinned(),
+      );
+      await tester.pump();
+      await tester.tap(_submit);
+      await tester.pump();
+
+      expect(fake.prepares, hasLength(2));
+      expectChosen(fake.prepares.last);
+    });
+
+    testWidgets('broadened access before anything was saved keeps the values '
+        'and the way back', (tester) async {
+      await openContinueForm(tester);
+      await chooseNonDefaults(tester);
+      await tester.tap(_submit);
+      await tester.pump();
+      fake.prepareReplies.single.completeError(
+        OnboardingAccessBroadened(access(LibraryAccess.full)),
+      );
+      await tester.pump();
+
+      expect(_back, findsOneWidget, reason: 'nothing was saved');
+      await tester.tap(_submit);
+      await tester.pump();
+      expectChosen(fake.prepares.last);
+    });
+
+    testWidgets('the start day is the one chosen, not a later today', (
+      tester,
+    ) async {
+      await openContinueForm(tester);
+      await tester.tap(_submit);
+      await tester.pump();
+      expect(fake.prepares.single.choice.since, DateTime(2026, 12, 19));
+      clock = DateTime(2026, 12, 20, 9);
+      fake.prepareReplies.single.completeError(
+        const OnboardingContinuePinned(),
+      );
+      await tester.pump();
+
+      expect(find.textContaining('From 19 Dec 2026'), findsOneWidget);
+      await tester.tap(_submit);
+      await tester.pump();
+      expect(fake.prepares.last.choice.since, DateTime(2026, 12, 19));
+    });
+
+    testWidgets('another session does not carry the values over', (
+      tester,
+    ) async {
+      await openContinueForm(tester);
+      await chooseNonDefaults(tester);
+      await tester.tap(_submit);
+      await tester.pump();
+      fake.prepareReplies.single.completeError(
+        const OnboardingContinuePinned(),
+      );
+      await tester.pump();
+
+      final other = FakePorts()
+        ..withContinuing = true
+        ..continueSession = Object();
+      await tester.pumpWidget(flow(ports: other));
+      other.reads.single.complete(access(LibraryAccess.full));
+      await tester.pump();
+      other.finds.single.complete(const DeviceFoldersFound([_anna]));
+      await tester.pump();
+      await tester.tap(_continueAnna);
+      await tester.pump();
+
+      expect(_back, findsOneWidget, reason: 'a fresh form, not pinned');
+      await tester.tap(_submit);
+      await tester.pump();
+      final sent = other.prepares.single;
+      expect(sent.choice.policy.cellular, CellularUse.never);
+      expect(sent.choice.policy.includeVideos, isTrue);
+      expect(sent.choice.policy.onlyWhileCharging, isFalse);
+      expect(sent.choice.since, DateTime(2026, 12, 19));
     });
   });
 

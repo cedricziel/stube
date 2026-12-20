@@ -61,6 +61,7 @@ void main() {
     DateTime Function()? clock,
     String? fixedDeviceName,
     VoidCallback? onBack,
+    BackupSetupChoice? initialChoice,
   }) => MaterialApp(
     theme: StubeTheme.light(),
     home: Scaffold(
@@ -74,6 +75,7 @@ void main() {
         now: clock ?? () => _now,
         fixedDeviceName: fixedDeviceName,
         onBack: onBack,
+        initialChoice: initialChoice,
       ),
     ),
   );
@@ -726,6 +728,57 @@ void main() {
       await tester.pump();
       expect(caller.submits.single.deviceName, 'Pixel 7');
       expect(caller.submits.single.since, _today, reason: 'defaults again');
+    });
+
+    testWidgets('an initial choice shows the policy and the exact start day', (
+      tester,
+    ) async {
+      tall(tester);
+      final earlier = DateTime(2026, 12, 18);
+      await tester.pumpWidget(
+        form(
+          fixedDeviceName: 'Pixel 6',
+          initialChoice: BackupSetupChoice(
+            deviceName: 'ignored',
+            policy: const BackupPolicy(
+              cellular: CellularUse.photos,
+              pauseOnBatterySaver: false,
+              onlyWhileCharging: true,
+              includeVideos: false,
+            ),
+            since: earlier,
+          ),
+        ),
+      );
+
+      expect(find.text('From 18 Dec 2026'), findsOneWidget);
+      await tester.tap(_submit);
+      await tester.pump();
+      final sent = caller.submits.single;
+      expect(sent.deviceName, 'Pixel 6');
+      expect(sent.since, earlier, reason: 'not moved to today');
+      expect(sent.policy.cellular, CellularUse.photos);
+      expect(sent.policy.pauseOnBatterySaver, isFalse);
+      expect(sent.policy.onlyWhileCharging, isTrue);
+      expect(sent.policy.includeVideos, isFalse);
+    });
+
+    testWidgets('an initial all-time choice stays all time', (tester) async {
+      tall(tester);
+      await tester.pumpWidget(
+        form(
+          fixedDeviceName: 'Pixel 6',
+          initialChoice: const BackupSetupChoice(
+            deviceName: 'x',
+            policy: BackupPolicy(),
+            since: null,
+          ),
+        ),
+      );
+      await tester.tap(_submit);
+      await tester.pump();
+
+      expect(caller.submits.single.since, isNull);
     });
   });
 }

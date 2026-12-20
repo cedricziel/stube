@@ -259,8 +259,13 @@ final class _Access extends _Step {
     this.picked,
     this.choiceNotice,
     this.pinned = false,
+    this.kept,
   });
   final BackupAccess access;
+
+  /// What the person chose on the Continue form that was just left (policy and start day), shown
+  /// again for the same folder so a retry does not overwrite the saved setup with defaults.
+  final BackupSetupChoice? kept;
   final bool asking;
 
   /// The setup was saved for [picked]: no other folder can be chosen, so the way back is gone.
@@ -421,6 +426,10 @@ class _PhotosBackupOnboardingState extends State<PhotosBackupOnboarding> {
   ) async {
     final continuing = widget.ports.continuing;
     if (_finished || _step is _Registered || continuing == null) return;
+    final wasPinned = switch (_step) {
+      _Access(:final pinned) => pinned,
+      _ => false,
+    };
     final submission = BackupContinueSubmission(
       scope: widget.scope,
       folder: folder,
@@ -441,6 +450,8 @@ class _PhotosBackupOnboardingState extends State<PhotosBackupOnboarding> {
         _step = _Access(
           broadened.access,
           picked: ContinueExistingFolder(folder),
+          pinned: wasPinned,
+          kept: submission.choice,
           notice:
               'What this app may read changed while you were setting up, so '
               'please check the settings again.',
@@ -455,6 +466,7 @@ class _PhotosBackupOnboardingState extends State<PhotosBackupOnboarding> {
           access,
           picked: ContinueExistingFolder(folder),
           pinned: true,
+          kept: submission.choice,
           notice:
               '“${folder.name}” cannot be continued right now: it changed, '
               'is shared or could not be checked. Your setup is saved for it, '
@@ -587,6 +599,7 @@ class _PhotosBackupOnboardingState extends State<PhotosBackupOnboarding> {
       :final picked,
       :final choiceNotice,
       :final pinned,
+      :final kept,
     ) =>
       switch (access.media) {
         LibraryAccess.notDetermined => _Choice(
@@ -672,6 +685,7 @@ class _PhotosBackupOnboardingState extends State<PhotosBackupOnboarding> {
                         _submitContinue(folder, choice, access),
                     onSkip: _skip,
                     onBack: pinned ? null : _chooseAgain,
+                    initialChoice: kept,
                     now: widget.now,
                   ),
                 _ => PhotosBackupSetupForm(

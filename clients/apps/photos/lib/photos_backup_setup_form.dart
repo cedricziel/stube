@@ -78,8 +78,14 @@ class PhotosBackupSetupForm extends StatefulWidget {
     this.now = DateTime.now,
     this.fixedDeviceName,
     this.onBack,
+    this.initialChoice,
     super.key,
   });
+
+  /// The policy and start day to show instead of the defaults, or null for the defaults. Its
+  /// device name is ignored. It is for a form shown again for the same folder, so that what the
+  /// person chose is not lost; a start day is kept exactly, even when it is no longer today.
+  final BackupSetupChoice? initialChoice;
 
   /// The name of the folder being continued, or null for a new device whose name is edited.
   final String? fixedDeviceName;
@@ -146,6 +152,7 @@ class _PhotosBackupSetupFormState extends State<PhotosBackupSetupForm> {
   var _onlyWhileCharging = false;
   var _includeVideos = true;
   var _from = _From.today;
+  DateTime? _keptDay;
   _Count _count = const _CountUnavailable();
   var _countGeneration = 0;
   var _epoch = 0;
@@ -183,18 +190,21 @@ class _PhotosBackupSetupFormState extends State<PhotosBackupSetupForm> {
     final now = widget.now().toLocal();
     _today = DateTime(now.year, now.month, now.day);
     _name.text = widget.suggestedDeviceName;
-    _cellular = CellularUse.never;
-    _pauseOnBatterySaver = true;
-    _onlyWhileCharging = false;
-    _includeVideos = true;
-    _from = _From.today;
+    final kept = widget.initialChoice;
+    final policy = kept?.policy ?? const BackupPolicy();
+    _cellular = policy.cellular;
+    _pauseOnBatterySaver = policy.pauseOnBatterySaver;
+    _onlyWhileCharging = policy.onlyWhileCharging;
+    _includeVideos = policy.includeVideos;
+    _keptDay = kept?.since;
+    _from = kept != null && kept.since == null ? _From.allTime : _From.today;
     _submitting = false;
     _submitted = false;
     _submitFailed = false;
     _startCount();
   }
 
-  DateTime? get _since => _from == _From.today ? _today : null;
+  DateTime? get _since => _from == _From.today ? (_keptDay ?? _today) : null;
 
   void _startCount() {
     final generation = ++_countGeneration;
@@ -392,7 +402,11 @@ class _PhotosBackupSetupFormState extends State<PhotosBackupSetupForm> {
                   key: const ValueKey('photos-backup-setup-from-today'),
                   value: _From.today,
                   enabled: !locked,
-                  title: Text('From today (${_day(_today)})'),
+                  title: Text(
+                    _keptDay == null || _keptDay == _today
+                        ? 'From today (${_day(_today)})'
+                        : 'From ${_day(_keptDay!)}',
+                  ),
                 ),
                 RadioListTile<_From>(
                   key: const ValueKey('photos-backup-setup-from-all'),
