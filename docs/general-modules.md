@@ -205,7 +205,7 @@ If the browser cannot open, the page says so. Choose **Try again** to repeat it.
 
 ## See every app
 
-Choose **Settings**, then **Modules**. The list shows every app your household has turned on, including apps that have no tab. This is where each app's version, how Hub runs it and its full address are. Choose **Open in Hub** on a Web or Native row to return to the running tab where you left it. Tap the copy icon to copy the app’s web address. Anyone who follows it still needs their own access. Each row also has **Open in browser**, which uses your browser’s own sign-in. Choose Back to return to Settings.
+Choose **Settings**, then **Modules**. The list shows every app your household has turned on, including apps that have no tab. This is where each app's version, how Hub runs it and its full address are. Choose **Open in Hub** on a Web or Native row to return to the running tab where you left it. Tap the share icon to send the app’s web address through another app, or tap the copy icon to paste the address yourself. Anyone who follows it still needs their own access. Each row also has **Open in browser**, which uses your browser’s own sign-in. Choose Back to return to Settings.
 
 ![Settings → Modules with Open in Hub and Open in browser for Files (real widgets, synthetic data)](images/general-modules/modules.png)
 

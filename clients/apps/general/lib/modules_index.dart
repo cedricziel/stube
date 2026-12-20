@@ -4,6 +4,7 @@ import 'package:stube_ui/stube_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import 'copy_address_button.dart';
+import 'share_address_button.dart';
 
 /// How the General app runs a module (mobile-apps design D9, D10).
 enum ModuleHostMode {
@@ -175,6 +176,7 @@ class ModuleBrowserRow extends StatelessWidget {
     required this.module,
     required this.serverOrigin,
     required this.mode,
+    required this.shareAction,
     this.openInHub,
     required this.openInBrowser,
     super.key,
@@ -188,6 +190,9 @@ class ModuleBrowserRow extends StatelessWidget {
 
   /// How the app runs the module.
   final ModuleHostMode mode;
+
+  /// Builds the share button for a safe address.
+  final Widget Function(Uri) shareAction;
 
   /// Returns to the running tab when one is available.
   final VoidCallback? openInHub;
@@ -256,6 +261,7 @@ class ModuleBrowserRow extends StatelessWidget {
                   address: url.toString(),
                   appName: nameOf(module),
                 ),
+              if (url != null) shareAction(url),
               ModuleBrowserAction(
                 module: module,
                 serverOrigin: serverOrigin,
@@ -367,7 +373,7 @@ class ModuleBrowserLanding extends StatelessWidget {
 /// enabled is not listed, one without a navigation entry is listed by its id. [hostModeOf] states
 /// what the app can actually do for each module, so the index never claims native or web support
 /// the app lacks. Needs the Stube theme above it.
-class ModulesIndex extends StatelessWidget {
+class ModulesIndex extends StatefulWidget {
   /// Creates the index for the signed-in server at [serverOrigin].
   const ModulesIndex({
     required this.modules,
@@ -394,8 +400,24 @@ class ModulesIndex extends StatelessWidget {
   final ModuleBrowserLauncher openInBrowser;
 
   @override
+  State<ModulesIndex> createState() => _ModulesIndexState();
+}
+
+class _ModulesIndexState extends State<ModulesIndex> with AddressSharing {
+  Widget _shareAction(Uri url, ModuleItem module) => Column(
+    mainAxisSize: MainAxisSize.min,
+    children: [
+      shareAddressButton(
+        url.toString(),
+        appName: ModuleBrowserRow.nameOf(module),
+      ),
+      ?shareError(url.toString()),
+    ],
+  );
+
+  @override
   Widget build(BuildContext context) {
-    final rows = modules.where((module) => module.enabled).toList()
+    final rows = widget.modules.where((module) => module.enabled).toList()
       ..sort((a, b) {
         final byName = ModuleBrowserRow.nameOf(a)
             .toLowerCase()
@@ -415,10 +437,13 @@ class ModulesIndex extends StatelessWidget {
           ModuleBrowserRow(
             key: ValueKey<String>(module.id),
             module: module,
-            serverOrigin: serverOrigin,
-            mode: hostModeOf(module),
-            openInHub: openInHub == null ? null : () => openInHub!(module),
-            openInBrowser: openInBrowser,
+            serverOrigin: widget.serverOrigin,
+            shareAction: (url) => _shareAction(url, module),
+            mode: widget.hostModeOf(module),
+            openInHub: widget.openInHub == null
+                ? null
+                : () => widget.openInHub!(module),
+            openInBrowser: widget.openInBrowser,
           ),
       ],
     );

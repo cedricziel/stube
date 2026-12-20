@@ -1,0 +1,61 @@
+import 'package:material_ui/material_ui.dart';
+import 'package:share_plus/share_plus.dart';
+import 'package:stube_ui/stube_ui.dart';
+
+/// One system share sheet per page, even when several rows offer addresses.
+mixin AddressSharing<T extends StatefulWidget> on State<T> {
+  bool _sharing = false;
+  String? _failedAddress;
+
+  /// Anchors the sheet to the button beside the displayed canonical address.
+  Widget shareAddressButton(
+    String address, {
+    String? appName,
+    bool enabled = true,
+    Key? key,
+  }) => Builder(
+    key: key ?? ValueKey(address),
+    builder: (button) => IconButton(
+      tooltip: 'Share ${appName ?? 'server'} address',
+      onPressed: enabled && !_sharing ? () => _share(button, address) : null,
+      icon: const Icon(Icons.share),
+    ),
+  );
+
+  /// Inline feedback for the affected address, cleared on the next attempt.
+  Widget? shareError(String address) => _failedAddress == address
+      ? Semantics(
+          liveRegion: true,
+          child: StubeMessageBlock.error(
+            message: "Couldn't open the share sheet. Try again.",
+          ),
+        )
+      : null;
+
+  Future<void> _share(BuildContext button, String address) async {
+    if (_sharing) return;
+    final box = button.findRenderObject() as RenderBox;
+    setState(() {
+      _sharing = true;
+      _failedAddress = null;
+    });
+    var failed = false;
+    try {
+      await SharePlus.instance.share(
+        ShareParams(
+          text: address,
+          sharePositionOrigin: box.localToGlobal(Offset.zero) & box.size,
+          mailToFallbackEnabled: false,
+          downloadFallbackEnabled: false,
+        ),
+      );
+    } on Object {
+      failed = true;
+    }
+    if (!mounted) return;
+    setState(() {
+      _sharing = false;
+      if (failed && button.mounted) _failedAddress = address;
+    });
+  }
+}

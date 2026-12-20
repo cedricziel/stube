@@ -240,6 +240,13 @@ Settings SHALL contain a "Modules" screen listing every enabled module with its 
 - **THEN** Hub SHALL write only the displayed canonical app URL to the clipboard and report success or failure without opening the app or browser
 - **AND** the button SHALL name the app and be absent when the address cannot be linked safely
 
+#### Scenario: Send an app address
+
+- **WHEN** a person chooses Share for an enabled app with a safe web address in Modules
+- **THEN** Hub SHALL send only the displayed address as text to the system share sheet anchored to that app’s button
+- **AND** Hub SHALL ignore further share requests while the sheet is open, stay quiet on cancellation and allow retry after a platform failure
+- **AND** no clipboard operation, browser launch or access grant occurs
+
 #### Scenario: Open a running tab from Modules
 
 - **WHEN** a person chooses "Open in Hub" for a running Web or Native module in Settings → Modules

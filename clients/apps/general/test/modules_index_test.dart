@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:general/modules_index.dart';
@@ -59,6 +61,64 @@ Finder _openButton(String module) =>
     find.bySemanticsLabel('Open $module in browser');
 
 void main() {
+  testWidgets('share_app_address_once_and_retry_after_refusal', (tester) async {
+    const channel = MethodChannel('dev.fluttercommunity.plus/share');
+    final messenger = tester.binding.defaultBinaryMessenger;
+    final calls = <MethodCall>[];
+    final result = Completer<String>();
+    final clipboard = <String>[];
+    messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+      if (call.method.startsWith('Clipboard.')) clipboard.add(call.method);
+      return null;
+    });
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      calls.add(call);
+      if (calls.length == 1) return result.future;
+      return '';
+    });
+    addTearDown(() {
+      messenger.setMockMethodCallHandler(channel, null);
+      messenger.setMockMethodCallHandler(SystemChannels.platform, null);
+    });
+    await _pump(
+      tester,
+      origin: Uri.parse(
+        'https://user:pass@home.example.org:8443/path?q=secret#fragment',
+      ),
+      modules: [
+        _module('music', name: 'Music'),
+        _module('files', name: 'Files'),
+      ],
+      launch: (_) async => fail('Share must not open the browser'),
+    );
+    final share = find.byTooltip('Share Music address');
+    final rect = tester.getRect(
+      find.ancestor(of: share, matching: find.byType(IconButton)),
+    );
+    expect(calls, isEmpty);
+    await tester.tap(share);
+    await tester.tap(find.byTooltip('Share Files address'));
+    await tester.pump();
+    expect(calls.single.method, 'share');
+    expect(calls.single.arguments, {
+      'text': 'https://home.example.org:8443/app/music',
+      'originX': rect.left,
+      'originY': rect.top,
+      'originWidth': rect.width,
+      'originHeight': rect.height,
+    });
+    result.completeError(PlatformException(code: 'denied'));
+    await tester.pumpAndSettle();
+    final error = find.text("Couldn't open the share sheet. Try again.");
+    expect(error, findsOneWidget);
+    await tester.tap(share);
+    await tester.pumpAndSettle();
+    expect(calls, hasLength(2));
+    expect(error, findsNothing);
+    expect(clipboard, isEmpty);
+    expect(find.byType(SnackBar), findsNothing);
+  });
+
   testWidgets('copy_module_address_retries_only_the_displayed_link', (
     tester,
   ) async {
@@ -286,6 +346,7 @@ void main() {
     expect(find.textContaining('/app/music'), findsNothing);
     expect(_openButton('Music'), findsNothing);
     expect(find.byIcon(Icons.copy), findsOneWidget);
+    expect(find.byIcon(Icons.share), findsOneWidget);
     expect(opened, isEmpty);
   });
 
@@ -298,6 +359,7 @@ void main() {
         expect(find.textContaining('/app/'), findsNothing);
         expect(find.text('Open in browser'), findsNothing);
         expect(find.byIcon(Icons.copy), findsNothing);
+        expect(find.byIcon(Icons.share), findsNothing);
       });
     }
 
@@ -318,6 +380,7 @@ void main() {
         expect(find.textContaining('/app/'), findsNothing);
         expect(find.text('Open in browser'), findsNothing);
         expect(find.byIcon(Icons.copy), findsNothing);
+        expect(find.byIcon(Icons.share), findsNothing);
       });
     }
   });
