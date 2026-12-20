@@ -5,6 +5,12 @@
 // them has ended: no heartbeat write races the completion of the copy, the
 // cancellation or the deletion of the batch. The writes are held at the staging
 // area's own 'lease' step.
+//
+// No test waits for a fixed time to let something happen: a copy answers only
+// once its heartbeat has entered its write (`entered`), the test reads the copy's
+// answer as a boundary (`answered`) and the end of the drain as the staging
+// call's own return, and every held write is released and every staging call
+// awaited in the tear-down, so nothing runs after the rig is disposed.
 
 import 'dart:async';
 import 'dart:io';
@@ -32,6 +38,12 @@ void main() {
   Completer<void>? hold;
   String? batchDir;
 
+  // The boundaries: a lease write has started (`starts` reached a count), the
+  // platform copy has answered, and the staging calls the test left running.
+  final entered = <({int count, Completer<void> done})>[];
+  var answered = Completer<void>();
+  final running = <Future<Object?>>[];
+
   setUp(() async {
     starts = 0;
     inFlight = 0;
@@ -40,6 +52,9 @@ void main() {
     failNext = 0;
     hold = null;
     batchDir = null;
+    entered.clear();
+    answered = Completer<void>();
+    running.clear();
     rig = await Rig.open();
     reader = Reader();
     bridge = FakeBridge()..items = 1;
@@ -53,6 +68,11 @@ void main() {
         starts++;
         inFlight++;
         if (inFlight > maxInFlight) maxInFlight = inFlight;
+        for (final waiter in entered) {
+          if (starts >= waiter.count && !waiter.done.isCompleted) {
+            waiter.done.complete();
+          }
+        }
         await hold?.future;
         final dir = batchDir;
         if (dir != null && !Directory(dir).existsSync()) lateWrites++;
@@ -67,15 +87,38 @@ void main() {
     };
   });
   tearDown(() async {
+    // Whatever an assertion left held or running ends before the rig goes: a
+    // lease or manifest write never runs against a disposed rig.
+    final held = hold;
+    if (held != null && !held.isCompleted) held.complete();
+    await Future.wait(
+      running.map(
+        (call) => call.then<Object?>((_) => null, onError: (_) => null),
+      ),
+    );
     await bridge.dispose();
     await rig.dispose();
     rig.stagingWorld.dispose();
   });
 
-  Future<StageOutcome> stage() => intake.stage(bridge.active!, h1, 1);
+  Future<StageOutcome> stage() {
+    final call = intake.stage(bridge.active!, h1, 1);
+    running.add(call);
+    return call;
+  }
+
+  /// Completes when a lease write has started [count] times in all.
+  Future<void> writeStarted(int count) {
+    if (starts >= count) return Future<void>.value();
+    final waiter = (count: count, done: Completer<void>());
+    entered.add(waiter);
+    return waiter.done.future;
+  }
 
   // A copy that fires [events] progress events at once, holds the heartbeat
-  // when [held], lets them arrive and answers [answer].
+  // when [held], waits until every event was handled by the intake and the
+  // heartbeat has entered its write (the first event started it, the rest were
+  // coalesced behind it), marks its answer as a boundary and answers [answer].
   void copy({
     required int events,
     bool held = false,
@@ -85,15 +128,36 @@ void main() {
     bridge.onCopy = (index, dir, name) async {
       batchDir = dir;
       if (held) hold = Completer<void>();
-      for (var i = 0; i < events; i++) {
-        bridge.controller.add(CopyProgress(1, index, i));
+      if (events > 0) {
+        // This listener comes after the intake's own, so when it has seen the
+        // last event the intake has handled every one of them.
+        final delivered = Completer<void>();
+        var seen = 0;
+        final watch = bridge.controller.stream.listen((_) {
+          if (++seen == events) delivered.complete();
+        });
+        for (var i = 0; i < events; i++) {
+          bridge.controller.add(CopyProgress(1, index, i));
+        }
+        await delivered.future;
+        await watch.cancel();
+        await writeStarted(2);
       }
-      await Future<void>.delayed(const Duration(milliseconds: 30));
+      answered.complete();
       if (fail != null) throw fail;
       return answer;
     };
   }
 
+  /// The copy has answered; a bounded number of event-loop turns lets what is
+  /// waiting for it (the drain) run as far as it can. The checks that follow are
+  /// about what must NOT have happened, so a slow machine cannot make them fail.
+  Future<void> afterAnswer() async {
+    await answered.future;
+    await pumpEventQueue(times: 50);
+  }
+
+  /// Nothing may happen in this time; a negative check, never a readiness wait.
   Future<void> quiet([int ms = 150]) =>
       Future<void>.delayed(Duration(milliseconds: ms));
 
@@ -107,7 +171,7 @@ void main() {
         return o;
       });
 
-      await quiet();
+      await afterAnswer();
       expect(starts, 2, reason: 'the batch, and one heartbeat in flight');
       expect(inFlight, 1);
       expect(done, isFalse, reason: 'the copy waits for its heartbeat');
@@ -138,7 +202,7 @@ void main() {
         return o;
       });
 
-      await quiet();
+      await afterAnswer();
       expect(done, isFalse);
       expect(Directory(batchDir!).existsSync(), isTrue);
       expect(starts, 2);
@@ -168,7 +232,7 @@ void main() {
         return o;
       });
 
-      await quiet();
+      await afterAnswer();
       expect(done, isFalse);
       expect(Directory(batchDir!).existsSync(), isTrue);
 
@@ -196,10 +260,11 @@ void main() {
         copy(events: 1, held: true);
         final out = stage();
 
-        await quiet();
+        await afterAnswer();
         expect(starts, 2);
         bridge.controller.add(CopyProgress(1, 0, 9));
-        await quiet();
+        await pumpEventQueue(times: 50);
+        expect(starts, 2, reason: 'the late event started no write');
         hold!.complete();
         expect(await out, isA<Staged>());
 
@@ -239,10 +304,17 @@ void main() {
       bridge.onCopy = (index, dir, name) async {
         batchDir = dir;
         failNext = 2;
+        final delivered = Completer<void>();
+        var seen = 0;
+        final watch = bridge.controller.stream.listen((_) {
+          if (++seen == 5) delivered.complete();
+        });
         for (var i = 0; i < 5; i++) {
           bridge.controller.add(CopyProgress(1, index, i));
         }
-        await Future<void>.delayed(const Duration(milliseconds: 30));
+        await delivered.future;
+        await watch.cancel();
+        await writeStarted(2);
         return null;
       };
 
