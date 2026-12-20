@@ -26,10 +26,17 @@ EligibilityView view({
 /// What the app knows, as a test sets it.
 final class Reader {
   EligibilityRead answer = view();
+
+  /// Answers handed out first, one per call, before [answer] again.
+  final List<EligibilityRead> next = [];
+
+  /// While set, a call waits for it before it answers.
+  Completer<void>? hold;
   int calls = 0;
   Future<EligibilityRead> call() async {
     calls++;
-    return answer;
+    await hold?.future;
+    return next.isEmpty ? answer : next.removeAt(0);
   }
 }
 

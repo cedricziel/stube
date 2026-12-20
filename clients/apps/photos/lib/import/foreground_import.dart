@@ -84,6 +84,19 @@ enum Submission {
   refused,
 }
 
+/// How [ForegroundImport.submitDetailed] ended: the [submission] and, when the
+/// gate was asked, what it said about the confirmation.
+final class SubmitResult {
+  /// A [submission], with the gate's [confirmation] when it was asked.
+  const SubmitResult(this.submission, {this.confirmation});
+
+  /// How [ForegroundImport.submit] would have ended.
+  final Submission submission;
+
+  /// The gate's answer; null when the engine was signed out and asked nothing.
+  final ConfirmOutcome? confirmation;
+}
+
 class _Run {
   _Run(this.batchId, this.total) : settled = 0;
 
@@ -227,11 +240,24 @@ final class ForegroundImport {
   Future<Submission> submit(
     StagedShare share, {
     ConfirmedChoices? choices,
+  }) async => (await submitDetailed(share, choices: choices)).submission;
+
+  /// [submit] with the gate's answer: a refusal says whether the share was
+  /// confirmed (and only the adoption did not go through) or why it was not.
+  Future<SubmitResult> submitDetailed(
+    StagedShare share, {
+    ConfirmedChoices? choices,
   }) async {
-    if (_signedOut) return Submission.refused;
+    if (_signedOut) return const SubmitResult(Submission.refused);
     final decision = await intake.confirm(share, choices: choices);
-    if (decision.confirmed is! Confirmed) return Submission.refused;
-    return _taken(share.batchId, decision.adoption);
+    final confirmed = decision.confirmed;
+    if (confirmed is! Confirmed) {
+      return SubmitResult(Submission.refused, confirmation: confirmed);
+    }
+    return SubmitResult(
+      await _taken(share.batchId, decision.adoption),
+      confirmation: confirmed,
+    );
   }
 
   Future<Submission> _taken(String batchId, Adoption? adoption) async {

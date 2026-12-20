@@ -92,6 +92,8 @@ void main() {
     bool networkAllowed = true,
     FutureOr<void> Function()? onDismiss,
     ShareIdentity? initial,
+    bool busy = false,
+    ShareProblem? problem,
     Key? key,
   }) => MaterialApp(
     theme: StubeTheme.light(),
@@ -104,6 +106,8 @@ void main() {
         leftOut: leftOut,
         networkAllowed: networkAllowed,
         initial: initial,
+        busy: busy,
+        problem: problem,
         onConfirm: confirmed.add,
         onDismiss: onDismiss ?? () => dismissed++,
         now: () => DateTime.utc(2026, 3, 1, 12),
@@ -819,6 +823,133 @@ void main() {
       await tester.tap(confirm);
       await tester.pumpAndSettle();
       expect((confirmed.length, dismissed), (1, 1));
+    });
+  });
+
+  group('what the owner says about a decision', () {
+    testWidgets('busy_shows_adding_and_keeps_add_closed', (tester) async {
+      await show(tester, sheet(busy: true));
+
+      expect(find.text('Adding'), findsOneWidget);
+      expect(enabled(tester, confirm), isFalse);
+    });
+
+    testWidgets('a_new_problem_shows_its_words_and_frees_add_for_another_try', (
+      tester,
+    ) async {
+      await show(tester, sheet());
+      await tester.tap(album('a-trip'));
+      await tester.pump();
+      await tester.tap(ack);
+      await tester.pump();
+      await tester.tap(confirm);
+      await tester.pump();
+      expect(confirmed, hasLength(1));
+      await tester.tap(confirm);
+      await tester.pump();
+      expect(
+        confirmed,
+        hasLength(1),
+        reason: 'one Add until the owner answers',
+      );
+
+      await tester.pumpWidget(
+        sheet(
+          problem: const ShareProblem(
+            'That choice can\'t be used.',
+            revision: 1,
+          ),
+        ),
+      );
+      await tester.pump();
+
+      expect(find.text('That choice can\'t be used.'), findsOneWidget);
+      expect(enabled(tester, confirm), isTrue);
+      expect(
+        tester.widget<CheckboxListTile>(ack).value,
+        isTrue,
+        reason: 'what the person chose stays',
+      );
+      await tester.tap(confirm);
+      await tester.pump();
+      expect(confirmed, hasLength(2));
+      expect(confirmed.last.destination.albumId, 'a-trip');
+    });
+
+    testWidgets('a_failure_frees_the_sheet_by_its_revision_not_by_the_object', (
+      tester,
+    ) async {
+      await show(tester, sheet());
+      await tester.tap(confirm);
+      await tester.pump();
+      expect(confirmed, hasLength(1));
+
+      await tester.pumpWidget(sheet(problem: ShareProblem('x', revision: 1)));
+      await tester.pump();
+      await tester.tap(confirm);
+      await tester.pump();
+      expect(confirmed, hasLength(2));
+
+      // Another object, the same failure: nothing is freed.
+      await tester.pumpWidget(sheet(problem: ShareProblem('x', revision: 1)));
+      await tester.pump();
+      await tester.tap(confirm);
+      await tester.pump();
+      expect(confirmed, hasLength(2));
+
+      // The same words, a new failure.
+      await tester.pumpWidget(
+        sheet(problem: const ShareProblem('x', revision: 2)),
+      );
+      await tester.pump();
+      await tester.tap(confirm);
+      await tester.pump();
+      expect(confirmed, hasLength(3));
+    });
+
+    testWidgets(
+      'a_problem_that_ends_the_share_keeps_add_closed_and_cancel_open',
+      (tester) async {
+        await show(tester, sheet());
+        await tester.tap(confirm);
+        await tester.pump();
+
+        await tester.pumpWidget(
+          sheet(
+            problem: const ShareProblem('Gone.', retry: false, revision: 1),
+          ),
+        );
+        await tester.pump();
+
+        expect(find.text('Gone.'), findsOneWidget);
+        expect(enabled(tester, confirm), isFalse);
+        await tester.tap(dismiss);
+        await tester.pump();
+        expect(dismissed, 1);
+      },
+    );
+
+    testWidgets('the_words_are_read_out_and_fit_at_twice_the_text_size', (
+      tester,
+    ) async {
+      final handle = tester.ensureSemantics();
+      await show(
+        tester,
+        sheet(problem: const ShareProblem('Check it.', revision: 1)),
+      );
+      tester.platformDispatcher.textScaleFactorTestValue = 2;
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      await tester.pump();
+
+      expect(tester.takeException(), isNull);
+      expect(
+        tester
+            .getSemantics(find.text('Check it.'))
+            .flagsCollection
+            .isLiveRegion,
+        isTrue,
+      );
+      handle.dispose();
     });
   });
 }
