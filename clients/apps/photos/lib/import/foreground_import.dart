@@ -201,7 +201,13 @@ final class ForegroundImport {
   final List<_Run> _waiting = [];
   final Set<String> _cleanupOwed = {};
   Future<void>? _worker;
+  _Run? _running;
   bool _signedOut = false;
+
+  /// Whether the engine was signed out or the run that is going on was
+  /// cancelled. The composition's `isCurrent` reads it, so a request of that
+  /// run, made through an adapter built once for the session, is not sent.
+  bool get runStopped => _signedOut || (_running?.token.isCancelled ?? false);
 
   /// The most checks of an upload's session that ran at once (tests).
   @visibleForTesting
@@ -396,6 +402,7 @@ final class ForegroundImport {
       while (_waiting.isNotEmpty) {
         final run = _waiting.removeAt(0);
         if (run.phase != ImportPhase.queued) continue;
+        _running = run;
         try {
           await _execute(run);
         } on ImportStaleGeneration {
@@ -417,8 +424,10 @@ final class ForegroundImport {
           _set(run, ImportPhase.paused, pausedFor: 'internal');
           Zone.current.handleUncaughtError(e, st);
         }
+        _running = null;
       }
     } finally {
+      _running = null;
       _worker = null;
     }
   }
