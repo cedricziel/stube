@@ -1528,7 +1528,8 @@ void main() {
     });
 
     Future<void> untilPausedAt(DateTime at) async {
-      for (var i = 0; i < 2000; i++) {
+      final waited = Stopwatch()..start();
+      while (waited.elapsed < const Duration(seconds: 20)) {
         final pause = await ledger.storagePause('dev-1');
         if (pause != null && pause.recheckAt == at) return;
         await Future<void>.delayed(Duration.zero);
@@ -1536,36 +1537,53 @@ void main() {
       fail('the pause was never written');
     }
 
-    test(
-      'a_sibling_that_finishes_after_a_507_does_not_end_the_renewed_pause',
-      () async {
-        library.assetList = [photo(2), photo(1)];
-        await ledger.pauseForStorage(
-          'dev-1',
-          StorageScope.account,
-          recheckAt: start.add(const Duration(hours: 1)),
-        );
-        final release = Completer<void>();
-        linker.replies['IMG_2.jpg'] = const LinkStorageFull(
-          StorageScope.household,
-        );
-        linker.hold = (r) => r.name == 'IMG_1.jpg' ? release.future : null;
+    test('a_sibling_that_finishes_after_a_507_does_not_end_the_renewed_pause', () async {
+      library.assetList = [photo(2), photo(1)];
+      await ledger.pauseForStorage(
+        'dev-1',
+        StorageScope.account,
+        recheckAt: start.add(const Duration(hours: 1)),
+      );
+      // The order is explicit, not a race between two workers: the newest
+      // (IMG_2) is answered 507 only once the sibling (IMG_1) is at the linker
+      // and held there, and the sibling is released only once the renewed
+      // pause has been observed in the ledger.
+      final siblingAtLinker = Completer<void>();
+      final releaseSibling = Completer<void>();
+      linker.replies['IMG_2.jpg'] = const LinkStorageFull(
+        StorageScope.household,
+      );
+      linker.hold = (r) {
+        if (r.name == 'IMG_1.jpg') {
+          if (!siblingAtLinker.isCompleted) siblingAtLinker.complete();
+          return releaseSibling.future;
+        }
+        return r.name == 'IMG_2.jpg' ? siblingAtLinker.future : null;
+      };
+      addTearDown(() {
+        // A failed expectation never leaves a held request behind.
+        if (!releaseSibling.isCompleted) releaseSibling.complete();
+      });
 
-        final running =
-            runOnce(); // asked for by the person: tries the paused store
-        await untilPausedAt(start.add(const Duration(hours: 6)));
-        release.complete();
-        final ended = await running;
+      final running =
+          runOnce(); // asked for by the person: tries the paused store
+      await untilPausedAt(start.add(const Duration(hours: 6)));
+      expect(
+        siblingAtLinker.isCompleted,
+        isTrue,
+        reason: 'the sibling was at the linker when the 507 was answered',
+      );
+      releaseSibling.complete();
+      final ended = await running;
 
-        expect(ended.stopReason, 'storage-full');
-        expect(ended.uploaded, 1, reason: 'the sibling did finish');
-        final pause = (await ledger.storagePause('dev-1'))!;
-        expect(
-          (pause.scope, pause.recheckAt),
-          (StorageScope.household, start.add(const Duration(hours: 6))),
-        );
-      },
-    );
+      expect(ended.stopReason, 'storage-full');
+      expect(ended.uploaded, 1, reason: 'the sibling did finish');
+      final pause = (await ledger.storagePause('dev-1'))!;
+      expect(
+        (pause.scope, pause.recheckAt),
+        (StorageScope.household, start.add(const Duration(hours: 6))),
+      );
+    });
 
     test('a_sibling_that_finishes_before_a_507_clears_the_old_pause_and_the_507_sets_the_new', () async {
       library.assetList = [photo(2), photo(1)];
