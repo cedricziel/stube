@@ -3,6 +3,7 @@ import 'dart:io';
 import 'backup_ledger.dart';
 import 'backup_policy.dart';
 import 'backup_registration.dart';
+import 'existing_device_folders.dart';
 import 'foreground_run.dart';
 import 'since_library_source.dart';
 
@@ -35,6 +36,20 @@ enum ContinueKeptReason {
 
   /// A resource inside the range and the policy is not settled.
   workLeft,
+
+  /// The chosen folder is no longer that folder: gone, renamed, moved out of `Photos` or
+  /// replaced, found when the record was about to be finished.
+  folderChanged,
+
+  /// The chosen folder, `Photos` or the home above them is shared or has a public link now.
+  folderShared,
+
+  /// Files answered in a way that does not hold up, so the folder could not be told apart from
+  /// another: nothing is assumed.
+  folderUnverified,
+
+  /// Files could not be reached; trying the same run again may work.
+  folderUnavailable,
 
   /// The setup record on disk is not the pending record the run was started from.
   recordChanged,
@@ -99,7 +114,15 @@ final class _Cancelled implements Exception {
 ///   naming the captured household;
 /// - no unsettled resource inside the start day and the policy (a video the policy leaves out
 ///   and an item dated before the start day are not this backup's);
-/// - the session live and the record on disk still the captured one.
+/// - the chosen folder still the same private folder of the account, by id and name, looked at
+///   once ([confirmFolder]; no listing, no hash);
+/// - the session live, the run not cancelled and the record on disk still the captured one.
+///
+/// **The commit boundary.** The checks above each ask the session and the run's cancel again
+/// after every await. The last of them, inside [finishContinueSetup], comes immediately before
+/// the atomic rename of the record. A cancel or a lost session that arrives after the rename has
+/// begun cannot undo it: the record is finished, and that is what is reported. Nothing is
+/// rolled back and no further lock is taken; before it, any of them keeps the record pending.
 ///
 /// The outcome is recorded on [recorder]; the step never throws, so a run's result is returned
 /// as it is whatever happens to the record.
@@ -109,6 +132,8 @@ RunLockSteps continueLockSteps({
   required BackupSetup captured,
   required BackupLedger ledger,
   required Future<String?> Function() currentHousehold,
+  required Future<DeviceFolderConfirmation> Function(ExistingDeviceFolder)
+  confirmFolder,
   required bool Function() active,
   required ContinueCompletionRecorder recorder,
   required Future<void> Function() before,
@@ -192,6 +217,27 @@ RunLockSteps continueLockSteps({
         continue;
       }
       return const ContinueKept(ContinueKeptReason.workLeft);
+    }
+
+    // The folder was read and held to its id and name at the start of the run; it is looked at
+    // once more now, by its id and name only (no file is listed, no hash read), because
+    // anything may have happened to it during a long run.
+    final confirmation = await confirmFolder(folder);
+    requireActive();
+    switch (confirmation) {
+      case DeviceFolderConfirmed():
+        break;
+      case DeviceFolderUnconfirmed(:final problem):
+        return ContinueKept(switch (problem) {
+          DeviceFoldersProblem.changed => ContinueKeptReason.folderChanged,
+          DeviceFoldersProblem.shared => ContinueKeptReason.folderShared,
+          DeviceFoldersProblem.unverified =>
+            ContinueKeptReason.folderUnverified,
+          DeviceFoldersProblem.unavailable =>
+            ContinueKeptReason.folderUnavailable,
+          DeviceFoldersProblem.sessionChanged =>
+            ContinueKeptReason.sessionEnded,
+        });
     }
 
     try {
