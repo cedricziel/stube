@@ -317,6 +317,27 @@ void main() {
       await idle(tester);
     }
 
+    testWidgets('app_address_returns_to_the_native_library', (tester) async {
+      await open(tester);
+      await openPhotos(tester);
+      final reads = server.libraryReads();
+      await openSettings(tester);
+      await tester.ensureVisible(find.text('Open a link'));
+      await tester.pump();
+      await tester.tap(find.text('Open a link'));
+      await idle(tester);
+      await tester.enterText(
+        find.byType(TextField),
+        '${session.server.origin.origin}/app/photos',
+      );
+      await tester.tap(find.widgetWithText(FilledButton, 'Open'));
+      await idle(tester);
+      expect(find.byType(StubeMediaTile), findsOneWidget);
+      expect(server.libraryReads(), reads);
+      expect(households.resolves, isEmpty);
+      expect(launched, isEmpty);
+    });
+
     testWidgets('photo_source_opens_files', (tester) async {
       await choose(tester);
       await idle(tester);

@@ -34,6 +34,10 @@ While Files uploads, Hub shows a row above the tab bar with what is uploading an
 
 ![Hub Settings with the Return to Files arrow beside an upload (real widgets, synthetic data)](images/general-modules/upload-progress.png)
 
+## Return to an app from its address
+
+In **Settings → Open a link**, paste the address copied from **Modules** and choose **Open**. On Android you can also share the address as plain text to Hub and review it there. If the app is running in Hub on the same server, you’ll return to the tab where you left it. For an app listed as **Browser**, use **Settings → Modules → Open in browser**.
+
 ## Open a Files link
 
 If someone sends you a link to a folder or file in your household's Files, open it in Hub instead of the browser: choose **Settings**, then **Open a link**, paste the link and choose **Open**. The link has to look like `https://<your server>/app/files/folder/…` or `…/file/…`, copied from Files on the server you are signed in to (see [Copy a link to a folder or file](#copy-a-link-to-a-folder-or-file)). Hub shows the folder or file in the **Files** tab, and Back returns to where you were in Files.
@@ -43,7 +47,7 @@ To replace a pasted or shared address, choose **Clear link** or press **Escape**
 Hub opens the link only when your account can see it in the household you are in. Otherwise the screen says why next to the field and keeps what you pasted, so you can fix it:
 
 - **That link is for another server**: Hub opens links to the server you are signed in to only.
-- **Only Files folder and file links open here for now**: links to other apps, and to Files places such as Shared, aren't opened in Hub yet. Use your browser for those.
+- **Hub can’t open that link**. For a page inside another app, use your browser.
 - **That folder or file isn't available in <household>**: it was removed, isn't shared with you, or is in another household. Switch household in Settings and try again.
 - **You don't have access to Files in <household>**: ask a household admin.
 - A link that contains a sign-in or a password, or whose address Hub can't make sense of, is not opened.

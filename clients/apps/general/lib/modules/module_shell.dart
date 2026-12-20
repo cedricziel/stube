@@ -412,6 +412,15 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
     );
   }
 
+  bool _selectHostedTab(ModuleItem module) {
+    if (moduleDestination(module) == null ||
+        _hostModeOf(module) == ModuleHostMode.browser) {
+      return false;
+    }
+    setState(() => _open = module.id);
+    return true;
+  }
+
   void _openModules() {
     final household = widget.session.tokens.household;
     final navigator = _navigator = Navigator.of(context);
@@ -459,13 +468,10 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
                             if (!_isCurrentHousehold(household) ||
                                 !context.mounted ||
                                 ModalRoute.isCurrentOf(context) != true ||
-                                !identical(modules, _modules.value) ||
-                                moduleDestination(module) == null ||
-                                _hostModeOf(module) == ModuleHostMode.browser) {
+                                !identical(modules, _modules.value)) {
                               return;
                             }
-                            setState(() => _open = module.id);
-                            navigator.pop();
+                            if (_selectHostedTab(module)) navigator.pop();
                           },
                     openInBrowser: widget.openInBrowser,
                   ),
@@ -497,15 +503,38 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
     if (earlier != null && earlier.isActive && !replacing) {
       navigator.removeRoute(earlier);
     }
+    final household = widget.session.tokens.household;
     final run = ++_linkRun;
     final route = MaterialPageRoute<void>(
       builder: (context) => OpenLinkPage(
         serverHost: widget.session.server.origin.host,
         sharedText: sharedText,
-        open: (text) => _filesLinkOpener(
-          isCurrent: () => mounted && run == _linkRun,
-          showRoute: _showFilesRoute,
-        ).open(text),
+        open: (text) async {
+          bool current() =>
+              household != null &&
+              _isCurrentHousehold(household) &&
+              run == _linkRun &&
+              context.mounted &&
+              ModalRoute.isCurrentOf(context) == true;
+          if (!current()) {
+            return 'Open the link again in the current household.';
+          }
+
+          // Match the exact text Modules emits before parsing any object path.
+          final address = text.trim();
+          final origin = widget.session.server.origin;
+          for (final module in _modules.value ?? const <ModuleItem>[]) {
+            if (module.enabled &&
+                moduleAppUrl(origin, module.id)?.toString() == address) {
+              if (_selectHostedTab(module)) return null;
+              return 'That app is not running in Hub. Check Settings → Modules.';
+            }
+          }
+          return _filesLinkOpener(
+            isCurrent: current,
+            showRoute: _showFilesRoute,
+          ).open(text);
+        },
       ),
     );
     _linkRoute = route;
@@ -1094,7 +1123,7 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
             StubeValueTile(
               icon: 'files',
               title: 'Open a link',
-              value: 'A Files folder or file',
+              value: 'A running app, Files folder or file',
               onTap: _openLink,
             ),
         ],
