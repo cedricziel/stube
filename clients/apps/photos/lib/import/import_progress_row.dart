@@ -29,8 +29,8 @@ abstract interface class ImportRowSource {
   /// Runs a paused batch again.
   Future<void> resume(String batchId);
 
-  /// Tries the owed deletions again.
-  Future<void> retryCleanup();
+  /// Tries the batch's owed deletion again, and no other batch's.
+  Future<void> retryCleanup(String batchId);
 }
 
 final class _EngineSource implements ImportRowSource {
@@ -49,16 +49,26 @@ final class _EngineSource implements ImportRowSource {
   @override
   Future<void> resume(String batchId) => _engine.resume(batchId);
   @override
-  Future<void> retryCleanup() => _engine.retryCleanup();
+  Future<void> retryCleanup(String batchId) =>
+      _engine.retryCleanup(batchId: batchId);
+
+  // One engine is one source: a parent that rebuilds with a new wrapper of the
+  // same engine does not reset a row that is in the middle of a cancel.
+  @override
+  bool operator ==(Object other) =>
+      other is _EngineSource && identical(other._engine, _engine);
+
+  @override
+  int get hashCode => identityHashCode(_engine);
 }
 
 /// The fixed words of the row: never a file name, a path, a batch id or an error.
 abstract final class ImportRowWords {
   /// Why a batch is paused, from the engine's own reason.
   static String pause(String? reason) => switch (reason) {
-    'offline' ||
+    'offline' => 'Waiting for a connection.',
+    'waiting_for_wifi' => 'Waiting for Wi-Fi.',
     'roaming' ||
-    'waiting_for_wifi' ||
     'no_conditions' ||
     'conditions_unavailable' => 'Waiting for a connection that is allowed.',
     'account_mismatch' ||
@@ -112,17 +122,50 @@ class _ImportProgressRowState extends State<ImportProgressRow> {
   StreamSubscription<ImportProgress>? _sub;
   ImportProgress? _reading;
   bool _cancelling = false;
+  bool _cancelFailed = false;
   bool _busy = false;
+
+  /// Counts the batches this state has shown: an answer to a call made for an
+  /// earlier one is dropped, so nothing of it (an error, a busy flag) is kept.
+  int _shown = 0;
 
   @override
   void initState() {
     super.initState();
+    _attach();
+  }
+
+  @override
+  void didUpdateWidget(ImportProgressRow old) {
+    super.didUpdateWidget(old);
+    if (old.batchId != widget.batchId || old.source != widget.source) {
+      _attach();
+    }
+  }
+
+  void _attach() {
+    _shown++;
+    _busy = _cancelling = _cancelFailed = false;
+    unawaited(_sub?.cancel());
+    final batch = widget.batchId;
     // Listen first, then read: a change between the two is never missed.
     _sub = widget.source.progress.listen((p) {
-      if (p.batchId == widget.batchId && mounted) setState(() => _reading = p);
+      if (p.batchId != batch || !mounted) return;
+      setState(() {
+        // The state moved on: an old failure to cancel is not shown beside it.
+        if (!_same(_reading, p)) _cancelFailed = false;
+        _reading = p;
+      });
     });
-    _reading = widget.source.current(widget.batchId);
+    _reading = widget.source.current(batch);
   }
+
+  static bool _same(ImportProgress? a, ImportProgress b) =>
+      a != null &&
+      a.phase == b.phase &&
+      a.settled == b.settled &&
+      a.leftOut == b.leftOut &&
+      a.pausedFor == b.pausedFor;
 
   @override
   void dispose() {
@@ -130,28 +173,46 @@ class _ImportProgressRowState extends State<ImportProgressRow> {
     super.dispose();
   }
 
-  Future<void> _run(Future<void> Function() act) async {
-    if (_busy) return;
+  /// Runs one call of the source, one at a time; false if it threw. The error
+  /// goes to the framework's reporter, never to the screen.
+  Future<bool> _run(Future<void> Function() act) async {
+    final shown = _shown;
     _busy = true;
+    var ok = true;
     try {
       await act();
-    } finally {
-      _busy = false;
-      if (mounted) setState(() {});
+    } on Object catch (error, stack) {
+      ok = false;
+      FlutterError.reportError(
+        FlutterErrorDetails(
+          exception: error,
+          stack: stack,
+          library: 'photos import progress row',
+        ),
+      );
     }
+    if (shown == _shown && mounted) setState(() => _busy = false);
+    return ok;
+  }
+
+  void _act(Future<void> Function() act) {
+    if (!_busy) unawaited(_run(act));
   }
 
   void _cancel() {
-    if (_cancelling) return;
-    setState(() => _cancelling = true);
+    if (_cancelling || _busy) return;
+    final shown = _shown;
+    setState(() {
+      _cancelling = true;
+      _cancelFailed = false;
+    });
     unawaited(
-      _run(() async {
-        try {
-          await widget.source.cancel(widget.batchId);
-        } on Object {
+      _run(() => widget.source.cancel(widget.batchId)).then((ok) {
+        if (ok || shown != _shown || !mounted) return;
+        setState(() {
           _cancelling = false;
-          rethrow;
-        }
+          _cancelFailed = true;
+        });
       }),
     );
   }
@@ -180,11 +241,22 @@ class _ImportProgressRowState extends State<ImportProgressRow> {
               detail: detail,
             ),
           ),
+          if (_cancelFailed && !over)
+            Semantics(
+              liveRegion: true,
+              container: true,
+              child: Padding(
+                padding: EdgeInsets.symmetric(horizontal: tokens?.space4 ?? 0),
+                child: const StubeMessageBlock.error(
+                  message: "Couldn't cancel. Try again.",
+                ),
+              ),
+            ),
           if (owed)
             Padding(
               padding: EdgeInsets.symmetric(horizontal: tokens?.space4 ?? 0),
               child: const StubeMessageBlock.error(
-                message: "Couldn't remove the copies. Try again.",
+                message: "Couldn't remove temporary copies.",
               ),
             ),
           Wrap(
@@ -196,8 +268,10 @@ class _ImportProgressRowState extends State<ImportProgressRow> {
                   style: touchTarget(),
                   onPressed: _busy
                       ? null
-                      : () => unawaited(_run(widget.source.retryCleanup)),
-                  child: const Text('Remove copies'),
+                      : () => _act(
+                          () => widget.source.retryCleanup(widget.batchId),
+                        ),
+                  child: const Text('Remove temporary copies'),
                 ),
               if (p.phase == ImportPhase.paused)
                 TextButton(
@@ -205,9 +279,7 @@ class _ImportProgressRowState extends State<ImportProgressRow> {
                   style: touchTarget(),
                   onPressed: _busy
                       ? null
-                      : () => unawaited(
-                          _run(() => widget.source.resume(widget.batchId)),
-                        ),
+                      : () => _act(() => widget.source.resume(widget.batchId)),
                   child: const Text('Resume'),
                 ),
               if (!over)
@@ -215,7 +287,7 @@ class _ImportProgressRowState extends State<ImportProgressRow> {
                   key: const ValueKey('import-cancel'),
                   style: touchTarget(),
                   onPressed: _cancelling ? null : _cancel,
-                  child: const Text('Cancel'),
+                  child: Text(_cancelFailed ? 'Cancel again' : 'Cancel'),
                 ),
             ],
           ),
@@ -225,7 +297,8 @@ class _ImportProgressRowState extends State<ImportProgressRow> {
   }
 
   (String, String?) _words(ImportProgress p) {
-    if (_cancelling && p.phase != ImportPhase.cancelled) {
+    if (_cancelling &&
+        !(p.phase == ImportPhase.done || p.phase == ImportPhase.cancelled)) {
       return ('Cancelling', null);
     }
     return switch (p.phase) {

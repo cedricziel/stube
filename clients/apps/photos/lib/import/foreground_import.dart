@@ -666,9 +666,13 @@ final class ForegroundImport {
   bool cleanupOwed(String batchId) => _cleanupOwed.contains(batchId);
 
   /// Deletes staging a cancel or a finished batch could not delete; the budget
-  /// is given back as the bytes go.
-  Future<void> retryCleanup() async {
-    for (final id in _cleanupOwed.toList()) {
+  /// is given back as the bytes go. With [batchId] only that batch's copies are
+  /// tried, so a row clears its own debt and no other batch's.
+  Future<void> retryCleanup({String? batchId}) async {
+    final owed = batchId == null
+        ? _cleanupOwed.toList()
+        : [if (_cleanupOwed.contains(batchId)) batchId];
+    for (final id in owed) {
       try {
         await cancellation.deleteStaging(id);
         _cleanupOwed.remove(id);

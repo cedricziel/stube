@@ -271,6 +271,35 @@ void main() {
       });
     });
 
+    testWidgets('a parent that rebuilds the row with a new wrapper of the same '
+        'engine during a held cancel does not reset it', (tester) async {
+      await scenario(tester, (p) async {
+        final release = await p.holdUpload();
+        final abortGate = await p.gate();
+        p.h.rig.aborts.after = (_) => abortGate.future;
+        await p.share();
+        await p.uploadHeld();
+        await p.show(['b1']);
+        await p.tap(cancel);
+        expect(find.textContaining('Cancelling'), findsOneWidget);
+
+        await tester.pumpWidget(p.app([p.row('b1')]));
+        await p.frames(2);
+
+        expect(find.textContaining('Cancelling'), findsOneWidget);
+        expect(tester.widget<TextButton>(cancel).onPressed, isNull);
+        await p.tapAll(cancel, 1);
+        expect(p.h.rig.aborts.paths, hasLength(1));
+
+        abortGate.complete();
+        await release();
+        await p.idle();
+        await p.frames();
+        expect(find.textContaining('Cancelled'), findsOneWidget);
+        expect(p.h.rig.aborts.paths, hasLength(1));
+      });
+    });
+
     testWidgets('a cleanup that failed is said so, its retry is one attempt '
         'per tap and clears once the copies are gone', (tester) async {
       await scenario(tester, (p) async {
@@ -289,7 +318,7 @@ void main() {
 
         expect(find.textContaining('Cancelled'), findsOneWidget);
         expect(
-          find.textContaining("Couldn't remove the copies"),
+          find.textContaining("Couldn't remove temporary copies"),
           findsOneWidget,
         );
         expect(retry, findsOneWidget);
@@ -299,7 +328,7 @@ void main() {
         await p.tap(retry);
         expect(deletes, before + 1);
         expect(
-          find.textContaining("Couldn't remove the copies"),
+          find.textContaining("Couldn't remove temporary copies"),
           findsOneWidget,
         );
         expect(retry, findsOneWidget, reason: 'still failing: still offered');
@@ -309,7 +338,10 @@ void main() {
         await p.frames();
 
         expect(deletes, before + 2, reason: 'a double tap is one attempt');
-        expect(find.textContaining("Couldn't remove the copies"), findsNothing);
+        expect(
+          find.textContaining("Couldn't remove temporary copies"),
+          findsNothing,
+        );
         expect(retry, findsNothing);
         expect(find.textContaining('Cancelled'), findsOneWidget);
         expect(await p.io(p.h.rig.area.stagedBytes), 0);
@@ -328,7 +360,7 @@ void main() {
 
         expect(find.textContaining('Done'), findsOneWidget);
         expect(
-          find.textContaining("Couldn't remove the copies"),
+          find.textContaining("Couldn't remove temporary copies"),
           findsOneWidget,
         );
         expect(retry, findsOneWidget);
@@ -338,6 +370,46 @@ void main() {
 
         expect(retry, findsNothing);
         expect(find.textContaining('Done'), findsOneWidget);
+        expect(await p.io(p.h.rig.area.stagedBytes), 0);
+      });
+    });
+  });
+
+  group('cleanup is the row\'s own batch', () {
+    Finder inRow(String batch, Finder f) =>
+        find.descendant(of: find.byKey(ValueKey('row-$batch')), matching: f);
+
+    testWidgets('clearing one row\'s copies leaves the other row pending, and '
+        'a removal that failed is never shown clean', (tester) async {
+      await scenario(tester, (p) async {
+        final release = await p.holdUpload();
+        p.h.rig.stagingDeleteFails = true;
+        await p.share();
+        await p.uploadHeld();
+        await p.share(size: 50, id: 2);
+        await p.show(['b1', 'b2']);
+        await p.tap(inRow('b1', cancel));
+        await release();
+        await p.idle();
+        await p.frames();
+        final pending = find.textContaining("Couldn't remove temporary copies");
+        expect(pending, findsNWidgets(2));
+
+        p.h.rig.stagingDeleteFails = false;
+        await p.tap(inRow('b1', retry));
+
+        expect(p.h.engine.cleanupOwed('b1'), isFalse);
+        expect(p.h.engine.cleanupOwed('b2'), isTrue);
+        expect(inRow('b1', pending), findsNothing);
+        expect(inRow('b2', pending), findsOneWidget);
+
+        p.h.rig.stagingDeleteFails = true;
+        await p.tap(inRow('b2', retry));
+        expect(inRow('b2', pending), findsOneWidget, reason: 'still owed');
+
+        p.h.rig.stagingDeleteFails = false;
+        await p.tap(inRow('b2', retry));
+        expect(pending, findsNothing);
         expect(await p.io(p.h.rig.area.stagedBytes), 0);
       });
     });

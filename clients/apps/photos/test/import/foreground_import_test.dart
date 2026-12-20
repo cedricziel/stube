@@ -66,6 +66,22 @@ void main() {
       expect(h.events.last.phase, ImportPhase.done);
     });
 
+    test('a_twin_in_the_share_is_left_out_and_not_counted_as_added', () async {
+      h.bridge.items = 2;
+      h.bridge.declared
+        ..[0] = 40
+        ..[1] = 40;
+
+      await shareAndSubmit();
+      await h.engine.whenIdle();
+
+      expect(h.events.last.phase, ImportPhase.done);
+      expect(h.events.last.total, 2);
+      expect(h.events.last.settled, 2);
+      expect(h.events.last.leftOut, 1, reason: 'one copy was uploaded, linked');
+      expect(h.server.uploadCount, 1);
+    });
+
     test('progress_counts_only_and_never_goes_back', () async {
       h.bridge.items = 3;
       h.bridge.declared
@@ -279,6 +295,29 @@ void main() {
       h.rig.stagingDeleteFails = false;
       await h.engine.retryCleanup();
       expect(h.engine.cleanupOwed('b1'), isFalse);
+    });
+
+    test('retry_cleanup_for_one_batch_leaves_the_other_owed', () async {
+      await startAndHold();
+      h.rig.stagingDeleteFails = true;
+      h.bridge.declared[0] = 50;
+      h.bridge.active = NativeShare(shareId: 2, itemCount: 1);
+      await h.engine.submit(await h.stage());
+      await h.engine.cancel('b1');
+      h.release();
+      await h.engine.whenIdle();
+      expect(h.engine.cleanupOwed('b1'), isTrue);
+      expect(h.engine.cleanupOwed('b2'), isTrue);
+
+      h.rig.stagingDeleteFails = false;
+      await h.engine.retryCleanup(batchId: 'b1');
+      expect(h.engine.cleanupOwed('b1'), isFalse);
+      expect(h.engine.cleanupOwed('b2'), isTrue, reason: 'not its row');
+
+      await h.engine.retryCleanup(batchId: 'unknown');
+      expect(h.engine.cleanupOwed('b2'), isTrue);
+      await h.engine.retryCleanup();
+      expect(h.engine.cleanupOwed('b2'), isFalse, reason: 'the sweep stays');
     });
 
     test('a_cancelled_share_does_not_stop_the_next_one', () async {
