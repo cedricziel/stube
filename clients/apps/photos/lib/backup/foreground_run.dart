@@ -8,6 +8,14 @@ import 'backup_policy.dart';
 import 'backup_problem.dart' show StorageScope;
 import 'backup_run.dart';
 import 'backup_stage.dart';
+import 'continue_reconciliation.dart' show ContinueRefused;
+import 'continued_folder.dart';
+import 'existing_device_folders.dart'
+    show
+        DeviceFolderHashes,
+        DeviceFolderHashesRead,
+        DeviceFolderHashesUnknown,
+        DeviceFoldersProblem;
 import 'files_target.dart';
 import 'library_scan.dart' show LibraryScanFailed;
 import 'library_source.dart';
@@ -141,6 +149,18 @@ final class StorageFullStop {
 /// folder that is shared end the run with their reason; an item that failed counts one attempt
 /// and is left for the next run's pass.
 ///
+/// **Continuing a folder.** With [continuedFolder] (mobile-apps 17.2) the run reads the chosen
+/// folder's files afresh, every run and so after every restart, under the lock and after the
+/// conditions, the storage pause and the folder check (the privacy check) allowed it, and
+/// before anything is swept, scanned, copied or sent. A list that is not there (Files unreachable,
+/// not verified, the folder shared, changed or the session gone) ends the run with its reason
+/// and nothing else happens: the rows an earlier run left are not sent either, because
+/// nothing is sent without the list. With the list, [stageBackup] reads and hashes each eligible
+/// resource once; a resource the folder holds is adopted (counted in
+/// [RunEnded.alreadyBackedUp]) and the others take the ordinary upload path. A device that no
+/// longer has that folder, at the start or later, ends the run with `folder-changed` and nothing
+/// further is sent. Nothing records that a continued pass finished.
+///
 /// **Stopping.** Completing [run]'s `cancel` or `accountSwitched` stops the staging pass and the
 /// uploads in flight: nothing further is sent, written or copied, every row and copy is kept,
 /// and the run ends with `cancelled` or `account-switched`. The lock is released on every ending.
@@ -157,6 +177,7 @@ final class ForegroundRun {
     required this.copies,
     required this.pipeline,
     required this.verifyFolder,
+    this.continuedFolder,
     required this.policy,
     this.since,
     required this.conditions,
@@ -203,6 +224,10 @@ final class ForegroundRun {
 
   /// The folder check of this run (see the class comment).
   final Future<DeviceFolderResult> Function() verifyFolder;
+
+  /// Reads the files of the folder a continued backup carries on in (see the class comment);
+  /// asked once per run. `null` is an ordinary backup.
+  final Future<DeviceFolderHashes> Function()? continuedFolder;
 
   /// What the person allows.
   final BackupPolicy policy;
@@ -405,6 +430,7 @@ final class _Session {
       if (!_halted) await _gate();
       if (!_halted) await _storagePause();
       if (!_halted) await _verify();
+      if (!_halted) await _readContinuedFolder();
       if (!_halted) await _sweep();
       if (!_halted) {
         await _loadLeftovers();
@@ -483,6 +509,34 @@ final class _Session {
     _error ??= error;
     _errorStack ??= stack;
     _stopWith('error');
+  }
+
+  // The continued folder's files, read under the lock once the gates allowed the run. Anything
+  // but a whole list ends the run with its reason before a resource is read.
+  Future<void> _readContinuedFolder() async {
+    final read = run.continuedFolder;
+    if (read == null) return;
+    final answer = await read();
+    switch (answer) {
+      case DeviceFolderHashesRead(:final folder, :final entries):
+        _continued = ContinuedFolder(
+          folderId: folder.id,
+          knownFile: (blake3) async {
+            final file = entries[blake3];
+            return file == null
+                ? null
+                : KnownFile(fileId: file.id, name: file.name);
+          },
+        );
+      case DeviceFolderHashesUnknown(:final problem):
+        _stopWith(switch (problem) {
+          DeviceFoldersProblem.unavailable => 'files-unreachable',
+          DeviceFoldersProblem.unverified => 'backup-folder-unverified',
+          DeviceFoldersProblem.shared => 'backup-folder-shared',
+          DeviceFoldersProblem.changed => 'folder-changed',
+          DeviceFoldersProblem.sessionChanged => 'account-switched',
+        });
+    }
   }
 
   Future<void> _verify() async {
@@ -584,6 +638,9 @@ final class _Session {
   // would fill the lookahead and hold the photos behind them back. A later run takes them.
   var _withVideos = true;
 
+  // What the folder a continued backup carries on in holds, once it was read.
+  ContinuedFolder? _continued;
+
   Future<void> _produce() async {
     try {
       final ranged = run.since == null
@@ -596,6 +653,7 @@ final class _Session {
         directory: run.copies.directory,
         freeBytes: run.freeBytes,
         cancel: _halt.future,
+        continued: _continued,
         onStaged: (item) async {
           await _room();
           await run.copies.accept(item);
@@ -627,11 +685,11 @@ final class _Session {
         case StageNoAccess():
           _stageReason ??= 'no-library-access';
         case StageFinished(:final counts):
-          _already += counts.alreadyBackedUp;
+          _already += counts.alreadyBackedUp + counts.adopted;
           _discovered = true;
           _emit();
         case StageStopped(:final reason, :final counts):
-          _already += counts.alreadyBackedUp;
+          _already += counts.alreadyBackedUp + counts.adopted;
           switch (reason) {
             case StageStopReason.waitingForSpace:
               _stageReason ??= 'waiting-for-space';
@@ -644,6 +702,10 @@ final class _Session {
     } on _Stopped {
       // The run ended while an item waited for room; its copy was discarded and its row
       // released by the pass.
+    } on ContinueRefused {
+      // The device no longer has the folder the list was read from: whatever was staged for it
+      // is not sent, and the pass left its row and copy as they were.
+      _stopWith('folder-changed');
     } on LibraryScanFailed {
       _stageReason ??= 'library-scan-failed';
     } on Object catch (error, stack) {
