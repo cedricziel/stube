@@ -373,7 +373,7 @@ Staged copies SHALL stay in app-private or App Group storage under an owner and 
 #### Scenario: Cancel mid-upload
 
 - **WHEN** the person cancels a running batch
-- **THEN** in-flight uploads are aborted with `DELETE /api/v1/uploads/{upload_id}`, staging is deleted, and files already linked stay in the library
+- **THEN** in-flight uploads are aborted with `DELETE /api/v1/uploads/{upload_id}`, staging is deleted, and files already linked stay in the library; an abort is one attempt, and one that is not reached is left to the server's own expiry of an unfinished upload
 
 #### Scenario: Orphaned unconfirmed staging
 
