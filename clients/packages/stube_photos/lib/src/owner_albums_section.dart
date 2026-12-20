@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/foundation.dart' show listEquals;
+import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:http/http.dart' as http;
 import 'package:material_ui/material_ui.dart';
 import 'package:stube_core/stube_core.dart';
@@ -409,11 +410,24 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection> {
     }
   }
 
+  bool get _canCloseEditor => !_busy || (!_creating && _original == null);
+
+  bool get _invalidName {
+    final title = _name.text.trim();
+    return title.isEmpty || title.runes.length > 200;
+  }
+
+  VoidCallback? get _submitName {
+    if (_busy || _remaining != null || _invalidName) return null;
+    if (_creating) return _added ? null : () => _add();
+    if (_original == null || _name.text.trim() == _original!.title) return null;
+    return () => _edit(_editing!, save: true);
+  }
+
   Widget _editor(String? id) {
     final creatingEmpty = _creating && widget.addAssetIds == null;
     final photos = (widget.addAssetIds?.length ?? 0) > 1 ? 'photos' : 'photo';
-    final title = _name.text.trim();
-    final invalid = title.isEmpty || title.runes.length > 200;
+
     final enabled = !_busy && _remaining == null;
     final theme = Theme.of(context);
     final tokens = theme.extension<StubeTokens>()!;
@@ -448,13 +462,16 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection> {
           if ((_creating && _createdId == null) || _original != null)
             TextField(
               controller: _name,
+              autofocus: true,
+              textInputAction: TextInputAction.done,
+              onSubmitted: (_) => _submitName?.call(),
               enabled: enabled,
               onChanged: (_) => setState(() {
                 if (_creating) _notice = null;
               }),
               decoration: InputDecoration(
                 labelText: 'Album name',
-                errorText: invalid && (!_creating || _name.text.isNotEmpty)
+                errorText: _invalidName && (!_creating || _name.text.isNotEmpty)
                     ? 'Use 1 to 200 characters.'
                     : null,
               ),
@@ -462,15 +479,13 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection> {
           Wrap(
             children: [
               TextButton(
-                onPressed: _busy && (_creating || _original != null)
-                    ? null
-                    : _closeEditor,
+                onPressed: _canCloseEditor ? _closeEditor : null,
                 child: Text(_createdId == null ? 'Cancel' : 'Done'),
               ),
               if (_creating) ...[
                 if (!_added)
                   TextButton(
-                    onPressed: enabled && !invalid ? () => _add() : null,
+                    onPressed: _submitName,
                     child: Text(
                       _notice != null
                           ? 'Retry'
@@ -480,12 +495,7 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection> {
                     ),
                   ),
               ] else if (_original != null)
-                TextButton(
-                  onPressed: enabled && !invalid && title != _original!.title
-                      ? () => _edit(id!, save: true)
-                      : null,
-                  child: const Text('Save'),
-                )
+                TextButton(onPressed: _submitName, child: const Text('Save'))
               else if (!_busy)
                 TextButton(
                   onPressed: enabled ? () => _edit(id!) : null,
@@ -517,7 +527,16 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection> {
   @override
   Widget build(BuildContext context) {
     final editing = _editing;
-    if (_creating || editing != null) return _editor(editing);
+    if (_creating || editing != null) {
+      return CallbackShortcuts(
+        bindings: {
+          const SingleActivator(LogicalKeyboardKey.escape): () {
+            if (_canCloseEditor) _closeEditor();
+          },
+        },
+        child: _editor(editing),
+      );
+    }
     final openAlbum = _openAlbum;
     if (openAlbum != null) {
       return OwnerAlbumContentsView(
