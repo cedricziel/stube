@@ -92,6 +92,13 @@ The timeline SHALL adjust the number of tiles that fit the content area. Compact
 - **AND** the steps are three, five and seven, with a two-column starting step on narrow panes. Changing to a different automatic width range restores its starting count.
 - **AND** a photo removed after access loss stays absent when density changes
 
+#### Scenario: Resize thumbnails without pinching
+
+- **WHEN** a member uses a keyboard with focus in the grid
+- **THEN** minus makes thumbnails smaller and plus makes them larger by one pinch step without opening or selecting a photo
+- **AND** a screen reader can adjust Photos per row, hear the current count and reach the individual tiles
+- **AND** an unavailable photo has no open action after adjustment
+
 #### Scenario: Widen the Library month grid
 
 - **WHEN** a member widens the Library content area from 390 to 600 to 840 logical pixels and back

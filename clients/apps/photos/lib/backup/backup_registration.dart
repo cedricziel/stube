@@ -10,6 +10,7 @@ import 'backup_ledger.dart';
 import 'backup_policy.dart';
 import 'backup_run.dart';
 import 'device_folder_name.dart';
+import 'existing_device_folders.dart';
 import 'files_target.dart';
 import 'foreground_backup.dart' show backupLockFile;
 import 'ledger_file.dart';
@@ -84,6 +85,16 @@ enum BackupRegistrationProblem {
 
   /// A file of the setup could not be written.
   storage,
+
+  /// The folder chosen to be continued is no longer that folder: gone, renamed, moved out of
+  /// `Photos`, replaced by another of the same name, or not a name a device can have. It is never
+  /// made again and never found by its name.
+  continueFolderChanged,
+
+  /// The setup under way is another kind or of another folder than this request: a new device
+  /// where a Continue was started, a Continue where a new device was, another chosen folder, or
+  /// a ledger that is bound to another folder. Nothing is changed or switched.
+  setupModeChanged,
 }
 
 /// A registration that did not finish. What it did before stopping is safe to resume: asking
@@ -128,6 +139,60 @@ final class BackupRegistered {
   final bool resumed;
 }
 
+/// What the person confirmed to continue an earlier backup: the folder they chose from the
+/// folders discovery offered ([ExistingDeviceFolderFinder.find]), by its id, and the same
+/// policy and start day a new device has. There is no name: the device takes the folder's.
+final class BackupContinueRequest {
+  /// A confirmed Continue of [folder] for [scope].
+  const BackupContinueRequest({
+    required this.scope,
+    required this.folder,
+    required this.policy,
+    required this.since,
+  });
+
+  /// The account the device is set up for.
+  final AccountScope scope;
+
+  /// The folder the person chose, as discovery offered it.
+  final ExistingDeviceFolder folder;
+
+  /// The network, power and video policy.
+  final BackupPolicy policy;
+
+  /// Back up from this day on, or `null` for all time.
+  final DateTime? since;
+}
+
+/// A device that is bound to the folder the person chose, and whose setup is still pending: the
+/// ledger is not reconciled with the folder's files yet, so no run may start. Whoever reconciles
+/// finishes the setup; this only says where it stands.
+final class BackupContinuePrepared {
+  /// [deviceId] of [deviceName], bound to [folder], in [household].
+  const BackupContinuePrepared({
+    required this.deviceId,
+    required this.deviceName,
+    required this.household,
+    required this.folder,
+    required this.resumed,
+  });
+
+  /// The device's id in the ledger, the same on every later start.
+  final String deviceId;
+
+  /// The device name: the folder's name.
+  final String deviceName;
+
+  /// The household the backup goes into.
+  final String household;
+
+  /// The folder the device is bound to: confirmed just before it was bound.
+  final ExistingDeviceFolder folder;
+
+  /// An earlier, interrupted preparation of this Continue was continued.
+  final bool resumed;
+}
+
 /// How far a setup got.
 enum BackupSetupState {
   /// Started and not finished: the device may be in the ledger, its folder not yet.
@@ -148,7 +213,13 @@ final class BackupSetup {
     required this.policy,
     required this.since,
     required this.confirmedAt,
+    this.continueFolder,
   });
+
+  /// The folder the person chose to continue, or `null` for a new device. A Continue is
+  /// recorded in a record of its own version, which a build that does not know it cannot read, so
+  /// it can never be resumed as a new device that creates or renames a folder.
+  final ExistingDeviceFolder? continueFolder;
 
   /// Whether the setup finished.
   final BackupSetupState state;
@@ -182,6 +253,8 @@ final class BackupSetupUnreadable implements Exception {
 }
 
 const _setupVersion = 1;
+const _continueSetupVersion = 2;
+const _continueMode = 'continue';
 
 /// The setup record of [scope] in [durable]: `null` when there is none. It is read, never
 /// created. A link, a folder, bytes that are not a record this build writes and a record of
@@ -223,7 +296,8 @@ BackupSetup _parseSetup(Object? json, AccountScope scope) {
     return value;
   }
 
-  if (field<int>('version') != _setupVersion) {
+  final version = field<int>('version');
+  if (version != _setupVersion && version != _continueSetupVersion) {
     throw const BackupSetupUnreadable();
   }
   if (text('server') != scope.server || text('account') != scope.account) {
@@ -250,7 +324,25 @@ BackupSetup _parseSetup(Object? json, AccountScope scope) {
   if (!isDeviceId(deviceId) || !isDeviceFolderName(deviceName)) {
     throw const BackupSetupUnreadable();
   }
+  // A new device's record is version 1 and has nothing of a Continue; a Continue's is version 2
+  // and names its folder, whose name is the device's. Anything in between is not ours.
+  ExistingDeviceFolder? target;
+  final isContinue = version == _continueSetupVersion;
+  if (isContinue) {
+    final id = text('continueFolderId');
+    if (text('mode') != _continueMode ||
+        !isFilesFolderId(id) ||
+        text('continueFolderName') != deviceName) {
+      throw const BackupSetupUnreadable();
+    }
+    target = ExistingDeviceFolder(id: id, name: deviceName);
+  } else if (json.containsKey('mode') ||
+      json.containsKey('continueFolderId') ||
+      json.containsKey('continueFolderName')) {
+    throw const BackupSetupUnreadable();
+  }
   return BackupSetup(
+    continueFolder: target,
     state: state,
     deviceId: deviceId,
     deviceName: deviceName,
@@ -348,7 +440,59 @@ final class BackupRegistrar {
 
   /// Registers the device, or continues an unfinished setup of it. Throws
   /// [BackupRegistrationFailure] and nothing else of its own.
-  Future<BackupRegistered> register(BackupRegistrationRequest request) async {
+  Future<BackupRegistered> register(BackupRegistrationRequest request) =>
+      _enter(
+        scope: request.scope,
+        nameOf: () => _folderNameOf(request.deviceName),
+        run: (name, household, durable, requireActive) => _register(
+          request: request,
+          name: name,
+          household: household,
+          durable: durable,
+          requireActive: requireActive,
+        ),
+      );
+
+  /// Binds a new device to the folder the person chose to continue (mobile-apps 17.2), and
+  /// leaves its setup **pending**: the ledger still has to be reconciled with the folder's files,
+  /// and nothing here starts a run, marks the setup complete, or says otherwise. Throws
+  /// [BackupRegistrationFailure] and nothing else of its own.
+  ///
+  /// The folder is selected by its id and nothing else. Just before the device is bound it is
+  /// confirmed again ([ExistingDeviceFolderFinder.confirm]: still a direct child of the home
+  /// `Photos`, same id and name, private to the home root), and the session and household are
+  /// read again right before the device is written with that folder as its root. It never makes,
+  /// renames or looks up a folder by name, on a first try or a retry: a folder that is gone is
+  /// [BackupRegistrationProblem.continueFolderChanged] and the person chooses again.
+  ///
+  /// Asking again with the same folder resumes the same device. A setup under way that is
+  /// another kind (a new device) or of another folder is [BackupRegistrationProblem.setupModeChanged],
+  /// and a new-device registration over a pending Continue is refused the same way.
+  Future<BackupContinuePrepared> prepareContinue(
+    BackupContinueRequest request,
+  ) => _enter(
+    scope: request.scope,
+    nameOf: () => request.folder.name,
+    run: (name, household, durable, requireActive) => _prepareContinue(
+      request: request,
+      household: household,
+      durable: durable,
+      requireActive: requireActive,
+    ),
+  );
+
+  /// The checks both registrations start with, and the account's lock around [run].
+  Future<T> _enter<T>({
+    required AccountScope scope,
+    required String Function() nameOf,
+    required Future<T> Function(
+      String name,
+      String household,
+      Directory durable,
+      void Function() requireActive,
+    )
+    run,
+  }) async {
     void requireActive() {
       if (!isCurrent()) {
         throw const BackupRegistrationFailure(
@@ -359,26 +503,13 @@ final class BackupRegistrar {
 
     requireActive();
     final record = session.record;
-    if (request.scope != backupScopeFor(record.server, record.accountId)) {
+    if (scope != backupScopeFor(record.server, record.accountId)) {
       throw const BackupRegistrationFailure(
         BackupRegistrationProblem.otherAccount,
       );
     }
-    final name = _folderNameOf(request.deviceName);
-    final String household;
-    try {
-      household = await currentHousehold() ?? '';
-    } on Exception {
-      throw const BackupRegistrationFailure(
-        BackupRegistrationProblem.householdUnknown,
-      );
-    }
-    requireActive();
-    if (household.trim().isEmpty) {
-      throw const BackupRegistrationFailure(
-        BackupRegistrationProblem.householdUnknown,
-      );
-    }
+    final name = nameOf();
+    final household = await _servedHousehold(requireActive);
     final bound = record.household;
     if (bound == null || bound.trim().isEmpty) {
       throw const BackupRegistrationFailure(
@@ -410,17 +541,36 @@ final class BackupRegistrar {
         BackupRegistrationProblem.backupBusy,
       );
     }
+    final T done;
     try {
-      return await _register(
-        request: request,
-        name: name,
-        household: household,
-        durable: durable,
-        requireActive: requireActive,
-      );
+      done = await run(name, household, durable, requireActive);
     } finally {
       await lock.finish();
     }
+    // Closing the ledger and releasing the lock are awaits too: what was committed stays (a
+    // retry resumes it), but a session that ended meanwhile is no success.
+    requireActive();
+    return done;
+  }
+
+  /// The household the server says the account is bound to now, or a failure: none, or a session
+  /// that ended while asking.
+  Future<String> _servedHousehold(void Function() requireActive) async {
+    final String household;
+    try {
+      household = await currentHousehold() ?? '';
+    } on Exception {
+      throw const BackupRegistrationFailure(
+        BackupRegistrationProblem.householdUnknown,
+      );
+    }
+    requireActive();
+    if (household.trim().isEmpty) {
+      throw const BackupRegistrationFailure(
+        BackupRegistrationProblem.householdUnknown,
+      );
+    }
+    return household;
   }
 
   Future<BackupRegistered> _register({
@@ -452,6 +602,13 @@ final class BackupRegistrar {
           BackupRegistrationProblem.householdChanged,
         );
       }
+      if (earlier.continueFolder != null) {
+        // A Continue under way is never taken over by a new device, which would make or rename
+        // a folder.
+        throw const BackupRegistrationFailure(
+          BackupRegistrationProblem.setupModeChanged,
+        );
+      }
     }
     final ledgerFile = File('${durable.path}/$backupLedgerFileName');
     BackupLedger? ledger;
@@ -479,7 +636,8 @@ final class BackupRegistrar {
         id: id,
         name: name,
         household: household,
-        request: request,
+        policy: request.policy,
+        since: request.since,
         requireActive: requireActive,
       );
       requireActive();
@@ -535,7 +693,8 @@ final class BackupRegistrar {
         id: id,
         name: name,
         household: household,
-        request: request,
+        policy: request.policy,
+        since: request.since,
         requireActive: requireActive,
       );
       return BackupRegistered(
@@ -554,6 +713,199 @@ final class BackupRegistrar {
       } on Object {
         // The registration's own outcome is the one to report.
       }
+    }
+  }
+
+  Future<BackupContinuePrepared> _prepareContinue({
+    required BackupContinueRequest request,
+    required String household,
+    required Directory durable,
+    required void Function() requireActive,
+  }) async {
+    final scope = request.scope;
+    final folder = request.folder;
+    requireActive();
+    await _sweepTemporaries(durable);
+    BackupSetup? earlier;
+    try {
+      earlier = await readBackupSetup(durable, scope);
+    } on BackupSetupUnreadable {
+      throw const BackupRegistrationFailure(
+        BackupRegistrationProblem.setupUnreadable,
+      );
+    }
+    if (earlier != null) {
+      if (earlier.state == BackupSetupState.complete) {
+        throw const BackupRegistrationFailure(
+          BackupRegistrationProblem.alreadySetUp,
+        );
+      }
+      if (earlier.household != household) {
+        throw const BackupRegistrationFailure(
+          BackupRegistrationProblem.householdChanged,
+        );
+      }
+      final target = earlier.continueFolder;
+      if (target == null ||
+          target.id != folder.id ||
+          target.name != folder.name) {
+        throw const BackupRegistrationFailure(
+          BackupRegistrationProblem.setupModeChanged,
+        );
+      }
+    }
+    final ledgerFile = File('${durable.path}/$backupLedgerFileName');
+    BackupLedger? ledger;
+    try {
+      final exists =
+          await FileSystemEntity.type(ledgerFile.path, followLinks: false) !=
+          FileSystemEntityType.notFound;
+      if (exists) {
+        ledger = await _open(ledgerFile, scope);
+        final before = await _ledger(ledger.devices);
+        requireActive();
+        _requireBound(before, earlier, household, folder);
+      }
+
+      // The folder is checked as the person chose it, before anything is written for it.
+      await _confirmFolder(folder, requireActive);
+      final id = earlier?.deviceId ?? newDeviceId();
+      if (!isDeviceId(id)) {
+        throw const BackupRegistrationFailure(
+          BackupRegistrationProblem.storage,
+        );
+      }
+      await _writeSetup(
+        durable,
+        scope,
+        BackupSetupState.pending,
+        id: id,
+        name: folder.name,
+        household: household,
+        policy: request.policy,
+        since: request.since,
+        continueFolder: folder,
+        requireActive: requireActive,
+      );
+      requireActive();
+      ledger ??= await _open(ledgerFile, scope);
+      requireActive();
+      final held = await _ledger(ledger.devices);
+      requireActive();
+      _requireBound(held, earlier, household, folder);
+
+      // Immediately before the device is bound: the household, and the session again.
+      final served = await _servedHousehold(requireActive);
+      if (served != household) {
+        throw const BackupRegistrationFailure(
+          BackupRegistrationProblem.householdChanged,
+        );
+      }
+      requireActive();
+      // The last await is behind us: the folder is looked at once more, exactly as it was
+      // chosen, immediately before the device is bound or the preparation is reported. A folder
+      // that moved, was replaced or renamed, or was shared during the checks above binds nothing
+      // and reports no success, and a session that ended while it was looked at is the answer.
+      await _confirmFolder(folder, requireActive);
+      requireActive();
+      var resumed = earlier != null;
+      if (held.isEmpty) {
+        final opened = ledger;
+        await _ledger<DeviceRow>(
+          () => opened.registerDevice(
+            id: id,
+            owner: scope,
+            household: household,
+            name: folder.name,
+            createdAt: clock(),
+            rootFolderId: folder.id,
+          ),
+        );
+        requireActive();
+      } else {
+        resumed = true;
+      }
+      return BackupContinuePrepared(
+        deviceId: id,
+        deviceName: folder.name,
+        household: household,
+        folder: folder,
+        resumed: resumed,
+      );
+    } on BackupRegistrationFailure {
+      rethrow;
+    } on FileSystemException {
+      throw const BackupRegistrationFailure(BackupRegistrationProblem.storage);
+    } finally {
+      try {
+        await ledger?.close();
+      } on Object {
+        // The registration's own outcome is the one to report.
+      }
+    }
+  }
+
+  /// Confirms [folder] now, read-only, through the session's own Files clients. A session that
+  /// ended outranks every other answer.
+  Future<void> _confirmFolder(
+    ExistingDeviceFolder folder,
+    void Function() requireActive,
+  ) async {
+    final finder = ExistingDeviceFolderFinder(
+      files: FilesBackupClient.forSession(
+        session,
+        httpClient: httpClient,
+        isCurrent: isCurrent,
+        onAuthenticationFailure: onAuthenticationFailure,
+      ),
+      sharing: SharingClient.forSession(
+        session,
+        httpClient: httpClient,
+        isCurrent: isCurrent,
+        onAuthenticationFailure: onAuthenticationFailure,
+      ),
+      isCurrent: isCurrent,
+    );
+    final confirmation = await finder.confirm(folder);
+    requireActive();
+    if (confirmation case DeviceFolderUnconfirmed(:final problem)) {
+      throw switch (problem) {
+        DeviceFoldersProblem.sessionChanged => const BackupRegistrationFailure(
+          BackupRegistrationProblem.sessionEnded,
+        ),
+        DeviceFoldersProblem.unavailable => const BackupRegistrationFailure(
+          BackupRegistrationProblem.folderLater,
+        ),
+        DeviceFoldersProblem.shared => const BackupRegistrationFailure(
+          BackupRegistrationProblem.folderBlocked,
+          reason: 'backup-folder-shared',
+        ),
+        DeviceFoldersProblem.unverified => const BackupRegistrationFailure(
+          BackupRegistrationProblem.folderBlocked,
+          reason: 'backup-folder-unverified',
+        ),
+        DeviceFoldersProblem.changed => const BackupRegistrationFailure(
+          BackupRegistrationProblem.continueFolderChanged,
+        ),
+      };
+    }
+  }
+
+  /// The ledger may hold at most the device of this Continue, bound to [folder]: a device of
+  /// another setup, another household or another folder is somebody's and stays.
+  void _requireBound(
+    List<DeviceRow> held,
+    BackupSetup? earlier,
+    String household,
+    ExistingDeviceFolder folder,
+  ) {
+    _requireOurs(held, earlier, household);
+    if (held.isEmpty) return;
+    final row = held.single;
+    if (row.rootFolderId != folder.id || row.name != folder.name) {
+      throw const BackupRegistrationFailure(
+        BackupRegistrationProblem.setupModeChanged,
+      );
     }
   }
 
@@ -649,8 +1001,10 @@ final class BackupRegistrar {
     required String id,
     required String name,
     required String household,
-    required BackupRegistrationRequest request,
+    required BackupPolicy policy,
+    required DateTime? since,
     required void Function() requireActive,
+    ExistingDeviceFolder? continueFolder,
   }) async {
     final path = '${durable.path}/$backupSetupFileName';
     final type = await FileSystemEntity.type(path, followLinks: false);
@@ -661,7 +1015,12 @@ final class BackupRegistrar {
       );
     }
     final record = <String, Object?>{
-      'version': _setupVersion,
+      'version': continueFolder == null ? _setupVersion : _continueSetupVersion,
+      if (continueFolder != null) ...{
+        'mode': _continueMode,
+        'continueFolderId': continueFolder.id,
+        'continueFolderName': continueFolder.name,
+      },
       'state': state.name,
       'server': scope.server,
       'account': scope.account,
@@ -669,12 +1028,12 @@ final class BackupRegistrar {
       'deviceName': name,
       'household': household,
       'policy': {
-        'cellular': request.policy.cellular.name,
-        'pauseOnBatterySaver': request.policy.pauseOnBatterySaver,
-        'onlyWhileCharging': request.policy.onlyWhileCharging,
-        'includeVideos': request.policy.includeVideos,
+        'cellular': policy.cellular.name,
+        'pauseOnBatterySaver': policy.pauseOnBatterySaver,
+        'onlyWhileCharging': policy.onlyWhileCharging,
+        'includeVideos': policy.includeVideos,
       },
-      'since': request.since?.toUtc().millisecondsSinceEpoch,
+      'since': since?.toUtc().millisecondsSinceEpoch,
       'confirmedAt': clock().toUtc().millisecondsSinceEpoch,
     };
     // A file of its own name, made only if nothing is there (never through a link), so a
