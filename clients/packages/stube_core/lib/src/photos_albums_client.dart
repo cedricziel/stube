@@ -1,0 +1,358 @@
+import 'dart:convert';
+
+import 'package:http/http.dart' as http;
+import 'package:stube_api/stube_api.dart';
+
+import 'account_session_auth_handler.dart';
+import 'account_sessions.dart';
+
+const _uuid = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
+final _albumId = RegExp('^stube:photos:album:($_uuid)\$');
+final _assetId = RegExp('^stube:photos:asset:$_uuid\$');
+
+// What the server does with an `Idempotency-Key`: a structured-field string of at most 128
+// visible ASCII characters, none of them a quote or a backslash that would need escaping.
+final _keyShape = RegExp(r'^[\x21\x23-\x5B\x5D-\x7E]{1,128}$');
+
+// A credential that can be sent as `Authorization: Bearer <token>` exactly as it is held: one
+// or more visible ASCII characters. Blank, padded, control and non-ASCII tokens are refused,
+// never trimmed into another credential (the token manager stores any string it is given,
+// and a CR or LF in a header value would split it).
+final _bearerToken = RegExp(r'^[\x21-\x7e]+$');
+final _bearerHeader = RegExp(r'^Bearer [\x21-\x7e]+$');
+
+const _albumsPath = '/api/photos/v1/albums';
+const _maxPageSize = 200;
+const _maxAssets = 500;
+
+/// An answer of the Photos album routes that is not what `stube-photos` documents: a body
+/// that is not JSON or not the documented shape, a status other than `200`, a page whose
+/// `next_cursor` key is missing, or an add whose answer is not exactly a partition of the
+/// assets asked for. It holds no text of the answer.
+final class PhotosAlbumsMalformed implements Exception {
+  /// A malformed answer.
+  const PhotosAlbumsMalformed();
+
+  @override
+  String toString() => 'PhotosAlbumsMalformed';
+}
+
+/// One album of the caller's own list.
+final class OwnedAlbum {
+  /// An album.
+  const OwnedAlbum({
+    required this.id,
+    required this.title,
+    required this.role,
+    required this.shared,
+  });
+
+  /// The global id, `stube:photos:album:<uuid>`.
+  final String id;
+
+  /// The title.
+  final String title;
+
+  /// The caller's role, as the server states it (`owner` today); never interpreted here.
+  final String role;
+
+  /// Whether the server says the album is shared (always `false` while albums are
+  /// owner-only: a constant, not a measurement).
+  final bool shared;
+}
+
+/// One page of the caller's own albums.
+final class OwnedAlbumsPage {
+  /// A page.
+  const OwnedAlbumsPage(this.items, this.nextCursor);
+
+  /// The albums of the page, with no id twice.
+  final List<OwnedAlbum> items;
+
+  /// The opaque cursor of the next page; null on the last page.
+  final String? nextCursor;
+}
+
+/// Why an add left an asset out.
+enum AlbumAssetSkip {
+  /// Missing, in the trash or not viewable by the caller.
+  notFound('not-found'),
+
+  /// Viewable but not in the caller's library.
+  forbidden('forbidden'),
+
+  /// The album already holds it.
+  alreadyPresent('already-present');
+
+  const AlbumAssetSkip(this.wire);
+
+  /// The server's word for it.
+  final String wire;
+}
+
+/// What an add did: a partition of exactly the assets asked for, each in `added` or in
+/// `skipped`, none in both.
+final class AlbumAssetsAdded {
+  /// An outcome.
+  const AlbumAssetsAdded(this.added, this.skipped);
+
+  /// The assets that joined the album.
+  final Set<String> added;
+
+  /// The assets left out, with the reason.
+  final Map<String, AlbumAssetSkip> skipped;
+}
+
+/// The album routes of one signed-in account session: the caller's own albums, page by page,
+/// and the add of photos under a key the caller chose, so a replay after a lost answer is the
+/// same request to the server.
+///
+/// Every call sends one request, with these exceptions that `StubeClient` makes on a `401`
+/// (and nothing else): the list `GET` refreshes the token and is repeated once with it; the
+/// add `POST` refreshes the token but is not repeated, its body stream being spent, so the
+/// `401` is thrown. No `409` and no dropped connection is retried, and no redirect is
+/// followed. A session that is no longer [isCurrent] sends nothing, and neither does one whose
+/// token is not usable as a bearer credential.
+///
+/// Answers that are not exactly the documented shape throw [PhotosAlbumsMalformed], never a
+/// partial result: a page without its `next_cursor` key, a `shared` that is not a bool, or an
+/// add whose answer is not a partition of the assets asked for. A problem is a
+/// [StubeProblem]; a transport fault is an [http.ClientException].
+final class PhotosAlbumsClient {
+  PhotosAlbumsClient._(this._client, this._session, this._isCurrent);
+
+  /// A client for [session], over [httpClient] with its token, sending only while
+  /// [isCurrent] says this session is the current one. [onAuthenticationFailure] ends the
+  /// account after the server confirmed it no longer accepts it, as for every other request of
+  /// the session.
+  factory PhotosAlbumsClient.forSession(
+    AccountSession session, {
+    required http.Client httpClient,
+    required bool Function() isCurrent,
+    required Future<void> Function(AccountSession session)
+    onAuthenticationFailure,
+  }) => PhotosAlbumsClient._(
+    StubeClient(
+      baseUrl: session.server.origin,
+      httpClient: _NeverAnonymous(httpClient),
+      auth: _BearerOnly(
+        AccountSessionAuthHandler(
+          session,
+          isCurrent: isCurrent,
+          onAuthenticationFailure: onAuthenticationFailure,
+        ),
+      ),
+    ),
+    session,
+    isCurrent,
+  );
+
+  final StubeClient _client;
+  final AccountSession _session;
+  final bool Function() _isCurrent;
+
+  /// One page of `GET /api/photos/v1/albums?filter=owned`, [limit] albums (1 to 200) after
+  /// [cursor], the opaque `next_cursor` of the page before it, sent URL-encoded and never
+  /// changed.
+  Future<OwnedAlbumsPage> listPage({String? cursor, int limit = 200}) async {
+    if (limit < 1 || limit > _maxPageSize) {
+      throw ArgumentError.value(limit, 'limit', 'must be 1 to 200');
+    }
+    if (cursor != null && cursor.isEmpty) {
+      throw ArgumentError.value('empty', 'cursor', 'must not be empty');
+    }
+    _ready();
+    final path = Uri(
+      path: _albumsPath,
+      queryParameters: {
+        'filter': 'owned',
+        'limit': '$limit',
+        'cursor': ?cursor,
+      },
+    ).toString();
+    final response = await _client.send('GET', path);
+    return _page(_ok(response));
+  }
+
+  /// `POST /api/photos/v1/albums/{id}/assets` with the global [assetIds] (1 to 500, no
+  /// duplicate) of the album [albumId] (global), under [idempotencyKey] (1 to 128 visible
+  /// ASCII characters without a quote or backslash), sent once. The same arguments give the
+  /// same bytes and the same key, so a replay can never meet `422 idempotency-key-reused`.
+  Future<AlbumAssetsAdded> addAssets(
+    String albumId,
+    List<String> assetIds, {
+    required String idempotencyKey,
+  }) async {
+    final album = _albumId.firstMatch(albumId);
+    if (album == null) {
+      throw ArgumentError.value('shape', 'albumId', 'not a global album id');
+    }
+    if (assetIds.isEmpty || assetIds.length > _maxAssets) {
+      throw ArgumentError.value(
+        assetIds.length,
+        'assetIds',
+        'must be 1 to 500',
+      );
+    }
+    if (assetIds.toSet().length != assetIds.length) {
+      throw ArgumentError.value('duplicate', 'assetIds', 'must be distinct');
+    }
+    if (!assetIds.every(_assetId.hasMatch)) {
+      throw ArgumentError.value('shape', 'assetIds', 'not global asset ids');
+    }
+    if (!_keyShape.hasMatch(idempotencyKey)) {
+      throw ArgumentError.value('shape', 'idempotencyKey', 'not a usable key');
+    }
+    _ready();
+    final bytes = utf8.encode(jsonEncode({'assets': assetIds}));
+    final response = await _client.send(
+      'POST',
+      '$_albumsPath/${album.group(1)}/assets',
+      headers: {
+        'content-type': 'application/json',
+        'idempotency-key': '"$idempotencyKey"',
+      },
+      body: Stream.value(bytes),
+      contentLength: bytes.length,
+    );
+    return _added(_ok(response), assetIds);
+  }
+
+  // Nothing is sent for a session that is not the run's, or that holds no usable token.
+  void _ready() {
+    if (!_isCurrent()) throw StateError('account session is no longer active');
+    if (!_isBearer(_session.tokens.accessToken)) {
+      throw const StubeProblem(
+        type: 'urn:stube:problem:unauthenticated',
+        title: 'Sign in required',
+        status: 401,
+      );
+    }
+  }
+
+  static OwnedAlbumsPage _page(Object? body) {
+    if (body is! Map || !body.containsKey('next_cursor')) {
+      throw const PhotosAlbumsMalformed();
+    }
+    final items = body['items'];
+    final next = body['next_cursor'];
+    if (items is! List || (next != null && (next is! String || next.isEmpty))) {
+      throw const PhotosAlbumsMalformed();
+    }
+    final seen = <String>{};
+    final albums = <OwnedAlbum>[];
+    for (final item in items) {
+      if (item is! Map) throw const PhotosAlbumsMalformed();
+      final id = item['id'];
+      final title = item['title'];
+      final role = item['role'];
+      final shared = item['shared'];
+      if (id is! String ||
+          !_albumId.hasMatch(id) ||
+          title is! String ||
+          role is! String ||
+          shared is! bool ||
+          !seen.add(id)) {
+        throw const PhotosAlbumsMalformed();
+      }
+      albums.add(OwnedAlbum(id: id, title: title, role: role, shared: shared));
+    }
+    return OwnedAlbumsPage(albums, next as String?);
+  }
+
+  // The JSON of a `200`; any other 2xx is not what the route documents, any other status is
+  // the server's problem.
+  static Object? _ok(http.Response response) {
+    if (response.statusCode != 200) {
+      if (response.statusCode >= 200 && response.statusCode < 300) {
+        throw const PhotosAlbumsMalformed();
+      }
+      throw StubeProblem.fromResponse(response);
+    }
+    try {
+      return jsonDecode(utf8.decode(response.bodyBytes));
+    } on FormatException {
+      throw const PhotosAlbumsMalformed();
+    }
+  }
+
+  static AlbumAssetsAdded _added(Object? body, List<String> asked) {
+    if (body is! Map) throw const PhotosAlbumsMalformed();
+    final added = body['added'];
+    final skipped = body['skipped'];
+    if (added is! List || skipped is! List) {
+      throw const PhotosAlbumsMalformed();
+    }
+    final wanted = asked.toSet();
+    final joined = <String>{};
+    for (final id in added) {
+      if (id is! String || !wanted.contains(id) || !joined.add(id)) {
+        throw const PhotosAlbumsMalformed();
+      }
+    }
+    final left = <String, AlbumAssetSkip>{};
+    for (final entry in skipped) {
+      if (entry is! Map) throw const PhotosAlbumsMalformed();
+      final id = entry['id'];
+      final reason = entry['reason'];
+      final known = AlbumAssetSkip.values
+          .where((r) => r.wire == reason)
+          .firstOrNull;
+      if (id is! String ||
+          known == null ||
+          !wanted.contains(id) ||
+          !joined.add(id)) {
+        throw const PhotosAlbumsMalformed();
+      }
+      left[id] = known;
+    }
+    if (joined.length != wanted.length) throw const PhotosAlbumsMalformed();
+    return AlbumAssetsAdded(Set.unmodifiable(added.cast<String>()), left);
+  }
+}
+
+bool _isBearer(String? token) => token != null && _bearerToken.hasMatch(token);
+
+// The handler of the session, giving a token only when it is usable as a bearer credential.
+final class _BearerOnly implements AuthHandler {
+  const _BearerOnly(this._inner);
+
+  final AuthHandler _inner;
+
+  @override
+  String? get accessToken {
+    final token = _inner.accessToken;
+    return _isBearer(token) ? token : null;
+  }
+
+  @override
+  Future<String?> refresh() async {
+    final token = await _inner.refresh();
+    return _isBearer(token) ? token : null;
+  }
+
+  @override
+  Future<void> startStepUp() => _inner.startStepUp();
+
+  @override
+  Future<void> signOut() => _inner.signOut();
+}
+
+// A request that carries no well formed bearer token is never handed to the transport.
+final class _NeverAnonymous extends http.BaseClient {
+  _NeverAnonymous(this._inner);
+
+  final http.Client _inner;
+
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) {
+    final authorization = request.headers['authorization'];
+    if (authorization == null || !_bearerHeader.hasMatch(authorization)) {
+      throw http.ClientException('no credentials');
+    }
+    return _inner.send(request);
+  }
+
+  @override
+  void close() => _inner.close();
+}
