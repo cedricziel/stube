@@ -85,6 +85,7 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
   int _generation = 0;
   int _pageRequestId = 0;
   Timer? _deadlineTimer;
+  final _previewFocus = FocusNode();
   final _previewBack = FocusNode();
   final _removeButton = FocusNode();
   final _cancelButton = FocusNode();
@@ -131,6 +132,7 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
 
   @override
   void dispose() {
+    _previewFocus.dispose();
     _previewBack.dispose();
     _removeButton.dispose();
     _cancelButton.dispose();
@@ -675,6 +677,8 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
         _previewImage == null) {
       return;
     }
+    // The confirmation buttons leave the tree while the request runs.
+    if (_previewFocus.hasFocus) _previewFocus.requestFocus();
     setState(() {
       _removing = true;
       _removalError = null;
@@ -714,6 +718,14 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
         _removing = false;
         _removalError =
             problem?.title ?? 'Could not remove this photo. Try again.';
+      });
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (current() &&
+            _previewFocus.hasPrimaryFocus &&
+            _confirmRemoval &&
+            !_removing) {
+          _cancelButton.requestFocus();
+        }
       });
     }
   }
@@ -872,7 +884,11 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
             bindings: {
               const SingleActivator(LogicalKeyboardKey.escape): _escapePreview,
             },
-            child: _buildStillPreview(context),
+            child: Focus(
+              focusNode: _previewFocus,
+              skipTraversal: true,
+              child: _buildStillPreview(context),
+            ),
           ),
       ],
     );
