@@ -1118,6 +1118,171 @@ void main() {
     expect(server.creates, isEmpty);
   }
 
+  Future<void> startEmptyAlbum(WidgetTester tester) async {
+    server.emptyAlbums = true;
+    await openAlbums(tester);
+    await tester.tap(find.text('New album'));
+    await idle(tester);
+    expect(find.text('Create and add'), findsNothing);
+    await tester.enterText(find.byType(TextField), '  Summer  ');
+    await tester.pump();
+    expect(server.creates, isEmpty);
+  }
+
+  testWidgets('album_editor_returns_to_new', (tester) async {
+    await startAlbum(tester);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await idle(tester);
+    expect(Focus.of(tester.element(find.text('New album'))).hasFocus, isTrue);
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await idle(tester);
+    expect(find.byType(TextField), findsOneWidget);
+    expect(server.creates, isEmpty);
+  });
+
+  for (final (name, leave, denied) in [
+    ('album_editor_returns_to_rename', false, false),
+    ('album_editor_keeps_moved_focus', true, false),
+    ('album_editor_denied_refresh', false, true),
+  ]) {
+    testWidgets(name, (tester) async {
+      await editAlbum(tester);
+      server.holdAlbums = Completer<void>();
+      server.denyAlbums = denied;
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await idle(tester);
+      expect(find.text('Loading albums'), findsOneWidget);
+      final pending = FocusManager.instance.primaryFocus;
+      if (leave) {
+        await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+        await idle(tester);
+        expect(FocusManager.instance.primaryFocus, isNot(same(pending)));
+      }
+      final before = FocusManager.instance.primaryFocus;
+      server.holdAlbums!.complete();
+      await idle(tester);
+      if (denied) {
+        expect(find.byTooltip('Rename Summer'), findsNothing);
+        expect(find.text('Retry'), findsOneWidget);
+      } else if (leave) {
+        expect(FocusManager.instance.primaryFocus, same(before));
+      } else {
+        await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+        await idle(tester);
+        expect(find.text('Rename album'), findsOneWidget);
+        expect(find.text('Summer'), findsOneWidget);
+      }
+      expect(server.patches, hasLength(1));
+    });
+  }
+
+  testWidgets('album_name_done_creates', (tester) async {
+    server.emptyAlbums = true;
+    await openAlbums(tester);
+    await tester.tap(find.text('New album'));
+    await idle(tester);
+    expect(
+      tester.widget<EditableText>(find.byType(EditableText)).focusNode.hasFocus,
+      isTrue,
+    );
+    tester.testTextInput.enterText('  Summer  ');
+    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await idle(tester);
+    expect(server.creates.single.body, {'title': 'Summer'});
+    expect(server.additions, isEmpty);
+    expect(find.text('Summer'), findsOneWidget);
+  });
+
+  testWidgets('album_name_done_respects_rename_validation', (tester) async {
+    await editAlbum(tester);
+    for (final name in ['  ', 'Hillside', 'x' * 201, 'Spring']) {
+      expect(server.patches, isEmpty);
+      await tester.enterText(find.byType(TextField), name);
+      await tester.pump();
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await idle(tester);
+    }
+    expect(server.patches.single.body, {'title': 'Spring'});
+    expect(server.patches.single.match, '"3"');
+  });
+
+  testWidgets('album_name_done_denied', (tester) async {
+    await editAlbum(tester);
+    server.renameStatus = 403;
+    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await idle(tester);
+    expect(find.text('problem'), findsOneWidget);
+    expect(server.albumTitle, 'Hillside');
+    expect(find.byType(TextField), findsNothing);
+    expect(find.text('Cancel'), findsOneWidget);
+  });
+
+  testWidgets('album_name_escape_keeps_picker', (tester) async {
+    await startAlbum(tester);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await idle(tester);
+    expect(find.byType(TextField), findsNothing);
+    expect(find.text('Hillside'), findsOneWidget);
+    expect(server.creates, isEmpty);
+    expect(server.additions, isEmpty);
+  });
+
+  testWidgets('album_name_escape_during_create', (tester) async {
+    await startAlbum(tester);
+    server.holdCreate = Completer<void>();
+    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await idle(tester);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await idle(tester);
+    expect(server.creates, hasLength(1));
+    server.holdCreate!.complete();
+    await idle(tester);
+    expect(find.text('Added to Summer'), findsOneWidget);
+    expect(server.additions, hasLength(1));
+  });
+
+  testWidgets('empty_album_from_albums', (tester) async {
+    await startEmptyAlbum(tester);
+    await tester.tap(find.text('Cancel'));
+    await idle(tester);
+    expect(server.creates, isEmpty);
+    await tester.tap(find.text('New album'));
+    await idle(tester);
+    await tester.enterText(find.byType(TextField), '  Summer  ');
+    await tester.pump();
+    await tester.tap(find.text('Create'));
+    await tester.tap(find.text('Create'));
+    await idle(tester);
+    expect(server.creates.single.body, {'title': 'Summer'});
+    expect(server.creates.single.key, isNotEmpty);
+    expect(server.additions, isEmpty);
+    expect(find.text('Summer'), findsOneWidget);
+    expect(find.byType(TextField), findsNothing);
+  });
+
+  testWidgets('empty_album_denied', (tester) async {
+    await startEmptyAlbum(tester);
+    server.createStatus = 403;
+    await tester.tap(find.text('Create'));
+    await idle(tester);
+    expect(find.text('problem'), findsOneWidget);
+    expect(find.byType(TextField), findsOneWidget);
+    expect(server.additions, isEmpty);
+  });
+
+  testWidgets('empty_album_retries_same_creation', (tester) async {
+    await startEmptyAlbum(tester);
+    server.lostCreates = 2;
+    await tester.tap(find.text('Create'));
+    await idle(tester);
+    await tester.tap(find.text('Retry'));
+    await idle(tester);
+    expect(server.creates, hasLength(3));
+    expect(server.creates.map((r) => r.key).toSet().single, isNotEmpty);
+    expect(server.additions, isEmpty);
+    expect(find.text('Summer'), findsOneWidget);
+  });
+
   testWidgets('create_album_from_still', (tester) async {
     server.emptyAlbums = true;
     await startAlbum(tester);
@@ -1178,21 +1343,41 @@ void main() {
     expect(find.text('Added to Summer'), findsOneWidget);
   });
 
-  testWidgets('album_create_refreshes_after_rate_limit', (tester) async {
-    server.emptyAlbums = true;
-    await startAlbum(tester);
-    server.addStatus = 429;
-    await tester.tap(find.text('Create and add'));
-    await idle(tester);
-    await tester.tap(find.text('Done'));
-    await idle(tester);
-    expect(server.count('/api/photos/v1/albums'), 2);
-    await expireAlbumDeadline(tester);
-    expect(server.count('/api/photos/v1/albums'), 3);
-    expect(find.text('Summer'), findsOneWidget);
-    expect(server.creates, hasLength(1));
-    expect(server.additions, hasLength(1));
-  });
+  for (final (name, leave) in [
+    ('album_create_refreshes_after_rate_limit', false),
+    ('album_create_keeps_moved_focus_after_rate_limit', true),
+  ]) {
+    testWidgets(name, (tester) async {
+      server.emptyAlbums = true;
+      await startAlbum(tester);
+      server.addStatus = 429;
+      await tester.tap(find.text('Create and add'));
+      await idle(tester);
+      await tester.tap(find.text('Done'));
+      await idle(tester);
+      expect(server.count('/api/photos/v1/albums'), 2);
+      final pending = FocusManager.instance.primaryFocus;
+      if (leave) {
+        await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+        await idle(tester);
+        expect(FocusManager.instance.primaryFocus, isNot(same(pending)));
+      }
+      final before = FocusManager.instance.primaryFocus;
+      await expireAlbumDeadline(tester);
+      if (leave) {
+        expect(FocusManager.instance.primaryFocus, same(before));
+      } else {
+        expect(
+          Focus.of(tester.element(find.text('New album'))).hasFocus,
+          isTrue,
+        );
+      }
+      expect(server.count('/api/photos/v1/albums'), 3);
+      expect(find.text('Summer'), findsOneWidget);
+      expect(server.creates, hasLength(1));
+      expect(server.additions, hasLength(1));
+    });
+  }
 
   testWidgets('album_create_retry_only_adds', (tester) async {
     await startAlbum(tester);
@@ -1458,6 +1643,17 @@ void main() {
       isEmpty,
       reason: 'browsing writes nothing',
     );
+  });
+
+  testWidgets('modules_returns_to_native_photos', (tester) async {
+    await open(tester);
+    await openPhotos(tester);
+    await modes(tester);
+    final reads = server.libraryReads();
+    await tester.tap(find.text('Open in Hub'));
+    await idle(tester);
+    expect(find.byType(PhotosLibraryScreen), findsOneWidget);
+    expect(server.libraryReads(), reads);
   });
 
   testWidgets('settings_says_native_only_while_photos_is_mounted', (

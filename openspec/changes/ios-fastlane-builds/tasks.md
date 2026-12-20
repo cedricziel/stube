@@ -22,10 +22,12 @@
 ## 3. Verify the signed Photos entitlements before upload
 
 - [x] 3.1 Add `clients/fastlane/signed_entitlements.rb`, which reads the app-link domain from the Release xcconfig and lists mismatches in a signed app's application identifier, team and associated domains; prove with `scripts/tests/test_fastlane_config.py::test_signed_entitlements_helper_accepts_matching_and_rejects_mismatches` and `::test_signed_entitlements_domain_comes_from_release_xcconfig`.
-- [x] 3.2 Make `lane :testflight` inspect the signed Photos IPA after the build and before `upload_to_testflight`, stopping on any mismatch or command failure; prove with `::test_testflight_lane_verifies_photos_entitlements_before_upload`.
+- [x] 3.2 Make `lane :testflight` inspect the signed Photos IPA after the build and before `upload_to_testflight`, stopping on any mismatch or command failure; prove with `::test_testflight_lane_verifies_each_app_before_upload`.
 - [ ] 3.3 Confirm on the next authorized Photos upload that the lane logs the verification line before upload (owner: coordinator).
 
 ## 4. Manual internal Hub TestFlight builds
 
 - [x] 4.1 Allow one of Photos or Hub per manual upload and queue by app. Prove with `test_signing_workflow_testflight_request_check` and `test_signing_workflow_uploads_selected_app_on_explicit_main_dispatch`.
 - [ ] 4.2 Dispatch Hub from main and confirm the build reaches internal TestFlight.
+- [x] 4.3 Verify the signed Hub IPA before upload just like Photos. Prove with `test_testflight_lane_verifies_each_app_before_upload` and `test_signed_entitlements_domain_comes_from_release_xcconfig`.
+- [ ] 4.4 Confirm the signed Hub entitlement check in the next authorized TestFlight run.

@@ -21,6 +21,17 @@ final class OnboardingAccessLost implements Exception {
   String toString() => 'OnboardingAccessLost';
 }
 
+/// A Continue was launched whose household nobody pinned: this host did not register it (so
+/// nothing recorded the household the person confirmed it in), or the submission is not the one
+/// that was registered. Nothing was prepared, opened or started.
+final class OnboardingContinueUnbound implements Exception {
+  /// The launch has no trustworthy binding.
+  const OnboardingContinueUnbound();
+
+  @override
+  String toString() => 'OnboardingContinueUnbound';
+}
+
 /// The submission as the library allows it now: the live access in place of the one read when
 /// the person confirmed. A narrower grant (everything to selected items, or location lost) is
 /// taken as it is; a broader media grant is not, because the person confirmed with only some
@@ -87,6 +98,18 @@ Future<BackupOnboardingSubmission> submissionUnderLiveAccess(
 /// no longer be continued is [OnboardingContinueFolderGone]; the session ending, Files being out
 /// of reach and every other failure are the registrar's own failure, retried with the same
 /// folder. No run is started for it: the setup stays pending.
+///
+/// [continuePrepared], when given, is told once a Continue was bound (or an earlier binding was
+/// resumed): the exact [BackupContinueSubmission] and what the registrar answered, whose
+/// `household` is the one the device was bound under. It is how a host pins the household the
+/// person confirmed, so that a later run is judged against it and never against a lookup made
+/// afterwards. It is called after the binding, never for a Continue that failed.
+///
+/// [startContinue], when given together with [continueSession], launches the first run of the
+/// Continue just bound, with the exact submission the person confirmed (not a live-access
+/// copy: the launch looks at the library itself). Without it the flow is prepare-only and
+/// finishes as pending. Like [startFirstRun] it completes when a run has been accepted, and it is
+/// never called for a Continue that failed to bind. It is ignored without [continueSession].
 PhotosBackupOnboardingPorts composeBackupOnboardingPorts({
   required PhotosBackupOnboardingLibrary library,
   required BackupRegistrar? Function(AccountScope scope) registrarFor,
@@ -94,6 +117,12 @@ PhotosBackupOnboardingPorts composeBackupOnboardingPorts({
   startFirstRun,
   String Function(AccountScope scope)? suggestedName,
   Object? continueSession,
+  void Function(
+    BackupContinueSubmission submission,
+    BackupContinuePrepared bound,
+  )?
+  continuePrepared,
+  Future<void> Function(BackupContinueSubmission submission)? startContinue,
 }) {
   return library.ports(
     continuing: continueSession == null
@@ -109,6 +138,7 @@ PhotosBackupOnboardingPorts composeBackupOnboardingPorts({
               }
               return registrar.findExistingFolders();
             },
+            startContinue: startContinue,
             prepareContinue: (confirmed) async {
               // The registrar of the session this confirmation began under, taken before any
               // await: a session that replaces it meanwhile (the same account signed in again)
@@ -128,7 +158,7 @@ PhotosBackupOnboardingPorts composeBackupOnboardingPorts({
                 );
               }
               try {
-                await registrar.prepareContinue(
+                final bound = await registrar.prepareContinue(
                   BackupContinueRequest(
                     scope: live.scope,
                     folder: confirmed.folder,
@@ -136,6 +166,7 @@ PhotosBackupOnboardingPorts composeBackupOnboardingPorts({
                     since: live.choice.since,
                   ),
                 );
+                continuePrepared?.call(confirmed, bound);
               } on BackupRegistrationFailure catch (failure) {
                 if (failure.problem ==
                         BackupRegistrationProblem.continueFolderChanged ||

@@ -69,6 +69,8 @@ void main() {
   void Function(http.BaseRequest request)? onNetwork;
   String? household;
   Object? startFailure;
+  late List<BackupContinueSubmission> continueStarts;
+  Object? continueStartFailure;
   var ids = 0;
   var tokens = 0;
 
@@ -134,8 +136,15 @@ void main() {
   PhotosBackupOnboardingPorts compose({
     BackupRegistrar? Function(AccountScope scope)? registrarFor,
     Object? continueSession,
+    bool launchContinue = false,
   }) => composeBackupOnboardingPorts(
     continueSession: continueSession,
+    startContinue: !launchContinue
+        ? null
+        : (submission) async {
+            continueStarts.add(submission);
+            if (continueStartFailure case final failure?) throw failure;
+          },
     library: library_(),
     registrarFor: registrarFor ?? (s) => s == scope ? registrar() : null,
     startFirstRun: (submission) async {
@@ -233,6 +242,8 @@ void main() {
     signedIn = scope;
     household = _household;
     startFailure = null;
+    continueStarts = [];
+    continueStartFailure = null;
     finished = [];
     starts = [];
     ids = 0;
@@ -664,6 +675,107 @@ void main() {
     }
 
     bool wroteToFiles() => requests.any((r) => r.method != 'GET');
+
+    group('launching it', () {
+      testWidgets('a bound Continue is launched with the exact confirmed '
+          'submission and the flow leaves as started', (tester) async {
+        final anna = earlier();
+        await show(
+          tester,
+          compose(continueSession: session, launchContinue: true),
+          until: pick(anna),
+        );
+        await continueIt(tester, anna);
+        await settleOrFail(
+          tester,
+          done: () => finished.isNotEmpty,
+          what: 'the flow to finish',
+        );
+
+        expect(finished, [BackupOnboardingOutcome.continueStarted]);
+        final started = continueStarts.single;
+        expect(started.scope, scope);
+        expect(started.folder.id, anna.id);
+        expect(started.choice.deviceName, "Anna's iPhone");
+        expect(starts, isEmpty, reason: 'not the new-device start');
+        final setup = (await tester.runAsync(
+          () => readBackupSetup(durable, scope),
+        ))!;
+        expect(
+          setup.state,
+          BackupSetupState.pending,
+          reason: 'the launch finishes the record, not the flow',
+        );
+      });
+
+      testWidgets('a Continue that failed to bind launches nothing', (
+        tester,
+      ) async {
+        final anna = earlier();
+        await show(
+          tester,
+          compose(continueSession: session, launchContinue: true),
+          until: pick(anna),
+        );
+        await tester.tap(pick(anna));
+        await tester.pump();
+        await waitFor(tester, _submit, 'the form');
+        library.level = LibraryAccess.denied;
+        await tester.tap(_submit);
+        await tester.pump();
+        await waitFor(tester, _failedSetUp, 'the failed submit');
+
+        expect(continueStarts, isEmpty);
+        expect(finished, isEmpty);
+      });
+
+      testWidgets('a failed launch is retried without binding again', (
+        tester,
+      ) async {
+        final anna = earlier();
+        continueStartFailure = StateError('later');
+        await show(
+          tester,
+          compose(continueSession: session, launchContinue: true),
+          until: pick(anna),
+        );
+        await continueIt(tester, anna);
+        await waitFor(
+          tester,
+          find.textContaining('its backup did not start'),
+          'the failed launch',
+        );
+        final writes = requests.where((r) => r.method != 'GET').length;
+        expect(await devicesOnDisk(tester), hasLength(1));
+
+        continueStartFailure = null;
+        await tester.tap(_startAgain);
+        await tester.pump();
+        await settleOrFail(
+          tester,
+          done: () => finished.isNotEmpty,
+          what: 'the flow to finish',
+        );
+
+        expect(finished, [BackupOnboardingOutcome.continueStarted]);
+        expect(continueStarts, hasLength(2));
+        expect(
+          continueStarts.last.folder.id,
+          continueStarts.first.folder.id,
+          reason: 'the same Continue',
+        );
+        expect(
+          requests.where((r) => r.method != 'GET').length,
+          writes,
+          reason: 'bound once: nothing written by the retry',
+        );
+        expect(await devicesOnDisk(tester), hasLength(1));
+      });
+
+      test('a start without a session offers no Continue at all', () {
+        expect(compose(launchContinue: true).continuing, isNull);
+      });
+    });
 
     test('building the ports touches nothing', () {
       compose(continueSession: session);

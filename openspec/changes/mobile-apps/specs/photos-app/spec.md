@@ -30,6 +30,16 @@ On first launch the Photos app SHALL guide the person through adding a server, s
 - **WHEN** the person chooses "Continue backup of Anna's iPhone"
 - **THEN** the setup form shows that folder's name without a field to edit, keeps the network, power, video and start-day choices, and confirming binds only that folder; if it was renamed, moved, replaced or shared before anything was saved the person is sent back to choose again, and if the pending setup was already saved the person is told it is kept for that folder and can only retry it with the network, power, video and start-day choices they made; either way nothing is bound to another folder, no backup starts, and the setup stays pending until the ledger is reconciled
 
+#### Scenario: Pending Continue after a restart
+
+- **WHEN** the app starts with a saved setup that is a pending Continue and the same account, household and session are still current
+- **THEN** the person sees that setup again with the exact folder name and Files id, the network, power and video choices and the start day, and nothing runs until they confirm it again; the saved setup is read again right before the choice is handed back, and a changed, replaced, finished, unreadable or other-household record, a folder with the same name but another id, or a session that is no longer current hands nothing back and says so; leaving keeps the setup pending; a finished setup, a new device's setup or no setup shows nothing, and nothing is registered, bound, deleted or started by looking
+
+#### Scenario: Resuming a pending Continue in onboarding
+
+- **WHEN** the person confirms the saved pending Continue after a restart
+- **THEN** the library access is read fresh and asked for if it is not yet decided, the person then consents once more to that exact folder, network, power and video choices and start day under the access just read, and only then are the saved setup, the session and the household looked at again and the existing prepare and start path run once with that folder id, policy and start day; leaving at any step keeps the setup pending; a saved setup that changed, cannot be read, belongs to another household or whose session is no longer current starts nothing and is shown again for a new confirmation, never replaced by a new device or another folder; broader access or a folder that cannot be continued asks again for the same folder; a saved setup that is gone or finished after the person began resuming it is told and never becomes the ordinary onboarding; with no saved pending setup at the first look the ordinary onboarding runs unchanged
+
 ### Requirement: Timeline
 
 The timeline SHALL list the household's visible photos and videos newest first, grouped by month of capture, from the photos module's timeline buckets revalidated by ETag, in a virtualised grid with 3, 5 or 7 columns chosen by pinching, and SHALL load thumbnails lazily with caching.
@@ -171,6 +181,24 @@ The app SHALL list albums, create, rename and delete albums, and add and remove 
 
 - **WHEN** the signed-in account changes before an owner-list page answers
 - **THEN** the app immediately clears the prior account's loaded pages and cursor while the new account's first page loads, and ignores every late prior-account response so it cannot repopulate the list or cursor
+
+#### Scenario: Edit an album name from the keyboard
+
+- **WHEN** a member opens New album or Rename album in Hub or Photos
+- **THEN** the name field takes focus and the keyboard's Done action submits only when the corresponding button is enabled
+- **AND** Escape performs the editor's Cancel or Done action without leaving the underlying list or picker, and cannot cancel a pending write
+
+#### Scenario: Return from the album editor
+
+- **WHEN** a keyboard user closes the album editor or successfully submits a name
+- **THEN** focus returns to New album or the same album's Rename button once available
+- **AND** a refresh cannot take focus back from another control or focus a different album when the original is unavailable
+
+#### Scenario: Create an empty album
+
+- **WHEN** a member chooses New album in the owned Albums list in Hub or Photos and confirms a valid name
+- **THEN** the app creates an album without adding any photos and refreshes the list on confirmation
+- **AND** cancellation sends nothing, a refusal stays in the editor and retrying an uncertain creation with the same name reuses its key
 
 #### Scenario: Create an album from one Library still
 

@@ -314,7 +314,7 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
       _progress?.entries.any((entry) => entry.moduleId == moduleId) ?? false;
 
   /// The tray of the household's running tasks, or nothing while there are none.
-  Widget? _progressTray() {
+  Widget? _progressTray(List<ModuleDestination> modules) {
     final store = _progress;
     if (store == null) return null;
     return ListenableBuilder(
@@ -322,11 +322,31 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
       builder: (context, _) => StubeProgressTray(
         rows: [
           for (final entry in store.entries)
-            StubeProgressRow(
+            Row(
               key: ValueKey((entry.moduleId, entry.taskId)),
-              label: entry.label,
-              done: entry.done,
-              total: entry.total,
+              children: [
+                Expanded(
+                  child: StubeProgressRow(
+                    label: entry.label,
+                    done: entry.done,
+                    total: entry.total,
+                  ),
+                ),
+                for (final module in modules)
+                  if (module.id == entry.moduleId && module.id != _open)
+                    IconButton(
+                      tooltip: 'Return to ${module.name}',
+                      icon: const StubeIcon('chevron-right'),
+                      onPressed: () {
+                        if (!_isCurrentHousehold(store.householdId) ||
+                            _progress != store ||
+                            !store.entries.contains(entry)) {
+                          return;
+                        }
+                        setState(() => _open = module.id);
+                      },
+                    ),
+              ],
             ),
         ],
       ),
@@ -393,6 +413,7 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
   }
 
   void _openModules() {
+    final household = widget.session.tokens.household;
     final navigator = _navigator = Navigator.of(context);
     final route = MaterialPageRoute<void>(
       builder: (context) => ListenableBuilder(
@@ -432,6 +453,20 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
                     modules: modules,
                     serverOrigin: widget.session.server.origin,
                     hostModeOf: _hostModeOf,
+                    openInHub: household == null
+                        ? null
+                        : (module) {
+                            if (!_isCurrentHousehold(household) ||
+                                !context.mounted ||
+                                ModalRoute.isCurrentOf(context) != true ||
+                                !identical(modules, _modules.value) ||
+                                moduleDestination(module) == null ||
+                                _hostModeOf(module) == ModuleHostMode.browser) {
+                              return;
+                            }
+                            setState(() => _open = module.id);
+                            navigator.pop();
+                          },
                     openInBrowser: widget.openInBrowser,
                   ),
           );
@@ -1132,7 +1167,7 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
         destinations: destinations,
         current: current,
         onSelected: (index) => setState(() => _open = ids[index]),
-        aboveNavigation: _progressTray(),
+        aboveNavigation: _progressTray(modules),
       ),
     );
   }

@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/foundation.dart' show listEquals;
+import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:http/http.dart' as http;
 import 'package:material_ui/material_ui.dart';
 import 'package:stube_core/stube_core.dart';
@@ -67,6 +68,12 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection> {
   bool _loadingMore = false;
   int _generation = 0;
   PhotosAlbumSummary? _openAlbum;
+  // Keep focus here while the editor buttons are disabled or the list is
+  // reloading. A Tab away during either step takes precedence over restoration.
+  final _sectionFocus = FocusNode();
+  final _newAlbum = FocusNode();
+  final _rename = FocusNode();
+  String? _renameId;
   final _name = TextEditingController();
   String? _editing;
   ({String title, int revision})? _original;
@@ -84,8 +91,9 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection> {
         : deadline.difference(_now);
   }
 
-  void _watchDeadline() {
+  void _watchDeadline({FocusNode? opener}) {
     if (!mounted) return;
+    final session = widget.session;
     _deadlineTimer?.cancel();
     if (_remaining == null) return;
     _deadlineTimer = Timer.periodic(const Duration(seconds: 1), (timer) {
@@ -95,8 +103,9 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection> {
         timer.cancel();
         if (!_started &&
             _needsRefresh &&
-            widget.isSessionActive(widget.session)) {
-          unawaited(_loadFirstPage());
+            identical(widget.session, session) &&
+            widget.isSessionActive(session)) {
+          unawaited(_loadFirstPage(opener: opener));
         }
       }
     });
@@ -119,6 +128,9 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection> {
   @override
   void dispose() {
     _deadlineTimer?.cancel();
+    _sectionFocus.dispose();
+    _newAlbum.dispose();
+    _rename.dispose();
     _name.dispose();
     super.dispose();
   }
@@ -129,7 +141,8 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection> {
       identical(session, widget.session) &&
       widget.isSessionActive(session);
 
-  Future<void> _loadFirstPage() async {
+  Future<void> _loadFirstPage({FocusNode? opener}) async {
+    final session = widget.session;
     if (_remaining != null) return;
     final generation = ++_generation;
     setState(() {
@@ -142,6 +155,9 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection> {
       _loadingMore = false;
     });
     await _requestPage(generation, null, replace: true);
+    if (opener != null && _current(generation, session)) {
+      _restoreOpener(opener);
+    }
   }
 
   void _openOwnerAlbum(PhotosAlbumSummary album) {
@@ -246,9 +262,10 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection> {
   Future<void> _add([PhotosAlbumSummary? album]) async {
     if (_busy || _remaining != null || _added) return;
     if (album == null ? !_creating : album.role != 'owner') return;
+    if (_creating && _sectionFocus.hasFocus) _sectionFocus.requestFocus();
     final title = album?.title ?? _name.text.trim();
     final session = widget.session;
-    final assets = widget.addAssetIds!;
+    final assets = widget.addAssetIds;
     final generation = ++_generation;
     bool current() =>
         _current(generation, session) && listEquals(widget.addAssetIds, assets);
@@ -270,6 +287,10 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection> {
         final id = await client.createAlbum(_creation!);
         if (!current()) return;
         _createdId = id;
+      }
+      if (assets == null) {
+        _closeEditor();
+        return;
       }
       final result = await client.addPhotosToAlbum(
         album?.id ?? _createdId!,
@@ -313,7 +334,7 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection> {
       } else {
         _notice =
             problem?.title ??
-            (assets.length > 1
+            ((assets?.length ?? 0) > 1
                 ? 'Could not add these photos.'
                 : 'Could not add this photo.');
       }
@@ -323,6 +344,11 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection> {
   }
 
   void _closeEditor() {
+    final opener = _sectionFocus.hasFocus
+        ? (_creating ? _newAlbum : _rename)
+        : null;
+    if (opener != null) _sectionFocus.requestFocus();
+    _renameId = _editing;
     setState(() {
       _creating = false;
       _createdId = null;
@@ -339,16 +365,32 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection> {
       _albums.clear();
       _nextCursor = null;
       _started = false;
-      if (_remaining == null) {
-        unawaited(_loadFirstPage());
+      if (_remaining != null) {
+        _watchDeadline(opener: opener);
       } else {
-        _watchDeadline();
+        unawaited(_loadFirstPage(opener: opener));
       }
+    } else if (opener != null) {
+      _restoreOpener(opener);
     }
+  }
+
+  void _restoreOpener(FocusNode opener) {
+    final session = widget.session;
+    final generation = _generation;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (_current(generation, session) &&
+          _sectionFocus.hasPrimaryFocus &&
+          opener.context != null &&
+          opener.canRequestFocus) {
+        opener.requestFocus();
+      }
+    });
   }
 
   Future<void> _edit(String id, {bool save = false}) async {
     if (_busy || _remaining != null) return;
+    if (save && _sectionFocus.hasFocus) _sectionFocus.requestFocus();
     final session = widget.session;
     final generation = ++_generation;
     bool current() => _current(generation, session) && _editing == id;
@@ -405,10 +447,24 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection> {
     }
   }
 
-  Widget _editor(String? id) {
-    final photos = (widget.addAssetIds?.length ?? 0) > 1 ? 'photos' : 'photo';
+  bool get _canCloseEditor => !_busy || (!_creating && _original == null);
+
+  bool get _invalidName {
     final title = _name.text.trim();
-    final invalid = title.isEmpty || title.runes.length > 200;
+    return title.isEmpty || title.runes.length > 200;
+  }
+
+  VoidCallback? get _submitName {
+    if (_busy || _remaining != null || _invalidName) return null;
+    if (_creating) return _added ? null : () => _add();
+    if (_original == null || _name.text.trim() == _original!.title) return null;
+    return () => _edit(_editing!, save: true);
+  }
+
+  Widget _editor(String? id) {
+    final creatingEmpty = _creating && widget.addAssetIds == null;
+    final photos = (widget.addAssetIds?.length ?? 0) > 1 ? 'photos' : 'photo';
+
     final enabled = !_busy && _remaining == null;
     final theme = Theme.of(context);
     final tokens = theme.extension<StubeTokens>()!;
@@ -424,7 +480,9 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection> {
           ),
           if (_busy)
             StubeLoading(
-              label: _creating
+              label: creatingEmpty
+                  ? 'Creating album'
+                  : _creating
                   ? (_createdId == null
                         ? 'Creating album and adding $photos'
                         : 'Adding $photos')
@@ -441,13 +499,16 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection> {
           if ((_creating && _createdId == null) || _original != null)
             TextField(
               controller: _name,
+              autofocus: true,
+              textInputAction: TextInputAction.done,
+              onSubmitted: (_) => _submitName?.call(),
               enabled: enabled,
               onChanged: (_) => setState(() {
                 if (_creating) _notice = null;
               }),
               decoration: InputDecoration(
                 labelText: 'Album name',
-                errorText: invalid && (!_creating || _name.text.isNotEmpty)
+                errorText: _invalidName && (!_creating || _name.text.isNotEmpty)
                     ? 'Use 1 to 200 characters.'
                     : null,
               ),
@@ -455,24 +516,23 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection> {
           Wrap(
             children: [
               TextButton(
-                onPressed: _busy && (_creating || _original != null)
-                    ? null
-                    : _closeEditor,
+                onPressed: _canCloseEditor ? _closeEditor : null,
                 child: Text(_createdId == null ? 'Cancel' : 'Done'),
               ),
               if (_creating) ...[
                 if (!_added)
                   TextButton(
-                    onPressed: enabled && !invalid ? () => _add() : null,
-                    child: Text(_notice == null ? 'Create and add' : 'Retry'),
+                    onPressed: _submitName,
+                    child: Text(
+                      _notice != null
+                          ? 'Retry'
+                          : creatingEmpty
+                          ? 'Create'
+                          : 'Create and add',
+                    ),
                   ),
               ] else if (_original != null)
-                TextButton(
-                  onPressed: enabled && !invalid && title != _original!.title
-                      ? () => _edit(id!, save: true)
-                      : null,
-                  child: const Text('Save'),
-                )
+                TextButton(onPressed: _submitName, child: const Text('Save'))
               else if (!_busy)
                 TextButton(
                   onPressed: enabled ? () => _edit(id!) : null,
@@ -502,7 +562,17 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection> {
   );
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => CallbackShortcuts(
+    bindings: {
+      if (_creating || _editing != null)
+        const SingleActivator(LogicalKeyboardKey.escape): () {
+          if (_canCloseEditor) _closeEditor();
+        },
+    },
+    child: Focus(focusNode: _sectionFocus, skipTraversal: true, child: _body()),
+  );
+
+  Widget _body() {
     final editing = _editing;
     if (_creating || editing != null) return _editor(editing);
     final openAlbum = _openAlbum;
@@ -565,8 +635,9 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection> {
       children: [
         if (_loading) const StubeLoading(label: 'Refreshing albums'),
         if (_loadingMore) const StubeLoading(label: 'Loading more albums'),
-        if (widget.addAssetIds != null && error == null)
+        if (error == null)
           TextButton.icon(
+            focusNode: _newAlbum,
             onPressed: _loading || _loadingMore || _busy || remaining != null
                 ? null
                 : () => setState(() {
@@ -608,6 +679,7 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection> {
               leading: const Icon(Icons.photo_album_outlined),
               trailing: album.role == 'owner'
                   ? IconButton(
+                      focusNode: album.id == _renameId ? _rename : null,
                       tooltip: 'Rename ${album.title}',
                       icon: const Icon(Icons.edit_outlined),
                       onPressed: _loading || _loadingMore || remaining != null

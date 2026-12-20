@@ -373,6 +373,7 @@ class _AppRootState extends State<AppRoot> with WidgetsBindingObserver {
         ),
       ),
       _Connect(:final back) => ServerConnectScreen(
+        showSavedServers: true,
         registry: _services!.registry,
         holdBack: _keeping,
         onBack: back == null ? null : () => _show(_SignIn(back)),

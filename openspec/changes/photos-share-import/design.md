@@ -204,7 +204,7 @@ Spec amendment (2.5b): `photos_module_off_stages_nothing` moves to task 3.3. Not
 
 ### D8: Platform entry points
 
-**Android.** The Photos app's `MainActivity` (`clients/apps/photos/android/app/src/main/AndroidManifest.xml`, `singleTop`) gains an intent filter for `ACTION_SEND` and `ACTION_SEND_MULTIPLE` with `image/*` and `video/*` only. A `MethodChannel` hands the URIs to Dart; a small Kotlin helper copies each into app-private staging with `ContentResolver.openInputStream` and a streaming copy while the sender's grant lives (the grant lasts until the receiving task ends and cannot be persisted for `ACTION_SEND`). No third-party sharing plugin: the surface is a few lines, and a plugin would add a dependency that sees every shared file.
+**Android.** The Photos app's `MainActivity` (`clients/apps/photos/android/app/src/main/AndroidManifest.xml`, `singleTop`) gains, at final activation, an intent filter for `ACTION_SEND` and `ACTION_SEND_MULTIPLE` with `image/*` and `video/*` only (the filters are recorded as tested data from task 4.1; the manifest registers no share target before then, so the app never advertises a target that cannot yet import). A `MethodChannel` hands the URIs to Dart; a small Kotlin helper copies each into app-private staging with `ContentResolver.openInputStream` and a streaming copy while the sender's grant lives (the grant lasts until the receiving task ends and cannot be persisted for `ACTION_SEND`). No third-party sharing plugin: the surface is a few lines, and a plugin would add a dependency that sees every shared file.
 
 No new permission. `MediaStore.setRequireOriginal` is used only when the app already holds `ACCESS_MEDIA_LOCATION` (it does not today) and the URI is a MediaStore URI; the share flow never asks for it.
 
@@ -365,7 +365,7 @@ Copying a shared file is the costly and sensitive step, so it comes last. On bot
 
 **Android:**
 
-- Exported intent filter on `MainActivity` for the two actions and the two MIME families; no new permission; `taskAffinity ""` and `singleTop` already set, so the handoff must handle `onNewIntent`.
+- Exported intent filter on `MainActivity` for the two actions and the two MIME families, registered at final activation (task 4.1 records and tests it; the manifest has none before); no new permission; `taskAffinity ""` and `singleTop` already set, so the handoff must handle `onNewIntent`.
 - Foreground-service and background limits (Android 14/15) apply to the last group only.
 
 ## Risks / Trade-offs

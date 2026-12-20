@@ -59,6 +59,12 @@ The General app SHALL ask for sign-in with its own claimed callback `/oauth/app-
 - **WHEN** the server finishes the sign-in but the account cannot be stored on the phone
 - **THEN** the app says nothing was kept and the previous state, if any, is unchanged
 
+#### Scenario: Reuse a saved server address
+
+- **WHEN** the person opens Saved servers on the address form
+- **THEN** Hub lists only saved server origins and choosing one fills the editable field without contacting a server or starting sign-in
+- **AND** dismissing the list preserves the draft, Connect follows the usual address checks and the list is unavailable when no server is saved
+
 ### Requirement: General signs out only after the person confirms
 
 The signed-in page SHALL offer Sign out. After a confirmation that can be cancelled, the app SHALL sign the account out through `AccountSessions.signOut` and return to that server's sign-in step. A blocked or partial sign-out SHALL be said plainly and keep the session when its secret may still be live.
@@ -97,6 +103,34 @@ The signed-in page SHALL offer Sign out. After a confirmation that can be cancel
 
 - **WHEN** the sign-out is blocked by the account lock or cannot delete the secret
 - **THEN** the session stays signed in and the cookie store is not touched
+
+### Requirement: Copy the server address from Settings
+
+Hub SHALL copy only the displayed canonical server origin when the signed-in person chooses “Copy server address”. It SHALL neither read the clipboard nor include an account identifier, credentials, path, query or fragment.
+
+#### Scenario: Set up another app
+
+- **WHEN** the person chooses “Copy server address” in Settings and the clipboard accepts the address
+- **THEN** Hub confirms the copy and the person can paste the origin into another app’s server field
+
+#### Scenario: Clipboard unavailable
+
+- **WHEN** the platform refuses the write
+- **THEN** Hub reports the failure without platform details, keeps the address visible and lets the person try again
+
+### Requirement: Share the server address from Settings
+
+Hub SHALL offer the system share sheet only on “Share server address” and supply just the displayed canonical server origin as text. It SHALL grant no access and include no account, household, path, query, credentials or file.
+
+#### Scenario: Send the server address to a household member
+
+- **WHEN** a signed-in person chooses “Share server address”
+- **THEN** Hub opens one sheet anchored to that control, ignores another activation while it is open and returns to Settings quietly on dismissal
+
+#### Scenario: The share sheet fails to open
+
+- **WHEN** the platform refuses to open the sheet
+- **THEN** Hub offers another attempt and reports the failure without platform details
 
 ### Requirement: Refresh the household apps from Settings
 
@@ -199,6 +233,12 @@ Settings SHALL contain a "Modules" screen listing every enabled module with its 
 
 - **WHEN** the person opens Settings and taps "Modules"
 - **THEN** the screen lists every enabled module of the signed-in household, including one with no navigation entry, from the same module list as the navigation, and Back returns to Settings
+
+#### Scenario: Open a running tab from Modules
+
+- **WHEN** a person chooses "Open in Hub" for a running Web or Native module in Settings → Modules
+- **THEN** Hub SHALL close the list and select the existing tab without resetting it or opening a browser
+- **AND** the action SHALL name the app for screen readers, remain separate from "Open in browser", and be unavailable for browser-only modules, missing tabs and stale account or household state
 
 #### Scenario: Actions follow the list
 

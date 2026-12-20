@@ -173,6 +173,7 @@ class ModuleBrowserRow extends StatelessWidget {
     required this.module,
     required this.serverOrigin,
     required this.mode,
+    this.openInHub,
     required this.openInBrowser,
     super.key,
   });
@@ -185,6 +186,9 @@ class ModuleBrowserRow extends StatelessWidget {
 
   /// How the app runs the module.
   final ModuleHostMode mode;
+
+  /// Returns to the running tab when one is available.
+  final VoidCallback? openInHub;
 
   /// Opens the link in the platform browser.
   final ModuleBrowserLauncher openInBrowser;
@@ -232,10 +236,25 @@ class ModuleBrowserRow extends StatelessWidget {
               ],
             ),
           ),
-          ModuleBrowserAction(
-            module: module,
-            serverOrigin: serverOrigin,
-            openInBrowser: openInBrowser,
+          Wrap(
+            children: [
+              if (openInHub != null &&
+                  mode != ModuleHostMode.browser &&
+                  moduleDestination(module) != null)
+                TextButton(
+                  onPressed: openInHub,
+                  child: Semantics(
+                    label: 'Open ${nameOf(module)} in Hub',
+                    excludeSemantics: true,
+                    child: const Text('Open in Hub'),
+                  ),
+                ),
+              ModuleBrowserAction(
+                module: module,
+                serverOrigin: serverOrigin,
+                openInBrowser: openInBrowser,
+              ),
+            ],
           ),
         ],
       ),
@@ -347,6 +366,7 @@ class ModulesIndex extends StatelessWidget {
     required this.modules,
     required this.serverOrigin,
     required this.hostModeOf,
+    this.openInHub,
     this.openInBrowser = openInPlatformBrowser,
     super.key,
   });
@@ -359,6 +379,9 @@ class ModulesIndex extends StatelessWidget {
 
   /// How the app runs a module.
   final ModuleHostMode Function(ModuleItem module) hostModeOf;
+
+  /// Selects a running module without opening a browser.
+  final ValueChanged<ModuleItem>? openInHub;
 
   /// Opens a link in the platform browser; a test passes a fake.
   final ModuleBrowserLauncher openInBrowser;
@@ -387,6 +410,7 @@ class ModulesIndex extends StatelessWidget {
             module: module,
             serverOrigin: serverOrigin,
             mode: hostModeOf(module),
+            openInHub: openInHub == null ? null : () => openInHub!(module),
             openInBrowser: openInBrowser,
           ),
       ],

@@ -219,14 +219,22 @@ void main() {
       intake = make(area);
       bridge.items = 1;
       final held = Completer<void>();
+      final inCopy = Completer<void>();
       bridge.onCopy = (index, dir, name) async {
+        inCopy.complete();
         await held.future;
         File('$dir/$name').writeAsBytesSync(List.filled(30, 7));
         return const NativeCopied(30);
       };
 
       final running = stage();
-      await Future<void>.delayed(const Duration(milliseconds: 20));
+      addTearDown(() async {
+        // A failed expectation never leaves the copy held past the rig.
+        if (!held.isCompleted) held.complete();
+        await running.then<Object?>((_) => null, onError: (_) => null);
+      });
+      // The platform is in its copy: the room is reserved and the call recorded.
+      await inCopy.future;
       expect(bridge.copies.single.capRoom, 100);
       // Everything is reserved while the platform writes: nobody else can spend it.
       expect(
@@ -340,6 +348,7 @@ void main() {
       intake = make(area);
       // Another share is mid-copy, so the ledger is not re-read from the disk.
       final hold = Completer<void>();
+      final taken = Completer<void>();
       final other = area.stageShare('hold', [
         IncomingItem(
           id: 'h',
@@ -349,11 +358,17 @@ void main() {
           size: 10,
           open: () async* {
             yield List<int>.filled(10, 1);
+            // Resumed only once the copy took the chunk and charged its 10 bytes.
+            taken.complete();
             await hold.future;
           },
         ),
       ]);
-      await Future<void>.delayed(const Duration(milliseconds: 20));
+      addTearDown(() async {
+        if (!hold.isCompleted) hold.complete();
+        await other.then<Object?>((_) => null, onError: (_) => null);
+      });
+      await taken.future;
 
       bridge.onCopy = (index, dir, name) async {
         if (index == 1) throw const PlatformCopyFailed('write_failed');
@@ -367,6 +382,7 @@ void main() {
       // The failed call (item 0 finished, item 1 reserved) and the next one saw the same room.
       final first = bridge.copies[0];
       final afterLoss = bridge.copies[2];
+      expect(first.capRoom, 990, reason: 'the other share holds its 10 bytes');
       expect(afterLoss.capRoom, first.capRoom);
       expect(afterLoss.spaceRoom, first.spaceRoom);
       hold.complete();
@@ -423,6 +439,7 @@ void main() {
         final area = small(maxBytes: 1000);
         intake = make(area);
         final hold = Completer<void>();
+        final taken = Completer<void>();
         final other = area.stageShare('hold', [
           IncomingItem(
             id: 'h',
@@ -432,11 +449,17 @@ void main() {
             size: 10,
             open: () async* {
               yield List<int>.filled(10, 1);
+              // Resumed only once the copy took the chunk and charged its 10 bytes.
+              taken.complete();
               await hold.future;
             },
           ),
         ]);
-        await Future<void>.delayed(const Duration(milliseconds: 20));
+        addTearDown(() async {
+          if (!hold.isCompleted) hold.complete();
+          await other.then<Object?>((_) => null, onError: (_) => null);
+        });
+        await taken.future;
         Future<int> room() async {
           var seen = -1;
           await area.stageCopied(
@@ -459,6 +482,7 @@ void main() {
         }
 
         final before = await room();
+        expect(before, 990, reason: 'the held 10 bytes are charged: 1000 - 10');
         // The share is fenced once its last item is in, before the manifest is written.
         bridge.onCopy = (index, dir, name) async {
           if (index == 1) rig.queue.closeForSignOut();
@@ -592,8 +616,14 @@ void main() {
       String? lease;
       bridge.onCopy = (index, dir, name) async {
         rig.stagingWorld.advance(const Duration(minutes: 10));
+        // The heartbeat's own write is the boundary: the lease file is read
+        // only once the write the progress event caused has ended.
+        final written = Completer<void>();
+        rig.area.onStep = (step) async {
+          if (step == 'leased' && !written.isCompleted) written.complete();
+        };
         bridge.controller.add(CopyProgress(1, index, 100));
-        await Future<void>.delayed(const Duration(milliseconds: 20));
+        await written.future;
         lease = File('$dir/lease').readAsStringSync();
         return null;
       };
