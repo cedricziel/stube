@@ -23,7 +23,7 @@ On first launch the Photos app SHALL guide the person through adding a server, s
 #### Scenario: Existing device folder
 
 - **WHEN** the account's home space already contains the folder `Photos/Anna's iPhone`
-- **THEN** onboarding offers "Continue backup of Anna's iPhone" or a new name
+- **THEN** onboarding offers "Continue backup of Anna's iPhone" or a new name, selects neither for the person, and registers, binds and uploads nothing until a folder is explicitly chosen; skipping or choosing a new name never binds the existing folder
 
 ### Requirement: Timeline
 
@@ -95,6 +95,7 @@ The timeline SHALL adjust the number of tiles that fit the content area. Compact
 
 - **WHEN** a member scrolls partway through a day and resizes the visible Library pane, even if the number of columns stays the same
 - **THEN** the first photo of the top visible row stays in the top row as far as the scroll limits allow
+- **AND** when a day heading or a gap between rows crosses the top edge, the next row keeps its distance from the edge where space allows
 - **AND** if access to that photo ends during the resize, it disappears and the grid skips its repositioning
 
 #### Scenario: Resize while inspecting a still

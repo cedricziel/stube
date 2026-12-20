@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/rendering.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:stube_core/stube_core.dart';
@@ -344,9 +346,18 @@ class _PhotosLibraryVisibilityViewportState
       final grid = grids[day];
       if (grid.geometry == null) continue;
       final offset = pixels - grid.constraints.precedingScrollExtent;
-      if (offset < 0 || offset >= grid.geometry!.scrollExtent) continue;
+      if (offset >= grid.geometry!.scrollExtent) continue;
+      // Leave the month heading alone. Between days, measure from the
+      // following day's first row so the visible heading stays above it.
+      if (day == 0 && offset < 0) return;
       final layout = grid.gridDelegate.getLayout(grid.constraints);
-      final first = layout.getMinChildIndexForScrollOffset(offset);
+      var first = offset < 0
+          ? 0
+          : layout.getMinChildIndexForScrollOffset(offset);
+      if (offset >=
+          layout.getGeometryForChildIndex(first).trailingScrollOffset) {
+        first += oldWidget.columns;
+      }
       final previous = oldWidget.positions[_anchor];
       if (previous == null ||
           previous.$1 != day ||
@@ -359,14 +370,14 @@ class _PhotosLibraryVisibilityViewportState
       }
       final key = _anchor;
       if (key == null) return;
-      final clipped =
+      final rowOffset =
           offset - layout.getGeometryForChildIndex(first).scrollOffset;
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted || !_controller.hasClients) return;
         final tile = _tileBounds(key);
         if (tile == null || tile.height < 1) return;
         final position = _controller.position;
-        final target = (tile.top + clipped.clamp(0, tile.height - 1)).clamp(
+        final target = (tile.top + math.min(rowOffset, tile.height - 1)).clamp(
           position.minScrollExtent,
           position.maxScrollExtent,
         );
