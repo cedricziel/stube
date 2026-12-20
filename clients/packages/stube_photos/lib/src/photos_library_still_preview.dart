@@ -316,6 +316,10 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
   final _previousFocus = FocusNode(debugLabel: 'previous still');
   final _nextFocus = FocusNode(debugLabel: 'next still');
   final _resetFocus = FocusNode(debugLabel: 'reset zoom');
+  final _infoFocus = FocusNode(debugLabel: 'photo info');
+  Object? _infoRequest;
+  LibraryPhotoInfo? _info;
+  StubeProblem? _infoProblem;
   final _albumFocus = FocusNode(debugLabel: 'add to album');
   bool _choosingAlbum = false;
   DateTime? _albumRetryAfter;
@@ -583,6 +587,7 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
   /// Every result is guarded by [_generation], so a late answer for the item left
   /// behind can never reach the new one.
   void _moveToCurrentItem() {
+    _clearInfo();
     _choosingAlbum = false;
     ++_generation;
     _cancelRequest();
@@ -650,33 +655,7 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
               title: 'Could not load preview',
               status: 500,
             );
-      if (problem.status == 401 ||
-          problem.type == 'urn:stube:problem:unauthenticated') {
-        _endForSignIn();
-        return;
-      }
-      if (problem.type == 'urn:stube:problem:forbidden' ||
-          problem.type == 'urn:stube:problem:not-found') {
-        _handlingTerminalResult = true;
-        _closed = true;
-        _loading = false;
-        _problem = null;
-        _retirePreview();
-        widget.onAutomaticRetire();
-        widget.onAssetDenied();
-        _handlingTerminalResult = false;
-        _dismissOwnedRoute();
-        return;
-      }
-      final wait = problem.retryAfter;
-      if (wait != null && wait > Duration.zero) {
-        final until = widget.now().add(wait);
-        widget.onRetryAfter(until);
-        if (problem.status == 429 &&
-            problem.type == 'urn:stube:problem:rate-limited') {
-          widget.onViewerHold(until);
-        }
-      }
+      if (_handleReadProblem(problem)) return;
       setState(() {
         _problem = problem;
         _loading = false;
@@ -688,6 +667,128 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
       }
       if (identical(_transfer, transfer)) _transfer = null;
     }
+  }
+
+  bool _handleReadProblem(StubeProblem problem) {
+    if (problem.status == 401 ||
+        problem.type == 'urn:stube:problem:unauthenticated') {
+      _endForSignIn();
+      return true;
+    }
+    if (problem.type == 'urn:stube:problem:forbidden' ||
+        problem.type == 'urn:stube:problem:not-found') {
+      _handlingTerminalResult = true;
+      _closed = true;
+      _loading = false;
+      _problem = null;
+      _retirePreview();
+      widget.onAutomaticRetire();
+      widget.onAssetDenied();
+      _handlingTerminalResult = false;
+      _dismissOwnedRoute();
+      return true;
+    }
+    final wait = problem.retryAfter;
+    if (wait != null && wait > Duration.zero) {
+      final until = widget.now().add(wait);
+      widget.onRetryAfter(until);
+      if (problem.status == 429 &&
+          problem.type == 'urn:stube:problem:rate-limited') {
+        widget.onViewerHold(until);
+      }
+    }
+    return false;
+  }
+
+  void _clearInfo() {
+    _infoRequest = null;
+    _info = null;
+    _infoProblem = null;
+  }
+
+  void _closeInfo() {
+    final generation = _generation;
+    setState(_clearInfo);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (_isCurrent(generation) && _infoFocus.context != null) {
+        _infoFocus.requestFocus();
+      }
+    });
+  }
+
+  Future<void> _readInfo() async {
+    final generation = _generation;
+    if (!_isCurrent(generation)) return;
+    final request = Object();
+    bool current() =>
+        identical(request, _infoRequest) && _isCurrent(generation);
+    setState(() {
+      _clearInfo();
+      _infoRequest = request;
+    });
+    final wait = widget.retryDeadline()?.difference(widget.now());
+    if (wait != null && wait > Duration.zero) {
+      _infoProblem = StubeProblem(
+        type: 'urn:stube:problem:rate-limited',
+        title: 'Too many requests',
+        status: 429,
+        retryAfter: wait,
+      );
+      return;
+    }
+    try {
+      final client = widget.createClient(
+        session: widget.session,
+        isCurrent: current,
+      );
+      final info = await client.photoInfo(widget.item.id);
+      if (current()) setState(() => _info = info);
+    } on Object catch (error) {
+      if (!current()) return;
+      final problem = error is StubeProblem
+          ? error
+          : const StubeProblem(
+              type: 'urn:stube:problem:internal',
+              title: 'Could not load photo info',
+              status: 500,
+            );
+      if (_handleReadProblem(problem)) return;
+      setState(() => _infoProblem = problem);
+    }
+  }
+
+  Widget _infoPanel(BuildContext context) {
+    final info = _info;
+    final problem = _infoProblem;
+    if (problem != null) {
+      return StubeProblemView(
+        problem: problem,
+        onRetry: _readInfo,
+        now: widget.now,
+      );
+    }
+    if (info == null) return const StubeLoading(label: 'Loading photo info');
+    // Keep the capture clock even when the viewer is in a different time zone.
+    final clock = RegExp(r'^(\d{4}-\d{2}-\d{2})[ T](\d{1,2}):(\d{2})')
+        .firstMatch(info.takenLocal);
+    final taken = clock == null
+        ? info.takenLocal
+        : "${clock[1]} ${clock[2]!.padLeft(2, '0')}:${clock[3]}";
+    Widget row(String label, String value) =>
+        ListTile(title: Text(label), subtitle: Text(value));
+    return Column(
+      children: [
+        row('File name', info.name),
+        row('Taken', taken),
+        if (info.place.isNotEmpty) row('Place', info.place),
+        if (info.camera.isNotEmpty) row('Camera', info.camera),
+        if (info.dimensions case final dimensions?) row('Pixels', dimensions),
+        row(
+          'File size',
+          '${MaterialLocalizations.of(context).formatDecimal(info.bytes)} bytes',
+        ),
+      ],
+    );
   }
 
   /// Ends the viewer because the account must sign in again, as a 401 on the preview does.
@@ -805,6 +906,7 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
   void _retirePreview({bool rebuild = true}) {
     if (_retired) return;
     _retired = true;
+    _clearInfo();
     ++_generation;
     _cancelRequest();
     _sendCopy?.stop();
@@ -862,6 +964,7 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
       _previousFocus,
       _nextFocus,
       _resetFocus,
+      _infoFocus,
       _albumFocus,
       _sendFocus,
       _saveFocus,
@@ -894,6 +997,20 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
     child: Focus(autofocus: true, skipTraversal: true, child: _page(context)),
   );
 
+  Widget _photoActions(StubeTokens tokens) => Row(
+    mainAxisSize: MainAxisSize.min,
+    children: [
+      _control(
+        tokens,
+        focusNode: _infoFocus,
+        tooltip: 'Photo info',
+        onPressed: (_sendCopy?.busy ?? false) ? null : _readInfo,
+        icon: const Icon(Icons.info_outline),
+      ),
+      _albumButton(tokens),
+    ],
+  );
+
   Widget _albumButton(StubeTokens tokens) => _control(
     tokens,
     focusNode: _albumFocus,
@@ -916,12 +1033,33 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
       session: widget.session,
       isCurrent: current,
     );
+    return _panel(
+      'Add to album',
+      back,
+      OwnerAlbumsSection(
+        addAssetIds: [widget.item.id],
+        loadOnOpen: true,
+        session: widget.session,
+        httpClient: client.httpClient,
+        isSessionActive: (session) =>
+            identical(session, widget.session) && current(),
+        onAuthenticationFailure: (_) async {
+          if (current()) _endForSignIn();
+        },
+        retryDeadline: (_) => _albumRetryAfter,
+        onRetryAfter: (_, deadline) => _albumRetryAfter = deadline,
+        now: widget.now,
+      ),
+    );
+  }
+
+  Widget _panel(String title, VoidCallback back, Widget child) {
     return PopScope<void>(
       canPop: false,
       onPopInvokedWithResult: (didPop, _) {
         if (didPop) {
           _close();
-        } else if (current()) {
+        } else if (_isCurrent(_generation)) {
           back();
         }
       },
@@ -929,27 +1067,10 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
         revocation: _paintRevocation,
         child: Scaffold(
           appBar: AppBar(
-            title: const Text('Add to album'),
+            title: Text(title),
             leading: BackButton(onPressed: back),
           ),
-          body: SafeArea(
-            child: SingleChildScrollView(
-              child: OwnerAlbumsSection(
-                addAssetIds: [widget.item.id],
-                loadOnOpen: true,
-                session: widget.session,
-                httpClient: client.httpClient,
-                isSessionActive: (session) =>
-                    identical(session, widget.session) && current(),
-                onAuthenticationFailure: (_) async {
-                  if (current()) _endForSignIn();
-                },
-                retryDeadline: (_) => _albumRetryAfter,
-                onRetryAfter: (_, deadline) => _albumRetryAfter = deadline,
-                now: widget.now,
-              ),
-            ),
-          ),
+          body: SafeArea(child: SingleChildScrollView(child: child)),
         ),
       ),
     );
@@ -964,6 +1085,9 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
     }
     final order = canRender ? _shownOrder(widget.order) : null;
     final showImage = canRender && !_loading && _image != null;
+    if (showImage && _infoRequest != null) {
+      return _panel('Photo info', _closeInfo, _infoPanel(context));
+    }
     if (showImage && _choosingAlbum) return _albumPicker();
     final showReset = showImage && _zoomed;
     final tokens = Theme.of(context).extension<StubeTokens>()!;
@@ -978,15 +1102,21 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
             onPressed: _back,
             icon: const Icon(Icons.arrow_back),
           ),
-          title: const Text('Still preview'),
+          titleSpacing: tokens.space1,
+          title: Text(
+            'Still preview',
+            maxLines: 2,
+            softWrap: true,
+            style: Theme.of(context).textTheme.titleMedium,
+          ),
           actions: [
             if (showImage)
               if (_sendCopy == null)
-                _albumButton(tokens)
+                _photoActions(tokens)
               else
                 ListenableBuilder(
                   listenable: _sendCopy!,
-                  builder: (context, _) => _albumButton(tokens),
+                  builder: (context, _) => _photoActions(tokens),
                 ),
             if (showImage && _sendCopy != null)
               ListenableBuilder(
