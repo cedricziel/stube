@@ -482,12 +482,12 @@ void main() {
       expect(launched, isEmpty);
     });
 
-    testWidgets('app_address_without_a_native_package_stays_in_review', (
+    testWidgets('app_address_without_a_native_package_offers_browser', (
       tester,
     ) async {
       await open(tester, nativeModules: const {});
       await submitPhotosAddress(tester);
-      expect(find.textContaining('Check Settings → Modules'), findsOneWidget);
+      expect(find.text('Open in browser'), findsOneWidget);
       expect(server.libraryReads(), 0);
       expect(launched, isEmpty);
     });

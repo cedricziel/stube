@@ -529,7 +529,7 @@ On iOS, in a build associated with the signed-in server's own domain, General SH
 
 ### Requirement: A reviewed app address opens its tab
 
-On the existing Open a link screen, Hub SHALL also accept the exact address shown in Modules for a running Web tab or a native destination on the active server. This action SHALL only select that tab, preserving its current page. Files object links still require manifest and lookup checks.
+On the existing Open a link screen, Hub SHALL also accept the exact address shown in Modules for an enabled destination on the active server. This action SHALL only select that tab, preserving its current page. Files object links still require manifest and lookup checks.
 
 #### Scenario: Native apps without Files
 
@@ -540,7 +540,7 @@ On the existing Open a link screen, Hub SHALL also accept the exact address show
 #### Scenario: An app address arrives
 
 - **WHEN** a person pastes an app address or receives it for review from another app
-- **THEN** only choosing Open selects the running tab, without requesting an object, pushing a route or launching a browser
+- **THEN** only choosing Open selects the matching tab, without requesting an object, pushing a route or launching a browser
 
 #### Scenario: First visit to a native app
 
@@ -549,9 +549,15 @@ On the existing Open a link screen, Hub SHALL also accept the exact address show
 - **AND** a denial SHALL show the normal access message without reading library data or launching a browser
 - **AND** if the server is incompatible, Hub SHALL show the normal browser landing without launching it
 
-#### Scenario: An address does not match a hosted tab
+#### Scenario: A reviewed app address has a browser tab
 
-- **WHEN** the server or household changed, the app is unavailable or browser-only, or the address contains credentials, a query, a fragment or a path alias
+- **WHEN** a person chooses Open on the exact Modules address of a browser-only destination
+- **THEN** Hub SHALL show that app’s existing browser landing and wait for an explicit Open in browser action
+- **AND** only that action SHALL send the canonical module URL to the platform browser, without credentials or a household token
+
+#### Scenario: An address does not match a tab
+
+- **WHEN** the server or household changed, the app is unavailable or has no tab, or the address contains credentials, a query, a fragment or a path alias
 - **THEN** the app address selects nothing and opens no browser
 
 ### Requirement: A pasted Files link opens in Files
