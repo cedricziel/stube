@@ -54,9 +54,6 @@ final class FakeFilesLinks implements FilesLinks {
   /// Every read, as `node:<id>` or `children:<id>`.
   final List<String> reads = [];
 
-  /// The `expectedParent` of every node read, in order.
-  final List<String?> expectedParents = [];
-
   /// Answers handed out first, before the server's own logic (and not stored).
   final List<LinkResponse> script = [];
 
@@ -74,6 +71,9 @@ final class FakeFilesLinks implements FilesLinks {
 
   final Set<String> nodeForbidden = {};
   final Set<String> nodeFails = {};
+
+  /// Nodes whose read answers no parent.
+  final Set<String> noParent = {};
   bool childrenForbidden = false;
   bool childrenFail = false;
 
@@ -155,9 +155,8 @@ final class FakeFilesLinks implements FilesLinks {
   }
 
   @override
-  Future<LinkedNode?> node(String id, {String? expectedParent}) async {
+  Future<LinkedNode?> node(String id) async {
     reads.add('node:$id');
-    expectedParents.add(expectedParent);
     if (nodeForbidden.contains(id)) throw const RemoteAccessDenied();
     if (nodeFails.contains(id)) throw const RemoteFailure();
     final n = nodes[id];
@@ -168,6 +167,7 @@ final class FakeFilesLinks implements FilesLinks {
       name: n.name,
       isFolder: id.startsWith('stube:files:folder:'),
       blake3: n.blake3,
+      parent: noParent.contains(id) ? null : n.parent,
     );
   }
 
@@ -195,6 +195,7 @@ final class FakeFilesLinks implements FilesLinks {
             name: e.value.name,
             isFolder: e.key.startsWith('stube:files:folder:'),
             blake3: e.value.blake3,
+            parent: e.value.parent,
           ),
     ];
     final page = cursor == null ? 1 : int.parse(cursor);

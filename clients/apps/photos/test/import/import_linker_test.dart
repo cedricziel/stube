@@ -175,13 +175,71 @@ void main() {
       expect(server.reads, ['node:$existing']);
     });
 
-    test('the_existing_file_is_read_for_the_folder_the_create_asked', () async {
-      final existing = server.addFile('IMG_i1.jpg', blake3: hash);
+    test('same_blake3_moved_out_of_the_folder_holds_the_item', () async {
+      final elsewhere = server.addFolder('Elsewhere');
+      // The name is taken in the landing folder by a node that has since moved.
+      server.script.add(const LinkConflict('stube:files:file:moved'));
+      server.nodes['stube:files:file:moved'] = (
+        name: 'IMG_i1.jpg',
+        blake3: hash,
+        parent: elsewhere,
+      );
 
-      await linker.link('i1');
+      final outcome = await linker.link('i1');
 
-      expect(server.reads, ['node:$existing']);
-      expect(server.expectedParents, [FakeFilesLinks.landing]);
+      expect(outcome.result, LinkResult.held);
+      expect(outcome.reason, 'existing_unreadable');
+      final r = await row();
+      expect(r.state, 'held');
+      expect(r.fileId, isNull);
+      expect(server.sent, hasLength(1), reason: 'no rename, no second create');
+      expect(server.reads, ['node:stube:files:file:moved']);
+    });
+
+    test('same_blake3_with_no_parent_holds_the_item', () async {
+      server.script.add(const LinkConflict('stube:files:file:orphan'));
+      server.nodes['stube:files:file:orphan'] = (
+        name: 'IMG_i1.jpg',
+        blake3: hash,
+        parent: FakeFilesLinks.landing,
+      );
+      server.noParent.add('stube:files:file:orphan');
+
+      final outcome = await linker.link('i1');
+
+      expect(outcome.result, LinkResult.held);
+      expect(outcome.reason, 'existing_unreadable');
+      expect((await row()).state, 'held');
+      expect(server.sent, hasLength(1));
+    });
+
+    test('other_blake3_moved_out_still_takes_the_rename', () async {
+      server.script.add(const LinkConflict('stube:files:file:moved'));
+      server.nodes['stube:files:file:moved'] = (
+        name: 'IMG_i1.jpg',
+        blake3: 'f' * 64,
+        parent: server.addFolder('Elsewhere'),
+      );
+
+      final outcome = await linker.link('i1');
+
+      expect(outcome.result, LinkResult.linked);
+      expect(server.sent.last.body['on_conflict'], 'rename');
+    });
+
+    test('absent_blake3_without_parent_still_takes_the_rename', () async {
+      server.script.add(const LinkConflict('stube:files:file:bare'));
+      server.nodes['stube:files:file:bare'] = (
+        name: 'IMG_i1.jpg',
+        blake3: null,
+        parent: FakeFilesLinks.landing,
+      );
+      server.noParent.add('stube:files:file:bare');
+
+      final outcome = await linker.link('i1');
+
+      expect(outcome.result, LinkResult.linked);
+      expect(server.sent.last.body['on_conflict'], 'rename');
     });
 
     test('name_conflict_other_content_renames_under_a_new_key', () async {
@@ -491,8 +549,7 @@ final class _Racing implements FilesLinks {
   }
 
   @override
-  Future<LinkedNode?> node(String id, {String? expectedParent}) =>
-      _inner.node(id, expectedParent: expectedParent);
+  Future<LinkedNode?> node(String id) => _inner.node(id);
 
   @override
   Future<ChildrenPage> children(String folderId, {String? cursor}) =>
@@ -516,8 +573,7 @@ final class _LoseSecond implements FilesLinks {
   }
 
   @override
-  Future<LinkedNode?> node(String id, {String? expectedParent}) =>
-      _inner.node(id, expectedParent: expectedParent);
+  Future<LinkedNode?> node(String id) => _inner.node(id);
 
   @override
   Future<ChildrenPage> children(String folderId, {String? cursor}) =>

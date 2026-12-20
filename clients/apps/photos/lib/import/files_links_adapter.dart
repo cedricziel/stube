@@ -50,10 +50,9 @@ final _key = RegExp(r'^[\x21\x23-\x5B\x5D-\x7E]{1,128}$');
 /// the exact `409 files:name-conflict` that names what holds the name. Every
 /// other answer or fault is a [LinkRejected] that says what it was and nothing
 /// of what the server wrote. A listing that cannot be read to its end is
-/// [ChildrenPage.truncated], never an empty one. A node read with an
-/// `expectedParent` is returned only while its visible parent is that folder; a
-/// node moved out since, or answered without a parent, is
-/// [RemoteAccessDenied], never a node to link to.
+/// [ChildrenPage.truncated], never an empty one. A node says where it sits
+/// ([LinkedNode.parent], null when the answer says none); the adapter keeps no
+/// state about conflicts and judges no parent, the caller does.
 final class SdkFilesLinks implements FilesLinks {
   /// The adapter for one run of [session]'s account.
   ///
@@ -183,21 +182,12 @@ final class SdkFilesLinks implements FilesLinks {
   }
 
   @override
-  Future<LinkedNode?> node(String id, {String? expectedParent}) async {
+  Future<LinkedNode?> node(String id) async {
     if (!_nodeId.hasMatch(id)) {
       throw const RemoteFailure(kind: RemoteFailureKind.invalidInput);
     }
     try {
-      final node = await _run(() => _files.getNode(id));
-      // The caller says where the node must sit (the folder its own create
-      // asked for): one moved out since, or whose answer says no parent, is not
-      // the node it meant. A wait would only replay the stored 409 (same key),
-      // so the person is asked. The folder is the caller's, per call: the
-      // adapter holds no state about conflicts.
-      if (expectedParent != null && node.parent != expectedParent) {
-        throw const RemoteAccessDenied();
-      }
-      return _nodeOf(node);
+      return _nodeOf(await _run(() => _files.getNode(id)));
     } on StubeProblem catch (problem) {
       if (problem.status == 404 && problem.type == _notFound) return null;
       throw _readFailure(problem);
@@ -236,6 +226,7 @@ final class SdkFilesLinks implements FilesLinks {
       name: node.name,
       isFolder: node.kind == 'folder',
       blake3: hash != null && _hash.hasMatch(hash) ? hash : null,
+      parent: node.parent,
     );
   }
 

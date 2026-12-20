@@ -332,13 +332,18 @@ final class _Run {
     if (gone != null) return gone;
     final LinkedNode? node;
     try {
-      node = await files.node(conflict.existing, expectedParent: folder);
+      node = await files.node(conflict.existing);
     } on RemoteAccessDenied {
       return _hold('existing_unreadable');
     } on RemoteFailure {
       return _retry('unavailable');
     }
     if (node != null && !node.isFolder && node.blake3 == blake3) {
+      // The bytes are the item's, but the name was taken in the folder this
+      // create asked for: a file that sits anywhere else, or whose parent the
+      // answer does not say, is not that file, and the same key would only
+      // replay this 409. The person decides.
+      if (node.parent != folder) return _hold('existing_unreadable');
       return _linked(node.id, existing: true);
     }
     return _renameOrHold();
@@ -494,9 +499,9 @@ final class _GatedFiles implements FilesLinks {
   }) => _files.createFile(request, idempotencyKey: idempotencyKey);
 
   @override
-  Future<LinkedNode?> node(String id, {String? expectedParent}) async {
+  Future<LinkedNode?> node(String id) async {
     await _gate();
-    return _files.node(id, expectedParent: expectedParent);
+    return _files.node(id);
   }
 
   @override

@@ -4,16 +4,15 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:photos/import/files_links.dart';
 import 'package:photos/import/files_links_adapter.dart';
 import 'package:photos/import/import_linker.dart';
-import 'package:photos/import/remote_access.dart';
 
 import 'files_links_support.dart';
-import 'landing_files_support.dart' show thrownBy;
 import 'links_wire_support.dart';
+import 'support.dart' show ada, batch, t0;
 
-// One adapter is shared by every operation of a run. Each operation names the
-// folder its own create asked for, so a 409 of one batch never speaks for the
-// 409 of another: the node a held read brings back is judged by the folder of
-// the operation that read it.
+// One adapter is shared by every operation of a run. The adapter keeps no
+// state about conflicts: a node says where it sits and the operation that read
+// it judges that against the folder of its own create, so a 409 of one
+// operation never speaks for the 409 of another.
 void main() {
   late Links t;
   late String folderB;
@@ -29,7 +28,8 @@ void main() {
       r.method == 'GET' && r.path.contains('/nodes/');
 
   // Operation B, by hand on the shared adapter: its own create for folder B is
-  // answered 409 naming [x], then it reads [x] the way the linker does.
+  // answered 409 naming [x], then it reads [x] and judges where it sits by its
+  // own folder, as the linker does. B holds only if [x] sits in B.
   Future<LinkedNode?> operationB(String x) async {
     final response = await shared.createFile(
       CreateFileRequest(
@@ -42,7 +42,8 @@ void main() {
       idempotencyKey: 'key-b',
     );
     expect((response as LinkConflict).existing, x);
-    return shared.node(x, expectedParent: folderB);
+    final node = await shared.node(x);
+    return node!.parent == folderB && node.blake3 == contentHash ? node : null;
   }
 
   // Runs A (the real linker, landing folder A, over the shared adapter) and B
@@ -111,54 +112,77 @@ void main() {
     });
   });
 
-  group('the folder is the caller\'s, per call', () {
-    test('the same node answers each caller by its own folder', () async {
-      final x = t.wire.addFile('IMG_i1.jpg', blake3: contentHash);
-      t.wire.move(x, folderB);
-      final adapter = t.adapter();
+  group('the adapter keeps no conflict state', () {
+    test(
+      'after two conflicts for one node, a read says where it sits',
+      () async {
+        final x = t.wire.addFile('IMG_i1.jpg', blake3: contentHash);
+        final adapter = t.adapter();
+        await adapter.createFile(t.request(), idempotencyKey: 'k-a');
+        t.wire.move(x, folderB);
+        await adapter.createFile(
+          CreateFileRequest(
+            parent: folderB,
+            name: 'IMG_i1.jpg',
+            blob: contentHash,
+            mediaType: 'image/jpeg',
+            onConflict: OnConflict.fail,
+          ),
+          idempotencyKey: 'k-b',
+        );
 
-      final inB = await adapter.node(x, expectedParent: folderB);
-      final inA = await thrownBy(
-        adapter.node(x, expectedParent: t.wire.landing),
-      );
-      final again = await adapter.node(x, expectedParent: folderB);
+        expect((await adapter.node(x))!.parent, folderB);
+        t.wire.move(x, t.wire.landing);
+        expect((await adapter.node(x))!.parent, t.wire.landing);
+      },
+    );
 
-      expect(inB!.id, x);
-      expect(inA, isA<RemoteAccessDenied>());
-      expect(again!.id, x);
-    });
-
-    test('a file without a hash is judged by its folder too', () async {
-      final x = t.wire.addFile('IMG_i1.jpg', parent: folderB);
-
-      final adapter = t.adapter();
-
-      expect(
-        await thrownBy(adapter.node(x, expectedParent: t.wire.landing)),
-        isA<RemoteAccessDenied>(),
-      );
-      expect((await adapter.node(x, expectedParent: folderB))!.blake3, isNull);
-    });
-
-    test('no expected parent reads the node wherever it is', () async {
+    test('a node anywhere is read as it is', () async {
       final x = t.wire.addFile('x.jpg', blake3: contentHash, parent: folderB);
 
       final node = await t.adapter().node(x);
 
       expect(node!.id, x);
       expect(node.blake3, contentHash);
+      expect(node.parent, folderB);
     });
 
-    test('a 409 does not change what a later plain read says', () async {
+    test('B, once A is held, links the file as its own folder\'s', () async {
       final x = t.wire.addFile('IMG_i1.jpg', blake3: contentHash);
-      final adapter = t.adapter();
-      expect(
-        await adapter.createFile(t.request(), idempotencyKey: 'k-1'),
-        isA<LinkConflict>(),
-      );
+      final held = Completer<void>();
+      final gate = Completer<void>();
+      t.wire.onRequest = (r, nth) async {
+        if (!isNodeRead(r) || nth != 0) return;
+        held.complete();
+        await gate.future;
+      };
+      final a = t.linker(files: shared).link('i1');
+      await held.future;
       t.wire.move(x, folderB);
+      gate.complete();
+      final outcomeA = await a;
+      expect(outcomeA.reason, 'existing_unreadable');
 
-      expect((await adapter.node(x))!.id, x);
+      // The household's landing folder is now B (the person re-pointed it).
+      t.landingFiles.adopt(folderB, 'Landing B');
+      await batch(t.queue, id: 'b2');
+      await t.queue.recordLandingFolder(
+        owner: ada,
+        householdId: 'h1',
+        folderId: folderB,
+        name: 'Landing B',
+        now: t0,
+      );
+      await t.queue.useLandingFolder('b2', folderId: folderB, verifiedAt: t0);
+      await t.addItem('i2', name: 'IMG_i1.jpg', batchId: 'b2');
+
+      final outcomeB = await t.linker(files: shared).link('i2');
+
+      expect(outcomeB.result, LinkResult.linkedExisting);
+      expect(outcomeB.fileId, x);
+      expect((await t.row('i2')).state, 'done');
+      expect((await t.row('i1')).state, 'held');
+      expect(t.wire.created, isEmpty);
     });
   });
 }

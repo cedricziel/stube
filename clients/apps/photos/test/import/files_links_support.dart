@@ -90,11 +90,16 @@ final class Links {
   );
 
   /// An item of [data] in `linking`.
-  Future<void> addItem(String id, {List<int>? data, String? name}) async {
+  Future<void> addItem(
+    String id, {
+    List<int>? data,
+    String? name,
+    String batchId = 'b1',
+  }) async {
     final bytes = data ?? content;
     await queue.addItem(
       id: id,
-      batchId: 'b1',
+      batchId: batchId,
       part: 'single',
       stagedName: '$id.bin',
       displayName: name ?? 'IMG_$id.jpg',

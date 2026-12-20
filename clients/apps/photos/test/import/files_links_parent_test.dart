@@ -3,11 +3,9 @@ import 'dart:async';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:photos/import/files_links.dart';
 import 'package:photos/import/import_linker.dart';
-import 'package:photos/import/remote_access.dart';
 
 import 'files_links_support.dart';
 import 'files_wire_support.dart' show FilesWire, gid;
-import 'landing_files_support.dart' show thrownBy;
 import 'links_wire_support.dart';
 
 // A name that is taken: the file the 409 names is the item's only if it still
@@ -107,14 +105,54 @@ void main() {
       expect(t.wire.created, hasLength(1));
     });
 
-    test('moved out with other bytes is not told apart: held', () async {
-      final existing = t.wire.addFile('IMG_i1.jpg', blake3: 'f' * 64);
-      final elsewhere = t.wire.addFolder('Elsewhere');
-      t.wire.onRequest = (r, nth) {
-        if (isNodeRead(r)) t.wire.move(existing, elsewhere);
-      };
+    // A file that is never adopted is judged by its bytes only: where it sits
+    // does not matter (D5 rename or hold stays).
+    for (final (label, hash) in [
+      ('other bytes', 'f' * 64),
+      ('no hash', null),
+    ]) {
+      test('moved out with $label is renamed as before', () async {
+        final existing = t.wire.addFile('IMG_i1.jpg', blake3: hash);
+        final elsewhere = t.wire.addFolder('Elsewhere');
+        t.wire.onRequest = (r, nth) {
+          if (isNodeRead(r)) t.wire.move(existing, elsewhere);
+        };
+
+        final outcome = await t.linker().link('i1');
+
+        expect(outcome.result, LinkResult.linked);
+        expect(t.wire.created, hasLength(1));
+      });
+
+      test('with no parent and $label is renamed as before', () async {
+        final existing = t.wire.addFile('IMG_i1.jpg', blake3: hash);
+        answerParent(existing, omit: true);
+
+        final outcome = await t.linker().link('i1');
+
+        expect(outcome.result, LinkResult.linked);
+        expect(t.wire.created, hasLength(1));
+      });
+    }
+
+    test('whose read is forbidden holds the item', () async {
+      t.wire.addFile('IMG_i1.jpg', blake3: contentHash);
+      t.wire.answer = (r, nth) => isNodeRead(r)
+          ? FilesWire.problem(403, 'urn:stube:problem:forbidden')
+          : null;
 
       await expectNotTaken(await t.linker().link('i1'));
+    });
+
+    test('whose read is a 404 takes the rename as before', () async {
+      t.wire.addFile('IMG_i1.jpg', blake3: contentHash);
+      t.wire.answer = (r, nth) => isNodeRead(r)
+          ? FilesWire.problem(404, 'urn:stube:problem:not-found')
+          : null;
+
+      final outcome = await t.linker().link('i1');
+
+      expect(outcome.result, LinkResult.linked);
     });
 
     group('is checked against the exact id of the folder asked for', () {
@@ -160,20 +198,34 @@ void main() {
   });
 
   group('the adapter, read directly', () {
-    test('a moved file is denied, not reported gone', () async {
+    test('a moved file says where it sits, and is not judged', () async {
       final existing = t.wire.addFile('IMG_i1.jpg', blake3: contentHash);
+      final elsewhere = t.wire.addFolder('Elsewhere');
       final adapter = t.adapter();
-      final response = await adapter.createFile(
-        t.request(),
-        idempotencyKey: 'k-1',
-      );
-      expect(response, isA<LinkConflict>());
-      t.wire.move(existing, t.wire.addFolder('Elsewhere'));
-
       expect(
-        await thrownBy(adapter.node(existing, expectedParent: t.wire.landing)),
-        isA<RemoteAccessDenied>(),
+        await adapter.createFile(t.request(), idempotencyKey: 'k-1'),
+        isA<LinkConflict>(),
       );
+      t.wire.move(existing, elsewhere);
+
+      final node = await adapter.node(existing);
+
+      expect(node!.parent, elsewhere);
+      expect(node.blake3, contentHash);
+    });
+
+    test('a node with no parent member says none', () async {
+      final existing = t.wire.addFile('IMG_i1.jpg', blake3: contentHash);
+      answerParent(existing, omit: true);
+
+      expect((await t.adapter().node(existing))!.parent, isNull);
+    });
+
+    test('a node with a parent says it, exactly as answered', () async {
+      final existing = t.wire.addFile('IMG_i1.jpg', blake3: contentHash);
+      answerParent(existing, parent: 'Not-A-Global-Id');
+
+      expect((await t.adapter().node(existing))!.parent, 'Not-A-Global-Id');
     });
 
     test('a node nobody asked a conflict about is read as it is', () async {
@@ -223,8 +275,30 @@ void main() {
         expect(page.truncated, isFalse);
         expect([for (final n in page.nodes) n.id], contains(inLanding));
         expect([for (final n in page.nodes) n.id], isNot(contains(existing)));
+        expect(
+          [for (final n in page.nodes) n.parent],
+          everyElement(t.wire.landing),
+          reason: 'a listing item carries the parent the listing gives it',
+        );
       },
     );
+
+    test('a same-hash file in a listing is adopted without a parent', () async {
+      final existing = t.wire.addFile('Elsewhere.jpg', blake3: contentHash);
+      t.wire.answer = (r, nth) {
+        if (r.method == 'POST') return FilesWire422.reused;
+        if (!r.path.endsWith('/children')) return null;
+        return FilesWire.json(200, {
+          'items': [t.wire.nodeBody(existing)..remove('parent')],
+          'next_cursor': null,
+        });
+      };
+
+      final outcome = await t.linker().link('i1');
+
+      expect(outcome.result, LinkResult.linkedExisting);
+      expect(outcome.fileId, existing);
+    });
   });
 
   group('the run ends between the 409 and the node read', () {
@@ -279,8 +353,7 @@ final class _After implements FilesLinks {
   }
 
   @override
-  Future<LinkedNode?> node(String id, {String? expectedParent}) =>
-      _files.node(id, expectedParent: expectedParent);
+  Future<LinkedNode?> node(String id) => _files.node(id);
 
   @override
   Future<ChildrenPage> children(String folderId, {String? cursor}) =>
