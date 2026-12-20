@@ -49,7 +49,7 @@ void main() {
       position.pixels + tester.getTopLeft(tile(39)).dy - top + 20,
     );
     await tester.pumpAndSettle();
-    for (final width in [600.0, 840.0, 390.0]) {
+    for (final width in [560.0, 390.0, 600.0, 800.0, 840.0, 390.0]) {
       await resize(width);
       expect(tile(39), findsOneWidget);
       expect(tester.getTopLeft(tile(39)).dy, closeTo(top - 20, 1));
