@@ -352,6 +352,33 @@ final class BackupLedger {
         ifGeneration: ifGeneration,
       );
 
+  /// Puts a row back to `pending` for the pass that hashed it, and only for it: when the row is
+  /// still `hashing` with [ifGeneration] (its modification, hash and size) the fresh hash and
+  /// size are dropped and the answer is true; a row that is absent, in any other state or of
+  /// another generation (another writer's, an upload that took it, a scan that replaced it)
+  /// is left exactly as it is and the answer is false.
+  Future<bool> releaseIfHashing(
+    AssetKey key, {
+    required AssetGeneration ifGeneration,
+  }) => _tx(() async {
+    final row = await _byKey(key).getSingleOrNull();
+    if (row == null ||
+        row.status != 'hashing' ||
+        row.generation != ifGeneration) {
+      return false;
+    }
+    await _update(
+      key,
+      const AssetsCompanion(
+        status: Value('pending'),
+        blake3: Value(null),
+        size: Value(null),
+        retryNotBefore: Value(null),
+      ),
+    );
+    return true;
+  });
+
   /// Stores the fresh hash and size of the content read while `hashing`.
   ///
   /// A stored upload stays only when it belongs to exactly this content;
@@ -381,8 +408,22 @@ final class BackupLedger {
   });
 
   /// `hashing` to `uploading`; the content must have been hashed.
-  Future<void> markUploading(AssetKey key) =>
-      _transition(key, 'uploading', const AssetsCompanion());
+  ///
+  /// With [ifGeneration] only for that generation of the row, else [LedgerRowReplaced]. With
+  /// [ifFolder] only while the device still has that folder, checked in the same transaction
+  /// after the row's own guards, else [LedgerFolderChanged] and nothing is written (a continued
+  /// backup's handover that outlived a rebinding of the device).
+  Future<void> markUploading(
+    AssetKey key, {
+    AssetGeneration? ifGeneration,
+    String? ifFolder,
+  }) => _transition(
+    key,
+    'uploading',
+    const AssetsCompanion(),
+    ifGeneration: ifGeneration,
+    ifFolder: ifFolder,
+  );
 
   /// `hashing` (the server already has the content) or `uploading` to
   /// `linking`.
@@ -443,11 +484,9 @@ final class BackupLedger {
     required String fileId,
     required String fileName,
   }) => _tx(() async {
-    final device = await (_db.select(
-      _db.devices,
-    )..where((d) => d.id.equals(key.deviceId))).getSingleOrNull();
-    if (device == null) throw const LedgerUnknownDevice();
-    if (device.rootFolderId != folderId) return AdoptOutcome.folderNotBound;
+    if (!await _folderIsBound(key.deviceId, folderId)) {
+      return AdoptOutcome.folderNotBound;
+    }
     final modified = modifiedAt.toUtc().millisecondsSinceEpoch;
     final row = await _byKey(key).getSingleOrNull();
     if (row == null) {
@@ -478,25 +517,79 @@ final class BackupLedger {
     }
     await _update(
       key,
-      AssetsCompanion(
-        status: const Value('done'),
-        blake3: Value(blake3),
-        size: Value(size),
-        fileId: Value(fileId),
-        fileName: Value(fileName),
-        fileBlake3: Value(blake3),
-        fileSize: Value(size),
-        uploadUrl: const Value(null),
-        idemKey: const Value(null),
-        uploadBlake3: const Value(null),
-        uploadSize: const Value(null),
-        attempts: const Value(0),
-        lastProblem: const Value(null),
-        retryNotBefore: const Value(null),
+      _adopted(blake3: blake3, size: size, fileId: fileId, fileName: fileName),
+    );
+    return AdoptOutcome.adopted;
+  });
+
+  /// The same for a resource the pass has just read: the row is `hashing` with the fresh hash of
+  /// [ifGeneration] (its modification, hash and size), still has no Files link, and becomes
+  /// `done` linked to [fileId] named [fileName] with that hash and size as the evidence, in one
+  /// transaction and with the same guards as [adoptContinuedFile]. A row of another generation,
+  /// in another state, with a link of its own or absent is [AdoptOutcome.kept], untouched
+  /// (it is not this caller's any more); a device that no longer has [folderId] is
+  /// [AdoptOutcome.folderNotBound], nothing written.
+  Future<AdoptOutcome> adoptHashedFile(
+    AssetKey key, {
+    required String folderId,
+    required AssetGeneration ifGeneration,
+    required String fileId,
+    required String fileName,
+  }) => _tx(() async {
+    if (!await _folderIsBound(key.deviceId, folderId)) {
+      return AdoptOutcome.folderNotBound;
+    }
+    final row = await _byKey(key).getSingleOrNull();
+    if (row == null ||
+        row.status != 'hashing' ||
+        row.fileId != null ||
+        row.generation != ifGeneration) {
+      return AdoptOutcome.kept;
+    }
+    await _update(
+      key,
+      _adopted(
+        blake3: ifGeneration.blake3,
+        size: ifGeneration.size,
+        fileId: fileId,
+        fileName: fileName,
       ),
     );
     return AdoptOutcome.adopted;
   });
+
+  /// Whether the device has [folderId] as its folder; an unknown device is [LedgerUnknownDevice].
+  Future<bool> _folderIsBound(String deviceId, String folderId) async {
+    final device = await (_db.select(
+      _db.devices,
+    )..where((d) => d.id.equals(deviceId))).getSingleOrNull();
+    if (device == null) throw const LedgerUnknownDevice();
+    return device.rootFolderId == folderId;
+  }
+
+  // What an adopted row is: done, with the link and its content as the evidence, and nothing
+  // left of an upload, an attempt or a problem.
+  AssetsCompanion _adopted({
+    required String blake3,
+    required int size,
+    required String fileId,
+    required String fileName,
+  }) => AssetsCompanion(
+    status: const Value('done'),
+    blake3: Value(blake3),
+    size: Value(size),
+    fileId: Value(fileId),
+    fileName: Value(fileName),
+    fileBlake3: Value(blake3),
+    fileSize: Value(size),
+    uploadUrl: const Value(null),
+    idemKey: const Value(null),
+    uploadBlake3: const Value(null),
+    uploadSize: const Value(null),
+    attempts: const Value(0),
+    lastProblem: const Value(null),
+    retryNotBefore: const Value(null),
+  );
 
   /// `hashing` to `done` for a resource whose fresh hash equals the content its
   /// Files link already holds (a metadata-only change, or an unchanged resource
@@ -886,6 +979,7 @@ final class BackupLedger {
     String to,
     AssetsCompanion values, {
     AssetGeneration? ifGeneration,
+    String? ifFolder,
   }) => _tx(() async {
     final row = await _require(key);
     _requireGeneration(row, ifGeneration);
@@ -893,6 +987,9 @@ final class BackupLedger {
     if (!(_allowed[row.status]?.contains(to) ?? false) ||
         (needsHash && (row.blake3 == null || row.size == null))) {
       throw LedgerInvalidTransition(from: row.status, to: to);
+    }
+    if (ifFolder != null && !await _folderIsBound(key.deviceId, ifFolder)) {
+      throw const LedgerFolderChanged();
     }
     // Done records which content the Files link holds.
     final linked = to == 'done'
