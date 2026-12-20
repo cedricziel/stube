@@ -758,6 +758,211 @@ void main() {
     });
   });
 
+  // The deadline of an add gates the dispatch, once and last, and only the dispatch.
+  group('the add with a deadline', () {
+    final assets = [_asset(1), _asset(2)];
+    String bodyOf(List<String> ids) =>
+        jsonEncode({'assets': ids}).replaceAll(' ', '');
+
+    http.Response added(List<String> ids) =>
+        _json({'added': ids, 'skipped': <Object?>[]});
+
+    // What the call gave, or what it threw.
+    Future<Object?> outcome(Future<Object?> call) async {
+      try {
+        return await call;
+      } on Object catch (e) {
+        return e;
+      }
+    }
+
+    PhotosAlbumsClient over(
+      Future<http.Response> Function(http.Request) call,
+    ) => PhotosAlbumsClient.forSession(
+      session,
+      httpClient: MockClient((request) async {
+        seen.add(request);
+        return call(request);
+      }),
+      isCurrent: () => current,
+      onAuthenticationFailure: (_) async => authFailures++,
+    );
+
+    test('past the deadline nothing is sent', () async {
+      final result = await thrown(
+        client().addAssets(
+          _albumId,
+          assets,
+          idempotencyKey: _key,
+          pastDeadline: () => true,
+        ),
+      );
+
+      expect(result, isA<RequestPastDeadline>());
+      expect(seen, isEmpty);
+    });
+
+    test('in time it is the same one request, under the same key', () async {
+      answer = (_) => added(assets);
+
+      final result = await client().addAssets(
+        _albumId,
+        assets,
+        idempotencyKey: _key,
+        pastDeadline: () => false,
+      );
+
+      expect(result.added, assets.toSet());
+      expect(seen, hasLength(1));
+      expect(seen.single.headers['idempotency-key'], '"$_key"');
+      expect(utf8.decode(seen.single.bodyBytes), bodyOf(assets));
+    });
+
+    test('the deadline is asked once, right before the transport', () async {
+      final order = <String>[];
+      final c = over((request) async {
+        order.add('sent');
+        return added(assets);
+      });
+
+      await c.addAssets(
+        _albumId,
+        assets,
+        idempotencyKey: _key,
+        pastDeadline: () {
+          order.add('asked');
+          return false;
+        },
+      );
+
+      expect(order, ['asked', 'sent']);
+    });
+
+    test('the answer of a request sent in time counts, however late', () async {
+      var pastNow = false;
+      final c = over((request) async {
+        pastNow = true;
+        return added(assets);
+      });
+
+      final result = await c.addAssets(
+        _albumId,
+        assets,
+        idempotencyKey: _key,
+        pastDeadline: () => pastNow,
+      );
+
+      expect(pastNow, isTrue);
+      expect(result.added, assets.toSet());
+      expect(seen, hasLength(1));
+    });
+
+    test(
+      'a deadline that cannot be read sends nothing, and says nothing',
+      () async {
+        final result = await thrown(
+          client().addAssets(
+            _albumId,
+            assets,
+            idempotencyKey: _key,
+            pastDeadline: () => throw StateError(_secret),
+          ),
+        );
+
+        expect(result, isA<http.ClientException>());
+        expect('$result', isNot(contains(_secret)));
+        expect(seen, isEmpty);
+      },
+    );
+
+    test('overlapping adds keep each its own deadline', () async {
+      for (final pastFirst in [true, false]) {
+        seen.clear();
+        final release = Completer<void>();
+        final c = over((request) async {
+          await release.future;
+          return added(
+            ((jsonDecode(request.body) as Map)['assets'] as List)
+                .cast<String>(),
+          );
+        });
+
+        final first = outcome(
+          c.addAssets(
+            _albumId,
+            [_asset(1)],
+            idempotencyKey: 'k-1',
+            pastDeadline: () => pastFirst,
+          ),
+        );
+        final second = outcome(
+          c.addAssets(
+            _albumId,
+            [_asset(2)],
+            idempotencyKey: 'k-2',
+            pastDeadline: () => !pastFirst,
+          ),
+        );
+        await Future<void>.delayed(Duration.zero);
+        release.complete();
+        final results = await Future.wait([first, second]);
+
+        expect(
+          results[pastFirst ? 0 : 1],
+          isA<RequestPastDeadline>(),
+          reason: 'the one past its deadline is held back',
+        );
+        expect(
+          results[pastFirst ? 1 : 0],
+          isA<AlbumAssetsAdded>(),
+          reason: 'the other one is not touched by it',
+        );
+        expect(seen, hasLength(1));
+        expect(
+          seen.single.headers['idempotency-key'],
+          pastFirst ? '"k-2"' : '"k-1"',
+        );
+      }
+    });
+
+    test('a call without a deadline is not given the last one', () async {
+      answer = (_) => added(assets);
+      final c = client();
+      await thrown(
+        c.addAssets(
+          _albumId,
+          assets,
+          idempotencyKey: _key,
+          pastDeadline: () => true,
+        ),
+      );
+
+      final result = await c.addAssets(_albumId, assets, idempotencyKey: _key);
+
+      expect(result.added, assets.toSet());
+      expect(seen, hasLength(1));
+      expect(RequestDeadline.current, isNull);
+    });
+
+    test(
+      'the deadline is the request\'s own, read from the zone of the call',
+      () {
+        bool past() => false;
+        expect(RequestDeadline.current, isNull);
+        RequestDeadline.run(past, () {
+          expect(RequestDeadline.current, same(past));
+          RequestDeadline.checkBeforeSend(RequestDeadline.current);
+        });
+        expect(RequestDeadline.current, isNull);
+        expect(
+          () => RequestDeadline.checkBeforeSend(() => true),
+          throwsA(isA<RequestPastDeadline>()),
+        );
+        RequestDeadline.checkBeforeSend(null);
+      },
+    );
+  });
+
   group('a 401', () {
     http.Response goodRefresh() => _json({
       'access_token': 'fresh-token',

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:http/http.dart' as http;
@@ -24,6 +25,52 @@ final _bearerHeader = RegExp(r'^Bearer [\x21-\x7e]+$');
 const _albumsPath = '/api/photos/v1/albums';
 const _maxPageSize = 200;
 const _maxAssets = 500;
+
+/// A request that was not sent because the deadline its caller gave it had passed when it
+/// was about to leave. Nothing reached the server.
+final class RequestPastDeadline implements Exception {
+  /// The request was held back.
+  const RequestPastDeadline();
+
+  @override
+  String toString() => 'RequestPastDeadline';
+}
+
+/// The deadline of the one request a call is sending, carried to the transport that sends it.
+///
+/// It is request-local: it lives in the zone of the call that set it ([run]), not on any
+/// client, guard or transport, so overlapping calls with different deadlines never see each
+/// other's. A transport that reads [current] decides whether the request may still leave
+/// with [isPast], once, with no await between that look and the send; a deadline that cannot
+/// be read is the transport's own failure, and nothing is sent. It gates the dispatch only:
+/// the answer of a request that was sent in time is never discarded for being late.
+abstract final class RequestDeadline {
+  static const Symbol _key = #stubeRequestDeadline;
+
+  /// Runs [body] with [pastDeadline] as the deadline of every request it sends.
+  static T run<T>(bool Function() pastDeadline, T Function() body) =>
+      Zone.current.fork(zoneValues: {_key: pastDeadline}).run(body);
+
+  /// The deadline of the request being sent from here, or null when it has none.
+  static bool Function()? get current {
+    final value = Zone.current[_key];
+    return value is bool Function() ? value : null;
+  }
+
+  /// Whether the request being sent from here is past its deadline now. Throws
+  /// [http.ClientException] when the deadline cannot be read (nothing is sent), and
+  /// [RequestPastDeadline] when it has passed. [deadline] is what [current] answered.
+  static void checkBeforeSend(bool Function()? deadline) {
+    if (deadline == null) return;
+    final bool past;
+    try {
+      past = deadline();
+    } on Object {
+      throw http.ClientException('the deadline could not be read');
+    }
+    if (past) throw const RequestPastDeadline();
+  }
+}
 
 /// An answer of the Photos album routes that is not what `stube-photos` documents: a body
 /// that is not JSON or not the documented shape, a status other than `200`, a page whose
@@ -178,10 +225,16 @@ final class PhotosAlbumsClient {
   /// duplicate) of the album [albumId] (global), under [idempotencyKey] (1 to 128 visible
   /// ASCII characters without a quote or backslash), sent once. The same arguments give the
   /// same bytes and the same key, so a replay can never meet `422 idempotency-key-reused`.
+  ///
+  /// With [pastDeadline] the request leaves only while it says `false`, asked once, last,
+  /// with no await between the question and the send (see [RequestDeadline]): past it,
+  /// nothing is sent and [RequestPastDeadline] is thrown. A request sent in time keeps its
+  /// answer, however late.
   Future<AlbumAssetsAdded> addAssets(
     String albumId,
     List<String> assetIds, {
     required String idempotencyKey,
+    bool Function()? pastDeadline,
   }) async {
     // The caller's list is theirs to change once this call is made: the one snapshot below
     // is validated, serialized and checked against the answer.
@@ -204,7 +257,7 @@ final class PhotosAlbumsClient {
     }
     _ready();
     final bytes = utf8.encode(jsonEncode({'assets': asked}));
-    final response = await _client.send(
+    Future<http.Response> post() => _client.send(
       'POST',
       '$_albumsPath/${album.group(1)}/assets',
       headers: {
@@ -214,6 +267,9 @@ final class PhotosAlbumsClient {
       body: Stream.value(bytes),
       contentLength: bytes.length,
     );
+    final response = await (pastDeadline == null
+        ? post()
+        : RequestDeadline.run(pastDeadline, post));
     return _added(_ok(response), asked);
   }
 
@@ -349,6 +405,8 @@ final class _NeverAnonymous extends http.BaseClient {
     if (authorization == null || !_bearerHeader.hasMatch(authorization)) {
       throw http.ClientException('no credentials');
     }
+    // The last look before the transport: no await between it and the send.
+    RequestDeadline.checkBeforeSend(RequestDeadline.current);
     return _inner.send(request);
   }
 
