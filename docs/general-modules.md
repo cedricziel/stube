@@ -6,6 +6,10 @@ Stube Hub shows the apps your household has turned on. **Files** and **Photos** 
 
 The screens below are synthetic real-widget renders of the Hub UI. They use a fake account at `https://home.example.org` and synthetic modules, not a screenshot of a person's device or account.
 
+## Connect another app to the same server
+
+In **Settings**, tap **Copy server address** beside the address under your name. Paste it into the server field in Stube Photos or send it to someone setting up Hub. The address contains no sign-in details. Each person still needs to sign in.
+
 ## Use Files in Hub
 
 Choose the **Files** tab. Hub signs the page in for you, shows "Opening Files…" and then your household's files. Files uses Hub's colors, shows its messages as Hub notices and opens links to other sites in your browser. Opening a file from a folder shows it in Files, and Back returns to that folder. The Back button goes to the folder you came from before it leaves Hub, and switching to another tab keeps your place in Files.

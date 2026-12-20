@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:general/signed_in_page.dart';
 import 'package:material_ui/material_ui.dart';
@@ -52,6 +53,51 @@ void main() {
       ),
     ),
   );
+
+  List<MethodCall> clipboard(WidgetTester tester, {bool refuseFirst = false}) {
+    final calls = <MethodCall>[];
+    final messenger = tester.binding.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+      if (call.method.startsWith('Clipboard.')) {
+        calls.add(call);
+        if (refuseFirst && calls.length == 1) {
+          throw PlatformException(code: 'denied', message: 'private detail');
+        }
+      }
+      return null;
+    });
+    addTearDown(
+      () => messenger.setMockMethodCallHandler(SystemChannels.platform, null),
+    );
+    return calls;
+  }
+
+  testWidgets('copy_server_address_writes_only_the_displayed_origin', (
+    tester,
+  ) async {
+    final calls = clipboard(tester);
+    await pump(tester, phone.sessions(), (_, _) {});
+    expect(calls, isEmpty);
+    await tester.tap(find.byTooltip('Copy server address'));
+    await tester.pumpAndSettle();
+    expect(calls.single.method, 'Clipboard.setData');
+    expect(calls.single.arguments, {'text': 'https://home.example.org'});
+    expect(find.text('Server address copied'), findsOneWidget);
+  });
+
+  testWidgets('copy_server_address_handles_refusal_and_retry', (tester) async {
+    final calls = clipboard(tester, refuseFirst: true);
+    await pump(tester, phone.sessions(), (_, _) {});
+    await tester.tap(find.byTooltip('Copy server address'));
+    await tester.pumpAndSettle();
+    expect(find.text("Couldn't copy the server address."), findsOneWidget);
+    expect(find.textContaining('private detail'), findsNothing);
+    expect(find.text('https://home.example.org'), findsOneWidget);
+    await tester.tap(find.byTooltip('Copy server address'));
+    await tester.pumpAndSettle();
+    expect(calls, hasLength(2));
+    expect(find.text('Server address copied'), findsOneWidget);
+  });
 
   testWidgets('shows_account_and_server_without_ids', (tester) async {
     await pump(tester, phone.sessions(), (_, _) {});

@@ -1,3 +1,4 @@
+import 'package:flutter/services.dart' show Clipboard, ClipboardData;
 import 'package:material_ui/material_ui.dart';
 import 'package:stube_core/stube_core.dart';
 import 'package:stube_ui/stube_ui.dart';
@@ -48,6 +49,23 @@ class SignedInPage extends StatefulWidget {
 class _SignedInPageState extends State<SignedInPage> {
   bool _busy = false;
   String? _notice;
+
+  Future<void> _copyAddress(String address) async {
+    final session = widget.session;
+    var copied = false;
+    try {
+      await Clipboard.setData(ClipboardData(text: address));
+      copied = true;
+    } on Object {
+      // The platform may refuse clipboard access.
+    }
+    if (!mounted || _busy || widget.session != session) return;
+    showStubeToast(
+      ScaffoldMessenger.of(context),
+      copied ? 'Server address copied' : "Couldn't copy the server address.",
+      kind: copied ? StubeToastKind.success : StubeToastKind.error,
+    );
+  }
 
   Future<void> _signOut() async {
     if (_busy) return;
@@ -102,6 +120,7 @@ class _SignedInPageState extends State<SignedInPage> {
     final text = Theme.of(context).textTheme;
     final session = widget.session;
     final name = session.record.name?.trim() ?? '';
+    final address = canonicalOrigin(session.server.origin).toString();
     final serverName = session.server.info.name.trim();
     return Scaffold(
       body: StubeActionPage(
@@ -121,9 +140,15 @@ class _SignedInPageState extends State<SignedInPage> {
             ),
             SizedBox(height: tokens.space2),
             if (serverName.isNotEmpty) Text(serverName, style: text.bodyLarge),
-            Text(
-              canonicalOrigin(session.server.origin).toString(),
-              style: text.bodyMedium,
+            Row(
+              children: [
+                Expanded(child: Text(address, style: text.bodyMedium)),
+                IconButton(
+                  tooltip: 'Copy server address',
+                  onPressed: _busy ? null : () => _copyAddress(address),
+                  icon: const Icon(Icons.copy),
+                ),
+              ],
             ),
             if (widget.household case final household? when !_busy) ...<Widget>[
               SizedBox(height: tokens.space4),
