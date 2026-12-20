@@ -205,7 +205,7 @@ If the browser cannot open, the page says so. Choose **Try again** to repeat it.
 
 ## See every app
 
-Choose **Settings**, then **Modules**. The list shows every app your household has turned on, including apps that have no tab. This is where each app's version, how Hub runs it and its full address are. Choose **Open in Hub** on a Web or Native row to return to the running tab where you left it. Each row also has **Open in browser**, which uses your browser’s own sign-in. Choose Back to return to Settings.
+Choose **Settings**, then **Modules**. The list shows every app your household has turned on, including apps that have no tab. This is where each app's version, how Hub runs it and its full address are. Choose **Open in Hub** on a Web or Native row to return to the running tab where you left it. Tap the copy icon to copy the app’s web address. Anyone who follows it still needs their own access. Each row also has **Open in browser**, which uses your browser’s own sign-in. Choose Back to return to Settings.
 
 ![Settings → Modules with Open in Hub and Open in browser for Files (real widgets, synthetic data)](images/general-modules/modules.png)
 
@@ -241,11 +241,11 @@ Look for both `/oauth/app-callback/general` and `/app/*` under Hub’s entry in 
 
 ## Regenerate the sample renders
 
-From `clients/` on a Mac with Arial installed (set `GENERAL_SCREEN_EXPORT_FONT` to another TrueType font elsewhere). Run `flutter precache --material` if the Material Icons font is missing. The images are 393 × 852 logical pixels at 3×, light theme, 1× text scale. The app page and the list use the real Hub widgets with a synthetic server named “Home”.
+From `clients/apps/general/` on a Mac with Arial installed (set `GENERAL_SCREEN_EXPORT_FONT` to another TrueType font elsewhere). Run `flutter precache --material` if the Material Icons font is missing. The images are 393 × 852 logical pixels at 3×, light theme, 1× text scale. The app page and the list use the real Hub widgets with a synthetic server named “Home”.
 
 ```sh
 for screen in files-page modules upload-progress; do
-  GENERAL_SCREEN_EXPORT_DIR=../docs/images/general-modules \
-    flutter test apps/general/test/screen_export_test.dart --dart-define=GENERAL_SCREEN=$screen
+  GENERAL_SCREEN_EXPORT_DIR=../../../docs/images/general-modules \
+    flutter test test/screen_export_test.dart --dart-define=GENERAL_SCREEN=$screen
 done
 ```

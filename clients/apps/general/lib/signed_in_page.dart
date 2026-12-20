@@ -1,8 +1,9 @@
-import 'package:flutter/services.dart' show Clipboard, ClipboardData;
 import 'package:material_ui/material_ui.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:stube_core/stube_core.dart';
 import 'package:stube_ui/stube_ui.dart';
+
+import 'copy_address_button.dart';
 
 /// What General shows once an account is signed in, until its destinations arrive: who is signed
 /// in to which server, and Sign out after a confirmation that can be cancelled.
@@ -82,23 +83,6 @@ class _SignedInPageState extends State<SignedInPage> {
     });
   }
 
-  Future<void> _copyAddress(String address) async {
-    final session = widget.session;
-    var copied = false;
-    try {
-      await Clipboard.setData(ClipboardData(text: address));
-      copied = true;
-    } on Object {
-      // The platform may refuse clipboard access.
-    }
-    if (!mounted || _busy || widget.session != session) return;
-    showStubeToast(
-      ScaffoldMessenger.of(context),
-      copied ? 'Server address copied' : "Couldn't copy the server address.",
-      kind: copied ? StubeToastKind.success : StubeToastKind.error,
-    );
-  }
-
   Future<void> _signOut() async {
     if (_busy) return;
     final confirmed = await showDialog<bool>(
@@ -175,10 +159,10 @@ class _SignedInPageState extends State<SignedInPage> {
             Row(
               children: [
                 Expanded(child: Text(address, style: text.bodyMedium)),
-                IconButton(
-                  tooltip: 'Copy server address',
-                  onPressed: _busy ? null : () => _copyAddress(address),
-                  icon: const Icon(Icons.copy),
+                CopyAddressButton(
+                  key: ValueKey(widget.session),
+                  address: address,
+                  enabled: !_busy,
                 ),
                 Builder(
                   builder: (button) => IconButton(

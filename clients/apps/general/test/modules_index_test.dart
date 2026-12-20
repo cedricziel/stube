@@ -59,6 +59,51 @@ Finder _openButton(String module) =>
     find.bySemanticsLabel('Open $module in browser');
 
 void main() {
+  testWidgets('copy_module_address_retries_only_the_displayed_link', (
+    tester,
+  ) async {
+    final calls = <MethodCall>[];
+    final messenger = tester.binding.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+      if (call.method.startsWith('Clipboard.')) {
+        calls.add(call);
+        if (calls.length == 1) throw PlatformException(code: 'denied');
+      }
+      return null;
+    });
+    addTearDown(
+      () => messenger.setMockMethodCallHandler(SystemChannels.platform, null),
+    );
+    await _pump(
+      tester,
+      origin: Uri.parse(
+        'https://user:pass@home.example.org:8443/path?q=secret#fragment',
+      ),
+      modules: [
+        _module('music', name: 'Music'),
+        _module('files', name: 'Files'),
+      ],
+      launch: (_) async => fail('Copy must not open the browser'),
+    );
+    expect(calls, isEmpty);
+    final copy = find.byTooltip('Copy Music address');
+    await tester.tap(copy);
+    await tester.pumpAndSettle();
+    expect(find.text("Couldn't copy the app address."), findsOneWidget);
+    await tester.pump(const Duration(seconds: 10));
+    await tester.pumpAndSettle();
+    await tester.tap(copy);
+    await tester.pumpAndSettle();
+    expect(find.text('App address copied'), findsOneWidget);
+    expect(calls, hasLength(2));
+    for (final call in calls) {
+      expect(call.method, 'Clipboard.setData');
+      expect(call.arguments, {
+        'text': 'https://home.example.org:8443/app/music',
+      });
+    }
+  });
+
   testWidgets('index_lists_web_and_native_modules', (tester) async {
     await _pump(
       tester,
@@ -240,6 +285,7 @@ void main() {
     expect(find.text('Music'), findsNothing);
     expect(find.textContaining('/app/music'), findsNothing);
     expect(_openButton('Music'), findsNothing);
+    expect(find.byIcon(Icons.copy), findsOneWidget);
     expect(opened, isEmpty);
   });
 
@@ -251,6 +297,7 @@ void main() {
         expect(find.text('Files'), findsOneWidget);
         expect(find.textContaining('/app/'), findsNothing);
         expect(find.text('Open in browser'), findsNothing);
+        expect(find.byIcon(Icons.copy), findsNothing);
       });
     }
 
@@ -270,6 +317,7 @@ void main() {
         expect(find.text('Files'), findsOneWidget);
         expect(find.textContaining('/app/'), findsNothing);
         expect(find.text('Open in browser'), findsNothing);
+        expect(find.byIcon(Icons.copy), findsNothing);
       });
     }
   });

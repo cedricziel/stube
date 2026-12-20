@@ -3,6 +3,8 @@ import 'package:stube_core/stube_core.dart';
 import 'package:stube_ui/stube_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import 'copy_address_button.dart';
+
 /// How the General app runs a module (mobile-apps design D9, D10).
 enum ModuleHostMode {
   /// A compiled-in native package.
@@ -248,6 +250,11 @@ class ModuleBrowserRow extends StatelessWidget {
                     excludeSemantics: true,
                     child: const Text('Open in Hub'),
                   ),
+                ),
+              if (url != null)
+                CopyAddressButton(
+                  address: url.toString(),
+                  appName: nameOf(module),
                 ),
               ModuleBrowserAction(
                 module: module,
