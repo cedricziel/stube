@@ -50,6 +50,7 @@ final class ImportProgress {
     required this.phase,
     required this.total,
     required this.settled,
+    this.leftOut = 0,
     this.pausedFor,
   });
 
@@ -65,6 +66,11 @@ final class ImportProgress {
   /// How many of them are finished (linked, in the library, or left out). It
   /// never goes down during a run.
   final int settled;
+
+  /// How many of the [settled] files were left out, not added (a file already
+  /// in the library, or one the share did not keep): `settled - leftOut` files
+  /// were uploaded and linked.
+  final int leftOut;
 
   /// The engine's own reason when [phase] is [ImportPhase.paused] (an item's
   /// hold or wait reason, or a send block of the queue such as `offline`).
@@ -98,13 +104,14 @@ final class SubmitResult {
 }
 
 class _Run {
-  _Run(this.batchId, this.total) : settled = 0;
+  _Run(this.batchId, this.total) : settled = 0, leftOut = 0;
 
   final String batchId;
   final ImportCancel token = ImportCancel();
   ImportPhase phase = ImportPhase.queued;
   int total;
   int settled;
+  int leftOut;
   String? pausedFor;
 
   // The first reason a step of this pass gave for leaving an item as it was.
@@ -230,6 +237,7 @@ final class ForegroundImport {
     phase: run.phase,
     total: run.total,
     settled: run.settled,
+    leftOut: run.leftOut,
     pausedFor: run.phase == ImportPhase.paused ? run.pausedFor : null,
   );
 
@@ -617,6 +625,15 @@ final class ForegroundImport {
 
   static const _settled = {'done', 'skipped'};
 
+  /// A settled item that added nothing: a twin in the share (`skipped`), or a
+  /// file the library already held, which is `done` with its asset and no
+  /// Files entry of its own. Read from those fields, not from the reason, which
+  /// the album step clears; an item whose album step is still open is not
+  /// settled and counts as neither.
+  static bool _leftOut(ImportItemRow r) =>
+      r.state == 'skipped' ||
+      (r.state == 'done' && r.assetId != null && r.fileId == null);
+
   Future<void> _count(_Run run) async {
     final rows = await queue.items(run.batchId);
     run.total = rows.length;
@@ -624,6 +641,7 @@ final class ForegroundImport {
       run.settled,
       rows.where((r) => _settled.contains(r.state)).length,
     );
+    run.leftOut = max(run.leftOut, rows.where(_leftOut).length);
     if (run.phase != ImportPhase.cancelled) _events.add(_reading(run));
   }
 
@@ -648,10 +666,19 @@ final class ForegroundImport {
     _events.add(_reading(run));
   }
 
+  /// Whether the staged copies of [batchId] are still owed a deletion: its
+  /// cancel or its finish could not delete them and [retryCleanup] has not yet.
+  /// A progress row shows the retry for as long as this is true.
+  bool cleanupOwed(String batchId) => _cleanupOwed.contains(batchId);
+
   /// Deletes staging a cancel or a finished batch could not delete; the budget
-  /// is given back as the bytes go.
-  Future<void> retryCleanup() async {
-    for (final id in _cleanupOwed.toList()) {
+  /// is given back as the bytes go. With [batchId] only that batch's copies are
+  /// tried, so a row clears its own debt and no other batch's.
+  Future<void> retryCleanup({String? batchId}) async {
+    final owed = batchId == null
+        ? _cleanupOwed.toList()
+        : [if (_cleanupOwed.contains(batchId)) batchId];
+    for (final id in owed) {
       try {
         await cancellation.deleteStaging(id);
         _cleanupOwed.remove(id);

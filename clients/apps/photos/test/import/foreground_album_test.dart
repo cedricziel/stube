@@ -125,7 +125,58 @@ void main() {
       expect(c.rig.albums.listReads, 1, reason: 'one list for the whole pass');
       expect(c.events.last.phase, ImportPhase.done);
       expect(c.events.last.settled, 2);
+      expect(c.events.last.leftOut, 0, reason: 'new links, added to the album');
       expect(done.any((r) => stagedLeft(c, r)), isFalse);
+    });
+
+    test('a library hit whose album step completes stays left out, not '
+        'added, though the step clears its reason', () async {
+      late final Harness c;
+      c = await boot(beforeJoin: (_) => choose(c));
+      a = c;
+      c.bridge.items = 1;
+      c.bridge.declared[0] = 40;
+      c.rig.plannerServer.library[blake3Of(shared(40))] = 'asset-40';
+      inLibrary(c, 40);
+
+      await c.engine.submit(await c.stage());
+      await c.engine.whenIdle();
+
+      final row = (await rows(c)).single;
+      expect(row.state, 'done');
+      expect(row.albumAdded, isTrue);
+      expect(row.reason, isNull, reason: 'the album step cleared it');
+      expect([row.fileId, row.assetId], [null, 'asset-40']);
+      expect(c.events.last.phase, ImportPhase.done);
+      expect(c.events.last.settled, 1);
+      expect(c.events.last.leftOut, 1);
+    });
+
+    test('album work that is still pending counts as neither added nor '
+        'left out, and is left out once it settles', () async {
+      late final Harness c;
+      c = await boot(beforeJoin: (_) => choose(c));
+      a = c;
+      c.bridge.items = 1;
+      c.bridge.declared[0] = 40;
+      c.rig.plannerServer.library[blake3Of(shared(40))] = 'asset-40';
+      inLibrary(c, 40);
+      c.rig.albums.loseNextAnswer = true;
+
+      await c.engine.submit(await c.stage());
+      await c.engine.whenIdle();
+
+      expect(await states(c), ['adding_to_album']);
+      expect(c.events.last.phase, ImportPhase.paused);
+      expect([c.events.last.settled, c.events.last.leftOut], [0, 0]);
+
+      later(c, const Duration(hours: 1));
+      await c.engine.resume('b1');
+      await c.engine.whenIdle();
+
+      expect(await states(c), ['done']);
+      expect(c.events.last.phase, ImportPhase.done);
+      expect([c.events.last.settled, c.events.last.leftOut], [1, 1]);
     });
 
     test('a timely send answered late still counts', () async {

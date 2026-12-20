@@ -66,6 +66,71 @@ void main() {
       expect(h.events.last.phase, ImportPhase.done);
     });
 
+    test('a_file_the_library_holds_is_left_out_not_added', () async {
+      h.rig.plannerServer.library[blake3Of(shared(40))] = 'asset-1';
+
+      await shareAndSubmit();
+      await h.engine.whenIdle();
+
+      final row = (await items('b1')).single;
+      expect([row.state, row.fileId, row.assetId], ['done', null, 'asset-1']);
+      expect(h.events.last.phase, ImportPhase.done);
+      expect(h.events.last.settled, 1);
+      expect(h.events.last.leftOut, 1, reason: 'nothing of it was added');
+    });
+
+    test(
+      'one_new_link_and_one_library_hit_are_one_added_one_left_out',
+      () async {
+        h.bridge.items = 2;
+        h.bridge.declared
+          ..[0] = 40
+          ..[1] = 41;
+        h.rig.plannerServer.library[blake3Of(shared(41))] = 'asset-41';
+
+        await shareAndSubmit();
+        await h.engine.whenIdle();
+
+        expect(h.events.last.phase, ImportPhase.done);
+        expect(h.events.last.settled, 2);
+        expect(h.events.last.leftOut, 1);
+        expect(h.server.uploadCount, 1);
+      },
+    );
+
+    test(
+      'bytes_the_server_already_stores_are_linked_and_counted_added',
+      () async {
+        h.rig.plannerServer.blobs.add(blake3Of(shared(40)));
+        h.rig.files.claims.add(blake3Of(shared(40)));
+
+        await shareAndSubmit();
+        await h.engine.whenIdle();
+
+        final row = (await items('b1')).single;
+        expect(row.fileId, isNotNull, reason: 'a new link, no upload');
+        expect(h.server.uploadCount, 0);
+        expect(h.events.last.settled, 1);
+        expect(h.events.last.leftOut, 0);
+      },
+    );
+
+    test('a_twin_in_the_share_is_left_out_and_not_counted_as_added', () async {
+      h.bridge.items = 2;
+      h.bridge.declared
+        ..[0] = 40
+        ..[1] = 40;
+
+      await shareAndSubmit();
+      await h.engine.whenIdle();
+
+      expect(h.events.last.phase, ImportPhase.done);
+      expect(h.events.last.total, 2);
+      expect(h.events.last.settled, 2);
+      expect(h.events.last.leftOut, 1, reason: 'one copy was uploaded, linked');
+      expect(h.server.uploadCount, 1);
+    });
+
     test('progress_counts_only_and_never_goes_back', () async {
       h.bridge.items = 3;
       h.bridge.declared
@@ -260,6 +325,48 @@ void main() {
       await h.engine.retryCleanup();
 
       expect(await h.rig.area.stagedBytes(), 0);
+    });
+
+    test('cleanup_owed_says_which_batch_still_has_copies_to_remove', () async {
+      await startAndHold();
+      expect(h.engine.cleanupOwed('b1'), isFalse);
+      expect(h.engine.cleanupOwed('unknown'), isFalse);
+      h.rig.stagingDeleteFails = true;
+
+      await h.engine.cancel('b1');
+      h.release();
+      await h.engine.whenIdle();
+      expect(h.engine.cleanupOwed('b1'), isTrue);
+
+      await h.engine.retryCleanup();
+      expect(h.engine.cleanupOwed('b1'), isTrue, reason: 'the delete failed');
+
+      h.rig.stagingDeleteFails = false;
+      await h.engine.retryCleanup();
+      expect(h.engine.cleanupOwed('b1'), isFalse);
+    });
+
+    test('retry_cleanup_for_one_batch_leaves_the_other_owed', () async {
+      await startAndHold();
+      h.rig.stagingDeleteFails = true;
+      h.bridge.declared[0] = 50;
+      h.bridge.active = NativeShare(shareId: 2, itemCount: 1);
+      await h.engine.submit(await h.stage());
+      await h.engine.cancel('b1');
+      h.release();
+      await h.engine.whenIdle();
+      expect(h.engine.cleanupOwed('b1'), isTrue);
+      expect(h.engine.cleanupOwed('b2'), isTrue);
+
+      h.rig.stagingDeleteFails = false;
+      await h.engine.retryCleanup(batchId: 'b1');
+      expect(h.engine.cleanupOwed('b1'), isFalse);
+      expect(h.engine.cleanupOwed('b2'), isTrue, reason: 'not its row');
+
+      await h.engine.retryCleanup(batchId: 'unknown');
+      expect(h.engine.cleanupOwed('b2'), isTrue);
+      await h.engine.retryCleanup();
+      expect(h.engine.cleanupOwed('b2'), isFalse, reason: 'the sweep stays');
     });
 
     test('a_cancelled_share_does_not_stop_the_next_one', () async {
