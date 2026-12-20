@@ -2418,6 +2418,7 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
             generation: generation,
           )
         : null;
+    final openedAt = _tileReturn.viewportRevision;
     var moves = 0;
     bool move(PhotosLibraryStillDirection direction) {
       final moved = _moveStill(current, readOrder, direction);
@@ -2477,11 +2478,15 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
             generation == _loadGeneration &&
             owner.containsAcceptedItem(accepted, target);
         unawaited(
-          _tileReturn.show(target, scroll: moves > 0, valid: valid).then((
-            shown,
-          ) {
-            if (!shown && !retired) _focusSafeTarget(announce: false);
-          }),
+          _tileReturn
+              .show(
+                target,
+                preserveOffsetAt: moves == 0 ? openedAt : null,
+                valid: valid,
+              )
+              .then((shown) {
+                if (!shown && !retired) _focusSafeTarget(announce: false);
+              }),
         );
       }),
     );

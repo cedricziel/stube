@@ -6,6 +6,9 @@ import 'package:stube_core/stube_core.dart';
 /// The grid registers each live tile's focus node and a way to scroll a tile
 /// into view; the screen asks [show] once the viewer is gone.
 class PhotosLibraryTileReturn {
+  /// Changes when the grid viewport resizes, even behind the viewer.
+  int viewportRevision = 0;
+
   /// The live tiles' focus nodes, by [keyOf].
   final Map<String, FocusNode> nodes = {};
 
@@ -17,7 +20,8 @@ class PhotosLibraryTileReturn {
   static String keyOf(PhotosTimelineBucketItem item) =>
       '${item.id}|${item.thumbV}';
 
-  /// Brings [item] into view when [scroll] is set, then focuses its tile.
+  /// Reveals [item] before focusing it unless [preserveOffsetAt] still
+  /// matches the viewport in which the person opened it.
   ///
   /// It waits one frame first, so the pop's own focus restoration has run, and
   /// then looks at most three times, scrolling on the first two, since a tile
@@ -26,14 +30,16 @@ class PhotosLibraryTileReturn {
   /// falls back to its safe target.
   Future<bool> show(
     PhotosTimelineBucketItem item, {
-    required bool scroll,
+    int? preserveOffsetAt,
     required bool Function() valid,
   }) async {
     final key = keyOf(item);
     for (var pass = 0; pass < 3; pass++) {
       await WidgetsBinding.instance.endOfFrame;
       if (!valid()) return false;
-      final shown = !scroll || (scrollTo?.call(key, jump: pass < 2) ?? false);
+      final shown =
+          preserveOffsetAt == viewportRevision ||
+          (scrollTo?.call(key, jump: pass < 2) ?? false);
       final node = nodes[key];
       if (shown && node != null) {
         // A tile that left the grid during the scroll has no node to focus.

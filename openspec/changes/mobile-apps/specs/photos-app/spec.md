@@ -85,6 +85,12 @@ The viewer SHALL page horizontally through the current list, zoom by pinch and d
 
 The timeline SHALL adjust the number of tiles that fit the content area. Compact windows SHALL show the grid and viewer as successive screens. Wide windows SHALL show the timeline alongside the viewer when both fit. Both SHALL provide the same selection, viewer, and info actions. Resizing SHALL preserve the timeline position, selected assets, open asset, zoom, and video position while access still permits them.
 
+#### Scenario: Widen the Library month grid
+
+- **WHEN** a member widens the Library content area from 390 to 600 to 840 logical pixels and back
+- **THEN** each day's grid shows three, five and seven columns respectively and returns to three, keeping the photos in order
+- **AND** a narrow 320 logical pixel pane retains two columns even in a wide window
+
 #### Scenario: Resize while inspecting a still
 
 - **WHEN** a member pans a zoomed Library still and resizes the window
