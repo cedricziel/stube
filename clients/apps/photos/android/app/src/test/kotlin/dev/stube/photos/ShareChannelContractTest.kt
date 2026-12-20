@@ -132,6 +132,7 @@ class ShareChannelContractTest {
         mapOf(
             "active_share_none" to spec(),
             "active_share_held" to spec(given = { mixed() }),
+            "active_share_over_the_item_cap" to spec(given = { channel.onIntent(send(*Array(102) { "content://p/$it" })) }),
             "mark_eligible_ok" to spec(given = { three() }),
             "mark_eligible_not_active" to spec(given = { three() }),
             "mark_eligible_bad_args" to spec(given = { three() }),

@@ -441,4 +441,31 @@ class ShareCopyBoundsTest {
         tasks.single().run()
         assertTrue(stream.closed)
     }
+
+    @Test
+    fun the_channels_cancel_and_finish_answer_while_a_stream_is_slow_to_close() {
+        val closeGate = gate()
+        val holder = ShareHolder(closer = closer)
+        val channel = ShareChannel(
+            holder,
+            { ShareCopy(Stuck(gate()), false, closer = closer) },
+            object : ShareDescriber {
+                override fun describe(uri: String): ItemMetadata? = null
+            },
+            { listOf(folder.root) },
+            { _, _ -> },
+        )
+        channel.onIntent(IntentSnapshot(ShareIntake.ACTION_SEND, "image/jpeg", listOf(IntentStream("content://p/0", null)), emptyList()))
+        val id = (channel.call("activeShare", emptyMap()) as ChannelReply.Ok).let { (it.value as Map<*, *>)["shareId"] as Long }
+        channel.call("markEligible", mapOf("shareId" to id))
+        val slow = Tracked(onClose = { awaitIgnoringInterrupts(closeGate) })
+        holder.permitOf(id)!!.control.register(slow)
+
+        assertEquals(ChannelReply.Ok(null), shortly(calls.submit<ChannelReply> { channel.call("cancel", mapOf("shareId" to id)) }))
+        eventually("the slow close started") { slow.closeStarted }
+        assertEquals(ChannelReply.Ok(null), shortly(calls.submit<ChannelReply> { channel.call("finish", mapOf("shareId" to id)) }))
+        assertFalse(slow.closed)
+        closeGate.countDown()
+        eventually("closed in the end") { slow.closed }
+    }
 }

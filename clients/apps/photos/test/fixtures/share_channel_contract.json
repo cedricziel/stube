@@ -46,6 +46,11 @@
       }
     },
     {
+      "id": "active_share_over_the_item_cap",
+      "request": { "method": "activeShare", "args": {} },
+      "reply": { "ok": { "shareId": 1, "itemCount": 100, "leftOut": 2, "refused": [] } }
+    },
+    {
       "id": "mark_eligible_ok",
       "request": { "method": "markEligible", "args": { "shareId": 1 } },
       "reply": { "ok": 3 }
