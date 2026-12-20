@@ -1,0 +1,174 @@
+package dev.stube.photos
+
+import android.content.ContentResolver
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.provider.MediaStore
+import android.provider.OpenableColumns
+import io.flutter.embedding.engine.plugins.FlutterPlugin
+import io.flutter.plugin.common.MethodCall
+import io.flutter.plugin.common.MethodChannel
+import java.io.FileNotFoundException
+import java.io.InputStream
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
+
+/**
+ * The Android adapters of the share intake (photos-share-import 4.2b): the Flutter channel, the
+ * `Intent` and the `ContentResolver`. Everything that decides something is in the framework-free
+ * [ShareChannel], [ShareIntake], [ShareHolder] and [ShareCopy], which the JVM tests cover; this file
+ * only turns Android types into their plain values and back.
+ *
+ * The holder is the process's, not the engine's: a rotation, a new engine or a cold start finds
+ * the share held. The copy runs on a worker thread and answers on the main thread; a cancel or a
+ * finish is answered at once and closes the stream the worker is blocked in.
+ */
+class ShareIntakePlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
+    private var channel: MethodChannel? = null
+    private var worker: ExecutorService? = null
+    private var shareChannel: ShareChannel? = null
+    private val main = Handler(Looper.getMainLooper())
+
+    override fun onAttachedToEngine(binding: FlutterPlugin.FlutterPluginBinding) {
+        val app = binding.applicationContext
+        val methods = MethodChannel(binding.binaryMessenger, CHANNEL).also { it.setMethodCallHandler(this) }
+        channel = methods
+        worker = Executors.newCachedThreadPool()
+        val share = ShareChannel(
+            holder,
+            { ShareCopy(ContentResolverProvider(app.contentResolver), mediaLocationGranted(app)) },
+            ContentResolverDescriber(app.contentResolver),
+            { listOfNotNull(app.filesDir, app.cacheDir, app.externalCacheDir) },
+            { method, args -> main.post { methods.invokeMethod(method, args) } },
+        )
+        shareChannel = share
+        synchronized(lock) {
+            live = share
+            backlog.forEach { share.onIntent(it) }
+            backlog.clear()
+        }
+    }
+
+    override fun onDetachedFromEngine(binding: FlutterPlugin.FlutterPluginBinding) {
+        synchronized(lock) { if (live === shareChannel) live = null }
+        channel?.setMethodCallHandler(null)
+        channel = null
+        worker?.shutdown()
+        worker = null
+        shareChannel = null
+    }
+
+    override fun onMethodCall(call: MethodCall, result: MethodChannel.Result) {
+        val share = shareChannel
+        val pool = worker
+        if (share == null || pool == null) {
+            result.error("detached", null, null)
+            return
+        }
+        val args = (call.arguments as? Map<*, *>)?.entries?.associate { it.key.toString() to it.value } ?: emptyMap()
+        // The calls that read from the provider can block: off the main thread, answered on it.
+        if (call.method == "copyItem" || call.method == "describe") {
+            pool.execute {
+                val reply = share.call(call.method, args)
+                main.post { answer(result, reply) }
+            }
+        } else {
+            answer(result, share.call(call.method, args))
+        }
+    }
+
+    private fun answer(result: MethodChannel.Result, reply: ChannelReply) = when (reply) {
+        is ChannelReply.Ok -> result.success(reply.value)
+        is ChannelReply.Error -> result.error(reply.code, null, reply.details)
+    }
+
+    private fun mediaLocationGranted(app: Context): Boolean =
+        app.checkSelfPermission(android.Manifest.permission.ACCESS_MEDIA_LOCATION) == PackageManager.PERMISSION_GRANTED
+
+    companion object {
+        const val CHANNEL = "dev.stube.photos/share_intake"
+
+        private val lock = Any()
+        private val backlog = ArrayList<IntentSnapshot>()
+        private var live: ShareChannel? = null
+
+        /** The share the process holds; it outlives an engine. */
+        private val holder = ShareHolder()
+
+        /**
+         * Reads [intent] once, as plain values (no provider is asked), and hands it to the share
+         * intake; a share that arrives before an engine is attached waits for it. Returns whether
+         * the intent was a share, so the activity can clear it and never read it a second time.
+         */
+        fun deliver(intent: Intent?): Boolean {
+            val snapshot = IntentReader.snapshot(intent ?: return false) ?: return false
+            synchronized(lock) {
+                val target = live
+                if (target == null) backlog += snapshot else target.onIntent(snapshot)
+            }
+            return true
+        }
+    }
+}
+
+/** An `Intent` as [IntentSnapshot]: the action, the declared type and the URIs, nothing opened. */
+object IntentReader {
+    /** The snapshot of a share intent, or null for any other intent (the launcher's included). */
+    fun snapshot(intent: Intent): IntentSnapshot? {
+        val action = intent.action
+        if (action != Intent.ACTION_SEND && action != Intent.ACTION_SEND_MULTIPLE) return null
+        val extras = if (action == Intent.ACTION_SEND) listOfNotNull(streamExtra(intent)) else streamExtras(intent)
+        val clip = intent.clipData?.let { data ->
+            (0 until data.itemCount).map { IntentStream(data.getItemAt(it).uri?.toString(), null) }
+        } ?: emptyList()
+        return IntentSnapshot(action, intent.type, extras.map { IntentStream(it.toString(), null) }, clip)
+    }
+
+    private fun streamExtra(intent: Intent): Uri? =
+        if (Build.VERSION.SDK_INT >= 33) {
+            intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
+        } else {
+            @Suppress("DEPRECATION")
+            intent.getParcelableExtra(Intent.EXTRA_STREAM)
+        }
+
+    private fun streamExtras(intent: Intent): List<Uri> =
+        (
+            if (Build.VERSION.SDK_INT >= 33) {
+                intent.getParcelableArrayListExtra(Intent.EXTRA_STREAM, Uri::class.java)
+            } else {
+                @Suppress("DEPRECATION")
+                intent.getParcelableArrayListExtra<Uri>(Intent.EXTRA_STREAM)
+            }
+            ) ?: emptyList()
+}
+
+/** Opens shared content; `setRequireOriginal` only for a MediaStore URI under a held location grant. */
+class ContentResolverProvider(private val resolver: ContentResolver) : ShareProvider {
+    override fun open(uri: String, requireOriginal: Boolean): InputStream {
+        var target = Uri.parse(uri)
+        if (requireOriginal && Build.VERSION.SDK_INT >= 29) target = MediaStore.setRequireOriginal(target)
+        return resolver.openInputStream(target) ?: throw FileNotFoundException()
+    }
+}
+
+/** The provider's display name and size of an item; null when it will not say. */
+class ContentResolverDescriber(private val resolver: ContentResolver) : ShareDescriber {
+    override fun describe(uri: String): ItemMetadata? {
+        val columns = arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE)
+        resolver.query(Uri.parse(uri), columns, null, null, null)?.use { cursor ->
+            if (!cursor.moveToFirst()) return null
+            val name = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME).takeIf { it >= 0 }
+                ?.let { if (cursor.isNull(it)) null else cursor.getString(it) }
+            val size = cursor.getColumnIndex(OpenableColumns.SIZE).takeIf { it >= 0 }
+                ?.let { if (cursor.isNull(it)) null else cursor.getLong(it) }
+            return ItemMetadata(name, size)
+        }
+        return null
+    }
+}

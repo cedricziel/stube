@@ -135,6 +135,10 @@ class ShareHolder(val maxPending: Int = 1, val maxItems: Int = 200) {
         return permit ?: EligibilityPermit(shareId, current!!.parsed.items).also { permit = it }
     }
 
+    /** The permit of the active share [shareId] if [markEligible] gave it, else none; never grants one. */
+    @Synchronized
+    fun permitOf(shareId: Long): EligibilityPermit? = permit?.takeIf { current?.id == shareId }
+
     /** Stops the copy of the active share [shareId] without ending the share; whether there was one. */
     @Synchronized
     fun cancel(shareId: Long): Boolean {
