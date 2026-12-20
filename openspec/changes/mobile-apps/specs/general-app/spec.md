@@ -531,6 +531,12 @@ On iOS, in a build associated with the signed-in server's own domain, General SH
 
 On the existing Open a link screen, Hub SHALL also accept the exact address shown in Modules for a running Web tab or a native destination on the active server. This action SHALL only select that tab, preserving its current page. Files object links still require manifest and lookup checks.
 
+#### Scenario: Native apps without Files
+
+- **WHEN** a household has a native destination and no hosted Files destination
+- **THEN** Settings SHALL offer Open a link for app addresses, omit Files from its instructions and refuse Files object links before any request
+- **AND** when there are only browser destinations Settings SHALL omit Open a link
+
 #### Scenario: An app address arrives
 
 - **WHEN** a person pastes an app address or receives it for review from another app

@@ -600,6 +600,15 @@ void main() {
     expect(routePushes(), hasLength(before));
   });
 
+  testWidgets('browser_only_household_has_no_link_action', (tester) async {
+    server.modules[homeId] = [navModule('notes', 'Notes', icon: 'file-text')];
+    await openShell(tester);
+    await tester.tap(inBar('Settings'));
+    await idle(tester);
+    expect(find.text('Modules'), findsOneWidget);
+    expect(find.text('Open a link'), findsNothing);
+  });
+
   testWidgets('the_action_is_absent_when_the_app_does_not_host_files', (
     tester,
   ) async {

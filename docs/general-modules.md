@@ -36,7 +36,7 @@ While Files uploads, Hub shows a row above the tab bar with what is uploading an
 
 ## Open an app from its address
 
-In **Settings → Open a link**, paste the address copied from **Modules** and choose **Open**. On Android you can also share the address as plain text to Hub and review it there. A Photos address on your server opens the Photos tab, even on your first visit. Hub checks access just as it does when you tap **Photos**. If Photos or Files is already open, you’ll return to the tab where you left it. For a browser-only app, use **Settings → Modules → Open in browser**.
+In **Settings → Open a link**, paste the address copied from **Modules** and choose **Open**. On Android you can also share the address as plain text to Hub and review it there. A Photos address on your server opens the Photos tab, even on your first visit or when Files is turned off. If every app opens in a browser, Settings hides **Open a link**. Hub checks access just as it does when you tap **Photos**. If Photos or Files is already open, you’ll return to the tab where you left it. For a browser-only app, use **Settings → Modules → Open in browser**.
 
 ## Open a Files link
 

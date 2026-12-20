@@ -412,14 +412,15 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
     );
   }
 
+  bool _canVisitNative(String id) =>
+      widget.nativeModules.containsKey(id) &&
+      _nativeMounts[id]?.phase != NativeMountPhase.browser;
+
   bool _selectHostedTab(ModuleItem module, {bool allowNativeVisit = false}) {
     if (moduleDestination(module) == null) return false;
     // Before the first visit a native tab has no mount to report its mode.
     // Selecting it runs the same checks as a tap on the tab.
-    final nativeVisit =
-        allowNativeVisit &&
-        widget.nativeModules.containsKey(module.id) &&
-        _nativeMounts[module.id]?.phase != NativeMountPhase.browser;
+    final nativeVisit = allowNativeVisit && _canVisitNative(module.id);
     if (!nativeVisit && _hostModeOf(module) == ModuleHostMode.browser) {
       return false;
     }
@@ -513,6 +514,7 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
     final run = ++_linkRun;
     final route = MaterialPageRoute<void>(
       builder: (context) => OpenLinkPage(
+        hostsFiles: _hostsFiles,
         serverHost: widget.session.server.origin.host,
         sharedText: sharedText,
         open: (text) async {
@@ -531,8 +533,14 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
             if (_selectHostedTab(module, allowNativeVisit: true)) return null;
             return 'That app is not running in Hub. Check Settings → Modules.';
           }
-          if (sharedText != null && !_hostsFiles) {
-            return _filesUnavailable;
+          if (!_hostsFiles) {
+            final (file, _) = FilesLink.parse(
+              text,
+              widget.session.server.origin,
+            );
+            return file == null
+                ? 'Paste an app address from Settings → Modules on this server.'
+                : _filesUnavailable;
           }
           return _filesLinkOpener(
             isCurrent: current,
@@ -756,7 +764,7 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
     if (!_hostsFiles) {
       final app = _appForAddress(text);
       if (app == null ||
-          !widget.nativeModules.containsKey(app.id) ||
+          !_canVisitNative(app.id) ||
           moduleDestination(app) == null) {
         final earlier = _linkRoute;
         if (earlier != null && earlier.isActive) {
@@ -1112,6 +1120,8 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
     if (items == null) return const Scaffold(body: StubeLoading());
     final modules = moduleDestinations(items);
     final enabled = items.where((module) => module.enabled).length;
+    final hostsFiles = _hostsFiles;
+    final hasNativeTab = modules.any((m) => _canVisitNative(m.id));
     final settings = SignedInPage(
       session: widget.session,
       sessions: widget.sessions,
@@ -1150,11 +1160,13 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
             value: enabled == 1 ? '1 turned on' : '$enabled turned on',
             onTap: _openModules,
           ),
-          if (widget.loadHostPage != null)
+          if (hostsFiles || hasNativeTab)
             StubeValueTile(
-              icon: 'files',
+              icon: hostsFiles ? 'files' : 'grid',
               title: 'Open a link',
-              value: 'An app address, Files folder or file',
+              value: hostsFiles
+                  ? 'An app address, Files folder or file'
+                  : 'An app address',
               onTap: _openLink,
             ),
         ],
