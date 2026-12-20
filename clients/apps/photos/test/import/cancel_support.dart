@@ -67,6 +67,7 @@ final class Rig {
     AccountScope scope = ada,
     Duration abortTimeout = const Duration(seconds: 10),
     Duration abortBudget = const Duration(seconds: 30),
+    ElapsedClock Function()? abortClock,
   }) async {
     final stagingWorld = restartOf?.stagingWorld ?? staging.World();
     final conditions = <SendConditions>[
@@ -91,6 +92,7 @@ final class Rig {
       abortTimeout,
       abortBudget,
     );
+    rig._startAbortClock = abortClock;
     rig._wire(restartOf);
     return rig;
   }
@@ -114,6 +116,7 @@ final class Rig {
   late final FakeServer plannerServer = FakeServer();
   final FakeSource plannerSource = FakeSource();
   late final ImportCancellation cancellation;
+  ElapsedClock Function()? _startAbortClock;
   bool stagingDeleteFails = false;
   bool unadoptedDeleteFails = false;
 
@@ -162,6 +165,7 @@ final class Rig {
       uploads: aborts,
       boundEpoch: area.epoch,
       now: () => clock,
+      startClock: _startAbortClock,
       deleteStaging: (id) async {
         await beforeStagingDelete?.call(id);
         if (stagingDeleteFails) throw const FileSystemException('busy');

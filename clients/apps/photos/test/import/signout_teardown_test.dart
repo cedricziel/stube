@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:photos/import/import_cancellation.dart';
 import 'package:photos/import/import_linker.dart';
 import 'package:photos/import/import_queue.dart';
 import 'package:photos/import/import_uploader.dart';
@@ -20,8 +21,13 @@ void main() {
   Future<Rig> open({
     Duration timeout = const Duration(seconds: 10),
     Duration budget = const Duration(seconds: 30),
+    ElapsedClock Function()? clock,
   }) async {
-    r = await Rig.open(abortTimeout: timeout, abortBudget: budget);
+    r = await Rig.open(
+      abortTimeout: timeout,
+      abortBudget: budget,
+      abortClock: clock,
+    );
     return r;
   }
 
@@ -197,6 +203,167 @@ void main() {
       expect(report.batchesKept, 0);
       expect(await r.area.batch('b1'), isNull);
     });
+  });
+
+  // The budget's clock is the test's: what is left is whatever the test says, however the real
+  // timers round. A request's own cut-off (a real timer, a few milliseconds) is what ends it.
+  group('the budget as the clock reads it', () {
+    const timeout = Duration(milliseconds: 20);
+    const budget = Duration(milliseconds: 30);
+    late Duration elapsed;
+
+    Future<void> openWith({Duration startAt = Duration.zero}) async {
+      elapsed = startAt;
+      await open(
+        timeout: timeout,
+        budget: budget,
+        clock: () =>
+            () => elapsed,
+      );
+    }
+
+    // Every abort hangs until it is cut off; [onAbort] says what the clock reads then.
+    void hang(void Function(int n) onAbort) {
+      var n = 0;
+      r.aborts.after = (_) {
+        onAbort(++n);
+        return Completer<void>().future;
+      };
+    }
+
+    test(
+      'a_cut_off_that_ends_the_budget_ends_it_whatever_the_clock_shows',
+      () async {
+        await openWith();
+        await r.shareBatch('b1');
+        await r.openUpload('i1', 'b1');
+        await r.addItem('i2', 'b1', 'uploading', n: 2);
+        r.uploads.script.add(const Killed());
+        await r.uploader.upload('i2');
+        await r.addItem('i3', 'b1', 'uploading', n: 3);
+        r.uploads.script.add(const Killed());
+        await r.uploader.upload('i3');
+        hang((n) {
+          // The first runs to its own limit with 20 ms left; the second gets what is
+          // left, and when its timer fires (early, as a rounded timer can) the clock still shows 2 ms.
+          if (n == 1) elapsed = const Duration(milliseconds: 10);
+          if (n == 2) elapsed = const Duration(milliseconds: 28);
+        });
+
+        final report = await r.cancellation.signOut().timeout(
+          const Duration(seconds: 3),
+        );
+
+        expect(
+          r.aborts.paths,
+          hasLength(2),
+          reason: 'the third is never tried',
+        );
+        expect(report.uploadsAborted, 0);
+        expect(report.uploadsNotAborted, 3);
+        expect(report.batchesCleared, 1);
+        expect(await r.queue.batches(), isEmpty);
+      },
+    );
+
+    test('the_end_of_the_budget_holds_across_batches', () async {
+      await openWith(startAt: const Duration(milliseconds: 15));
+      await twoBatches();
+      hang((n) => elapsed = const Duration(milliseconds: 28));
+
+      final report = await r.cancellation.signOut().timeout(
+        const Duration(seconds: 3),
+      );
+
+      expect(r.aborts.paths, hasLength(1), reason: 'the other batch gets none');
+      expect(report.uploadsNotAborted, 2);
+      expect(report.batchesCleared, 2, reason: 'the local cleanup goes on');
+      expect(await r.queue.batches(), isEmpty);
+      expect(await r.area.batch('b1'), isNull);
+      expect(await r.area.batch('b2'), isNull);
+    });
+
+    test('a_remainder_below_one_timer_tick_is_not_sent', () async {
+      await openWith();
+      await twoBatches();
+      r.aborts.fails = true;
+      r.aborts.after = (_) async {
+        elapsed = const Duration(microseconds: 29500);
+      };
+
+      final report = await r.cancellation.signOut();
+
+      expect(r.aborts.paths, hasLength(1));
+      expect(report.uploadsAborted, 0);
+      expect(report.uploadsNotAborted, 2);
+      expect(report.batchesCleared, 2);
+    });
+
+    test('time_that_passes_while_the_session_is_checked_is_not_given_to_a_'
+        'request', () async {
+      // Read before the check the clock says 0, after it the budget is used up.
+      final readings = [Duration.zero, const Duration(microseconds: 29600)];
+      await open(
+        timeout: timeout,
+        budget: budget,
+        clock: () =>
+            () => readings.length > 1 ? readings.removeAt(0) : readings.first,
+      );
+      await r.shareBatch('b1');
+      await r.openUpload('i1', 'b1');
+
+      final report = await r.cancellation.signOut();
+
+      expect(r.aborts.paths, isEmpty);
+      expect(report.uploadsNotAborted, 1);
+      expect(report.batchesCleared, 1);
+    });
+
+    test('a_single_cancel_ends_the_budget_the_same_way', () async {
+      await openWith(startAt: const Duration(milliseconds: 15));
+      await r.shareBatch('b1');
+      await r.openUpload('i1', 'b1');
+      await r.addItem('i2', 'b1', 'uploading', n: 2);
+      r.uploads.script.add(const Killed());
+      await r.uploader.upload('i2');
+      hang((n) => elapsed = const Duration(milliseconds: 28));
+
+      final report = await r.cancellation
+          .cancelBatch('b1')
+          .timeout(const Duration(seconds: 3));
+
+      expect(r.aborts.paths, hasLength(1));
+      expect(report.uploadsNotAborted, 2);
+      expect(report.batchesKept, 0);
+      expect(await r.area.batch('b1'), isNull);
+    });
+
+    test('an_abort_that_times_out_by_itself_does_not_end_the_budget', () async {
+      // 15 ms are left, less than one request may take: the limit is the budget's.
+      await openWith(startAt: const Duration(milliseconds: 15));
+      await twoBatches();
+      r.aborts.after = (_) async => throw TimeoutException('its own client');
+
+      final report = await r.cancellation.signOut();
+
+      expect(r.aborts.paths, hasLength(2), reason: 'the budget is not used up');
+      expect(report.uploadsNotAborted, 2);
+      expect(report.batchesCleared, 2);
+    });
+
+    test(
+      'a_request_that_answers_in_time_is_counted_and_spends_nothing_more',
+      () async {
+        await openWith();
+        await twoBatches();
+
+        final report = await r.cancellation.signOut();
+
+        expect(r.aborts.paths, hasLength(2));
+        expect(report.uploadsAborted, 2);
+        expect(report.uploadsNotAborted, 0);
+      },
+    );
   });
 
   group('a folder created while the account signs out', () {
