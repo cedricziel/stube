@@ -263,13 +263,20 @@ final class FilesBackupClient {
   /// `POST /files`: a file made from the blob [blob] the account holds a claim on, in the
   /// folder [parent]. [onConflict] is `fail` or `rename`. The same [idempotencyKey] with the
   /// same arguments replays the server's stored answer.
+  ///
+  /// [modifiedAt] and [mediaType] are optional on the server and sent only when given, never
+  /// filled in here: an absent [modifiedAt] is not "now", because the server compares the body
+  /// of a replayed key and a clock reading would make the retry another request. The members go
+  /// out in the order `parent, name, blob, media_type, on_conflict, modified_at`, so the same
+  /// arguments are the same bytes on every attempt and for every caller.
   Future<FilesNode> createFile({
     required String parent,
     required String name,
     required String blob,
     required String onConflict,
-    required DateTime modifiedAt,
     required String idempotencyKey,
+    DateTime? modifiedAt,
+    String? mediaType,
   }) async {
     final file = await _client.post<Object?>(
       '$_filesApi/files',
@@ -277,8 +284,9 @@ final class FilesBackupClient {
         'parent': parent,
         'name': name,
         'blob': blob,
+        'media_type': ?mediaType,
         'on_conflict': onConflict,
-        'modified_at': modifiedAt.toUtc().toIso8601String(),
+        'modified_at': ?modifiedAt?.toUtc().toIso8601String(),
       },
       idempotencyKey: idempotencyKey,
     );
