@@ -362,6 +362,33 @@ final class FilesTarget implements BackupLinker {
     _privateFolder = folder;
   }
 
+  /// Makes the device's folder now, when it has none yet, so that setting a device up ends
+  /// with its place in Files instead of leaving that to the first photo: `Photos` is found or
+  /// made, `<device name>` in it is only ever made (a name that is already there is
+  /// [DeviceFolderBlocked] `folder-name-taken`, never used), it is checked to be private and
+  /// recorded in the ledger. A device that already has a folder is only checked. Safe to
+  /// repeat after any interruption: the creation carries the device's own key, so an answer
+  /// that was lost is replayed rather than found taken.
+  Future<DeviceFolderResult> ensureDeviceFolder() async {
+    _privateFolder = null;
+    _homeRoot = null;
+    try {
+      final folder = await _folder();
+      await _requirePrivate(folder);
+      return const DeviceFolderDone();
+    } on _Blocked catch (blocked) {
+      return DeviceFolderBlocked(blocked.reason);
+    } on _Unexpected {
+      return const DeviceFolderBlocked('files-unexpected-answer');
+    } on FilesAnswerMalformed {
+      return const DeviceFolderBlocked('files-unexpected-answer');
+    } on StubeProblem catch (problem) {
+      return _folderAnswerTo(problem);
+    } on http.ClientException {
+      return const DeviceFolderLater();
+    }
+  }
+
   /// The check a run makes when it starts, resumed runs included, before any file is put in
   /// Files: the device folder, if it has one yet, must be private (see [link]). A device
   /// without a folder has nothing to check; its first link makes the folder and checks it.
