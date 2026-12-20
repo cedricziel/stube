@@ -91,8 +91,9 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection> {
         : deadline.difference(_now);
   }
 
-  void _watchDeadline() {
+  void _watchDeadline({FocusNode? opener}) {
     if (!mounted) return;
+    final session = widget.session;
     _deadlineTimer?.cancel();
     if (_remaining == null) return;
     _deadlineTimer = Timer.periodic(const Duration(seconds: 1), (timer) {
@@ -102,8 +103,9 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection> {
         timer.cancel();
         if (!_started &&
             _needsRefresh &&
-            widget.isSessionActive(widget.session)) {
-          unawaited(_loadFirstPage());
+            identical(widget.session, session) &&
+            widget.isSessionActive(session)) {
+          unawaited(_loadFirstPage(opener: opener));
         }
       }
     });
@@ -139,7 +141,8 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection> {
       identical(session, widget.session) &&
       widget.isSessionActive(session);
 
-  Future<void> _loadFirstPage() async {
+  Future<void> _loadFirstPage({FocusNode? opener}) async {
+    final session = widget.session;
     if (_remaining != null) return;
     final generation = ++_generation;
     setState(() {
@@ -152,6 +155,9 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection> {
       _loadingMore = false;
     });
     await _requestPage(generation, null, replace: true);
+    if (opener != null && _current(generation, session)) {
+      _restoreOpener(opener);
+    }
   }
 
   void _openOwnerAlbum(PhotosAlbumSummary album) {
@@ -338,9 +344,10 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection> {
   }
 
   void _closeEditor() {
-    final opener = _creating ? _newAlbum : _rename;
-    final restore = _sectionFocus.hasFocus;
-    if (restore) _sectionFocus.requestFocus();
+    final opener = _sectionFocus.hasFocus
+        ? (_creating ? _newAlbum : _rename)
+        : null;
+    if (opener != null) _sectionFocus.requestFocus();
     _renameId = _editing;
     setState(() {
       _creating = false;
@@ -359,26 +366,26 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection> {
       _nextCursor = null;
       _started = false;
       if (_remaining != null) {
-        _watchDeadline();
-        return;
+        _watchDeadline(opener: opener);
+      } else {
+        unawaited(_loadFirstPage(opener: opener));
       }
+    } else if (opener != null) {
+      _restoreOpener(opener);
     }
+  }
+
+  void _restoreOpener(FocusNode opener) {
     final session = widget.session;
-    final refresh = _needsRefresh ? _loadFirstPage() : Future<void>.value();
     final generation = _generation;
-    if (!restore) return;
-    unawaited(
-      refresh.then((_) {
-        WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (_current(generation, session) &&
-              _sectionFocus.hasPrimaryFocus &&
-              opener.context != null &&
-              opener.canRequestFocus) {
-            opener.requestFocus();
-          }
-        });
-      }),
-    );
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (_current(generation, session) &&
+          _sectionFocus.hasPrimaryFocus &&
+          opener.context != null &&
+          opener.canRequestFocus) {
+        opener.requestFocus();
+      }
+    });
   }
 
   Future<void> _edit(String id, {bool save = false}) async {
