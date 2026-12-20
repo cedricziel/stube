@@ -79,6 +79,10 @@ enum Ineligible {
 
   /// The batch was already confirmed or refused by another call.
   alreadyDecided,
+
+  /// The share ended (cancelled or finished) while the platform copied it:
+  /// nothing was staged.
+  shareEnded,
 }
 
 /// What the app knows at one moment: the answer of an injected reader.
@@ -332,11 +336,15 @@ final class StageFull extends StageOutcome {
 
 /// The share was not eligible: no file was opened and nothing was staged.
 final class StageRefused extends StageOutcome {
-  /// Refused for [reason].
-  const StageRefused(this.reason);
+  /// Refused for [reason]; [platformCode] is the platform's fixed code when it
+  /// is what said no (`not_active`, `cancelled`, `busy`, ...).
+  const StageRefused(this.reason, {this.platformCode});
 
   /// The cause.
   final Ineligible reason;
+
+  /// The platform's fixed code, when the platform refused.
+  final String? platformCode;
 }
 
 /// The result of the confirmation check.
@@ -489,6 +497,71 @@ final class ShareGate {
     List<IncomingItem> items, {
     List<String> waiting = const [],
   }) async {
+    final checked = await _checkStage(account, generation);
+    if (checked is StageRefused) return checked;
+    final StagingResult result;
+    try {
+      result = await area.stageShare(
+        batchId,
+        items,
+        waiting: waiting,
+        mayCreate: _live,
+      );
+    } on StagingFenced {
+      return const StageRefused(Ineligible.generationChanged);
+    }
+    return _bindStaged(batchId, account, checked as Eligible, result);
+  }
+
+  /// [stage] for a share the platform copies itself ([copy] writes each item's
+  /// bytes, see [StagingArea.stageCopied]): the same check first (no call to
+  /// [copy] when the share is not eligible), the same fence before every call,
+  /// the same binding of the staged batch. A share that ended meanwhile stages
+  /// nothing ([Ineligible.shareEnded]); a platform that failed throws
+  /// [PlatformCopyFailed] after the batch was removed.
+  Future<StageOutcome> stageNative(
+    String batchId,
+    EligibleAccount account,
+    int generation,
+    List<PlatformItem> items,
+    Future<PlatformCopy> Function(PlatformCall call) copy, {
+    List<String> waiting = const [],
+  }) async {
+    final checked = await _checkStage(account, generation);
+    if (checked is StageRefused) return checked;
+    final StagingResult result;
+    try {
+      result = await area.stageCopied(
+        batchId,
+        items,
+        copy,
+        waiting: waiting,
+        mayCreate: _live,
+      );
+    } on StagingFenced {
+      return const StageRefused(Ineligible.generationChanged);
+    } on StagingCancelled {
+      return const StageRefused(Ineligible.shareEnded);
+    }
+    return _bindStaged(batchId, account, checked as Eligible, result);
+  }
+
+  /// Whether [account] may still stage at [generation] after something was
+  /// awaited (the platform's permit, say): the checks made before the first
+  /// call again, and this generation's fence. A [StageRefused] when not.
+  Future<StageRefused?> stillEligible(
+    EligibleAccount account,
+    int generation,
+  ) async {
+    final checked = await _checkStage(account, generation);
+    if (checked is StageRefused) return checked;
+    if (!await _live()) return const StageRefused(Ineligible.generationChanged);
+    return null;
+  }
+
+  // The check both ways of staging make before any file is created or opened:
+  // a [StageRefused], or the [Eligible] answer the staging goes on under.
+  Future<Object> _checkStage(EligibleAccount account, int generation) async {
     final eligibility = judge(await _ask());
     if (eligibility is NotEligible) return StageRefused(eligibility.reason);
     final ok = eligibility as Eligible;
@@ -505,17 +578,15 @@ final class ShareGate {
     if (ok.generation != generation) {
       return const StageRefused(Ineligible.generationChanged);
     }
-    final StagingResult result;
-    try {
-      result = await area.stageShare(
-        batchId,
-        items,
-        waiting: waiting,
-        mayCreate: _live,
-      );
-    } on StagingFenced {
-      return const StageRefused(Ineligible.generationChanged);
-    }
+    return ok;
+  }
+
+  Future<StageOutcome> _bindStaged(
+    String batchId,
+    EligibleAccount account,
+    Eligible ok,
+    StagingResult result,
+  ) async {
     if (result is ShareRefused) return StageFull(result.waiting);
     final made = result as ShareStaged;
     await afterStaging?.call();

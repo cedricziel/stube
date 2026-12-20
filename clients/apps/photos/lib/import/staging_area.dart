@@ -29,6 +29,10 @@ enum StagingRefusal {
 
   /// Staging it would pass the staging byte cap.
   cap,
+
+  /// The platform could not read it: the grant is denied or gone, the content
+  /// is missing, or reading failed. Nothing of it was kept.
+  unreadable,
 }
 
 /// A staging operation refused; `toString` is a fixed code and no exception
@@ -74,6 +78,37 @@ final class StagingFenced extends StagingException {
 
   @override
   String toString() => 'StagingFenced';
+}
+
+/// The share ended (cancelled or finished) while the platform was copying it:
+/// staging stopped and removed what this call had created.
+final class StagingCancelled extends StagingException {
+  /// The refusal carries no detail: a code is all a caller needs.
+  const StagingCancelled();
+
+  @override
+  String toString() => 'StagingCancelled';
+}
+
+/// The platform could not write or make durable what it read, could not remove
+/// a partial file, or answered with something that is not on the disk. The
+/// batch is lost: [StagingArea.stageCopied] deletes it.
+final class PlatformCopyFailed extends StagingException {
+  /// A failure with a fixed [code] (`write_failed`, `cleanup_failed`, ...).
+  /// [retainedBytes] is what the platform says is still on the disk when it
+  /// could not remove a partial file (`cleanup_failed`); the staging area does
+  /// not rely on it, it deletes the batch directory itself and gives bytes back
+  /// only once that worked.
+  const PlatformCopyFailed(this.code, {this.retainedBytes = 0});
+
+  /// The fixed code.
+  final String code;
+
+  /// Bytes the platform could not remove, or 0.
+  final int retainedBytes;
+
+  @override
+  String toString() => 'PlatformCopyFailed($code)';
 }
 
 const int _gib = 1024 * 1024 * 1024;
@@ -136,6 +171,96 @@ final class IncomingItem {
 
   /// Streams the bytes.
   final Stream<List<int>> Function() open;
+}
+
+/// One item the platform copies itself (Android: Kotlin streams the shared URI
+/// into the batch directory); Dart owns its id, the batch, the manifest and the
+/// accounting, the platform only writes bytes.
+final class PlatformItem {
+  /// An item with [id] (a file-name-safe id, also the staged file's name).
+  /// A negative [size] means the sender did not say.
+  const PlatformItem({
+    required this.id,
+    required this.displayName,
+    required this.mediaType,
+    required this.part,
+    required this.size,
+    this.groupId,
+  });
+
+  /// The item's id.
+  final String id;
+
+  /// The name shown to the person.
+  final String displayName;
+
+  /// The media type.
+  final String mediaType;
+
+  /// `single`, `still` or `motion`.
+  final String part;
+
+  /// Ties the parts of one Live Photo together.
+  final String? groupId;
+
+  /// Declared byte length, negative when unknown; a hint only.
+  final int size;
+}
+
+/// What [StagingArea.stageCopied] gives the platform for one item.
+final class PlatformCall {
+  /// A call for [item] into [directory], with the room left in each ledger.
+  const PlatformCall({
+    required this.item,
+    required this.directory,
+    required this.capRoom,
+    required this.spaceRoom,
+    required this.touchLease,
+  });
+
+  /// The item to copy to `<directory>/<item.id>`.
+  final PlatformItem item;
+
+  /// The batch's directory.
+  final Directory directory;
+
+  /// What the byte cap still allows (all of it is reserved for this call).
+  final int capRoom;
+
+  /// What the free space still allows above the floor.
+  final int spaceRoom;
+
+  /// Keeps the batch's lease alive during a long copy.
+  final Future<void> Function() touchLease;
+}
+
+/// What the platform answered for one item; any other failure is thrown.
+sealed class PlatformCopy {
+  const PlatformCopy();
+}
+
+/// The file is at `<directory>/<id>`, [size] bytes.
+final class PlatformCopied extends PlatformCopy {
+  /// A finished copy of [size] bytes.
+  const PlatformCopied(this.size);
+
+  /// The bytes the platform says it wrote; checked against the file.
+  final int size;
+}
+
+/// The item was not copied and nothing of it is left: it is refused alone.
+final class PlatformSkipped extends PlatformCopy {
+  /// Skipped for [refusal].
+  const PlatformSkipped(this.refusal);
+
+  /// Why.
+  final StagingRefusal refusal;
+}
+
+/// The share ended while the item was copied; nothing of it is left.
+final class PlatformCancelled extends PlatformCopy {
+  /// The share ended.
+  const PlatformCancelled();
 }
 
 /// A staged file as the manifest records it.
@@ -383,6 +508,22 @@ Future<void> _writeAtomic(File file, String content) async {
   final temp = File('${file.path}.tmp');
   await temp.writeAsString(content, flush: true);
   await temp.rename(file.path);
+}
+
+/// Copies one item into its batch under the two ledgers; [_Held] is what the
+/// copy has reserved and not yet settled.
+typedef _CopyOne = Future<({int size, StagingRefusal? refusal})> Function(
+  StagingBatch batch,
+  IncomingItem item,
+  _Budget budget,
+  _Volume volume,
+  _Held held,
+);
+
+/// The bytes one copy in flight has reserved in both ledgers and not given back
+/// or handed on to the finished items.
+final class _Held {
+  int bytes = 0;
 }
 
 /// An account's running byte count, shared by every [StagingArea] of the
@@ -790,7 +931,63 @@ final class StagingArea {
     if (!_unique([for (final i in items) i.id])) {
       throw ArgumentError('duplicate staging ids');
     }
-    return _stageShare(batchId, items, waiting, mayCreate);
+    return _stageShare(
+      batchId,
+      items,
+      waiting,
+      mayCreate,
+      (batch, item, budget, volume, held) => _copy(batch, item, budget, volume),
+    );
+  }
+
+  /// Stages a share the platform copies itself, the way [stageShare] stages
+  /// one Dart streams: the same batch, lease, manifest, bounds, fence and
+  /// refunds, but each item's bytes are written by [copy] straight to
+  /// `<directory>/<id>`.
+  ///
+  /// The accounting is Dart's and counts real bytes. Before each call all the
+  /// room the two ledgers still have is reserved (so no other copy can spend
+  /// it) and handed over as [PlatformCall.capRoom] and
+  /// [PlatformCall.spaceRoom]; once the file is checked on disk, only what it
+  /// did not take is given back. A refused, skipped or cancelled item gives
+  /// back all of it. [mayCreate] is asked before every call. A [copy] that
+  /// throws, or an answer that does not match the disk, loses the batch: it is
+  /// deleted, and the bytes it held are given back only once it is gone.
+  /// A cancelled item throws [StagingCancelled] after the same cleanup.
+  Future<StagingResult> stageCopied(
+    String batchId,
+    List<PlatformItem> items,
+    Future<PlatformCopy> Function(PlatformCall call) copy, {
+    List<String> waiting = const [],
+    Future<bool> Function()? mayCreate,
+  }) {
+    _checkId(batchId);
+    for (final item in items) {
+      _checkId(item.id);
+    }
+    if (!_unique([for (final i in items) i.id])) {
+      throw ArgumentError('duplicate staging ids');
+    }
+    final byId = {for (final i in items) i.id: i};
+    return _stageShare(
+      batchId,
+      [
+        for (final i in items)
+          IncomingItem(
+            id: i.id,
+            displayName: i.displayName,
+            mediaType: i.mediaType,
+            part: i.part,
+            groupId: i.groupId,
+            size: i.size,
+            open: () => const Stream.empty(),
+          ),
+      ],
+      waiting,
+      mayCreate,
+      (batch, item, budget, volume, held) =>
+          _platformCopy(batch, byId[item.id]!, budget, volume, held, copy),
+    );
   }
 
   Future<StagingResult> _stageShare(
@@ -798,6 +995,7 @@ final class StagingArea {
     List<IncomingItem> items,
     List<String> waiting,
     Future<bool> Function()? mayCreate,
+    _CopyOne copyOne,
   ) async {
     final budget = _Budget.of(accountDirectory.path);
     await budget.locked(() async {
@@ -808,7 +1006,7 @@ final class StagingArea {
       if (budget.used >= bounds.maxBytes) return ShareRefused(waiting: waiting);
       if (mayCreate != null && !await mayCreate()) throw const StagingFenced();
       final batch = await beginBatch(batchId);
-      return await _fill(batch, items, budget, mayCreate);
+      return await _fill(batch, items, budget, mayCreate, copyOne);
     } finally {
       budget.inflight--;
     }
@@ -820,7 +1018,9 @@ final class StagingArea {
     List<IncomingItem> items,
     _Budget budget,
     Future<bool> Function()? mayCreate,
+    _CopyOne copyOne,
   ) async {
+    final held = _Held();
     final taken = items.take(bounds.maxItems).toList();
     final staged = <StagedItem>[];
     final refused = <String, StagingRefusal>{};
@@ -834,6 +1034,11 @@ final class StagingArea {
         await volume.begin(_freeSpace);
         final ({int size, StagingRefusal? refusal}) copy;
         try {
+          // The free-space read above can take long: the generation may have
+          // ended meanwhile, and no call to the platform follows if it did.
+          if (mayCreate != null && !await mayCreate()) {
+            throw const StagingFenced();
+          }
           final room = volume.free - bounds.freeSpaceFloor - volume.spent;
           if (item.size >= 0) {
             if (item.size > room) {
@@ -845,7 +1050,7 @@ final class StagingArea {
               continue;
             }
           }
-          copy = await _copy(batch, item, budget, volume);
+          copy = await copyOne(batch, item, budget, volume, held);
         } finally {
           volume.end();
         }
@@ -874,8 +1079,9 @@ final class StagingArea {
       // is gone; if it cannot be deleted they stay charged.
       try {
         await batch.directory.delete(recursive: true);
-        budget.used -= mine;
-        _Volume.of(_volumeKey).spent -= mine;
+        // What a copy in flight still held goes back with the finished items'.
+        budget.used -= mine + held.bytes;
+        _Volume.of(_volumeKey).spent -= mine + held.bytes;
       } on Object {
         // The original failure is the one to report.
       }
@@ -888,6 +1094,68 @@ final class StagingArea {
       leftOut: items.length - taken.length,
       createdAt: batch.manifest.createdAt,
     );
+  }
+
+  Future<({int size, StagingRefusal? refusal})> _platformCopy(
+    StagingBatch batch,
+    PlatformItem item,
+    _Budget budget,
+    _Volume volume,
+    _Held held,
+    Future<PlatformCopy> Function(PlatformCall call) copy,
+  ) async {
+    // Read and reserved with no await in between: no other copy of this
+    // isolate can spend what this one is about to be given.
+    final capRoom = bounds.maxBytes - budget.used;
+    final spaceRoom = volume.free - bounds.freeSpaceFloor - volume.spent;
+    final reserve = capRoom < spaceRoom ? capRoom : spaceRoom;
+    if (reserve <= 0) {
+      return (
+        size: 0,
+        refusal: spaceRoom <= 0 ? StagingRefusal.noSpace : StagingRefusal.cap,
+      );
+    }
+    budget.used += reserve;
+    volume.spent += reserve;
+    held.bytes = reserve;
+    void giveBack(int bytes) {
+      budget.used -= bytes;
+      volume.spent -= bytes;
+      held.bytes -= bytes;
+    }
+
+    final answer = await copy(
+      PlatformCall(
+        item: item,
+        directory: batch.directory,
+        capRoom: capRoom,
+        spaceRoom: spaceRoom,
+        touchLease: batch.touchLease,
+      ),
+    );
+    switch (answer) {
+      case PlatformSkipped(:final refusal):
+        giveBack(reserve);
+        return (size: 0, refusal: refusal);
+      case PlatformCancelled():
+        // The reservation goes back with the batch, once it is deleted.
+        throw const StagingCancelled();
+      case PlatformCopied(:final size):
+        // The disk is the truth: a file that is not there, a link, or of
+        // another length than the platform says loses the batch.
+        final path = '${batch.directory.path}/${item.id}';
+        if (size < 0 ||
+            size > reserve ||
+            FileSystemEntity.typeSync(path, followLinks: false) !=
+                FileSystemEntityType.file ||
+            File(path).lengthSync() != size) {
+          throw const PlatformCopyFailed('bad_result');
+        }
+        giveBack(reserve - size);
+        held.bytes = 0;
+        await batch.touchLease();
+        return (size: size, refusal: null);
+    }
   }
 
   static const int _flushEvery = 512 * 1024;

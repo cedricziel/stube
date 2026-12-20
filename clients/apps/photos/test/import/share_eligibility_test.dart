@@ -462,8 +462,9 @@ void main() {
           rig.area.stageShare(
             'b1',
             [item('1'), item('2'), item('3')],
-            // before the batch, before file 1, before file 2: no.
-            mayCreate: () async => ++asked < 3,
+            // before the batch, before file 1, after file 1's space read,
+            // before file 2: no.
+            mayCreate: () async => ++asked < 4,
           ),
           throwsA(isA<StagingFenced>()),
         );
