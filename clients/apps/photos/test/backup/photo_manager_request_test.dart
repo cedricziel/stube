@@ -53,4 +53,16 @@ void main() {
       isEmpty,
     );
   });
+
+  test('building_the_settings_opener_opens_nothing', () {
+    const PhotoManagerAppSettingsOpener();
+
+    expect(calls, isEmpty);
+  });
+
+  test('the_settings_opener_sends_only_openSetting', () async {
+    await const PhotoManagerAppSettingsOpener().open();
+
+    expect(calls.map((c) => c.method), ['openSetting']);
+  });
 }

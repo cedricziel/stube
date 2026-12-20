@@ -11,13 +11,17 @@ import 'package:general/modules_index.dart';
 import 'package:general/web_session_cleanup.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:stube_core/stube_core.dart';
+import 'package:stube_module/module_web_view.dart'
+    show HostPageAssets, bridgeChannelName;
 import 'package:stube_photos/stube_photos.dart';
 import 'package:stube_ui/stube_ui.dart';
+import 'package:webview_flutter/webview_flutter.dart' show WebViewPlatform;
 
 import 'support/cookie_store.dart';
 import 'support/fixture.dart';
 import 'support/household_server.dart';
 import 'support/native_server.dart';
+import 'support/webview_platform.dart';
 
 /// The person's path into the Photos destination, from the real shell over a fake server: the
 /// manifest, the session, the library routes and the Photos views are the real code.
@@ -66,6 +70,7 @@ void main() {
 
   tearDown(() => phone.dispose());
 
+  HostPageAssets? assets;
   Future<void> open(
     WidgetTester tester, {
     Map<String, NativeModuleFactory> nativeModules = hubNativeModules,
@@ -82,6 +87,7 @@ void main() {
           httpClient: server,
           webSession: cleanup,
           nativeModules: nativeModules,
+          loadHostPage: assets == null ? null : () async => assets!,
           openInBrowser: (url) async {
             launched.add(url);
             return true;
@@ -268,6 +274,88 @@ void main() {
     expect(opener.focusNode!.hasPrimaryFocus, isTrue);
   });
 
+  group('source file', () {
+    const id = 'stube:files:file:0190aa00-0000-7000-8000-000000000002';
+    late HostWebViewPlatform platform;
+    setUp(() {
+      platform = HostWebViewPlatform();
+      WebViewPlatform.instance = platform;
+      const folder = '../../packages/stube_module/assets/host';
+      assets = HostPageAssets(
+        template: File('$folder/host.html').readAsStringSync(),
+        bridge: File('$folder/host.js').readAsStringSync(),
+      );
+      server.sourceFile = id;
+      households.objects[homeId] = {id: objectSummary(id)};
+    });
+    tearDown(() => assets = null);
+
+    Future<void> choose(WidgetTester tester) async {
+      await photoInfo(tester);
+      expect(households.resolves, isEmpty);
+      platform.page.post(
+        bridgeChannelName,
+        jsonEncode({
+          'id': 1,
+          'method': 'session.verify',
+          'args': {'accountId': subject, 'householdId': homeId},
+        }),
+      );
+      platform.page.post(
+        bridgeChannelName,
+        jsonEncode({
+          'id': 2,
+          'method': 'ready',
+          'args': {'route': '/'},
+        }),
+      );
+      await idle(tester);
+      final button = find.text('Open in Files');
+      await tester.ensureVisible(button);
+      await tester.tap(button);
+      await idle(tester);
+    }
+
+    testWidgets('photo_source_opens_files', (tester) async {
+      await choose(tester);
+      await idle(tester);
+      expect(households.resolves.single.ids, [id]);
+      expect(households.resolves.single.household, homeId);
+      expect(find.byType(PhotosLibraryStillPreview), findsNothing);
+      expect(platform.page.scripts.join(), contains('/file/$id'));
+      expect(launched, isEmpty);
+    });
+
+    testWidgets('photo_source_absent', (tester) async {
+      server.sourceFile = null;
+      await photoInfo(tester);
+      expect(find.text('Harbour.jpg'), findsOneWidget);
+      expect(find.text('Open in Files'), findsNothing);
+      expect(households.resolves, isEmpty);
+    });
+
+    testWidgets('photo_source_denied', (tester) async {
+      households.resolveStatus = 403;
+      await choose(tester);
+      expect(find.text('Could not open this file.'), findsOneWidget);
+      expect(find.text('Harbour.jpg'), findsOneWidget);
+      expect(platform.page.scripts.join(), isNot(contains('/file/$id')));
+      expect(launched, isEmpty);
+    });
+
+    testWidgets('photo_source_closed', (tester) async {
+      final hold = households.holdNextResolve = Completer<void>();
+      await choose(tester);
+      expect(households.resolves, hasLength(1));
+      await tester.tap(find.byType(BackButton));
+      await tester.pump();
+      hold.complete();
+      await idle(tester);
+      expect(find.text('Still preview'), findsOneWidget);
+      expect(platform.page.scripts.join(), isNot(contains('/file/$id')));
+    });
+  });
+
   testWidgets('photo_info_denied', (tester) async {
     server.infoStatus = 403;
     await photoInfo(tester);
@@ -315,13 +403,17 @@ void main() {
           ? hubNativeModules
           : {
               'photos':
-                  ({required session, required httpClient, onSignInAgain}) =>
-                      PhotosNativeModule(
-                        session: session,
-                        httpClient: httpClient,
-                        onSignInAgain: onSignInAgain,
-                        sendCopy: service,
-                      ),
+                  ({
+                    required session,
+                    required httpClient,
+                    onSignInAgain,
+                    openSourceFile,
+                  }) => PhotosNativeModule(
+                    session: session,
+                    httpClient: httpClient,
+                    onSignInAgain: onSignInAgain,
+                    sendCopy: service,
+                  ),
             },
     );
     await previewPhoto(tester);

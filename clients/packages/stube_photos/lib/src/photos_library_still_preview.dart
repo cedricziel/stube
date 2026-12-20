@@ -221,6 +221,7 @@ class PhotosLibraryStillPreview extends StatefulWidget {
     required this.onReauthenticationRequired,
     required this.retryDeadline,
     required this.onRetryAfter,
+    this.openSourceFile,
     this.sendCopy,
     this.onViewerHold = _noHold,
     this.onAutomaticRetire = _noRetireHook,
@@ -266,6 +267,9 @@ class PhotosLibraryStillPreview extends StatefulWidget {
   /// Offers "Send copy" of the original through the system share sheet when set; without
   /// it the viewer has no such action.
   final PhotosSendCopyService? sendCopy;
+
+  /// Opens a source file while the requesting panel is current, when hosted in Hub.
+  final SourceFileOpener? openSourceFile;
 
   /// Remembers a `429 urn:stube:problem:rate-limited` wait for every preview
   /// request of this viewer, whichever asset it names. No other status starts it.
@@ -700,7 +704,36 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
     return false;
   }
 
+  bool _openingFile = false;
+  bool _fileFailed = false;
+
+  Future<void> _openFile(String id) async {
+    final generation = _generation;
+    final request = _infoRequest;
+    bool current() =>
+        _isCurrent(generation) &&
+        request != null &&
+        identical(request, _infoRequest);
+    if (_openingFile || !current()) return;
+    setState(() {
+      _openingFile = true;
+      _fileFailed = false;
+    });
+    final opened = await widget.openSourceFile!(id, current);
+    if (!current()) return;
+    if (opened) {
+      _dismissOwnedRoute();
+      return;
+    }
+    setState(() {
+      _openingFile = false;
+      _fileFailed = true;
+    });
+  }
+
   void _clearInfo() {
+    _openingFile = false;
+    _fileFailed = false;
     _infoRequest = null;
     _info = null;
     _infoProblem = null;
@@ -779,6 +812,16 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
     return Column(
       children: [
         row('File name', info.name),
+        if (widget.openSourceFile != null && info.sourceFile != null)
+          TextButton(
+            onPressed: _openingFile ? null : () => _openFile(info.sourceFile!),
+            child: Text(_openingFile ? 'Opening Files…' : 'Open in Files'),
+          ),
+        if (_fileFailed)
+          Semantics(
+            liveRegion: true,
+            child: const Text('Could not open this file.'),
+          ),
         row('Taken', taken),
         if (info.place.isNotEmpty) row('Place', info.place),
         if (info.camera.isNotEmpty) row('Camera', info.camera),

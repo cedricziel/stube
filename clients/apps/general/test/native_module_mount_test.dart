@@ -53,8 +53,12 @@ void main() {
   tearDown(() => phone.dispose());
 
   NativeModuleFactory fake({String contract = '^1'}) =>
-      ({required session, required httpClient, onSignInAgain}) =>
-          _Module(contract, built);
+      ({
+        required session,
+        required httpClient,
+        onSignInAgain,
+        openSourceFile,
+      }) => _Module(contract, built);
 
   NativeModuleMount mount({List<NativeModuleFactory>? factories}) =>
       NativeModuleMount(

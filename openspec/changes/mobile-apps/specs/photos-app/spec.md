@@ -54,6 +54,12 @@ The viewer SHALL page horizontally through the current list, zoom by pinch and d
 - **THEN** the viewer reads only that asset through the active session and shows the file name, capture wall clock, size and available dimensions, camera and place text without fetching the original
 - **AND** Back returns to the same preview without reloading it
 
+#### Scenario: Open a Library still in Files from Hub
+
+- **WHEN** a member chooses Open in Files from Photo info for a still with a backing file
+- **THEN** Hub checks the Files manifest and resolves that exact file in the current household before opening its Files route
+- **AND** a refused or missing file leaves the member in Photo info, and closing the panel or changing households discards a pending answer
+
 #### Scenario: The photo becomes unavailable while reading info
 
 - **WHEN** the server refuses the asset or reports it missing
@@ -365,7 +371,14 @@ The app SHALL share an album, or a single photo or video through Photos' asset l
 #### Scenario: Send a copy from the library viewer
 
 - **WHEN** the person chooses "Send copy" on a photo open in the Library viewer
-- **THEN** the app says the original can include where and when the photo was taken, requests nothing until the person agrees, and then offers the unchanged original, metadata included, to the system share sheet; no link is created and nothing is sent to anyone by the app itself
+- **THEN** the app says the original can include where and when the photo was taken, defaults to Original, requests nothing until the person agrees, and then offers the unchanged original, metadata included, to the system share sheet; no link is created and nothing is sent to anyone by the app itself
+
+#### Scenario: Choose a smaller copy
+
+- **WHEN** a member selects Preview in Send copy and confirms
+- **THEN** the app requests only the preview rendition again through the active session, offers it to the system share sheet and deletes its temporary copy afterwards
+- **AND** a refused preview shares nothing, with no fallback to the original or the displayed image
+- **AND** cancelling before confirmation requests nothing and the next question defaults to Original
 
 #### Scenario: Copy cannot be prepared
 
