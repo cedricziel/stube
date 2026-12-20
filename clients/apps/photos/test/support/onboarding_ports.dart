@@ -25,6 +25,11 @@ class FakePorts {
   final starts = <BackupOnboardingSubmission>[];
   final startReplies = <Completer<void>>[];
   var settingsOpened = 0;
+
+  /// Makes opening the settings fail, or hold when [holdSettings] is set.
+  Object? settingsFailure;
+  var holdSettings = false;
+  final settingsReplies = <Completer<void>>[];
   var deviceName = 'Pixel 8';
 
   late final PhotosBackupOnboardingPorts ports = PhotosBackupOnboardingPorts(
@@ -44,6 +49,12 @@ class FakePorts {
     showSettings: () async {
       calls.add('settings');
       settingsOpened++;
+      if (holdSettings) {
+        final reply = Completer<void>();
+        settingsReplies.add(reply);
+        await reply.future;
+      }
+      if (settingsFailure case final failure?) throw failure;
     },
     countItems: (request) {
       calls.add('count');

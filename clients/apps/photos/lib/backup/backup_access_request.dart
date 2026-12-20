@@ -14,6 +14,13 @@ abstract interface class BackupAccessRequester {
   Future<void> request();
 }
 
+/// Opens the phone's settings page of this app, where the person can change what was allowed.
+/// It is not a prompt and changes nothing itself.
+abstract interface class AppSettingsOpener {
+  /// Shows the app's page in the phone's settings.
+  Future<void> open();
+}
+
 /// Whether the media-location permission is held; it never asks for it.
 abstract interface class MediaLocationReader {
   /// True when Android's `ACCESS_MEDIA_LOCATION` is granted (and always on a platform without
@@ -39,6 +46,16 @@ final class PhotoManagerBackupAccessRequester implements BackupAccessRequester {
       ),
     );
   }
+}
+
+/// [AppSettingsOpener] over photo_manager. With the requester above it holds the only calls of
+/// the plugin that touch permissions (`no_library_code_can_prompt_for_access`).
+final class PhotoManagerAppSettingsOpener implements AppSettingsOpener {
+  /// The settings page, opened by [open] and by nothing else.
+  const PhotoManagerAppSettingsOpener();
+
+  @override
+  Future<void> open() => PhotoManager.openSetting();
 }
 
 /// [MediaLocationReader] over the Android plugin's `mediaLocation` check.
