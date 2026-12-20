@@ -64,8 +64,15 @@ final class BackupRunRefused implements Exception {
 
 /// A prepared run and the ledger it holds open: [close] when it is over, unused included.
 final class PreparedBackup {
-  /// [backup] over a ledger that [release] closes.
-  PreparedBackup({required this.backup, required this.release});
+  /// [backup] of the account [scope], over a ledger that [release] closes.
+  PreparedBackup({
+    required this.scope,
+    required this.backup,
+    required this.release,
+  });
+
+  /// The account and server the run is for, the ones its record and ledger were checked against.
+  final AccountScope scope;
 
   /// The foreground backup, with the confirmed policy and start day captured.
   final ForegroundBackup backup;
@@ -277,7 +284,11 @@ final class BackupRunStart {
             clock: clock,
             sleep: sleep,
           );
-          return PreparedBackup(backup: backup, release: ledger.close);
+          return PreparedBackup(
+            scope: scope,
+            backup: backup,
+            release: ledger.close,
+          );
       }
     } on Object {
       final ledger = owned;
