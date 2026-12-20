@@ -762,6 +762,13 @@ On Android, a canonical Files folder or file link on the build-time app-link dom
 
 When the account belongs to more than one household, the General app SHALL show the active household and let the person switch, rebuilding navigation for the new household.
 
+#### Scenario: Find a household by name
+
+- **WHEN** the person has at least three households and types in the chooser
+- **THEN** Hub SHALL filter the loaded names by trimmed, case-insensitive substring without sending a request or switching households
+- **AND** Hub SHALL explain when nothing matches, restore all choices on Clear or Escape in the field and discard the filter when the chooser closes
+- **AND** selecting a match SHALL use the normal household switch and membership checks
+
 #### Scenario: Switch
 
 - **WHEN** the person switches from "Home" to "Grandparents"
