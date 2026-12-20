@@ -8,6 +8,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:photos/backup/account_scope.dart';
 import 'package:photos/backup/backup_policy.dart';
+import 'package:photos/backup/device_folder_name.dart';
+import 'package:photos/backup/device_name.dart';
 import 'package:photos/photos_backup_setup_form.dart';
 import 'package:stube_ui/stube_ui.dart';
 
@@ -130,6 +132,73 @@ void main() {
   });
 
   group('device name', () {
+    testWidgets(
+      'the form enables the action exactly when registration would take '
+      'the trimmed name',
+      (tester) async {
+        tall(tester);
+        await tester.pumpWidget(form(deviceName: 'Pixel 8'));
+        for (final typed in [
+          ' ',
+          ' a ',
+          '.',
+          '..',
+          '...',
+          'a/b',
+          r'a\b',
+          'a\u0000b',
+          'a\u0085b',
+          'a\u00a0b',
+          'x' * 255,
+          'x' * 256,
+          'é' * 127,
+          'é' * 128,
+          'e\u0301' * 127,
+          'e\u0301' * 128,
+          '🙂' * 63,
+          '🙂' * 64,
+        ]) {
+          await tester.enterText(_name, typed);
+          await tester.pump();
+
+          final trimmed = typed.trim();
+          expect(
+            tester.widget<FilledButton>(_submit).onPressed != null,
+            trimmed.isNotEmpty && isDeviceFolderName(trimmed),
+            reason: 'typed ${typed.runes.length} characters',
+          );
+        }
+      },
+    );
+
+    for (final (label, suggestion) in [
+      (
+        'a model',
+        suggestedDeviceName(
+          manufacturer: 'Google',
+          model: 'Pixel 8',
+          platform: TargetPlatform.android,
+        ),
+      ),
+      (
+        'a platform word, when no model is known',
+        suggestedDeviceName(platform: TargetPlatform.iOS),
+      ),
+    ]) {
+      testWidgets('a suggestion made of $label fills the name, passes the '
+          'form and can be changed', (tester) async {
+        tall(tester);
+        await tester.pumpWidget(form(deviceName: suggestion));
+
+        expect(tester.widget<TextField>(_name).controller!.text, suggestion);
+        expect(tester.widget<FilledButton>(_submit).onPressed, isNotNull);
+        await tester.enterText(_name, 'Kitchen tablet');
+        await tester.tap(_submit);
+        await tester.pump();
+        expect(caller.submits.single.deviceName, 'Kitchen tablet');
+      });
+    }
+
     testWidgets('an empty name cannot be submitted', (tester) async {
       tall(tester);
       await tester.pumpWidget(form(deviceName: ''));
