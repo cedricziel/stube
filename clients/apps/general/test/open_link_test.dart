@@ -227,13 +227,43 @@ void main() {
     expect(launched, isEmpty);
   });
 
-  testWidgets('only_exact_running_app_addresses_select_tabs', (tester) async {
+  testWidgets('reviewed_browser_address_waits_for_browser_confirmation', (
+    tester,
+  ) async {
+    final inbox = SharedLinkInbox();
+    await openShell(tester, shared: inbox);
+    await mountFiles(tester);
+    final reads = server.manifestReads.length;
+    inbox.offer('$home/app/notes');
+    await idle(tester);
+    expect(onLinkScreen(), isTrue);
+    expect(launched, isEmpty);
+    await submit(tester);
+    expect(onLinkScreen(), isFalse);
+    expect(find.text('Opens in your browser.'), findsOneWidget);
+    expect(launched, isEmpty);
+    await tester.tap(find.text('Open in browser'));
+    await idle(tester);
+    expect(launched, [Uri.parse('$home/app/notes')]);
+    expect(server.manifestReads, hasLength(reads));
+    expect(server.resolves, isEmpty);
+  });
+
+  testWidgets('invalid_app_addresses_stay_in_review', (tester) async {
+    server.modules[homeId]!.addAll([
+      navModule('off', 'Off')..['enabled'] = false,
+      navModule('hidden', 'Hidden')..remove('surface'),
+    ]);
     await openShell(tester);
     await mountFiles(tester);
     await openLinkScreen(tester);
     final reads = server.manifestReads.length;
     for (final address in [
-      '$home/app/notes',
+      '$home/app/off',
+      '$home/app/hidden',
+      '$home/app/notes?token=secret',
+      '$home/app/notes/../notes',
+      '$home/app/notes/page',
       '$home/app/missing',
       '$home/app/files?x=1',
       '$home/app/files#fragment',

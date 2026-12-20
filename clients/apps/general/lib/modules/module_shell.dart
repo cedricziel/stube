@@ -416,14 +416,8 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
       widget.nativeModules.containsKey(id) &&
       _nativeMounts[id]?.phase != NativeMountPhase.browser;
 
-  bool _selectHostedTab(ModuleItem module, {bool allowNativeVisit = false}) {
+  bool _selectTab(ModuleItem module) {
     if (moduleDestination(module) == null) return false;
-    // Before the first visit a native tab has no mount to report its mode.
-    // Selecting it runs the same checks as a tap on the tab.
-    final nativeVisit = allowNativeVisit && _canVisitNative(module.id);
-    if (!nativeVisit && _hostModeOf(module) == ModuleHostMode.browser) {
-      return false;
-    }
     setState(() => _open = module.id);
     return true;
   }
@@ -475,10 +469,11 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
                             if (!_isCurrentHousehold(household) ||
                                 !context.mounted ||
                                 ModalRoute.isCurrentOf(context) != true ||
-                                !identical(modules, _modules.value)) {
+                                !identical(modules, _modules.value) ||
+                                _hostModeOf(module) == ModuleHostMode.browser) {
                               return;
                             }
-                            if (_selectHostedTab(module)) navigator.pop();
+                            if (_selectTab(module)) navigator.pop();
                           },
                     openInBrowser: widget.openInBrowser,
                   ),
@@ -530,8 +525,9 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
 
           final module = _appForAddress(text);
           if (module != null) {
-            if (_selectHostedTab(module, allowNativeVisit: true)) return null;
-            return 'That app is not running in Hub. Check Settings → Modules.';
+            // A browser tab shows its own confirmation. Never launch the pasted URL.
+            if (_selectTab(module)) return null;
+            return 'That app has no tab in Hub. Check Settings → Modules.';
           }
           if (!_hostsFiles) {
             final (file, _) = FilesLink.parse(
