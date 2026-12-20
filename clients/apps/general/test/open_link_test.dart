@@ -193,6 +193,64 @@ void main() {
 
   Finder refusal(String text) => find.textContaining(text);
 
+  testWidgets('app_address_returns_to_the_running_tab', (tester) async {
+    await openShell(tester);
+    await mountFiles(tester);
+    final controller = page();
+    final pushes = routePushes().length;
+    final reads = server.manifestReads.length;
+    await openLinkScreen(tester);
+    await paste(tester, '$home/app/files');
+    await submit(tester);
+    expect(onLinkScreen(), isFalse);
+    expect(filesIsOpen(), isTrue);
+    expect(page(), same(controller));
+    expect(routePushes(), hasLength(pushes));
+    expect(server.manifestReads, hasLength(reads));
+    expect(server.resolves, isEmpty);
+    expect(launched, isEmpty);
+  });
+
+  testWidgets('shared_app_address_waits_for_open', (tester) async {
+    final inbox = SharedLinkInbox();
+    await openShell(tester, shared: inbox);
+    await mountFiles(tester);
+    await tester.tap(inBar('Settings'));
+    await idle(tester);
+    inbox.offer('$home/app/files');
+    await idle(tester);
+    expect(onLinkScreen(), isTrue);
+    expect(filesIsOpen(), isFalse);
+    await submit(tester);
+    expect(filesIsOpen(), isTrue);
+    expect(server.resolves, isEmpty);
+    expect(launched, isEmpty);
+  });
+
+  testWidgets('only_exact_running_app_addresses_select_tabs', (tester) async {
+    await openShell(tester);
+    await mountFiles(tester);
+    await openLinkScreen(tester);
+    final reads = server.manifestReads.length;
+    for (final address in [
+      '$home/app/notes',
+      '$home/app/missing',
+      '$home/app/files?x=1',
+      '$home/app/files#fragment',
+      '$home/app/notes/../files',
+      'https://other.example.org/app/files',
+      'https://me@home.example.org/app/files',
+    ]) {
+      await paste(tester, address);
+      await submit(tester);
+      expect(onLinkScreen(), isTrue, reason: address);
+      expect(filesIsOpen(), isFalse);
+    }
+    expect(server.manifestReads, hasLength(reads));
+    expect(server.resolves, isEmpty);
+    expect(launched, isEmpty);
+  });
+
   testWidgets('clear_link_resets_the_field_until_open', (tester) async {
     await openShell(tester);
     await mountFiles(tester);
@@ -375,7 +433,7 @@ void main() {
     }
 
     testWidgets('nothing_pasted', (tester) async {
-      await refused(tester, '', 'Paste a Files link first.');
+      await refused(tester, '', 'Paste an app address or Files link first.');
       expect(server.resolves, isEmpty);
     });
 
@@ -426,7 +484,7 @@ void main() {
       await refused(
         tester,
         '$home/app/photos/asset/stube:photos:asset:${uuid}03',
-        'Only Files folder and file links',
+        'Use a Files folder or file link',
       );
       expect(server.resolves, isEmpty);
     });

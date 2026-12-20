@@ -5,8 +5,8 @@ import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:material_ui/material_ui.dart';
 import 'package:stube_ui/stube_ui.dart';
 
-/// Settings → Open a link (mobile-apps task 26.1a): the person pastes a Files folder or file link
-/// from their own server and Hub opens it in the Files page.
+/// Settings → Open a link (mobile-apps task 26.1a): the person pastes an app address
+/// or a Files folder or file link from their own server.
 ///
 /// The page reads nothing the person did not type or paste into its field: no clipboard read, no
 /// automatic paste. [open] decides everything and returns null when the link was shown, in which
@@ -98,8 +98,8 @@ class _OpenLinkPageState extends State<OpenLinkPage> {
           children: <Widget>[
             Text(
               widget.sharedText == null
-                  ? 'Paste a link to a Files folder or file on ${widget.serverHost}.'
-                  : 'Another app shared this. Check it is a link to a Files folder or file on ${widget.serverHost}, then open it.',
+                  ? 'Paste an address from Modules or a Files link on ${widget.serverHost}.'
+                  : 'Another app shared this. Check it is an app address or Files link on ${widget.serverHost}, then open it.',
               style: text.bodyLarge,
             ),
             SizedBox(height: tokens.space6),

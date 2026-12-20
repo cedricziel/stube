@@ -186,11 +186,11 @@ String filesLinkMessage(
 }) => switch (refusal) {
   FilesLinkRefusal.empty =>
     pasted
-        ? 'Paste a Files link first.'
+        ? 'Paste an app address or Files link first.'
         : "That link doesn't hold a web address Hub can open.",
   FilesLinkRefusal.notALink =>
     pasted
-        ? "That isn't a web link. Paste one whole link from Files."
+        ? "That isn't a web link. Paste one whole link."
         : "That link doesn't hold a web address Hub can open.",
   FilesLinkRefusal.unsafe =>
     "This link can't be opened: it carries a sign-in or isn't served the way "
@@ -198,7 +198,7 @@ String filesLinkMessage(
   FilesLinkRefusal.otherServer =>
     'That link is for another server. Hub opens links to $host only.',
   FilesLinkRefusal.notFiles =>
-    'Only Files folder and file links open here for now.',
+    'Hub can’t open that link. Use a Files folder or file link.',
   FilesLinkRefusal.notCanonical =>
     "That isn't a Files folder or file link Hub can open. Copy it again from "
         'the address bar in Files.',
