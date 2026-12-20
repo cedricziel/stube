@@ -1,0 +1,430 @@
+import 'dart:async';
+import 'dart:math';
+
+import 'import_cancellation.dart';
+import 'import_linker.dart';
+import 'import_planner.dart';
+import 'import_queue.dart';
+import 'import_uploader.dart';
+import 'landing_folder.dart';
+import 'share_eligibility.dart';
+import 'share_intake.dart';
+import 'staging_area.dart';
+
+/// Where a batch is in the foreground import.
+enum ImportPhase {
+  /// Waiting behind an earlier share.
+  queued,
+
+  /// Making the landing folder ready.
+  preparing,
+
+  /// Hashing the staged copies and asking the server what it holds.
+  planning,
+
+  /// Uploading and linking.
+  sending,
+
+  /// The run stopped with work left: [ImportProgress.pausedFor] says why, and
+  /// [ForegroundImport.resume] runs it again.
+  paused,
+
+  /// Every file is linked, in the library already, or left out.
+  done,
+
+  /// The person cancelled it, or the account signed out.
+  cancelled,
+}
+
+/// What the progress row shows for one batch: counts and a phase, never a path,
+/// a URI or a file name.
+final class ImportProgress {
+  /// A reading of [batchId].
+  const ImportProgress({
+    required this.batchId,
+    required this.phase,
+    required this.total,
+    required this.settled,
+    this.pausedFor,
+  });
+
+  /// The batch the row is for.
+  final String batchId;
+
+  /// Where the batch is.
+  final ImportPhase phase;
+
+  /// How many files the share holds.
+  final int total;
+
+  /// How many of them are finished (linked, in the library, or left out). It
+  /// never goes down during a run.
+  final int settled;
+
+  /// The engine's own reason when [phase] is [ImportPhase.paused] (an item's
+  /// hold or wait reason, or a send block of the queue such as `offline`).
+  final String? pausedFor;
+}
+
+/// How [ForegroundImport.submit] ended.
+enum Submission {
+  /// The batch is adopted and waits its turn or runs.
+  queued,
+
+  /// The share was confirmed for a household the session is not bound to:
+  /// nothing is sent and nothing is deleted.
+  parked,
+
+  /// The confirmation or the adoption did not go through.
+  refused,
+}
+
+class _Run {
+  _Run(this.batchId, this.total) : settled = 0;
+
+  final String batchId;
+  final ImportCancel token = ImportCancel();
+  ImportPhase phase = ImportPhase.queued;
+  int total;
+  int settled;
+  String? pausedFor;
+
+  // The first reason a step of this pass gave for leaving an item as it was.
+  String? note;
+}
+
+/// The foreground import: one share at a time, from a staged and confirmed share
+/// to uploaded and linked files, through the existing planner, uploader and
+/// linker (photos-share-import task 4.3).
+///
+/// It decides nothing the services do not: failures are classified by them, a
+/// retryable one pauses the batch with their reason. A share that arrives while
+/// another runs is adopted at once and waits its turn; it never replaces the
+/// running one. Nothing starts by itself: the owner calls [submit].
+final class ForegroundImport {
+  /// Imports through the given services, all bound to one account's [queue] and
+  /// [area].
+  ForegroundImport({
+    required this.intake,
+    required this.queue,
+    required this.area,
+    required this.planner,
+    required this.uploader,
+    required this.linker,
+    required this.landing,
+    required this.cancellation,
+    this.watchEvery = const Duration(seconds: 1),
+  });
+
+  /// How often an upload in flight checks that its account's generation is
+  /// still the live one.
+  final Duration watchEvery;
+
+  /// Confirms and adopts staged shares.
+  final ShareIntake intake;
+
+  /// The account's queue.
+  final ImportQueue queue;
+
+  /// The account's staging.
+  final StagingArea area;
+
+  /// Decides what each file still needs.
+  final ImportPlanner planner;
+
+  /// Uploads the bytes the server does not hold.
+  final ImportUploader uploader;
+
+  /// Creates the Files entries.
+  final ImportLinker linker;
+
+  /// Makes the private landing folder ready.
+  final LandingFolders landing;
+
+  /// Cancels a batch or the whole account's work.
+  final ImportCancellation cancellation;
+
+  final StreamController<ImportProgress> _events = StreamController.broadcast();
+  final Map<String, _Run> _runs = {};
+  final List<_Run> _waiting = [];
+  final Set<String> _cleanupOwed = {};
+  Future<void>? _worker;
+  bool _signedOut = false;
+
+  /// Every change of a batch's progress, in order.
+  Stream<ImportProgress> get progress => _events.stream;
+
+  /// The progress of [batchId] now, or null for a batch this engine did not take.
+  ImportProgress? current(String batchId) {
+    final run = _runs[batchId];
+    return run == null ? null : _reading(run);
+  }
+
+  ImportProgress _reading(_Run run) => ImportProgress(
+    batchId: run.batchId,
+    phase: run.phase,
+    total: run.total,
+    settled: run.settled,
+    pausedFor: run.phase == ImportPhase.paused ? run.pausedFor : null,
+  );
+
+  void _set(_Run run, ImportPhase phase, {String? pausedFor}) {
+    // A stop is final: a step that finishes late does not bring the row back.
+    if (run.phase == ImportPhase.cancelled) return;
+    run.phase = phase;
+    run.pausedFor = pausedFor;
+    _events.add(_reading(run));
+  }
+
+  /// Confirms [share] (the person's Add) and adopts it into the queue; the
+  /// import starts at once when nothing else runs, else it waits its turn.
+  Future<Submission> submit(StagedShare share) async {
+    if (_signedOut) return Submission.refused;
+    final decision = await intake.confirm(share);
+    if (decision.confirmed is! Confirmed) return Submission.refused;
+    return _taken(share.batchId, decision.adoption);
+  }
+
+  Future<Submission> _taken(String batchId, Adoption? adoption) async {
+    switch (adoption) {
+      case Adoption.adopted:
+        break;
+      case Adoption.parked:
+        return Submission.parked;
+      default:
+        return Submission.refused;
+    }
+    if (_signedOut) return Submission.refused;
+    if (!_runs.containsKey(batchId)) {
+      _enqueue(batchId, (await queue.items(batchId)).length);
+    }
+    return Submission.queued;
+  }
+
+  /// Adopts the shares the person confirmed but the app did not get to adopt
+  /// (it was stopped in between), and runs the ones that belong to the session.
+  Future<Map<String, Submission>> resumePending() async {
+    if (_signedOut) return const {};
+    final adopted = await intake.resume(queue);
+    return {
+      for (final e in adopted.entries) e.key: await _taken(e.key, e.value),
+    };
+  }
+
+  /// Runs a paused batch again: its waits are due or the person fixed what held it.
+  Future<void> resume(String batchId) async {
+    final run = _runs[batchId];
+    if (run == null || run.phase != ImportPhase.paused || _signedOut) return;
+    run.phase = ImportPhase.queued;
+    _events.add(_reading(run));
+    _waiting.add(run);
+    _start();
+  }
+
+  void _enqueue(String batchId, int total) {
+    final run = _runs[batchId] = _Run(batchId, total);
+    _events.add(_reading(run));
+    _waiting.add(run);
+    _start();
+  }
+
+  void _start() => _worker ??= _drain();
+
+  /// Completes when nothing runs and nothing waits, after the listeners of
+  /// [progress] have been given the last reading.
+  Future<void> whenIdle() async {
+    while (_worker != null) {
+      await _worker;
+    }
+    await Future<void>.delayed(Duration.zero);
+  }
+
+  Future<void> _drain() async {
+    try {
+      while (_waiting.isNotEmpty) {
+        final run = _waiting.removeAt(0);
+        if (run.phase != ImportPhase.queued) continue;
+        try {
+          await _execute(run);
+        } on ImportStaleGeneration {
+          _set(run, ImportPhase.cancelled);
+        } on ImportAccountClosing {
+          _set(run, ImportPhase.cancelled);
+        } on ImportBatchCancelled {
+          _set(run, ImportPhase.cancelled);
+        } on ImportQueueException {
+          _set(run, ImportPhase.paused, pausedFor: 'unavailable');
+        }
+      }
+    } finally {
+      _worker = null;
+    }
+  }
+
+  // Whether this run's generation is still the account's live one: the same
+  // account, the epoch the staging was made under, not closing and not fenced.
+  bool get _bound =>
+      !_signedOut &&
+      queue.scope == area.scope &&
+      queue.epoch == area.epoch &&
+      !queue.isClosing;
+
+  Future<bool> _live(_Run run) async =>
+      _bound && !run.token.isCancelled && !await queue.isFenced() && _bound;
+
+  Future<void> _execute(_Run run) async {
+    final id = run.batchId;
+    if (!await _live(run)) return _set(run, ImportPhase.cancelled);
+
+    _set(run, ImportPhase.preparing);
+    final folder = await landing.prepare(id);
+    if (!folder.isReady) {
+      return _set(run, ImportPhase.paused, pausedFor: folder.reason);
+    }
+    if (!await _live(run)) return;
+
+    _set(run, ImportPhase.planning);
+    final plan = await planner.plan(id, cancel: run.token);
+    await _count(run);
+    if (plan.cancelled || !await _live(run)) return;
+    if (plan.pausedFor != null) {
+      return _set(run, ImportPhase.paused, pausedFor: plan.pausedFor);
+    }
+
+    _set(run, ImportPhase.sending);
+    final stopped = await _send(run);
+    if (stopped) return;
+    await _finish(run);
+  }
+
+  // One pass over the items in the order they were shared; true when the run
+  // stopped before the end: cancelled, signed out, on a new epoch, or paused
+  // because the batch may not send now. An item a step left as it was (a wait,
+  // a hold, a block) is picked up by [_finish], with the step's reason.
+  Future<bool> _send(_Run run) async {
+    final signal = cancellation.signal(run.batchId);
+    for (final item in await queue.items(run.batchId)) {
+      if (!await _live(run)) return true;
+      var state = item.state;
+      if (state == 'uploading') {
+        final out = await _upload(run, item.id, signal);
+        await _count(run);
+        if (out.step == UploadStep.cancelled) return await _paused(run);
+        run.note ??= out.reason;
+        if (out.step == UploadStep.uploaded ||
+            out.step == UploadStep.alreadyPresent) {
+          state = 'linking';
+        }
+      }
+      if (state == 'linking') {
+        if (!await _live(run)) return true;
+        final out = await linker.link(item.id);
+        await _count(run);
+        run.note ??= out.reason;
+      }
+    }
+    return !await _live(run);
+  }
+
+  // A stop nobody asked for: the batch may not send now (the network, the
+  // session or the household changed), so it waits for them.
+  Future<bool> _paused(_Run run) async {
+    if (!await _live(run)) return true;
+    final block = await queue.sendBlockFor(run.batchId);
+    if (block != null) _set(run, ImportPhase.paused, pausedFor: block);
+    return true;
+  }
+
+  // An upload is a run of requests inside one call: the watch stops it when the
+  // account's generation went away meanwhile, so no chunk is sent after it.
+  Future<UploadOutcome> _upload(_Run run, String itemId, Future<void> signal) {
+    final lost = Completer<void>();
+    final watch = Timer.periodic(watchEvery, (_) async {
+      if (lost.isCompleted) return;
+      if (!await _live(run) || await queue.sendBlockFor(run.batchId) != null) {
+        if (!lost.isCompleted) lost.complete();
+      }
+    });
+    return uploader
+        .upload(itemId, cancel: Future.any([signal, lost.future]))
+        .whenComplete(watch.cancel);
+  }
+
+  Future<void> _finish(_Run run) async {
+    final rows = await queue.items(run.batchId);
+    final open = rows.where((r) => !_settled.contains(r.state)).toList();
+    if (open.isEmpty) {
+      // Everything is in Files: the staged copies have done their work.
+      try {
+        await cancellation.deleteStaging(run.batchId);
+      } on Exception {
+        _cleanupOwed.add(run.batchId);
+      }
+      return _set(run, ImportPhase.done);
+    }
+    final reason =
+        run.note ?? open.map((r) => r.reason).whereType<String>().firstOrNull;
+    _set(run, ImportPhase.paused, pausedFor: reason ?? 'waiting');
+  }
+
+  static const _settled = {'done', 'skipped'};
+
+  Future<void> _count(_Run run) async {
+    final rows = await queue.items(run.batchId);
+    run.total = rows.length;
+    run.settled = max(
+      run.settled,
+      rows.where((r) => _settled.contains(r.state)).length,
+    );
+    if (run.phase != ImportPhase.cancelled) _events.add(_reading(run));
+  }
+
+  /// The person cancelled [batchId] from its progress row: what runs stops, the
+  /// open uploads are aborted and the staged bytes and temp files of this share
+  /// are deleted. The next share goes on. When the delete did not work the
+  /// bytes still count against the staging budget until [retryCleanup] removes
+  /// them.
+  Future<CancelReport> cancel(String batchId) async {
+    final run = _runs[batchId];
+    run?.token.cancel();
+    final report = await cancellation.cancelBatch(batchId);
+    if (run != null) _stop(run);
+    if (report.batchesKept > 0) _cleanupOwed.add(batchId);
+    return report;
+  }
+
+  void _stop(_Run run) {
+    if (run.phase == ImportPhase.cancelled) return;
+    run.phase = ImportPhase.cancelled;
+    run.pausedFor = null;
+    _events.add(_reading(run));
+  }
+
+  /// Deletes staging a cancel or a finished batch could not delete; the budget
+  /// is given back as the bytes go.
+  Future<void> retryCleanup() async {
+    for (final id in _cleanupOwed.toList()) {
+      try {
+        await cancellation.deleteStaging(id);
+        _cleanupOwed.remove(id);
+      } on Exception {
+        // Still owed; the next call tries again.
+      }
+    }
+  }
+
+  /// The account signed out: every run stops before another request, then the
+  /// account's batches, uploads and staging are removed.
+  Future<CancelReport> signOut() async {
+    _signedOut = true;
+    _waiting.clear();
+    for (final run in _runs.values) {
+      run.token.cancel();
+    }
+    final report = await cancellation.signOut();
+    for (final run in _runs.values) {
+      _stop(run);
+    }
+    return report;
+  }
+}

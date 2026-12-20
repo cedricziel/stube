@@ -1,0 +1,143 @@
+import 'dart:async';
+
+import 'package:photos/backup/account_scope.dart';
+import 'package:photos/import/foreground_import.dart';
+import 'package:photos/import/import_planner.dart';
+import 'package:photos/import/import_upload_state_store.dart';
+import 'package:photos/import/import_uploader.dart';
+import 'package:photos/import/share_eligibility.dart';
+import 'package:photos/import/share_intake.dart';
+import 'package:photos/import/staged_files.dart';
+import 'package:stube_api/stube_api.dart';
+import 'package:stube_core/upload.dart';
+
+import 'cancel_support.dart';
+import 'real_upload_support.dart';
+import 'share_intake_support.dart';
+import 'support.dart';
+
+/// Hands the household's claim on a blob to the Files fake once an upload
+/// stored it, as the real server does.
+final class ClaimingUploads implements BlobUploads {
+  ClaimingUploads(this.inner, this.onStored);
+
+  final BlobUploads inner;
+  final void Function(String blake3) onStored;
+
+  @override
+  Future<UploadResult> upload({
+    required String itemKey,
+    required String blake3,
+    required int size,
+    required UploadSource source,
+    Future<void>? cancel,
+  }) async {
+    final result = await inner.upload(
+      itemKey: itemKey,
+      blake3: blake3,
+      size: size,
+      source: source,
+      cancel: cancel,
+    );
+    if (result is UploadCompleted || result is UploadAlreadyPresent) {
+      onStored(blake3);
+    }
+    return result;
+  }
+}
+
+/// Waits (briefly, in real time) until [done] holds.
+Future<void> until(bool Function() done) async {
+  for (var i = 0; i < 400 && !done(); i++) {
+    await Future<void>.delayed(const Duration(milliseconds: 5));
+  }
+  if (!done()) throw StateError('the condition never held');
+}
+
+/// The bytes the fake platform writes for an item of [size].
+List<int> shared(int size) => List<int>.filled(size, 7);
+
+/// The foreground import over the real intake, queue, planner, uploader and
+/// linker, against synthetic servers; only the transports are fake.
+final class Harness {
+  Harness._(this.rig);
+
+  final Rig rig;
+  final FakeBridge bridge = FakeBridge();
+  final Reader reader = Reader();
+  final MiniUploadServer server = MiniUploadServer();
+  late final ShareIntake intake;
+  late final ForegroundImport engine;
+  late final StagedFiles files = StagedFiles(rig.area);
+  final List<ImportProgress> events = [];
+
+  /// Lets the held server answer go; set by a test that holds one.
+  late void Function() release;
+  int _batches = 0;
+
+  static Future<Harness> open({AccountScope scope = ada}) async {
+    final h = Harness._(await Rig.open(scope: scope));
+    h.intake = ShareIntake(
+      gate: ShareGate(
+        read: h.reader.call,
+        area: h.rig.area,
+        queue: h.rig.queue,
+      ),
+      bridge: h.bridge,
+      newBatchId: () => 'b${++h._batches}',
+    );
+    final queue = h.rig.queue;
+    h.engine = ForegroundImport(
+      intake: h.intake,
+      queue: queue,
+      area: h.rig.area,
+      planner: ImportPlanner(
+        queue: queue,
+        source: h.files,
+        library: h.rig.plannerServer,
+        blobs: h.rig.plannerServer,
+      ),
+      uploader: ImportUploader(
+        queue: queue,
+        uploads: ClaimingUploads(
+          ResumableBlobUploads(
+            ResumableUploader(
+              client: StubeClient(
+                baseUrl: Uri.parse('https://home.example.org'),
+                bearerToken: () => 'tok',
+                httpClient: h.server.client,
+              ),
+              store: ImportUploadStateStore(queue),
+              chunkBytes: 8,
+            ),
+          ),
+          h.rig.files.claims.add,
+        ),
+        sources: h.files,
+        now: () => h.rig.clock,
+        jitter: () => 1,
+      ),
+      linker: h.rig.linker,
+      landing: h.rig.landing,
+      cancellation: h.rig.cancellation,
+      watchEvery: const Duration(milliseconds: 10),
+    );
+    h.engine.progress.listen(h.events.add);
+    return h;
+  }
+
+  /// Stages the share the platform holds now, as [account] under [generation].
+  Future<StagedShare> stage({
+    EligibleAccount account = h1,
+    int generation = 1,
+  }) async {
+    final outcome = await intake.stage(bridge.active!, account, generation);
+    return (outcome as Staged).share;
+  }
+
+  Future<void> dispose() async {
+    await bridge.dispose();
+    await rig.dispose();
+    rig.stagingWorld.dispose();
+  }
+}
