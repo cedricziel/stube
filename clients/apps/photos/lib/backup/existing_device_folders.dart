@@ -210,7 +210,13 @@ final class ExistingDeviceFolderFinder {
     final home = await _privacy.homeRoot();
     _stillCurrent();
     final photos = await _photos(home);
-    if (photos == null) return const DeviceFoldersFound([]);
+    if (photos == null) {
+      // "None" is only said of a home that is private too: a share or a public link on the
+      // home root is no answer a person should hear as "nothing to continue".
+      await _privacy.requireUnshared(home);
+      _stillCurrent();
+      return const DeviceFoldersFound([]);
+    }
     await _privacy.require(photos);
     _stillCurrent();
 
