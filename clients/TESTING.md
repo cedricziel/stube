@@ -175,6 +175,12 @@ Widget tests check the semantics the Photos start screens declare (headings,
 live regions, focus, labels, 48 dp targets). They do not run VoiceOver or
 TalkBack, so what a person hears is manual and untested until someone does it:
 
+- [ ] **Library selection with VoiceOver and TalkBack** — in Hub and Photos,
+  choose Select above a month and select two stills. Listen for the updated
+  count after each tap. Resize the window and return to a selected photo.
+  Check that its day, selected state and “Deselect photo” action are clear.
+  Activate it and check that the count drops to one and the action changes
+  to “Select photo” without opening the viewer.
 - [ ] **VoiceOver (iOS) and TalkBack (Android): the retry screens** — force each
       message (the exclusion refused, the keystore unreadable, another task using
       the account) and confirm the message is read out when the screen appears,

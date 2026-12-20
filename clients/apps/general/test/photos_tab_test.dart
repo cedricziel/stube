@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:ui' show SemanticsAction, Tristate;
 
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -882,6 +883,48 @@ void main() {
     await tester.tap(find.text('Create and add'));
     await idle(tester);
   }
+
+  testWidgets('photos_voiceover_announces_selection_count', (tester) async {
+    await selectPhotos(tester);
+    final tile = find.byKey(
+      ValueKey('photos-library-item-${server.libraryIds.first}'),
+    );
+
+    void checkCount(int count) {
+      final label = '$count selected';
+      final node = tester.getSemantics(find.text(label));
+      expect(node.label, label);
+      expect(node.getSemanticsData().flagsCollection.isLiveRegion, isTrue);
+    }
+
+    Future<void> toggle() async {
+      final node = tester.getSemantics(tile);
+      expect(node.getSemanticsData().hasAction(SemanticsAction.tap), isTrue);
+      tester.binding.renderViews.first.owner!.semanticsOwner!.performAction(
+        node.id,
+        SemanticsAction.tap,
+      );
+      await idle(tester);
+    }
+
+    checkCount(2);
+    tester.view.physicalSize = const Size(1024, 768);
+    await idle(tester);
+    checkCount(2);
+    final selected = tester.getSemantics(tile).getSemanticsData();
+    expect(selected.flagsCollection.isSelected, Tristate.isTrue);
+    expect(selected.label, startsWith('Deselect photo, '));
+    await toggle();
+    checkCount(1);
+    tester.view.physicalSize = const Size(390, 844);
+    await idle(tester);
+    final cleared = tester.getSemantics(tile).getSemanticsData();
+    expect(cleared.flagsCollection.isSelected, Tristate.isFalse);
+    expect(cleared.label, selected.label.replaceFirst('Deselect', 'Select'));
+    await toggle();
+    checkCount(2);
+    expect(find.byType(PhotosLibraryStillPreview), findsNothing);
+  });
 
   testWidgets('create_album_from_selection', (tester) async {
     server.emptyAlbums = true;
