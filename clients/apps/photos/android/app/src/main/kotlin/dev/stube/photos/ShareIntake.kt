@@ -1,0 +1,137 @@
+package dev.stube.photos
+
+/*
+ * What a share intent says, read from the intent alone (photos-share-import 4.2a, design D8 and D14).
+ *
+ * Nothing here knows Android or asks a content provider anything: no `getType`, no query, no
+ * `openInputStream`. The type is the one the sender declared in the intent. Whether the share may
+ * be read at all is Dart's answer (the eligibility gate, D14); only a copy that holds an
+ * [EligibilityPermit] touches a provider ([ShareCopy]).
+ */
+
+/** One shared URI as the intent states it: the URI text and the type the sender declared. */
+data class IntentStream(val uri: String?, val type: String?)
+
+/** What an Intent says, as plain values: nothing here asks a provider anything. */
+data class IntentSnapshot(
+    val action: String?,
+    val type: String?,
+    val extraStreams: List<IntentStream>,
+    val clipItems: List<IntentStream>,
+)
+
+enum class ItemRefusal(val code: String) {
+    NoUri("no_uri"),
+    NotContentUri("not_content_uri"),
+    TypeUnknown("type_unknown"),
+    NotMedia("not_media"),
+    Duplicate("duplicate"),
+}
+
+enum class ShareRefusal(val code: String) {
+    UnsupportedAction("unsupported_action"),
+    Empty("empty"),
+}
+
+data class IncomingMedia(val index: Int, val uri: String, val type: String)
+
+data class RefusedMedia(val index: Int, val reason: ItemRefusal)
+
+data class ParsedShare(
+    val items: List<IncomingMedia>,
+    val refused: List<RefusedMedia>,
+    val leftOut: Int,
+    val refusal: ShareRefusal?,
+)
+
+object ShareIntake {
+    const val ACTION_SEND = "android.intent.action.SEND"
+    const val ACTION_SEND_MULTIPLE = "android.intent.action.SEND_MULTIPLE"
+    const val MAX_ITEMS = 100
+
+    private const val MAX_NAME = 128
+    private val SCHEME = Regex("^[A-Za-z][A-Za-z0-9+.-]*:")
+    private val TYPE = Regex("^([a-z0-9][a-z0-9!#$&^_.+-]*)/(\\*|[a-z0-9][a-z0-9!#$&^_.+-]*)$")
+
+    /**
+     * The items of [intent] that can be copied, the ones refused with a reason and how many were
+     * left out past [maxItems] (the staging area's cap, 100). A URI must be a `content:` URI with
+     * an authority; the type is the declared one (the item's, else the intent's) and must be an
+     * image or a video; the same URI twice is one item. A refusal never repeats the URI.
+     */
+    fun parse(intent: IntentSnapshot, maxItems: Int = MAX_ITEMS): ParsedShare {
+        if (intent.action != ACTION_SEND && intent.action != ACTION_SEND_MULTIPLE) {
+            return ParsedShare(emptyList(), emptyList(), 0, ShareRefusal.UnsupportedAction)
+        }
+        val extras = intent.extraStreams
+        val extraUris = extras.mapNotNull { it.uri?.trim() }.toSet()
+        // The clip repeats the stream extra on most senders: read it only for what the extra lacks.
+        val clip = intent.clipItems.filter { it.uri?.trim() !in extraUris }
+        val all = extras + clip
+        if (all.isEmpty()) return ParsedShare(emptyList(), emptyList(), 0, ShareRefusal.Empty)
+
+        val items = ArrayList<IncomingMedia>()
+        val refused = ArrayList<RefusedMedia>()
+        val seen = HashSet<String>()
+        var leftOut = 0
+        all.forEachIndexed { index, stream ->
+            val uri = stream.uri?.trim()
+            val reason = when {
+                uri.isNullOrEmpty() -> ItemRefusal.NoUri
+                !isContentUri(uri) -> ItemRefusal.NotContentUri
+                !seen.add(uri) -> ItemRefusal.Duplicate
+                else -> null
+            }
+            if (reason != null) {
+                refused += RefusedMedia(index, reason)
+                return@forEachIndexed
+            }
+            val type = mediaType(stream.type ?: intent.type)
+            if (type is TypeCheck.Refused) {
+                refused += RefusedMedia(index, type.reason)
+            } else if (items.size >= maxItems) {
+                leftOut++
+            } else {
+                items += IncomingMedia(index, uri!!, (type as TypeCheck.Media).type)
+            }
+        }
+        return ParsedShare(items, refused, leftOut, null)
+    }
+
+    private sealed class TypeCheck {
+        class Media(val type: String) : TypeCheck()
+        class Refused(val reason: ItemRefusal) : TypeCheck()
+    }
+
+    private fun isContentUri(uri: String): Boolean {
+        val scheme = SCHEME.find(uri)?.value ?: return false
+        if (!scheme.equals("content:", ignoreCase = true)) return false
+        val rest = uri.substring(scheme.length)
+        if (!rest.startsWith("//")) return false
+        val authority = rest.substring(2).takeWhile { it != '/' && it != '?' && it != '#' }
+        return authority.isNotEmpty()
+    }
+
+    private fun mediaType(declared: String?): TypeCheck {
+        val type = declared?.substringBefore(';')?.trim()?.lowercase()
+        val match = type?.let { TYPE.matchEntire(it) } ?: return TypeCheck.Refused(ItemRefusal.TypeUnknown)
+        return when (match.groupValues[1]) {
+            "image", "video" -> TypeCheck.Media(type)
+            else -> TypeCheck.Refused(ItemRefusal.NotMedia)
+        }
+    }
+
+    /**
+     * A sender's file name made fit to show: the last path segment, no control characters, at most
+     * 128 characters, and `shared` when nothing is left. It is a label only; staging names are the
+     * staging area's own ids, and nothing here ever becomes part of a path.
+     */
+    fun sanitizedName(raw: String?): String {
+        val last = (raw ?: "").replace('\\', '/').substringAfterLast('/')
+        val clean = last.filter { it.code >= 0x20 && it.code != 0x7f }.trim()
+        if (clean.isEmpty() || clean == "." || clean == "..") return "shared"
+        if (clean.length <= MAX_NAME) return clean
+        val cut = clean.substring(0, MAX_NAME)
+        return if (cut.last().isHighSurrogate()) cut.dropLast(1) else cut
+    }
+}
