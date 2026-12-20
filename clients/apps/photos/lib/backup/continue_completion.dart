@@ -42,6 +42,9 @@ enum ContinueKeptReason {
   /// The session ended.
   sessionEnded,
 
+  /// The run was cancelled, or the account switched, while the record was being judged.
+  cancelled,
+
   /// The finished record could not be written.
   notWritten,
 }
@@ -77,6 +80,10 @@ final class _Ended implements Exception {
   const _Ended();
 }
 
+final class _Cancelled implements Exception {
+  const _Cancelled();
+}
+
 /// The steps a continued run takes inside its lock (see [RunLockSteps]): the captured pending
 /// record is compared with the disk before any work, and, after a run that ended, the record is
 /// finished only when everything agrees. Nothing here takes a lock; the run owns it.
@@ -107,8 +114,13 @@ RunLockSteps continueLockSteps({
   required Future<void> Function() before,
   String Function()? temporaryToken,
 }) {
+  // The caller's stop of the run, live; `after` sets it, and it is asked at every step of the
+  // judgement because the result's own stop reason was fixed before the judgement began.
+  var cancelled = () => false;
+
   void requireActive() {
     if (!active()) throw const _Ended();
+    if (cancelled()) throw const _Cancelled();
   }
 
   ContinueKeptReason? stopOf(RunEnded ended, bool withVideos) {
@@ -126,14 +138,17 @@ RunLockSteps continueLockSteps({
   Future<ContinueCompletion> judge(
     RunEnded ended, {
     required bool withVideos,
+    required bool Function() stopped,
   }) async {
+    cancelled = stopped;
+    requireActive();
     final early = stopOf(ended, withVideos);
     if (early != null) return ContinueKept(early);
 
-    // A row that is still open has no counts, so it never matches the result's.
     final row = await ledger.run(ended.runId);
     requireActive();
     if (row == null ||
+        row.endedAt == null ||
         row.stopReason != null ||
         row.failed != ended.failed ||
         row.uploaded != ended.uploaded ||
@@ -189,6 +204,8 @@ RunLockSteps continueLockSteps({
       );
     } on _Ended {
       return const ContinueKept(ContinueKeptReason.sessionEnded);
+    } on _Cancelled {
+      return const ContinueKept(ContinueKeptReason.cancelled);
     } on BackupSetupChanged {
       return const ContinueKept(ContinueKeptReason.recordChanged);
     } on Object {
@@ -199,12 +216,14 @@ RunLockSteps continueLockSteps({
 
   return RunLockSteps(
     before: before,
-    after: (ended, {required withVideos}) async {
+    after: (ended, {required withVideos, required stopped}) async {
       ContinueCompletion outcome;
       try {
-        outcome = await judge(ended, withVideos: withVideos);
+        outcome = await judge(ended, withVideos: withVideos, stopped: stopped);
       } on _Ended {
         outcome = const ContinueKept(ContinueKeptReason.sessionEnded);
+      } on _Cancelled {
+        outcome = const ContinueKept(ContinueKeptReason.cancelled);
       } on Object {
         outcome = const ContinueKept(ContinueKeptReason.notWritten);
       }

@@ -307,7 +307,11 @@ final class ForegroundRun {
       if (steps?.before case final before?) await before();
       final result = await session.start();
       if (result is RunEnded && steps?.after != null) {
-        await steps!.after!(result, withVideos: session.withVideos);
+        await steps!.after!(
+          result,
+          withVideos: session.withVideos,
+          stopped: () => session.signalled,
+        );
       }
       return result;
     } finally {
@@ -329,8 +333,13 @@ final class RunLockSteps {
 
   /// Given the result of the run that just ended and whether videos were part of its scan
   /// (they are not when the policy leaves them out, nor when the network does not take them),
-  /// asked with the lock still held. It must not throw: the run's result is returned as it is.
-  final Future<void> Function(RunEnded ended, {required bool withVideos})?
+  /// asked with the lock still held. `stopped` answers, live, whether the caller cancelled or the
+  /// account switched at any time, also after the run ended: its own stop reason is fixed by then. It must not throw: the run's result is returned as it is.
+  final Future<void> Function(
+    RunEnded ended, {
+    required bool withVideos,
+    required bool Function() stopped,
+  })?
   after;
 }
 
@@ -374,17 +383,35 @@ final class _Session {
   _Session(this.run, this.origin, this.cancel, this.accountSwitched) {
     unawaited(
       cancel?.then(
-        (_) => _stopWith('cancelled'),
-        onError: (Object _) => _stopWith('cancelled'),
+        (_) {
+          _signalled = true;
+          _stopWith('cancelled');
+        },
+        onError: (Object _) {
+          _signalled = true;
+          _stopWith('cancelled');
+        },
       ),
     );
     unawaited(
       accountSwitched?.then(
-        (_) => _stopWith('account-switched'),
-        onError: (Object _) => _stopWith('account-switched'),
+        (_) {
+          _signalled = true;
+          _stopWith('account-switched');
+        },
+        onError: (Object _) {
+          _signalled = true;
+          _stopWith('account-switched');
+        },
       ),
     );
   }
+
+  // Whether the caller cancelled, or the account switched, at any time so far: unlike the
+  // run's stop reason, which the first cause fixes, it keeps answering after the run ended.
+  var _signalled = false;
+
+  bool get signalled => _signalled;
 
   final ForegroundRun run;
   final RunOrigin origin;

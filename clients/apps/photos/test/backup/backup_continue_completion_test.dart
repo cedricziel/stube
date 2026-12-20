@@ -611,7 +611,7 @@ void main() {
 
       final run = await runIt(cancel: Future<void>.value());
 
-      expect(keptOf(run), ContinueKeptReason.stopped);
+      expect(keptOf(run), ContinueKeptReason.cancelled);
       expect((run.result as RunEnded).stopReason, 'cancelled');
       expect(setupFile().readAsStringSync(), before);
     });
@@ -702,6 +702,59 @@ void main() {
         expect(durableNames().where((n) => n.endsWith('.tmp')), isEmpty);
       },
     );
+
+    test('a_cancel_while_the_final_household_is_asked_keeps_the_record_and_a_retry_finishes_it', () async {
+      final (_, before) = await pendingAnna();
+      library.assetList = [_photo(1), _photo(3)];
+      claim([3]);
+      final held = Completer<void>();
+      final release = Completer<String?>();
+      final cancel = Completer<void>();
+      var asked = 0;
+
+      final running = starter(
+        currentHousehold: () {
+          // The first answer is the preparation's; the second is the final check, which is held.
+          if (++asked == 1) return Future.value(household);
+          held.complete();
+          return release.future;
+        },
+      ).runContinuingToCompletion(cancel: cancel.future);
+      await held.future;
+      cancel.complete();
+      await Future<void>.delayed(Duration.zero);
+      release.complete(_household);
+      final run = await running;
+
+      expect(
+        (run.result as RunEnded).stopReason,
+        isNull,
+        reason: 'it ended clean',
+      );
+      expect(keptOf(run), ContinueKeptReason.cancelled);
+      expect(setupFile().readAsStringSync(), before);
+      expect(durableNames().where((n) => n.endsWith('.tmp')), isEmpty);
+
+      final again = await runIt();
+      expect(again.completion, isA<ContinueCompleted>());
+    });
+
+    test('a_cancel_while_the_record_is_written_replaces_nothing', () async {
+      final (_, before) = await pendingAnna();
+      library.assetList = [_photo(1), _photo(3)];
+      claim([3]);
+      final cancel = Completer<void>();
+
+      final run = await starter(
+        temporaryToken: () {
+          cancel.complete();
+          return '0123456789abcdef';
+        },
+      ).runContinuingToCompletion(cancel: cancel.future);
+      expect(keptOf(run), ContinueKeptReason.cancelled);
+      expect(setupFile().readAsStringSync(), before);
+      expect(durableNames().where((n) => n.endsWith('.tmp')), isEmpty);
+    });
 
     test('a_record_changed_while_the_run_was_going_is_left_as_it_is', () async {
       await pendingAnna();
@@ -884,6 +937,7 @@ void main() {
     Future<ContinueCompletion> judged(
       RunEnded ended, {
       bool withVideos = true,
+      bool stopped = false,
     }) async {
       final captured = (await readBackupSetup(durable, scope))!;
       final ledger = await openExistingBackupLedger(
@@ -901,7 +955,7 @@ void main() {
         active: () => current,
         recorder: recorder,
         before: () async {},
-      ).after!(ended, withVideos: withVideos);
+      ).after!(ended, withVideos: withVideos, stopped: () => stopped);
       return recorder.outcome;
     }
 
@@ -1008,6 +1062,40 @@ void main() {
           ContinueKeptReason.runNotRecorded,
         );
       }
+      expect(setupFile().readAsStringSync(), before);
+    });
+
+    test(
+      'a_row_that_is_not_ended_is_refused_even_with_the_same_counts',
+      () async {
+        final (_, before) = await pendingAnna();
+        final reported = await closedRun();
+        final ledger = await openExistingBackupLedger(
+          File('${durable.path}/$backupLedgerFileName'),
+          scope,
+        );
+        await ledger.database.customStatement(
+          'UPDATE run SET ended_at = NULL WHERE id = ?',
+          [reported.runId],
+        );
+        await ledger.close();
+
+        final outcome = await judged(reported);
+
+        expect(
+          (outcome as ContinueKept).reason,
+          ContinueKeptReason.runNotRecorded,
+        );
+        expect(setupFile().readAsStringSync(), before);
+      },
+    );
+
+    test('a_stop_that_came_after_the_run_ended_keeps_the_record', () async {
+      final (_, before) = await pendingAnna();
+
+      final outcome = await judged(await closedRun(), stopped: true);
+
+      expect((outcome as ContinueKept).reason, ContinueKeptReason.cancelled);
       expect(setupFile().readAsStringSync(), before);
     });
 
