@@ -71,6 +71,9 @@ final class FakeFilesLinks implements FilesLinks {
 
   final Set<String> nodeForbidden = {};
   final Set<String> nodeFails = {};
+
+  /// Nodes whose read answers no parent.
+  final Set<String> noParent = {};
   bool childrenForbidden = false;
   bool childrenFail = false;
 
@@ -164,6 +167,7 @@ final class FakeFilesLinks implements FilesLinks {
       name: n.name,
       isFolder: id.startsWith('stube:files:folder:'),
       blake3: n.blake3,
+      parent: noParent.contains(id) ? null : n.parent,
     );
   }
 
@@ -191,6 +195,7 @@ final class FakeFilesLinks implements FilesLinks {
             name: e.value.name,
             isFolder: e.key.startsWith('stube:files:folder:'),
             blake3: e.value.blake3,
+            parent: e.value.parent,
           ),
     ];
     final page = cursor == null ? 1 : int.parse(cursor);
