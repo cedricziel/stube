@@ -1425,6 +1425,37 @@ void main() {
     expect(find.text('Added to Summer'), findsNothing);
   });
 
+  testWidgets('album_filter_targets_visible_album', (tester) async {
+    server.secondAlbum = true;
+    await pickAlbum(tester);
+    await tester.enterText(find.byType(TextField), 'win');
+    await tester.pump();
+    expect(find.text('Hillside'), findsNothing);
+    expect(server.additions, isEmpty);
+    await tester.tap(find.text('Add'));
+    await idle(tester);
+    expect(server.count('/api/photos/v1/albums/$newAlbumUuid/assets'), 1);
+    expect(find.text('Added to Winter'), findsOneWidget);
+  });
+
+  testWidgets('album_filter_clears_after_denial', (tester) async {
+    server.secondAlbum = true;
+    await openAlbums(tester);
+    await tester.enterText(find.byType(TextField), 'win');
+    await tester.pump();
+    server.denyAlbums = true;
+    await tester.tap(find.byTooltip('Refresh albums'));
+    await idle(tester);
+    expect(find.text('Winter'), findsNothing);
+    expect(find.byType(TextField), findsNothing);
+    server.denyAlbums = false;
+    await tester.tap(find.text('Retry'));
+    await idle(tester);
+    expect(find.text('Hillside'), findsOneWidget);
+    expect(find.text('Winter'), findsOneWidget);
+    expect(find.text('win'), findsNothing);
+  });
+
   testWidgets('add_to_album_posts_once', (tester) async {
     await pickAlbum(tester);
     server.holdAdd = Completer<void>();

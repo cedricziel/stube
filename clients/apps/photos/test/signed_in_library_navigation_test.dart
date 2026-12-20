@@ -21,6 +21,16 @@ import 'support/identity_fixture.dart';
 
 const _secondServer = 'https://second.example.org';
 
+// The album filter also scrolls horizontally inside the list.
+Finder _albumListScroll() => find.descendant(
+  of: find.byKey(const ValueKey('owner-albums-scroll')),
+  matching: find.byWidgetPredicate(
+    (widget) =>
+        widget is Scrollable && widget.axisDirection == AxisDirection.down,
+    description: 'vertical album list',
+  ),
+);
+
 class _AppFixture {
   const _AppFixture(this.phone, this.alex, this.bea);
 
@@ -2136,10 +2146,7 @@ void main() {
       expect(requests.single.url.path, '/api/photos/v1/albums');
       expect(requests.single.url.queryParameters['filter'], 'owned');
       expect(requests.single.headers['authorization'], 'Bearer $accessToken');
-      final albumScroll = find.descendant(
-        of: find.byKey(const ValueKey('owner-albums-scroll')),
-        matching: find.byType(Scrollable),
-      );
+      final albumScroll = _albumListScroll();
       await tester.ensureVisible(find.text('Load more albums'));
       await tester.tap(find.text('Load more albums'));
       await tester.pumpAndSettle();
@@ -2808,10 +2815,7 @@ void main() {
     await tester.tap(find.text('Load albums'));
     await tester.pumpAndSettle();
     expect(find.text('Desktop album 39'), findsOneWidget);
-    final albumScroll = find.descendant(
-      of: find.byKey(const ValueKey<String>('owner-albums-scroll')),
-      matching: find.byType(Scrollable),
-    );
+    final albumScroll = _albumListScroll();
     expect(albumScroll, findsOneWidget);
 
     final account = find.byTooltip('Account');

@@ -170,6 +170,33 @@ void main() {
     expect(find.text('Retry'), findsOneWidget);
   });
 
+  testWidgets('album_filter_keeps_cursor', (tester) async {
+    final requests = <http.Request>[];
+    final client = MockClient((request) async {
+      requests.add(request);
+      return requests.length == 1
+          ? page([album('a1', 'Family')], cursor: 'next-1')
+          : page([album('a2', 'Summer trip')]);
+    });
+    addTearDown(client.close);
+    await pump(tester, await session(tester), client);
+    await loadAlbums(tester);
+    await tester.enterText(find.byType(TextField), '  tRiP  ');
+    await tester.pump();
+    expect(find.text('Family'), findsNothing);
+    expect(find.text('No matching albums loaded'), findsOneWidget);
+    expect(requests, hasLength(1));
+    await tapAndSettle(tester, find.text('Load more albums'));
+    expect(requests.last.url.queryParameters['cursor'], 'next-1');
+    expect(requests.last.url.toString(), isNot(contains('tRiP')));
+    expect(find.text('Summer trip'), findsOneWidget);
+    expect(find.text('Family'), findsNothing);
+    await tapAndSettle(tester, find.byTooltip('Clear album filter'));
+    expect(find.text('Family'), findsOneWidget);
+    expect(find.text('Summer trip'), findsOneWidget);
+    expect(requests, hasLength(2));
+  });
+
   testWidgets('loads_owner_albums_by_cursor', (tester) async {
     final requests = <http.Request>[];
     final client = MockClient((request) async {
