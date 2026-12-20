@@ -838,6 +838,67 @@ void main() {
     });
   });
 
+  group('whether the setup was kept when the folder fails', () {
+    test('a first look that fails keeps nothing', () async {
+      final folder = device(_anna);
+      files.delete(folder);
+
+      final failure = await failureOf(
+        () => registrar().prepareContinue(continuing(chosen(folder))),
+      );
+
+      expect(failure.setupKept, isFalse);
+      expect(recordFile().existsSync(), isFalse);
+    });
+
+    test(
+      'a last look that fails after the record was written says so',
+      () async {
+        final folder = device(_anna);
+        var asked = 0;
+        final failure = await failureOf(
+          () => registrar(
+            currentHousehold: () async {
+              if (++asked == 2) files.grants.add(folder.id);
+              return household;
+            },
+          ).prepareContinue(continuing(chosen(folder))),
+        );
+
+        expect(failure.problem, BackupRegistrationProblem.folderBlocked);
+        expect(failure.setupKept, isTrue);
+        expect(recordJson()['state'], 'pending');
+      },
+    );
+
+    test('a look that fails on a resume says so', () async {
+      final folder = device(_anna);
+      await registrar().prepareContinue(continuing(chosen(folder)));
+      files.delete(folder);
+
+      final failure = await failureOf(
+        () => registrar().prepareContinue(continuing(chosen(folder))),
+      );
+
+      expect(failure.problem, BackupRegistrationProblem.continueFolderChanged);
+      expect(failure.setupKept, isTrue);
+    });
+
+    test(
+      'a failure that is not about the folder carries no such claim',
+      () async {
+        final folder = device(_anna);
+        current = false;
+
+        final failure = await failureOf(
+          () => registrar().prepareContinue(continuing(chosen(folder))),
+        );
+
+        expect(failure.setupKept, isFalse);
+      },
+    );
+  });
+
   group('an interrupted Continue', () {
     test(
       'a_ledger_that_fails_to_write_the_device_leaves_a_pending_setup',

@@ -107,6 +107,138 @@ void main() {
     });
   });
 
+  // The body is the same bytes for the same arguments, whoever builds it: the import
+  // fixes it per idempotency key, and the server replays an answer only for a key it
+  // saw with the same body. Member order is therefore part of the contract.
+  group('create_file_body', () {
+    const modified = '2026-02-03T04:05:06.000Z';
+    final at = DateTime.utc(2026, 2, 3, 4, 5, 6);
+    const head = '"parent":"$_folder","name":"IMG_1.jpg","blob":"$_hash"';
+
+    Future<void> create({DateTime? modifiedAt, String? mediaType}) async {
+      status = 201;
+      await client().createFile(
+        parent: _folder,
+        name: 'IMG_1.jpg',
+        blob: _hash,
+        onConflict: 'fail',
+        modifiedAt: modifiedAt,
+        mediaType: mediaType,
+        idempotencyKey: 'k-1',
+      );
+    }
+
+    test('a_backup_create_keeps_its_exact_bytes', () async {
+      await create(modifiedAt: at);
+
+      expect(
+        seen.single.body,
+        '{$head,"on_conflict":"fail","modified_at":"$modified"}',
+      );
+    });
+
+    test('a_local_time_goes_out_as_utc', () async {
+      final local = DateTime(2026, 2, 3, 4, 5, 6);
+
+      await create(modifiedAt: local);
+
+      final sent = jsonDecode(seen.single.body) as Map<String, Object?>;
+      expect(sent['modified_at'], local.toUtc().toIso8601String());
+      expect(sent['modified_at'], endsWith('Z'));
+    });
+
+    test('an_import_create_is_the_body_of_the_import_request', () async {
+      await create(mediaType: 'image/heic');
+
+      expect(
+        seen.single.body,
+        '{$head,"media_type":"image/heic","on_conflict":"fail"}',
+      );
+    });
+
+    test(
+      'both_optional_members_are_sent_in_order_when_both_are_given',
+      () async {
+        await create(modifiedAt: at, mediaType: 'image/heic');
+
+        expect(
+          seen.single.body,
+          '{$head,"media_type":"image/heic","on_conflict":"fail",'
+          '"modified_at":"$modified"}',
+        );
+      },
+    );
+
+    test('neither_optional_member_is_sent_when_neither_is_given', () async {
+      await create();
+
+      expect(seen.single.body, '{$head,"on_conflict":"fail"}');
+      expect(seen.single.body, isNot(contains('modified_at')));
+      expect(seen.single.body, isNot(contains('media_type')));
+    });
+
+    for (final variant in <String, (DateTime?, String?)>{
+      'backup': (DateTime.utc(2026, 2, 3, 4, 5, 6), null),
+      'import': (null, 'image/heic'),
+      'both': (DateTime.utc(2026, 2, 3, 4, 5, 6), 'image/heic'),
+      'neither': (null, null),
+    }.entries) {
+      for (final fault in ['a_409', 'a_dropped_connection']) {
+        test(
+          '${variant.key}_resends_the_same_body_and_key_after_$fault',
+          () async {
+            final attempts = <http.Request>[];
+            var first = true;
+            final scripted = FilesBackupClient(
+              StubeClient(
+                baseUrl: Uri.parse('https://home.example.org'),
+                bearerToken: () => 'tok',
+                httpClient: MockClient((request) async {
+                  attempts.add(request);
+                  if (first) {
+                    first = false;
+                    if (fault == 'a_dropped_connection') {
+                      throw http.ClientException('lost');
+                    }
+                    return http.Response(
+                      jsonEncode({
+                        'type': 'urn:stube:problem:conflict',
+                        'title': 't',
+                        'status': 409,
+                      }),
+                      409,
+                      headers: {'content-type': 'application/problem+json'},
+                    );
+                  }
+                  return http.Response(
+                    jsonEncode(_node()),
+                    201,
+                    headers: {'content-type': 'application/json'},
+                  );
+                }),
+              ),
+            );
+
+            await scripted.createFile(
+              parent: _folder,
+              name: 'IMG_1.jpg',
+              blob: _hash,
+              onConflict: 'rename',
+              modifiedAt: variant.value.$1,
+              mediaType: variant.value.$2,
+              idempotencyKey: 'k-9',
+            );
+
+            expect(attempts, hasLength(2));
+            expect(attempts[1].body, attempts[0].body);
+            expect(attempts[0].headers['idempotency-key'], '"k-9"');
+            expect(attempts[1].headers['idempotency-key'], '"k-9"');
+          },
+        );
+      }
+    }
+  });
+
   test('get_node_asks_by_the_uuid_of_a_files_id', () async {
     final node = await client().getNode(_file);
 

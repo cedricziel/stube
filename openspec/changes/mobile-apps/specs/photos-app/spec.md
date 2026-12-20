@@ -25,6 +25,11 @@ On first launch the Photos app SHALL guide the person through adding a server, s
 - **WHEN** the account's home space already contains the folder `Photos/Anna's iPhone`
 - **THEN** onboarding offers "Continue backup of Anna's iPhone" or a new name, selects neither for the person, and registers, binds and uploads nothing until a folder is explicitly chosen; skipping or choosing a new name never binds the existing folder
 
+#### Scenario: Continuing shows the chosen folder
+
+- **WHEN** the person chooses "Continue backup of Anna's iPhone"
+- **THEN** the setup form shows that folder's name without a field to edit, keeps the network, power, video and start-day choices, and confirming binds only that folder; if it was renamed, moved, replaced or shared before anything was saved the person is sent back to choose again, and if the pending setup was already saved the person is told it is kept for that folder and can only retry it with the network, power, video and start-day choices they made; either way nothing is bound to another folder, no backup starts, and the setup stays pending until the ledger is reconciled
+
 ### Requirement: Timeline
 
 The timeline SHALL list the household's visible photos and videos newest first, grouped by month of capture, from the photos module's timeline buckets revalidated by ETag, in a virtualised grid with 3, 5 or 7 columns chosen by pinching, and SHALL load thumbnails lazily with caching.
@@ -363,6 +368,12 @@ The app SHALL preview one still selected from current owner album contents by fe
 - **WHEN** the server skips the asset or refuses the write
 - **THEN** the app reports the problem without claiming success and clears inaccessible content
 - **AND** a reply after session retirement cannot change the next view
+
+#### Scenario: Browse an owned album with a keyboard
+
+- **WHEN** a member tabs to a still in an owned album and presses Enter or Space
+- **THEN** the preview gives keyboard focus to Back to album contents, and activating Back returns focus to the same tile if it remains available
+- **AND** a forbidden preview (`urn:stube:problem:forbidden`, HTTP 403) removes the tile and Back never focuses it
 
 #### Scenario: Still preview does not open the full viewer
 

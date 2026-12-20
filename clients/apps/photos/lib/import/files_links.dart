@@ -101,6 +101,7 @@ final class LinkedNode {
     required this.name,
     required this.isFolder,
     this.blake3,
+    this.parent,
   });
 
   /// The global id.
@@ -114,6 +115,10 @@ final class LinkedNode {
 
   /// The content's BLAKE3 when it is a file that has one.
   final String? blake3;
+
+  /// The global id of the folder it visibly sits in, or null when the answer
+  /// says none or none is visible. A null parent proves no membership.
+  final String? parent;
 }
 
 /// The Files calls the link step makes.
@@ -127,6 +132,9 @@ abstract interface class FilesLinks {
 
   /// `GET /api/files/v1/nodes/{id}`, or null on 404. Throws `RemoteAccessDenied`
   /// on 403 and `RemoteFailure` on anything it cannot tell from "unknown".
+  ///
+  /// The node says where it sits ([LinkedNode.parent]); it is never judged
+  /// here, whoever asked decides whether that is where it must be.
   Future<LinkedNode?> node(String id);
 
   /// One page of `GET /api/files/v1/folders/{id}/children`, from [cursor] (the

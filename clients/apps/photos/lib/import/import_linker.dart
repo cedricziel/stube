@@ -339,6 +339,11 @@ final class _Run {
       return _retry('unavailable');
     }
     if (node != null && !node.isFolder && node.blake3 == blake3) {
+      // The bytes are the item's, but the name was taken in the folder this
+      // create asked for: a file that sits anywhere else, or whose parent the
+      // answer does not say, is not that file, and the same key would only
+      // replay this 409. The person decides.
+      if (node.parent != folder) return _hold('existing_unreadable');
       return _linked(node.id, existing: true);
     }
     return _renameOrHold();
