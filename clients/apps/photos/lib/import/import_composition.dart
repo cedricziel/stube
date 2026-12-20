@@ -1,7 +1,8 @@
 import 'dart:async';
 
 import 'package:http/http.dart' as http;
-import 'package:stube_core/stube_core.dart' show AccountSession;
+import 'package:stube_core/stube_core.dart'
+    show AccountSession, canonicalOrigin;
 import 'package:stube_core/upload.dart' show accountUploader;
 
 import 'album_adder.dart';
@@ -95,8 +96,10 @@ final class ImportComposition {
 
   /// Assembles the import of [session].
   ///
-  /// Throws an [ArgumentError] before anything is built when [stamp] is not of
-  /// the account of [queue], or [queue] and [area] are not of one generation.
+  /// Throws an [ArgumentError] before anything is built, and sends nothing,
+  /// when [session]'s own account and server, the account of [stamp], [queue]
+  /// and [area] are not all one account, or [queue] and [area] are not of one
+  /// generation.
   factory ImportComposition({
     required AccountSession session,
     required ImportQueue queue,
@@ -115,7 +118,14 @@ final class ImportComposition {
     Duration watchEvery = const Duration(seconds: 1),
   }) {
     final started = stamp();
-    if (started.scope != queue.scope ||
+    // The account the session's own record names, spelled as the queue's scope
+    // is (the aborter takes its scope the same way).
+    final account = AccountScope(
+      server: canonicalOrigin(session.record.server).toString(),
+      account: session.record.accountId,
+    );
+    if (account != queue.scope ||
+        started.scope != queue.scope ||
         queue.scope != area.scope ||
         queue.epoch != area.epoch) {
       throw ArgumentError(

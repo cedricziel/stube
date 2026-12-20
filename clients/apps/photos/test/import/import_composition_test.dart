@@ -463,6 +463,56 @@ void main() {
       expect(c.wire.log, isEmpty);
     });
 
+    // The session's own record names the account and the server; the stamp
+    // and the queue naming the same ones is not enough.
+    Future<ImportComposition> composeFor({
+      String origin = 'https://home.example',
+      String account = 'ada',
+    }) async {
+      final (session, dir) = await compSession(
+        (_) async => http.Response('{}', 500),
+        originText: origin,
+        accountId: account,
+      );
+      addTearDown(() => dir.delete(recursive: true));
+      return c.compose(session);
+    }
+
+    test('a_session_of_another_account_is_refused_with_nothing_sent', () async {
+      await expectLater(composeFor(account: 'grace'), throwsArgumentError);
+      expect(c.wire.log, isEmpty);
+    });
+
+    test('a_session_of_another_server_is_refused_with_nothing_sent', () async {
+      await expectLater(
+        composeFor(origin: 'https://other.example'),
+        throwsArgumentError,
+      );
+      expect(c.wire.log, isEmpty);
+    });
+
+    test('another_port_is_another_server', () async {
+      await expectLater(
+        composeFor(origin: 'https://home.example:8443'),
+        throwsArgumentError,
+      );
+    });
+
+    test('other_spellings_of_the_same_origin_are_the_same_server', () async {
+      for (final origin in [
+        'https://home.example/',
+        'https://HOME.example',
+        'https://home.example:443',
+        'HTTPS://Home.Example:443/',
+      ]) {
+        expect(await composeFor(origin: origin), isA<ImportComposition>());
+      }
+    });
+
+    test('the_session_of_the_queue_builds', () async {
+      expect(await composeFor(), isA<ImportComposition>());
+    });
+
     test('no_screen_or_route_constructs_it_yet', () {
       final owners = <String>[];
       for (final f in Directory('lib').listSync(recursive: true)) {

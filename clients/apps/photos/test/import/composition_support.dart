@@ -135,13 +135,15 @@ final class Stamp {
 
 /// A signed-in session of account `ada`, whose refresh endpoint is [refresh].
 Future<(AccountSession, Directory)> compSession(
-  Future<http.Response> Function(http.Request) refresh,
-) async {
+  Future<http.Response> Function(http.Request) refresh, {
+  String originText = 'https://home.example',
+  String accountId = 'ada',
+}) async {
   final dir = await Directory.systemTemp.createTemp('composition');
-  final origin = Uri.parse('https://home.example');
+  final origin = Uri.parse(originText);
   final tokens = TokenManager.forAccount(
     secrets: FakeSecrets(),
-    accountId: 'ada',
+    accountId: accountId,
     server: origin,
     tokenEndpoint: origin.resolve('/token'),
     clientId: 'stube-app-photos',
@@ -155,13 +157,13 @@ Future<(AccountSession, Directory)> compSession(
       expiresAt: DateTime.now().add(const Duration(hours: 1)),
       scopes: const ['openid'],
     ),
-    const SignedInAccount(subject: 'ada', sessionId: 'session-1'),
+    SignedInAccount(subject: accountId, sessionId: 'session-1'),
     server: origin,
   );
   final session = AccountSession(
     record: AccountRecord(
       server: origin,
-      accountId: 'ada',
+      accountId: accountId,
       household: 'stube:core:household:01a26f42-61de-7532-a567-24ef9be60008',
     ),
     server: Server(
@@ -217,32 +219,35 @@ final class Composed {
       name: 'Shared to Stube',
       now: DateTime.now().toUtc(),
     );
-    c.composition = ImportComposition(
-      session: session,
-      queue: rig.queue,
-      area: rig.area,
-      read: c.reader.call,
-      bridge: c.bridge,
-      httpClient: c.wire,
-      uploadClient: c.wire,
-      send: StubeClient(
-        baseUrl: session.server.origin,
-        httpClient: c.wire,
-        auth: AccountSessionAuthHandler(
-          session,
-          isCurrent: () => true,
-          onAuthenticationFailure: (_) async {},
-        ),
-      ).send,
-      stamp: c.stamp.call,
-      sessionEnded: c.ended.future,
-      onAuthenticationFailure: (_) async => c.authFailures++,
-      watchEvery: const Duration(milliseconds: 10),
-      newBatchId: () => 'b1',
-    );
+    c.composition = c.compose(session);
     c.engine.progress.listen(c.events.add);
     return c;
   }
+
+  /// The composition for [session] over the fake transport.
+  ImportComposition compose(AccountSession session) => ImportComposition(
+    session: session,
+    queue: rig.queue,
+    area: rig.area,
+    read: reader.call,
+    bridge: bridge,
+    httpClient: wire,
+    uploadClient: wire,
+    send: StubeClient(
+      baseUrl: session.server.origin,
+      httpClient: wire,
+      auth: AccountSessionAuthHandler(
+        session,
+        isCurrent: () => true,
+        onAuthenticationFailure: (_) async {},
+      ),
+    ).send,
+    stamp: stamp.call,
+    sessionEnded: ended.future,
+    onAuthenticationFailure: (_) async => authFailures++,
+    watchEvery: const Duration(milliseconds: 10),
+    newBatchId: () => 'b1',
+  );
 
   final Rig rig;
   final CompositionWire wire;
