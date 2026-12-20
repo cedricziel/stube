@@ -27,7 +27,13 @@ const compRefreshed = 'comp-fresh-9021';
 const compRefreshToken = 'comp-refresh-5530';
 
 /// One request as it reached the transport: no token, only whether one was sent.
-typedef Req = ({String method, String path, bool auth, String? key});
+typedef Req = ({
+  String method,
+  String path,
+  bool auth,
+  String? key,
+  String via,
+});
 
 /// A synthetic server for the whole import: the Files, links, library and
 /// upload fakes the adapters are tested against, behind one transport that
@@ -48,6 +54,12 @@ final class CompositionWire extends http.BaseClient {
   late final String folder;
 
   final List<Req> log = [];
+
+  String _via = 'direct';
+
+  /// A client that is this transport and says which of the app's two transports
+  /// (`http` for requests and `upload` for chunks) a request came through.
+  http.Client via(String name) => _Via(this, name);
 
   /// Runs when a request is dispatched, before it is routed.
   void Function(Req request)? onDispatch;
@@ -75,6 +87,7 @@ final class CompositionWire extends http.BaseClient {
       path: request.url.path,
       auth: request.headers.containsKey('authorization'),
       key: request.headers['idempotency-key'],
+      via: _via,
     );
     log.add(r);
     onDispatch?.call(r);
@@ -231,8 +244,8 @@ final class Composed {
     area: rig.area,
     read: reader.call,
     bridge: bridge,
-    httpClient: wire,
-    uploadClient: wire,
+    httpClient: wire.via('http'),
+    uploadClient: wire.via('upload'),
     stamp: stamp.call,
     sessionEnded: ended.future,
     onAuthenticationFailure: (_) async => authFailures++,
@@ -287,5 +300,18 @@ final class Composed {
     await rig.dispose();
     rig.stagingWorld.dispose();
     await _dir.delete(recursive: true);
+  }
+}
+
+final class _Via extends http.BaseClient {
+  _Via(this._wire, this._name);
+
+  final CompositionWire _wire;
+  final String _name;
+
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) {
+    _wire._via = _name;
+    return _wire.send(request);
   }
 }

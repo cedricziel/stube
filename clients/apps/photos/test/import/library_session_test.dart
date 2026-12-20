@@ -20,6 +20,8 @@ void main() {
   late Directory dir;
   var asks = 0;
   var asksAtDispatch = 0;
+  var deferred = false;
+  var stale = false;
   int? staleFrom;
   var refreshes = 0;
   Completer<void>? cancel;
@@ -28,9 +30,11 @@ void main() {
     asks++;
     final from = staleFrom;
     if (from != null && asks >= from) {
-      return false;
+      if (!deferred) return false;
+      // The move comes one turn after the ask, as a move elsewhere does.
+      scheduleMicrotask(() => stale = true);
     }
-    return true;
+    return !stale;
   }
 
   HttpLibraryLookup lookup() => HttpLibraryLookup.forSession(
@@ -62,6 +66,8 @@ void main() {
     wire = CompositionWire();
     asks = 0;
     asksAtDispatch = 0;
+    deferred = false;
+    stale = false;
     wire.onDispatch = (_) => asksAtDispatch = asks;
     staleFrom = null;
     refreshes = 0;
@@ -157,6 +163,27 @@ void main() {
       );
     },
   );
+
+  // The asks of one lookup before its request leaves: the lookup's two looks, the sender's token
+  // reads and the guard's last look. A move that comes after the token was read is the guard's to see.
+  test('a_move_after_the_token_was_read_is_seen_by_the_guard', () async {
+    await lookup().lookup([hashN(1)]);
+    expect(asksAtDispatch, 5);
+
+    deferred = true;
+    for (var k = 1; k < asksAtDispatch; k++) {
+      wire.log.clear();
+      asks = 0;
+      stale = false;
+      staleFrom = k;
+      await expectLater(
+        lookup().lookup([hashN(1)]),
+        throwsA(isA<RemoteFailure>()),
+        reason: 'a move after ask $k',
+      );
+      expect(wire.log, isEmpty, reason: 'a move after ask $k');
+    }
+  });
 
   test('a_cancel_at_any_ask_before_the_dispatch_sends_nothing', () async {
     await lookup().lookup([hashN(1)]);

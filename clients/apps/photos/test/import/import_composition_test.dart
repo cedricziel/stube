@@ -76,6 +76,23 @@ void main() {
       expect(c.wire.deletes, 0);
     });
 
+    test('each_request_goes_through_its_own_transport', () async {
+      await c.share();
+      await c.engine.whenIdle();
+
+      for (final r in c.wire.log) {
+        final upload =
+            r.path.startsWith('/api/v1/uploads') ||
+            r.path.startsWith('/api/v1/blobs/');
+        expect(
+          r.via,
+          upload ? 'upload' : 'http',
+          reason: '${r.method} ${r.path}',
+        );
+      }
+      expect(c.wire.where('PATCH').single.via, 'upload');
+    });
+
     test(
       'the_lookup_goes_out_once_from_the_session_and_its_answer_is_used',
       () async {
