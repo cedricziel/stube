@@ -107,6 +107,11 @@ Backup SHALL skip done, unchanged ledger entries without reading them, SHALL che
 - **WHEN** the person confirms "Continue backup of Anna's iPhone" and the app binds the device to that folder
 - **THEN** the device takes the folder's name, nothing is created or renamed in Files, on a retry too, the setup stays pending and no backup runs until the ledger is reconciled with the folder's files, and a folder that is gone, changed or now shared is chosen again, never recreated or found by its name
 
+#### Scenario: A Continue finishes only after its own clean run
+
+- **WHEN** the run started from a pending Continue ends having taken everything in the setup's range and policy, with no stop, no failed or waiting item and no unsettled resource, while the session, household, ledger device and folder are still the ones recorded and the setup record is still the pending one it started from
+- **THEN** that same record, with the same policy, start day, folder and confirmation time, is replaced in one step by its finished form; any other ending (a stop, a failure, a retry wait, a changed or replaced record, a rebound ledger, another household, a lost session, a busy lock, a crash) leaves the pending record exactly as it was and the same run can be tried again, and no earlier or unrelated run counts
+
 ### Requirement: Uploads resume after interruption
 
 Each upload SHALL be created with an empty body, `Upload-Length`, `Stube-Blake3` and an `Idempotency-Key` stored in the ledger before the request, and SHALL be completed by appending from the server's offset. After a network error, a process kill or a 409 with problem type `https://iana.org/assignments/http-problem-types#mismatching-upload-offset`, the app SHALL read the offset with HEAD and continue from it.

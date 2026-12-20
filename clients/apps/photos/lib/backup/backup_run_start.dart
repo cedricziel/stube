@@ -7,6 +7,7 @@ import 'backup_enrollment.dart';
 import 'backup_ledger.dart';
 import 'backup_policy.dart';
 import 'backup_registration.dart';
+import 'continue_completion.dart';
 import 'foreground_backup.dart';
 import 'foreground_run.dart';
 import 'ledger_file.dart';
@@ -56,6 +57,10 @@ enum BackupRunRefusal {
   /// The pending Continue names a folder, by id and name, that is not the one the ledger's device
   /// is bound to and named after.
   continueFolderMismatch,
+
+  /// The setup record on disk is not the pending Continue this run was prepared from (changed,
+  /// replaced, finished or gone since), found under the run's lock before any work.
+  continueChanged,
 }
 
 /// A run that was not prepared.
@@ -72,12 +77,17 @@ final class BackupRunRefused implements Exception {
 
 /// A prepared run and the ledger it holds open: [close] when it is over, unused included.
 final class PreparedBackup {
-  /// [backup] of the account [scope], over a ledger that [release] closes.
+  /// [backup] of the account [scope], over a ledger that [release] closes. [completion] holds
+  /// what a Continue prepared to finish decided after its run.
   PreparedBackup({
     required this.scope,
     required this.backup,
     required this.release,
+    this.completion,
   });
+
+  /// The outcome of the run for a Continue prepared to finish, or `null`.
+  final ContinueCompletionRecorder? completion;
 
   /// The account and server the run is for, the ones its record and ledger were checked against.
   final AccountScope scope;
@@ -147,6 +157,7 @@ final class BackupRunStart {
     this.stagingSpace = const MethodChannelStagingSpaceBridge(),
     this.clock,
     this.sleep,
+    this.temporaryToken,
   });
 
   /// The signed-in account.
@@ -191,6 +202,9 @@ final class BackupRunStart {
   /// How the run waits, for tests.
   final Future<void> Function(Duration)? sleep;
 
+  /// The name of the temporary file a finished record is written through, for tests.
+  final String Function()? temporaryToken;
+
   /// Checks everything and builds the run, or throws [BackupRunRefused]. The caller closes the
   /// result.
   Future<PreparedBackup> prepare() => _prepare(continuing: false);
@@ -198,7 +212,16 @@ final class BackupRunStart {
   /// Like [prepare], for the device of a pending Continue (see the class documentation).
   Future<PreparedBackup> prepareContinuing() => _prepare(continuing: true);
 
-  Future<PreparedBackup> _prepare({required bool continuing}) async {
+  /// Like [prepareContinuing], and the run it builds also finishes the setup record when it was
+  /// a full success (see [continueLockSteps]); [PreparedBackup.completion] says what became of
+  /// it. Nothing else can finish a Continue.
+  Future<PreparedBackup> prepareContinuingToComplete() =>
+      _prepare(continuing: true, completing: true);
+
+  Future<PreparedBackup> _prepare({
+    required bool continuing,
+    bool completing = false,
+  }) async {
     var over = false;
     unawaited(
       sessionEnded.then((_) => over = true, onError: (Object _) => over = true),
@@ -209,6 +232,7 @@ final class BackupRunStart {
       }
     }
 
+    bool active() => !over && isCurrent();
     requireActive();
     final record = session.record;
     final scope = backupScopeFor(record.server, record.accountId);
@@ -299,6 +323,8 @@ final class BackupRunStart {
             );
           }
           final ledger = enrollment.ledger;
+          final captured = setup;
+          final recorder = completing ? ContinueCompletionRecorder() : null;
           final backup = ForegroundBackup(
             session: session,
             enrolled: enrollment,
@@ -318,11 +344,49 @@ final class BackupRunStart {
             continuing: continuing
                 ? ContinuedBackupTarget(folder: target!, household: served)
                 : null,
+            lockSteps: recorder == null
+                ? null
+                : continueLockSteps(
+                    scope: scope,
+                    durable: durable,
+                    captured: captured,
+                    ledger: ledger,
+                    currentHousehold: currentHousehold,
+                    active: active,
+                    recorder: recorder,
+                    temporaryToken: temporaryToken,
+                    before: () async {
+                      if (!active()) {
+                        throw const BackupRunRefused(
+                          BackupRunRefusal.sessionEnded,
+                        );
+                      }
+                      final BackupSetup? now;
+                      try {
+                        now = await readBackupSetup(durable, scope);
+                      } on BackupSetupUnreadable {
+                        throw const BackupRunRefused(
+                          BackupRunRefusal.setupUnreadable,
+                        );
+                      }
+                      if (!active()) {
+                        throw const BackupRunRefused(
+                          BackupRunRefusal.sessionEnded,
+                        );
+                      }
+                      if (now == null || !now.matches(captured)) {
+                        throw const BackupRunRefused(
+                          BackupRunRefusal.continueChanged,
+                        );
+                      }
+                    },
+                  ),
           );
           return PreparedBackup(
             scope: scope,
             backup: backup,
             release: ledger.close,
+            completion: recorder,
           );
       }
     } on Object {
@@ -353,6 +417,28 @@ final class BackupRunStart {
     Future<void>? cancel,
   }) => _run(prepareContinuing, origin, observer, cancel);
 
+  /// Prepares a pending Continue, runs it once and, when the run was a full success judged
+  /// under the run's own lock, finishes its setup record. Throws [BackupRunRefused] before
+  /// anything is done, and a stale record under the lock the same way before the run starts;
+  /// otherwise the run's [ForegroundRunResult] and what became of the record come back together.
+  Future<ContinuedRun> runContinuingToCompletion({
+    RunOrigin origin = RunOrigin.explicit,
+    RunObserver? observer,
+    Future<void>? cancel,
+  }) async {
+    final prepared = await prepareContinuingToComplete();
+    try {
+      final result = await prepared.backup.run(
+        origin: origin,
+        observer: observer,
+        cancel: cancel,
+      );
+      return ContinuedRun(result, prepared.completion!.outcome);
+    } finally {
+      await prepared.close();
+    }
+  }
+
   Future<ForegroundRunResult> _run(
     Future<PreparedBackup> Function() prepare,
     RunOrigin origin,
@@ -370,4 +456,16 @@ final class BackupRunStart {
       await prepared.close();
     }
   }
+}
+
+/// A continued run and what became of its pending record.
+final class ContinuedRun {
+  /// [result] of the run and what [completion] did to the record.
+  const ContinuedRun(this.result, this.completion);
+
+  /// What the run returned.
+  final ForegroundRunResult result;
+
+  /// [ContinueCompleted] or why the record is still pending.
+  final ContinueCompletion completion;
 }

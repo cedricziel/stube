@@ -134,6 +134,7 @@ final class ForegroundBackup {
     this.sleep,
     this.makeDirectory = _createRecursively,
     this.continuing,
+    this.lockSteps,
   }) : durable = directories.durableFor(
          session.record.server,
          session.record.accountId,
@@ -210,6 +211,10 @@ final class ForegroundBackup {
 
   /// The existing folder this run continues, or `null` for an ordinary run.
   final ContinuedBackupTarget? continuing;
+
+  /// What a continued run does inside the run's lock, before its work and after its end
+  /// (`ForegroundRun.lockSteps`); `null` for every other run.
+  final RunLockSteps? lockSteps;
 
   static Future<void> _createRecursively(Directory directory) =>
       directory.create(recursive: true);
@@ -309,6 +314,7 @@ final class ForegroundBackup {
       lockFile: backupLockFile(durable),
       freeBytes: freeBytesOf(_staging, bridge: stagingSpace),
       observer: observer,
+      lockSteps: lockSteps,
       clock: clock,
       sleep: sleep,
     ).run(origin: origin, cancel: cancel, accountSwitched: ended.future);

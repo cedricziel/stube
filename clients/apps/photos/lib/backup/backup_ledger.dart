@@ -866,6 +866,25 @@ final class BackupLedger {
     return query.get();
   });
 
+  /// The resources of [deviceId] that are not settled: `pending`, in flight (`hashing`,
+  /// `uploading`, `linking`) or `failed`. `done` and `skipped` (what the server will never take)
+  /// are settled. A read only.
+  Future<List<AssetRow>> unfinishedRows(String deviceId) => _read(
+    () =>
+        (_db.select(_db.assets)..where(
+              (a) =>
+                  a.deviceId.equals(deviceId) &
+                  a.status.isIn(const [
+                    'pending',
+                    'hashing',
+                    'uploading',
+                    'linking',
+                    'failed',
+                  ]),
+            ))
+            .get(),
+  );
+
   /// Opens a run and returns its id.
   ///
   /// A run belongs to the ledger, so to one account, not to a device: each

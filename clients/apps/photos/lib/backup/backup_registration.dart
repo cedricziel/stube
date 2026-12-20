@@ -250,6 +250,32 @@ final class BackupSetup {
 
   /// When the person's latest confirmation was taken.
   final DateTime confirmedAt;
+
+  /// Whether [other] is the same record in every field: state, device, household, policy, start
+  /// day, confirmation time and chosen folder (id and name).
+  bool matches(BackupSetup other) =>
+      state == other.state &&
+      deviceId == other.deviceId &&
+      deviceName == other.deviceName &&
+      household == other.household &&
+      policy.cellular == other.policy.cellular &&
+      policy.pauseOnBatterySaver == other.policy.pauseOnBatterySaver &&
+      policy.onlyWhileCharging == other.policy.onlyWhileCharging &&
+      policy.includeVideos == other.policy.includeVideos &&
+      since == other.since &&
+      confirmedAt == other.confirmedAt &&
+      continueFolder?.id == other.continueFolder?.id &&
+      continueFolder?.name == other.continueFolder?.name;
+}
+
+/// The setup record is not the pending Continue that was captured: it was changed, replaced or
+/// finished since.
+final class BackupSetupChanged implements Exception {
+  /// The record on disk is not the expected one.
+  const BackupSetupChanged();
+
+  @override
+  String toString() => 'BackupSetupChanged';
 }
 
 /// The setup record exists and is not one of this account on this build.
@@ -1044,60 +1070,18 @@ final class BackupRegistrar {
     ExistingDeviceFolder? continueFolder,
   }) async {
     final path = '${durable.path}/$backupSetupFileName';
-    final type = await FileSystemEntity.type(path, followLinks: false);
-    if (type != FileSystemEntityType.notFound &&
-        type != FileSystemEntityType.file) {
-      throw const BackupRegistrationFailure(
-        BackupRegistrationProblem.setupUnreadable,
-      );
-    }
-    final record = <String, Object?>{
-      'version': continueFolder == null ? _setupVersion : _continueSetupVersion,
-      if (continueFolder != null) ...{
-        'mode': _continueMode,
-        'continueFolderId': continueFolder.id,
-        'continueFolderName': continueFolder.name,
-      },
-      'state': state.name,
-      'server': scope.server,
-      'account': scope.account,
-      'deviceId': id,
-      'deviceName': name,
-      'household': household,
-      'policy': {
-        'cellular': policy.cellular.name,
-        'pauseOnBatterySaver': policy.pauseOnBatterySaver,
-        'onlyWhileCharging': policy.onlyWhileCharging,
-        'includeVideos': policy.includeVideos,
-      },
-      'since': since?.toUtc().millisecondsSinceEpoch,
-      'confirmedAt': clock().toUtc().millisecondsSinceEpoch,
-    };
-    // A file of its own name, made only if nothing is there (never through a link), so a
-    // leftover or planted name is never written through; it replaces the record in one step
-    // and is removed on every other way out.
-    final token = temporaryToken();
-    if (!_temporaryToken.hasMatch(token)) {
-      throw const BackupRegistrationFailure(BackupRegistrationProblem.storage);
-    }
-    final temporary = File('$path.$token$_setupTemporarySuffix');
-    var created = false;
-    try {
-      await temporary.create(exclusive: true);
-      created = true;
-      await temporary.writeAsString(jsonEncode(record), flush: true);
-      requireActive();
-      await temporary.rename(path);
-    } on Object {
-      // Only a file this call made is this call's to remove; a name that was already taken
-      // (a file, a link, a folder) is left exactly as it was.
-      try {
-        if (created) await temporary.delete();
-      } on Object {
-        // The registration's own outcome is the one to report.
-      }
-      rethrow;
-    }
+    final record = _setupRecord(
+      scope,
+      state,
+      id: id,
+      name: name,
+      household: household,
+      policy: policy,
+      since: since,
+      confirmedAt: clock(),
+      continueFolder: continueFolder,
+    );
+    await _replaceSetupFile(path, record, temporaryToken(), requireActive);
   }
 
   /// The trimmed name, or [BackupRegistrationProblem.invalidName] when it cannot be a folder's
@@ -1111,6 +1095,120 @@ final class BackupRegistrar {
     }
     return name;
   }
+}
+
+Map<String, Object?> _setupRecord(
+  AccountScope scope,
+  BackupSetupState state, {
+  required String id,
+  required String name,
+  required String household,
+  required BackupPolicy policy,
+  required DateTime? since,
+  required DateTime confirmedAt,
+  required ExistingDeviceFolder? continueFolder,
+}) => <String, Object?>{
+  'version': continueFolder == null ? _setupVersion : _continueSetupVersion,
+  if (continueFolder != null) ...{
+    'mode': _continueMode,
+    'continueFolderId': continueFolder.id,
+    'continueFolderName': continueFolder.name,
+  },
+  'state': state.name,
+  'server': scope.server,
+  'account': scope.account,
+  'deviceId': id,
+  'deviceName': name,
+  'household': household,
+  'policy': {
+    'cellular': policy.cellular.name,
+    'pauseOnBatterySaver': policy.pauseOnBatterySaver,
+    'onlyWhileCharging': policy.onlyWhileCharging,
+    'includeVideos': policy.includeVideos,
+  },
+  'since': since?.toUtc().millisecondsSinceEpoch,
+  'confirmedAt': confirmedAt.toUtc().millisecondsSinceEpoch,
+};
+
+/// Replaces the record at [path] in one step, through a file of its own name made only if
+/// nothing is there (never through a link), removed on every other way out.
+Future<void> _replaceSetupFile(
+  String path,
+  Map<String, Object?> record,
+  String token,
+  void Function() requireActive,
+) async {
+  final type = await FileSystemEntity.type(path, followLinks: false);
+  if (type != FileSystemEntityType.notFound &&
+      type != FileSystemEntityType.file) {
+    throw const BackupRegistrationFailure(
+      BackupRegistrationProblem.setupUnreadable,
+    );
+  }
+  if (!_temporaryToken.hasMatch(token)) {
+    throw const BackupRegistrationFailure(BackupRegistrationProblem.storage);
+  }
+  final temporary = File('$path.$token$_setupTemporarySuffix');
+  var created = false;
+  try {
+    await temporary.create(exclusive: true);
+    created = true;
+    await temporary.writeAsString(jsonEncode(record), flush: true);
+    requireActive();
+    await temporary.rename(path);
+  } on Object {
+    // Only a file this call made is this call's to remove; a name that was already taken
+    // (a file, a link, a folder) is left exactly as it was.
+    try {
+      if (created) await temporary.delete();
+    } on Object {
+      // The caller's own outcome is the one to report.
+    }
+    rethrow;
+  }
+}
+
+/// Finishes the pending Continue [expected] (mobile-apps 17.2): the record in [durable] is read
+/// again and must be [expected] in every field, then is replaced in one step by the same record
+/// with its state `complete`. The version, the folder, the policy, the start day and the
+/// confirmation time stay exactly as they were. The caller holds the account's backup lock and
+/// has everything else checked; [requireActive] is asked right before the replacement, and a
+/// throw leaves the pending record as it was.
+///
+/// Throws [BackupSetupChanged] when the record is another one (or gone), [BackupSetupUnreadable]
+/// when it cannot be read, and whatever [requireActive] throws.
+Future<void> finishContinueSetup(
+  Directory durable,
+  AccountScope scope,
+  BackupSetup expected, {
+  required void Function() requireActive,
+  String Function()? temporaryToken,
+}) async {
+  final folder = expected.continueFolder;
+  if (expected.state != BackupSetupState.pending || folder == null) {
+    throw const BackupSetupChanged();
+  }
+  final onDisk = await readBackupSetup(durable, scope);
+  if (onDisk == null || !onDisk.matches(expected)) {
+    throw const BackupSetupChanged();
+  }
+  final record = _setupRecord(
+    scope,
+    BackupSetupState.complete,
+    id: expected.deviceId,
+    name: expected.deviceName,
+    household: expected.household,
+    policy: expected.policy,
+    since: expected.since,
+    confirmedAt: expected.confirmedAt,
+    continueFolder: folder,
+  );
+  await _replaceSetupFile(
+    '${durable.path}/$backupSetupFileName',
+    record,
+    (temporaryToken ?? _randomToken)(),
+    requireActive,
+  );
 }
 
 const _setupTemporarySuffix = '.tmp';
