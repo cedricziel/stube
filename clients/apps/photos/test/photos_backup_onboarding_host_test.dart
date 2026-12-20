@@ -22,8 +22,10 @@ import 'package:photos/backup/backup_enrollment.dart';
 import 'package:photos/backup/backup_ledger.dart';
 import 'package:photos/backup/backup_policy.dart';
 import 'package:photos/backup/backup_registration.dart';
+import 'package:photos/backup/backup_run.dart';
 import 'package:photos/backup/backup_run_start.dart';
 import 'package:photos/backup/first_run_launcher.dart';
+import 'package:photos/backup/foreground_backup.dart' show backupLockFile;
 import 'package:photos/backup/foreground_run.dart';
 import 'package:photos/backup/ledger_file.dart';
 import 'package:photos/backup/library_source.dart';
@@ -656,6 +658,104 @@ void main() {
       expect(requests, isEmpty);
       expect(nothingOnDisk(), isTrue);
       expect(ledgers, isEmpty);
+    });
+
+    test('closing while the registration waits for the household stops it '
+        'before disk and network, the session still current', () async {
+      final asked = Completer<void>();
+      final answer = Completer<String?>();
+      host = makeHost(
+        currentHousehold: () {
+          asked.complete();
+          return answer.future;
+        },
+      );
+      final registering = host.ports.registerDevice(submission(scope));
+      final failure = expectLater(
+        registering,
+        throwsA(
+          isA<BackupRegistrationFailure>().having(
+            (e) => e.problem,
+            'problem',
+            BackupRegistrationProblem.sessionEnded,
+          ),
+        ),
+      );
+      await asked.future;
+      expect(current, isTrue, reason: 'the session itself is still current');
+
+      await host.close();
+      answer.complete(_household);
+      await failure;
+
+      expect(requests, isEmpty);
+      expect(nothingOnDisk(), isTrue);
+      expect(ledgers, isEmpty);
+      expect(host.launcher.state.phase, FirstRunPhase.idle);
+    });
+
+    test('closing while a Files call is held stops the registration there: '
+        'no later request, no first run, the setup recoverable and the lock '
+        'free', () async {
+      final reached = Completer<void>();
+      final release = Completer<void>();
+      var held = false;
+      files.before = (request) async {
+        if (held) return;
+        held = true;
+        reached.complete();
+        await release.future;
+      };
+      final registering = host.ports.registerDevice(submission(scope));
+      final failure = expectLater(
+        registering,
+        throwsA(
+          isA<BackupRegistrationFailure>().having(
+            (e) => e.problem,
+            'problem',
+            BackupRegistrationProblem.sessionEnded,
+          ),
+        ),
+      );
+      await reached.future;
+      final sent = requests.length;
+      expect(current, isTrue);
+
+      await host.close();
+      release.complete();
+      await failure;
+      await pumpEventQueue();
+
+      expect(
+        [for (final r in requests) '${r.method} ${r.url.path}'],
+        hasLength(sent),
+        reason: 'nothing after the held call',
+      );
+      expect(ledgers, isEmpty, reason: 'no run was prepared');
+      expect(host.launcher.state.phase, FirstRunPhase.idle);
+      final record = (await readBackupSetup(durable, scope))!;
+      expect(record.state, BackupSetupState.pending);
+      final lock = await BackupRun.tryStart(backupLockFile(durable));
+      expect(lock, isNotNull, reason: 'the registration released its lock');
+      await lock!.finish();
+
+      // The setup the close interrupted is continued by the next host, once.
+      host = makeHost();
+      files.before = null;
+      await host.ports.registerDevice(submission(scope));
+
+      final setup = (await readBackupSetup(durable, scope))!;
+      expect(setup.state, BackupSetupState.complete);
+      final ledger = await openExistingBackupLedger(
+        File('${durable.path}/$backupLedgerFileName'),
+        scope,
+      );
+      try {
+        expect(await ledger.devices(), hasLength(1));
+      } finally {
+        await ledger.close();
+      }
+      expect(files.folderAt('Photos/Pixel 8'), isNotNull);
     });
 
     test('closing the host stops the run and releases its ledger', () async {

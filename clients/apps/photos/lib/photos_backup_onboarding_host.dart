@@ -30,6 +30,13 @@ import 'photos_backup_onboarding_ports.dart';
 /// refuses both; and every launch is guarded by the session and the account through the launcher
 /// (see [FirstRunLauncher]).
 ///
+/// **Closing counts as the session ending for a registration.** [close] makes the host's own
+/// predicate false, and the registrar (and the client it sends through) asks that one, not
+/// [isCurrent] alone: a registration waiting for the household or for a Files call stops at the
+/// next of its existing checks, with no further disk, request or run, its lock released and an
+/// unfinished setup left for the next host to continue. The launcher has its own [close], which
+/// refuses a preparation and cancels a run that goes.
+///
 /// **The access is asked once, in one place.** Registration and the start go through
 /// [submissionUnderLiveAccess] (see [composeBackupOnboardingPorts]); the same function is the
 /// launcher's last look after the run is prepared and before it starts, so access that grew while
@@ -123,14 +130,18 @@ final class PhotosBackupOnboardingHost {
   final String Function(AccountScope scope)? _suggestedName;
   var _closed = false;
 
+  /// Whether the session still counts *and* the host is open: what a registration checks at every
+  /// step it already takes, so closing stops it there.
+  bool _current() => !_closed && isCurrent();
+
   BackupRegistrar? _registrarFor(AccountScope _) {
     if (_closed) return null;
     return BackupRegistrar(
       session: session,
       directories: directories,
-      isCurrent: isCurrent,
+      isCurrent: _current,
       onAuthenticationFailure: onAuthenticationFailure,
-      httpClient: httpClient,
+      httpClient: _GuardedClient(httpClient, _current),
       currentHousehold: currentHousehold,
     );
   }
@@ -148,5 +159,22 @@ final class PhotosBackupOnboardingHost {
   Future<void> close() {
     _closed = true;
     return launcher.close();
+  }
+}
+
+/// A client that sends nothing once [isCurrent] says no: the Files calls of a registration are
+/// several requests behind one call, and a closed host must not send the rest.
+final class _GuardedClient extends http.BaseClient {
+  _GuardedClient(this._inner, this._isCurrent);
+
+  final http.Client _inner;
+  final bool Function() _isCurrent;
+
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) {
+    if (!_isCurrent()) {
+      throw http.ClientException('the onboarding was closed', request.url);
+    }
+    return _inner.send(request);
   }
 }
