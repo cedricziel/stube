@@ -119,7 +119,19 @@ final class ForegroundImport {
     required this.cancellation,
     this.watchEvery = const Duration(seconds: 1),
     @visibleForTesting this.beforeCheck,
+    @visibleForTesting this.beforeRecover,
+    @visibleForTesting this.beforeJoin,
   });
+
+  /// Runs in [submit] and [resumePending] once a share's items are read and
+  /// before the run is entered or joined (tests let another call in there).
+  @visibleForTesting
+  final Future<void> Function(String batchId)? beforeJoin;
+
+  /// Runs before [resumePending] looks at each adopted batch it found (tests
+  /// move the session or the generation there).
+  @visibleForTesting
+  final Future<void> Function(String batchId)? beforeRecover;
 
   /// Runs at the start of each check of an upload in flight (tests slow it).
   @visibleForTesting
@@ -211,21 +223,89 @@ final class ForegroundImport {
         return Submission.refused;
     }
     if (_signedOut) return Submission.refused;
-    if (!_runs.containsKey(batchId)) {
-      _enqueue(batchId, (await queue.items(batchId)).length);
-    }
+    final total = (await queue.items(batchId)).length;
+    await beforeJoin?.call(batchId);
+    // Another call may have taken the batch while the items were read, and the
+    // session may have ended: look at both now, with no await from here to the
+    // run's entry in [_runs].
+    if (!_bound) return Submission.refused;
+    if (!_runs.containsKey(batchId)) _enqueue(batchId, total);
     return Submission.queued;
   }
 
-  /// Adopts the shares the person confirmed but the app did not get to adopt
-  /// (it was stopped in between), and runs the ones that belong to the session.
+  /// Takes up what an earlier run of the app left, and runs what belongs to the
+  /// session:
+  ///
+  /// - the shares the person confirmed but the app did not get to adopt (it was
+  ///   stopped in between), which are adopted first;
+  /// - the batches it adopted and did not finish, each from the step its items
+  ///   persisted: nothing already uploaded or linked is sent again, a wait
+  ///   that is not due stays a wait, and a staged file that is missing or
+  ///   changed holds its item like any other run.
+  ///
+  /// A batch the person holds or cancelled, one that is finished, one with no
+  /// file left to send, and one bound to another household stay as they are
+  /// (that last one is reported as [Submission.parked]). A batch this engine
+  /// already runs is not started again: the call joins it. Nothing here waits
+  /// for a deadline or repeats by itself; the owner calls again.
   Future<Map<String, Submission>> resumePending() async {
     if (_signedOut) return const {};
     final adopted = await intake.resume(queue);
-    return {
+    final taken = {
       for (final e in adopted.entries) e.key: await _taken(e.key, e.value),
     };
+    return {...taken, ...await _recover(except: taken.keys.toSet())};
   }
+
+  // The states in which an item still has work this engine drives.
+  static const _driven = {'staged', 'hashing', 'uploading', 'linking'};
+
+  // Whether this engine's generation is still the account's live one, before
+  // any run exists: not signed out, the epoch the staging was made under, not
+  // closing and not fenced.
+  Future<bool> _scopeLive() async =>
+      _bound && !await queue.isFenced() && _bound;
+
+  // The batches of this account that were adopted and not finished, but those
+  // the adoption just answered for [except]. Each step that awaits is followed
+  // by the same check of the generation, and the batch is read again after the
+  // last one, so a cancel or a hold that came meanwhile is not run over.
+  Future<Map<String, Submission>> _recover({
+    Set<String> except = const {},
+  }) async {
+    final out = <String, Submission>{};
+    if (!await _scopeLive()) return out;
+    for (final listed in await queue.batches()) {
+      if (except.contains(listed.id)) continue;
+      if (!await _scopeLive()) break;
+      await beforeRecover?.call(listed.id);
+      if (!await _scopeLive()) break;
+      final batch = await queue.batch(listed.id);
+      if (batch == null || batch.state != 'staged') continue;
+      final items = await queue.items(batch.id);
+      if (!items.any((i) => _driven.contains(i.state))) continue;
+      final block = await queue.sendBlockFor(batch.id);
+      if (!await _scopeLive()) break;
+      if (sessionBlocks.contains(block)) {
+        out[batch.id] = Submission.parked;
+        continue;
+      }
+      // No await from here to the run's entry in [_runs].
+      final joined = _runs[batch.id];
+      if (joined == null) _enqueue(batch.id, items.length);
+      if (joined == null || _active(joined)) out[batch.id] = Submission.queued;
+    }
+    return out;
+  }
+
+  // A run that is waiting its turn or going on, not one that stopped.
+  static bool _active(_Run run) => switch (run.phase) {
+    ImportPhase.queued ||
+    ImportPhase.preparing ||
+    ImportPhase.planning ||
+    ImportPhase.sending => true,
+    ImportPhase.paused || ImportPhase.done || ImportPhase.cancelled => false,
+  };
 
   /// Runs a paused batch again: its waits are due or the person fixed what held it.
   Future<void> resume(String batchId) async {

@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:drift/drift.dart' show QueryExecutor;
 import 'package:photos/backup/account_scope.dart';
 import 'package:photos/import/foreground_import.dart';
 import 'package:photos/import/import_planner.dart';
@@ -60,12 +61,15 @@ List<int> shared(int size) => List<int>.filled(size, 7);
 /// The foreground import over the real intake, queue, planner, uploader and
 /// linker, against synthetic servers; only the transports are fake.
 final class Harness {
-  Harness._(this.rig);
+  Harness._(this.rig, this.server);
 
   final Rig rig;
   final FakeBridge bridge = FakeBridge();
   final Reader reader = Reader();
-  final MiniUploadServer server = MiniUploadServer();
+
+  /// The server; a restarted harness keeps the one it had, so its log is the
+  /// whole history.
+  final MiniUploadServer server;
   late final ShareIntake intake;
   late final ForegroundImport engine;
   late final StagedFiles files = StagedFiles(rig.area);
@@ -82,8 +86,20 @@ final class Harness {
     StagedSource Function(StagedFiles files)? readWith,
     Duration watchEvery = const Duration(milliseconds: 10),
     Future<void> Function()? beforeCheck,
+    Future<void> Function(String batchId)? beforeRecover,
+    Future<void> Function(String batchId)? beforeJoin,
+    QueryExecutor? executor,
+    Harness? restartOf,
   }) async {
-    final h = Harness._(await Rig.open(scope: scope));
+    final h = Harness._(
+      await Rig.open(
+        scope: scope,
+        executor: executor,
+        restartOf: restartOf?.rig,
+      ),
+      restartOf?.server ?? MiniUploadServer(),
+    );
+    if (restartOf != null) h.rig.clock = restartOf.rig.clock;
     h.intake = ShareIntake(
       gate: ShareGate(
         read: h.reader.call,
@@ -131,6 +147,8 @@ final class Harness {
       cancellation: h.rig.cancellation,
       watchEvery: watchEvery,
       beforeCheck: beforeCheck,
+      beforeRecover: beforeRecover,
+      beforeJoin: beforeJoin,
     );
     h.engine.progress.listen(h.events.add);
     return h;
@@ -143,6 +161,13 @@ final class Harness {
   }) async {
     final outcome = await intake.stage(bridge.active!, account, generation);
     return (outcome as Staged).share;
+  }
+
+  /// The process dies: the database handle goes, the staged files and the
+  /// server's state stay. Whatever the engine was doing is abandoned.
+  Future<void> crash() async {
+    await bridge.dispose();
+    await rig.dispose();
   }
 
   Future<void> dispose() async {
