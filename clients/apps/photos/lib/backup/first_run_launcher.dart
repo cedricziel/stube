@@ -62,6 +62,9 @@ enum FirstRunRefusal {
 
   /// A launch of another submission is preparing or its run goes.
   busy,
+
+  /// A Continue was launched on a launcher that was given no continued callbacks.
+  continueUnavailable,
 }
 
 /// A launch that was not accepted. Nothing was started and the prepared ledger, if any, is
@@ -80,6 +83,12 @@ final class FirstRunRefused implements Exception {
 /// The caller's last word on [submission] before its first run starts: throws to refuse.
 typedef FirstRunCheck = Future<void> Function(
   BackupOnboardingSubmission submission,
+);
+
+/// The caller's last word on a [BackupContinueSubmission] before its first run starts: throws to
+/// refuse.
+typedef FirstRunContinueCheck = Future<void> Function(
+  BackupContinueSubmission submission,
 );
 
 /// The lifecycle of the first backup run of a registered device (mobile-apps 17.1): accepts a
@@ -110,6 +119,16 @@ typedef FirstRunCheck = Future<void> Function(
 /// the terminal state is published: the run ended, was cancelled, stopped for the session or
 /// threw, or the launch was refused.
 ///
+/// **Continuing a folder.** [launchContinue] takes the [BackupContinueSubmission] the person
+/// confirmed and does everything above for it with its own pair of callbacks, given together
+/// or not at all: [prepareContinue] makes the run for that very submission (and opens its
+/// ledger), and [beforeContinue], which is required with it, is asked about that very
+/// submission, never the ordinary [prepare] and [beforeStart]. Both kinds share one lifecycle:
+/// one launch is preparing or running at a time whatever its kind, the same submission joins and
+/// any other, of either kind, is refused as busy, so neither kind can start beside the other or
+/// take its place. Which callback matches the saved setup to the submitted folder, policy,
+/// start day and household is the caller's.
+///
 /// It reads and writes nothing of the library or the account by itself, knows no widget and
 /// requests no permission: library access is checked by [beforeStart] and by the run's own
 /// scan.
@@ -125,7 +144,14 @@ final class FirstRunLauncher {
     required this.sessionEnded,
     this.observer,
     this.origin = RunOrigin.explicit,
+    this.prepareContinue,
+    this.beforeContinue,
   }) {
+    if ((prepareContinue == null) != (beforeContinue == null)) {
+      throw ArgumentError(
+        'a continued preparation and its check come together or not at all',
+      );
+    }
     unawaited(
       sessionEnded.then(
         (_) => _sessionOver = true,
@@ -149,6 +175,14 @@ final class FirstRunLauncher {
   /// Completes (or fails) when the session ended.
   final Future<void> sessionEnded;
 
+  /// Prepares the run of a confirmed Continue for that very submission, or `null` when the
+  /// launcher does not launch Continues; it owns the ledger it opened like [prepare].
+  final Future<PreparedBackup> Function(BackupContinueSubmission submission)?
+  prepareContinue;
+
+  /// The caller's check of a Continue submission, required with [prepareContinue].
+  final FirstRunContinueCheck? beforeContinue;
+
   /// Told about the run as it goes, besides [state].
   final RunObserver? observer;
 
@@ -161,7 +195,7 @@ final class FirstRunLauncher {
   var _closed = false;
   var _cancelled = false;
   var _cancel = Completer<void>();
-  BackupOnboardingSubmission? _submission;
+  Object? _submission;
   Future<void>? _launching;
   Future<void> _settled = Future<void>.value();
 
@@ -203,11 +237,43 @@ final class FirstRunLauncher {
   /// Prepares and starts the first run of [submission], and hands back once it started.
   ///
   /// Throws what [prepare] or [beforeStart] threw, or a [FirstRunRefused]; see the class.
-  Future<void> launch(BackupOnboardingSubmission submission) {
+  Future<void> launch(BackupOnboardingSubmission submission) => _accept(
+    submission,
+    submission.scope,
+    () => prepare(),
+    () => beforeStart(submission),
+  );
+
+  /// Prepares and starts the first run of a confirmed Continue, and hands back once it started.
+  ///
+  /// Throws what [prepareContinue] or [beforeContinue] threw, or a [FirstRunRefused]
+  /// (`continueUnavailable` when the launcher has no continued callbacks); see the class.
+  Future<void> launchContinue(BackupContinueSubmission submission) {
+    final prepareFor = prepareContinue;
+    final check = beforeContinue;
+    if (prepareFor == null || check == null) {
+      return Future.error(
+        const FirstRunRefused(FirstRunRefusal.continueUnavailable),
+      );
+    }
+    return _accept(
+      submission,
+      submission.scope,
+      () => prepareFor(submission),
+      () => check(submission),
+    );
+  }
+
+  Future<void> _accept(
+    Object submission,
+    AccountScope submissionScope,
+    Future<PreparedBackup> Function() prepareRun,
+    Future<void> Function() check,
+  ) {
     if (_closed) {
       return Future.error(const FirstRunRefused(FirstRunRefusal.closed));
     }
-    if (submission.scope != scope) {
+    if (submissionScope != scope) {
       return Future.error(const FirstRunRefused(FirstRunRefusal.otherAccount));
     }
     if (_launching != null || running) {
@@ -218,7 +284,7 @@ final class FirstRunLauncher {
     _submission = submission;
     final done = Completer<void>();
     _launching = done.future;
-    _launch(submission).then(
+    _launch(prepareRun, check).then(
       (_) {
         _launching = null;
         done.complete();
@@ -239,19 +305,22 @@ final class FirstRunLauncher {
     }
   }
 
-  Future<void> _launch(BackupOnboardingSubmission submission) async {
+  Future<void> _launch(
+    Future<PreparedBackup> Function() prepareRun,
+    Future<void> Function() check,
+  ) async {
     _cancelled = false;
     _cancel = Completer<void>();
     _emit(const FirstRunState(FirstRunPhase.preparing));
     PreparedBackup? prepared;
     try {
       _requireAccepting();
-      prepared = await prepare();
+      prepared = await prepareRun();
       _requireAccepting();
       if (prepared.scope != scope) {
         throw const FirstRunRefused(FirstRunRefusal.otherAccount);
       }
-      await beforeStart(submission);
+      await check();
       _requireAccepting();
     } on Object catch (error) {
       if (prepared != null) await _closeQuietly(prepared);
