@@ -761,6 +761,10 @@ void main() {
     await tester.tap(find.text('Remove'));
     await tester.tap(find.text('Remove'));
     await idle(tester);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await idle(tester);
+    expect(find.text('Still preview'), findsOneWidget);
+    expect(find.text('Cancel'), findsNothing);
     expect(server.removals.single.body, {
       'assets': [photosAsset],
     });
