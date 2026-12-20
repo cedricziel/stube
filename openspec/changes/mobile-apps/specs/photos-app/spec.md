@@ -188,6 +188,12 @@ The app SHALL list albums, create, rename and delete albums, and add and remove 
 - **THEN** the name field takes focus and the keyboard's Done action submits only when the corresponding button is enabled
 - **AND** Escape performs the editor's Cancel or Done action without leaving the underlying list or picker, and cannot cancel a pending write
 
+#### Scenario: Filter loaded albums by name
+
+- **WHEN** a member types part of a name in Filter loaded albums in the Albums list or Add to album picker
+- **THEN** the app filters loaded titles locally without regard to case or surrounding whitespace and keeps Load more albums available when there is another page
+- **AND** newly loaded pages use the same filter, clearing it reveals all loaded albums and a denied refresh clears the filter with the list
+
 #### Scenario: Return from the album editor
 
 - **WHEN** a keyboard user closes the album editor or successfully submits a name

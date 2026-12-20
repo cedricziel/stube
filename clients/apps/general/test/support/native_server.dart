@@ -42,6 +42,7 @@ class NativeServer extends http.BaseClient {
   List<String> libraryIds = [photosAsset];
   String? existingAsset;
   String? unavailableAsset;
+  bool secondAlbum = false;
   bool emptyAlbums = false;
   int? createStatus;
   Completer<void>? holdCreate;
@@ -170,6 +171,16 @@ class NativeServer extends http.BaseClient {
         if (denyAlbums) return _problem(403, request);
         return _json({
           'items': [
+            if (secondAlbum)
+              {
+                'id': 'stube:photos:album:$newAlbumUuid',
+                'role': 'owner',
+                'title': 'Winter',
+                'description': '',
+                'count': 0,
+                'shared': false,
+                'updated_at': '2026-01-01T00:00:00Z',
+              },
             {
               'id':
                   'stube:photos:album:${emptyAlbums ? newAlbumUuid : albumUuid}',

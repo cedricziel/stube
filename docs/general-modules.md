@@ -159,6 +159,8 @@ To check when a photo was taken, open it in the Library and tap **Photo info** (
 
 If the photo has a backing file, choose **Open in Files** in Photo info to see it in the Files tab. Hub checks that your current household can still open that file. If the check fails, you stay in Photo info.
 
+In **Albums** or **Add to album**, type part of a name in **Filter loaded albums** to narrow the list on your device. If the album is missing, choose **Load more albums** to check the next page with the same filter. Use **Clear album filter** to see all loaded albums again.
+
 To make an album before choosing photos, go to **Albums → New album**, enter a name and tap **Create**. If the connection drops, keep the same name and tap **Retry** to avoid creating a duplicate.
 
 When creating or renaming an album, type the name and press **Done** on the keyboard to submit it. Press **Escape** before submitting to return to the list or photo picker without saving. When the editor closes, focus returns to **New album** or the same album’s pencil button if it’s still available. If you move focus while the list refreshes, it stays where you moved it.
