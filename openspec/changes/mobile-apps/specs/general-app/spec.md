@@ -112,6 +112,20 @@ Hub SHALL copy only the displayed canonical server origin when the signed-in per
 - **WHEN** the platform refuses the write
 - **THEN** Hub reports the failure without platform details, keeps the address visible and lets the person try again
 
+### Requirement: Share the server address from Settings
+
+Hub SHALL offer the system share sheet only on “Share server address” and supply just the displayed canonical server origin as text. It SHALL grant no access and include no account, household, path, query, credentials or file.
+
+#### Scenario: Send the server address to a household member
+
+- **WHEN** a signed-in person chooses “Share server address”
+- **THEN** Hub opens one sheet anchored to that control, ignores another activation while it is open and returns to Settings quietly on dismissal
+
+#### Scenario: The share sheet fails to open
+
+- **WHEN** the platform refuses to open the sheet
+- **THEN** Hub offers another attempt and reports the failure without platform details
+
 ### Requirement: Refresh the household apps from Settings
 
 Settings → Modules SHALL offer “Refresh apps” even when no app is enabled. While the household list is loading, the action SHALL indicate progress and accept no second request. The result SHALL update both the rows and the destinations using the same access checks as a foreground refresh.

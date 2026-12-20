@@ -1,5 +1,6 @@
 import 'package:flutter/services.dart' show Clipboard, ClipboardData;
 import 'package:material_ui/material_ui.dart';
+import 'package:share_plus/share_plus.dart';
 import 'package:stube_core/stube_core.dart';
 import 'package:stube_ui/stube_ui.dart';
 
@@ -49,6 +50,37 @@ class SignedInPage extends StatefulWidget {
 class _SignedInPageState extends State<SignedInPage> {
   bool _busy = false;
   String? _notice;
+
+  bool _sharing = false;
+  bool _shareFailed = false;
+
+  Future<void> _shareAddress(BuildContext button, String address) async {
+    if (_sharing || _busy) return;
+    final box = button.findRenderObject() as RenderBox;
+    final session = widget.session;
+    setState(() {
+      _sharing = true;
+      _shareFailed = false;
+    });
+    var failed = false;
+    try {
+      await SharePlus.instance.share(
+        ShareParams(
+          text: address,
+          sharePositionOrigin: box.localToGlobal(Offset.zero) & box.size,
+          mailToFallbackEnabled: false,
+          downloadFallbackEnabled: false,
+        ),
+      );
+    } on Object {
+      failed = true;
+    }
+    if (!mounted) return;
+    setState(() {
+      _sharing = false;
+      _shareFailed = failed && !_busy && session == widget.session;
+    });
+  }
 
   Future<void> _copyAddress(String address) async {
     final session = widget.session;
@@ -148,8 +180,24 @@ class _SignedInPageState extends State<SignedInPage> {
                   onPressed: _busy ? null : () => _copyAddress(address),
                   icon: const Icon(Icons.copy),
                 ),
+                Builder(
+                  builder: (button) => IconButton(
+                    tooltip: 'Share server address',
+                    onPressed: _busy || _sharing
+                        ? null
+                        : () => _shareAddress(button, address),
+                    icon: const Icon(Icons.share),
+                  ),
+                ),
               ],
             ),
+            if (_shareFailed && !_busy)
+              Semantics(
+                liveRegion: true,
+                child: StubeMessageBlock.error(
+                  message: "Couldn't open the share sheet. Try again.",
+                ),
+              ),
             if (widget.household case final household? when !_busy) ...<Widget>[
               SizedBox(height: tokens.space4),
               household,

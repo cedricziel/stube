@@ -99,6 +99,73 @@ void main() {
     expect(find.text('Server address copied'), findsOneWidget);
   });
 
+  void shareSheet(
+    WidgetTester tester,
+    Future<String> Function(MethodCall) handle,
+  ) {
+    const channel = MethodChannel('dev.fluttercommunity.plus/share');
+    final messenger = tester.binding.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(channel, handle);
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+  }
+
+  testWidgets('share_server_address_sends_only_origin_once', (tester) async {
+    final calls = <MethodCall>[];
+    final result = Completer<String>();
+    final clipboardCalls = clipboard(tester);
+    shareSheet(tester, (call) {
+      calls.add(call);
+      return result.future;
+    });
+    await pump(tester, phone.sessions(), (_, _) {});
+    final button = find.byTooltip('Share server address');
+    final rect = tester.getRect(
+      find.ancestor(of: button, matching: find.byType(IconButton)),
+    );
+    expect(calls, isEmpty);
+    await tester.tap(button);
+    await tester.pump();
+    await tester.tap(button);
+    await tester.pump();
+    expect(calls.single.method, 'share');
+    expect(calls.single.arguments, {
+      'text': 'https://home.example.org',
+      'originX': rect.left,
+      'originY': rect.top,
+      'originWidth': rect.width,
+      'originHeight': rect.height,
+    });
+    result.complete('');
+    await tester.pumpAndSettle();
+    expect(clipboardCalls, isEmpty);
+    expect(find.byType(SnackBar), findsNothing);
+    expect(find.text('Signed in as Alex'), findsOneWidget);
+  });
+
+  testWidgets('share_server_address_refusal_allows_retry', (tester) async {
+    var attempts = 0;
+    shareSheet(tester, (_) async {
+      if (++attempts == 1) throw PlatformException(code: 'private detail');
+      return '';
+    });
+    await pump(tester, phone.sessions(), (_, _) {});
+    final button = find.byTooltip('Share server address');
+    await tester.tap(button);
+    await tester.pumpAndSettle();
+    expect(
+      find.text("Couldn't open the share sheet. Try again."),
+      findsOneWidget,
+    );
+    expect(find.textContaining('private detail'), findsNothing);
+    await tester.tap(button);
+    await tester.pumpAndSettle();
+    expect(attempts, 2);
+    expect(
+      find.text("Couldn't open the share sheet. Try again."),
+      findsNothing,
+    );
+  });
+
   testWidgets('shows_account_and_server_without_ids', (tester) async {
     await pump(tester, phone.sessions(), (_, _) {});
 
