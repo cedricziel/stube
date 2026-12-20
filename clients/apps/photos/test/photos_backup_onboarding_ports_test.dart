@@ -4,6 +4,7 @@
 // beyond the fake. The flow is the real widget; the account, the access and the session change
 // under it exactly where each test says.
 
+import 'dart:async';
 import 'dart:io';
 
 import 'package:drift/drift.dart' show driftRuntimeOptions;
@@ -14,7 +15,9 @@ import 'package:material_ui/material_ui.dart';
 import 'package:photos/backup/backup_access_request.dart';
 import 'package:photos/backup/backup_enrollment.dart';
 import 'package:photos/backup/backup_ledger.dart';
+import 'package:photos/backup/backup_policy.dart';
 import 'package:photos/backup/backup_registration.dart';
+import 'package:photos/backup/existing_device_folders.dart';
 import 'package:photos/backup/ledger_file.dart';
 import 'package:photos/backup/library_source.dart';
 import 'package:photos/photos_backup_onboarding.dart';
@@ -69,7 +72,7 @@ void main() {
   var ids = 0;
   var tokens = 0;
 
-  Future<AccountSession> sessionFor() async {
+  Future<AccountSession> sessionFor({String token = 'active-token'}) async {
     final manager = TokenManager.forAccount(
       secrets: FakeSecrets(),
       accountId: _account,
@@ -81,7 +84,7 @@ void main() {
     );
     await manager.adopt(
       TokenSet(
-        accessToken: 'active-token',
+        accessToken: token,
         refreshToken: 'refresh-token',
         expiresAt: DateTime.now().add(const Duration(hours: 1)),
         scopes: const ['openid'],
@@ -103,18 +106,19 @@ void main() {
     );
   }
 
-  BackupRegistrar registrar() => BackupRegistrar(
-    session: session,
-    directories: directories,
-    isCurrent: () => true,
-    onAuthenticationFailure: (_) async {},
-    httpClient: network,
-    currentHousehold: () async => household,
-    newDeviceId: () => 'dev-${++ids}',
-    clock: () => _t0,
-    createLedger: createBackupLedger,
-    temporaryToken: () => (++tokens).toRadixString(16).padLeft(16, '0'),
-  );
+  BackupRegistrar registrar({AccountSession? as, bool Function()? alive}) =>
+      BackupRegistrar(
+        session: as ?? session,
+        directories: directories,
+        isCurrent: alive ?? () => true,
+        onAuthenticationFailure: (_) async {},
+        httpClient: network,
+        currentHousehold: () async => household,
+        newDeviceId: () => 'dev-${++ids}',
+        clock: () => _t0,
+        createLedger: createBackupLedger,
+        temporaryToken: () => (++tokens).toRadixString(16).padLeft(16, '0'),
+      );
 
   PhotosBackupOnboardingLibrary library_() => PhotosBackupOnboardingLibrary(
     access: BackupAccessFlow(
@@ -827,6 +831,54 @@ void main() {
       expect(await devicesIfAny(tester), isEmpty);
     });
 
+    testWidgets('a folder lost after the setup was saved is a retry of that '
+        'folder, truthfully, never "nothing was set up"', (tester) async {
+      final anna = earlier();
+      await showChoice(tester, anna);
+      await tester.tap(pick(anna));
+      await tester.pump();
+      await waitFor(tester, _submit, 'the form');
+      await tester.runAsync(
+        () => registrar().prepareContinue(
+          BackupContinueRequest(
+            scope: scope,
+            folder: ExistingDeviceFolder(id: anna.id, name: anna.name),
+            policy: const BackupPolicy(),
+            since: null,
+          ),
+        ),
+      );
+      anna.live = false;
+
+      await tester.tap(_submit);
+      await tester.pump();
+      await waitFor(
+        tester,
+        find.textContaining('setup is saved'),
+        'the notice',
+      );
+
+      expect(gone, findsNothing);
+      expect(find.textContaining('nothing was set up'), findsNothing);
+      expect(
+        find.byKey(const ValueKey('photos-backup-setup-back')),
+        findsNothing,
+      );
+      expect(finished, isEmpty);
+      expect((await devicesOnDisk(tester)).single.rootFolderId, anna.id);
+
+      anna.live = true; // it is back; the same folder is continued
+      await tester.tap(_submit);
+      await tester.pump();
+      await settleOrFail(
+        tester,
+        done: () => finished.isNotEmpty,
+        what: 'the flow to finish',
+      );
+      expect(finished, [BackupOnboardingOutcome.continuePending]);
+      expect(starts, isEmpty);
+    });
+
     testWidgets('a folder shared meanwhile goes back to the choice', (
       tester,
     ) async {
@@ -923,6 +975,99 @@ void main() {
       expect(gone, findsNothing);
       expect(nothingOnDisk(), isTrue);
       expect(starts, isEmpty);
+    });
+
+    group('a session replaced under an operation in flight', () {
+      // The account is the same, the session is another: the operation that began under the old
+      // one must end under it, never borrow the new one's credentials.
+      late AccountSession replacement;
+      var generation = 0;
+
+      BackupRegistrar? live(AccountScope s) {
+        if (s != scope) return null;
+        return generation == 0
+            ? registrar(alive: () => generation == 0)
+            : registrar(as: replacement, alive: () => generation == 1);
+      }
+
+      setUp(() async {
+        generation = 0;
+        replacement = await sessionFor(token: 'replacement-token');
+      });
+
+      testWidgets('a Continue waiting for the access is not completed by the '
+          'replacement', (tester) async {
+        final anna = earlier();
+        await show(
+          tester,
+          compose(continueSession: session, registrarFor: live),
+          until: pick(anna),
+        );
+        await tester.tap(pick(anna));
+        await tester.pump();
+        await waitFor(tester, _submit, 'the form');
+        final before = requests.length;
+
+        library.accessGate = Completer<void>();
+        await tester.tap(_submit);
+        await tester.pump();
+        generation = 1; // the session is replaced while the access is read
+        library.accessGate!.complete();
+        await tester.pump();
+        await waitFor(tester, _failedSetUp, 'the failed submit');
+
+        expect(requests.length, before, reason: 'no request under any session');
+        expect(
+          requests.where(
+            (r) => r.headers['authorization'] == 'Bearer replacement-token',
+          ),
+          isEmpty,
+        );
+        expect(nothingOnDisk(), isTrue, reason: 'nothing was written');
+        expect(finished, isEmpty);
+        expect(starts, isEmpty);
+      });
+
+      testWidgets('folders being looked up under a replaced session are not '
+          'offered', (tester) async {
+        final anna = earlier();
+        final reached = Completer<void>();
+        final release = Completer<void>();
+        files.before = (r) async {
+          if (!reached.isCompleted) {
+            reached.complete();
+            await release.future;
+          }
+        };
+        tall(tester);
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: StubeTheme.light(),
+            home: Scaffold(
+              body: PhotosBackupOnboarding(
+                scope: scope,
+                ports: compose(continueSession: session, registrarFor: live),
+                onFinished: finished.add,
+              ),
+            ),
+          ),
+        );
+        await settleOrFail(
+          tester,
+          done: () => reached.isCompleted,
+          what: 'the folders request',
+        );
+        generation = 1;
+        release.complete();
+        await waitFor(
+          tester,
+          find.byKey(const ValueKey('photos-existing-folder-retry')),
+          'the unknown answer',
+        );
+
+        expect(pick(anna), findsNothing, reason: 'nothing of the old session');
+        expect(nothingOnDisk(), isTrue);
+      });
     });
   });
 }

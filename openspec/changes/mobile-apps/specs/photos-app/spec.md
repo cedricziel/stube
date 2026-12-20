@@ -28,7 +28,7 @@ On first launch the Photos app SHALL guide the person through adding a server, s
 #### Scenario: Continuing shows the chosen folder
 
 - **WHEN** the person chooses "Continue backup of Anna's iPhone"
-- **THEN** the setup form shows that folder's name without a field to edit, keeps the network, power, video and start-day choices, and confirming binds only that folder; if it was renamed, moved, replaced or shared meanwhile the person is sent back to choose again, nothing is bound and no backup starts, and the setup stays pending until the ledger is reconciled
+- **THEN** the setup form shows that folder's name without a field to edit, keeps the network, power, video and start-day choices, and confirming binds only that folder; if it was renamed, moved, replaced or shared before anything was saved the person is sent back to choose again, and if the pending setup was already saved the person is told it is kept for that folder and can only retry it; either way nothing is bound to another folder, no backup starts, and the setup stays pending until the ledger is reconciled
 
 ### Requirement: Timeline
 

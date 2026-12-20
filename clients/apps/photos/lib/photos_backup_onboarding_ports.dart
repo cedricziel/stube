@@ -110,6 +110,10 @@ PhotosBackupOnboardingPorts composeBackupOnboardingPorts({
               return registrar.findExistingFolders();
             },
             prepareContinue: (confirmed) async {
+              // The registrar of the session this confirmation began under, taken before any
+              // await: a session that replaces it meanwhile (the same account signed in again)
+              // does not lend its credentials to this one, whose own session check then fails.
+              final registrar = registrarFor(confirmed.scope);
               final live = await submissionUnderLiveAccess(
                 library,
                 BackupOnboardingSubmission(
@@ -118,7 +122,6 @@ PhotosBackupOnboardingPorts composeBackupOnboardingPorts({
                   access: confirmed.access,
                 ),
               );
-              final registrar = registrarFor(live.scope);
               if (registrar == null) {
                 throw const BackupRegistrationFailure(
                   BackupRegistrationProblem.sessionEnded,
@@ -138,7 +141,9 @@ PhotosBackupOnboardingPorts composeBackupOnboardingPorts({
                         BackupRegistrationProblem.continueFolderChanged ||
                     failure.problem ==
                         BackupRegistrationProblem.folderBlocked) {
-                  throw const OnboardingContinueFolderGone();
+                  throw failure.setupKept
+                      ? const OnboardingContinuePinned()
+                      : const OnboardingContinueFolderGone();
                 }
                 rethrow;
               }

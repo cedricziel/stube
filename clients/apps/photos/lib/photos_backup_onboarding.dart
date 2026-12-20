@@ -66,6 +66,18 @@ final class OnboardingContinueFolderGone implements Exception {
   String toString() => 'OnboardingContinueFolderGone';
 }
 
+/// Thrown by a Continue port when the chosen folder can no longer be continued **and the setup
+/// for it was already saved**: it stays pending for that folder, so only that folder can be tried
+/// again and no other can be chosen. Nothing was started. The flow says so and offers the same
+/// folder again; it does not send the person to choose.
+final class OnboardingContinuePinned implements Exception {
+  /// The saved setup's folder cannot be continued now.
+  const OnboardingContinuePinned();
+
+  @override
+  String toString() => 'OnboardingContinuePinned';
+}
+
 /// What the flow needs to continue an earlier backup (mobile-apps 17.2), injected like the rest.
 final class PhotosBackupContinuePorts {
   /// The Continue ports of one signed-in [session].
@@ -85,7 +97,8 @@ final class PhotosBackupContinuePorts {
   /// Binds a new device to the chosen folder, leaving its setup pending (nothing is started).
   /// It checks the session, the account and the access again when it is called, every time. It
   /// may throw [OnboardingAccessBroadened] (nothing was bound; the form is shown again for the
-  /// same folder) or [OnboardingContinueFolderGone]; any other failure is shown on the form,
+  /// same folder), [OnboardingContinueFolderGone] (nothing was saved) or
+  /// [OnboardingContinuePinned] (the setup was saved for that folder); any other failure is shown on the form,
   /// which can be submitted again with the same folder.
   final Future<void> Function(BackupContinueSubmission submission)
   prepareContinue;
@@ -245,9 +258,13 @@ final class _Access extends _Step {
     this.notice,
     this.picked,
     this.choiceNotice,
+    this.pinned = false,
   });
   final BackupAccess access;
   final bool asking;
+
+  /// The setup was saved for [picked]: no other folder can be chosen, so the way back is gone.
+  final bool pinned;
 
   /// What the person chose between a new device and an earlier folder, or null while they have
   /// not (the choice step, when there is one).
@@ -430,6 +447,21 @@ class _PhotosBackupOnboardingState extends State<PhotosBackupOnboarding> {
         );
       });
       return;
+    } on OnboardingContinuePinned {
+      if (!mounted || epoch != _epoch || _finished) return;
+      setState(() {
+        _formGeneration++;
+        _step = _Access(
+          access,
+          picked: ContinueExistingFolder(folder),
+          pinned: true,
+          notice:
+              '“${folder.name}” cannot be continued right now: it changed, '
+              'is shared or could not be checked. Your setup is saved for it, '
+              'so try again when it is back.',
+        );
+      });
+      return;
     } on OnboardingContinueFolderGone {
       if (!mounted || epoch != _epoch || _finished) return;
       setState(() {
@@ -554,6 +586,7 @@ class _PhotosBackupOnboardingState extends State<PhotosBackupOnboarding> {
       :final notice,
       :final picked,
       :final choiceNotice,
+      :final pinned,
     ) =>
       switch (access.media) {
         LibraryAccess.notDetermined => _Choice(
@@ -638,7 +671,7 @@ class _PhotosBackupOnboardingState extends State<PhotosBackupOnboarding> {
                     onSubmit: (choice) =>
                         _submitContinue(folder, choice, access),
                     onSkip: _skip,
-                    onBack: _chooseAgain,
+                    onBack: pinned ? null : _chooseAgain,
                     now: widget.now,
                   ),
                 _ => PhotosBackupSetupForm(

@@ -311,6 +311,33 @@ void main() {
       expect(_name, findsOneWidget);
     });
 
+    testWidgets('a folder that cannot be continued while the setup is kept '
+        'says so, offers no other folder, and retries the same one', (
+      tester,
+    ) async {
+      await openContinueForm(tester);
+      await tester.tap(_submit);
+      await tester.pump();
+      fake.prepareReplies.single.completeError(
+        const OnboardingContinuePinned(),
+      );
+      await tester.pump();
+
+      expect(find.textContaining('setup is saved'), findsOneWidget);
+      expect(find.textContaining('nothing was set up'), findsNothing);
+      expect(_back, findsNothing, reason: 'the retry is pinned to this folder');
+      expect(find.text('Photos/${_anna.name}'), findsOneWidget);
+      expect(fake.finds, hasLength(1), reason: 'no new look, no other folder');
+      await tester.tap(_submit);
+      await tester.pump();
+
+      expect(fake.prepares, hasLength(2));
+      expect(fake.prepares.last.folder.id, _anna.id);
+      fake.prepareReplies.last.complete();
+      await tester.pump();
+      expect(finished, [BackupOnboardingOutcome.continuePending]);
+    });
+
     testWidgets('access that grew shows the form again for the same folder', (
       tester,
     ) async {
