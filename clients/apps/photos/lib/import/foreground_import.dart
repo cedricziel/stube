@@ -608,7 +608,7 @@ final class ForegroundImport {
 
   Future<void> _finish(_Run run) async {
     final rows = await queue.items(run.batchId);
-    final open = rows.where((r) => !_settled.contains(r.state)).toList();
+    final open = rows.where((r) => !settledStates.contains(r.state)).toList();
     if (open.isEmpty) {
       // Everything is in Files: the staged copies have done their work.
       try {
@@ -623,14 +623,15 @@ final class ForegroundImport {
     _set(run, ImportPhase.paused, pausedFor: reason ?? 'waiting');
   }
 
-  static const _settled = {'done', 'skipped'};
+  /// The item states in which an item is finished.
+  static const settledStates = {'done', 'skipped'};
 
   /// A settled item that added nothing: a twin in the share (`skipped`), or a
   /// file the library already held, which is `done` with its asset and no
   /// Files entry of its own. Read from those fields, not from the reason, which
   /// the album step clears; an item whose album step is still open is not
   /// settled and counts as neither.
-  static bool _leftOut(ImportItemRow r) =>
+  static bool isLeftOut(ImportItemRow r) =>
       r.state == 'skipped' ||
       (r.state == 'done' && r.assetId != null && r.fileId == null);
 
@@ -639,9 +640,9 @@ final class ForegroundImport {
     run.total = rows.length;
     run.settled = max(
       run.settled,
-      rows.where((r) => _settled.contains(r.state)).length,
+      rows.where((r) => settledStates.contains(r.state)).length,
     );
-    run.leftOut = max(run.leftOut, rows.where(_leftOut).length);
+    run.leftOut = max(run.leftOut, rows.where(isLeftOut).length);
     if (run.phase != ImportPhase.cancelled) _events.add(_reading(run));
   }
 

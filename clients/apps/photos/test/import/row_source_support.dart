@@ -31,6 +31,10 @@ final class ScriptedSource implements ImportRowSource {
       reading?.batchId == batchId ? reading : others[batchId];
   @override
   bool cleanupOwed(String batchId) => owedBatches.contains(batchId);
+  @override
+  bool canCancel(String batchId) => true;
+  @override
+  bool canResume(String batchId) => true;
 
   set owed(bool value) =>
       value ? owedBatches.add('b1') : owedBatches.remove('b1');
