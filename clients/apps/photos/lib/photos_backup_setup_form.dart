@@ -1,11 +1,9 @@
-import 'dart:convert' show utf8;
-
 import 'package:material_ui/material_ui.dart';
 import 'package:stube_ui/stube_ui.dart';
-import 'package:unorm_dart/unorm_dart.dart' as unorm;
 
 import 'backup/account_scope.dart';
 import 'backup/backup_policy.dart';
+import 'backup/device_name.dart';
 
 /// What the setup form asks its caller to count (mobile-apps 17.1): the items a backup of
 /// [scope] would cover, from [since] on.
@@ -217,26 +215,11 @@ class _PhotosBackupSetupFormState extends State<PhotosBackupSetupForm> {
     return name.isEmpty ? null : name;
   }
 
-  /// Why the trimmed name would be refused as a Files folder name, or null.
-  ///
-  /// The rules of the Files API (`Name::parse`): NFC, 1 to 255 bytes of UTF-8, not `.` or `..`,
-  /// no `/`, `\`, NUL or control characters, no leading or trailing whitespace (trimmed here).
-  /// An empty name has no message: the action stays off until something is typed.
+  /// Why the trimmed name would be refused as a Files folder name, or null. An empty name has
+  /// no message: the action stays off until something is typed.
   String? get _nameProblem {
     final name = _trimmedName;
-    if (name == null) return null;
-    final nfc = unorm.nfc(name);
-    if (utf8.encode(nfc).length > 255) {
-      return 'A name can be at most 255 bytes long.';
-    }
-    if (nfc == '.' || nfc == '..') return 'A name cannot be “.” or “..”.';
-    if (nfc.contains('/') || nfc.contains('\\')) {
-      return 'A name cannot contain “/” or “\\”.';
-    }
-    if (nfc.runes.any((c) => c < 0x20 || (c >= 0x7f && c <= 0x9f))) {
-      return 'A name cannot contain control characters.';
-    }
-    return null;
+    return name == null ? null : deviceFolderNameProblem(name);
   }
 
   bool get _valid => _trimmedName != null && _nameProblem == null;

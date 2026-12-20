@@ -8,6 +8,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:photos/backup/account_scope.dart';
 import 'package:photos/backup/backup_policy.dart';
+import 'package:photos/backup/device_name.dart';
 import 'package:photos/photos_backup_setup_form.dart';
 import 'package:stube_ui/stube_ui.dart';
 
@@ -130,6 +131,34 @@ void main() {
   });
 
   group('device name', () {
+    for (final (label, suggestion) in [
+      (
+        'a model',
+        suggestedDeviceName(
+          manufacturer: 'Google',
+          model: 'Pixel 8',
+          platform: TargetPlatform.android,
+        ),
+      ),
+      (
+        'a platform word, when no model is known',
+        suggestedDeviceName(platform: TargetPlatform.iOS),
+      ),
+    ]) {
+      testWidgets('a suggestion made of $label fills the name, passes the '
+          'form and can be changed', (tester) async {
+        tall(tester);
+        await tester.pumpWidget(form(deviceName: suggestion));
+
+        expect(tester.widget<TextField>(_name).controller!.text, suggestion);
+        expect(tester.widget<FilledButton>(_submit).onPressed, isNotNull);
+        await tester.enterText(_name, 'Kitchen tablet');
+        await tester.tap(_submit);
+        await tester.pump();
+        expect(caller.submits.single.deviceName, 'Kitchen tablet');
+      });
+    }
+
     testWidgets('an empty name cannot be submitted', (tester) async {
       tall(tester);
       await tester.pumpWidget(form(deviceName: ''));
