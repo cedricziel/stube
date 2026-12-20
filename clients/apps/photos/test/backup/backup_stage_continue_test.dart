@@ -99,7 +99,11 @@ void main() {
     },
   );
 
-  Future<StagePassOutcome> pass({ContinuedFolder? continuing}) => stageBackup(
+  Future<StagePassOutcome> pass({
+    ContinuedFolder? continuing,
+    Future<void> Function(StagedBackupItem item)? onStaged,
+    Future<void> Function(AssetKey key)? onUploading,
+  }) => stageBackup(
     source: source,
     ledger: ledger,
     deviceId: 'dev-1',
@@ -107,7 +111,12 @@ void main() {
     freeBytes: () async => 1 << 40,
     cancel: cancel,
     continued: continuing,
-    onStaged: (item) async => handed.add(item),
+    onStaged:
+        onStaged ??
+        (item) async {
+          handed.add(item);
+        },
+    onUploading: onUploading,
   );
 
   Future<AssetRow> row(AssetKey k) async => (await ledger.asset(k))!;
@@ -393,6 +402,239 @@ void main() {
       expect(leftovers(), isEmpty);
     },
   );
+
+  group('a miss that was held', () {
+    final k = key(primary, 1);
+    Future<void> rescan() => ledger.recordScan('dev-1', [
+      ScannedResource(
+        localId: idOf(primary, 1),
+        resource: 'photo',
+        modifiedAt: DateTime.utc(2027, 1, 1),
+      ),
+    ]);
+
+    test(
+      'a cancel meanwhile stops the pass with nothing handed over',
+      () async {
+        final gate = Completer<void>();
+        cancel = gate.future;
+        onLookup = (_) async {
+          if (!gate.isCompleted) gate.complete();
+        };
+
+        final outcome = await pass(continuing: continued());
+
+        expect((outcome as StageStopped).reason, StageStopReason.cancelled);
+        expect(handed, isEmpty, reason: 'no handover after the cancel');
+        expect(leftovers(), isEmpty);
+        final r = await row(k);
+        expect((r.status, r.blake3), ('pending', null), reason: 'released');
+      },
+    );
+
+    test(
+      'a folder rebound meanwhile ends the pass with nothing handed over',
+      () async {
+        onLookup = (_) async {
+          await ledger.replaceRootFolder('dev-1', _other, expectedOld: _folder);
+        };
+
+        await expectLater(
+          pass(continuing: continued()),
+          throwsA(isA<ContinueRefused>()),
+        );
+
+        expect(
+          handed,
+          isEmpty,
+          reason: 'no upload for the folder that is gone',
+        );
+        expect(leftovers(), isEmpty);
+        final r = await row(k);
+        expect((r.status, r.blake3), ('pending', null));
+      },
+    );
+
+    test(
+      'a row scanned again meanwhile is left to its writer and not handed over',
+      () async {
+        onLookup = (hash) async {
+          if (hash == hashOf(bytes(1, 30))) await rescan();
+        };
+
+        final outcome = await pass(continuing: continued());
+
+        final counts = (outcome as StageFinished).counts;
+        expect((counts.skippedStale, counts.staged), (1, 2));
+        expect(handed.map((i) => i.key), isNot(contains(k)));
+        final r = await row(k);
+        expect(
+          (r.status, r.blake3, r.modifiedAt),
+          ('pending', null, DateTime.utc(2027, 1, 1).millisecondsSinceEpoch),
+        );
+        expect(leftovers(), hasLength(2));
+      },
+    );
+
+    test(
+      'a row another writer hashed anew is not handed over and keeps its hash',
+      () async {
+        onLookup = (hash) async {
+          if (hash != hashOf(bytes(1, 30))) return;
+          await rescan();
+          await ledger.markHashing(k);
+          await ledger.recordHash(k, blake3: 'e' * 64, size: 9);
+        };
+
+        final outcome = await pass(continuing: continued());
+
+        expect((outcome as StageFinished).counts.skippedStale, 1);
+        expect(handed.map((i) => i.key), isNot(contains(k)));
+        final r = await row(k);
+        expect((r.status, r.blake3, r.size), ('hashing', 'e' * 64, 9));
+      },
+    );
+
+    test(
+      'a cancel on the last resource still ends the pass as cancelled',
+      () async {
+        store.rows['external_primary'] = [row0(1, 'IMG_1.jpg', 300)];
+        store.rows['0A1B-2C3D'] = [];
+        final gate = Completer<void>();
+        cancel = gate.future;
+        onLookup = (_) async {
+          if (!gate.isCompleted) gate.complete();
+        };
+
+        final outcome = await pass(continuing: continued());
+
+        expect(outcome, isA<StageStopped>());
+        expect(handed, isEmpty);
+      },
+    );
+
+    test('a row another writer moved on is not handed over', () async {
+      onLookup = (hash) async {
+        if (hash == hashOf(bytes(1, 30))) await ledger.markUploading(k);
+      };
+
+      final outcome = await pass(continuing: continued());
+
+      expect((outcome as StageFinished).counts.skippedStale, 1);
+      expect(handed.map((i) => i.key), isNot(contains(k)));
+      expect((await row(k)).status, 'uploading', reason: 'theirs, untouched');
+    });
+  });
+
+  group('a lookup that fails after the row was taken over', () {
+    final k = key(primary, 1);
+
+    test('keeps the newer writer\'s hashing row', () async {
+      onLookup = (_) async {
+        await ledger.recordScan('dev-1', [
+          ScannedResource(
+            localId: idOf(primary, 1),
+            resource: 'photo',
+            modifiedAt: DateTime.utc(2027, 1, 1),
+          ),
+        ]);
+        await ledger.markHashing(k);
+        await ledger.recordHash(k, blake3: 'f' * 64, size: 5);
+        throw StateError('folder unreadable');
+      };
+
+      await expectLater(
+        pass(continuing: continued()),
+        throwsA(isA<StateError>()),
+      );
+
+      final r = await row(k);
+      expect((r.status, r.blake3, r.size), ('hashing', 'f' * 64, 5));
+      expect(handed, isEmpty);
+      expect(leftovers(), isEmpty);
+    });
+
+    test('keeps a row another writer moved to uploading', () async {
+      onLookup = (_) async {
+        await ledger.markUploading(k);
+        throw StateError('folder unreadable');
+      };
+
+      await expectLater(
+        pass(continuing: continued()),
+        throwsA(isA<StateError>()),
+      );
+
+      expect((await row(k)).status, 'uploading');
+      expect(leftovers(), isEmpty);
+    });
+
+    test(
+      'a folder that was rebound keeps a row another writer moved on',
+      () async {
+        folderFiles[hashOf(bytes(1, 30))] = KnownFile(fileId: fileId(1));
+        onLookup = (_) async {
+          await ledger.markUploading(k);
+          await ledger.replaceRootFolder('dev-1', _other, expectedOld: _folder);
+        };
+
+        await expectLater(
+          pass(continuing: continued()),
+          throwsA(isA<ContinueRefused>()),
+        );
+
+        expect((await row(k)).status, 'uploading');
+      },
+    );
+  });
+
+  for (final continuing in [true, false]) {
+    test(
+      'a handover that was held does not move a row scanned again to uploading '
+      '(${continuing ? 'continued' : 'ordinary'})',
+      () async {
+        final k = key(primary, 1);
+        final reached = Completer<void>();
+        final release = Completer<void>();
+        final told = <AssetKey>[];
+
+        final running = pass(
+          continuing: continuing ? continued() : null,
+          onStaged: (item) async {
+            handed.add(item);
+            if (item.key == k) {
+              reached.complete();
+              await release.future;
+            }
+          },
+          onUploading: (key) async => told.add(key),
+        );
+        await reached.future;
+        await ledger.recordScan('dev-1', [
+          ScannedResource(
+            localId: idOf(primary, 1),
+            resource: 'photo',
+            modifiedAt: DateTime.utc(2027, 1, 1),
+          ),
+        ]);
+        release.complete();
+        final outcome = await running;
+
+        expect((outcome as StageFinished).counts.skippedStale, 1);
+        final r = await row(k);
+        expect(
+          (r.status, r.blake3, r.modifiedAt),
+          ('pending', null, DateTime.utc(2027, 1, 1).millisecondsSinceEpoch),
+          reason: 'the new version is not marked uploading',
+        );
+        expect(
+          told,
+          isNot(contains(k)),
+          reason: 'not announced to the uploader',
+        );
+      },
+    );
+  }
 
   group('cancelling', () {
     test(

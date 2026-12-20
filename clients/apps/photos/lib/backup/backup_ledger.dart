@@ -352,6 +352,33 @@ final class BackupLedger {
         ifGeneration: ifGeneration,
       );
 
+  /// Puts a row back to `pending` for the pass that hashed it, and only for it: when the row is
+  /// still `hashing` with [ifGeneration] (its modification, hash and size) the fresh hash and
+  /// size are dropped and the answer is true; a row that is absent, in any other state or of
+  /// another generation (another writer's, an upload that took it, a scan that replaced it)
+  /// is left exactly as it is and the answer is false.
+  Future<bool> releaseIfHashing(
+    AssetKey key, {
+    required AssetGeneration ifGeneration,
+  }) => _tx(() async {
+    final row = await _byKey(key).getSingleOrNull();
+    if (row == null ||
+        row.status != 'hashing' ||
+        row.generation != ifGeneration) {
+      return false;
+    }
+    await _update(
+      key,
+      const AssetsCompanion(
+        status: Value('pending'),
+        blake3: Value(null),
+        size: Value(null),
+        retryNotBefore: Value(null),
+      ),
+    );
+    return true;
+  });
+
   /// Stores the fresh hash and size of the content read while `hashing`.
   ///
   /// A stored upload stays only when it belongs to exactly this content;
@@ -381,8 +408,15 @@ final class BackupLedger {
   });
 
   /// `hashing` to `uploading`; the content must have been hashed.
-  Future<void> markUploading(AssetKey key) =>
-      _transition(key, 'uploading', const AssetsCompanion());
+  ///
+  /// With [ifGeneration] only for that generation of the row, else [LedgerRowReplaced].
+  Future<void> markUploading(AssetKey key, {AssetGeneration? ifGeneration}) =>
+      _transition(
+        key,
+        'uploading',
+        const AssetsCompanion(),
+        ifGeneration: ifGeneration,
+      );
 
   /// `hashing` (the server already has the content) or `uploading` to
   /// `linking`.

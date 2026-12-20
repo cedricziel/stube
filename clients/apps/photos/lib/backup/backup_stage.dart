@@ -289,22 +289,25 @@ Future<StagePassOutcome> stageBackup({
                   alreadyBackedUp: counts.alreadyBackedUp + 1,
                 );
               case UploadAs(:final name):
-                if (continued != null &&
-                    fresh.fileId == null &&
-                    await _adoptKnown(
-                      ledger,
-                      continued,
-                      key,
-                      fresh,
-                      staged,
-                      name,
-                      onSkipped: () => counts = counts.copy(
-                        skippedStale: counts.skippedStale + 1,
-                      ),
-                      onAdopted: () =>
-                          counts = counts.copy(adopted: counts.adopted + 1),
-                    )) {
-                  break;
+                if (continued != null && fresh.fileId == null) {
+                  final known = await _askFolder(
+                    ledger,
+                    continued,
+                    key,
+                    fresh,
+                    staged,
+                    name,
+                    cancelled: () => signal.cancelled,
+                    onSkipped: () => counts = counts.copy(
+                      skippedStale: counts.skippedStale + 1,
+                    ),
+                    onAdopted: () =>
+                        counts = counts.copy(adopted: counts.adopted + 1),
+                  );
+                  if (known == _Asked.cancelled) {
+                    return stopped(StageStopReason.cancelled);
+                  }
+                  if (known == _Asked.dealtWith) break;
                 }
                 try {
                   await onStaged(
@@ -316,18 +319,28 @@ Future<StagePassOutcome> stageBackup({
                   );
                 } on Object catch (cause, stack) {
                   await staged.discard();
-                  await _releaseQuietly(ledger, key);
+                  await _releaseQuietly(ledger, key, fresh.generation!);
                   throw _HandoverFailed(cause, stack);
                 }
-                // The receiver has it: from here the copy is not ours to discard.
-                await ledger.markUploading(key);
+                // The receiver has it: from here the copy is not ours to discard. A row that
+                // was replaced while it was held is not this pass's to mark: it is left as the
+                // new writer has it and is not announced.
+                try {
+                  await ledger.markUploading(
+                    key,
+                    ifGeneration: fresh.generation,
+                  );
+                } on LedgerRowReplaced {
+                  counts = counts.copy(skippedStale: counts.skippedStale + 1);
+                  break;
+                }
                 counts = counts.copy(staged: counts.staged + 1);
                 await onUploading?.call(key);
               case NotDecidable():
                 // recordHash just ran, so this cannot be reached; never keep a copy
                 // nobody can plan.
                 await staged.discard();
-                await _releaseQuietly(ledger, key);
+                await _releaseQuietly(ledger, key, fresh.generation!);
             }
         }
       }
@@ -351,7 +364,6 @@ Future<StagePassOutcome> stageBackup({
   }
 }
 
-/// Releases a hashed row nobody holds; when even that fails the next pass does it.
 Future<void> _requireContinuedFolder(
   BackupLedger ledger,
   String deviceId,
@@ -368,34 +380,61 @@ Future<void> _requireContinuedFolder(
   }
 }
 
+/// What came of asking the continued folder about a resource.
+enum _Asked {
+  /// The folder does not hold it and it is still this pass's: hand it over as ever.
+  handOver,
+
+  /// Adopted, or left to the writer that holds the row now; the copy is removed.
+  dealtWith,
+
+  /// The caller cancelled while the folder was asked; the copy is removed.
+  cancelled,
+}
+
 /// Asks the continued folder about the freshly hashed [staged] and, when it holds the content,
-/// writes the row `done` and removes the copy. Whether the resource is dealt with: false means
-/// the folder does not hold it and the caller hands it over as ever.
-Future<bool> _adoptKnown(
+/// writes the row `done` and removes the copy ([_Asked.dealtWith]). A miss is handed over only
+/// if, after the wait, the row is still this pass's (`hashing`, no link, the generation it
+/// recorded), the device still has the folder and nobody cancelled; otherwise the copy is
+/// removed and nothing is handed over. Whatever is released is released only while the row is
+/// still `hashing` with that generation, so a newer writer's row is never touched.
+Future<_Asked> _askFolder(
   BackupLedger ledger,
   ContinuedFolder continued,
   AssetKey key,
   AssetRow fresh,
   StagedResource staged,
   String ownName, {
+  required bool Function() cancelled,
   required void Function() onAdopted,
   required void Function() onSkipped,
 }) async {
+  final generation = fresh.generation!;
   final KnownFile? known;
   try {
     known = await continued.knownFile(staged.blake3);
   } on Object catch (cause, stack) {
     await staged.discard();
-    await _releaseQuietly(ledger, key);
+    await _releaseQuietly(ledger, key, generation);
     throw _HandoverFailed(cause, stack);
   }
-  if (known == null) return false;
+  if (known == null) {
+    return _stillOurs(
+      ledger,
+      continued,
+      key,
+      generation,
+      staged,
+      cancelled: cancelled,
+      onSkipped: onSkipped,
+    );
+  }
   final AdoptOutcome outcome;
   try {
     outcome = await ledger.adoptHashedFile(
       key,
       folderId: continued.folderId,
-      ifGeneration: fresh.generation!,
+      ifGeneration: generation,
       fileId: known.fileId,
       fileName: known.name ?? ownName,
     );
@@ -411,15 +450,57 @@ Future<bool> _adoptKnown(
     case AdoptOutcome.kept:
       onSkipped();
     case AdoptOutcome.folderNotBound:
-      await _releaseQuietly(ledger, key);
+      await _releaseQuietly(ledger, key, generation);
       throw const ContinueRefused(ContinueRefusal.folderNotBound);
   }
-  return true;
+  return _Asked.dealtWith;
 }
 
-Future<void> _releaseQuietly(BackupLedger ledger, AssetKey key) async {
+Future<_Asked> _stillOurs(
+  BackupLedger ledger,
+  ContinuedFolder continued,
+  AssetKey key,
+  AssetGeneration generation,
+  StagedResource staged, {
+  required bool Function() cancelled,
+  required void Function() onSkipped,
+}) async {
+  final AssetRow? row;
   try {
-    await ledger.releaseHash(key);
+    row = await ledger.asset(key);
+    if (row != null &&
+        row.status == 'hashing' &&
+        row.fileId == null &&
+        row.generation == generation) {
+      await _requireContinuedFolder(ledger, key.deviceId, continued.folderId);
+      if (!cancelled()) return _Asked.handOver;
+      await staged.discard();
+      await _releaseQuietly(ledger, key, generation);
+      return _Asked.cancelled;
+    }
+  } on ContinueRefused {
+    await staged.discard();
+    await _releaseQuietly(ledger, key, generation);
+    rethrow;
+  } on Object {
+    await staged.discard();
+    rethrow;
+  }
+  // Another writer holds the row now: it is theirs, and so is what they do with it.
+  await staged.discard();
+  onSkipped();
+  return _Asked.dealtWith;
+}
+
+/// Releases a hashed row nobody holds, only while it is still `hashing` with [generation];
+/// when even that fails the next pass does it.
+Future<void> _releaseQuietly(
+  BackupLedger ledger,
+  AssetKey key,
+  AssetGeneration generation,
+) async {
+  try {
+    await ledger.releaseIfHashing(key, ifGeneration: generation);
   } on Object {
     // The next pass finds the row hashed and releases it then.
   }
