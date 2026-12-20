@@ -68,6 +68,12 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection> {
   bool _loadingMore = false;
   int _generation = 0;
   PhotosAlbumSummary? _openAlbum;
+  // Keep focus here while the editor buttons are disabled or the list is
+  // reloading. A Tab away during either step takes precedence over restoration.
+  final _sectionFocus = FocusNode();
+  final _newAlbum = FocusNode();
+  final _rename = FocusNode();
+  String? _renameId;
   final _name = TextEditingController();
   String? _editing;
   ({String title, int revision})? _original;
@@ -85,8 +91,9 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection> {
         : deadline.difference(_now);
   }
 
-  void _watchDeadline() {
+  void _watchDeadline({FocusNode? opener}) {
     if (!mounted) return;
+    final session = widget.session;
     _deadlineTimer?.cancel();
     if (_remaining == null) return;
     _deadlineTimer = Timer.periodic(const Duration(seconds: 1), (timer) {
@@ -96,8 +103,9 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection> {
         timer.cancel();
         if (!_started &&
             _needsRefresh &&
-            widget.isSessionActive(widget.session)) {
-          unawaited(_loadFirstPage());
+            identical(widget.session, session) &&
+            widget.isSessionActive(session)) {
+          unawaited(_loadFirstPage(opener: opener));
         }
       }
     });
@@ -120,6 +128,9 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection> {
   @override
   void dispose() {
     _deadlineTimer?.cancel();
+    _sectionFocus.dispose();
+    _newAlbum.dispose();
+    _rename.dispose();
     _name.dispose();
     super.dispose();
   }
@@ -130,7 +141,8 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection> {
       identical(session, widget.session) &&
       widget.isSessionActive(session);
 
-  Future<void> _loadFirstPage() async {
+  Future<void> _loadFirstPage({FocusNode? opener}) async {
+    final session = widget.session;
     if (_remaining != null) return;
     final generation = ++_generation;
     setState(() {
@@ -143,6 +155,9 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection> {
       _loadingMore = false;
     });
     await _requestPage(generation, null, replace: true);
+    if (opener != null && _current(generation, session)) {
+      _restoreOpener(opener);
+    }
   }
 
   void _openOwnerAlbum(PhotosAlbumSummary album) {
@@ -247,6 +262,7 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection> {
   Future<void> _add([PhotosAlbumSummary? album]) async {
     if (_busy || _remaining != null || _added) return;
     if (album == null ? !_creating : album.role != 'owner') return;
+    if (_creating && _sectionFocus.hasFocus) _sectionFocus.requestFocus();
     final title = album?.title ?? _name.text.trim();
     final session = widget.session;
     final assets = widget.addAssetIds;
@@ -328,6 +344,11 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection> {
   }
 
   void _closeEditor() {
+    final opener = _sectionFocus.hasFocus
+        ? (_creating ? _newAlbum : _rename)
+        : null;
+    if (opener != null) _sectionFocus.requestFocus();
+    _renameId = _editing;
     setState(() {
       _creating = false;
       _createdId = null;
@@ -344,16 +365,32 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection> {
       _albums.clear();
       _nextCursor = null;
       _started = false;
-      if (_remaining == null) {
-        unawaited(_loadFirstPage());
+      if (_remaining != null) {
+        _watchDeadline(opener: opener);
       } else {
-        _watchDeadline();
+        unawaited(_loadFirstPage(opener: opener));
       }
+    } else if (opener != null) {
+      _restoreOpener(opener);
     }
+  }
+
+  void _restoreOpener(FocusNode opener) {
+    final session = widget.session;
+    final generation = _generation;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (_current(generation, session) &&
+          _sectionFocus.hasPrimaryFocus &&
+          opener.context != null &&
+          opener.canRequestFocus) {
+        opener.requestFocus();
+      }
+    });
   }
 
   Future<void> _edit(String id, {bool save = false}) async {
     if (_busy || _remaining != null) return;
+    if (save && _sectionFocus.hasFocus) _sectionFocus.requestFocus();
     final session = widget.session;
     final generation = ++_generation;
     bool current() => _current(generation, session) && _editing == id;
@@ -525,18 +562,19 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection> {
   );
 
   @override
-  Widget build(BuildContext context) {
-    final editing = _editing;
-    if (_creating || editing != null) {
-      return CallbackShortcuts(
-        bindings: {
-          const SingleActivator(LogicalKeyboardKey.escape): () {
-            if (_canCloseEditor) _closeEditor();
-          },
+  Widget build(BuildContext context) => CallbackShortcuts(
+    bindings: {
+      if (_creating || _editing != null)
+        const SingleActivator(LogicalKeyboardKey.escape): () {
+          if (_canCloseEditor) _closeEditor();
         },
-        child: _editor(editing),
-      );
-    }
+    },
+    child: Focus(focusNode: _sectionFocus, skipTraversal: true, child: _body()),
+  );
+
+  Widget _body() {
+    final editing = _editing;
+    if (_creating || editing != null) return _editor(editing);
     final openAlbum = _openAlbum;
     if (openAlbum != null) {
       return OwnerAlbumContentsView(
@@ -599,6 +637,7 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection> {
         if (_loadingMore) const StubeLoading(label: 'Loading more albums'),
         if (error == null)
           TextButton.icon(
+            focusNode: _newAlbum,
             onPressed: _loading || _loadingMore || _busy || remaining != null
                 ? null
                 : () => setState(() {
@@ -640,6 +679,7 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection> {
               leading: const Icon(Icons.photo_album_outlined),
               trailing: album.role == 'owner'
                   ? IconButton(
+                      focusNode: album.id == _renameId ? _rename : null,
                       tooltip: 'Rename ${album.title}',
                       icon: const Icon(Icons.edit_outlined),
                       onPressed: _loading || _loadingMore || remaining != null

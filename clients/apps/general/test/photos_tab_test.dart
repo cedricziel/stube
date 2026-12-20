@@ -1129,6 +1129,53 @@ void main() {
     expect(server.creates, isEmpty);
   }
 
+  testWidgets('album_editor_returns_to_new', (tester) async {
+    await startAlbum(tester);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await idle(tester);
+    expect(Focus.of(tester.element(find.text('New album'))).hasFocus, isTrue);
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await idle(tester);
+    expect(find.byType(TextField), findsOneWidget);
+    expect(server.creates, isEmpty);
+  });
+
+  for (final (name, leave, denied) in [
+    ('album_editor_returns_to_rename', false, false),
+    ('album_editor_keeps_moved_focus', true, false),
+    ('album_editor_denied_refresh', false, true),
+  ]) {
+    testWidgets(name, (tester) async {
+      await editAlbum(tester);
+      server.holdAlbums = Completer<void>();
+      server.denyAlbums = denied;
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await idle(tester);
+      expect(find.text('Loading albums'), findsOneWidget);
+      final pending = FocusManager.instance.primaryFocus;
+      if (leave) {
+        await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+        await idle(tester);
+        expect(FocusManager.instance.primaryFocus, isNot(same(pending)));
+      }
+      final before = FocusManager.instance.primaryFocus;
+      server.holdAlbums!.complete();
+      await idle(tester);
+      if (denied) {
+        expect(find.byTooltip('Rename Summer'), findsNothing);
+        expect(find.text('Retry'), findsOneWidget);
+      } else if (leave) {
+        expect(FocusManager.instance.primaryFocus, same(before));
+      } else {
+        await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+        await idle(tester);
+        expect(find.text('Rename album'), findsOneWidget);
+        expect(find.text('Summer'), findsOneWidget);
+      }
+      expect(server.patches, hasLength(1));
+    });
+  }
+
   testWidgets('album_name_done_creates', (tester) async {
     server.emptyAlbums = true;
     await openAlbums(tester);
@@ -1296,21 +1343,41 @@ void main() {
     expect(find.text('Added to Summer'), findsOneWidget);
   });
 
-  testWidgets('album_create_refreshes_after_rate_limit', (tester) async {
-    server.emptyAlbums = true;
-    await startAlbum(tester);
-    server.addStatus = 429;
-    await tester.tap(find.text('Create and add'));
-    await idle(tester);
-    await tester.tap(find.text('Done'));
-    await idle(tester);
-    expect(server.count('/api/photos/v1/albums'), 2);
-    await expireAlbumDeadline(tester);
-    expect(server.count('/api/photos/v1/albums'), 3);
-    expect(find.text('Summer'), findsOneWidget);
-    expect(server.creates, hasLength(1));
-    expect(server.additions, hasLength(1));
-  });
+  for (final (name, leave) in [
+    ('album_create_refreshes_after_rate_limit', false),
+    ('album_create_keeps_moved_focus_after_rate_limit', true),
+  ]) {
+    testWidgets(name, (tester) async {
+      server.emptyAlbums = true;
+      await startAlbum(tester);
+      server.addStatus = 429;
+      await tester.tap(find.text('Create and add'));
+      await idle(tester);
+      await tester.tap(find.text('Done'));
+      await idle(tester);
+      expect(server.count('/api/photos/v1/albums'), 2);
+      final pending = FocusManager.instance.primaryFocus;
+      if (leave) {
+        await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+        await idle(tester);
+        expect(FocusManager.instance.primaryFocus, isNot(same(pending)));
+      }
+      final before = FocusManager.instance.primaryFocus;
+      await expireAlbumDeadline(tester);
+      if (leave) {
+        expect(FocusManager.instance.primaryFocus, same(before));
+      } else {
+        expect(
+          Focus.of(tester.element(find.text('New album'))).hasFocus,
+          isTrue,
+        );
+      }
+      expect(server.count('/api/photos/v1/albums'), 3);
+      expect(find.text('Summer'), findsOneWidget);
+      expect(server.creates, hasLength(1));
+      expect(server.additions, hasLength(1));
+    });
+  }
 
   testWidgets('album_create_retry_only_adds', (tester) async {
     await startAlbum(tester);

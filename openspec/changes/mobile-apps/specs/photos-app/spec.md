@@ -188,6 +188,12 @@ The app SHALL list albums, create, rename and delete albums, and add and remove 
 - **THEN** the name field takes focus and the keyboard's Done action submits only when the corresponding button is enabled
 - **AND** Escape performs the editor's Cancel or Done action without leaving the underlying list or picker, and cannot cancel a pending write
 
+#### Scenario: Return from the album editor
+
+- **WHEN** a keyboard user closes the album editor or successfully submits a name
+- **THEN** focus returns to New album or the same album's Rename button once available
+- **AND** a refresh cannot take focus back from another control or focus a different album when the original is unavailable
+
 #### Scenario: Create an empty album
 
 - **WHEN** a member chooses New album in the owned Albums list in Hub or Photos and confirms a valid name
