@@ -234,6 +234,12 @@ Settings SHALL contain a "Modules" screen listing every enabled module with its 
 - **WHEN** the person opens Settings and taps "Modules"
 - **THEN** the screen lists every enabled module of the signed-in household, including one with no navigation entry, from the same module list as the navigation, and Back returns to Settings
 
+#### Scenario: Copy an app address
+
+- **WHEN** a person chooses the copy button for an enabled app in Settings → Modules
+- **THEN** Hub SHALL write only the displayed canonical app URL to the clipboard and report success or failure without opening the app or browser
+- **AND** the button SHALL name the app and be absent when the address cannot be linked safely
+
 #### Scenario: Open a running tab from Modules
 
 - **WHEN** a person chooses "Open in Hub" for a running Web or Native module in Settings → Modules
