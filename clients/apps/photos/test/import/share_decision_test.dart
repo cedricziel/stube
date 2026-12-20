@@ -104,6 +104,24 @@ final class Env {
     }
   }
 
+  // A tap with no frame after it: the sheet is not rebuilt until [frame].
+  Future<void> tapQuiet(Finder finder) =>
+      io<void>(() async => tester.tap(finder));
+
+  /// Waits, in real time and without a frame, until the decision has answered.
+  Future<void> quiet() async {
+    for (var i = 0; i < 400 && _working; i++) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 5)),
+      );
+    }
+    expect(_working, isFalse, reason: 'the decision never answered');
+  }
+
+  bool get _working =>
+      decision.state == DecisionState.confirming ||
+      decision.state == DecisionState.dismissing;
+
   Future<void> settled() async {
     await waitFor(
       () =>
@@ -764,6 +782,70 @@ void main() {
         expect(e.batchDir('b1').existsSync(), isFalse);
         expect(await e.io(e.h.rig.area.stagedBytes), 0);
         expect(await e.rows(), 0);
+      });
+    });
+
+    testWidgets('Cancel fails twice in a row, each time with a frame only '
+        'after the answer, and the third try still reaches the gate', (
+      tester,
+    ) async {
+      await scenario(tester, (e) async {
+        int attempts() => e.steps.where((s) => s == 'delete').length;
+        e.fails.add('delete');
+        for (var failed = 1; failed <= 2; failed++) {
+          await e.tapQuiet(cancel);
+          await e.quiet();
+          await tester.pump();
+
+          expect(attempts(), failed);
+          expect(e.decision.state, DecisionState.ready);
+          expect(errors, findsOneWidget);
+          onlyWords(e.words());
+          expect(e.batchDir('b1').existsSync(), isTrue);
+        }
+
+        e.fails.clear();
+        await e.tapQuiet(cancel);
+        await e.quiet();
+        await tester.pump();
+
+        expect(attempts(), 3, reason: 'the third Cancel reached the gate');
+        expect(e.decision.state, DecisionState.dismissed);
+        expect(e.batchDir('b1').existsSync(), isFalse);
+        expect(await e.io(e.h.rig.area.stagedBytes), 0);
+        expect(await e.rows(), 0);
+      });
+    });
+
+    testWidgets('Add is refused twice in a row, each time with a frame only '
+        'after the answer, and the third try keeps the person\'s choices', (
+      tester,
+    ) async {
+      await scenario(tester, (e) async {
+        await e.tap(albumTile(notGlobal));
+        await e.tap(ackBox);
+        for (var refused = 1; refused <= 2; refused++) {
+          await e.tapQuiet(add);
+          await e.quiet();
+          await tester.pump();
+
+          expect(e.decision.state, DecisionState.ready);
+          expect(errors, findsOneWidget);
+          onlyWords(e.words());
+          expect(e.manifest('b1')['phase'], 'unconfirmed');
+          expect(await e.rows(), 0);
+        }
+
+        await e.tap(albumTile(album));
+        await e.tap(ackBox);
+        await e.tapQuiet(add);
+        await e.quiet();
+        await tester.pump();
+
+        expect(e.decision.state, DecisionState.added);
+        final row = (await e.row('b1'))!;
+        expect(row.albumId, album);
+        expect(AudienceAck.parse(row.albumAck)!.albumId, album);
       });
     });
 

@@ -74,8 +74,20 @@ enum DecisionOutcome {
 /// and one made after a terminal state is [DecisionOutcome.closed]; neither does
 /// anything. A refused or failed Add leaves the share staged and the sheet open
 /// ([ShareDecision.problem]); an Add that did land (confirmed, even when the
-/// adoption did not follow) is never run again, deleted or called a failure. The
-/// owner (the future route) closes the sheet on a terminal [state].
+/// adoption did not follow) is never run again, deleted or called a failure.
+///
+/// The host owns the route; the controller never pops it. The host closes the
+/// route when [state] is [DecisionState.added], [DecisionState.dismissed] or
+/// [DecisionState.ended] (an ended share's [problem] says why, when there is
+/// something to tell), and keeps it open on [DecisionState.ready], where a
+/// [problem] may be showing and Add and Cancel may be tried again. While the
+/// state is [DecisionState.confirming] or [DecisionState.dismissing] a pop of
+/// the route (back, a tap outside) reaches [dismiss] and is only
+/// [DecisionOutcome.busy]: nothing is deleted and the work goes on, so a host
+/// that does not want the route to close meanwhile sets its `PopScope.canPop`
+/// from [busy], and one that lets it close still acts on the terminal state
+/// that follows. Every failure carries a new [ShareProblem.revision], which is
+/// what the sheet compares to free Add and Cancel for another try.
 ///
 /// Nothing here constructs the engine or the gate: they are injected, and
 /// nothing in the shipped app builds a [ShareDecision] yet.
@@ -97,6 +109,7 @@ final class ShareDecision extends ChangeNotifier {
   DecisionState _state = DecisionState.ready;
   ShareProblem? _problem;
   Submission? _submission;
+  int _revision = 0;
 
   /// Where the decision is.
   DecisionState get state => _state;
@@ -112,6 +125,11 @@ final class ShareDecision extends ChangeNotifier {
   Submission? get submission => _submission;
 
   ShareGate get _gate => engine.intake.gate;
+
+  // Every problem goes through here: a new revision per failure, so the sheet
+  // can tell this failure from the last one whatever the frames in between.
+  ShareProblem _problemOf(String words, {bool retry = true}) =>
+      ShareProblem(words, retry: retry, revision: ++_revision);
 
   void _move(DecisionState to, {ShareProblem? problem, Submission? taken}) {
     _state = to;
@@ -184,7 +202,7 @@ final class ShareDecision extends ChangeNotifier {
       case DiscardFailed():
         _move(
           DecisionState.ready,
-          problem: const ShareProblem(
+          problem: _problemOf(
             "Couldn't remove the copies right now. Try again.",
           ),
         );
@@ -250,14 +268,14 @@ final class ShareDecision extends ChangeNotifier {
   }
 
   DecisionOutcome _refuse(Ineligible reason) {
-    _move(DecisionState.ready, problem: ShareProblem(_words(reason)));
+    _move(DecisionState.ready, problem: _problemOf(_words(reason)));
     return DecisionOutcome.refused;
   }
 
   DecisionOutcome _end(Ineligible reason, DecisionOutcome outcome) {
     _move(
       DecisionState.ended,
-      problem: ShareProblem(_words(reason), retry: false),
+      problem: _problemOf(_words(reason), retry: false),
     );
     return outcome;
   }

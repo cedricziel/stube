@@ -854,7 +854,12 @@ void main() {
       );
 
       await tester.pumpWidget(
-        sheet(problem: const ShareProblem('That choice can\'t be used.')),
+        sheet(
+          problem: const ShareProblem(
+            'That choice can\'t be used.',
+            revision: 1,
+          ),
+        ),
       );
       await tester.pump();
 
@@ -871,6 +876,37 @@ void main() {
       expect(confirmed.last.destination.albumId, 'a-trip');
     });
 
+    testWidgets('a_failure_frees_the_sheet_by_its_revision_not_by_the_object', (
+      tester,
+    ) async {
+      await show(tester, sheet());
+      await tester.tap(confirm);
+      await tester.pump();
+      expect(confirmed, hasLength(1));
+
+      await tester.pumpWidget(sheet(problem: ShareProblem('x', revision: 1)));
+      await tester.pump();
+      await tester.tap(confirm);
+      await tester.pump();
+      expect(confirmed, hasLength(2));
+
+      // Another object, the same failure: nothing is freed.
+      await tester.pumpWidget(sheet(problem: ShareProblem('x', revision: 1)));
+      await tester.pump();
+      await tester.tap(confirm);
+      await tester.pump();
+      expect(confirmed, hasLength(2));
+
+      // The same words, a new failure.
+      await tester.pumpWidget(
+        sheet(problem: const ShareProblem('x', revision: 2)),
+      );
+      await tester.pump();
+      await tester.tap(confirm);
+      await tester.pump();
+      expect(confirmed, hasLength(3));
+    });
+
     testWidgets(
       'a_problem_that_ends_the_share_keeps_add_closed_and_cancel_open',
       (tester) async {
@@ -879,7 +915,9 @@ void main() {
         await tester.pump();
 
         await tester.pumpWidget(
-          sheet(problem: const ShareProblem('Gone.', retry: false)),
+          sheet(
+            problem: const ShareProblem('Gone.', retry: false, revision: 1),
+          ),
         );
         await tester.pump();
 
@@ -895,7 +933,10 @@ void main() {
       tester,
     ) async {
       final handle = tester.ensureSemantics();
-      await show(tester, sheet(problem: const ShareProblem('Check it.')));
+      await show(
+        tester,
+        sheet(problem: const ShareProblem('Check it.', revision: 1)),
+      );
       tester.platformDispatcher.textScaleFactorTestValue = 2;
       addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
       await tester.pump();

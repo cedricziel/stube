@@ -84,9 +84,18 @@ final class ShareItem {
 
 /// Why a decision did not go through, in words the sheet can show: reasons and
 /// counts only, never a path, a name or an error text.
+///
+/// Each failure is a new [revision]: the sheet frees itself for another try
+/// when the revision it is given changes, never by comparing objects, so two
+/// failures that arrive before the sheet is rebuilt (a `const` problem is one
+/// shared object) still free it.
 final class ShareProblem {
-  /// [words] to show; [retry] says whether Add may be pressed again.
-  const ShareProblem(this.words, {this.retry = true});
+  /// [words] to show, for failure number [revision]; [retry] says whether Add
+  /// may be pressed again.
+  const ShareProblem(this.words, {required this.revision, this.retry = true});
+
+  /// Counts the failures of one decision: it changes on every one.
+  final int revision;
 
   /// What to tell the person.
   final String words;
@@ -172,8 +181,9 @@ class ShareConfirmationSheet extends StatefulWidget {
   /// Whether the owner is working on a decision: Add waits.
   final bool busy;
 
-  /// Why the last decision did not go through; a new one lets Add be pressed
-  /// again when it says so.
+  /// Why the last decision did not go through. A problem with a new
+  /// [ShareProblem.revision] frees Add (when it says retry) and Cancel for
+  /// another try; the owner closes the route, the sheet never does.
   final ShareProblem? problem;
 
   /// The identity selected first; the first of [accounts] when null or unknown.
@@ -231,10 +241,12 @@ class _ShareConfirmationSheetState extends State<ShareConfirmationSheet> {
   @override
   void didUpdateWidget(ShareConfirmationSheet old) {
     super.didUpdateWidget(old);
-    // A new answer that says the decision did not go through frees the sheet for
-    // another try; what the person chose stays.
+    // A new failure frees the sheet for another try; what the person chose
+    // stays.
     final problem = widget.problem;
-    if (problem != null && !identical(problem, old.problem)) _done = false;
+    if (problem != null && problem.revision != old.problem?.revision) {
+      _done = false;
+    }
     final selected = _account;
     if (selected == null) return;
     for (final candidate in widget.accounts) {
