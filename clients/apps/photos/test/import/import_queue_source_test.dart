@@ -39,8 +39,11 @@ final class Spy extends QueryInterceptor {
   int selects = 0;
   int batchReads = 0;
   Completer<void>? holdAfterBatchRead;
+  Completer<void>? holdAfterItemRead;
   Completer<void> gate = Completer<void>();
   Completer<void> hit = Completer<void>();
+  Completer<void> itemGate = Completer<void>();
+  Completer<void> itemHit = Completer<void>();
   Object? failBatchRead;
 
   void arm() {
@@ -51,6 +54,15 @@ final class Spy extends QueryInterceptor {
 
   void release() => gate.complete();
 
+  /// Holds the answer of the next read of the item table, once it was taken.
+  void armItems() {
+    itemGate = Completer<void>();
+    holdAfterItemRead = itemGate;
+    itemHit = Completer<void>();
+  }
+
+  void releaseItems() => itemGate.complete();
+
   @override
   Future<List<Map<String, Object?>>> runSelect(
     QueryExecutor executor,
@@ -60,6 +72,7 @@ final class Spy extends QueryInterceptor {
     selects++;
     final batchRead = statement.contains('FROM "import_batch"');
     if (batchRead) batchReads++;
+    final itemRead = statement.contains('FROM "import_item"');
     if (batchRead && failBatchRead != null) throw failBatchRead!;
     final rows = await super.runSelect(executor, statement, args);
     final hold = holdAfterBatchRead;
@@ -67,6 +80,12 @@ final class Spy extends QueryInterceptor {
       holdAfterBatchRead = null;
       hit.complete();
       await hold.future;
+    }
+    final itemHold = holdAfterItemRead;
+    if (itemRead && itemHold != null) {
+      holdAfterItemRead = null;
+      itemHit.complete();
+      await itemHold.future;
     }
     return rows;
   }
@@ -870,6 +889,89 @@ void main() {
         isTrue,
         reason: 'no older, empty list after the newer one',
       );
+    }, timeout: _limit);
+
+    // A source whose app stamp moves the moment a read has published a list: after
+    // the read's own last look at the binding, before the reload hands the list out.
+    ({QueueImportSource source}) movesOnPublish(Harness h) {
+      QueueImportSource? self;
+      final source = sourceOf(
+        h,
+        // Published already means this read's own last look at the binding is behind it.
+        current: () =>
+            self?.batches == null ? stampOf(h) : stampOf(h, generation: 2),
+      );
+      self = source;
+      return (source: source);
+    }
+
+    test('a binding that ends as the last read publishes ends the reload too, '
+        'not a stale list', () async {
+      final h = await boot();
+      final s = movesOnPublish(h).source;
+      // The first read publishes the list the binding then moves on.
+      await expectLater(s.reload(), throwsA(isA<ImportAccountClosing>()));
+      expect(s.batches, isNull);
+    }, timeout: _limit);
+
+    test('the same with another ask waiting: both are answered with the end, '
+        'not with the stale list', () async {
+      final spy = Spy();
+      final h = await boot(spy: spy);
+      final s = movesOnPublish(h).source;
+
+      spy.arm();
+      final first = s.reload();
+      await spy.hit.future;
+      final second = s.reload();
+      spy.release();
+
+      await expectLater(first, throwsA(isA<ImportAccountClosing>()));
+      await expectLater(second, throwsA(isA<ImportAccountClosing>()));
+      expect(s.batches, isNull);
+    }, timeout: _limit);
+
+    test('a batch the engine takes while its rows are being read is shown '
+        'with the engine\'s reading, never the older paused one', () async {
+      final a = await boot();
+      await adopt(a, [40]);
+      await a.crash();
+      final spy = Spy();
+      final b = await boot(restartOf: a, spy: spy);
+      final source = sourceOf(b);
+      final published = <ImportProgress>[];
+      source.rows.progress
+          .where((p) => p.batchId == 'b1')
+          .listen(published.add);
+
+      // The source has read the batch and its items (paused, not running here)
+      // and is about to answer.
+      spy.armItems();
+      final read = source.reload();
+      await spy.itemHit.future;
+      expect(b.engine.current('b1'), isNull);
+
+      // The engine takes the batch and finishes it meanwhile.
+      await b.engine.resumePending();
+      await b.engine.whenIdle();
+      final engineSays = b.engine.current('b1')!;
+      expect(engineSays.phase, ImportPhase.done, reason: 'it did move on');
+      published.clear();
+      spy.releaseItems();
+      expect(await read, ['b1']);
+      await Future<void>.delayed(Duration.zero);
+
+      expect(
+        published.where((p) => p.phase == ImportPhase.paused),
+        isEmpty,
+        reason: 'the older paused reading was not published',
+      );
+      final now = source.rows.current('b1')!;
+      expect(now.phase, engineSays.phase);
+      expect(now.settled, engineSays.settled);
+      expect(now.pausedFor, isNull);
+      expect(source.rows.canCancel('b1'), isFalse, reason: 'done: no Cancel');
+      expect(source.rows.canResume('b1'), isFalse);
     }, timeout: _limit);
 
     test('a reload asked for twice at once runs once more, and one alone '

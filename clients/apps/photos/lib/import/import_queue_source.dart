@@ -156,6 +156,9 @@ final class QueueImportSource implements ImportQueueSource {
       _dirty = false;
       out = await _read();
     } while (_dirty && _bound);
+    // The binding may have ended since the last read answered, whether or not
+    // another ask was waiting: a list of an ended binding is never handed out.
+    if (!_bound) throw const ImportAccountClosing();
     return out;
   }
 
@@ -197,6 +200,10 @@ final class QueueImportSource implements ImportQueueSource {
       _end();
       throw const ImportAccountClosing();
     }
+    // A batch the engine took while its rows were being read has the engine's
+    // own reading from now on: the older reading from the file is dropped here,
+    // with nothing awaited between this look and the publication below.
+    derived.removeWhere((id, _) => _engine?.current(id) != null);
     final before = _derived;
     _derived = derived;
     _listed = ids.toSet();

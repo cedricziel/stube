@@ -523,6 +523,31 @@ void main() {
       expect(find.text("Couldn't read your imports"), findsOneWidget);
     });
 
+    testWidgets('an ordinary failure keeps the rows and their Cancel, and a '
+        'retry that finds the binding over takes both away', (tester) async {
+      final q = make('a', {'b1': b('b1', ImportPhase.sending)});
+      await mount(tester, q);
+      expect(cancel, findsOneWidget);
+
+      // An ordinary failure: what is known stays, said to be out of date.
+      q.lists.addError(StateError('disk'));
+      await tester.pump();
+      expect(find.byType(ImportProgressRow), findsOneWidget);
+      expect(cancel, findsOneWidget);
+      expect(find.textContaining('may be out of date'), findsOneWidget);
+
+      // The retry learns the binding is over: not a failure to keep rows through.
+      q.reloadFails = const ImportAccountClosing();
+      await tester.tap(retryQueue);
+      await tester.pump();
+
+      expect(find.byType(ImportProgressRow), findsNothing);
+      expect(cancel, findsNothing);
+      expect(find.text('No imports'), findsNothing);
+      expect(find.textContaining('may be out of date'), findsNothing);
+      expect(find.text("Couldn't read your imports"), findsOneWidget);
+    });
+
     testWidgets('what the first account says late is dropped: a list, a '
         'reading and an answer to its cancel', (tester) async {
       final a = make('a', {'b1': b('b1', ImportPhase.sending, settled: 1)});
