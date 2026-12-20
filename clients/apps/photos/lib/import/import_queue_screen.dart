@@ -85,6 +85,10 @@ class _ImportQueueScreenState extends State<ImportQueueScreen> {
   /// answers late, is dropped.
   int _shown = 0;
 
+  /// Counts the answers of the source's `changes` stream, a list or a failure: a
+  /// reload that began before one is older than it and does not overwrite it.
+  int _answers = 0;
+
   @override
   void initState() {
     super.initState();
@@ -113,13 +117,19 @@ class _ImportQueueScreenState extends State<ImportQueueScreen> {
       (batches) {
         if (shown == _shown && mounted) {
           setState(() {
+            _answers++;
             _batches = _once(batches);
             _failed = false;
           });
         }
       },
       onError: (Object _) {
-        if (shown == _shown && mounted) setState(() => _failed = true);
+        if (shown == _shown && mounted) {
+          setState(() {
+            _answers++;
+            _failed = true;
+          });
+        }
       },
     );
     final now = source.batches;
@@ -132,6 +142,7 @@ class _ImportQueueScreenState extends State<ImportQueueScreen> {
     final source = widget.source;
     if (source == null || _reloading) return;
     final shown = _shown;
+    final answers = _answers;
     setState(() => _reloading = true);
     List<String>? read;
     try {
@@ -142,6 +153,8 @@ class _ImportQueueScreenState extends State<ImportQueueScreen> {
     if (shown != _shown || !mounted) return;
     setState(() {
       _reloading = false;
+      // The source answered on its own while this read was out: that is newer.
+      if (answers != _answers) return;
       if (read == null) {
         _failed = true;
       } else {
