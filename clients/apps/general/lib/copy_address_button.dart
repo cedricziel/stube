@@ -2,7 +2,7 @@ import 'package:flutter/services.dart' show Clipboard, ClipboardData;
 import 'package:material_ui/material_ui.dart';
 import 'package:stube_ui/stube_ui.dart';
 
-/// Copies the canonical address displayed in Settings or its Modules list.
+/// Copies a canonical server or app address.
 class CopyAddressButton extends StatelessWidget {
   /// Creates a copy action for the adjacent address.
   const CopyAddressButton({
@@ -21,7 +21,12 @@ class CopyAddressButton extends StatelessWidget {
   /// Whether the person can copy the address.
   final bool enabled;
 
-  Future<void> _copy(BuildContext context) async {
+  /// Copies the chosen address and reports the result on the current page.
+  static Future<void> copyAddress(
+    BuildContext context,
+    String address, {
+    String? appName,
+  }) async {
     var copied = false;
     try {
       await Clipboard.setData(ClipboardData(text: address));
@@ -48,7 +53,9 @@ class CopyAddressButton extends StatelessWidget {
     key: ValueKey((address, enabled)),
     builder: (button) => IconButton(
       tooltip: 'Copy ${appName ?? 'server'} address',
-      onPressed: enabled ? () => _copy(button) : null,
+      onPressed: enabled
+          ? () => copyAddress(button, address, appName: appName)
+          : null,
       icon: const Icon(Icons.copy),
     ),
   );

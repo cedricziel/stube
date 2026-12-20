@@ -11,6 +11,7 @@ import 'package:stube_module/module_web_view.dart'
 import 'package:stube_module/stube_module.dart' show SaveDialog;
 import 'package:stube_ui/stube_ui.dart';
 
+import 'copy_address_button.dart';
 import 'incoming_links.dart';
 import 'modules/module_shell.dart';
 import 'modules/native_modules.dart';
@@ -374,6 +375,7 @@ class _AppRootState extends State<AppRoot> with WidgetsBindingObserver {
       ),
       _Connect(:final back) => ServerConnectScreen(
         showSavedServers: true,
+        onCopySavedServer: CopyAddressButton.copyAddress,
         registry: _services!.registry,
         holdBack: _keeping,
         onBack: back == null ? null : () => _show(_SignIn(back)),
