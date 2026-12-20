@@ -322,7 +322,7 @@ class ShareCopy(
     private fun stopped(permit: EligibilityPermit, isCancelled: () -> Boolean): Boolean =
         !permit.isValid() || isCancelled()
 
-    private fun causeOf(e: Exception): UnreadableCause = when (e) {
+    private fun causeOf(e: Throwable): UnreadableCause = when (e) {
         is SecurityException -> UnreadableCause.Denied
         is FileNotFoundException -> UnreadableCause.Missing
         else -> UnreadableCause.Io
@@ -330,7 +330,7 @@ class ShareCopy(
 
     private sealed class Opened {
         class Stream(val stream: InputStream) : Opened()
-        class Failed(val error: Exception) : Opened()
+        class Failed(val error: Throwable) : Opened()
         object Stopped : Opened()
         object Busy : Opened()
     }
@@ -409,7 +409,7 @@ class ShareCopy(
  * thread that abandons, not the waiter and not the worker.
  */
 internal class OpenCall(private val closer: java.util.concurrent.Executor) {
-    class Result(val stream: InputStream?, val error: Exception?)
+    class Result(val stream: InputStream?, val error: Throwable?)
 
     private val lock = java.util.concurrent.locks.ReentrantLock()
     private val changed = lock.newCondition()
@@ -426,10 +426,15 @@ internal class OpenCall(private val closer: java.util.concurrent.Executor) {
             if (abandoned) return false
             worker = Thread.currentThread()
         }
+        // Whatever the provider's code throws, an Error included, is this call's failure and the
+        // waiter is told: a worker that left without a word would hold the waiter for good. A fatal
+        // error (the VM's) goes on to this thread once the waiter and the place are released.
+        var fatal: Throwable? = null
         val outcome = try {
             Result(open(), null)
-        } catch (e: Exception) {
-            Result(null, e)
+        } catch (t: Throwable) {
+            if (t is VirtualMachineError) fatal = t
+            Result(null, t)
         }
         var late: InputStream? = null
         lock.withLock {
@@ -444,6 +449,7 @@ internal class OpenCall(private val closer: java.util.concurrent.Executor) {
             }
         }
         late?.let { closeSoon(closer, it) }
+        fatal?.let { throw it }
         return true
     }
 
