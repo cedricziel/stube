@@ -14,7 +14,7 @@
       "markEligible": ["bad_args", "not_active"],
       "describe": ["bad_args", "not_eligible", "cancelled", "busy"],
       "copyItem": ["bad_args", "not_eligible", "bad_directory", "write_failed", "cleanup_failed", "busy"],
-      "cancel": ["bad_args"],
+      "cancel": ["bad_args", "unknown_share"],
       "finish": ["bad_args"],
       "any": ["unknown_method", "internal"]
     },
@@ -58,6 +58,11 @@
     {
       "id": "mark_eligible_not_active",
       "request": { "method": "markEligible", "args": { "shareId": 9 } },
+      "reply": { "error": { "code": "not_active" } }
+    },
+    {
+      "id": "mark_eligible_cancelled_share",
+      "request": { "method": "markEligible", "args": { "shareId": 1 } },
       "reply": { "error": { "code": "not_active" } }
     },
     {
@@ -250,6 +255,11 @@
       "id": "cancel_ok",
       "request": { "method": "cancel", "args": { "shareId": 1 } },
       "reply": { "ok": null }
+    },
+    {
+      "id": "cancel_unknown_share",
+      "request": { "method": "cancel", "args": { "shareId": 9 } },
+      "reply": { "error": { "code": "unknown_share" } }
     },
     {
       "id": "cancel_bad_args",

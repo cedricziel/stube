@@ -133,6 +133,7 @@ class ShareCopy(
     private val sync: (java.nio.channels.FileChannel) -> Unit = { it.force(true) },
     private val opener: java.util.concurrent.Executor = defaultOpener,
     private val closer: java.util.concurrent.Executor = ShareClosers.default,
+    private val admission: StreamAdmission = ShareClosers.admission,
 ) {
     /**
      * Copies [requests] in order into [directory], one outcome each. A failed item never stops the
@@ -293,12 +294,10 @@ class ShareCopy(
             onProgress(index, written)
             return ItemOutcome.Copied(index, written)
         } finally {
-            input?.let { permit.control.unregister(it) }
-            try {
-                input?.close()
-            } catch (_: IOException) {
-                // Nothing left to read.
-            }
+            // The one that ends the stream closes it, once: a cancel that took it has handed it to the
+            // closers already; otherwise it goes there now. Never on this thread, which a close that
+            // blocks would hold.
+            input?.let { if (permit.control.unregister(it)) closeSoon(closer, it) }
             if (!finished) {
                 // Every way out but a finished copy ends here. The partial file is ours: it goes, and
                 // its bytes are given back only once it is gone.
@@ -348,9 +347,24 @@ class ShareCopy(
         val abandon = java.io.Closeable { call.abandon() }
         if (!permit.control.register(abandon, quick = true)) return Opened.Stopped
         try {
+            // A place for the stream, before the provider is asked for it: when the streams that are
+            // open or waiting to be closed are too many, nothing is opened.
+            if (!admission.tryAcquire()) return Opened.Busy
+            val place = Place(admission)
             try {
-                opener.execute { call.run { provider.open(uri, mediaLocationGranted && isMediaStoreUri(uri)) } }
+                opener.execute {
+                    val asked = call.run {
+                        try {
+                            PlacedStream(provider.open(uri, mediaLocationGranted && isMediaStoreUri(uri)), place)
+                        } catch (t: Throwable) {
+                            place.release()
+                            throw t
+                        }
+                    }
+                    if (!asked) place.release()
+                }
             } catch (e: java.util.concurrent.RejectedExecutionException) {
+                place.release()
                 call.abandon()
                 return Opened.Busy
             }
@@ -400,12 +414,16 @@ internal class OpenCall(private val closer: java.util.concurrent.Executor) {
     private val lock = java.util.concurrent.locks.ReentrantLock()
     private val changed = lock.newCondition()
     private var result: Result? = null
+
+    /** The waiter has the result: a stream in it is the waiter's to close, not [abandon]'s. */
+    private var taken = false
     private var abandoned = false
     private var worker: Thread? = null
 
-    fun run(open: () -> InputStream) {
+    /** Whether [open] was called: false when the call was abandoned before it began. */
+    fun run(open: () -> InputStream): Boolean {
         lock.withLock {
-            if (abandoned) return
+            if (abandoned) return false
             worker = Thread.currentThread()
         }
         val outcome = try {
@@ -426,12 +444,13 @@ internal class OpenCall(private val closer: java.util.concurrent.Executor) {
             }
         }
         late?.let { closeSoon(closer, it) }
+        return true
     }
 
     /** The result, or none when the call was abandoned. */
     fun await(): Result? = lock.withLock {
         while (result == null && !abandoned) changed.awaitUninterruptibly()
-        if (abandoned) null else result
+        if (abandoned) null else result.also { taken = true }
     }
 
     fun abandon() {
@@ -440,7 +459,7 @@ internal class OpenCall(private val closer: java.util.concurrent.Executor) {
             if (abandoned) return
             abandoned = true
             worker?.interrupt()
-            stream = result?.stream
+            stream = if (taken) null else result?.stream
             changed.signalAll()
         }
         stream?.let { closeSoon(closer, it) }

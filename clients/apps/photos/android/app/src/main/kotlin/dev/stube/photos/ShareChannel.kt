@@ -80,8 +80,7 @@ class ShareChannel(
         "describe" -> withShare(args) { id -> describe(id) }
         "copyItem" -> copyItem(args)
         "cancel" -> withShare(args) { id ->
-            holder.cancel(id)
-            ChannelReply.Ok(null)
+            if (holder.cancel(id)) ChannelReply.Ok(null) else ChannelReply.Error("unknown_share")
         }
         "finish" -> withShare(args) { id ->
             holder.finish(id)?.let { notify("shareArrived", shareMap(it)) }
@@ -105,14 +104,19 @@ class ShareChannel(
     private fun describe(id: Long): ChannelReply {
         val permit = holder.permitOf(id) ?: return ChannelReply.Error("not_eligible")
         val share = holder.active?.takeIf { it.id == id } ?: return ChannelReply.Error("not_active")
-        val items = share.parsed.items.map { item ->
+        val items = ArrayList<Map<String, Any?>>()
+        for (item in share.parsed.items) {
+            // Asked before every query and again once it returns: a share that was cancelled or
+            // finished meanwhile is asked nothing more, and what a held query said is dropped.
+            if (!live(id, permit)) return ChannelReply.Error("cancelled")
             val uri = permit.uriFor(id, item.index) ?: return ChannelReply.Error("not_eligible")
             val meta = when (val read = readMetadata(permit, uri)) {
                 is Read.Meta -> read.value
                 Read.Cancelled -> return ChannelReply.Error("cancelled")
                 Read.Busy -> return ChannelReply.Error("busy")
             }
-            mapOf(
+            if (!live(id, permit)) return ChannelReply.Error("cancelled")
+            items += mapOf(
                 "index" to item.index,
                 "displayName" to ShareIntake.sanitizedName(meta?.displayName),
                 "mediaType" to item.type,
@@ -121,6 +125,9 @@ class ShareChannel(
         }
         return ChannelReply.Ok(items)
     }
+
+    /** Whether [permit] is still the valid one of the active share [id]. */
+    private fun live(id: Long, permit: EligibilityPermit): Boolean = permit.isValid() && holder.permitOf(id) === permit
 
     private sealed class Read {
         class Meta(val value: ItemMetadata?) : Read()

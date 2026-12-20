@@ -151,6 +151,7 @@ class ShareChannelContractTest {
             "active_share_over_the_item_cap" to spec(given = { channel.onIntent(send(*Array(102) { "content://p/$it" })) }),
             "mark_eligible_ok" to spec(given = { three() }),
             "mark_eligible_not_active" to spec(given = { three() }),
+            "mark_eligible_cancelled_share" to spec(given = { three(); channel.call("cancel", mapOf("shareId" to 1L)) }),
             "mark_eligible_bad_args" to spec(given = { three() }),
             "describe_ok" to spec(given = {
                 three()
@@ -193,6 +194,7 @@ class ShareChannelContractTest {
                 given = { three(); eligible(); serve() },
             ),
             "cancel_ok" to spec(given = { three(); eligible() }),
+            "cancel_unknown_share" to spec(given = { three(); eligible() }),
             "cancel_bad_args" to spec(given = { three(); eligible() }),
             "finish_ok" to spec(given = { three(); eligible() }),
             "finish_promotes_the_next_share" to spec(given = {

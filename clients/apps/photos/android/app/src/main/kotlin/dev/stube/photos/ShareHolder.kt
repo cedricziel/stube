@@ -52,9 +52,9 @@ class CopyControl(private val closer: java.util.concurrent.Executor = ShareClose
         return false
     }
 
-    fun unregister(closeable: java.io.Closeable) {
+    /** Whether [closeable] was still held, so that closing it is the caller's; false once a cancel took it. */
+    fun unregister(closeable: java.io.Closeable): Boolean =
         synchronized(this) { held.removeAll { it.closeable === closeable } }
-    }
 }
 
 /** Hands [closeable] to [closer] to be closed there; a failure to close is of no use to anyone. */
@@ -70,18 +70,83 @@ internal fun closeQuietly(closeable: java.io.Closeable?) {
     }
 }
 
-/** The threads that close streams: a few, so a slow close costs a thread of this pool and no more. */
+/**
+ * The threads that close streams: a few, so a slow close costs a thread of this pool and no more.
+ *
+ * A close is never dropped, never made on the thread that asks for it (the main thread, for a
+ * cancel) and never waits for room: the number of streams that are open or waiting to be closed is
+ * bounded by [admission], taken before a provider is asked to open anything, and the queue holds
+ * at least that many, so a close handed over always finds its place.
+ */
 object ShareClosers {
     const val THREADS = 4
 
-    val default: java.util.concurrent.Executor by lazy {
+    /** Streams open, or closed by nobody yet, at once: the open past it is refused as busy. */
+    const val MAX_STREAMS = 16
+
+    /**
+     * A pool of [threads] closers with a queue of [capacity]. The queue cannot overflow while
+     * admission holds; a close the pool nevertheless cannot take (never meant to happen) gets a
+     * thread of its own, so it is made, once, and not on the caller.
+     */
+    fun newPool(threads: Int, capacity: Int): java.util.concurrent.ThreadPoolExecutor =
         java.util.concurrent.ThreadPoolExecutor(
-            THREADS,
-            THREADS,
+            threads,
+            threads,
             30,
             java.util.concurrent.TimeUnit.SECONDS,
-            java.util.concurrent.LinkedBlockingQueue(),
-        ) { r -> Thread(r, "share-close").apply { isDaemon = true } }.apply { allowCoreThreadTimeOut(true) }
+            java.util.concurrent.ArrayBlockingQueue(capacity),
+            { r -> Thread(r, "share-close").apply { isDaemon = true } },
+            { r, _ -> Thread(r, "share-close-overflow").apply { isDaemon = true }.start() },
+        ).apply { allowCoreThreadTimeOut(true) }
+
+    val admission = StreamAdmission(MAX_STREAMS)
+
+    val default: java.util.concurrent.Executor by lazy { newPool(THREADS, MAX_STREAMS) }
+}
+
+/**
+ * A count of the streams that are open or waiting to be closed. [tryAcquire] says yes or no at once
+ * and never waits; [release] gives a place back, never below none.
+ */
+class StreamAdmission(val limit: Int) {
+    private val taken = java.util.concurrent.atomic.AtomicInteger()
+
+    val outstanding: Int get() = taken.get()
+
+    fun tryAcquire(): Boolean {
+        while (true) {
+            val now = taken.get()
+            if (now >= limit) return false
+            if (taken.compareAndSet(now, now + 1)) return true
+        }
+    }
+
+    fun release() {
+        while (true) {
+            val now = taken.get()
+            if (now <= 0) return
+            if (taken.compareAndSet(now, now - 1)) return
+        }
+    }
+}
+
+/** One place of a [StreamAdmission], given back once whoever ends it, however often it is asked. */
+internal class Place(private val admission: StreamAdmission) {
+    private val given = java.util.concurrent.atomic.AtomicBoolean()
+    fun release() {
+        if (given.compareAndSet(false, true)) admission.release()
+    }
+}
+
+/** A provider's stream that gives its place back when it is closed, whether the close works or not. */
+internal class PlacedStream(stream: java.io.InputStream, private val place: Place) : java.io.FilterInputStream(stream) {
+    override fun close() {
+        try {
+            super.close()
+        } finally {
+            place.release()
+        }
     }
 }
 
@@ -143,6 +208,7 @@ class ShareHolder(
     private var next = 1L
     private var current: HeldShare? = null
     private var permit: EligibilityPermit? = null
+    private var cancelled = false
     private val waiting = ArrayList<HeldShare>()
 
     val active: HeldShare? @Synchronized get() = current
@@ -164,10 +230,14 @@ class ShareHolder(
         return Offer.Queued(share, waiting.size)
     }
 
-    /** The permit to copy the active share [shareId]; none for a share that is not the active one. */
+    /**
+     * The permit to copy the active share [shareId]; none for a share that is not the active one and
+     * none for one that was cancelled, whenever that was: a cancel is not lost because it came before
+     * the eligibility check.
+     */
     @Synchronized
     fun markEligible(shareId: Long): EligibilityPermit? {
-        if (current?.id != shareId) return null
+        if (current?.id != shareId || cancelled) return null
         return permit ?: EligibilityPermit(shareId, current!!.parsed.items, closer).also { permit = it }
     }
 
@@ -175,11 +245,16 @@ class ShareHolder(
     @Synchronized
     fun permitOf(shareId: Long): EligibilityPermit? = permit?.takeIf { current?.id == shareId }
 
-    /** Stops the copy of the active share [shareId] without ending the share; whether there was one. */
+    /**
+     * Cancels the active share [shareId] without ending it: whatever copy it has is stopped for good,
+     * and the cancel stays until [finish], so a share cancelled before [markEligible] never gets a
+     * permit. False for a share that is not the active one (unknown, waiting or finished).
+     */
     @Synchronized
     fun cancel(shareId: Long): Boolean {
-        val live = permit?.takeIf { current?.id == shareId } ?: return false
-        live.cancel()
+        if (current?.id != shareId) return false
+        cancelled = true
+        permit?.cancel()
         return true
     }
 
@@ -192,6 +267,7 @@ class ShareHolder(
         if (current?.id == shareId) {
             permit?.revoke()
             permit = null
+            cancelled = false
             current = if (waiting.isEmpty()) null else waiting.removeAt(0)
             return current
         }

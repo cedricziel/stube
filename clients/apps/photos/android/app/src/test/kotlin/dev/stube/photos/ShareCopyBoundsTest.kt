@@ -286,7 +286,7 @@ class ShareCopyBoundsTest {
         // While that close is pending, the holder answers calls from other threads.
         assertEquals(first.id, shortly(calls.submit<Long?> { holder.active?.id }))
         assertEquals(1, shortly(calls.submit<Int> { holder.pending.size }))
-        assertTrue(shortly(calls.submit<Boolean> { holder.markEligible(first.id) != null }))
+        assertFalse("a cancelled share gets no permit", shortly(calls.submit<Boolean> { holder.markEligible(first.id) != null }))
 
         val promoted = shortly(calls.submit<HeldShare?> { holder.finish(first.id) })
         assertEquals(queued.id, promoted?.id)
