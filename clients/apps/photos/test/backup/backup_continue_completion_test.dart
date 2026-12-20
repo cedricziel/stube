@@ -1180,6 +1180,205 @@ void main() {
     });
   });
 
+  group('a preparation bound to what the person confirmed', () {
+    final since = DateTime(2026, 3, 5);
+    const policy = BackupPolicy(
+      cellular: CellularUse.photos,
+      pauseOnBatterySaver: false,
+    );
+
+    ContinueBinding bindingOf(
+      FakeNode folder, {
+      AccountScope? forScope,
+      String? id,
+      String? name,
+      BackupPolicy? withPolicy,
+      DateTime? from,
+      bool allTime = false,
+      String? inHousehold,
+    }) => ContinueBinding(
+      scope: forScope ?? scope,
+      folder: ExistingDeviceFolder(
+        id: id ?? folder.id,
+        name: name ?? folder.name,
+      ),
+      policy: withPolicy ?? policy,
+      since: allTime ? null : (from ?? since),
+      household: inHousehold ?? _household,
+    );
+
+    test(
+      'the_matching_submission_runs_and_finishes_and_the_ledger_is_released',
+      () async {
+        final (folder, _) = await pendingAnna(policy: policy, since: since);
+        library.assetList = [_photo(1), _photo(3)];
+        claim([3]);
+
+        final run = await starter().runContinuingToCompletion(
+          binding: bindingOf(folder),
+        );
+
+        expect(run.completion, isA<ContinueCompleted>());
+        expect(setupJson()['state'], 'complete');
+        expect(files.requests('POST', '/api/files/v1/folders'), isEmpty);
+        expect([for (final g in gates) g.closes], [1], reason: 'released once');
+      },
+    );
+
+    test('the_same_start_instant_in_another_zone_is_the_same_day', () async {
+      final (folder, _) = await pendingAnna(policy: policy, since: since);
+      library.assetList = [_photo(1)];
+
+      final run = await starter().runContinuingToCompletion(
+        binding: bindingOf(folder, from: since.toUtc()),
+      );
+
+      expect(run.completion, isA<ContinueCompleted>());
+    });
+
+    test('a_start_of_all_time_matches_an_all_time_record', () async {
+      final (folder, _) = await pendingAnna(policy: policy);
+      library.assetList = [_photo(1)];
+
+      final run = await starter().runContinuingToCompletion(
+        binding: bindingOf(folder, allTime: true),
+      );
+
+      expect(run.completion, isA<ContinueCompleted>());
+    });
+
+    Future<void> expectMismatch(
+      FakeNode folder,
+      ContinueBinding binding,
+      String before,
+    ) async {
+      await expectLater(
+        starter().prepareContinuingToComplete(binding: binding),
+        throwsA(
+          isA<BackupRunRefused>().having(
+            (e) => e.refusal,
+            'refusal',
+            BackupRunRefusal.continueBindingMismatch,
+          ),
+        ),
+      );
+      expect(requests, isEmpty, reason: 'no request, not even the household');
+      expect(gates, isEmpty, reason: 'the ledger was never opened');
+      expect(library.untouched, isTrue);
+      expect(setupFile().readAsStringSync(), before);
+      expect(await lastRunId(), isNull);
+    }
+
+    test('anything_other_than_the_record_is_refused_before_any_work', () async {
+      final (folder, before) = await pendingAnna(policy: policy, since: since);
+      final other = backupScopeFor(_origin, 'stube:identity:account:bea');
+      final variants = <String, ContinueBinding>{
+        'account': bindingOf(folder, forScope: other),
+        'folder id': bindingOf(
+          folder,
+          id: 'stube:files:folder:00000000-0000-4000-8000-000000000042',
+        ),
+        'folder name': bindingOf(folder, name: 'Pixel 6'),
+        'cellular': bindingOf(
+          folder,
+          withPolicy: const BackupPolicy(
+            cellular: CellularUse.photosAndVideos,
+            pauseOnBatterySaver: false,
+          ),
+        ),
+        'battery saver': bindingOf(
+          folder,
+          withPolicy: const BackupPolicy(cellular: CellularUse.photos),
+        ),
+        'charging': bindingOf(
+          folder,
+          withPolicy: const BackupPolicy(
+            cellular: CellularUse.photos,
+            pauseOnBatterySaver: false,
+            onlyWhileCharging: true,
+          ),
+        ),
+        'videos': bindingOf(
+          folder,
+          withPolicy: const BackupPolicy(
+            cellular: CellularUse.photos,
+            pauseOnBatterySaver: false,
+            includeVideos: false,
+          ),
+        ),
+        'start day': bindingOf(
+          folder,
+          from: since.add(const Duration(days: 1)),
+        ),
+        'all time': bindingOf(folder, allTime: true),
+        'household': bindingOf(folder, inHousehold: _other),
+      };
+
+      for (final entry in variants.entries) {
+        await expectMismatch(folder, entry.value, before);
+      }
+    });
+
+    test('a_dated_record_is_not_taken_for_all_time_and_the_reverse', () async {
+      final (folder, before) = await pendingAnna(policy: policy);
+
+      await expectMismatch(folder, bindingOf(folder), before);
+    });
+
+    test(
+      'a_record_replaced_after_the_preparation_stops_the_run_before_any_work',
+      () async {
+        final (folder, _) = await pendingAnna(policy: policy, since: since);
+        library.assetList = [_photo(1), _photo(3)];
+        final prepared = await starter().prepareContinuingToComplete(
+          binding: bindingOf(folder),
+        );
+        rewriteSetup(
+          (json) => json['since'] = since
+              .add(const Duration(days: 1))
+              .millisecondsSinceEpoch,
+        );
+        final changed = setupFile().readAsStringSync();
+        requests.clear();
+
+        await expectLater(
+          prepared.backup.run(),
+          throwsA(
+            isA<BackupRunRefused>().having(
+              (e) => e.refusal,
+              'refusal',
+              BackupRunRefusal.continueChanged,
+            ),
+          ),
+        );
+        await prepared.close();
+
+        expect(requests, isEmpty);
+        expect(library.untouched, isTrue);
+        expect(setupFile().readAsStringSync(), changed);
+        expect(await lastRunId(), isNull);
+        expect([for (final g in gates) g.closes], [1]);
+      },
+    );
+
+    test('a_record_finished_by_someone_else_after_the_preparation_is_not_written_again', () async {
+      final (folder, _) = await pendingAnna(policy: policy, since: since);
+      library.assetList = [_photo(1)];
+      late String changed;
+
+      final run = await starter().runContinuingToCompletion(
+        binding: bindingOf(folder),
+        observer: atEnd(() {
+          rewriteSetup((json) => json['state'] = 'complete');
+          changed = setupFile().readAsStringSync();
+        }),
+      );
+
+      expect(keptOf(run), ContinueKeptReason.recordChanged);
+      expect(setupFile().readAsStringSync(), changed);
+    });
+  });
+
   group('everything else is as it was', () {
     test('the_ordinary_continue_run_still_leaves_the_record_pending', () async {
       final (_, before) = await pendingAnna();
