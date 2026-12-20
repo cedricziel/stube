@@ -85,6 +85,12 @@ The viewer SHALL page horizontally through the current list, zoom by pinch and d
 
 The timeline SHALL adjust the number of tiles that fit the content area. Compact windows SHALL show the grid and viewer as successive screens. Wide windows SHALL show the timeline alongside the viewer when both fit. Both SHALL provide the same selection, viewer, and info actions. Resizing SHALL preserve the timeline position, selected assets, open asset, zoom, and video position while access still permits them.
 
+#### Scenario: Resize while inspecting a still
+
+- **WHEN** a member pans a zoomed Library still and resizes the window
+- **THEN** the same point in the photo stays at the center of the preview at the same zoom without another request
+- **AND** loss of access during the resize clears the preview and its controls immediately
+
 #### Scenario: Review selected photos in Split View
 
 - **WHEN** a person selects photos, opens one in the viewer, then resizes the iPad from wide to compact and back

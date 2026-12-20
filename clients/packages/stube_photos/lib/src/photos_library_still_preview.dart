@@ -299,6 +299,8 @@ class PhotosLibraryStillPreview extends StatefulWidget {
 void _noRetireHook() {}
 
 const _maxZoom = 2.0;
+typedef _Zoom = ({double scale, Alignment pivot});
+const _fit = (scale: 1.0, pivot: Alignment.center);
 
 /// "Photo 3 of 42", or null when [order] offers no navigation: the shown still
 /// has left the month or is its only still.
@@ -346,11 +348,11 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
   var _retired = false;
   var _handlingTerminalResult = false;
   var _popScheduled = false;
-  final _zoom = TransformationController();
+  final _zoom = ValueNotifier<_Zoom>(_fit);
   final _surface = GlobalKey();
   var _zoomed = false;
   var _swipe = true;
-  var _fromZoom = Matrix4.identity();
+  _Zoom _fromZoom = _fit;
   var _fromFocal = Offset.zero;
   var _tapAt = Offset.zero;
   late int _ownershipRevision;
@@ -490,21 +492,20 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
   /// One recognizer owns every touch, so a swipe, a pinch and a pan never race.
   void _onScaleStart(ScaleStartDetails details) {
     if (_zoomed || details.pointerCount > 1) _swipe = false;
-    _fromZoom = _zoom.value.clone();
+    _fromZoom = _zoom.value;
     _fromFocal = _box?.globalToLocal(details.focalPoint) ?? Offset.zero;
   }
 
   void _onScaleUpdate(ScaleUpdateDetails details) {
     if (details.pointerCount > 1) _swipe = false;
-    if (!_canZoom ||
-        (_fromZoom.getMaxScaleOnAxis() <= 1 && details.scale == 1)) {
+    if (!_canZoom || (_fromZoom.scale <= 1 && details.scale == 1)) {
       return;
     }
     _zoomAt(
       _box!.globalToLocal(details.focalPoint),
       _fromFocal,
       _fromZoom,
-      _fromZoom.getMaxScaleOnAxis() * details.scale,
+      _fromZoom.scale * details.scale,
     );
   }
 
@@ -531,35 +532,33 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
     if (!_canZoom || !_isCurrent(_generation)) return;
     if (_zoomed) return _resetZoom();
     final center = _size!.center(Offset.zero);
-    _zoomAt(center, center, Matrix4.identity(), _maxZoom);
+    _zoomAt(center, center, _fit, _maxZoom);
   }
 
   void _onDoubleTap() {
     if (_zoomed) return _resetZoom();
     if (!_canZoom) return;
     final at = _box!.globalToLocal(_tapAt);
-    _zoomAt(at, at, Matrix4.identity(), _maxZoom);
+    _zoomAt(at, at, _fit, _maxZoom);
   }
 
   /// Zooms to [scale] (1x to 2x) keeping the point at [from] under [focal].
-  void _zoomAt(Offset focal, Offset from, Matrix4 start, double scale) {
+  void _zoomAt(Offset focal, Offset from, _Zoom start, double scale) {
+    if (scale < 1.02) return _resetZoom();
     final size = _size!;
-    final s0 = start.getMaxScaleOnAxis();
-    final s = scale < 1.02 ? 1.0 : scale.clamp(1.0, _maxZoom);
-    final held = (from - Offset(start.storage[12], start.storage[13])) / s0;
-    final at = focal - held * s;
-    _applyZoom(
-      Matrix4.diagonal3Values(s, s, 1)..setTranslationRaw(
-        at.dx.clamp(size.width * (1 - s), 0),
-        at.dy.clamp(size.height * (1 - s), 0),
-        0,
+    final s = scale.clamp(1.0, _maxZoom);
+    final translation = start.pivot.alongSize(size) * (1 - start.scale);
+    final held = (from - translation) / start.scale;
+    // Scaling around p translates by (1 - s) * p. Keep that pivot relative
+    // to the image so resizing preserves the visible region on the first frame.
+    final pivot = (focal - held * s) / (1 - s);
+    _zoom.value = (
+      scale: s,
+      pivot: Alignment(
+        (2 * pivot.dx / size.width - 1).clamp(-1.0, 1.0),
+        (2 * pivot.dy / size.height - 1).clamp(-1.0, 1.0),
       ),
     );
-  }
-
-  void _applyZoom(Matrix4 next) {
-    if (next.getMaxScaleOnAxis() <= 1) return _resetZoom();
-    _zoom.value = next;
     if (_zoomed) return;
     setState(() => _zoomed = true);
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -584,7 +583,7 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
 
   void _clearZoom() {
     _zoomed = false;
-    _zoom.value = Matrix4.identity();
+    _zoom.value = _fit;
   }
 
   /// Drops the previous item's request and pixels, then loads the new item once.
@@ -1249,8 +1248,9 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
                                       key: _surface,
                                       child: ListenableBuilder(
                                         listenable: _zoom,
-                                        builder: (_, image) => Transform(
-                                          transform: _zoom.value,
+                                        builder: (_, image) => Transform.scale(
+                                          scale: _zoom.value.scale,
+                                          alignment: _zoom.value.pivot,
                                           child: image,
                                         ),
                                         child: Image(
@@ -1293,7 +1293,7 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
       final delta =
           Offset(direction.dx * size.width, direction.dy * size.height) / 4;
       final start = _zoom.value;
-      _zoomAt(-delta, Offset.zero, start, start.getMaxScaleOnAxis());
+      _zoomAt(-delta, Offset.zero, start, start.scale);
       return;
     }
     final order = _shownOrder(widget.order);
