@@ -143,11 +143,9 @@ class _Host {
   Finder get stop => find.byKey(const ValueKey('photos-library-still-image'));
   Finder get back => find.widgetWithIcon(IconButton, Icons.arrow_back);
 
-  Matrix4 get _matrix => tester
-      .widget<Transform>(
-        find.descendant(of: surface, matching: find.byType(Transform)),
-      )
-      .transform;
+  // Measure the painted image relative to the clip, including its zoom pivot.
+  Matrix4 get _matrix =>
+      tester.renderObject(image).getTransformTo(tester.renderObject(surface));
 
   double get scale => _matrix.getMaxScaleOnAxis();
 
@@ -202,6 +200,47 @@ void main() {
     await tester.pump();
     return host;
   }
+
+  testWidgets('photos_resize_keeps_zoom_and_pan', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(1024, 768));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final host = await focusedPhoto(tester);
+    await tester.sendKeyEvent(LogicalKeyboardKey.space);
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+    await tester.pump();
+
+    for (final window in const [
+      Size(1024, 768),
+      Size(320, 540),
+      Size(1024, 768),
+    ]) {
+      await tester.binding.setSurfaceSize(window);
+      await tester.pump();
+      final size = tester.getSize(host.surface);
+      expect(host.scale, 2);
+      expect(host.offset.dx, closeTo(-size.width * .75, .01));
+      expect(host.offset.dy, closeTo(-size.height * .75, .01));
+      expect(host.at.value, 1);
+      expect(host.client.requests, hasLength(1));
+    }
+  });
+
+  testWidgets('photos_resize_retires_revoked_still', (tester) async {
+    final host = await _Host.open(tester);
+    await host.show();
+    await host.zoomIn();
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await tester.binding.setSurfaceSize(const Size(320, 540));
+    host.sessionActive = false;
+    host.ownership.value++;
+    await tester.pump();
+    expect(find.byType(RawImage, skipOffstage: false), findsNothing);
+    expect(host.reset, findsNothing);
+    expect(find.bySemanticsLabel('Photo preview'), findsNothing);
+    expect(host.client.requests, hasLength(1));
+  });
 
   testWidgets('arrow_keys_pan_to_the_edges_without_changing_photos', (
     tester,
