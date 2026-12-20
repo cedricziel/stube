@@ -61,7 +61,12 @@ If the photo you are looking at is no longer available to you, or your session o
 
 ### Send a copy
 
-**Send copy** in the top bar hands the original file of the photo to your phone's share sheet, so you can pass it to an app or a person you pick there. Before anything is requested, the app tells you that the original can include where and when the photo was taken, and that nothing is sent until you choose where to send it. **Choose where to send** then fetches the original, unchanged and with its metadata, and opens the share sheet. **Cancel** stops it at any point.
+Choose **Send copy** in the top bar. The app requests the copy only after you confirm, and nothing is sent until you choose an app or a person in your phone’s share sheet.
+
+- **Original** is selected each time. It sends the file unchanged by default, including metadata such as where and when the photo was taken.
+- **Preview** sends a screen-sized copy that may also include metadata. For a supported JPEG without metadata, choose **Original** and turn on **Remove metadata**.
+
+Tap **Choose where to send** to fetch the selected copy and open the share sheet. **Cancel** stops preparation. If the preview is unavailable, the app sends nothing and never switches to the original.
 
 - The app makes no link and sends nothing to anyone itself. What happens next is up to the app or person you pick in the share sheet.
 - If the original is not available to you, or the download fails, nothing is shared and the app says so. It never sends the smaller preview instead.

@@ -298,7 +298,7 @@ class PhotosCopyKind {
   }
 }
 
-/// Downloads one original to a temporary file, offers it to the system share sheet and
+/// Downloads one selected rendition to a temporary file, offers it to the system share sheet and
 /// removes the file afterwards, whatever happened.
 ///
 /// The bytes are written exactly as the server sends them, so metadata such as the location
@@ -403,7 +403,7 @@ class PhotosSendCopyService {
     }
   }
 
-  /// Fetches the original of [assetId] with [client] and offers it to the share sheet.
+  /// Fetches the original or requested preview of [assetId] with [client] and offers it to the share sheet.
   ///
   /// [transfer] cancels the fetch; [isCurrent] is read before every chunk and before the
   /// sheet opens, so a changed account or photo shares nothing.
@@ -419,7 +419,9 @@ class PhotosSendCopyService {
     required bool Function() isCurrent,
     Rect? origin,
     bool removeMetadata = false,
+    bool preview = false,
   }) => _deliver(
+    preview: preview,
     client: client,
     assetId: assetId,
     transfer: transfer,
@@ -528,6 +530,7 @@ class PhotosSendCopyService {
   );
 
   Future<PhotosSendCopyResult> _deliver({
+    bool preview = false,
     required OwnerAlbumContentsClient client,
     required String assetId,
     required ThumbnailTransfer transfer,
@@ -564,6 +567,7 @@ class PhotosSendCopyService {
       early = interrupted();
       if (early != null) return PhotosSendCopyResult(early);
       final file = await _fetch(
+        preview: preview,
         client: client,
         assetId: assetId,
         transfer: transfer,
@@ -595,12 +599,13 @@ class PhotosSendCopyService {
     }
   }
 
-  /// Writes the original into [folder] and returns its description, or the status that ended
+  /// Writes the selected rendition into [folder] and returns its description, or the status that ended
   /// the fetch first.
   ///
   /// Waiting for the next chunk, a flush or the close also ends when the person cancels or the
   /// file cannot be written, so a stalled body cannot hold a send open.
   Future<Object> _fetch({
+    required bool preview,
     required OwnerAlbumContentsClient client,
     required String assetId,
     required ThumbnailTransfer transfer,
@@ -626,10 +631,13 @@ class PhotosSendCopyService {
       return first as PhotosSendCopyStatus?;
     }
 
-    final stream = await client.getAssetOriginal(
-      assetId: assetId,
-      transfer: transfer,
-    );
+    final stream = preview
+        ? await client.getAssetThumbnail(
+            assetId: assetId,
+            variant: 'preview',
+            transfer: transfer,
+          )
+        : await client.getAssetOriginal(assetId: assetId, transfer: transfer);
     final iterator = StreamIterator<List<int>>(stream);
     final head = BytesBuilder();
     IOSink? sink;
