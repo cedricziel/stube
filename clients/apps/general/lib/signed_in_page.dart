@@ -1,4 +1,6 @@
+import 'package:flutter/services.dart' show Clipboard, ClipboardData;
 import 'package:material_ui/material_ui.dart';
+import 'package:share_plus/share_plus.dart';
 import 'package:stube_core/stube_core.dart';
 import 'package:stube_ui/stube_ui.dart';
 
@@ -48,6 +50,54 @@ class SignedInPage extends StatefulWidget {
 class _SignedInPageState extends State<SignedInPage> {
   bool _busy = false;
   String? _notice;
+
+  bool _sharing = false;
+  bool _shareFailed = false;
+
+  Future<void> _shareAddress(BuildContext button, String address) async {
+    if (_sharing || _busy) return;
+    final box = button.findRenderObject() as RenderBox;
+    final session = widget.session;
+    setState(() {
+      _sharing = true;
+      _shareFailed = false;
+    });
+    var failed = false;
+    try {
+      await SharePlus.instance.share(
+        ShareParams(
+          text: address,
+          sharePositionOrigin: box.localToGlobal(Offset.zero) & box.size,
+          mailToFallbackEnabled: false,
+          downloadFallbackEnabled: false,
+        ),
+      );
+    } on Object {
+      failed = true;
+    }
+    if (!mounted) return;
+    setState(() {
+      _sharing = false;
+      _shareFailed = failed && !_busy && session == widget.session;
+    });
+  }
+
+  Future<void> _copyAddress(String address) async {
+    final session = widget.session;
+    var copied = false;
+    try {
+      await Clipboard.setData(ClipboardData(text: address));
+      copied = true;
+    } on Object {
+      // The platform may refuse clipboard access.
+    }
+    if (!mounted || _busy || widget.session != session) return;
+    showStubeToast(
+      ScaffoldMessenger.of(context),
+      copied ? 'Server address copied' : "Couldn't copy the server address.",
+      kind: copied ? StubeToastKind.success : StubeToastKind.error,
+    );
+  }
 
   Future<void> _signOut() async {
     if (_busy) return;
@@ -102,6 +152,7 @@ class _SignedInPageState extends State<SignedInPage> {
     final text = Theme.of(context).textTheme;
     final session = widget.session;
     final name = session.record.name?.trim() ?? '';
+    final address = canonicalOrigin(session.server.origin).toString();
     final serverName = session.server.info.name.trim();
     return Scaffold(
       body: StubeActionPage(
@@ -121,10 +172,32 @@ class _SignedInPageState extends State<SignedInPage> {
             ),
             SizedBox(height: tokens.space2),
             if (serverName.isNotEmpty) Text(serverName, style: text.bodyLarge),
-            Text(
-              canonicalOrigin(session.server.origin).toString(),
-              style: text.bodyMedium,
+            Row(
+              children: [
+                Expanded(child: Text(address, style: text.bodyMedium)),
+                IconButton(
+                  tooltip: 'Copy server address',
+                  onPressed: _busy ? null : () => _copyAddress(address),
+                  icon: const Icon(Icons.copy),
+                ),
+                Builder(
+                  builder: (button) => IconButton(
+                    tooltip: 'Share server address',
+                    onPressed: _busy || _sharing
+                        ? null
+                        : () => _shareAddress(button, address),
+                    icon: const Icon(Icons.share),
+                  ),
+                ),
+              ],
             ),
+            if (_shareFailed && !_busy)
+              Semantics(
+                liveRegion: true,
+                child: StubeMessageBlock.error(
+                  message: "Couldn't open the share sheet. Try again.",
+                ),
+              ),
             if (widget.household case final household? when !_busy) ...<Widget>[
               SizedBox(height: tokens.space4),
               household,

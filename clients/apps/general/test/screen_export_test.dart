@@ -56,20 +56,21 @@ void main() {
     final phone = await real(tester, Phone.create);
     addTearDown(() => real(tester, phone.dispose));
     final upload = screen == 'upload-progress';
+    final hosted = upload || screen == 'modules';
     // The upload capture runs the real Files host over a fake web view, so the tray shows the
     // rows the page's own `ctx.progress` messages put there.
     final platform = HostWebViewPlatform();
-    if (upload) WebViewPlatform.instance = platform;
+    if (hosted) WebViewPlatform.instance = platform;
     final household = HouseholdServer();
     household.modules[homeId] = [
       navModule('files', 'Files', icon: 'folder'),
       navModule('photos', 'Photos', icon: 'photos'),
       navModule('music', 'Music', icon: 'music'),
     ];
-    final signedIn = upload
+    final signedIn = hosted
         ? await real(tester, () => signInTo(phone, household.client))
         : null;
-    final session = upload
+    final session = hosted
         ? signedIn!.session
         : (await real(tester, phone.seed))!;
     final list = ModuleList()
@@ -97,9 +98,9 @@ void main() {
           themeMode: ThemeMode.light,
           home: ModuleShell(
             session: session,
-            sessions: upload ? signedIn!.sessions : phone.sessions(),
-            httpClient: upload ? household.client : list.client,
-            loadHostPage: upload ? () async => _hostPage() : null,
+            sessions: hosted ? signedIn!.sessions : phone.sessions(),
+            httpClient: hosted ? household.client : list.client,
+            loadHostPage: hosted ? () async => _hostPage() : null,
             webSession: WebSessionCleanup(FakeCookieStore()),
             onSignInAgain: () {},
             onSignedOut: (_, _) {},
@@ -108,7 +109,7 @@ void main() {
         ),
       ),
     );
-    if (upload) {
+    if (hosted) {
       await settle(
         tester,
         done: () =>
@@ -118,20 +119,23 @@ void main() {
       for (final (id, method, args) in [
         (1, 'session.verify', {'accountId': subject, 'householdId': homeId}),
         (2, 'ready', {'route': '/'}),
-        (
-          3,
-          'progress',
-          {
-            'taskId': 'files-upload',
-            'state': {'label': 'Uploading 3 photos', 'done': 1, 'total': 3},
-          },
-        ),
+        if (upload)
+          (
+            3,
+            'progress',
+            {
+              'taskId': 'files-upload',
+              'state': {'label': 'Uploading 3 photos', 'done': 1, 'total': 3},
+            },
+          ),
       ]) {
         platform.page.post(
           bridgeChannelName,
           jsonEncode({'id': id, 'method': method, 'args': args}),
         );
       }
+    }
+    if (upload) {
       await settle(
         tester,
         done: () => find.byType(StubeProgressTray).evaluate().isNotEmpty,
@@ -139,7 +143,7 @@ void main() {
       await tester.tap(
         find.descendant(
           of: find.byType(NavigationBar),
-          matching: find.text('Photos'),
+          matching: find.text('Settings'),
         ),
       );
       await tester.pump();
@@ -152,6 +156,7 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text('Modules'));
       await tester.pumpAndSettle();
+      expect(find.text('Open in Hub'), findsOneWidget);
     }
     expect(find.byType(StubeLoading), findsNothing);
     if (upload) expect(find.byType(StubeProgressTray), findsOneWidget);

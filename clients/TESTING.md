@@ -214,6 +214,11 @@ The Photos app starts sign-in from its onboarding (group 17); the General app st
       lacks Auth Tab support, sign-in still completes through Custom Tabs and
       the verified App Link.
 
+## Hub server address (mobile-apps 25.2g)
+
+- [ ] On iPhone and Android, open Settings and choose Share server address. Check the draft in a messaging app contains only the displayed server address. Discard it without sending.
+- [ ] On iPad, check the sheet opens at the Share button. Cancel and open it again.
+
 ## General Files tab (mobile-apps 25.5, 25.6)
 
 The widget tests cover the host with a fake webview platform and a fake server (`clients/apps/general/test/files_tab_test.dart`). These need a real device and a server with the Files bundle built (`make web`):

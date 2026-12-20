@@ -54,9 +54,9 @@ Manual uploads queue separately for each app, so one app cannot replace a pendin
 
 The alternatives are a second workflow that repeats the signing steps, and triggering Release Please early. The first duplicates credential handling in two places. The second creates a public release and tag for what is only a test build.
 
-### Verify the signed Photos entitlements before upload
+### Verify the signed app entitlements before upload
 
-The build 2 log could only show the intended entitlements, not the ones the signed app carries. After `build_signed_app` and before `upload_to_testflight`, the Photos path unzips the IPA, reads the app's entitlements with `codesign`, and requires the application identifier `WPW3QSLZ2F.dev.stube.photos`, the team identifier and `applinks:` and `webcredentials:` entries for the Release xcconfig's `APP_LINK_DOMAIN`. A mismatch or a failed command stops the lane before the upload. Only Photos opts in, so General's release path is unchanged. Messages name the key and the expected value; they never print the raw entitlements, paths or tool output.
+The build 2 log could only show the intended entitlements, not the ones the signed app carries. After `build_signed_app` and before `upload_to_testflight`, the lane unzips the IPA, reads the app's entitlements with `codesign`, and requires the selected app's identifier (`WPW3QSLZ2F.dev.stube.photos` or `WPW3QSLZ2F.dev.stube.general`), the team identifier and `applinks:` and `webcredentials:` entries for the Release xcconfig's `APP_LINK_DOMAIN`. A mismatch or a failed command stops the lane before the upload. Messages name the key and the expected value; they never print the raw entitlements, paths or tool output.
 
 ### Separate read-only builds from signing setup
 
