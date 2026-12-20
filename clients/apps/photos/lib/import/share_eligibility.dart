@@ -313,6 +313,10 @@ final class StagedShare {
 
   /// The generation the check was made under.
   int get generation => _generation;
+
+  /// The staging epoch the batch was staged under: the one its decisions are
+  /// bound to, whatever account is current later.
+  int get epoch => _epoch;
 }
 
 /// The result of staging a share.
@@ -379,6 +383,33 @@ final class ConfirmRefused extends ConfirmOutcome {
 
   /// Whether the not yet confirmed staging was deleted.
   final bool deleted;
+}
+
+/// The result of [ShareGate.discard].
+sealed class DiscardOutcome {
+  const DiscardOutcome();
+}
+
+/// The unconfirmed staging of the share was deleted.
+final class Discarded extends DiscardOutcome {
+  /// A deleted batch.
+  const Discarded();
+}
+
+/// Nothing was deleted: the batch is not this share's unconfirmed instance
+/// any more ([reason] says why).
+final class DiscardRefused extends DiscardOutcome {
+  /// Refused for [reason].
+  const DiscardRefused(this.reason);
+
+  /// The cause.
+  final Ineligible reason;
+}
+
+/// The unconfirmed staging could not be deleted; a second call finds it again.
+final class DiscardFailed extends DiscardOutcome {
+  /// A failed deletion.
+  const DiscardFailed();
 }
 
 /// What adoption did with a confirmed batch.
@@ -723,6 +754,46 @@ final class ShareGate {
       return const Confirmed();
     });
   }
+
+  /// Deletes the unconfirmed staging of [share] (the person closed the sheet),
+  /// and only that: a batch that is not this area's, a confirmed or adopted
+  /// one, and another instance of the id (staged since) are refused and kept.
+  /// It is exclusive with [confirm] on the same batch, so of the two exactly
+  /// one takes effect.
+  Future<DiscardOutcome> discard(StagedShare share) =>
+      _exclusive(share.batchId, () async {
+        if (share._account.scope != area.scope || share._epoch != area.epoch) {
+          return const DiscardRefused(Ineligible.stagedMismatch);
+        }
+        final StagingBatch? staged;
+        try {
+          staged = await area.batch(share.batchId);
+        } on Object {
+          return const DiscardFailed();
+        }
+        if (staged == null) {
+          return const DiscardRefused(Ineligible.unavailable);
+        }
+        final manifest = staged.manifest;
+        if (manifest.owner != share._owner ||
+            manifest.createdAt != share._createdAt) {
+          return const DiscardRefused(Ineligible.stagedMismatch);
+        }
+        if (manifest.phase != StagingPhase.unconfirmed) {
+          return DiscardRefused(
+            manifest.phase == StagingPhase.staging
+                ? Ineligible.unavailable
+                : Ineligible.alreadyDecided,
+          );
+        }
+        // The sign-out of this generation owns the cleanup.
+        if (!await _live()) {
+          return const DiscardRefused(Ineligible.generationChanged);
+        }
+        return await _deleteUnconfirmed(staged)
+            ? const Discarded()
+            : const DiscardFailed();
+      });
 
   // The unconfirmed instance the caller evaluated, in this generation's own
   // directory: a late answer cannot reach a confirmed batch or a newer
