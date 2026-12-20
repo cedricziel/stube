@@ -997,6 +997,23 @@ void main() {
       },
     );
 
+    test('a_session_that_ended_outranks_a_folder_call_that_failed', () async {
+      files.before = (r) async {
+        if (r.method == 'POST' && r.path == '/api/files/v1/folders') {
+          current = false;
+          throw http.ClientException('down');
+        }
+      };
+
+      final failure = await failureOf(() => registrar().register(request()));
+
+      expect(failure.problem, BackupRegistrationProblem.sessionEnded);
+      expect(
+        (await readBackupSetup(durable, scope))!.state,
+        BackupSetupState.pending,
+      );
+    });
+
     test('while_the_folder_is_made_the_setup_is_not_completed', () async {
       files.before = (seen) async {
         if (seen.method == 'POST' && seen.path == '/api/files/v1/folders') {
