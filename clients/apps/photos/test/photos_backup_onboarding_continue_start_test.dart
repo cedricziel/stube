@@ -314,6 +314,111 @@ void main() {
     });
   });
 
+  group('leaving the form of a Continue that is bound', () {
+    final formSkip = find.byKey(const ValueKey('photos-backup-setup-skip'));
+
+    void expectOnlyPending() {
+      expect(finished, [BackupOnboardingOutcome.continuePending]);
+    }
+
+    testWidgets('skipping after access grew at the start says pending, '
+        'binds and launches nothing more', (tester) async {
+      await confirmAndBind(tester);
+      fake.continueStartReplies.single.completeError(
+        OnboardingAccessBroadened(access(LibraryAccess.full)),
+      );
+      await tester.pump();
+      final calls = [...fake.calls];
+
+      await tester.tap(formSkip);
+      await tester.pump();
+
+      expectOnlyPending();
+      expect(fake.calls, calls, reason: 'no further port call');
+      expect(fake.prepares, hasLength(1));
+      expect(fake.continueStarts, hasLength(1));
+      expect(fake.registrations, isEmpty);
+    });
+
+    testWidgets('skipping after a re-confirmation whose launch grew again '
+        'says pending', (tester) async {
+      await confirmAndBind(tester);
+      fake.continueStartReplies.single.completeError(
+        OnboardingAccessBroadened(access(LibraryAccess.full)),
+      );
+      await tester.pump();
+      await tester.tap(_submit);
+      await tester.pump();
+      fake.prepareReplies.last.complete();
+      await tester.pump();
+      fake.continueStartReplies.last.completeError(
+        OnboardingAccessBroadened(access(LibraryAccess.full)),
+      );
+      await tester.pump();
+
+      await tester.tap(formSkip);
+      await tester.pump();
+
+      expectOnlyPending();
+      expect(fake.prepares, hasLength(2));
+      expect(fake.continueStarts, hasLength(2));
+    });
+
+    testWidgets('skipping the pinned retry of a saved setup says pending', (
+      tester,
+    ) async {
+      await openContinueForm(tester);
+      await tester.tap(_submit);
+      await tester.pump();
+      fake.prepareReplies.single.completeError(
+        const OnboardingContinuePinned(),
+      );
+      await tester.pump();
+      final calls = [...fake.calls];
+
+      await tester.tap(formSkip);
+      await tester.pump();
+
+      expectOnlyPending();
+      expect(fake.calls, calls);
+      expect(fake.continueStarts, isEmpty);
+    });
+
+    testWidgets('access that grew while binding, with nothing saved, still '
+        'skips as nothing done', (tester) async {
+      await openContinueForm(tester);
+      await tester.tap(_submit);
+      await tester.pump();
+      fake.prepareReplies.single.completeError(
+        OnboardingAccessBroadened(access(LibraryAccess.full)),
+      );
+      await tester.pump();
+
+      await tester.tap(formSkip);
+      await tester.pump();
+
+      expect(finished, [BackupOnboardingOutcome.skipped]);
+      expect(fake.continueStarts, isEmpty);
+    });
+
+    testWidgets('skipping from the choice is still nothing done', (
+      tester,
+    ) async {
+      tall(tester);
+      await tester.pumpWidget(flow());
+      fake.reads.last.complete(access(LibraryAccess.limited));
+      await tester.pump();
+      fake.finds.last.complete(const DeviceFoldersFound([_anna]));
+      await tester.pump();
+      await tester.tap(
+        find.byKey(const ValueKey('photos-existing-folder-skip')),
+      );
+      await tester.pump();
+
+      expect(finished, [BackupOnboardingOutcome.skipped]);
+    });
+  });
+
   group('the flow ending under a launch', () {
     testWidgets('disposed while binding, nothing is launched or reported', (
       tester,

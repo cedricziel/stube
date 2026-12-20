@@ -138,14 +138,17 @@ enum BackupOnboardingOutcome {
   /// The device was registered and its first backup started.
   setUp,
 
-  /// The person chose not to set backup up now; nothing was registered, counted or scanned.
+  /// The person chose not to set backup up now; nothing was registered, counted or scanned. Never
+  /// the outcome of leaving a Continue whose setup was saved: that is [continuePending].
   skipped,
 
   /// The device was registered but its first backup did not start, and the person left.
   registeredNotStarted,
 
   /// The device was bound to the earlier folder the person chose, and its setup is pending: the
-  /// ledger still has to be reconciled with that folder, and no backup was started.
+  /// ledger still has to be reconciled with that folder, and no backup was started. Also what
+  /// leaving a bound Continue says when its launch failed or access grew before it, and the person
+  /// did not go on.
   continuePending,
 
   /// The device was bound to the earlier folder the person chose and its first run was accepted
@@ -402,9 +405,16 @@ class _PhotosBackupOnboardingState extends State<PhotosBackupOnboarding> {
   }
 
   void _skip() {
+    final step = _step;
     // Once registered or bound, skipping would claim nothing was.
-    if (_step is _Registered || _step is _ContinueStarting) return;
-    _finish(BackupOnboardingOutcome.skipped);
+    if (step is _Registered || step is _ContinueStarting) return;
+    // A form shown again for a Continue whose setup was saved (pinned) is leaving a bound device:
+    // it stays pending for that folder, so the outcome says so instead of "nothing was done".
+    _finish(
+      step is _Access && step.pinned
+          ? BackupOnboardingOutcome.continuePending
+          : BackupOnboardingOutcome.skipped,
+    );
   }
 
   /// Registers the device. A failure goes back to the form, which stays editable; once it is
