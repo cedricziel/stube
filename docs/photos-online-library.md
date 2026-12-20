@@ -54,7 +54,7 @@ To check when a photo was taken, open it in the Library and tap **Photo info** (
 
 To leave the preview, use **Back to Library**, your system Back, or Escape on a keyboard. All three return you to the Library tile you were on:
 
-- If you did not move to another photo, you come back to the same scroll position, and keyboard focus returns to the tile you opened.
+- If you stayed on the same photo, keyboard focus returns to the tile you opened. You keep the same scroll position unless resizing the window put the tile out of view. In that case the Library scrolls just enough to show it.
 - If you moved, you come back to the last photo you viewed. The Library keeps the grid where it is when that photo is already fully on screen. Otherwise it scrolls just far enough to bring it into view. Keyboard focus lands on that tile.
 
 If the photo you are looking at is no longer available to you, or your session or account changes, the preview closes by itself. The Library then puts keyboard focus on a safe place, the month heading or the Library itself, and does not go back to that photo's tile.
