@@ -325,7 +325,7 @@ final class FirstRunLauncher {
       // Refused: the launch reported it.
     }
     await _settled;
-    if (!_states.isClosed) await _states.close();
+    if (!_states.isClosed) unawaited(_states.close());
   }
 }
 
