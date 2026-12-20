@@ -93,7 +93,7 @@ The timeline SHALL adjust the number of tiles that fit the content area. Compact
 
 #### Scenario: Resize partway through a month
 
-- **WHEN** a member scrolls partway through a day and the Library changes column count
+- **WHEN** a member scrolls partway through a day and resizes the visible Library pane, even if the number of columns stays the same
 - **THEN** the first photo of the top visible row stays in the top row as far as the scroll limits allow
 - **AND** if access to that photo ends during the resize, it disappears and the grid skips its repositioning
 

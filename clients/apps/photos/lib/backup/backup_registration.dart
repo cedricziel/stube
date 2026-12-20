@@ -521,11 +521,13 @@ final class BackupRegistrar {
         deviceId: id,
       );
       if (row.name != name) {
-        _requireDone(await target.renameDevice(name));
-        requireActive();
+        final renamed = await target.renameDevice(name);
+        requireActive(); // a session that ended outranks what the call made of it
+        _requireDone(renamed);
       }
-      _requireDone(await target.ensureDeviceFolder());
+      final folder = await target.ensureDeviceFolder();
       requireActive();
+      _requireDone(folder);
       await _writeSetup(
         durable,
         scope,
