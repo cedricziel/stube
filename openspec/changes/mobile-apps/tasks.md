@@ -146,6 +146,7 @@ Requires: photos group 16 ("Search source, facade and status")
 Requires: photos group 10 ("Asset reads, originals and lookup"); photos group 12 ("Timeline buckets"); photos group 20 ("OpenAPI and Dart client (scopes `photos`, `sdk`)"); search-and-activity group 10 ("Search REST, MCP and discovery")
 
 - [ ] 19.1 Timeline on the `BucketEtagTarget` with month layout from bucket `count`, buckets loaded within one viewport (at most 3 in flight), module-disabled state; failing tests `timeline_lays_out_months_from_counts`, `module_disabled_shows_turned_off_state`, `timeline_shows_only_bucket_items`.
+- [x] 19.1a Fit the shared Library month grid to its available width in Photos and Hub. Failing widget test `library_month_reflows_with_content_width`.
 - [ ] 19.2 Timeline screen on `StubeMediaGrid` with `?v=` thumbnail caching and offline banner; failing widget tests `timeline_offline_shows_cached_thumbnails`, `empty_timeline_offers_backup_setup`; integration benchmark `timeline_scroll_60k_no_jank` (frame build p90 under 8 ms on the reference emulator).
 - [x] 19.3 Search screen through core search restricted to `photos/asset`; failing widget tests `search_results_render_in_grid`, `search_forbidden_shows_problem`.
 - [x] 19.3a Share the existing Photos search implementation with Hub (A23). Keep `photos_search_uses_no_persistence_api` inspecting the moved sources and run the standalone search suite.

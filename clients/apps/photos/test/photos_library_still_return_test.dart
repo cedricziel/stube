@@ -482,7 +482,7 @@ void main() {
     final rig = await _Rig.open(tester);
     await rig.openStill(12);
     final reads = (rig.bucketReads, rig.monthReads);
-    tester.view.physicalSize = const Size(1024, 600);
+    tester.view.physicalSize = const Size(390, 480);
     await tester.pump();
     await rig.back();
     final source = rig.tile(12);
