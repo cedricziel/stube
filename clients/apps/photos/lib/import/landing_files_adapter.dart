@@ -1,0 +1,259 @@
+import 'dart:async';
+
+import 'package:http/http.dart' as http;
+import 'package:stube_core/stube_core.dart'
+    show FilesBackupClient, ObjectSharing, SharingClient, StubeProblem;
+
+import 'landing_folder.dart';
+import 'remote_access.dart';
+
+const _nameConflict = 'urn:stube:problem:files:name-conflict';
+const _notFound = 'urn:stube:problem:not-found';
+
+/// The questions "is this run still the one the request is for?" and "was it
+/// cancelled?", asked before every request that leaves the app.
+///
+/// [isCurrent] must compose everything that makes an answer meaningless once it
+/// changes: the account, the household, the token generation and the ACL epoch
+/// of the run. A run is over once [cancel] completes, with a value or an error.
+final class LandingGuard {
+  /// A guard for one run.
+  LandingGuard({
+    required this.isCurrent,
+    Future<void>? cancel,
+    this.timeout = const Duration(seconds: 60),
+  }) {
+    signal = cancel?.then<void>(
+      (_) => _fired = true,
+      onError: (Object _) => _fired = true,
+    );
+  }
+
+  /// Whether the run's account, household, token and ACL epoch still hold.
+  final bool Function() isCurrent;
+
+  /// How long one request may take.
+  final Duration timeout;
+
+  /// The run's cancellation with its error handled; null when there is none.
+  late final Future<void>? signal;
+
+  bool _fired = false;
+
+  /// Throws [RemoteFailure] when the run is cancelled or no longer current.
+  void check() {
+    if (_fired || !isCurrent()) throw const RemoteFailure();
+  }
+
+  /// One turn of the event loop, so a cancel that was already complete is seen.
+  Future<void> settle() => Future<void>.microtask(() {});
+
+  /// [inner] with every request guarded: the SDK clients may send several
+  /// requests for one call (a retry after a `409`, a refreshed token, the two
+  /// sharing lists), so the guard sits under all of them.
+  http.Client wrap(http.Client inner) => _GuardedClient(inner, this);
+}
+
+final class _Aborted implements Exception {
+  const _Aborted();
+}
+
+// Every request: look, take one turn, look again, send with nothing awaited
+// in between, abort on cancel or timeout, read the whole answer under the same
+// abort, and look once more before the answer is handed on. A transport error
+// leaves as a fixed-text ClientException (the SDK may retry a create under its
+// idempotency key), everything else as a RemoteFailure that is never retried.
+final class _GuardedClient extends http.BaseClient {
+  _GuardedClient(this._inner, this._guard);
+
+  final http.Client _inner;
+  final LandingGuard _guard;
+
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) async {
+    _guard.check();
+    final bytes = await request.finalize().toBytes();
+    await _guard.settle();
+    _guard.check();
+    final abort = Completer<void>();
+    final timer = Timer(_guard.timeout, () {
+      if (!abort.isCompleted) abort.complete();
+    });
+    unawaited(
+      _guard.signal?.then((_) {
+        if (!abort.isCompleted) abort.complete();
+      }),
+    );
+    final copy = http.AbortableRequest(
+      request.method,
+      request.url,
+      abortTrigger: abort.future,
+    )..headers.addAll(request.headers);
+    copy
+      ..followRedirects = request.followRedirects
+      ..maxRedirects = request.maxRedirects
+      ..persistentConnection = request.persistentConnection
+      ..bodyBytes = bytes;
+    Future<T> raced<T>(Future<T> call) {
+      unawaited(call.then<void>((_) {}, onError: (Object _) {}));
+      return Future.any([
+        call,
+        abort.future.then<T>((_) => throw const _Aborted()),
+      ]);
+    }
+
+    try {
+      final response = await raced(_inner.send(copy));
+      final body = await raced(response.stream.toBytes());
+      _guard.check();
+      return http.StreamedResponse(
+        Stream.value(body),
+        response.statusCode,
+        contentLength: body.length,
+        request: request,
+        headers: response.headers,
+        isRedirect: response.isRedirect,
+        persistentConnection: response.persistentConnection,
+        reasonPhrase: response.reasonPhrase,
+      );
+    } on RemoteFailure {
+      rethrow;
+    } on Object catch (error) {
+      _guard.check();
+      if (error is _Aborted) throw const RemoteFailure();
+      throw http.ClientException('the request failed');
+    } finally {
+      timer.cancel();
+    }
+  }
+}
+
+/// [LandingFiles] over the SDK's Files and sharing clients.
+///
+/// The wire (all under the account's own server):
+/// `GET /api/files/v1/spaces` (the one `home` item's `root`),
+/// `GET /api/files/v1/nodes/{uuid}` (`404 not-found` for a missing, trashed or
+/// invisible node, so those cannot be told apart; a `200` that is not a folder
+/// is not a landing folder either), `GET /api/files/v1/nodes/{uuid}/path` (the
+/// visible chain, outermost first, ending at the node; it starts below the
+/// root when the caller does not see the root),
+/// `POST /api/files/v1/folders` with `{parent, name}` and no `ensure`
+/// (`409 urn:stube:problem:files:name-conflict` for a taken name), and
+/// `GET /api/v1/shares` and `GET /api/v1/share-links` with `object` (one item
+/// or a next cursor is "shared").
+///
+/// [files] and [sharing] must be built over a client wrapped by
+/// [LandingGuard.wrap]: that is what guards each request inside an SDK call.
+/// Here every call also looks at [guard] before and after it, a failure is
+/// read only after that look, and nothing a request said survives a run that
+/// was cancelled or is no longer current.
+///
+/// Anything that is not a clear answer is a [RemoteFailure]; a `403` is
+/// [RemoteAccessDenied]. A missing folder is `null` only for the documented
+/// `404 not-found`; a conflict is only the exact documented `409`.
+final class SdkLandingFiles implements LandingFiles {
+  /// An adapter over [files] and [sharing], guarded by [guard].
+  SdkLandingFiles({
+    required this.files,
+    required this.sharing,
+    required this.guard,
+  });
+
+  /// The Files client.
+  final FilesBackupClient files;
+
+  /// The sharing client.
+  final SharingClient sharing;
+
+  /// The run's guard.
+  final LandingGuard guard;
+
+  // What the last sharing read said, kept for the one call that follows it for
+  // the same folder: the SDK answers both lists in one call, the seam asks for
+  // them one after the other.
+  String? _memoFolder;
+  ObjectSharing? _memo;
+
+  Future<T> _run<T>(Future<T> Function() call) async {
+    guard.check();
+    await guard.settle();
+    guard.check();
+    final T answer;
+    try {
+      answer = await call();
+    } on Object catch (error) {
+      guard.check();
+      throw _failure(error);
+    }
+    guard.check();
+    return answer;
+  }
+
+  static Object _failure(Object error) {
+    if (error is RemoteAccessDenied || error is FolderNameTaken) return error;
+    if (error is StubeProblem && error.status == 403) {
+      return const RemoteAccessDenied();
+    }
+    return const RemoteFailure();
+  }
+
+  @override
+  Future<String> homeRoot() => _run(files.homeRoot);
+
+  @override
+  Future<String> createFolder(NewFolderRequest request) => _run(() async {
+    try {
+      return (await files.createFolder(
+        parent: request.parent,
+        name: request.name,
+      )).id;
+    } on StubeProblem catch (problem) {
+      if (problem.status == 409 && problem.type == _nameConflict) {
+        guard.check();
+        throw const FolderNameTaken();
+      }
+      rethrow;
+    }
+  });
+
+  @override
+  Future<LandingFolderInfo?> folder(String id) => _run(() async {
+    try {
+      final node = await files.getNode(id);
+      return node.kind == 'folder' ? LandingFolderInfo(name: node.name) : null;
+    } on StubeProblem catch (problem) {
+      if (problem.status == 404 && problem.type == _notFound) return null;
+      rethrow;
+    }
+  });
+
+  @override
+  Future<List<String>> chain(String id) => _run(() async {
+    final path = await files.nodePath(id);
+    return [for (final step in path.items) step.id];
+  });
+
+  @override
+  Future<int> shareCount(String folderId) async =>
+      (await _sharing(folderId)).grants ? 1 : 0;
+
+  @override
+  Future<int> linkCount(String folderId) async =>
+      (await _sharing(folderId, reuse: true)).publicLinks ? 1 : 0;
+
+  Future<ObjectSharing> _sharing(String id, {bool reuse = false}) async {
+    final kept = _memoFolder == id ? _memo : null;
+    _memoFolder = null;
+    _memo = null;
+    if (reuse && kept != null) {
+      guard.check();
+      return kept;
+    }
+    final read = await _run(() => sharing.of(id));
+    if (!reuse) {
+      _memoFolder = id;
+      _memo = read;
+    }
+    return read;
+  }
+}
