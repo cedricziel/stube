@@ -139,7 +139,7 @@ void main() {
       await tester.tap(
         find.descendant(
           of: find.byType(NavigationBar),
-          matching: find.text('Photos'),
+          matching: find.text('Settings'),
         ),
       );
       await tester.pump();
