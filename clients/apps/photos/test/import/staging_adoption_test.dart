@@ -48,6 +48,19 @@ void main() {
     },
   );
 
+  test('two_shares_that_name_their_files_alike_are_both_adopted', () async {
+    await confirmed('b1', ['s0', 's1']);
+    await confirmed('b2', ['s0']);
+
+    expect(await area.adopt('b1', queue), isTrue);
+    expect(await area.adopt('b2', queue), isTrue);
+
+    expect(await queue.items('b1'), hasLength(2));
+    final second = await queue.items('b2');
+    expect(second.single.stagedName, 's0');
+    expect(second.single.id, isNot('s0'));
+  });
+
   test('an_unconfirmed_batch_is_not_adopted', () async {
     await stage(area, 'b1', ['a']);
     await expectLater(area.adopt('b1', queue), throwsStateError);
@@ -94,7 +107,7 @@ void main() {
     // An item row that cannot be written (its id already belongs to another
     // batch) leaves no half batch behind and the manifest stays confirmed.
     await batch(queue, id: 'other');
-    await item(queue, id: 'b', batchId: 'other');
+    await item(queue, id: 'b1:b', batchId: 'other');
     await expectLater(
       area.adopt('b1', queue),
       throwsA(isA<ImportWriteFailed>()),
@@ -107,7 +120,7 @@ void main() {
     await confirmed('b1', ['a', 'b']);
     expect(await area.adopt('b1', queue), isTrue);
     await queue.database.customStatement(
-      "UPDATE import_item SET state = 'done' WHERE id = 'b'",
+      "UPDATE import_item SET state = 'done' WHERE id = 'b1:b'",
     );
 
     world.advance(const Duration(days: 7) - const Duration(minutes: 1));
@@ -115,11 +128,11 @@ void main() {
 
     world.advance(const Duration(minutes: 2));
     expect(await queue.holdUnfinished(world.now), 1);
-    final held = (await queue.item('a'))!;
+    final held = (await queue.item('b1:a'))!;
     expect(held.state, 'held');
     expect(held.reason, 'unfinished');
     // A finished item is not touched, and the sweeper keeps the held file.
-    expect((await queue.item('b'))!.state, 'done');
+    expect((await queue.item('b1:b'))!.state, 'done');
     final report = await area.sweep(batchIdsWithRows: {'b1'});
     expect(report.deleted, isEmpty);
     final dir = (await area.batch('b1'))!.directory;
@@ -182,9 +195,9 @@ void main() {
         );
         expect(await area.adopt('b1', queue), isTrue);
         expect(await theirsArea.adopt('b1', theirsQueue), isTrue);
-        expect([for (final i in await queue.items('b1')) i.id], ['a']);
+        expect([for (final i in await queue.items('b1')) i.stagedName], ['a']);
         expect(
-          [for (final i in await theirsQueue.items('b1')) i.id],
+          [for (final i in await theirsQueue.items('b1')) i.stagedName],
           ['x', 'y'],
         );
       },

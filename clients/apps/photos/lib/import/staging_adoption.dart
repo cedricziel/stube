@@ -142,8 +142,10 @@ extension StagingAdoption on StagingArea {
         confirmedAt: manifest.confirmedAt,
       );
       for (final i in manifest.items) {
+        // Items are numbered per share (`s0`, `s1`): the row id carries the
+        // batch, so a second share's first file is not the first one's.
         await queue.addItem(
-          id: i.id,
+          id: '$batchId:${i.id}',
           batchId: batchId,
           groupId: i.groupId,
           part: i.part,
