@@ -1129,6 +1129,71 @@ void main() {
     expect(server.creates, isEmpty);
   }
 
+  testWidgets('album_name_done_creates', (tester) async {
+    server.emptyAlbums = true;
+    await openAlbums(tester);
+    await tester.tap(find.text('New album'));
+    await idle(tester);
+    expect(
+      tester.widget<EditableText>(find.byType(EditableText)).focusNode.hasFocus,
+      isTrue,
+    );
+    tester.testTextInput.enterText('  Summer  ');
+    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await idle(tester);
+    expect(server.creates.single.body, {'title': 'Summer'});
+    expect(server.additions, isEmpty);
+    expect(find.text('Summer'), findsOneWidget);
+  });
+
+  testWidgets('album_name_done_respects_rename_validation', (tester) async {
+    await editAlbum(tester);
+    for (final name in ['  ', 'Hillside', 'x' * 201, 'Spring']) {
+      expect(server.patches, isEmpty);
+      await tester.enterText(find.byType(TextField), name);
+      await tester.pump();
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await idle(tester);
+    }
+    expect(server.patches.single.body, {'title': 'Spring'});
+    expect(server.patches.single.match, '"3"');
+  });
+
+  testWidgets('album_name_done_denied', (tester) async {
+    await editAlbum(tester);
+    server.renameStatus = 403;
+    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await idle(tester);
+    expect(find.text('problem'), findsOneWidget);
+    expect(server.albumTitle, 'Hillside');
+    expect(find.byType(TextField), findsNothing);
+    expect(find.text('Cancel'), findsOneWidget);
+  });
+
+  testWidgets('album_name_escape_keeps_picker', (tester) async {
+    await startAlbum(tester);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await idle(tester);
+    expect(find.byType(TextField), findsNothing);
+    expect(find.text('Hillside'), findsOneWidget);
+    expect(server.creates, isEmpty);
+    expect(server.additions, isEmpty);
+  });
+
+  testWidgets('album_name_escape_during_create', (tester) async {
+    await startAlbum(tester);
+    server.holdCreate = Completer<void>();
+    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await idle(tester);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await idle(tester);
+    expect(server.creates, hasLength(1));
+    server.holdCreate!.complete();
+    await idle(tester);
+    expect(find.text('Added to Summer'), findsOneWidget);
+    expect(server.additions, hasLength(1));
+  });
+
   testWidgets('empty_album_from_albums', (tester) async {
     await startEmptyAlbum(tester);
     await tester.tap(find.text('Cancel'));
