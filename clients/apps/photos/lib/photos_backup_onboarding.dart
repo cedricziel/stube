@@ -76,7 +76,10 @@ final class PhotosBackupOnboardingPorts {
   final Future<void> Function(BackupOnboardingSubmission submission)
   registerDevice;
 
-  /// Starts the first backup run of the registered device.
+  /// Starts the first backup run of the registered device. It completes when a run has been
+  /// accepted for start, not when it has finished: the flow waits for it to leave setup, so a
+  /// launch failure is thrown for a retry (which registers nothing again), and a long upload must
+  /// not hold the flow. Whoever starts the run owns it and its errors from then on.
   final Future<void> Function(BackupOnboardingSubmission submission)
   startFirstRun;
 }
