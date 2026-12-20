@@ -122,11 +122,17 @@ object IntentReader {
     fun snapshot(intent: Intent): IntentSnapshot? {
         val action = intent.action
         if (action != Intent.ACTION_SEND && action != Intent.ACTION_SEND_MULTIPLE) return null
-        val extras = if (action == Intent.ACTION_SEND) listOfNotNull(streamExtra(intent)) else streamExtras(intent)
-        val clip = intent.clipData?.let { data ->
-            (0 until data.itemCount).map { IntentStream(data.getItemAt(it).uri?.toString(), null) }
-        } ?: emptyList()
-        return IntentSnapshot(action, intent.type, extras.map { IntentStream(it.toString(), null) }, clip)
+        // A sender's extras can be of the wrong type or unreadable: that is a share with nothing in it,
+        // never a crash of this activity.
+        return try {
+            val extras = if (action == Intent.ACTION_SEND) listOfNotNull(streamExtra(intent)) else streamExtras(intent)
+            val clip = intent.clipData?.let { data ->
+                (0 until data.itemCount).map { IntentStream(data.getItemAt(it).uri?.toString(), null) }
+            } ?: emptyList()
+            IntentSnapshot(action, intent.type, extras.map { IntentStream(it.toString(), null) }, clip)
+        } catch (e: RuntimeException) {
+            IntentSnapshot(action, intent.type, emptyList(), emptyList())
+        }
     }
 
     private fun streamExtra(intent: Intent): Uri? =
