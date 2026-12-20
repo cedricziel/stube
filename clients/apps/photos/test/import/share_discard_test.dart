@@ -13,6 +13,7 @@ import 'package:photos/import/staging_area.dart';
 
 import 'foreground_support.dart';
 import 'share_intake_support.dart';
+import 'support.dart' show ada, grace;
 
 void main() {
   late Directory dir;
@@ -85,6 +86,26 @@ void main() {
       expect((out as DiscardRefused).reason, Ineligible.generationChanged);
       expect(batchDir('b1').existsSync(), isTrue);
     });
+
+    test(
+      'refuses a share staged under another epoch or for another account',
+      () async {
+        final share = await h.stage();
+
+        for (final area in [
+          h.rig.stagingWorld.area(ada, epoch: h.rig.area.epoch + 1),
+          h.rig.stagingWorld.area(grace, epoch: h.rig.area.epoch),
+        ]) {
+          final out = await ShareGate(
+            read: h.reader.call,
+            area: area,
+          ).discard(share);
+
+          expect((out as DiscardRefused).reason, Ineligible.stagedMismatch);
+        }
+        expect(batchDir('b1').existsSync(), isTrue);
+      },
+    );
 
     test('says so when there is nothing left to delete', () async {
       final share = await h.stage();

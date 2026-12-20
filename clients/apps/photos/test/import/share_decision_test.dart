@@ -767,6 +767,44 @@ void main() {
       });
     });
 
+    testWidgets('a manifest that cannot be read is shown and Add works once '
+        'it can', (tester) async {
+      await scenario(tester, (e) async {
+        final file = File('${e.batchDir('b1').path}/manifest.json');
+        final good = file.readAsStringSync();
+        file.writeAsStringSync('{');
+        await e.tap(add);
+        await e.settled();
+
+        expect(e.decision.state, DecisionState.ready);
+        expect(e.decision.problem!.retry, isTrue);
+        onlyWords(e.words());
+        expect(await e.rows(), 0);
+
+        file.writeAsStringSync(good);
+        await e.tap(add);
+        await e.settled();
+
+        expect(e.decision.state, DecisionState.added);
+        expect(errors, findsNothing);
+      });
+    });
+
+    testWidgets('a reading of the app that fails at Add deleted the copies and '
+        'offers no retry', (tester) async {
+      await scenario(tester, (e) async {
+        e.h.reader.answer = const SnapshotProblem(Ineligible.unavailable);
+        await e.tap(add);
+        await e.settled();
+
+        expect(e.decision.state, DecisionState.ended);
+        expect(e.decision.problem!.retry, isFalse);
+        expect(e.batchDir('b1').existsSync(), isFalse);
+        expect(tester.widget<ButtonStyleButton>(add).onPressed, isNull);
+        expect(await e.rows(), 0);
+      });
+    });
+
     testWidgets('a share confirmed elsewhere is shown as decided and not '
         'submitted again', (tester) async {
       await scenario(tester, (e) async {
