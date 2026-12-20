@@ -247,6 +247,12 @@ Settings SHALL contain a "Modules" screen listing every enabled module with its 
 - **AND** Hub SHALL ignore further share requests while the sheet is open, stay quiet on cancellation and allow retry after a platform failure
 - **AND** no clipboard operation, browser launch or access grant occurs
 
+#### Scenario: Send a link from a browser-only tab
+
+- **WHEN** a person chooses Copy or Share on an enabled app’s browser landing
+- **THEN** Hub SHALL copy or share only the same canonical app address as Modules, without opening a browser or granting access
+- **AND** both actions SHALL name the app and be absent when its address cannot be linked safely
+
 #### Scenario: Open a running tab from Modules
 
 - **WHEN** a person chooses "Open in Hub" for a running Web or Native module in Settings → Modules

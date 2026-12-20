@@ -199,7 +199,9 @@ If your account has no access to Photos in this household, the page says so and 
 
 ## Open an app in the browser
 
-Choose the app's tab at the bottom of the screen. The page shows the app's icon and name and the server it is on (its name and address), under a large **Open in browser** button. Choose it to open the app in your browser at `https://<your server>/app/<app>`. Hub never puts a sign-in token in that address.
+Choose the app’s tab and check the server name and address. Tap **Open in browser** to visit `https://<your server>/app/<app>`.
+
+To send the address without opening the browser, tap the share icon below the button or use the copy icon to paste it yourself. The link contains no sign-in details. Anyone who follows it needs their own access.
 
 ![A Hub app page with the app's icon, the server and Open in browser](images/general-modules/files-page.png)
 

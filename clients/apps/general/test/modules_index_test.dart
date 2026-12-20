@@ -539,12 +539,52 @@ void main() {
       expect(find.textContaining("couldn't be opened"), findsNothing);
     });
 
+    testWidgets('landing_copies_and_shares_only_the_app_address', (
+      tester,
+    ) async {
+      const channel = MethodChannel('dev.fluttercommunity.plus/share');
+      final messenger = tester.binding.defaultBinaryMessenger;
+      final calls = <MethodCall>[];
+      messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+        if (call.method.startsWith('Clipboard.')) calls.add(call);
+        return null;
+      });
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        calls.add(call);
+        return '';
+      });
+      addTearDown(() {
+        messenger.setMockMethodCallHandler(channel, null);
+        messenger.setMockMethodCallHandler(SystemChannels.platform, null);
+      });
+      await pumpLanding(
+        tester,
+        origin: Uri.parse(
+          'https://user:pass@home.example.org:8443/path?q=secret#fragment',
+        ),
+        launch: (_) async => fail('Address actions must not open the browser'),
+      );
+      expect(calls, isEmpty);
+      await tester.tap(find.byTooltip('Copy Files address'));
+      await tester.pump();
+      const address = 'https://home.example.org:8443/app/files';
+      expect(calls.single.method, 'Clipboard.setData');
+      expect(calls.single.arguments, {'text': address});
+      await tester.tap(find.byTooltip('Share Files address'));
+      await tester.pump();
+      expect(calls, hasLength(2));
+      expect(calls.last.method, 'share');
+      expect((calls.last.arguments as Map)['text'], address);
+    });
+
     testWidgets('landing_offers_no_open_for_an_origin_it_cannot_link', (
       tester,
     ) async {
       await pumpLanding(tester, origin: Uri.parse('ftp://home.example.org'));
 
       expect(find.text('Files'), findsOneWidget);
+      expect(find.byIcon(Icons.copy), findsNothing);
+      expect(find.byIcon(Icons.share), findsNothing);
       expect(find.text('Open in browser'), findsNothing);
     });
 
