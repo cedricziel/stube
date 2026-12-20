@@ -779,6 +779,50 @@ void main() {
     expect(find.text('0 photos'), findsOneWidget);
   });
 
+  for (final (name, denied, leave) in [
+    ('album_removal_keyboard_returns_to_albums', false, false),
+    ('album_removal_denied_focuses_back', true, false),
+    ('album_removal_keeps_moved_focus', false, true),
+  ]) {
+    testWidgets(name, (tester) async {
+      await confirmRemoval(tester);
+      server.holdRemoval = Completer<void>();
+      if (denied) server.removeStatus = 403;
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+      await idle(tester);
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await idle(tester);
+      expect(server.removals, hasLength(1));
+      final pending = FocusManager.instance.primaryFocus;
+      if (leave) {
+        await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+        await idle(tester);
+        expect(FocusManager.instance.primaryFocus, isNot(same(pending)));
+      }
+      final before = FocusManager.instance.primaryFocus;
+      server.holdRemoval!.complete();
+      await idle(tester);
+      expect(find.byType(StubeMediaTile), findsNothing);
+      expect(
+        find.text(denied ? 'problem' : 'Removed from Hillside'),
+        findsOneWidget,
+      );
+      if (leave) {
+        expect(FocusManager.instance.primaryFocus, same(before));
+        return;
+      }
+      expect(
+        Focus.of(tester.element(find.text('Back to Albums'))).hasFocus,
+        isTrue,
+      );
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await idle(tester);
+      expect(find.text('Back to Albums'), findsNothing);
+      expect(find.text('Hillside'), findsOneWidget);
+      expect(server.removals, hasLength(1));
+    });
+  }
+
   testWidgets('remove_from_album_cancel', (tester) async {
     await confirmRemoval(tester);
     await tester.tap(find.text('Cancel'));
