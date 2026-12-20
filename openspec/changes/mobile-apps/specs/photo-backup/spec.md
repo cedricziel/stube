@@ -97,6 +97,11 @@ Backup SHALL skip done, unchanged ledger entries without reading them, SHALL che
 - **WHEN** the token lacks `core:write` and the check answers 403 `urn:stube:problem:forbidden`
 - **THEN** backup pauses with reason `access` and sends no bytes
 
+#### Scenario: Continue stays pending until reconciled
+
+- **WHEN** the person confirms "Continue backup of Anna's iPhone" and the app binds the device to that folder
+- **THEN** the device takes the folder's name, nothing is created or renamed in Files, on a retry too, the setup stays pending and no backup runs until the ledger is reconciled with the folder's files, and a folder that is gone, changed or now shared is chosen again, never recreated or found by its name
+
 ### Requirement: Uploads resume after interruption
 
 Each upload SHALL be created with an empty body, `Upload-Length`, `Stube-Blake3` and an `Idempotency-Key` stored in the ledger before the request, and SHALL be completed by appending from the server's offset. After a network error, a process kill or a 409 with problem type `https://iana.org/assignments/http-problem-types#mismatching-upload-offset`, the app SHALL read the offset with HEAD and continue from it.

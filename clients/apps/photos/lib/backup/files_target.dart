@@ -24,6 +24,9 @@ final _uuid = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
 final _fileId = RegExp('^stube:files:file:($_uuid)\$');
 final _folderId = RegExp('^stube:files:folder:($_uuid)\$');
 
+/// Whether [id] is the global id of a Files folder (`stube:files:folder:<uuid>`).
+bool isFilesFolderId(String id) => _folderId.hasMatch(id);
+
 /// How a change to the device folder ended.
 sealed class DeviceFolderResult {
   const DeviceFolderResult();

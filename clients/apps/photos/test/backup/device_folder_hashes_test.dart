@@ -654,4 +654,62 @@ void main() {
 
     expect(await unknown(chosen(folder)), DeviceFoldersProblem.unavailable);
   });
+
+  group('confirm', () {
+    Future<DeviceFolderConfirmation> confirm(ExistingDeviceFolder folder) =>
+        finder().confirm(folder);
+
+    test('says_the_chosen_folder_holds_up_and_reads_no_file', () async {
+      final folder = device(_anna);
+      server.addFile('IMG_1.jpg', _h1, parent: folder.id);
+
+      final result = await confirm(chosen(folder));
+
+      expect((result as DeviceFolderConfirmed).folder.id, folder.id);
+      expect(server.seen.map((r) => r.method).toSet(), {'GET'});
+      expect(server.seen.where((r) => listsChildren(r, folder)), isEmpty);
+    });
+
+    test('a_name_alone_or_a_replaced_folder_is_changed', () async {
+      final folder = device(_anna);
+      final offered = chosen(folder);
+      server.delete(folder);
+      device(_anna);
+
+      final result = await confirm(offered);
+
+      expect(
+        (result as DeviceFolderUnconfirmed).problem,
+        DeviceFoldersProblem.changed,
+      );
+    });
+
+    test('a_shared_folder_is_shared', () async {
+      final folder = device(_anna);
+      server.grants.add(folder.id);
+
+      final result = await confirm(chosen(folder));
+
+      expect(
+        (result as DeviceFolderUnconfirmed).problem,
+        DeviceFoldersProblem.shared,
+      );
+    });
+
+    test(
+      'a_session_that_ended_is_a_changed_session_and_asks_nothing',
+      () async {
+        final folder = device(_anna);
+        current = false;
+
+        final result = await confirm(chosen(folder));
+
+        expect(
+          (result as DeviceFolderUnconfirmed).problem,
+          DeviceFoldersProblem.sessionChanged,
+        );
+        expect(server.seen, isEmpty);
+      },
+    );
+  });
 }
