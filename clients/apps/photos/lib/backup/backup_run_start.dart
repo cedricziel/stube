@@ -415,6 +415,7 @@ final class BackupRunStart {
                     captured: captured,
                     ledger: ledger,
                     currentHousehold: currentHousehold,
+                    confirmFolder: _finderFor(active).confirm,
                     active: active,
                     recorder: recorder,
                     temporaryToken: temporaryToken,
@@ -464,6 +465,23 @@ final class BackupRunStart {
       rethrow;
     }
   }
+
+  ExistingDeviceFolderFinder _finderFor(bool Function() active) =>
+      ExistingDeviceFolderFinder(
+        files: FilesBackupClient.forSession(
+          session,
+          httpClient: httpClient,
+          isCurrent: active,
+          onAuthenticationFailure: onAuthenticationFailure,
+        ),
+        sharing: SharingClient.forSession(
+          session,
+          httpClient: httpClient,
+          isCurrent: active,
+          onAuthenticationFailure: onAuthenticationFailure,
+        ),
+        isCurrent: active,
+      );
 
   /// Prepares, runs once and releases the ledger, whatever happens. Throws [BackupRunRefused]
   /// before anything is done; the rest is what [ForegroundBackup.run] returns or throws.
