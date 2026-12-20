@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:stube_core/stube_core.dart';
 
 import '../layout/stube_action_page.dart';
+import '../layout/stube_scaffold.dart' show StubeSheet;
 import '../layout/touch_target.dart';
 import '../states/stube_message_block.dart';
 import '../theme/tokens.dart';
@@ -26,6 +27,7 @@ class ServerConnectScreen extends StatefulWidget {
     this.onAdded,
     this.onBack,
     this.holdBack = false,
+    this.showSavedServers = false,
     this.initialAddress = '',
     this.onAddressChanged,
     super.key,
@@ -64,6 +66,9 @@ class ServerConnectScreen extends StatefulWidget {
   /// Whether something that cannot be called off is running on the page, such as a sign-in being
   /// kept: neither the button nor the system's back leaves until it is done.
   final bool holdBack;
+
+  /// Offer the registry's saved origins as editable suggestions.
+  final bool showSavedServers;
 
   /// What the address field starts with, so what was typed survives a trip away and back.
   final String initialAddress;
@@ -183,6 +188,41 @@ class _ServerConnectScreenState extends State<ServerConnectScreen> {
         assertiveness: Assertiveness.assertive,
       ),
     );
+  }
+
+  Future<void> _chooseServer() async {
+    final origins = [
+      for (final server in widget.registry.servers)
+        canonicalOrigin(server.origin).toString(),
+    ];
+    final address = await showModalBottomSheet<String>(
+      context: context,
+      showDragHandle: true,
+      builder: (context) => StubeSheet(
+        title: 'Saved servers',
+        children: [
+          Flexible(
+            child: ListView(
+              shrinkWrap: true,
+              children: [
+                for (final origin in origins)
+                  ListTile(
+                    title: Text(origin),
+                    onTap: () => Navigator.of(context).pop(origin),
+                  ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+    if (!mounted || address == null || _busy) return;
+    _address.value = TextEditingValue(
+      text: address,
+      selection: TextSelection.collapsed(offset: address.length),
+    );
+    setState(() => _error = null);
+    widget.onAddressChanged?.call(address);
   }
 
   void _useAnotherAddress() {
@@ -310,6 +350,11 @@ class _ServerConnectScreenState extends State<ServerConnectScreen> {
             ),
           ),
         ),
+        if (widget.showSavedServers && widget.registry.servers.isNotEmpty)
+          TextButton(
+            onPressed: _busy ? null : _chooseServer,
+            child: const Text('Saved servers'),
+          ),
       ],
     );
   }
