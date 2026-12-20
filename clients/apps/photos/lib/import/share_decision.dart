@@ -80,14 +80,15 @@ enum DecisionOutcome {
 /// route when [state] is [DecisionState.added], [DecisionState.dismissed] or
 /// [DecisionState.ended] (an ended share's [problem] says why, when there is
 /// something to tell), and keeps it open on [DecisionState.ready], where a
-/// [problem] may be showing and Add and Cancel may be tried again. While the
-/// state is [DecisionState.confirming] or [DecisionState.dismissing] a pop of
-/// the route (back, a tap outside) reaches [dismiss] and is only
-/// [DecisionOutcome.busy]: nothing is deleted and the work goes on, so a host
-/// that does not want the route to close meanwhile sets its `PopScope.canPop`
-/// from [busy], and one that lets it close still acts on the terminal state
-/// that follows. Every failure carries a new [ShareProblem.revision], which is
-/// what the sheet compares to free Add and Cancel for another try.
+/// [problem] may be showing and Add and Cancel may be tried again. While
+/// [deciding] (the state is [DecisionState.confirming] or
+/// [DecisionState.dismissing]) a pop of the route (back, a tap outside) reaches
+/// [dismiss] and is only [DecisionOutcome.busy]: nothing is deleted and the work
+/// goes on, so a host that does not want the route to close meanwhile blocks
+/// the pop while [deciding], not while [busy], which is true for Add alone. It
+/// still acts on the terminal state that follows. Every failure carries a new
+/// [ShareProblem.revision], which is what the sheet compares to free Add and
+/// Cancel for another try.
 ///
 /// Nothing here constructs the engine or the gate: they are injected, and
 /// nothing in the shipped app builds a [ShareDecision] yet.
@@ -109,13 +110,24 @@ final class ShareDecision extends ChangeNotifier {
   DecisionState _state = DecisionState.ready;
   ShareProblem? _problem;
   Submission? _submission;
+  Ineligible? _endedFor;
   int _revision = 0;
 
   /// Where the decision is.
   DecisionState get state => _state;
 
-  /// Whether Add is being worked on.
+  /// Whether Add is being worked on (not Cancel's deletion: see [deciding]).
   bool get busy => _state == DecisionState.confirming;
+
+  /// Whether Add or Cancel is being worked on: [busy] for Add and Cancel's own
+  /// deletion alike. A host blocks the route's pop on this, never on [busy].
+  bool get deciding =>
+      _state == DecisionState.confirming || _state == DecisionState.dismissing;
+
+  /// Why the share ended, as the reason and never as words; null until the
+  /// state is [DecisionState.ended]. A host tells the caller this, not
+  /// [problem], whose words are for the sheet.
+  Ineligible? get endedFor => _endedFor;
 
   /// Why the last try did not go through, in words; null when none did.
   ShareProblem? get problem => _problem;
@@ -273,6 +285,7 @@ final class ShareDecision extends ChangeNotifier {
   }
 
   DecisionOutcome _end(Ineligible reason, DecisionOutcome outcome) {
+    _endedFor = reason;
     _move(
       DecisionState.ended,
       problem: _problemOf(_words(reason), retry: false),

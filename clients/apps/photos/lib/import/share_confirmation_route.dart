@@ -1,0 +1,227 @@
+import 'dart:async';
+
+import 'package:material_ui/material_ui.dart';
+
+import 'album_guard.dart' show AlbumList;
+import 'share_decision.dart';
+import 'share_eligibility.dart';
+import 'share_sheet.dart';
+
+/// How the confirmation route of one share ended.
+enum ShareRouteOutcome {
+  /// The share was confirmed.
+  added,
+
+  /// The person cancelled and the unconfirmed copies were deleted.
+  dismissed,
+
+  /// The share could take no decision any more.
+  ended,
+}
+
+/// Why, as a reason and never as words: the caller says what it likes, and no
+/// error text, path or title travels with it.
+enum ShareRouteReason {
+  /// Added, and the adoption followed or is queued.
+  confirmed,
+
+  /// Added, and the adoption did not follow yet (a restart's recovery does it).
+  adoptionWaiting,
+
+  /// The person's Cancel deleted the unconfirmed copies.
+  removed,
+
+  /// The account is not signed in here any more, or its household or
+  /// generation moved.
+  accountChanged,
+
+  /// The share was decided already, elsewhere.
+  alreadyDecided,
+
+  /// The staging is not this share's any more (a newer one took its place).
+  replaced,
+
+  /// Anything else that ended it.
+  notAddable,
+}
+
+/// What a closed confirmation route answers with.
+final class ShareRouteResult {
+  /// The [outcome] and its [reason].
+  const ShareRouteResult(this.outcome, this.reason);
+
+  /// How it ended.
+  final ShareRouteOutcome outcome;
+
+  /// Why.
+  final ShareRouteReason reason;
+
+  @override
+  bool operator ==(Object other) =>
+      other is ShareRouteResult &&
+      other.outcome == outcome &&
+      other.reason == reason;
+
+  @override
+  int get hashCode => Object.hash(outcome, reason);
+
+  @override
+  String toString() => 'ShareRouteResult($outcome, $reason)';
+}
+
+/// The route of the confirmation sheet of ONE staged share (task 4.3g): the
+/// sheet from [ShareDecision.sheet] on a bottom sheet route, owned by a host
+/// that decides when it may close.
+///
+/// All inputs are injected; [context] only gives the route its themes and its
+/// navigator, which the caller pushes it on: `navigator.push(route)` completes
+/// with the [ShareRouteResult], or null when something else removed the route.
+///
+/// Every way to close it (back, a tap outside, a drag, Cancel) is one attempt
+/// at [ShareDecision.dismiss] and no more: the route itself never closes on
+/// one. It closes when [ShareDecision.state] is terminal, exactly once and with
+/// the result that says how. While Add or Cancel is being worked on
+/// ([ShareDecision.deciding]) an attempt does nothing, and a failed Add or
+/// Cancel leaves the route open with its problem showing and both retryable.
+///
+/// A route closes only itself: on top it is popped, covered it is removed from
+/// under the one on top, and one that is gone (removed, disposed) takes no
+/// late answer.
+///
+/// Nothing in the shipped app builds this route yet.
+ModalBottomSheetRoute<ShareRouteResult> shareConfirmationRoute({
+  required BuildContext context,
+  required ShareDecision decision,
+  required List<ShareAccount> accounts,
+  required AlbumList Function(ShareAccount account) albumsFor,
+  required List<ShareItem> items,
+  required bool networkAllowed,
+  List<String> leftOut = const [],
+  ShareIdentity? initial,
+  DateTime Function() now = DateTime.now,
+}) {
+  final navigator = Navigator.of(context);
+  final localizations = MaterialLocalizations.of(context);
+  late final ModalBottomSheetRoute<ShareRouteResult> route;
+  route = ModalBottomSheetRoute<ShareRouteResult>(
+    builder: (_) => _ShareConfirmationHost(
+      decision: decision,
+      route: route,
+      sheet: decision.sheet(
+        accounts: accounts,
+        albumsFor: albumsFor,
+        items: items,
+        leftOut: leftOut,
+        networkAllowed: networkAllowed,
+        initial: initial,
+        now: now,
+      ),
+    ),
+    capturedThemes: InheritedTheme.capture(
+      from: context,
+      to: navigator.context,
+    ),
+    barrierLabel: localizations.scrimLabel,
+    barrierOnTapHint: localizations.scrimOnTapHint(
+      localizations.bottomSheetLabel,
+    ),
+    isScrollControlled: true,
+    useSafeArea: true,
+    settings: const RouteSettings(name: 'photos.share-confirmation'),
+  );
+  return route;
+}
+
+/// The result a terminal [decision] closes its route with; null while open.
+ShareRouteResult? _resultOf(ShareDecision decision) => switch (decision.state) {
+  DecisionState.added => ShareRouteResult(
+    ShareRouteOutcome.added,
+    decision.submission == null
+        ? ShareRouteReason.adoptionWaiting
+        : ShareRouteReason.confirmed,
+  ),
+  DecisionState.dismissed => const ShareRouteResult(
+    ShareRouteOutcome.dismissed,
+    ShareRouteReason.removed,
+  ),
+  DecisionState.ended => ShareRouteResult(
+    ShareRouteOutcome.ended,
+    switch (decision.endedFor) {
+      Ineligible.alreadyDecided => ShareRouteReason.alreadyDecided,
+      Ineligible.stagedMismatch => ShareRouteReason.replaced,
+      Ineligible.signedOut ||
+      Ineligible.householdChanged ||
+      Ineligible.generationChanged ||
+      Ineligible.noAccount ||
+      Ineligible.noHousehold => ShareRouteReason.accountChanged,
+      _ => ShareRouteReason.notAddable,
+    },
+  ),
+  DecisionState.ready ||
+  DecisionState.confirming ||
+  DecisionState.dismissing => null,
+};
+
+// Owns the pop behaviour: the route never pops by itself (canPop is false), so
+// every attempt reaches here, and the sheet's own pop callback (which a latched
+// sheet may never send) is not relied on.
+class _ShareConfirmationHost extends StatefulWidget {
+  const _ShareConfirmationHost({
+    required this.decision,
+    required this.route,
+    required this.sheet,
+  });
+
+  final ShareDecision decision;
+  final ModalBottomSheetRoute<ShareRouteResult> route;
+  final Widget sheet;
+
+  @override
+  State<_ShareConfirmationHost> createState() => _ShareConfirmationHostState();
+}
+
+class _ShareConfirmationHostState extends State<_ShareConfirmationHost> {
+  bool _closed = false;
+
+  @override
+  void initState() {
+    super.initState();
+    widget.decision.addListener(_changed);
+    if (_resultOf(widget.decision) != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _changed());
+    }
+  }
+
+  @override
+  void dispose() {
+    widget.decision.removeListener(_changed);
+    super.dispose();
+  }
+
+  void _changed() {
+    if (_closed || !mounted) return;
+    final result = _resultOf(widget.decision);
+    if (result == null) return;
+    _closed = true;
+    final route = widget.route;
+    final navigator = route.navigator;
+    if (navigator == null || !route.isActive) return;
+    if (route.isCurrent) {
+      navigator.pop(result);
+    } else {
+      navigator.removeRoute(route, result);
+    }
+  }
+
+  void _attempted(bool didPop, Object? result) {
+    if (didPop || _closed || widget.decision.deciding) return;
+    unawaited(widget.decision.dismiss());
+  }
+
+  @override
+  Widget build(BuildContext context) => PopScope<Object?>(
+    canPop: false,
+    onPopInvokedWithResult: _attempted,
+    child: widget.sheet,
+  );
+}
