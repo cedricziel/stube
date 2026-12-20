@@ -10,11 +10,11 @@ Stube has two iOS Flutter apps, but no shared Fastlane setup. Release builds dep
 - Keep routine signing reads in match's read-only mode. Add only missing profiles to the existing match repository, preserve current certificates and profiles, and never run `match nuke`.
 - Document required credentials by name and source. Keep all secret values out of the repository and logs.
 - When Release Please creates a repository release, build both apps with that release version and upload them to TestFlight for internal testing.
-- Let the maintainer start an internal-only Photos TestFlight build by hand from `main`, before the first release exists, through an opt-in input on the signed archives workflow.
+- Let the maintainer start an internal-only Photos or Hub TestFlight build by hand from `main`, before the first release exists, through an opt-in input on the signed archives workflow.
 - Before a Photos TestFlight upload, check that the signed IPA carries the intended application identifier, team and associated domains, and stop otherwise.
 - Keep production App Store submission and external beta review out of the release lane.
 
-The bundle IDs remain `dev.stube.photos` and `dev.stube.general`. Photos' iOS bundle name and on-device display name are `Stube Photos`, because Apple rejects `Photos` as already taken (ITMS-90129); General stays `General`. The App Store Connect listing names are `Stube Photos` and `Stube Personal Cloud`. A website domain is not required for these bundle IDs. App Groups and Keychain Sharing stay out of scope because neither app currently shares its container or Keychain items with the other.
+The bundle IDs remain `dev.stube.photos` and `dev.stube.general`. Photos' iOS bundle name and on-device display name are `Stube Photos`, because Apple rejects `Photos` as already taken (ITMS-90129); General displays as `Stube Hub`. The App Store Connect listing names are `Stube Photos` and `Stube Personal Cloud`. A website domain is not required for these bundle IDs. App Groups and Keychain Sharing stay out of scope because neither app currently shares its container or Keychain items with the other.
 
 No REST endpoints or MCP tools change. Apple code signing and App Store Connect are platform conventions; no RFC, W3C recommendation, or IETF standard fits this tooling change. This change adds no user-facing app behavior, so `.openspec.yaml` sets `skip_specs: true`.
 

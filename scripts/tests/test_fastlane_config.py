@@ -233,13 +233,15 @@ class FastlaneConfigTest(unittest.TestCase):
         manual_archive = {**archive_only, "EVENT": "workflow_dispatch", "REF": "refs/heads/main"}
         self.assertEqual(0, check(**manual_archive).returncode)
         self.assertEqual(0, check(**upload).returncode)
+        self.assertEqual(0, check(**{**upload, "APP": "general"}).returncode)
 
         failing = {
             "version without opt-in": {**archive_only, "RELEASE_VERSION": "0.1.0"},
             "opt-in off main": {**upload, "REF": "refs/heads/ci/fastlane-apps"},
             "opt-in on push": {**upload, "EVENT": "push"},
             "opt-in for both apps": {**upload, "APP": "both"},
-            "opt-in for general": {**upload, "APP": "general"},
+            "unknown app": {**upload, "APP": "unknown"},
+            "missing app": {**upload, "APP": ""},
         }
         for name, env in failing.items():
             with self.subTest(name):
@@ -253,16 +255,18 @@ class FastlaneConfigTest(unittest.TestCase):
                 if version.strip():
                     self.assertNotIn(version.strip(), result.stdout + result.stderr)
 
-    def test_signing_workflow_uploads_only_photos_on_explicit_main_dispatch(self):
+    def test_signing_workflow_uploads_selected_app_on_explicit_main_dispatch(self):
         workflow = SIGNING_WORKFLOW.read_text()
         inputs = workflow.split("      testflight:\n", 1)[1].split("\npermissions:", 1)[0]
-        upload = signing_step("Build and upload the internal Photos TestFlight build")
+        upload = signing_step("Build and upload the selected internal TestFlight build")
         archive = signing_step("Build signed archives")
 
         self.assertIn("type: boolean", inputs.split("version:", 1)[0])
         self.assertIn("default: false", inputs.split("version:", 1)[0])
         self.assertIn("internal TestFlight", inputs)
         self.assertIn("Photos", inputs)
+        self.assertIn("Hub", inputs)
+        self.assertIn("APP: ${{ inputs.app", workflow)
         for condition in (
             "inputs.testflight",
             "github.event_name == 'workflow_dispatch'",
@@ -270,7 +274,7 @@ class FastlaneConfigTest(unittest.TestCase):
         ):
             with self.subTest(condition=condition):
                 self.assertIn(condition, upload.split("working-directory", 1)[0])
-        self.assertIn('fastlane ios testflight version:"$RELEASE_VERSION" app:photos', upload)
+        self.assertIn('fastlane ios testflight version:"$RELEASE_VERSION" app:"$APP"', upload)
         self.assertIn("RELEASE_VERSION: ${{ inputs.version }}", upload)
         self.assertIn("if: ${{ !inputs.testflight }}", archive)
         self.assertIn("timeout-minutes: ${{ inputs.testflight && 120 || 90 }}", workflow)
@@ -282,9 +286,9 @@ class FastlaneConfigTest(unittest.TestCase):
         group = next(
             line for line in concurrency.splitlines() if line.strip().startswith("group:")
         )
-        self.assertRegex(group, r"\$\{\{ inputs\.testflight && 'ios-testflight-photos' \|\|")
+        self.assertIn("inputs.testflight && format('ios-testflight-{0}', inputs.app) ||", group)
         self.assertIn("github.run_id", group.split("||", 1)[1])
-        self.assertEqual(1, workflow.count("ios-testflight-photos"))
+        self.assertEqual(1, workflow.count("ios-testflight-"))
         self.assertIn("cancel-in-progress: false", concurrency)
         self.assertIn("permissions:\n  contents: read", workflow)
         self.assertIn("readonly: true", FASTFILE.read_text())
