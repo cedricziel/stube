@@ -1,29 +1,45 @@
 //! Sandboxed image and video decoder process for the Photos module.
 
+#[cfg(target_os = "linux")]
 use std::collections::{BTreeMap, VecDeque};
+#[cfg(target_os = "linux")]
 use std::convert::TryInto;
 use std::env;
 use std::fs;
-use std::io::{self, Read, Write as _};
+#[cfg(target_os = "linux")]
+use std::io::Read;
+use std::io::{self, Write as _};
+#[cfg(target_os = "linux")]
 use std::os::fd::OwnedFd;
 use std::path::{Path, PathBuf};
+#[cfg(target_os = "linux")]
 use std::process::{Command, Stdio};
 
+// Landlock, seccomp and the linux syscall bindings exist only on Linux.
+#[cfg(target_os = "linux")]
 use landlock::{
     ABI, Access, AccessFs, BitFlags, CompatLevel, Compatible, PathBeneath, PathFd,
     RestrictionStatus, Ruleset, RulesetAttr, RulesetCreatedAttr, RulesetStatus,
 };
+#[cfg(target_os = "linux")]
 use nix::fcntl::{OFlag, open, openat};
+#[cfg(target_os = "linux")]
 use nix::sys::prctl::set_no_new_privs;
+#[cfg(target_os = "linux")]
 use nix::sys::resource::{Resource, setrlimit};
+#[cfg(target_os = "linux")]
 use nix::sys::stat::{Mode, SFlag, fstat};
+#[cfg(target_os = "linux")]
 use nix::unistd::close;
+#[cfg(target_os = "linux")]
 use seccompiler::{
     BpfProgram, SeccompAction, SeccompCmpArgLen, SeccompCmpOp, SeccompCondition, SeccompFilter,
     SeccompRule,
 };
+#[cfg(target_os = "linux")]
 use serde::Deserialize;
 
+#[cfg(target_os = "linux")]
 #[derive(Debug, Deserialize)]
 struct Request {
     executable: PathBuf,
@@ -63,49 +79,61 @@ fn run() -> Result<i32, Box<dyn std::error::Error>> {
         }
         return Ok(0);
     }
-    checkpoint("request-argument-read");
-    let request: Request = serde_json::from_slice(encoded.as_encoded_bytes())?;
-    checkpoint("request-deserialized");
-    validate_request(&request)?;
-    checkpoint("request-validated");
+    // Off-Linux there is no Landlock or seccomp: refuse before touching a runner request,
+    // rather than run an unconfined decoder.
+    #[cfg(not(target_os = "linux"))]
+    return Err("sandbox confinement is unavailable on this platform".into());
 
-    // Drop any non-standard descriptors before restricting filesystem access.
-    close_inherited_descriptors()?;
-    checkpoint("inherited-descriptors-closed");
-    setrlimit(
-        Resource::RLIMIT_AS,
-        request.memory_bytes,
-        request.memory_bytes,
-    )?;
-    setrlimit(
-        Resource::RLIMIT_CPU,
-        request.cpu_seconds,
-        request.cpu_seconds,
-    )?;
-    setrlimit(
-        Resource::RLIMIT_FSIZE,
-        request.output_bytes,
-        request.output_bytes,
-    )?;
-    setrlimit(Resource::RLIMIT_NOFILE, 64, 64)?;
-    checkpoint("resource-limits-set");
-    set_no_new_privs()?;
-    checkpoint("no-new-privileges-set");
-    checkpoint("landlock-start");
-    let landlock = apply_landlock(&request);
-    checkpoint("landlock-returned");
-    if !landlock && !request.allow_weak_sandbox {
-        return Err("Landlock is unavailable or not fully enforced".into());
+    #[cfg(target_os = "linux")]
+    {
+        checkpoint("request-argument-read");
+        let request: Request = serde_json::from_slice(encoded.as_encoded_bytes())?;
+        checkpoint("request-deserialized");
+        validate_request(&request)?;
+        checkpoint("request-validated");
+
+        // Drop any non-standard descriptors before restricting filesystem access.
+        close_inherited_descriptors()?;
+        checkpoint("inherited-descriptors-closed");
+        setrlimit(
+            Resource::RLIMIT_AS,
+            request.memory_bytes,
+            request.memory_bytes,
+        )?;
+        setrlimit(
+            Resource::RLIMIT_CPU,
+            request.cpu_seconds,
+            request.cpu_seconds,
+        )?;
+        setrlimit(
+            Resource::RLIMIT_FSIZE,
+            request.output_bytes,
+            request.output_bytes,
+        )?;
+        setrlimit(Resource::RLIMIT_NOFILE, 64, 64)?;
+        checkpoint("resource-limits-set");
+        set_no_new_privs()?;
+        checkpoint("no-new-privileges-set");
+        checkpoint("landlock-start");
+        let landlock = apply_landlock(&request);
+        checkpoint("landlock-returned");
+        if !landlock && !request.allow_weak_sandbox {
+            return Err("Landlock is unavailable or not fully enforced".into());
+        }
+        install_seccomp()?;
+        checkpoint("seccomp-installed");
+
+        run_decoder(&request)
     }
-    install_seccomp()?;
-    checkpoint("seccomp-installed");
-
-    run_decoder(&request)
 }
 
+// The confinement helpers below exist only on Linux. Off-Linux `run` refuses before reaching them.
+#[cfg(target_os = "linux")]
 const SCRATCH_PRESSURE_EXIT: i32 = 123;
+#[cfg(target_os = "linux")]
 const OUTPUT_LIMIT_EXIT: i32 = 124;
 
+#[cfg(target_os = "linux")]
 fn run_decoder(request: &Request) -> Result<i32, Box<dyn std::error::Error>> {
     let output_dir = request.output_dir.canonicalize()?;
     let output_directory = open(
@@ -194,6 +222,7 @@ fn run_decoder(request: &Request) -> Result<i32, Box<dyn std::error::Error>> {
     )
 }
 
+#[cfg(target_os = "linux")]
 fn scratch_exhausted(error: &(dyn std::error::Error + 'static)) -> bool {
     let errno = error
         .downcast_ref::<io::Error>()
@@ -217,6 +246,7 @@ fn checkpoint(stage: &'static str) {
     let _ = stage;
 }
 
+#[cfg(target_os = "linux")]
 fn sanitize_stderr(stderr: &[u8], truncated: bool, request: &Request) -> String {
     let text = String::from_utf8_lossy(stderr);
     let input = request.input.to_string_lossy();
@@ -245,6 +275,7 @@ fn sanitize_stderr(stderr: &[u8], truncated: bool, request: &Request) -> String 
     sanitized
 }
 
+#[cfg(target_os = "linux")]
 fn read_bounded(mut reader: impl Read, limit: usize) -> io::Result<(Vec<u8>, bool)> {
     let mut output = Vec::with_capacity(limit.min(8192));
     let mut buffer = [0; 8192];
@@ -261,6 +292,7 @@ fn read_bounded(mut reader: impl Read, limit: usize) -> io::Result<(Vec<u8>, boo
     Ok((output, truncated))
 }
 
+#[cfg(target_os = "linux")]
 fn read_bounded_tail(mut reader: impl Read, limit: usize) -> io::Result<(Vec<u8>, bool, bool)> {
     let mut output = VecDeque::with_capacity(limit);
     let mut buffer = [0; 8192];
@@ -297,6 +329,7 @@ fn read_bounded_tail(mut reader: impl Read, limit: usize) -> io::Result<(Vec<u8>
     Ok((output.into_iter().collect(), truncated, storage_full))
 }
 
+#[cfg(target_os = "linux")]
 fn sanitize_arguments(arguments: &[String]) -> String {
     arguments
         .iter()
@@ -314,6 +347,7 @@ fn sanitize_arguments(arguments: &[String]) -> String {
         .collect()
 }
 
+#[cfg(target_os = "linux")]
 fn write_thumbhash(
     output_dir: &OwnedFd,
     image_name: &str,
@@ -340,6 +374,7 @@ fn write_thumbhash(
     Ok(())
 }
 
+#[cfg(target_os = "linux")]
 fn open_regular_at(
     directory: &OwnedFd,
     name: &str,
@@ -371,6 +406,7 @@ fn open_regular_at(
     Ok(bytes)
 }
 
+#[cfg(target_os = "linux")]
 fn validate_request(request: &Request) -> Result<(), Box<dyn std::error::Error>> {
     if request.memory_bytes == 0
         || request.cpu_seconds == 0
@@ -392,6 +428,7 @@ fn validate_request(request: &Request) -> Result<(), Box<dyn std::error::Error>>
     Ok(())
 }
 
+#[cfg(target_os = "linux")]
 fn close_inherited_descriptors() -> Result<(), Box<dyn std::error::Error>> {
     let descriptors = fs::read_dir("/proc/self/fd")?;
     let process_fd_dir = format!("/proc/{}/fd", std::process::id());
@@ -420,6 +457,7 @@ fn close_inherited_descriptors() -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
+#[cfg(target_os = "linux")]
 fn apply_landlock(request: &Request) -> bool {
     // ABI V3 adds LANDLOCK_ACCESS_FS_TRUNCATE. REFER is deliberately not granted:
     // decoders only need to create and replace entries inside their output directory.
@@ -470,6 +508,7 @@ fn apply_landlock(request: &Request) -> bool {
     matches!(result, Ok(status) if status.ruleset == RulesetStatus::FullyEnforced)
 }
 
+#[cfg(target_os = "linux")]
 fn output_access() -> BitFlags<AccessFs> {
     AccessFs::ReadFile
         | AccessFs::ReadDir
@@ -479,6 +518,7 @@ fn output_access() -> BitFlags<AccessFs> {
         | AccessFs::Truncate
 }
 
+#[cfg(target_os = "linux")]
 fn toolchain_access() -> BitFlags<AccessFs> {
     AccessFs::ReadFile | AccessFs::ReadDir
 }
@@ -630,6 +670,7 @@ fn read_elf_u64(bytes: &[u8], offset: usize, big_endian: bool) -> Result<u64, io
     })
 }
 
+#[cfg(target_os = "linux")]
 fn install_seccomp() -> Result<(), Box<dyn std::error::Error>> {
     checkpoint("seccomp-rules-start");
     let mut syscalls = BTreeMap::new();
@@ -661,8 +702,9 @@ fn install_seccomp() -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
+#[cfg(target_os = "linux")]
 fn blocked_syscalls() -> Vec<i64> {
-    let mut blocked = vec![
+    let blocked = vec![
         nix::libc::SYS_kill,
         nix::libc::SYS_tkill,
         nix::libc::SYS_tgkill,
@@ -674,13 +716,12 @@ fn blocked_syscalls() -> Vec<i64> {
         // Keep decoder descendants in the process group that cancellation kills.
         nix::libc::SYS_setsid,
         nix::libc::SYS_setpgid,
+        nix::libc::SYS_pidfd_send_signal,
     ];
-    #[cfg(target_os = "linux")]
-    blocked.push(nix::libc::SYS_pidfd_send_signal);
     blocked
 }
 
-#[cfg(test)]
+#[cfg(all(test, target_os = "linux"))]
 mod tests {
     use std::env;
 
@@ -756,7 +797,6 @@ mod tests {
         Ok(())
     }
 
-    #[cfg(target_os = "linux")]
     #[test]
     fn resolves_the_elf_loader_for_exact_tool_execution() -> Result<(), Box<dyn std::error::Error>>
     {
