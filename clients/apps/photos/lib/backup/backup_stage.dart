@@ -2,6 +2,8 @@ import 'dart:async';
 import 'dart:io';
 
 import 'backup_ledger.dart';
+import 'continue_reconciliation.dart' show ContinueRefusal, ContinueRefused;
+import 'continued_folder.dart';
 import 'library_scan.dart';
 import 'library_source.dart';
 import 'media_store_content.dart';
@@ -36,6 +38,7 @@ final class StageCounts {
   const StageCounts({
     this.staged = 0,
     this.alreadyBackedUp = 0,
+    this.adopted = 0,
     this.skippedStale = 0,
     this.waitingForOriginal = 0,
     this.failed = 0,
@@ -47,6 +50,10 @@ final class StageCounts {
   /// Resources whose fresh hash equals the content their Files link already holds: the link
   /// is kept, the copy removed and nothing is sent.
   final int alreadyBackedUp;
+
+  /// Resources whose content the continued folder holds: linked to its file and `done`, the
+  /// copy removed, nothing sent.
+  final int adopted;
 
   /// Resources whose volume changed version, or went away, while the pass ran: left as they
   /// were for the next scan to find again.
@@ -63,12 +70,14 @@ final class StageCounts {
   StageCounts copy({
     int? staged,
     int? alreadyBackedUp,
+    int? adopted,
     int? skippedStale,
     int? waitingForOriginal,
     int? failed,
   }) => StageCounts(
     staged: staged ?? this.staged,
     alreadyBackedUp: alreadyBackedUp ?? this.alreadyBackedUp,
+    adopted: adopted ?? this.adopted,
     skippedStale: skippedStale ?? this.skippedStale,
     waitingForOriginal: waitingForOriginal ?? this.waitingForOriginal,
     failed: failed ?? this.failed,
@@ -149,6 +158,19 @@ final class StageStopped extends StagePassOutcome {
 /// uploader can take it. It must not throw: an error from it ends the pass like any failure of the
 /// source.
 ///
+/// **Continuing a folder.** With [continued] (mobile-apps 17.2) the device's folder must be
+/// [ContinuedFolder.folderId] ([ContinueRefused] before anything is read otherwise), and a
+/// resource whose fresh hash the folder holds is not handed over: its row becomes `done`,
+/// linked to the folder's file with that hash and size as the evidence, in one guarded ledger
+/// write ([BackupLedger.adoptHashedFile]), and its copy is removed ([StageCounts.adopted]). Every
+/// resource is still read and hashed once, matched or not. A resource that has a Files link of
+/// its own is never asked about (an edit keeps its link and goes the ordinary way), and one whose
+/// row changed meanwhile (scanned again, released, rehashed) is left to the writer that holds it
+/// ([StageCounts.skippedStale]) with nothing sent. A device that no longer has the folder ends the
+/// pass with [ContinueRefused]: the copy is removed, the row released and nothing is sent. A
+/// write that fails is thrown with the copy removed and the row `hashing`, which the next pass
+/// releases and stages again.
+///
 /// Free space is checked by [freeBytes] before and while each copy ([stageResource]); when it
 /// falls short the pass stops with [StageStopReason.waitingForSpace]. Completing [cancel]
 /// is seen before the scan starts, between assets while it reads the library, and between and
@@ -166,6 +188,7 @@ Future<StagePassOutcome> stageBackup({
   required Future<void> Function(StagedBackupItem item) onStaged,
   Future<void> Function(AssetKey key)? onUploading,
   Future<void>? cancel,
+  ContinuedFolder? continued,
 }) async {
   final signal = _CancelSignal(cancel);
   var counts = const StageCounts();
@@ -175,6 +198,9 @@ Future<StagePassOutcome> stageBackup({
   // A cancel that is already complete is seen only after a turn of the event loop.
   if (cancel != null) await Future<void>.delayed(Duration.zero);
   if (signal.cancelled) return stopped(StageStopReason.cancelled);
+  if (continued != null) {
+    await _requireContinuedFolder(ledger, deviceId, continued.folderId);
+  }
   final scan = await scanLibrary(
     source,
     ledger,
@@ -263,6 +289,23 @@ Future<StagePassOutcome> stageBackup({
                   alreadyBackedUp: counts.alreadyBackedUp + 1,
                 );
               case UploadAs(:final name):
+                if (continued != null &&
+                    fresh.fileId == null &&
+                    await _adoptKnown(
+                      ledger,
+                      continued,
+                      key,
+                      fresh,
+                      staged,
+                      name,
+                      onSkipped: () => counts = counts.copy(
+                        skippedStale: counts.skippedStale + 1,
+                      ),
+                      onAdopted: () =>
+                          counts = counts.copy(adopted: counts.adopted + 1),
+                    )) {
+                  break;
+                }
                 try {
                   await onStaged(
                     StagedBackupItem(
@@ -294,6 +337,8 @@ Future<StagePassOutcome> stageBackup({
     Error.throwWithStackTrace(failure.cause, failure.stack);
   } on LedgerException {
     rethrow;
+  } on ContinueRefused {
+    rethrow;
   } on Object catch (cause, stack) {
     Error.throwWithStackTrace(
       LibraryScanFailed(
@@ -307,6 +352,71 @@ Future<StagePassOutcome> stageBackup({
 }
 
 /// Releases a hashed row nobody holds; when even that fails the next pass does it.
+Future<void> _requireContinuedFolder(
+  BackupLedger ledger,
+  String deviceId,
+  String folderId,
+) async {
+  final device = (await ledger.devices())
+      .where((d) => d.id == deviceId)
+      .firstOrNull;
+  if (device == null) {
+    throw const ContinueRefused(ContinueRefusal.unknownDevice);
+  }
+  if (device.rootFolderId != folderId) {
+    throw const ContinueRefused(ContinueRefusal.folderNotBound);
+  }
+}
+
+/// Asks the continued folder about the freshly hashed [staged] and, when it holds the content,
+/// writes the row `done` and removes the copy. Whether the resource is dealt with: false means
+/// the folder does not hold it and the caller hands it over as ever.
+Future<bool> _adoptKnown(
+  BackupLedger ledger,
+  ContinuedFolder continued,
+  AssetKey key,
+  AssetRow fresh,
+  StagedResource staged,
+  String ownName, {
+  required void Function() onAdopted,
+  required void Function() onSkipped,
+}) async {
+  final KnownFile? known;
+  try {
+    known = await continued.knownFile(staged.blake3);
+  } on Object catch (cause, stack) {
+    await staged.discard();
+    await _releaseQuietly(ledger, key);
+    throw _HandoverFailed(cause, stack);
+  }
+  if (known == null) return false;
+  final AdoptOutcome outcome;
+  try {
+    outcome = await ledger.adoptHashedFile(
+      key,
+      folderId: continued.folderId,
+      ifGeneration: fresh.generation!,
+      fileId: known.fileId,
+      fileName: known.name ?? ownName,
+    );
+  } on Object {
+    // The row stays `hashing` with its hash: the next pass releases it and stages it again.
+    await staged.discard();
+    rethrow;
+  }
+  await staged.discard();
+  switch (outcome) {
+    case AdoptOutcome.adopted:
+      onAdopted();
+    case AdoptOutcome.kept:
+      onSkipped();
+    case AdoptOutcome.folderNotBound:
+      await _releaseQuietly(ledger, key);
+      throw const ContinueRefused(ContinueRefusal.folderNotBound);
+  }
+  return true;
+}
+
 Future<void> _releaseQuietly(BackupLedger ledger, AssetKey key) async {
   try {
     await ledger.releaseHash(key);
