@@ -701,6 +701,15 @@ void main() {
     }),
   );
 
+  VoidCallback returnToFilesAction(WidgetTester tester) => tester
+      .widget<IconButton>(
+        find.ancestor(
+          of: find.byTooltip('Return to Files'),
+          matching: find.byType(IconButton),
+        ),
+      )
+      .onPressed!;
+
   Finder tray() => find.byType(StubeProgressTray);
   Finder trayRows() => find.descendant(
     of: find.byType(StubeProgressTray),
@@ -749,6 +758,7 @@ void main() {
 
       // Another household starts with an empty tray; the old page's late reports show nothing.
       await openSettings(tester);
+      final oldAction = returnToFilesAction(tester);
       await tester.tap(find.text('Household'));
       await idle(tester);
       await tester.tap(
@@ -786,8 +796,54 @@ void main() {
       await tester.pump();
       expect(find.text('Uploading 1 file'), findsOneWidget);
       expect(trayRows(), findsOneWidget);
+      await openSettings(tester);
+      oldAction();
+      await idle(tester);
+      expect(find.text('Household'), findsOneWidget);
     },
   );
+
+  testWidgets('upload_shortcut_returns_to_the_same_folder', (tester) async {
+    await open(tester);
+    await mountFiles(tester);
+    final original = page();
+    post('navigate', {'path': '/docs', 'replace': false}, id: 3);
+    post('navigate', {'path': '/docs/2025', 'replace': false}, id: 4);
+    filesProgress(original, 100);
+    await idle(tester);
+    final shortcut = find.byTooltip('Return to Files');
+    expect(shortcut, findsNothing);
+    await tester.tap(inBar('Notes'));
+    await idle(tester);
+    final scripts = original.scripts.length;
+    await tester.tap(shortcut);
+    await idle(tester);
+    expect(opened(), isTrue);
+    expect(shortcut, findsNothing);
+    expect(trayRows(), findsOneWidget);
+    expect(platform.controllers, hasLength(1));
+    expect(original.scripts, hasLength(scripts));
+    await tester.binding.handlePopRoute();
+    await tester.pump();
+    expect(original.scripts.last, contains('"path":"/docs"'));
+  });
+
+  testWidgets('finished_upload_shortcut_cannot_switch_tabs', (tester) async {
+    await open(tester);
+    await mountFiles(tester);
+    final original = page();
+    filesProgress(original, 100);
+    await openSettings(tester);
+    final shortcut = find.byTooltip('Return to Files');
+    final action = returnToFilesAction(tester);
+    filesProgress(original, null, id: 21);
+    await idle(tester);
+    expect(shortcut, findsNothing);
+    action();
+    await idle(tester);
+    expect(opened(), isFalse);
+    expect(find.text('Household'), findsOneWidget);
+  });
 
   testWidgets('a_finished_upload_leaves_the_tray', (tester) async {
     await open(tester);

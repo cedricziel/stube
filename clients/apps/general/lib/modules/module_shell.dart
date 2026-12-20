@@ -314,7 +314,7 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
       _progress?.entries.any((entry) => entry.moduleId == moduleId) ?? false;
 
   /// The tray of the household's running tasks, or nothing while there are none.
-  Widget? _progressTray() {
+  Widget? _progressTray(List<ModuleDestination> modules) {
     final store = _progress;
     if (store == null) return null;
     return ListenableBuilder(
@@ -322,11 +322,31 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
       builder: (context, _) => StubeProgressTray(
         rows: [
           for (final entry in store.entries)
-            StubeProgressRow(
+            Row(
               key: ValueKey((entry.moduleId, entry.taskId)),
-              label: entry.label,
-              done: entry.done,
-              total: entry.total,
+              children: [
+                Expanded(
+                  child: StubeProgressRow(
+                    label: entry.label,
+                    done: entry.done,
+                    total: entry.total,
+                  ),
+                ),
+                for (final module in modules)
+                  if (module.id == entry.moduleId && module.id != _open)
+                    IconButton(
+                      tooltip: 'Return to ${module.name}',
+                      icon: const StubeIcon('chevron-right'),
+                      onPressed: () {
+                        if (!_isCurrentHousehold(store.householdId) ||
+                            _progress != store ||
+                            !store.entries.contains(entry)) {
+                          return;
+                        }
+                        setState(() => _open = module.id);
+                      },
+                    ),
+              ],
             ),
         ],
       ),
@@ -1132,7 +1152,7 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
         destinations: destinations,
         current: current,
         onSelected: (index) => setState(() => _open = ids[index]),
-        aboveNavigation: _progressTray(),
+        aboveNavigation: _progressTray(modules),
       ),
     );
   }
