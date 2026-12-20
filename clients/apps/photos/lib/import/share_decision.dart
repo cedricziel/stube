@@ -110,6 +110,7 @@ final class ShareDecision extends ChangeNotifier {
   DecisionState _state = DecisionState.ready;
   ShareProblem? _problem;
   Submission? _submission;
+  Ineligible? _endedFor;
   int _revision = 0;
 
   /// Where the decision is.
@@ -122,6 +123,11 @@ final class ShareDecision extends ChangeNotifier {
   /// deletion alike. A host blocks the route's pop on this, never on [busy].
   bool get deciding =>
       _state == DecisionState.confirming || _state == DecisionState.dismissing;
+
+  /// Why the share ended, as the reason and never as words; null until the
+  /// state is [DecisionState.ended]. A host tells the caller this, not
+  /// [problem], whose words are for the sheet.
+  Ineligible? get endedFor => _endedFor;
 
   /// Why the last try did not go through, in words; null when none did.
   ShareProblem? get problem => _problem;
@@ -279,6 +285,7 @@ final class ShareDecision extends ChangeNotifier {
   }
 
   DecisionOutcome _end(Ineligible reason, DecisionOutcome outcome) {
+    _endedFor = reason;
     _move(
       DecisionState.ended,
       problem: _problemOf(_words(reason), retry: false),

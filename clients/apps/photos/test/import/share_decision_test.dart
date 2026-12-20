@@ -688,4 +688,50 @@ void main() {
       });
     });
   });
+
+  group('why a share ended', () {
+    testWidgets('a failed Cancel leaves the share open, with no end', (
+      tester,
+    ) async {
+      await scenario(tester, (e) async {
+        e.fails.add('delete');
+        await e.tap(cancel);
+        await e.settled();
+
+        expect(e.decision.state, DecisionState.ready);
+        expect(e.decision.endedFor, isNull);
+      });
+    });
+
+    testWidgets('an ended share says why, as the reason and not as words', (
+      tester,
+    ) async {
+      await scenario(tester, (e) async {
+        await e.io(() => e.h.intake.gate.confirm(e.share));
+        await e.tap(add);
+        await e.settled();
+
+        expect(e.decision.state, DecisionState.ended);
+        expect(e.decision.endedFor, Ineligible.alreadyDecided);
+      });
+    });
+
+    testWidgets('a share whose reading failed at Add ended for that, and a '
+        'share added has no end', (tester) async {
+      await scenario(tester, (e) async {
+        e.h.reader.answer = const SnapshotProblem(Ineligible.unavailable);
+        await e.tap(add);
+        await e.settled();
+
+        expect(e.decision.state, DecisionState.ended);
+        expect(e.decision.endedFor, Ineligible.unavailable);
+      });
+      await scenario(tester, (e) async {
+        await e.tap(add);
+        await e.settled();
+        expect(e.decision.state, DecisionState.added);
+        expect(e.decision.endedFor, isNull);
+      });
+    });
+  });
 }
