@@ -55,14 +55,23 @@ List<List<String>> _chunks(List<String> hashes) => [
     ),
 ];
 
-// Remembers that the run's cancellation completed, so a request that was
-// already answered can still be told it came too late.
+// The run's cancellation as the adapters see it. `fired` is set one microtask
+// after the future completes, with a value or with an error, so a call waits
+// one turn (`settle`) before it trusts it. [signal] is the same future with
+// its error handled, safe to hand on.
 final class _Cancelled {
-  _Cancelled(Future<void>? signal) {
-    signal?.then((_) => fired = true, onError: (Object _) => fired = true);
+  _Cancelled(Future<void>? source) {
+    signal = source?.then<void>(
+      (_) => fired = true,
+      onError: (Object _) => fired = true,
+    );
   }
 
   bool fired = false;
+  Future<void>? signal;
+
+  // A cancellation that was complete before the call is seen after this.
+  static Future<void> settle() => Future<void>.microtask(() {});
 }
 
 /// [LibraryLookup] over `POST /api/photos/v1/assets/lookup`.
@@ -126,20 +135,18 @@ final class HttpLibraryLookup implements LibraryLookup {
     _Cancelled cancelled,
   ) async {
     _check(cancelled);
+    await _Cancelled.settle();
+    // Nothing is awaited between this look and the send.
+    _check(cancelled);
     final payload = utf8.encode(jsonEncode({'blake3': asked}));
     final abort = Completer<void>();
     final timer = Timer(timeout, () {
       if (!abort.isCompleted) abort.complete();
     });
     unawaited(
-      cancel?.then(
-        (_) {
-          if (!abort.isCompleted) abort.complete();
-        },
-        onError: (Object _) {
-          if (!abort.isCompleted) abort.complete();
-        },
-      ),
+      cancelled.signal?.then((_) {
+        if (!abort.isCompleted) abort.complete();
+      }),
     );
     final http.Response response;
     try {
@@ -269,7 +276,13 @@ final class UploaderBlobPresence implements BlobPresence {
     final held = <String>{};
     for (final asked in _chunks(byWire.keys.toList())) {
       _check(cancelled);
-      final result = await uploader.checkPresence(asked, cancel: cancel);
+      await _Cancelled.settle();
+      // Nothing is awaited between this look and the request.
+      _check(cancelled);
+      final result = await uploader.checkPresence(
+        asked,
+        cancel: cancelled.signal,
+      );
       _check(cancelled);
       switch (result) {
         case PresenceFailed(:final failure):

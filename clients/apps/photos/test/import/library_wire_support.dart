@@ -40,6 +40,13 @@ final class LibraryWire {
   /// Every request, in order.
   final List<WireRequest> seen = [];
 
+  /// How many requests reached the transport, counted the moment it is
+  /// called (`seen` is filled only once the body has been read).
+  int dispatched = 0;
+
+  /// The abort trigger each dispatched request carried, in order.
+  final List<Future<void>?> triggers = [];
+
   /// The hashes of each lookup / check request.
   List<List<String>> get lookups => [
     for (final r in seen)
@@ -60,6 +67,8 @@ final class LibraryWire {
   final Map<String, int> _count = {};
 
   late final http.Client client = MockClient.streaming((request, body) async {
+    dispatched++;
+    triggers.add(request is http.Abortable ? request.abortTrigger : null);
     final bytes = await body.toBytes();
     final decoded = jsonDecode(utf8.decode(bytes));
     final r = (
