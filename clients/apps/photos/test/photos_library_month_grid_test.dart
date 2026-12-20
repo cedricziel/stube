@@ -41,12 +41,29 @@ void main() {
       of: find.byType(PhotosLibraryMonthGrid),
       matching: find.byType(Scrollable),
     );
-    final position = tester.state<ScrollableState>(scroll).position;
+    ScrollPosition position() => tester.state<ScrollableState>(scroll).position;
     final top = tester.getTopLeft(scroll).dy;
-    position.jumpTo(1500);
+    // The second day starts at item 12. Leave part of its heading visible.
+    position().jumpTo(tester.getTopLeft(tile(12)).dy - top - 24);
     await tester.pumpAndSettle();
-    position.jumpTo(
-      position.pixels + tester.getTopLeft(tile(39)).dy - top + 20,
+    for (final width in [840.0, 390.0]) {
+      await resize(width);
+      expect(tester.getTopLeft(tile(12)).dy, closeTo(top + 24, 1));
+    }
+
+    // Stop halfway through the gap before the next row.
+    position().jumpTo(
+      position().pixels + tester.getTopLeft(tile(15)).dy - top - 2,
+    );
+    await tester.pumpAndSettle();
+    await resize(560);
+    expect(tester.getTopLeft(tile(15)).dy, closeTo(top + 2, 0.1));
+    await resize(390);
+
+    position().jumpTo(1500);
+    await tester.pumpAndSettle();
+    position().jumpTo(
+      position().pixels + tester.getTopLeft(tile(39)).dy - top + 20,
     );
     await tester.pumpAndSettle();
     for (final width in [560.0, 390.0, 600.0, 800.0, 840.0, 390.0]) {
@@ -55,14 +72,14 @@ void main() {
       expect(tester.getTopLeft(tile(39)).dy, closeTo(top - 20, 1));
     }
 
-    final offset = position.pixels;
+    final offset = position().pixels;
     items.removeAt(39);
     await resize(600);
     expect(
       find.byKey(ValueKey('photos-library-item-${_assetId(39)}')),
       findsNothing,
     );
-    expect(position.pixels, offset);
+    expect(position().pixels, offset);
   });
 
   testWidgets('library_month_reflows_with_content_width', (tester) async {

@@ -105,7 +105,7 @@ class FakeFilesServer {
   }
 
   /// A file of [blake3] named [name] that is already in [parent] (default: the home root).
-  FakeNode addFile(String name, String blake3, {String? parent}) => _add(
+  FakeNode addFile(String name, String? blake3, {String? parent}) => _add(
     kind: 'file',
     name: name,
     parent: parent ?? root.id,

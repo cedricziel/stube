@@ -3,6 +3,7 @@ import 'package:stube_core/stube_core.dart'
         FilesAnswerMalformed,
         FilesBackupClient,
         FilesNode,
+        FilesPathItem,
         SharingAnswerMalformed,
         SharingClient,
         StubeProblem;
@@ -12,6 +13,7 @@ import 'folder_privacy.dart';
 
 const _photosFolder = 'photos';
 const _pageSize = 200;
+final _blake3Hex = RegExp(r'^[0-9a-f]{64}$');
 
 // A listing is read page by page until the server says it is done; this many pages is far more
 // than a household's folders, so a server that never stops is not believed.
@@ -67,12 +69,55 @@ enum DeviceFoldersProblem {
 
   /// `Photos` or a folder above it is shared or has a public link, so nothing below is private.
   shared,
+
+  /// The folder that was chosen is no longer that folder: gone, renamed, moved out of `Photos`,
+  /// or replaced by another folder of the same name. Only for [ExistingDeviceFolderFinder.readHashes].
+  changed,
 }
 
 /// The folders could not be told: not "there are none".
 final class DeviceFoldersUnknown extends ExistingDeviceFolders {
   /// Unknown because of [problem].
   const DeviceFoldersUnknown(this.problem);
+
+  /// What went wrong.
+  final DeviceFoldersProblem problem;
+}
+
+/// What [ExistingDeviceFolderFinder.readHashes] could tell.
+sealed class DeviceFolderHashes {
+  const DeviceFolderHashes();
+}
+
+/// The files of the chosen folder, all pages read.
+final class DeviceFolderHashesRead extends DeviceFolderHashes {
+  /// The [files] of [folder].
+  const DeviceFolderHashesRead(
+    this.folder,
+    this.files, {
+    required this.withoutHash,
+    required this.duplicates,
+  });
+
+  /// The folder that was read, as it was chosen.
+  final ExistingDeviceFolder folder;
+
+  /// The BLAKE3 of each file (64 lowercase hex characters) to the file's Files global id. When
+  /// several files hold the same content the first one in Files' listing order (by name) is
+  /// named, the same file whatever the page size.
+  final Map<String, String> files;
+
+  /// Files with no hash to match (an external or unavailable file): never matched.
+  final int withoutHash;
+
+  /// Files whose content is already named by an earlier file in [files].
+  final int duplicates;
+}
+
+/// The files could not be read: not "the folder holds none", and never a partial map.
+final class DeviceFolderHashesUnknown extends DeviceFolderHashes {
+  /// Unknown because of [problem].
+  const DeviceFolderHashesUnknown(this.problem);
 
   /// What went wrong.
   final DeviceFoldersProblem problem;
@@ -111,15 +156,37 @@ final class ExistingDeviceFolderFinder {
   final FolderPrivacy _privacy;
 
   /// Reads the folders now.
-  Future<ExistingDeviceFolders> find() async {
-    if (!isCurrent()) {
-      return const DeviceFoldersUnknown(DeviceFoldersProblem.sessionChanged);
-    }
+  Future<ExistingDeviceFolders> find() => _run(_read, DeviceFoldersUnknown.new);
+
+  /// The files of the folder [chosen], with their BLAKE3 and Files ids: the read-only half of
+  /// "Continue backup of `<device>`", for the ledger to mark matching local assets done later.
+  ///
+  /// [chosen] is what [find] offered and the person selected, so the folder is selected by its
+  /// **id**. That is what separates it from adopting a folder by name, which stays forbidden:
+  /// nothing here looks a folder up by name, and a name alone (or an id that was never offered)
+  /// selects nothing. Before any file is read the folder is checked again, now: it is still a
+  /// direct subfolder of `Photos`, the one directly in the home root of this account, with the
+  /// same id and the same name (else [DeviceFoldersProblem.changed]), and it is private up to the
+  /// home root ([FolderPrivacy]; a share or public link is [DeviceFoldersProblem.shared]). Then
+  /// every page of its files is read. Anything that cannot be completed, or does not hold up, or
+  /// a session that is no longer [isCurrent], is [DeviceFolderHashesUnknown] and no map at all:
+  /// a hash is never reported missing because a page was not read.
+  ///
+  /// It does not bind, register, create or write anything. Binding is a later step that checks
+  /// privacy again when it binds and when a run starts.
+  Future<DeviceFolderHashes> readHashes(ExistingDeviceFolder chosen) =>
+      _run(() => _readHashes(chosen), DeviceFolderHashesUnknown.new);
+
+  Future<T> _run<T>(
+    Future<T> Function() read,
+    T Function(DeviceFoldersProblem problem) unknown,
+  ) async {
+    if (!isCurrent()) return unknown(DeviceFoldersProblem.sessionChanged);
     _privacy.forgetHome();
     try {
-      return await _read();
+      return await read();
     } on Object catch (error) {
-      return DeviceFoldersUnknown(_problemOf(error));
+      return unknown(_problemOf(error));
     }
   }
 
@@ -133,6 +200,7 @@ final class ExistingDeviceFolderFinder {
       FilesAnswerMalformed() ||
       SharingAnswerMalformed() ||
       _Unverified() => DeviceFoldersProblem.unverified,
+      _Changed() => DeviceFoldersProblem.changed,
       StubeProblem(:final status) when status >= 400 && status < 500 =>
         DeviceFoldersProblem.unverified,
       _ => DeviceFoldersProblem.unavailable,
@@ -174,6 +242,74 @@ final class ExistingDeviceFolderFinder {
     return DeviceFoldersFound(List.unmodifiable(offered), withheld: withheld);
   }
 
+  Future<DeviceFolderHashesRead> _readHashes(
+    ExistingDeviceFolder chosen,
+  ) async {
+    final home = await _privacy.homeRoot();
+    _stillCurrent();
+    final photos = await _photos(home);
+    if (photos == null) throw const _Changed();
+    final stillThere = (await _children(photos)).any(
+      (node) =>
+          node.kind == 'folder' &&
+          node.id == chosen.id &&
+          node.name == chosen.name,
+    );
+    if (!stillThere) throw const _Changed();
+    // The chain that is checked private is the chain the folder lies on: home, that `Photos`,
+    // the chosen folder under its name. A move or rename since the listing shows here, before
+    // any file is read.
+    final List<FilesPathItem> path;
+    try {
+      path = (await _privacy.require(chosen.id)).items;
+    } on FolderNotPrivate catch (refused) {
+      // The folder was listed a moment ago: if its path says it is gone, it changed.
+      if (refused.reason == 'backup-folder-deleted') throw const _Changed();
+      rethrow;
+    }
+    _stillCurrent();
+    final shape = [for (final step in path) step.id];
+    if (shape.length != 3 ||
+        shape[0] != home ||
+        shape[1] != photos ||
+        shape[2] != chosen.id ||
+        path.last.name != chosen.name) {
+      throw const _Changed();
+    }
+
+    // The files go straight into the map, page by page: a household's library is not bounded
+    // by a page cutoff, and nothing is kept of a page but what it adds. A failure anywhere ends
+    // in no map at all.
+    final byHash = <String, String>{};
+    var withoutHash = 0;
+    var duplicates = 0;
+    try {
+      await _eachChild(chosen.id, (node) {
+        if (node.kind != 'file') return;
+        final hash = node.blake3;
+        if (hash == null) {
+          withoutHash++;
+        } else if (!_blake3Hex.hasMatch(hash)) {
+          throw const _Unverified();
+        } else if (byHash.containsKey(hash)) {
+          duplicates++;
+        } else {
+          byHash[hash] = node.id;
+        }
+      });
+    } on StubeProblem catch (problem) {
+      // Not found, on any page: the folder is gone since it was listed.
+      if (problem.status == 404) throw const _Changed();
+      rethrow;
+    }
+    return DeviceFolderHashesRead(
+      chosen,
+      Map.unmodifiable(byHash),
+      withoutHash: withoutHash,
+      duplicates: duplicates,
+    );
+  }
+
   /// The id of the folder `Photos` directly in [home], matched by name as Files does (folded),
   /// or null when the home folder holds none.
   Future<String?> _photos(String home) async {
@@ -185,13 +321,29 @@ final class ExistingDeviceFolderFinder {
     return null;
   }
 
-  /// Every child of [folder], all pages, each saying it is a child of [folder] and none twice.
+  /// Every child of [folder], all pages, for the listings of folders a household holds few of
+  /// (the home folder, `Photos`): kept, each saying it is a child of [folder] and none twice, and
+  /// bounded in pages so that a server that never stops is not believed.
   Future<List<FilesNode>> _children(String folder) async {
     final all = <FilesNode>[];
+    await _eachChild(folder, all.add, maxPages: _maxPages);
+    return all;
+  }
+
+  /// Hands every child of [folder] to [visit] page by page, without keeping the pages: each says
+  /// it is a child of [folder], none comes twice, and the cursors only move forward (a cursor
+  /// that returns, or a next cursor equal to the one just used, ends in [_Unverified]). It stops
+  /// only at the page whose `next_cursor` is an explicit null, with no limit on how many pages
+  /// that takes unless [maxPages] says so; the session is checked after every page.
+  Future<void> _eachChild(
+    String folder,
+    void Function(FilesNode node) visit, {
+    int? maxPages,
+  }) async {
     final seen = <String>{};
     final cursors = <String>{};
     String? cursor;
-    for (var page = 0; page < _maxPages; page++) {
+    for (var page = 0; maxPages == null || page < maxPages; page++) {
       final listed = await files.listChildren(
         folder,
         cursor: cursor,
@@ -202,10 +354,10 @@ final class ExistingDeviceFolderFinder {
         if (node.parent != folder || !seen.add(node.id)) {
           throw const _Unverified();
         }
-        all.add(node);
+        visit(node);
       }
       cursor = listed.nextCursor;
-      if (cursor == null) return all;
+      if (cursor == null) return;
       if (!cursors.add(cursor)) throw const _Unverified();
     }
     throw const _Unverified();
@@ -214,6 +366,11 @@ final class ExistingDeviceFolderFinder {
   void _stillCurrent() {
     if (!isCurrent()) throw const _Unverified();
   }
+}
+
+/// The chosen folder is not the chosen folder any more.
+final class _Changed implements Exception {
+  const _Changed();
 }
 
 /// An answer that does not hold up; also thrown to stop reading when the session ended, which
