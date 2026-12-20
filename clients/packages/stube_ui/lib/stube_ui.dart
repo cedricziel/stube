@@ -7,6 +7,7 @@ export 'src/account/server_switch_dialog.dart';
 export 'src/account/sign_in_panel.dart';
 export 'src/account/sign_in_step.dart';
 export 'src/layout/stube_action_page.dart';
+export 'src/layout/stube_filter_field.dart';
 export 'src/layout/stube_progress_row.dart';
 export 'src/layout/stube_progress_tray.dart';
 export 'src/layout/stube_scaffold.dart';

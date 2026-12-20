@@ -61,13 +61,63 @@ Finder _openButton(String module) =>
     find.bySemanticsLabel('Open $module in browser');
 
 void main() {
+  testWidgets('filter_modules_by_name_or_id_and_clear', (tester) async {
+    await _pump(
+      tester,
+      modules: [
+        _module('music', name: 'Records'),
+        _module('files', name: 'Files'),
+        _module('musicbox', enabled: false),
+      ],
+      launch: (_) async => fail('Filtering opened a browser'),
+    );
+    final field = find.byType(TextField);
+    await tester.enterText(field, '  COrD ');
+    await tester.pump();
+    expect(find.text('Records'), findsOneWidget);
+    expect(find.byTooltip('Copy Files address'), findsNothing);
+    await tester.enterText(field, 'MUSIC');
+    await tester.pump();
+    expect(find.byTooltip('Copy Records address'), findsOneWidget);
+    expect(find.text('musicbox'), findsNothing);
+    await tester.tap(find.byTooltip('Clear module filter'));
+    await tester.pump();
+    expect(find.text('Files'), findsOneWidget);
+    expect(find.text('Records'), findsOneWidget);
+  });
+
+  testWidgets('filter_modules_tracks_refresh_and_escape', (tester) async {
+    final files = _module('files', name: 'Files');
+    await _pump(
+      tester,
+      modules: [
+        files,
+        _module('music', name: 'Music'),
+      ],
+    );
+    await tester.enterText(find.byType(TextField), 'music');
+    await tester.pump();
+    await _pump(tester, modules: [files]);
+    expect(find.text('No matching modules'), findsOneWidget);
+    expect(find.byTooltip('Share Music address'), findsNothing);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pump();
+    expect(find.text('Files'), findsOneWidget);
+    expect(find.text('No matching modules'), findsNothing);
+  });
+
   testWidgets('share_app_address_once_and_retry_after_refusal', (tester) async {
     const channel = MethodChannel('dev.fluttercommunity.plus/share');
+    var mounting = true;
     final messenger = tester.binding.defaultBinaryMessenger;
     final calls = <MethodCall>[];
     final result = Completer<String>();
     final clipboard = <String>[];
     messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+      // Flutter checks paste availability when the filter mounts.
+      if (mounting && call.method == 'Clipboard.hasStrings') {
+        return {'value': false};
+      }
       if (call.method.startsWith('Clipboard.')) clipboard.add(call.method);
       return null;
     });
@@ -91,6 +141,7 @@ void main() {
       ],
       launch: (_) async => fail('Share must not open the browser'),
     );
+    mounting = false;
     final share = find.byTooltip('Share Music address');
     final rect = tester.getRect(
       find.ancestor(of: share, matching: find.byType(IconButton)),
@@ -123,8 +174,13 @@ void main() {
     tester,
   ) async {
     final calls = <MethodCall>[];
+    var mounting = true;
     final messenger = tester.binding.defaultBinaryMessenger;
     messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+      // Flutter checks paste availability when the filter mounts.
+      if (mounting && call.method == 'Clipboard.hasStrings') {
+        return {'value': false};
+      }
       if (call.method.startsWith('Clipboard.')) {
         calls.add(call);
         if (calls.length == 1) throw PlatformException(code: 'denied');
@@ -145,6 +201,7 @@ void main() {
       ],
       launch: (_) async => fail('Copy must not open the browser'),
     );
+    mounting = false;
     expect(calls, isEmpty);
     final copy = find.byTooltip('Copy Music address');
     await tester.tap(copy);

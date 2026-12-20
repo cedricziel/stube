@@ -428,6 +428,14 @@ class ModulesIndex extends StatefulWidget {
 }
 
 class _ModulesIndexState extends State<ModulesIndex> with AddressSharing {
+  final _filter = TextEditingController();
+
+  @override
+  void dispose() {
+    _filter.dispose();
+    super.dispose();
+  }
+
   Widget _shareAction(Uri url, ModuleItem module) => Column(
     mainAxisSize: MainAxisSize.min,
     children: [
@@ -455,9 +463,36 @@ class _ModulesIndexState extends State<ModulesIndex> with AddressSharing {
         icon: 'grid',
       );
     }
+    final query = _filter.text.trim().toLowerCase();
+    final matches = rows
+        .where(
+          (module) =>
+              ModuleBrowserRow.nameOf(module).toLowerCase().contains(query) ||
+              module.id.toLowerCase().contains(query),
+        )
+        .toList();
+    final tokens = Theme.of(context).extension<StubeTokens>()!;
     return ListView(
       children: <Widget>[
-        for (final module in rows)
+        if (rows.length > 1 || _filter.text.isNotEmpty)
+          Padding(
+            padding: EdgeInsets.all(tokens.space4),
+            child: StubeFilterField(
+              controller: _filter,
+              label: 'Filter modules',
+              clearTooltip: 'Clear module filter',
+              onChanged: () => setState(() {}),
+            ),
+          ),
+        if (matches.isEmpty)
+          Padding(
+            padding: EdgeInsets.all(tokens.space4),
+            child: Semantics(
+              liveRegion: true,
+              child: const Text('No matching modules'),
+            ),
+          ),
+        for (final module in matches)
           ModuleBrowserRow(
             key: ValueKey<String>(module.id),
             module: module,
