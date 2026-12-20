@@ -797,6 +797,12 @@ final class BackupRegistrar {
         );
       }
       requireActive();
+      // The last await is behind us: the folder is looked at once more, exactly as it was
+      // chosen, immediately before the device is bound or the preparation is reported. A folder
+      // that moved, was replaced or renamed, or was shared during the checks above binds nothing
+      // and reports no success, and a session that ended while it was looked at is the answer.
+      await _confirmFolder(folder, requireActive);
+      requireActive();
       var resumed = earlier != null;
       if (held.isEmpty) {
         final opened = ledger;

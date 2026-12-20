@@ -560,6 +560,175 @@ void main() {
     });
   });
 
+  group('a folder that changes while the household is read for the bind', () {
+    // The second read of the household is the last await before the bind: it is held, the
+    // folder is changed behind it, and only then is it released.
+    late Completer<void> reached;
+    late Completer<void> release;
+
+    Future<BackupRegistrationFailure> heldWhile(
+      void Function() change,
+      ExistingDeviceFolder folder,
+    ) async {
+      reached = Completer<void>();
+      release = Completer<void>();
+      var asked = 0;
+      final attempt = failureOf(
+        () => registrar(
+          currentHousehold: () async {
+            if (++asked == 2) {
+              reached.complete();
+              await release.future;
+            }
+            return household;
+          },
+        ).prepareContinue(continuing(folder)),
+      );
+      await reached.future;
+      change();
+      release.complete();
+      return attempt;
+    }
+
+    void expectNothingBoundOrMade() {
+      expectFilesUntouched(reason: 'never created, never renamed');
+    }
+
+    final changes =
+        <(String, void Function(FakeNode), BackupRegistrationProblem)>[
+          (
+            'renamed',
+            (f) => f.name = 'Renamed',
+            BackupRegistrationProblem.continueFolderChanged,
+          ),
+          (
+            'moved_out_of_photos',
+            (f) => f.parent = files
+                .addFolder('Elsewhere', parent: files.root.id)
+                .id,
+            BackupRegistrationProblem.continueFolderChanged,
+          ),
+          (
+            'deleted',
+            (f) => files.delete(f),
+            BackupRegistrationProblem.continueFolderChanged,
+          ),
+          (
+            'shared',
+            (f) => files.grants.add(f.id),
+            BackupRegistrationProblem.folderBlocked,
+          ),
+          (
+            'made_public',
+            (f) => files.publicLinks.add(f.id),
+            BackupRegistrationProblem.folderBlocked,
+          ),
+          (
+            'photos_shared',
+            (f) => files.grants.add(photos().id),
+            BackupRegistrationProblem.folderBlocked,
+          ),
+        ];
+
+    for (final (label, change, problem) in changes) {
+      test('${label}_binds_nothing_and_a_retry_is_safe', () async {
+        final folder = device(_anna);
+        final offered = chosen(folder);
+
+        final failure = await heldWhile(() => change(folder), offered);
+
+        expect(failure.problem, problem);
+        expect(await devicesOnDisk(), isEmpty, reason: 'no row was bound');
+        expect(recordJson()['state'], 'pending');
+        expectNothingBoundOrMade();
+      });
+
+      test('${label}_while_resuming_returns_no_success', () async {
+        final folder = device(_anna);
+        final offered = chosen(folder);
+        await registrar().prepareContinue(continuing(offered));
+
+        final failure = await heldWhile(() => change(folder), offered);
+
+        expect(failure.problem, problem);
+        expect((await devicesOnDisk()).single.rootFolderId, folder.id);
+        expect(recordJson()['state'], 'pending');
+        expectNothingBoundOrMade();
+      });
+    }
+
+    test('a_replaced_folder_of_the_same_name_binds_nothing', () async {
+      final folder = device(_anna);
+      final offered = chosen(folder);
+
+      final failure = await heldWhile(() {
+        files.delete(folder);
+        device(_anna);
+      }, offered);
+
+      expect(failure.problem, BackupRegistrationProblem.continueFolderChanged);
+      expect(await devicesOnDisk(), isEmpty);
+      expectNothingBoundOrMade();
+    });
+
+    test('an_unchanged_folder_is_bound_after_the_wait', () async {
+      final folder = device(_anna);
+      reached = Completer<void>();
+      release = Completer<void>();
+      var asked = 0;
+      final attempt = registrar(
+        currentHousehold: () async {
+          if (++asked == 2) {
+            reached.complete();
+            await release.future;
+          }
+          return household;
+        },
+      ).prepareContinue(continuing(chosen(folder)));
+      await reached.future;
+      release.complete();
+
+      expect((await attempt).folder.id, folder.id);
+      expect((await devicesOnDisk()).single.rootFolderId, folder.id);
+    });
+
+    test('a_pending_retry_binds_once_the_folder_holds_again', () async {
+      final folder = device(_anna);
+      final offered = chosen(folder);
+      await heldWhile(() => files.grants.add(folder.id), offered);
+      files.grants.remove(folder.id);
+
+      final done = await registrar().prepareContinue(continuing(offered));
+
+      expect(done.resumed, isTrue);
+      expect(done.deviceId, 'dev-1');
+      expect((await devicesOnDisk()).single.rootFolderId, folder.id);
+      expectNothingBoundOrMade();
+    });
+
+    test('a_session_that_ends_during_the_last_check_binds_nothing', () async {
+      final folder = device(_anna);
+      var lastCheck = false;
+      files.before = (r) async {
+        if (lastCheck && listsChildren(r, photos())) current = false;
+      };
+      var asked = 0;
+
+      final failure = await failureOf(
+        () => registrar(
+          currentHousehold: () async {
+            if (++asked == 2) lastCheck = true;
+            return household;
+          },
+        ).prepareContinue(continuing(chosen(folder))),
+      );
+
+      expect(failure.problem, BackupRegistrationProblem.sessionEnded);
+      expect(await devicesOnDisk(), isEmpty);
+      expectNothingBoundOrMade();
+    });
+  });
+
   group('an interrupted Continue', () {
     test(
       'a_ledger_that_fails_to_write_the_device_leaves_a_pending_setup',
