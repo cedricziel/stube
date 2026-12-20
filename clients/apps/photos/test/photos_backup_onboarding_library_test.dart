@@ -15,117 +15,10 @@ import 'package:photos/photos_backup_onboarding_library.dart';
 import 'package:photos/photos_backup_setup_form.dart';
 import 'package:stube_ui/stube_ui.dart';
 
+import 'support/onboarding_library_fakes.dart';
+
 const _alex = AccountScope(server: 'https://home.example', account: 'alex');
 const _bea = AccountScope(server: 'https://second.example', account: 'bea');
-
-/// A library the test holds: access can be gated, the enumeration can wait before an asset,
-/// and every call is counted. Nothing here reads content.
-final class _Library implements LibrarySource {
-  _Library(this.items);
-
-  List<LibraryAsset> items;
-  LibraryAccess level = LibraryAccess.full;
-  Completer<void>? accessGate;
-  Completer<void>? enumerationGate;
-  int gateBefore = 0;
-  Object? failure;
-  int failAfter = 0;
-  int accessReads = 0;
-  int enumerations = 0;
-  int active = 0;
-  int mostActive = 0;
-  int yielded = 0;
-  int opens = 0;
-
-  @override
-  Future<LibraryAccess> access() async {
-    accessReads++;
-    final gate = accessGate;
-    if (gate != null) await gate.future;
-    return level;
-  }
-
-  @override
-  Stream<LibraryAsset> assets() async* {
-    enumerations++;
-    active++;
-    if (active > mostActive) mostActive = active;
-    try {
-      for (var i = 0; i < items.length; i++) {
-        if (failure != null && i >= failAfter) throw failure!;
-        final gate = enumerationGate;
-        if (gate != null && i == gateBefore) await gate.future;
-        yield items[i];
-        yielded++;
-      }
-    } finally {
-      active--;
-    }
-  }
-
-  @override
-  Stream<List<int>> open(String localId, String resource) {
-    opens++;
-    return const Stream.empty();
-  }
-}
-
-final class _Requester implements BackupAccessRequester {
-  _Requester(this.onRequest);
-  final void Function() onRequest;
-  int requests = 0;
-  Completer<void>? gate;
-
-  @override
-  Future<void> request() async {
-    requests++;
-    final held = gate;
-    if (held != null) await held.future;
-    onRequest();
-  }
-}
-
-final class _Location implements MediaLocationReader {
-  bool held = true;
-  int reads = 0;
-
-  @override
-  Future<bool> granted() async {
-    reads++;
-    return held;
-  }
-}
-
-final class _Settings implements AppSettingsOpener {
-  int opened = 0;
-  Completer<void>? gate;
-  Object? failure;
-
-  @override
-  Future<void> open() async {
-    opened++;
-    final held = gate;
-    if (held != null) await held.future;
-    if (failure case final f?) throw f;
-  }
-}
-
-LibraryAsset _photo(String id, DateTime? takenAt, {DateTime? modifiedAt}) =>
-    LibraryAsset(
-      localId: id,
-      kind: LibraryKind.photo,
-      originalName: '$id.jpg',
-      modifiedAt: modifiedAt ?? DateTime.utc(2026, 1, 1),
-      takenAt: takenAt,
-    );
-
-LibraryAsset _video(String id, DateTime? takenAt) => LibraryAsset(
-  localId: id,
-  kind: LibraryKind.video,
-  originalName: '$id.mp4',
-  modifiedAt: DateTime.utc(2026, 1, 1),
-  takenAt: takenAt,
-);
 
 BackupSetupCountRequest _ask(
   AccountScope scope, {
@@ -135,25 +28,25 @@ BackupSetupCountRequest _ask(
     BackupSetupCountRequest(scope: scope, since: since, includeVideos: videos);
 
 void main() {
-  late _Library library;
-  late _Location location;
-  late _Requester requester;
-  late _Settings settings;
+  late HeldLibrary library;
+  late HeldLocation location;
+  late HeldRequester requester;
+  late HeldSettings settings;
   late AccountScope? signedIn;
   late PhotosBackupOnboardingLibrary adapter;
   final day = DateTime.utc(2026, 12, 19);
 
   setUp(() {
-    library = _Library([
-      _photo('a', day.add(const Duration(hours: 12))),
-      _video('b', day.add(const Duration(hours: 1))),
-      _photo('c', day.subtract(const Duration(seconds: 1))),
-      _video('d', day.subtract(const Duration(days: 3))),
-      _photo('e', null, modifiedAt: day.subtract(const Duration(days: 9))),
+    library = HeldLibrary([
+      photoAsset('a', day.add(const Duration(hours: 12))),
+      videoAsset('b', day.add(const Duration(hours: 1))),
+      photoAsset('c', day.subtract(const Duration(seconds: 1))),
+      videoAsset('d', day.subtract(const Duration(days: 3))),
+      photoAsset('e', null, modifiedAt: day.subtract(const Duration(days: 9))),
     ]);
-    location = _Location();
-    requester = _Requester(() {});
-    settings = _Settings();
+    location = HeldLocation();
+    requester = HeldRequester(() {});
+    settings = HeldSettings();
     signedIn = _alex;
     adapter = PhotosBackupOnboardingLibrary(
       access: BackupAccessFlow(
@@ -250,7 +143,7 @@ void main() {
     setUp(() {
       library.level = LibraryAccess.notDetermined;
       location.held = false;
-      requester = _Requester(() {
+      requester = HeldRequester(() {
         library.level = LibraryAccess.limited;
         location.held = true;
       });
@@ -348,8 +241,8 @@ void main() {
     test('an item taken at the very start of the day is in, a millisecond '
         'before is out', () async {
       library.items = [
-        _photo('x', day),
-        _photo('y', day.subtract(const Duration(milliseconds: 1))),
+        photoAsset('x', day),
+        photoAsset('y', day.subtract(const Duration(milliseconds: 1))),
       ];
 
       expect(await adapter.countItems(_ask(_alex, since: day)), 1);
@@ -594,7 +487,7 @@ void main() {
       () async {
         library.items = [
           for (var i = 0; i < 50; i++)
-            _photo('p$i', day.add(Duration(minutes: i))),
+            photoAsset('p$i', day.add(Duration(minutes: i))),
         ];
         library.enumerationGate = Completer<void>();
         library.gateBefore = 3;
@@ -765,7 +658,7 @@ void main() {
         tester.view.devicePixelRatio = 1;
         addTearDown(tester.view.reset);
         library.level = LibraryAccess.notDetermined;
-        requester = _Requester(() => library.level = LibraryAccess.full);
+        requester = HeldRequester(() => library.level = LibraryAccess.full);
         adapter = PhotosBackupOnboardingLibrary(
           access: BackupAccessFlow(
             source: library,
@@ -820,7 +713,7 @@ void main() {
   });
 }
 
-final List<LibraryAsset> _more = [_photo('new', DateTime.utc(2027, 1, 1))];
+final List<LibraryAsset> _more = [photoAsset('new', DateTime.utc(2027, 1, 1))];
 
 final class _FailingAccess implements LibrarySource {
   @override
