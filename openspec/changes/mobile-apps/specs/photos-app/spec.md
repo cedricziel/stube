@@ -409,6 +409,11 @@ The app SHALL search the household's photos through the core search endpoint res
 - **WHEN** the person searches "beach"
 - **THEN** the results contain visible photos whose indexed text matches the lexical query, and none the person cannot view
 
+#### Scenario: Escape returns to search results
+
+- **WHEN** a person presses Escape in a search preview in Photos or Hub
+- **THEN** the preview closes like Back without repeating the search, and focus returns to the source tile or the results heading if the tile is gone
+
 ### Requirement: Share
 
 The app SHALL share an album, or a single photo or video through Photos' asset link sharing, as a link created with `POST /api/v1/share-links` and passed to the system share sheet, and SHALL send a copy of the preview or original file through the system share sheet.

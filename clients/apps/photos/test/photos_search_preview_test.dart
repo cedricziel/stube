@@ -254,6 +254,17 @@ void main() {
       },
     );
 
+    testWidgets('photos_search_escape_returns_to_tile', (tester) async {
+      await open(tester);
+      await results(tester);
+      await openPreview(tester, 2);
+      await tester.pumpAndSettle();
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      expect(shown(), findsNothing);
+      expect(focusedTile()?.item.id, searchAssetUuid(2));
+    });
+
     testWidgets('photos_search_preview_back_returns_focus_to_opened_tile', (
       tester,
     ) async {
