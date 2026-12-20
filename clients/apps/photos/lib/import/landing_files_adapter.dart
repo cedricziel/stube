@@ -45,9 +45,11 @@ final class LandingGuard {
 
   bool _fired = false;
 
-  /// Throws [RemoteFailure] when the run is cancelled or no longer current.
+  /// Throws [RemoteFailure] when the run is cancelled (kind `cancelled`, which
+  /// wins) or no longer current (kind `stale`).
   void check() {
-    if (_fired || !isCurrent()) throw const RemoteFailure();
+    if (_fired) throw const RemoteFailure(kind: RemoteFailureKind.cancelled);
+    if (!isCurrent()) throw const RemoteFailure(kind: RemoteFailureKind.stale);
   }
 
   /// One turn of the event loop, so a cancel that was already complete is seen.
@@ -211,7 +213,6 @@ final class SdkLandingFiles implements LandingFiles {
   ObjectSharing? _memo;
 
   Future<T> _run<T>(Future<T> Function() call) async {
-    _guard.check();
     await _guard.settle();
     _guard.check();
     final T answer;
@@ -226,9 +227,21 @@ final class SdkLandingFiles implements LandingFiles {
   }
 
   static Object _failure(Object error) {
-    if (error is RemoteAccessDenied || error is FolderNameTaken) return error;
-    if (error is StubeProblem && error.status == 403) {
-      return const RemoteAccessDenied();
+    if (error is RemoteAccessDenied ||
+        error is FolderNameTaken ||
+        error is RemoteFailure) {
+      return error;
+    }
+    if (error is StubeProblem) {
+      return switch (error.status) {
+        403 => const RemoteAccessDenied(),
+        401 => const RemoteFailure(kind: RemoteFailureKind.unauthenticated),
+        429 => RemoteFailure(
+          kind: RemoteFailureKind.rateLimited,
+          retryAfter: error.retryAfter,
+        ),
+        _ => const RemoteFailure(),
+      };
     }
     return const RemoteFailure();
   }

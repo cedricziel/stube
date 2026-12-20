@@ -16,10 +16,15 @@ void main() {
   tearDown(() => t.close());
 
   String text(Object? e) => '$e';
-  const fixed = {
-    'RemoteFailure(unavailable)',
-    'RemoteAccessDenied',
-    'FolderNameTaken',
+  const unavailable = 'RemoteFailure(unavailable)';
+
+  /// What an answer with [status] must be called, exactly: a 401 that the SDK
+  /// could not mend, a 429, a refusal, or any other word the adapter has none for.
+  String calledFor(int status) => switch (status) {
+    401 => 'RemoteFailure(unauthenticated)',
+    403 => 'RemoteAccessDenied',
+    429 => 'RemoteFailure(rateLimited)',
+    _ => unavailable,
   };
 
   group('the reads', () {
@@ -317,7 +322,12 @@ void main() {
         final e = await thrownBy(t.adapter().createFolder(request));
 
         expect(e, isA<RemoteFailure>());
-        expect(fixed, contains(text(e)));
+        // A `401 unauthenticated` is first mended by the SDK with a refresh; here
+        // the refresh fails, so nothing says "unauthenticated" and it is unknown.
+        final status = entry.key == '401'
+            ? 0
+            : int.tryParse(entry.key.split(' ').first) ?? 0;
+        expect(text(e), calledFor(status));
 
         final outcome = await t.landing().prepare('b1');
         expect(outcome.isReady, isFalse);
@@ -388,8 +398,7 @@ void main() {
         );
         for (final call in calls) {
           final e = await thrownBy(call());
-          final shown = text(e);
-          expect(fixed, contains(shown), reason: 'status $status: $shown');
+          expect(text(e), calledFor(status), reason: 'status $status');
         }
       }
       t.wire.answer = null;
@@ -397,7 +406,78 @@ void main() {
         'https://home.example/x?token=tok-secret-4711',
       );
       final e = await thrownBy(t.adapter().homeRoot());
-      expect(text(e), 'RemoteFailure(unavailable)');
+      expect(text(e), unavailable);
+    });
+
+    test('a 429 carries only the wait the server asked for', () async {
+      t.wire.answer = (_, _) => FilesWire.problem(
+        429,
+        'urn:stube:problem:rate-limited',
+        extra: {'detail': 'Private name /home/ada'},
+        headers: {'retry-after': '7'},
+      );
+
+      final e = await thrownBy(t.adapter().homeRoot());
+
+      expect(text(e), 'RemoteFailure(rateLimited)');
+      expect((e! as RemoteFailure).retryAfter, const Duration(seconds: 7));
+    });
+
+    test('a 429 without a wait carries none', () async {
+      t.wire.answer = (_, _) =>
+          FilesWire.problem(429, 'urn:stube:problem:rate-limited');
+
+      final e = await thrownBy(t.adapter().homeRoot());
+
+      expect(text(e), 'RemoteFailure(rateLimited)');
+      expect((e! as RemoteFailure).retryAfter, isNull);
+    });
+  });
+
+  group('the kind says why nothing was asked or answered', () {
+    test('a cancelled run is cancelled, with no request', () async {
+      t.cancel = Completer<void>()..complete();
+
+      final e = await thrownBy(t.adapter().homeRoot());
+
+      expect(text(e), 'RemoteFailure(cancelled)');
+      expect(t.wire.dispatched, 0);
+    });
+
+    test('a run that is no longer current is stale, with no request', () async {
+      t.current = false;
+
+      final e = await thrownBy(t.adapter().homeRoot());
+
+      expect(text(e), 'RemoteFailure(stale)');
+      expect(t.wire.dispatched, 0);
+    });
+
+    test('a cancel wins over a run that is also stale', () async {
+      t.cancel = Completer<void>()..complete();
+      t.current = false;
+
+      final e = await thrownBy(t.adapter().homeRoot());
+
+      expect(text(e), 'RemoteFailure(cancelled)');
+    });
+
+    test('a run that goes stale during a request is stale', () async {
+      t.wire.onRequest = (_, _) => t.current = false;
+
+      final e = await thrownBy(t.adapter().homeRoot());
+
+      expect(text(e), 'RemoteFailure(stale)');
+    });
+
+    test('a timeout stays unavailable', () async {
+      t.wire.onRequest = (_, _) => Completer<void>().future;
+
+      final e = await thrownBy(
+        t.adapter(timeout: const Duration(milliseconds: 40)).homeRoot(),
+      );
+
+      expect(text(e), unavailable);
     });
   });
 }
