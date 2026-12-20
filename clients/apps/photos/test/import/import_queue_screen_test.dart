@@ -359,6 +359,69 @@ void main() {
 
       expectFresh(tester);
     });
+
+    testWidgets('a retry after a dropped answer is usable and reads once', (
+      tester,
+    ) async {
+      final q = await failedThenRetrying(tester);
+      q.reloadResult = [];
+      q.reloadHold!.complete();
+      await tester.pump();
+      expectFresh(tester);
+      final before = q.reloads;
+
+      q.lists.addError(StateError('later'));
+      await tester.pump();
+      q
+        ..reloadHold = null
+        ..reloadResult = ['b1'];
+      await tester.tap(retryQueue);
+      await tester.pump();
+
+      expect(q.reloads, before + 1);
+      expectFresh(tester);
+    });
+
+    testWidgets('a reload with nothing newer in between still says empty', (
+      tester,
+    ) async {
+      final q = ScriptedQueue('a', null, {'b1': b('b1', ImportPhase.sending)});
+      sources.add(q);
+      await mount(tester, q);
+      q.lists.addError(StateError('boom'));
+      await tester.pump();
+      q
+        ..reloadHold = Completer<void>()
+        ..reloadResult = [];
+      await tester.tap(retryQueue);
+      await tester.pump();
+
+      q.reloadHold!.complete();
+      await tester.pump();
+
+      expect(find.text('No imports'), findsOneWidget);
+    });
+
+    testWidgets('a reload with nothing newer in between still fails', (
+      tester,
+    ) async {
+      final q = ScriptedQueue('a', null, {'b1': b('b1', ImportPhase.sending)});
+      sources.add(q);
+      await mount(tester, q);
+      q.lists.addError(StateError('boom'));
+      await tester.pump();
+      q
+        ..reloadHold = Completer<void>()
+        ..reloadFails = StateError('again');
+      await tester.tap(retryQueue);
+      await tester.pump();
+
+      q.reloadHold!.complete();
+      await tester.pump();
+
+      expect(find.text("Couldn't read your imports"), findsOneWidget);
+      expect(tester.widget<TextButton>(retryQueue).onPressed, isNotNull);
+    });
   });
 
   group('the rows are the account\'s batches', () {
