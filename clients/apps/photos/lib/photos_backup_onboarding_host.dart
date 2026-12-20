@@ -48,6 +48,22 @@ import 'photos_backup_onboarding_ports.dart';
 /// and `prepare` reads back (see [BackupRunStart]); nothing of the submission but the account and
 /// the access reaches the run.
 ///
+/// **A confirmed Continue** (mobile-apps 17.2) is launched through [launchContinue], by the
+/// launcher's continued preparation ([BackupRunStart.prepareContinuingToComplete]) and its
+/// required check. The run is bound to the exact submission (folder id and name, policy, start
+/// day, account) and to the household the registrar bound the Continue under, which the host
+/// pinned when the flow registered it through this host's own ports ([offerContinue]); it is never
+/// the household asked for later. A Continue this host did not register, or a changed submission,
+/// has no pin and is [OnboardingContinueUnbound]: nothing is prepared or opened. The pin is also
+/// of the media access the person saw when they confirmed, so a copy of the submission that claims
+/// a broader grant shares no pin, and the original is still refused as [OnboardingAccessBroadened]
+/// when the library grew; the person confirms again under the new access to get a new pin. The host
+/// keeps only the latest pin (one setup is pending per host), so confirming again replaces it and an
+/// earlier confirmation no longer authorizes. The check, asked
+/// with the ledger prepared and held, is the same live look at the library as the ordinary
+/// launch's (access that grew refuses, access that narrowed is taken). What the saved record, the
+/// server's household and the ledger then say is `BackupRunStart`'s to refuse.
+///
 /// It is not wired into `AppRoot` and starts no run by itself.
 final class PhotosBackupOnboardingHost {
   /// A host for [session]. [library] gives access, count and settings; [source] is the library
@@ -66,6 +82,7 @@ final class PhotosBackupOnboardingHost {
     required http.Client uploadClient,
     required this.currentHousehold,
     RunObserver? observer,
+    this.offerContinue = false,
     this._suggestedName,
     OpenBackupLedger openLedger = openExistingBackupLedger,
     StagingSpaceBridge stagingSpace = const MethodChannelStagingSpaceBridge(),
@@ -93,6 +110,34 @@ final class PhotosBackupOnboardingHost {
       prepare: start.prepare,
       beforeStart: (submission) async {
         await submissionUnderLiveAccess(library, submission);
+      },
+      prepareContinue: (submission) {
+        final pin = _pin;
+        final household = pin != null && pin.key == _pinKey(submission)
+            ? pin.household
+            : null;
+        if (household == null) {
+          return Future.error(const OnboardingContinueUnbound());
+        }
+        return start.prepareContinuingToComplete(
+          binding: ContinueBinding(
+            scope: submission.scope,
+            folder: submission.folder,
+            policy: submission.choice.policy,
+            since: submission.choice.since,
+            household: household,
+          ),
+        );
+      },
+      beforeContinue: (submission) async {
+        await submissionUnderLiveAccess(
+          library,
+          BackupOnboardingSubmission(
+            scope: submission.scope,
+            choice: submission.choice,
+            access: submission.access,
+          ),
+        );
       },
       isCurrent: isCurrent,
       sessionEnded: sessionEnded,
@@ -124,6 +169,34 @@ final class PhotosBackupOnboardingHost {
   /// The account and server this host is for.
   final AccountScope scope;
 
+  /// Whether the flow offers to continue an earlier device folder through [ports]. Off by
+  /// default, so a host that is built as before shows the flow it showed.
+  final bool offerContinue;
+
+  // The household the latest Continue was bound under, by what was confirmed then: folder,
+  // policy, start day and the media access seen. One setup is pending per host, so a later
+  // registration replaces the pin: an earlier confirmation (say, under full access, before the
+  // person confirmed again under limited) no longer authorizes anything.
+  ({String key, String household})? _pin;
+
+  static String _pinKey(BackupContinueSubmission s) {
+    final p = s.choice.policy;
+    return [
+      s.scope.server,
+      s.scope.account,
+      s.folder.id,
+      s.folder.name,
+      p.cellular.name,
+      p.pauseOnBatterySaver,
+      p.onlyWhileCharging,
+      p.includeVideos,
+      s.choice.since?.millisecondsSinceEpoch,
+      // The grant the person saw when they confirmed: a submission that claims a broader one
+      // was not confirmed under it and shares no pin.
+      s.access.media.name,
+    ].join('\u0000');
+  }
+
   /// The first run's lifecycle: its state, progress and terminal result, for whoever shows it.
   late final FirstRunLauncher launcher;
 
@@ -152,12 +225,25 @@ final class PhotosBackupOnboardingHost {
     registrarFor: _registrarFor,
     startFirstRun: startFirstRunThrough(launcher),
     suggestedName: _suggestedName,
+    continueSession: offerContinue ? session : null,
+    continuePrepared: (submission, bound) {
+      if (_closed) return;
+      _pin = (key: _pinKey(submission), household: bound.household);
+    },
   );
+
+  /// Launches the first run of a Continue the flow registered through this host's [ports]: bound
+  /// to that submission and to the household pinned then (see the class). Throws what the
+  /// launcher does, [OnboardingContinueUnbound] without a pin, and the live access look's
+  /// errors ([OnboardingAccessBroadened], [OnboardingAccessLost], [OnboardingSessionChanged]).
+  Future<void> launchContinue(BackupContinueSubmission submission) =>
+      launcher.launchContinue(submission);
 
   /// Stops a preparation or run that goes, waits for its ledger to be closed, and refuses what
   /// comes after. Safe to call again.
   Future<void> close() {
     _closed = true;
+    _pin = null;
     return launcher.close();
   }
 }
