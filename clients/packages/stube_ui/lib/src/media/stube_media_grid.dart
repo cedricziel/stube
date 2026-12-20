@@ -1,3 +1,4 @@
+import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:material_ui/material_ui.dart';
 
 import '../stube_icon.dart';
@@ -219,22 +220,53 @@ class _StubeMediaGridDensityState extends State<StubeMediaGridDensity> {
 
   int get columns => steps[_step];
 
+  bool get _canAdd => _step < steps.length - 1;
+  bool get _canRemove => _step > 0;
+
+  void _moreColumns() {
+    if (_canAdd) setState(() => _step++);
+  }
+
+  void _fewerColumns() {
+    if (_canRemove) setState(() => _step--);
+  }
+
   void _pinch(ScaleUpdateDetails details) {
     if (_stepped) return;
-    if (details.scale > 1.2 && _step > 0) {
+    if (details.scale > 1.2 && _canRemove) {
       _stepped = true;
-      setState(() => _step -= 1);
-    } else if (details.scale < 0.8 && _step < steps.length - 1) {
+      _fewerColumns();
+    } else if (details.scale < 0.8 && _canAdd) {
       _stepped = true;
-      setState(() => _step += 1);
+      _moreColumns();
     }
   }
 
   @override
-  Widget build(BuildContext context) => GestureDetector(
-    onScaleStart: (_) => _stepped = false,
-    onScaleUpdate: _pinch,
-    child: widget.builder(columns),
+  Widget build(BuildContext context) => CallbackShortcuts(
+    bindings: {
+      const SingleActivator(LogicalKeyboardKey.minus): _moreColumns,
+      const SingleActivator(LogicalKeyboardKey.numpadSubtract): _moreColumns,
+      const SingleActivator(LogicalKeyboardKey.equal, shift: true):
+          _fewerColumns,
+      const SingleActivator(LogicalKeyboardKey.add): _fewerColumns,
+      const SingleActivator(LogicalKeyboardKey.numpadAdd): _fewerColumns,
+    },
+    child: Semantics(
+      container: true,
+      explicitChildNodes: true,
+      label: 'Photos per row',
+      value: '$columns',
+      onIncrease: _canAdd ? _moreColumns : null,
+      increasedValue: _canAdd ? '${steps[_step + 1]}' : null,
+      onDecrease: _canRemove ? _fewerColumns : null,
+      decreasedValue: _canRemove ? '${steps[_step - 1]}' : null,
+      child: GestureDetector(
+        onScaleStart: (_) => _stepped = false,
+        onScaleUpdate: _pinch,
+        child: widget.builder(columns),
+      ),
+    ),
   );
 }
 
