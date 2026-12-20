@@ -104,6 +104,7 @@ final class FakeAlbums implements AlbumAdds, LibraryLookup {
     String albumId,
     List<String> assetIds, {
     required String idempotencyKey,
+    bool Function()? pastDeadline,
   }) async {
     final answer = await _answer(albumId, assetIds, idempotencyKey);
     await afterAdd?.call();
