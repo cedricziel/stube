@@ -26,6 +26,8 @@ void main() {
   late int left;
   late int nothing;
   late int reads;
+  late int householdAsks;
+  Completer<void>? householdGate;
   late bool current;
   String? household = fixtureHousehold;
   var scope = AccountScope(server: 'x', account: 'y');
@@ -74,7 +76,11 @@ void main() {
         scope: scope,
         session: session,
         read: () => (read ?? realRead)(),
-        currentHousehold: () async => household,
+        currentHousehold: () async {
+          householdAsks++;
+          await householdGate?.future;
+          return household;
+        },
         isCurrent: () => current,
         onConfirmed: confirmed.add,
         onLeave: () => left++,
@@ -101,6 +107,8 @@ void main() {
     left = 0;
     nothing = 0;
     reads = 0;
+    householdAsks = 0;
+    householdGate = null;
     current = true;
     household = fixtureHousehold;
     read = null;
@@ -601,16 +609,6 @@ void main() {
         await refused(tester);
       });
 
-      testWidgets('a_record_made_unreadable_in_the_meantime', (tester) async {
-        t = tester;
-        await prep(anna);
-        await open(tester);
-        f.setupFile.writeAsStringSync('not json');
-
-        await refused(tester);
-        expect(f.record, 'not json');
-      });
-
       testWidgets('a_record_replaced_by_another_household', (tester) async {
         t = tester;
         await prep(anna);
@@ -723,6 +721,346 @@ void main() {
       await settle(tester);
 
       expect(left, 1);
+    });
+  });
+
+  group('a held read is guarded the moment it answers', () {
+    late List<Completer<PendingContinueRead>> held;
+
+    Future<void> openHeld(WidgetTester tester) async {
+      held = [];
+      read = () {
+        final reply = Completer<PendingContinueRead>();
+        held.add(reply);
+        return reply.future;
+      };
+      tester.view.physicalSize = const Size(800, 2400);
+      addTearDown(tester.view.reset);
+      await tester.pumpWidget(screen());
+      await tester.pump();
+    }
+
+    Future<void> confirmHeld(WidgetTester tester) async {
+      held.first.complete(await readNow());
+      await settle(tester);
+      read = () {
+        final reply = Completer<PendingContinueRead>();
+        held.add(reply);
+        return reply.future;
+      };
+      householdAsks = 0;
+      await tester.tap(_confirm);
+      await tester.pump();
+      expect(held, hasLength(2));
+    }
+
+    testWidgets('a_none_answer_after_the_session_stopped_being_current', (
+      tester,
+    ) async {
+      t = tester;
+      await openHeld(tester);
+
+      current = false;
+      held.single.complete(const NoPendingContinue());
+      await settle(tester);
+
+      expect(nothing, 0);
+      expect(householdAsks, 0);
+      expect(find.textContaining('account changed'), findsOneWidget);
+    });
+
+    testWidgets('a_found_answer_after_the_session_stopped_being_current', (
+      tester,
+    ) async {
+      t = tester;
+      await prep(anna);
+      await openHeld(tester);
+      final real = await readNow();
+
+      current = false;
+      held.single.complete(real);
+      await settle(tester);
+
+      expect(householdAsks, 0);
+      expect(_confirm, findsNothing);
+      expect(find.textContaining('account changed'), findsOneWidget);
+    });
+
+    testWidgets(
+      'an_unreadable_answer_after_the_session_stopped_being_current',
+      (tester) async {
+        t = tester;
+        await openHeld(tester);
+
+        current = false;
+        held.single.complete(const PendingContinueUnreadable());
+        await settle(tester);
+
+        expect(find.textContaining('account changed'), findsOneWidget);
+        expect(find.textContaining('could not be read'), findsNothing);
+      },
+    );
+
+    testWidgets('leaving_while_the_first_read_is_out_calls_nothing_more', (
+      tester,
+    ) async {
+      t = tester;
+      await prep(anna);
+      await openHeld(tester);
+      final real = await readNow();
+
+      await tester.tap(_leave);
+      await tester.pump();
+      held.single.complete(real);
+      await settle(tester);
+
+      expect(left, 1);
+      expect(nothing, 0);
+      expect(householdAsks, 0);
+      expect(confirmed, isEmpty);
+    });
+
+    testWidgets('disposal_while_the_first_read_is_out_calls_nothing_more', (
+      tester,
+    ) async {
+      t = tester;
+      await prep(anna);
+      await openHeld(tester);
+      final real = await readNow();
+
+      await tester.pumpWidget(const SizedBox());
+      held.single.complete(real);
+      await settle(tester);
+
+      expect(nothing + left, 0);
+      expect(householdAsks, 0);
+      expect(confirmed, isEmpty);
+    });
+
+    testWidgets('a_none_answer_from_a_swapped_session_does_not_advance', (
+      tester,
+    ) async {
+      t = tester;
+      await openHeld(tester);
+
+      session = Object();
+      await tester.pumpWidget(screen());
+      await tester.pump();
+      held.first.complete(const NoPendingContinue());
+      await settle(tester);
+
+      expect(nothing, 0);
+      expect(householdAsks, 0);
+    });
+
+    testWidgets('leaving_while_the_confirm_read_is_out_asks_no_household', (
+      tester,
+    ) async {
+      t = tester;
+      await prep(anna);
+      await openHeld(tester);
+      await confirmHeld(tester);
+
+      await tester.tap(_leave);
+      await tester.pump();
+      held.last.complete(await readNow());
+      await settle(tester);
+
+      expect(householdAsks, 0);
+      expect(confirmed, isEmpty);
+      expect(left, 1);
+    });
+
+    testWidgets('disposal_while_the_confirm_read_is_out_asks_no_household', (
+      tester,
+    ) async {
+      t = tester;
+      await prep(anna);
+      await openHeld(tester);
+      await confirmHeld(tester);
+
+      await tester.pumpWidget(const SizedBox());
+      held.last.complete(await readNow());
+      await settle(tester);
+
+      expect(householdAsks, 0);
+      expect(confirmed, isEmpty);
+    });
+
+    testWidgets('a_swapped_session_while_the_confirm_read_is_out', (
+      tester,
+    ) async {
+      t = tester;
+      await prep(anna);
+      await openHeld(tester);
+      await confirmHeld(tester);
+
+      session = Object();
+      await tester.pumpWidget(screen());
+      await tester.pump();
+      held[1].complete(await readNow());
+      await settle(tester);
+
+      expect(householdAsks, 0);
+      expect(confirmed, isEmpty);
+    });
+
+    testWidgets('the_session_not_current_while_the_confirm_read_is_out', (
+      tester,
+    ) async {
+      t = tester;
+      await prep(anna);
+      await openHeld(tester);
+      await confirmHeld(tester);
+
+      current = false;
+      held.last.complete(await readNow());
+      await settle(tester);
+
+      expect(householdAsks, 0);
+      expect(confirmed, isEmpty);
+      expect(find.textContaining('account changed'), findsOneWidget);
+    });
+  });
+
+  group('a refusal at confirm says what it found', () {
+    testWidgets('an_unreadable_record_is_said_to_be_unreadable', (
+      tester,
+    ) async {
+      t = tester;
+      await prep(anna);
+      await open(tester);
+      f.setupFile.writeAsStringSync('not json');
+
+      await tester.tap(_confirm);
+      await settle(tester);
+
+      expect(find.textContaining('could not be read'), findsOneWidget);
+      expect(find.textContaining('changed while'), findsNothing);
+      expect(confirmed, isEmpty);
+      expect(f.record, 'not json');
+    });
+
+    testWidgets('an_unknown_household_is_said_to_be_unknown', (tester) async {
+      t = tester;
+      await prep(anna);
+      await open(tester);
+      household = null;
+
+      await tester.tap(_confirm);
+      await settle(tester);
+
+      expect(find.textContaining('could not be told'), findsOneWidget);
+      expect(find.textContaining('another household'), findsNothing);
+      expect(confirmed, isEmpty);
+    });
+
+    testWidgets('a_blank_household_is_said_to_be_unknown', (tester) async {
+      t = tester;
+      await prep(anna);
+      await open(tester);
+      household = '  ';
+
+      await tester.tap(_confirm);
+      await settle(tester);
+
+      expect(find.textContaining('could not be told'), findsOneWidget);
+      expect(confirmed, isEmpty);
+    });
+
+    testWidgets('a_different_household_is_still_said_to_be_another', (
+      tester,
+    ) async {
+      t = tester;
+      await prep(anna);
+      await open(tester);
+      household = 'stube:core:household:other';
+
+      await tester.tap(_confirm);
+      await settle(tester);
+
+      expect(find.textContaining('another household'), findsOneWidget);
+      expect(confirmed, isEmpty);
+    });
+
+    testWidgets('a_changed_record_is_still_said_to_have_changed', (
+      tester,
+    ) async {
+      t = tester;
+      await prep(anna);
+      await open(tester);
+      f.setupFile.deleteSync();
+
+      await tester.tap(_confirm);
+      await settle(tester);
+
+      expect(find.textContaining('changed while'), findsOneWidget);
+      expect(confirmed, isEmpty);
+    });
+  });
+
+  group('the household answer is guarded the moment it arrives', () {
+    Future<Completer<void>> confirmWithHouseholdHeld(
+      WidgetTester tester,
+    ) async {
+      await prep(anna);
+      await open(tester);
+      final gate = householdGate = Completer<void>();
+      await tester.tap(_confirm);
+      await settle(tester);
+      expect(confirmed, isEmpty);
+      return gate;
+    }
+
+    testWidgets('leaving_while_the_household_is_out', (tester) async {
+      t = tester;
+      final gate = await confirmWithHouseholdHeld(tester);
+
+      await tester.tap(_leave);
+      await tester.pump();
+      gate.complete();
+      await settle(tester);
+
+      expect(confirmed, isEmpty);
+      expect(left, 1);
+    });
+
+    testWidgets('disposal_while_the_household_is_out', (tester) async {
+      t = tester;
+      final gate = await confirmWithHouseholdHeld(tester);
+
+      await tester.pumpWidget(const SizedBox());
+      gate.complete();
+      await settle(tester);
+
+      expect(confirmed, isEmpty);
+    });
+
+    testWidgets('a_swapped_session_while_the_household_is_out', (tester) async {
+      t = tester;
+      final gate = await confirmWithHouseholdHeld(tester);
+
+      session = Object();
+      householdGate = null;
+      await tester.pumpWidget(screen());
+      gate.complete();
+      await settle(tester);
+
+      expect(confirmed, isEmpty);
+    });
+
+    testWidgets('the_session_not_current_while_the_household_is_out', (
+      tester,
+    ) async {
+      t = tester;
+      final gate = await confirmWithHouseholdHeld(tester);
+
+      current = false;
+      gate.complete();
+      await settle(tester);
+
+      expect(confirmed, isEmpty);
+      expect(find.textContaining('account changed'), findsOneWidget);
     });
   });
 }

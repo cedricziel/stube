@@ -176,6 +176,10 @@ class _PhotosPendingContinueState extends State<PhotosPendingContinue> {
   Future<void> _ask(int epoch) async {
     final read = await _readNow();
     if (!mounted || epoch != _epoch) return;
+    if (!widget.isCurrent()) {
+      setState(() => _view = const _Problem(_sessionWords));
+      return;
+    }
     switch (read) {
       case NoPendingContinue():
         setState(() => _view = const _Nothing());
@@ -222,15 +226,23 @@ class _PhotosPendingContinueState extends State<PhotosPendingContinue> {
     final setup = shown.setup;
     setState(() => _view = _Showing(setup, checking: true));
     final read = await _readNow();
-    final household = read is PendingContinueFound
-        ? await _householdNow()
-        : null;
-    if (!mounted || look != _epoch || _done) return;
+    if (!_stillAsked(look)) return;
     if (!widget.isCurrent()) {
       return setState(() => _view = const _Problem(_sessionWords));
     }
+    if (read is PendingContinueUnreadable) {
+      return setState(() => _view = const _Problem(_unreadableWords));
+    }
     if (read is! PendingContinueFound || !read.setup.matches(setup)) {
       return setState(() => _view = const _Problem(_changedWords));
+    }
+    final household = await _householdNow();
+    if (!_stillAsked(look)) return;
+    if (!widget.isCurrent()) {
+      return setState(() => _view = const _Problem(_sessionWords));
+    }
+    if (household == null) {
+      return setState(() => _view = const _Problem(_householdUnknownWords));
     }
     if (household != setup.household) {
       return setState(() => _view = const _Problem(_householdChangedWords));
@@ -241,6 +253,10 @@ class _PhotosPendingContinueState extends State<PhotosPendingContinue> {
       PendingContinueConfirmation(scope: widget.scope, setup: setup),
     );
   }
+
+  /// Whether the question [look] belongs to is still the one on screen: not left, not replaced
+  /// and not disposed.
+  bool _stillAsked(int look) => mounted && look == _epoch && !_done;
 
   @override
   Widget build(BuildContext context) {
