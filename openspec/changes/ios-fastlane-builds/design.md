@@ -42,15 +42,15 @@ Use the latest TestFlight build number for each app and version, then increment 
 
 The alternative is a separate workflow triggered by a GitHub release event. GitHub does not start workflows from events created with `GITHUB_TOKEN`, and a separate workflow would add another trigger path. A dependent job in the existing workflow can use Release Please's outputs directly.
 
-### Allow a manual internal Photos TestFlight build from main
+### Allow a manual internal Photos or Hub TestFlight build from main
 
-Internal testers need a Photos build before the first public release exists, and Release Please only uploads after it creates one. Add two inputs to the signed archives workflow: a boolean `testflight` (default off) and a `version` string. Ticking `testflight` replaces the archive step with `fastlane ios testflight version:… app:photos`, which uses the same lane and the same internal-only upload as a release.
+Internal testers need a Photos or Hub build before the first public release exists, and Release Please only uploads after it creates one. Add two inputs to the signed archives workflow: a boolean `testflight` (default off) and a `version` string. Ticking `testflight` replaces the archive step with `fastlane ios testflight version:… app:"$APP"`, which uses the same lane and the same internal-only upload as a release.
 
-The request check runs first, before any signing credential is read, and passes the inputs through environment variables only. With the box ticked it requires a manual dispatch on `main`, app `photos`, and a strict `MAJOR.MINOR.PATCH` version without leading zeros or suffixes. A version without the box ticked is refused as a likely mistake. Archive-only runs, including pushes to `ci/fastlane-apps`, never upload.
+The request check runs first, before any signing credential is read, and passes the inputs through environment variables only. With the box ticked it requires a manual dispatch on `main`, one app (`photos` for Photos or `general` for Hub), and a strict `MAJOR.MINOR.PATCH` version without leading zeros or suffixes. A version without the box ticked is refused as a likely mistake. Archive-only runs, including pushes to `ci/fastlane-apps`, never upload.
 
 The lane keeps asking for the latest TestFlight build number for that version and adds one. A manual build of `0.1.0` therefore never collides with a later release build of the same version. The lane's `app:` option is optional; without it the lane still builds and uploads both apps, as Release Please expects. Signing stays read-only, and external groups, beta review and App Store submission stay off.
 
-Manual Photos uploads share one concurrency group and queue behind each other; a running upload is never cancelled. GitHub keeps at most one pending run per group, so a third dispatch replaces the pending one. Archive-only runs get a group of their own per run and are not affected. The release workflow is outside this group. Two uploads for the same app and version that run at once can both read build N and pick N+1. App Store Connect then rejects the second upload and overwrites nothing; rerun it. Do not dispatch a manual upload while a Release Please TestFlight job is running.
+Manual uploads queue separately for each app, so one app cannot replace a pending build for the other. A running upload is never cancelled. GitHub keeps at most one pending run per group, so a third dispatch replaces the pending one. Archive-only runs get a group of their own per run and are not affected. The release workflow is outside this group. Two uploads for the same app and version that run at once can both read build N and pick N+1. App Store Connect then rejects the second upload and overwrites nothing; rerun it. Do not dispatch a manual upload while a Release Please TestFlight job is running.
 
 The alternatives are a second workflow that repeats the signing steps, and triggering Release Please early. The first duplicates credential handling in two places. The second creates a public release and tag for what is only a test build.
 
@@ -68,7 +68,7 @@ The alternative is automatic Xcode signing. It hides profile selection and can c
 
 ### Use only capabilities already present in the apps
 
-Register App IDs `dev.stube.photos` and `dev.stube.general` with Associated Domains enabled. Create App Store Connect records named `Stube Photos` and `Stube Personal Cloud`; set Photos' iOS bundle name and on-device display name to `Stube Photos` (Apple rejects `Photos` as taken, ITMS-90129) and keep General's as `General`. Use stable internal SKUs `stube-photos` and `stube-general`, with English (U.S.) as the initial locale.
+Register App IDs `dev.stube.photos` and `dev.stube.general` with Associated Domains enabled. Create App Store Connect records named `Stube Photos` and `Stube Personal Cloud`; set Photos' iOS bundle name and on-device display name to `Stube Photos` (Apple rejects `Photos` as taken, ITMS-90129) and set General's to `Stube Hub`. Use stable internal SKUs `stube-photos` and `stube-general`, with English (U.S.) as the initial locale.
 
 Do not create an App Group for Keychain credentials. `stube_core` stores refresh tokens in the iOS Keychain with `AfterFirstUnlockThisDeviceOnly`; each app keeps its own credentials. If cross-app credential sharing becomes a requirement, add a Keychain access group and update the secure-storage configuration as a separate security change. An App Group would provide shared files or preferences, not Keychain access.
 
@@ -87,6 +87,6 @@ No database, tables, CloudEvents, REST routes, MCP tools, or app data formats ch
 - [A retry could reuse an App Store Connect build number] → Query the latest build number for each app and release version before building.
 - [A release could be sent to external testers] → Disable external distribution and beta review in the TestFlight action.
 - [An Apple bundle ID may be unavailable outside this team] → Let the Developer portal report the collision. Do not rename a bundle ID automatically.
-- [A manual upload could reach people outside the household] → The lane keeps `distribute_external: false` and `submit_beta_review: false`, and the request check allows only Photos, from `main`, by manual dispatch.
+- [A manual upload could reach people outside the household] → The lane keeps `distribute_external: false` and `submit_beta_review: false`, and the request check allows only one known app, from `main`, by manual dispatch.
 - [A mistyped version could take a version number meant for a release] → Require strict `MAJOR.MINOR.PATCH`. Uploads still go to internal testers only, and the next release build number increments from the latest one.
-- [Two uploads could pick the same build number] → Manual Photos uploads queue in one concurrency group. A manual upload and the release job can still overlap, and then App Store Connect rejects the second upload without overwriting the first. Check Actions before dispatching, or rerun the rejected upload.
+- [Two uploads could pick the same build number] → Manual uploads queue by app. A manual upload and the release job can still overlap, and then App Store Connect rejects the second upload without overwriting the first. Check Actions before dispatching, or rerun the rejected upload.

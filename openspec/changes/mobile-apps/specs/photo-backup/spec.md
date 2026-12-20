@@ -32,12 +32,17 @@ The Photos app SHALL back up into the folder `Photos/<device name>` in the signe
 
 ### Requirement: The device folder is made by the app and stays private
 
-The app SHALL make the device folder itself and SHALL never adopt a folder that already holds its name. It SHALL put nothing into the folder unless no direct share and no public link exists on the folder or on any folder above it up to and including the home root, checked when the folder is first bound or recreated and again whenever a run starts, a resumed run included. A check that cannot be completed SHALL count as failed.
+The app SHALL make the device folder itself, never adopting one by name; an earlier folder is continued only by explicit selection of its id, revalidated before binding. It SHALL put nothing into the folder unless no direct share and no public link exists on the folder or on any folder above it up to and including the home root, checked when the folder is first bound or recreated and again whenever a run starts, a resumed run included. A check that cannot be completed SHALL count as failed.
 
 #### Scenario: Folder name already taken
 
-- **WHEN** the device folder is first made (including after a reinstall, when the ledger no longer knows it) and `Photos/<device name>` already exists
+- **WHEN** the device folder is made by the app (a new backup, including after a reinstall when the person did not select "Continue backup of …") and `Photos/<device name>` already exists
 - **THEN** backup pauses with reason `folder-name-taken`, binds and uploads nothing, and leaves the existing folder untouched
+
+#### Scenario: Continue selects by id, not by name
+
+- **WHEN** the person selected the listed folder `Photos/Anna's iPhone` (by its id) to continue, and before it is bound that folder is no longer a direct subfolder of `Photos` in the account's home space under that name, is shared, or has been replaced by another folder of the same name (another id)
+- **THEN** nothing is bound or uploaded, the selection is not carried over to any folder found by that name, and the person is asked again
 
 #### Scenario: Folder or ancestor shared
 
@@ -74,7 +79,7 @@ Backup SHALL skip done, unchanged ledger entries without reading them, SHALL che
 
 #### Scenario: Reinstall
 
-- **WHEN** the app is reinstalled and the person chooses "Continue backup of Anna's iPhone"
+- **WHEN** the app is reinstalled and the person explicitly chooses "Continue backup of Anna's iPhone" (selecting that listed folder by its id)
 - **THEN** the app lists the device folder with content hashes, marks matching local assets done, and uploads only assets missing on the server
 
 #### Scenario: Lost link response
@@ -96,6 +101,16 @@ Backup SHALL skip done, unchanged ledger entries without reading them, SHALL che
 
 - **WHEN** the token lacks `core:write` and the check answers 403 `urn:stube:problem:forbidden`
 - **THEN** backup pauses with reason `access` and sends no bytes
+
+#### Scenario: Continue stays pending until reconciled
+
+- **WHEN** the person confirms "Continue backup of Anna's iPhone" and the app binds the device to that folder
+- **THEN** the device takes the folder's name, nothing is created or renamed in Files, on a retry too, the setup stays pending and no backup runs until the ledger is reconciled with the folder's files, and a folder that is gone, changed or now shared is chosen again, never recreated or found by its name
+
+#### Scenario: A Continue finishes only after its own clean run
+
+- **WHEN** the run started from a pending Continue ends having taken everything in the setup's range and policy, with no stop, no failed or waiting item and no unsettled resource, while the session, household, ledger device and folder are still the ones recorded and the setup record is still the pending one it started from
+- **THEN** that same record, with the same policy, start day, folder and confirmation time, is replaced in one step by its finished form; any other ending (a stop, a failure, a retry wait, a changed or replaced record, a rebound ledger, another household, a lost session, a busy lock, a crash) leaves the pending record exactly as it was and the same run can be tried again, and no earlier or unrelated run counts; the chosen folder is looked at once more right before the record is finished, and one that was renamed, moved, deleted, shared or cannot be checked keeps the record pending
 
 ### Requirement: Uploads resume after interruption
 

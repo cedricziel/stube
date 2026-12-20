@@ -373,7 +373,7 @@ Staged copies SHALL stay in app-private or App Group storage under an owner and 
 #### Scenario: Cancel mid-upload
 
 - **WHEN** the person cancels a running batch
-- **THEN** in-flight uploads are aborted with `DELETE /api/v1/uploads/{upload_id}`, staging is deleted, and files already linked stay in the library
+- **THEN** in-flight uploads are aborted with `DELETE /api/v1/uploads/{upload_id}`, staging is deleted, and files already linked stay in the library; an abort is one attempt, and one that is not reached is left to the server's own expiry of an unfinished upload
 
 #### Scenario: Orphaned unconfirmed staging
 
@@ -416,12 +416,17 @@ Every creating request SHALL carry an `Idempotency-Key` stored before it is sent
 
 #### Scenario: Same name and same content
 
-- **WHEN** creating a file answers 409 `urn:stube:problem:files:name-conflict`, the `existing` global id is a file, and reading it with `GET /api/files/v1/nodes/{id}` shows a `blake3` equal to the item's
+- **WHEN** creating a file answers 409 `urn:stube:problem:files:name-conflict`, the `existing` global id is a file, and reading it with `GET /api/files/v1/nodes/{id}` shows a `blake3` equal to the item's and a `parent` equal to the folder the create asked for
 - **THEN** the existing file is recorded as the item and nothing is created
+
+#### Scenario: Same content, but no longer in the landing folder
+
+- **WHEN** the `existing` file's `blake3` equals the item's but its `parent` is another folder, or the answer has no `parent` or a null one
+- **THEN** the file is not recorded as the item, nothing is created, the item is held as unresolved without a retry, and the person decides
 
 #### Scenario: Same name and different content
 
-- **WHEN** the `existing` file's `blake3` differs or is absent
+- **WHEN** the `existing` file's `blake3` differs or is absent, wherever it sits
 - **THEN** the item is created again with `on_conflict: "rename"` under a new `Idempotency-Key`, and `replace` is never sent
 
 #### Scenario: A folder holds the name

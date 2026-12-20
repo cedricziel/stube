@@ -12,23 +12,32 @@ const hubNativeModules = <String, NativeModuleFactory>{'photos': _photos};
 /// Binds availability checks to the same stored servers Hub signed in with.
 Map<String, NativeModuleFactory> hubModulesFor(ServerRegistry registry) => {
   ...hubNativeModules,
-  'photos': ({required session, required httpClient, onSignInAgain}) => _photos(
-    session: session,
-    httpClient: httpClient,
-    onSignInAgain: onSignInAgain,
-    discovery: DiscoveryAvailability(registry: registry),
-  ),
+  'photos':
+      ({
+        required session,
+        required httpClient,
+        onSignInAgain,
+        openSourceFile,
+      }) => _photos(
+        session: session,
+        httpClient: httpClient,
+        onSignInAgain: onSignInAgain,
+        openSourceFile: openSourceFile,
+        discovery: DiscoveryAvailability(registry: registry),
+      ),
 };
 
 NativeModule _photos({
   DiscoveryAvailability? discovery,
   required AccountSession session,
   required http.Client httpClient,
+  SourceFileOpener? openSourceFile,
   VoidCallback? onSignInAgain,
 }) => PhotosNativeModule(
   session: session,
   httpClient: httpClient,
   onSignInAgain: onSignInAgain,
   discovery: discovery,
+  openSourceFile: openSourceFile,
   sendCopy: PhotosSendCopyService(sharer: const SharePlusCopySharer()),
 );

@@ -7,9 +7,6 @@ import 'package:stube_core/stube_core.dart'
         FilesAnswerMalformed,
         FilesBackupClient,
         FilesNode,
-        FilesPath,
-        ObjectSharing,
-        SharingAnswerMalformed,
         SharingClient,
         StubeProblem;
 import 'package:stube_core/upload.dart';
@@ -17,6 +14,7 @@ import 'package:unorm_dart/unorm_dart.dart' as unorm;
 
 import 'backup_ledger.dart';
 import 'backup_problem.dart';
+import 'folder_privacy.dart';
 import 'upload_pipeline.dart';
 
 const _nameConflict = 'urn:stube:problem:files:name-conflict';
@@ -25,6 +23,9 @@ const _unauthenticated = 'urn:stube:problem:unauthenticated';
 final _uuid = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
 final _fileId = RegExp('^stube:files:file:($_uuid)\$');
 final _folderId = RegExp('^stube:files:folder:($_uuid)\$');
+
+/// Whether [id] is the global id of a Files folder (`stube:files:folder:<uuid>`).
+bool isFilesFolderId(String id) => _folderId.hasMatch(id);
 
 /// How a change to the device folder ended.
 sealed class DeviceFolderResult {
@@ -89,7 +90,23 @@ final class FilesTarget implements BackupLinker {
     required this.sharing,
     required this.ledger,
     required this.deviceId,
-  });
+    this.pinnedFolder,
+    this.pinnedHousehold,
+  }) : assert(
+         (pinnedFolder == null) == (pinnedHousehold == null),
+         'a pin is a folder and the household it was chosen in',
+       );
+
+  /// For a continued run (mobile-apps 17.2): the one folder this target may put files in, by
+  /// its Files global id. The device must be bound to exactly it every time the target picks a
+  /// folder, before a link and again before the file is made; a device bound to another folder
+  /// or to none is [LinkPaused] `folder-changed` and nothing is asked of Files, never
+  /// switched, found by name or made. `null`: the ordinary target, which follows the ledger.
+  final String? pinnedFolder;
+
+  /// With [pinnedFolder]: the household the folder was chosen in, which the device must hold
+  /// too (`household-changed` otherwise).
+  final String? pinnedHousehold;
 
   /// The account's Files calls.
   final FilesBackupClient files;
@@ -107,7 +124,7 @@ final class FilesTarget implements BackupLinker {
   // clears it, so an instance that serves several runs asks again at the start of each, a
   // resumed one included, before it puts a file anywhere.
   String? _privateFolder;
-  String? _homeRoot;
+  late final _privacy = FolderPrivacy(files: files, sharing: sharing);
 
   @override
   Future<LinkResult> link(LinkRequest request) async {
@@ -244,6 +261,18 @@ final class FilesTarget implements BackupLinker {
   Future<DeviceRow> _device() async =>
       (await ledger.devices()).firstWhere((d) => d.id == deviceId);
 
+  // A pinned target's device, read now and held to the pin; any other target's, as it is.
+  Future<DeviceRow> _pinnedDevice() async {
+    final device = await _device();
+    final pinned = pinnedFolder;
+    if (pinned == null) return device;
+    if (device.rootFolderId != pinned) throw const _Blocked('folder-changed');
+    if (device.household != pinnedHousehold) {
+      throw const _Blocked('household-changed');
+    }
+    return device;
+  }
+
   static String _folderName(String deviceName) =>
       deviceName.replaceAll('/', '-');
 
@@ -251,7 +280,7 @@ final class FilesTarget implements BackupLinker {
 
   /// The folder's id from the ledger, or the folder made (or found) and recorded.
   Future<String> _folder() async {
-    final device = await _device();
+    final device = await _pinnedDevice();
     final known = device.rootFolderId;
     if (known != null) {
       if (!_folderId.hasMatch(known)) throw const _Unexpected();
@@ -316,48 +345,10 @@ final class FilesTarget implements BackupLinker {
   /// a step the account may not ask about (`backup-folder-unverified`).
   Future<void> _requirePrivate(String folder) async {
     if (_privateFolder == folder) return;
-    final FilesPath path;
     try {
-      path = await files.nodePath(folder);
-    } on StubeProblem catch (problem) {
-      if (problem.status == 404) throw const _Blocked('backup-folder-deleted');
-      if (problem.status == 403) {
-        throw const _Blocked('backup-folder-unverified');
-      }
-      rethrow;
-    } on FilesAnswerMalformed {
-      throw const _Blocked('backup-folder-unverified');
-    }
-    final String home;
-    try {
-      home = _homeRoot ??= await files.homeRoot();
-    } on StubeProblem catch (problem) {
-      if (problem.status == 403 || problem.status == 404) {
-        throw const _Blocked('backup-folder-unverified');
-      }
-      rethrow;
-    } on FilesAnswerMalformed {
-      throw const _Blocked('backup-folder-unverified');
-    }
-    // The chain has to reach the root of the account's own home space: a cut path, and a
-    // path that ends at the root of another space (shared, handed-over), say nothing about
-    // who can see what is above.
-    if (!path.startsAt(home) || path.items.last.kind != 'folder') {
-      throw const _Blocked('backup-folder-unverified');
-    }
-    for (final step in path.items) {
-      final ObjectSharing found;
-      try {
-        found = await sharing.of(step.id);
-      } on StubeProblem catch (problem) {
-        if (problem.status == 403 || problem.status == 404) {
-          throw const _Blocked('backup-folder-unverified');
-        }
-        rethrow;
-      } on SharingAnswerMalformed {
-        throw const _Blocked('backup-folder-unverified');
-      }
-      if (found.shared) throw const _Blocked('backup-folder-shared');
+      await _privacy.require(folder);
+    } on FolderNotPrivate catch (refused) {
+      throw _Blocked(refused.reason);
     }
     _privateFolder = folder;
   }
@@ -371,7 +362,7 @@ final class FilesTarget implements BackupLinker {
   /// that was lost is replayed rather than found taken.
   Future<DeviceFolderResult> ensureDeviceFolder() async {
     _privateFolder = null;
-    _homeRoot = null;
+    _privacy.forgetHome();
     try {
       final folder = await _folder();
       await _requirePrivate(folder);
@@ -396,9 +387,9 @@ final class FilesTarget implements BackupLinker {
     // A check is never answered from an earlier one: a share made since is seen, and so is a
     // home root that changed. Only the links of this run reuse what this check finds.
     _privateFolder = null;
-    _homeRoot = null;
+    _privacy.forgetHome();
     try {
-      final known = (await _device()).rootFolderId;
+      final known = (await _pinnedDevice()).rootFolderId;
       if (known == null) return const DeviceFolderDone();
       if (!_folderId.hasMatch(known)) throw const _Unexpected();
       await _requirePrivate(known);
@@ -475,6 +466,10 @@ final class FilesTarget implements BackupLinker {
     String folder,
     String onConflict,
   ) async {
+    // Every write of a file starts here, the plain attempt and the rename after a taken name
+    // alike: what Files was asked before (the privacy check, the sibling) took time, and the
+    // binding may have moved meanwhile.
+    if (pinnedFolder != null) await _pinnedDevice();
     final modifiedAt = request.modifiedAt.toUtc();
     final item = await files.createFile(
       parent: folder,

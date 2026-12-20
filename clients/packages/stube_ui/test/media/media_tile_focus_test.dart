@@ -81,6 +81,83 @@ void main() {
   });
 
   group('opted in', () {
+    testWidgets('grid_keys_resize_focused_tiles', (tester) async {
+      final opened = <String>[];
+      await tester.pumpWidget(
+        app(
+          StubeMediaGrid(
+            sections: items(9),
+            focusableTiles: true,
+            onOpen: (item) => opened.add(item.id),
+          ),
+        ),
+      );
+      double width() => tester.getSize(tileOf('p0')).width;
+      final initial = width();
+      await tester.sendKeyEvent(LogicalKeyboardKey.minus);
+      await tester.pumpAndSettle();
+      expect(width(), initial);
+      await tab(tester);
+      await tester.sendKeyEvent(LogicalKeyboardKey.minus);
+      await tester.pumpAndSettle();
+      expect(width(), lessThan(initial));
+      expect(focusedTile(), 'p0');
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.shift);
+      await tester.sendKeyEvent(LogicalKeyboardKey.equal);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.shift);
+      await tester.pumpAndSettle();
+      expect(width(), initial);
+      expect(opened, isEmpty);
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      expect(opened, ['p0']);
+    });
+
+    testWidgets('screen_reader_adjusts_photos_per_row', (tester) async {
+      await tester.pumpWidget(
+        app(
+          StubeMediaGrid(
+            sections: items(8),
+            focusableTiles: true,
+            canOpen: (item) => item.id != 'p1',
+            onOpen: (_) => fail('adjusting the grid opened a photo'),
+          ),
+        ),
+      );
+      SemanticsNode control() =>
+          tester.getSemantics(find.bySemanticsLabel('Photos per row'));
+      Future<void> adjust(SemanticsAction action) async {
+        tester.binding.renderViews.first.owner!.semanticsOwner!.performAction(
+          control().id,
+          action,
+        );
+        await tester.pumpAndSettle();
+      }
+
+      expect(control().value, '3');
+      expect(
+        control().getSemanticsData().hasAction(SemanticsAction.decrease),
+        isFalse,
+      );
+      await adjust(SemanticsAction.increase);
+      expect(control().value, '5');
+      await adjust(SemanticsAction.increase);
+      expect(control().value, '7');
+      expect(
+        control().getSemanticsData().hasAction(SemanticsAction.increase),
+        isFalse,
+      );
+      await adjust(SemanticsAction.decrease);
+      expect(control().value, '5');
+      expect(find.bySemanticsLabel(RegExp(r'^Photo \d$')), findsNWidgets(8));
+      expect(
+        tester
+            .getSemantics(tileOf('p1'))
+            .getSemanticsData()
+            .hasAction(SemanticsAction.tap),
+        isFalse,
+      );
+    });
+
     testWidgets('tab_reaches_the_tiles_in_reading_order', (tester) async {
       await tester.pumpWidget(
         app(StubeMediaGrid(sections: items(5), focusableTiles: true)),

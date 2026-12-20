@@ -70,7 +70,7 @@ A valid Library is mounted, not disposed, and in the current session, including 
 
 | Currently shown item | Back or dismissal target |
 | --- | --- |
-| Authorized, no successful Previous, Next or swipe move (zoomed or not) | The source tile at the exact original offset (case 1) |
+| Authorized, no successful Previous, Next or swipe move (zoomed or not) | The source tile at the exact original offset (case 1). If the viewport resized, keep the current offset when fully visible or reveal the nearest edge as in case 2. |
 | Authorized after moves, including after the grid quarantined a sibling | The last-viewed tile, offset kept if visible, else nearest edge within 1dp (case 2) |
 | Authorized but loading, rate-limit held or derivative-unavailable | Its tile, by case 1 or 2 |
 | Dismissed without Back by session, account, access, refresh-generation, accepted-token or quarantine change, or a 401 | The safe target of the spec, with or without an earlier move, never any tile, including A or B, and never the last-viewed tile, even after a refresh that retains the tile; when and whether, see the table below |

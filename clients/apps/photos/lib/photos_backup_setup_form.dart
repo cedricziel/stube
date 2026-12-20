@@ -1,11 +1,9 @@
-import 'dart:convert' show utf8;
-
 import 'package:material_ui/material_ui.dart';
 import 'package:stube_ui/stube_ui.dart';
-import 'package:unorm_dart/unorm_dart.dart' as unorm;
 
 import 'backup/account_scope.dart';
 import 'backup/backup_policy.dart';
+import 'backup/device_folder_name.dart';
 
 /// What the setup form asks its caller to count (mobile-apps 17.1): the items a backup of
 /// [scope] would cover, from [since] on.
@@ -62,6 +60,12 @@ typedef BackupSetupCounter = Future<int> Function(
 /// it is under way and after it succeeded. A change of [scope] starts the form over, with the
 /// defaults and [suggestedDeviceName], and ignores what the previous account's calls answer.
 ///
+/// With [fixedDeviceName] the form continues an earlier backup instead (mobile-apps 17.2): the
+/// folder was chosen on its own screen, so its name is shown and cannot be edited, the policy and
+/// start day are asked as always, and the submitted choice carries that name. A different
+/// [fixedDeviceName] starts the form over; [onBack] (when given) returns to that choice and is
+/// off while a submit is under way.
+///
 /// It is a page body: put it under a `Scaffold`.
 class PhotosBackupSetupForm extends StatefulWidget {
   /// Creates the form for [scope].
@@ -72,8 +76,22 @@ class PhotosBackupSetupForm extends StatefulWidget {
     required this.onSubmit,
     required this.onSkip,
     this.now = DateTime.now,
+    this.fixedDeviceName,
+    this.onBack,
+    this.initialChoice,
     super.key,
   });
+
+  /// The policy and start day to show instead of the defaults, or null for the defaults. Its
+  /// device name is ignored. It is for a form shown again for the same folder, so that what the
+  /// person chose is not lost; a start day is kept exactly, even when it is no longer today.
+  final BackupSetupChoice? initialChoice;
+
+  /// The name of the folder being continued, or null for a new device whose name is edited.
+  final String? fixedDeviceName;
+
+  /// Goes back to the choice of an earlier folder; null shows no such button.
+  final VoidCallback? onBack;
 
   /// The account the device is set up for.
   final AccountScope scope;
@@ -134,6 +152,7 @@ class _PhotosBackupSetupFormState extends State<PhotosBackupSetupForm> {
   var _onlyWhileCharging = false;
   var _includeVideos = true;
   var _from = _From.today;
+  DateTime? _keptDay;
   _Count _count = const _CountUnavailable();
   var _countGeneration = 0;
   var _epoch = 0;
@@ -150,7 +169,8 @@ class _PhotosBackupSetupFormState extends State<PhotosBackupSetupForm> {
   @override
   void didUpdateWidget(PhotosBackupSetupForm old) {
     super.didUpdateWidget(old);
-    if (old.scope != widget.scope) {
+    if (old.scope != widget.scope ||
+        old.fixedDeviceName != widget.fixedDeviceName) {
       _epoch++;
       _start();
     } else if ((old.countItems == null) != (widget.countItems == null)) {
@@ -170,18 +190,21 @@ class _PhotosBackupSetupFormState extends State<PhotosBackupSetupForm> {
     final now = widget.now().toLocal();
     _today = DateTime(now.year, now.month, now.day);
     _name.text = widget.suggestedDeviceName;
-    _cellular = CellularUse.never;
-    _pauseOnBatterySaver = true;
-    _onlyWhileCharging = false;
-    _includeVideos = true;
-    _from = _From.today;
+    final kept = widget.initialChoice;
+    final policy = kept?.policy ?? const BackupPolicy();
+    _cellular = policy.cellular;
+    _pauseOnBatterySaver = policy.pauseOnBatterySaver;
+    _onlyWhileCharging = policy.onlyWhileCharging;
+    _includeVideos = policy.includeVideos;
+    _keptDay = kept?.since;
+    _from = kept != null && kept.since == null ? _From.allTime : _From.today;
     _submitting = false;
     _submitted = false;
     _submitFailed = false;
     _startCount();
   }
 
-  DateTime? get _since => _from == _From.today ? _today : null;
+  DateTime? get _since => _from == _From.today ? (_keptDay ?? _today) : null;
 
   void _startCount() {
     final generation = ++_countGeneration;
@@ -213,30 +236,16 @@ class _PhotosBackupSetupFormState extends State<PhotosBackupSetupForm> {
   void _recount() => setState(_startCount);
 
   String? get _trimmedName {
-    final name = _name.text.trim();
+    final name = (widget.fixedDeviceName ?? _name.text).trim();
     return name.isEmpty ? null : name;
   }
 
-  /// Why the trimmed name would be refused as a Files folder name, or null.
-  ///
-  /// The rules of the Files API (`Name::parse`): NFC, 1 to 255 bytes of UTF-8, not `.` or `..`,
-  /// no `/`, `\`, NUL or control characters, no leading or trailing whitespace (trimmed here).
-  /// An empty name has no message: the action stays off until something is typed.
+  /// Why the trimmed name would be refused as a Files folder name, or null. An empty name has
+  /// no message: the action stays off until something is typed.
   String? get _nameProblem {
+    if (widget.fixedDeviceName != null) return null;
     final name = _trimmedName;
-    if (name == null) return null;
-    final nfc = unorm.nfc(name);
-    if (utf8.encode(nfc).length > 255) {
-      return 'A name can be at most 255 bytes long.';
-    }
-    if (nfc == '.' || nfc == '..') return 'A name cannot be “.” or “..”.';
-    if (nfc.contains('/') || nfc.contains('\\')) {
-      return 'A name cannot contain “/” or “\\”.';
-    }
-    if (nfc.runes.any((c) => c < 0x20 || (c >= 0x7f && c <= 0x9f))) {
-      return 'A name cannot contain control characters.';
-    }
-    return null;
+    return name == null ? null : deviceFolderNameProblem(name);
   }
 
   bool get _valid => _trimmedName != null && _nameProblem == null;
@@ -286,26 +295,43 @@ class _PhotosBackupSetupFormState extends State<PhotosBackupSetupForm> {
       body: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: <Widget>[
-          Text('Set up backup', style: text.headlineSmall),
-          SizedBox(height: tokens.space4),
-          TextField(
-            key: const ValueKey('photos-backup-setup-name'),
-            controller: _name,
-            enabled: !locked,
-            textInputAction: TextInputAction.done,
-            onChanged: (_) => setState(() {}),
-            decoration: InputDecoration(
-              labelText: 'Device name',
-              errorText: _nameProblem,
-            ),
+          Text(
+            widget.fixedDeviceName == null
+                ? 'Set up backup'
+                : 'Continue this backup',
+            style: text.headlineSmall,
           ),
-          if (_valid) ...<Widget>[
+          SizedBox(height: tokens.space4),
+          if (widget.fixedDeviceName case final fixed?) ...<Widget>[
+            Text('Device name', style: text.bodySmall),
+            Text(fixed, style: text.bodyLarge),
             SizedBox(height: tokens.space2),
             Text(
-              'Your photos are saved in this folder on your server:',
+              'New photos are saved in this folder on your server, next to '
+              'what is already there:',
               style: text.bodySmall,
             ),
-            Text('Photos/${_trimmedName!}', style: text.bodyMedium),
+            Text('Photos/$fixed', style: text.bodyMedium),
+          ] else ...<Widget>[
+            TextField(
+              key: const ValueKey('photos-backup-setup-name'),
+              controller: _name,
+              enabled: !locked,
+              textInputAction: TextInputAction.done,
+              onChanged: (_) => setState(() {}),
+              decoration: InputDecoration(
+                labelText: 'Device name',
+                errorText: _nameProblem,
+              ),
+            ),
+            if (_valid) ...<Widget>[
+              SizedBox(height: tokens.space2),
+              Text(
+                'Your photos are saved in this folder on your server:',
+                style: text.bodySmall,
+              ),
+              Text('Photos/${_trimmedName!}', style: text.bodyMedium),
+            ],
           ],
           RadioGroup<CellularUse>(
             groupValue: _cellular,
@@ -376,7 +402,11 @@ class _PhotosBackupSetupFormState extends State<PhotosBackupSetupForm> {
                   key: const ValueKey('photos-backup-setup-from-today'),
                   value: _From.today,
                   enabled: !locked,
-                  title: Text('From today (${_day(_today)})'),
+                  title: Text(
+                    _keptDay == null || _keptDay == _today
+                        ? 'From today (${_day(_today)})'
+                        : 'From ${_day(_keptDay!)}',
+                  ),
                 ),
                 RadioListTile<_From>(
                   key: const ValueKey('photos-backup-setup-from-all'),
@@ -410,6 +440,12 @@ class _PhotosBackupSetupFormState extends State<PhotosBackupSetupForm> {
           onPressed: locked || !_valid ? null : _submit,
           child: const Text('Set up backup'),
         ),
+        if (widget.onBack case final back?)
+          TextButton(
+            key: const ValueKey('photos-backup-setup-back'),
+            onPressed: locked ? null : back,
+            child: const Text('Choose another backup'),
+          ),
         TextButton(
           key: const ValueKey('photos-backup-setup-skip'),
           onPressed: _submitting ? null : widget.onSkip,

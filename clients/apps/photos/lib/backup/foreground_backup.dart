@@ -7,6 +7,8 @@ import 'package:stube_core/upload.dart';
 
 import 'backup_enrollment.dart';
 import 'backup_policy.dart';
+import 'current_household.dart';
+import 'existing_device_folders.dart';
 import 'files_target.dart';
 import 'foreground_run.dart';
 import 'ledger_errors.dart';
@@ -49,6 +51,23 @@ LibrarySource deviceLibrarySource() => PhotoManagerLibrarySource(
   content: MediaStoreContent(const MethodChannelMediaStoreBridge()),
 );
 
+/// The existing device folder a person chose to continue, and the household that choice was
+/// made under (mobile-apps 17.2).
+///
+/// It is the whole of what a continued run is allowed to touch: exactly this folder, by id
+/// and by name, for exactly this household. A run built with it never makes, finds by name or
+/// rebinds a folder.
+final class ContinuedBackupTarget {
+  /// Continues [folder] of [household] (a global household id).
+  const ContinuedBackupTarget({required this.folder, required this.household});
+
+  /// The chosen folder, with the id and the name it had when it was chosen.
+  final ExistingDeviceFolder folder;
+
+  /// The household the folder was chosen in.
+  final String household;
+}
+
 /// One device's foreground backup run, assembled from what the signed-in account and this phone
 /// provide (mobile-apps 14.2, 18.1).
 ///
@@ -67,6 +86,17 @@ LibrarySource deviceLibrarySource() => PhotoManagerLibrarySource(
 /// afterwards, and one that is under way ends as `account-switched` without opening or
 /// sending anything more; [isCurrent] is the poll behind it, and the requests of the run send
 /// no token once it is false.
+///
+/// **Continuing a folder.** With [continuing] the run goes on with a folder that exists
+/// already instead of making one (mobile-apps 17.2). The device must already be bound to
+/// exactly that folder and to that household in its ledger; otherwise the run ends as
+/// `folder-changed` or `household-changed` before anything is asked of the server, and it never
+/// ensures, creates or rebinds a folder. After the gates (policy, conditions) and inside the
+/// run's lock, the run confirms the session's current household is the chosen one and then reads
+/// the folder's files with [ExistingDeviceFolderFinder.readHashes], which holds the folder to its
+/// id and name and to being private. Anything short of a whole list (a different household, a
+/// session that ended, a renamed or shared folder, a failing page) ends the run before a
+/// resource is read. Without [continuing] the run is the ordinary one, unchanged.
 ///
 /// It decides nothing about when to run: a caller starts [run] for a person's "Back up now" or a
 /// scheduled turn, and ends it with [run]'s `cancel`. It sets up nothing either: the device
@@ -93,6 +123,7 @@ final class ForegroundBackup {
     required this.source,
     required this.conditions,
     required this.policy,
+    this.since = _allTime,
     required this.isCurrent,
     required this.sessionEnded,
     required this.onAuthenticationFailure,
@@ -102,6 +133,8 @@ final class ForegroundBackup {
     this.clock,
     this.sleep,
     this.makeDirectory = _createRecursively,
+    this.continuing,
+    this.lockSteps,
   }) : durable = directories.durableFor(
          session.record.server,
          session.record.accountId,
@@ -143,6 +176,12 @@ final class ForegroundBackup {
   /// The person's backup policy; a run reads it once, when it starts.
   final BackupPolicy Function() policy;
 
+  /// The first day of the backup (`null`: all time); a run reads it once, when it starts, like
+  /// [policy]. What is dated before it is not scanned, staged or sent.
+  final DateTime? Function() since;
+
+  static DateTime? _allTime() => null;
+
   /// Whether [session] is still the active one.
   final bool Function() isCurrent;
 
@@ -169,6 +208,13 @@ final class ForegroundBackup {
 
   /// How the staging folder is made, for tests.
   final Future<void> Function(Directory directory) makeDirectory;
+
+  /// The existing folder this run continues, or `null` for an ordinary run.
+  final ContinuedBackupTarget? continuing;
+
+  /// What a continued run does inside the run's lock, before its work and after its end
+  /// (`ForegroundRun.lockSteps`); `null` for every other run.
+  final RunLockSteps? lockSteps;
 
   static Future<void> _createRecursively(Directory directory) =>
       directory.create(recursive: true);
@@ -210,22 +256,27 @@ final class ForegroundBackup {
     }
     await makeDirectory(_staging);
     requireActive();
+    final files = FilesBackupClient.forSession(
+      session,
+      httpClient: httpClient,
+      isCurrent: isCurrent,
+      onAuthenticationFailure: onAuthenticationFailure,
+    );
+    final sharing = SharingClient.forSession(
+      session,
+      httpClient: httpClient,
+      isCurrent: isCurrent,
+      onAuthenticationFailure: onAuthenticationFailure,
+    );
     final target = FilesTarget(
-      files: FilesBackupClient.forSession(
-        session,
-        httpClient: httpClient,
-        isCurrent: isCurrent,
-        onAuthenticationFailure: onAuthenticationFailure,
-      ),
-      sharing: SharingClient.forSession(
-        session,
-        httpClient: httpClient,
-        isCurrent: isCurrent,
-        onAuthenticationFailure: onAuthenticationFailure,
-      ),
+      files: files,
+      sharing: sharing,
       ledger: ledger,
       deviceId: deviceId,
+      pinnedFolder: continuing?.folder.id,
+      pinnedHousehold: continuing?.household,
     );
+    final chosen = continuing;
     final copies = StagedCopies(_staging, deviceId: deviceId);
     return ForegroundRun(
       ledger: ledger,
@@ -237,6 +288,7 @@ final class ForegroundBackup {
         deviceId: deviceId,
         copies: copies,
         linker: target,
+        pinnedFolder: chosen?.folder.id,
         uploaderFor: (store) => accountUploader(
           session: session,
           httpClient: uploadClient,
@@ -246,13 +298,56 @@ final class ForegroundBackup {
         ),
       ),
       verifyFolder: target.verifyDeviceFolder,
+      continuedFolder: chosen == null
+          ? null
+          : _continuedReader(
+              chosen,
+              ExistingDeviceFolderFinder(
+                files: files,
+                sharing: sharing,
+                isCurrent: isCurrent,
+              ),
+            ),
       policy: policy(),
+      since: since(),
       conditions: conditions,
       lockFile: backupLockFile(durable),
       freeBytes: freeBytesOf(_staging, bridge: stagingSpace),
       observer: observer,
+      lockSteps: lockSteps,
       clock: clock,
       sleep: sleep,
     ).run(origin: origin, cancel: cancel, accountSwitched: ended.future);
+  }
+
+  // The household the session is in now must be the chosen one before the folder is listed; a
+  // household that cannot be told is a stop, never a guess.
+  Future<DeviceFolderHashes> Function() _continuedReader(
+    ContinuedBackupTarget chosen,
+    ExistingDeviceFolderFinder finder,
+  ) {
+    final household = currentHouseholdReader(
+      session: session,
+      httpClient: httpClient,
+      isCurrent: isCurrent,
+      onAuthenticationFailure: onAuthenticationFailure,
+    );
+    return () async {
+      final String? now;
+      try {
+        now = await household();
+      } on Object {
+        // The reader answers `null` for a session that ended; anything it throws is the server.
+        return const DeviceFolderHashesUnknown(
+          DeviceFoldersProblem.unavailable,
+        );
+      }
+      if (now != chosen.household) {
+        return const DeviceFolderHashesUnknown(
+          DeviceFoldersProblem.sessionChanged,
+        );
+      }
+      return finder.readHashes(chosen.folder);
+    };
   }
 }

@@ -1,6 +1,8 @@
 import 'dart:async';
 
+import 'package:photos/backup/account_scope.dart';
 import 'package:photos/backup/backup_access.dart';
+import 'package:photos/backup/existing_device_folders.dart';
 import 'package:photos/backup/library_source.dart' show LibraryAccess;
 import 'package:photos/photos_backup_onboarding.dart';
 import 'package:photos/photos_backup_setup_form.dart';
@@ -25,9 +27,41 @@ class FakePorts {
   final starts = <BackupOnboardingSubmission>[];
   final startReplies = <Completer<void>>[];
   var settingsOpened = 0;
+
+  /// Makes opening the settings fail, or hold when [holdSettings] is set.
+  Object? settingsFailure;
+  var holdSettings = false;
+  final settingsReplies = <Completer<void>>[];
   var deviceName = 'Pixel 8';
 
+  /// The Continue ports, present only when [withContinuing] is set before [ports] is first read.
+  bool withContinuing = false;
+  Object continueSession = Object();
+  final finds = <Completer<ExistingDeviceFolders>>[];
+  final findScopes = <AccountScope>[];
+  final prepares = <BackupContinueSubmission>[];
+  final prepareReplies = <Completer<void>>[];
+
   late final PhotosBackupOnboardingPorts ports = PhotosBackupOnboardingPorts(
+    continuing: !withContinuing
+        ? null
+        : PhotosBackupContinuePorts(
+            session: continueSession,
+            find: (scope) {
+              calls.add('find');
+              findScopes.add(scope);
+              final reply = Completer<ExistingDeviceFolders>();
+              finds.add(reply);
+              return reply.future;
+            },
+            prepareContinue: (submission) {
+              calls.add('prepare');
+              prepares.add(submission);
+              final reply = Completer<void>();
+              prepareReplies.add(reply);
+              return reply.future;
+            },
+          ),
     readAccess: (scope) {
       calls.add('read');
       readScopes.add(scope);
@@ -44,6 +78,12 @@ class FakePorts {
     showSettings: () async {
       calls.add('settings');
       settingsOpened++;
+      if (holdSettings) {
+        final reply = Completer<void>();
+        settingsReplies.add(reply);
+        await reply.future;
+      }
+      if (settingsFailure case final failure?) throw failure;
     },
     countItems: (request) {
       calls.add('count');

@@ -8,6 +8,24 @@ import 'package:stube_api/stube_api.dart';
 import 'account_session_auth_handler.dart';
 import 'account_sessions.dart';
 
+/// Opens a backing file only if [current] still holds after checking access.
+/// Returns false when the host cannot show the file.
+typedef SourceFileOpener = Future<bool> Function(
+  String id,
+  bool Function() current,
+);
+
+/// Display fields from an authorized still. No file paths or coordinates.
+typedef LibraryPhotoInfo = ({
+  String name,
+  String? sourceFile,
+  String takenLocal,
+  int bytes,
+  String? dimensions,
+  String camera,
+  String place,
+});
+
 /// One named creation attempt. Keep this instance across lost responses.
 final class AlbumCreation {
   /// Starts an independent creation, even if another album has this title.
@@ -210,6 +228,38 @@ class OwnerAlbumContentsClient {
   /// Whether a confirmed authentication failure ends this account session.
   /// Library reads disable this and return the 401 to their scoped caller.
   final bool endSessionOnAuthenticationFailure;
+
+  /// Reads metadata for the exact Library still without requesting hidden items.
+  Future<LibraryPhotoInfo> photoInfo(String assetId) async {
+    final id = _localId(assetId, 'asset');
+    await _prepareRequest();
+    final api = PhotosApi(_client(transport: _guardedTransport(isCurrent)));
+    final asset = await api.getAsset(id: id);
+    _checkCurrent();
+    if (asset.id != 'stube:photos:asset:$id' ||
+        asset.kind != 'photo' ||
+        asset.accountState.hidden) {
+      throw const FormatException('Unexpected photo');
+    }
+    String join(List<String?> parts, String separator) => parts
+        .whereType<String>()
+        .map((part) => part.trim())
+        .where((part) => part.isNotEmpty)
+        .toSet()
+        .join(separator);
+    final place = asset.place;
+    return (
+      sourceFile: asset.source?.file,
+      name: asset.fileName,
+      takenLocal: asset.takenLocal,
+      bytes: asset.size,
+      dimensions: asset.width != null && asset.height != null
+          ? '${asset.width} × ${asset.height}'
+          : null,
+      camera: join([asset.camera.make, asset.camera.model], ' '),
+      place: join([place?.city, place?.region, place?.country], ', '),
+    );
+  }
 
   /// Reads the name and revision together before the owner edits an album.
   Future<({String title, int revision})> albumName(String albumId) async {

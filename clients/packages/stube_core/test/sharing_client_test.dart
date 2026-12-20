@@ -105,6 +105,32 @@ void main() {
     },
   );
 
+  test('a_cursor_on_the_links_page_is_shared_even_when_empty', () async {
+    answers['/api/v1/share-links'] = (200, page(next: 'c2'));
+
+    final sharing = await client().of(_folder);
+
+    expect((sharing.grants, sharing.publicLinks), (false, true));
+  });
+
+  test(
+    'an_explicit_null_cursor_on_both_empty_pages_is_nothing_shared',
+    () async {
+      answers['/api/v1/shares'] = (
+        200,
+        {'items': <Object?>[], 'next_cursor': null},
+      );
+      answers['/api/v1/share-links'] = (
+        200,
+        {'items': <Object?>[], 'next_cursor': null},
+      );
+
+      final sharing = await client().of(_folder);
+
+      expect((sharing.grants, sharing.publicLinks), (false, false));
+    },
+  );
+
   test('a_refusal_is_a_problem_and_no_answer', () async {
     answers['/api/v1/share-links'] = (
       403,
@@ -123,6 +149,28 @@ void main() {
       'no_items': <String, Object?>{},
       'items_that_are_not_a_list': {'items': 'x'},
       'a_cursor_that_is_not_text': {'items': <Object?>[], 'next_cursor': 1},
+      // The server always writes the key, null on the last page; an answer without it is
+      // not a page the core wrote, so an empty list cannot be read as "nothing shared".
+      'no_cursor_key_and_no_items': {'items': <Object?>[]},
+      'no_cursor_key_with_an_item': {
+        'items': [
+          {'id': 's1'},
+        ],
+      },
+      'a_number_cursor': {'items': <Object?>[], 'next_cursor': 0},
+      'a_bool_cursor': {'items': <Object?>[], 'next_cursor': false},
+      'a_list_cursor': {'items': <Object?>[], 'next_cursor': <Object?>[]},
+      'a_map_cursor': {
+        'items': <Object?>[],
+        'next_cursor': <String, Object?>{},
+      },
+      'an_empty_cursor': {'items': <Object?>[], 'next_cursor': ''},
+      'an_empty_cursor_with_an_item': {
+        'items': [
+          {'id': 's1'},
+        ],
+        'next_cursor': '',
+      },
     };
     for (final path in ['/api/v1/shares', '/api/v1/share-links']) {
       bad.forEach((name, body) {

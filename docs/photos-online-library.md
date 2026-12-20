@@ -23,6 +23,12 @@ A tile can carry small marks on a dark chip, so they read on any picture:
 - A larger text setting makes the length larger up to 1.5 times, then the chip shrinks to fit the tile. The tile keeps its size.
 - A screen reader reads each tile once, as its date, then "video" and the length in words (such as 1 minute 5 seconds) for a video that has one, then "favourite" for a favourite. The heart and the length are not read separately.
 
+In Photos and Hub, pinch two fingers together on the Library to fit more photos in each row. Spread them apart for larger thumbnails. Each gesture moves one step between three, five and seven columns. Narrow windows also offer two columns. On small tiles, tap the circular arrow to retry a failed thumbnail.
+
+With a photo focused in the grid, press **−** for smaller thumbnails or **+** for larger ones. The number pad works too. With a screen reader, adjust **Photos per row**. Increasing the count fits more photos across the screen.
+
+Resizing into another width range restores the default column count for that width. The grid fits five across at 600 dp and seven at 840 dp, measured after subtracting the width of any navigation rail. If you resize partway through a day, the first photo in the top row stays in that row where space allows. If a date is at the top, the first row beneath it stays in place. Near the end of the month, the grid stops at the last row.
+
 On a 390 dp wide screen the grid has three square columns with a 20 dp margin and a 4 dp gap:
 
 ![The Library on a 390 dp wide screen, with Select beside July 2026 and three columns of synthetic photos under two day headings, a heart on two of the photos, a video showing its length 1:23, the Older action, the Library and Albums tabs and the Account avatar](images/photos-online-library/library.png)
@@ -35,31 +41,38 @@ To see older photos, scroll past the end of the loaded month or tap **Older**. T
 
 ## Open one photo
 
-Tap a photo to open a still preview. Videos do not open. The viewer loads screen-sized previews, not the original, and it never moves to another month: it steps only through the photos of the month you opened it from.
+Tap a photo to open a still preview. Videos do not open. To select several photos, return to the Library grid and tap **Select**. The viewer loads screen-sized previews, not the original, and it never moves to another month: it steps only through the photos of the month you opened it from.
 
-![The still preview on a 390 dp wide screen: a synthetic colour block, the Back to Library button, Previous photo and Next photo with the label Photo 3 of 7 between them. A real-widget render with synthetic data.](images/photos-online-library/still-viewer.png)
+![The still preview on a 390 dp wide screen: a synthetic colour block, the Back to Library and Photo info buttons, Previous photo and Next photo with the label Photo 3 of 7 between them. A real-widget render with synthetic data.](images/photos-online-library/still-viewer.png)
 
 - **Previous photo** and **Next photo** at the bottom step through that month in the order of the grid. At the first or last photo of the month, the button that has nowhere to go is not shown.
 - The label between them says where you are, for example **Photo 3 of 7**. It is shown only when the month has more than one photo.
 - Swipe left for the next photo and right for the previous one. A swipe moves only while the photo is not zoomed.
-- Pinch or double-tap to zoom, up to 2x. Drag to pan while zoomed. Double-tap again to go back to 1x.
+- Pinch or double-tap to zoom, up to 2x. Drag to pan while zoomed. Resizing the window keeps the same part of the photo in view. Double-tap again to go back to 1x.
 - With a keyboard, focus the photo and press Enter or Space to zoom to 2x. Press either key again to reset. With the photo focused, use Left and Right to browse within the month. When zoomed in, use all four arrow keys to pan. With a screen reader, activate the photo to toggle zoom.
 - **Reset zoom** appears beside Next only while the photo is zoomed, and goes away at 1x. At 1x there is no Reset.
 
 On a 320 dp wide, short screen the controls keep the same size and stay inside the screen:
 
-![The still preview on a 320 dp wide, short screen with Previous photo, Photo 3 of 7 and Next photo. A real-widget render with synthetic data.](images/photos-online-library/still-viewer-320-short.png)
+![The still preview on a 320 dp wide, short screen with Photo info, Previous photo, Photo 3 of 7 and Next photo. A real-widget render with synthetic data.](images/photos-online-library/still-viewer-320-short.png)
+
+To check when a photo was taken, open it in the Library and tap **Photo info** (ⓘ). The time is the local time at capture. You’ll also see the file name and size, plus the dimensions, camera and place when available. **Back** returns to the same photo. Opening the panel doesn’t download the original.
 
 To leave the preview, use **Back to Library**, your system Back, or Escape on a keyboard. All three return you to the Library tile you were on:
 
-- If you did not move to another photo, you come back to the same scroll position, and keyboard focus returns to the tile you opened.
+- If you stayed on the same photo, keyboard focus returns to the tile you opened. You keep the same scroll position unless resizing the window put the tile out of view. In that case the Library scrolls just enough to show it.
 - If you moved, you come back to the last photo you viewed. The Library keeps the grid where it is when that photo is already fully on screen. Otherwise it scrolls just far enough to bring it into view. Keyboard focus lands on that tile.
 
 If the photo you are looking at is no longer available to you, or your session or account changes, the preview closes by itself. The Library then puts keyboard focus on a safe place, the month heading or the Library itself, and does not go back to that photo's tile.
 
 ### Send a copy
 
-**Send copy** in the top bar hands the original file of the photo to your phone's share sheet, so you can pass it to an app or a person you pick there. Before anything is requested, the app tells you that the original can include where and when the photo was taken, and that nothing is sent until you choose where to send it. **Choose where to send** then fetches the original, unchanged and with its metadata, and opens the share sheet. **Cancel** stops it at any point.
+Choose **Send copy** in the top bar. The app requests the copy only after you confirm, and nothing is sent until you choose an app or a person in your phone’s share sheet.
+
+- **Original** is selected each time. It sends the file unchanged by default, including metadata such as where and when the photo was taken.
+- **Preview** sends a screen-sized copy that may also include metadata. For a supported JPEG without metadata, choose **Original** and turn on **Remove metadata**.
+
+Tap **Choose where to send** to fetch the selected copy and open the share sheet. **Cancel** stops preparation. If the preview is unavailable, the app sends nothing and never switches to the original.
 
 - The app makes no link and sends nothing to anyone itself. What happens next is up to the app or person you pick in the share sheet.
 - If the original is not available to you, or the download fails, nothing is shared and the app says so. It never sends the smaller preview instead.
@@ -90,7 +103,7 @@ In the question before **Choose where to send**, the switch **Remove metadata (J
 - **Cancel**, leaving the photo or changing the account stops the save and deletes its temporary file, until the app hands the photo to your phone. From then on the bar says it is saving, **Cancel** and a second save are not offered, and the app waits for your phone to answer. The phone stores the whole photo or nothing, so a full disk never leaves half a photo in your library.
 - If your phone does not say whether the photo was saved, the app says so and asks you to check your library; it never claims that nothing was saved in that case.
 
-There is no share link, selection, video playback or next and previous photo across months. The preview is not stored; it is dropped when you go back, and the months you already loaded stay on screen without being requested again.
+The viewer supports still photos within one month. Going back drops the preview and keeps the months already loaded on screen.
 
 ## Albums and your account
 

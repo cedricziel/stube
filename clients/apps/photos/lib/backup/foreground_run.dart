@@ -8,10 +8,19 @@ import 'backup_policy.dart';
 import 'backup_problem.dart' show StorageScope;
 import 'backup_run.dart';
 import 'backup_stage.dart';
+import 'continue_reconciliation.dart' show ContinueRefused;
+import 'continued_folder.dart';
+import 'existing_device_folders.dart'
+    show
+        DeviceFolderHashes,
+        DeviceFolderHashesRead,
+        DeviceFolderHashesUnknown,
+        DeviceFoldersProblem;
 import 'files_target.dart';
 import 'library_scan.dart' show LibraryScanFailed;
 import 'library_source.dart';
 import 'run_progress.dart';
+import 'since_library_source.dart';
 import 'staged_copies.dart';
 import 'staging_sweep.dart';
 import 'upload_pipeline.dart';
@@ -140,6 +149,18 @@ final class StorageFullStop {
 /// folder that is shared end the run with their reason; an item that failed counts one attempt
 /// and is left for the next run's pass.
 ///
+/// **Continuing a folder.** With [continuedFolder] (mobile-apps 17.2) the run reads the chosen
+/// folder's files afresh, every run and so after every restart, under the lock and after the
+/// conditions, the storage pause and the folder check (the privacy check) allowed it, and
+/// before anything is swept, scanned, copied or sent. A list that is not there (Files unreachable,
+/// not verified, the folder shared, changed or the session gone) ends the run with its reason
+/// and nothing else happens: the rows an earlier run left are not sent either, because
+/// nothing is sent without the list. With the list, [stageBackup] reads and hashes each eligible
+/// resource once; a resource the folder holds is adopted (counted in
+/// [RunEnded.alreadyBackedUp]) and the others take the ordinary upload path. A device that no
+/// longer has that folder, at the start or later, ends the run with `folder-changed` and nothing
+/// further is sent. Nothing records that a continued pass finished.
+///
 /// **Stopping.** Completing [run]'s `cancel` or `accountSwitched` stops the staging pass and the
 /// uploads in flight: nothing further is sent, written or copied, every row and copy is kept,
 /// and the run ends with `cancelled` or `account-switched`. The lock is released on every ending.
@@ -156,7 +177,9 @@ final class ForegroundRun {
     required this.copies,
     required this.pipeline,
     required this.verifyFolder,
+    this.continuedFolder,
     required this.policy,
+    this.since,
     required this.conditions,
     required this.lockFile,
     required this.freeBytes,
@@ -167,6 +190,7 @@ final class ForegroundRun {
     this.presenceBatchLimit = maxPresenceHashes,
     this.sweepOrphans = sweepStagingOrphans,
     this.observer,
+    this.lockSteps,
     DateTime Function()? clock,
     Future<void> Function(Duration)? sleep,
   }) : clock = clock ?? DateTime.now,
@@ -202,8 +226,17 @@ final class ForegroundRun {
   /// The folder check of this run (see the class comment).
   final Future<DeviceFolderResult> Function() verifyFolder;
 
+  /// Reads the files of the folder a continued backup carries on in (see the class comment);
+  /// asked once per run. `null` is an ordinary backup.
+  final Future<DeviceFolderHashes> Function()? continuedFolder;
+
   /// What the person allows.
   final BackupPolicy policy;
+
+  /// The first day of the backup, or `null` for all time. What is dated before it
+  /// ([libraryDateOf]) is not scanned, staged or sent, and a row an earlier run left for such an
+  /// item is not queued and stays as it is.
+  final DateTime? since;
 
   /// The network and battery now, read before every item.
   final Future<DeviceConditions> Function() conditions;
@@ -253,6 +286,10 @@ final class ForegroundRun {
   /// Waits, a parameter for tests.
   final Future<void> Function(Duration) sleep;
 
+  /// What only the continued run does under the lock (mobile-apps 17.2); `null` for every other
+  /// run.
+  final RunLockSteps? lockSteps;
+
   /// Runs once for [origin]; an explicit run ignores battery saver (see [BackupPolicy.decide]).
   Future<ForegroundRunResult> run({
     required RunOrigin origin,
@@ -265,11 +302,45 @@ final class ForegroundRun {
     final lock = await BackupRun.tryStart(lockFile);
     if (lock == null) return const RunNotStarted();
     try {
-      return await session.start();
+      final steps = lockSteps;
+      // A refusal before any work leaves no run row, and no trace of this run.
+      if (steps?.before case final before?) await before();
+      final result = await session.start();
+      if (result is RunEnded && steps?.after != null) {
+        await steps!.after!(
+          result,
+          withVideos: session.withVideos,
+          stopped: () => session.signalled,
+        );
+      }
+      return result;
     } finally {
       await lock.finish();
     }
   }
+}
+
+/// The two moments of a run that are inside the account's lock and outside its work: before
+/// anything was read, written or sent, and after the run ended, before the lock is released.
+/// Nothing here takes the lock again; a [before] that throws ends the run before it started
+/// (no run row), and an [after] runs only for a run that ended, never for one that threw.
+final class RunLockSteps {
+  /// Steps for one run; either may be absent.
+  const RunLockSteps({this.before, this.after});
+
+  /// Asked once the lock is held and before the run starts.
+  final Future<void> Function()? before;
+
+  /// Given the result of the run that just ended and whether videos were part of its scan
+  /// (they are not when the policy leaves them out, nor when the network does not take them),
+  /// asked with the lock still held. `stopped` answers, live, whether the caller cancelled or the
+  /// account switched at any time, also after the run ended: its own stop reason is fixed by then. It must not throw: the run's result is returned as it is.
+  final Future<void> Function(
+    RunEnded ended, {
+    required bool withVideos,
+    required bool Function() stopped,
+  })?
+  after;
 }
 
 final class _Item {
@@ -312,17 +383,35 @@ final class _Session {
   _Session(this.run, this.origin, this.cancel, this.accountSwitched) {
     unawaited(
       cancel?.then(
-        (_) => _stopWith('cancelled'),
-        onError: (Object _) => _stopWith('cancelled'),
+        (_) {
+          _signalled = true;
+          _stopWith('cancelled');
+        },
+        onError: (Object _) {
+          _signalled = true;
+          _stopWith('cancelled');
+        },
       ),
     );
     unawaited(
       accountSwitched?.then(
-        (_) => _stopWith('account-switched'),
-        onError: (Object _) => _stopWith('account-switched'),
+        (_) {
+          _signalled = true;
+          _stopWith('account-switched');
+        },
+        onError: (Object _) {
+          _signalled = true;
+          _stopWith('account-switched');
+        },
       ),
     );
   }
+
+  // Whether the caller cancelled, or the account switched, at any time so far: unlike the
+  // run's stop reason, which the first cause fixes, it keeps answering after the run ended.
+  var _signalled = false;
+
+  bool get signalled => _signalled;
 
   final ForegroundRun run;
   final RunOrigin origin;
@@ -398,6 +487,7 @@ final class _Session {
       if (!_halted) await _gate();
       if (!_halted) await _storagePause();
       if (!_halted) await _verify();
+      if (!_halted) await _readContinuedFolder();
       if (!_halted) await _sweep();
       if (!_halted) {
         await _loadLeftovers();
@@ -478,6 +568,34 @@ final class _Session {
     _stopWith('error');
   }
 
+  // The continued folder's files, read under the lock once the gates allowed the run. Anything
+  // but a whole list ends the run with its reason before a resource is read.
+  Future<void> _readContinuedFolder() async {
+    final read = run.continuedFolder;
+    if (read == null) return;
+    final answer = await read();
+    switch (answer) {
+      case DeviceFolderHashesRead(:final folder, :final entries):
+        _continued = ContinuedFolder(
+          folderId: folder.id,
+          knownFile: (blake3) async {
+            final file = entries[blake3];
+            return file == null
+                ? null
+                : KnownFile(fileId: file.id, name: file.name);
+          },
+        );
+      case DeviceFolderHashesUnknown(:final problem):
+        _stopWith(switch (problem) {
+          DeviceFoldersProblem.unavailable => 'files-unreachable',
+          DeviceFoldersProblem.unverified => 'backup-folder-unverified',
+          DeviceFoldersProblem.shared => 'backup-folder-shared',
+          DeviceFoldersProblem.changed => 'folder-changed',
+          DeviceFoldersProblem.sessionChanged => 'account-switched',
+        });
+    }
+  }
+
   Future<void> _verify() async {
     final folder = await run.verifyFolder();
     if (_halted) return;
@@ -528,6 +646,9 @@ final class _Session {
   Future<void> _loadLeftovers() async {
     final now = run.clock();
     for (final row in await run.ledger.uploadQueue(run.deviceId)) {
+      // Outside the range of this backup: not this run's work, and not touched.
+      final dated = row.takenAt ?? row.modifiedAt;
+      if (!isOnOrAfter(run.since, dated)) continue;
       final item = _Item(row);
       final at = row.retryNotBefore;
       final deadline = at == null
@@ -574,15 +695,25 @@ final class _Session {
   // would fill the lookahead and hold the photos behind them back. A later run takes them.
   var _withVideos = true;
 
+  /// Whether the scan of this run took videos in.
+  bool get withVideos => _withVideos;
+
+  // What the folder a continued backup carries on in holds, once it was read.
+  ContinuedFolder? _continued;
+
   Future<void> _produce() async {
     try {
+      final ranged = run.since == null
+          ? run.source
+          : SinceLibrarySource(run.source, run.since);
       final outcome = await stageBackup(
-        source: _withVideos ? run.source : _WithoutVideos(run.source),
+        source: _withVideos ? ranged : _WithoutVideos(ranged),
         ledger: run.ledger,
         deviceId: run.deviceId,
         directory: run.copies.directory,
         freeBytes: run.freeBytes,
         cancel: _halt.future,
+        continued: _continued,
         onStaged: (item) async {
           await _room();
           await run.copies.accept(item);
@@ -614,11 +745,11 @@ final class _Session {
         case StageNoAccess():
           _stageReason ??= 'no-library-access';
         case StageFinished(:final counts):
-          _already += counts.alreadyBackedUp;
+          _already += counts.alreadyBackedUp + counts.adopted;
           _discovered = true;
           _emit();
         case StageStopped(:final reason, :final counts):
-          _already += counts.alreadyBackedUp;
+          _already += counts.alreadyBackedUp + counts.adopted;
           switch (reason) {
             case StageStopReason.waitingForSpace:
               _stageReason ??= 'waiting-for-space';
@@ -631,6 +762,10 @@ final class _Session {
     } on _Stopped {
       // The run ended while an item waited for room; its copy was discarded and its row
       // released by the pass.
+    } on ContinueRefused {
+      // The device no longer has the folder the list was read from: whatever was staged for it
+      // is not sent, and the pass left its row and copy as they were.
+      _stopWith('folder-changed');
     } on LibraryScanFailed {
       _stageReason ??= 'library-scan-failed';
     } on Object catch (error, stack) {

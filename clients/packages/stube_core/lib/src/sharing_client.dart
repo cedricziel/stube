@@ -71,7 +71,8 @@ final class SharingClient {
   ///
   /// One item is enough to tell, so each list is read with `limit=1`; a page that holds an
   /// item or announces another one means shared. [SharingAnswerMalformed] for anything that is
-  /// not a page.
+  /// not a page: a page without the `next_cursor` key, one whose cursor is neither null nor a
+  /// non-empty string, or items that are not a list.
   Future<ObjectSharing> of(String object) async => ObjectSharing(
     grants: await _any('/api/v1/shares', object, 'listShares'),
     publicLinks: await _any('/api/v1/share-links', object, 'listShareLinks'),
@@ -82,9 +83,14 @@ final class SharingClient {
       path,
       query: {'object': object, 'limit': '1'},
     );
-    final items = page is Map ? page['items'] : null;
-    final next = page is Map ? page['next_cursor'] : null;
-    if (items is! List || (next != null && next is! String)) {
+    // The core writes `next_cursor` on every page, null on the last one. An answer without the
+    // key is not such a page, so an empty `items` there is never read as "nothing shared".
+    if (page is! Map || !page.containsKey('next_cursor')) {
+      throw SharingAnswerMalformed(operation);
+    }
+    final items = page['items'];
+    final next = page['next_cursor'];
+    if (items is! List || (next != null && (next is! String || next.isEmpty))) {
       throw SharingAnswerMalformed(operation);
     }
     return items.isNotEmpty || next != null;

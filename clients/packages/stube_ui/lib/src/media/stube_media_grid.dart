@@ -1,3 +1,4 @@
+import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:material_ui/material_ui.dart';
 
 import '../stube_icon.dart';
@@ -72,7 +73,7 @@ class StubeMediaSection {
 
 /// A timeline of pictures: sticky month headers, a grid that pinches between 3, 5 and 7 columns,
 /// selection mode and a video badge (mobile-apps design D6).
-class StubeMediaGrid extends StatefulWidget {
+class StubeMediaGrid extends StatelessWidget {
   /// Creates the grid.
   const StubeMediaGrid({
     required this.sections,
@@ -124,38 +125,14 @@ class StubeMediaGrid extends StatefulWidget {
   final bool focusableTiles;
 
   @override
-  State<StubeMediaGrid> createState() => _StubeMediaGridState();
-}
-
-class _StubeMediaGridState extends State<StubeMediaGrid> {
-  /// The column counts a pinch steps through.
-  static const steps = <int>[3, 5, 7];
-  late int _step = steps.indexOf(widget.columns).clamp(0, steps.length - 1);
-  bool _stepped = false;
-
-  int get columns => steps[_step];
-
-  void _pinch(ScaleUpdateDetails details) {
-    if (_stepped) return;
-    if (details.scale > 1.2 && _step > 0) {
-      _stepped = true;
-      setState(() => _step -= 1);
-    } else if (details.scale < 0.8 && _step < steps.length - 1) {
-      _stepped = true;
-      setState(() => _step += 1);
-    }
-  }
-
-  @override
   Widget build(BuildContext context) {
     final tokens = Theme.of(context).extension<StubeTokens>();
     final gap = tokens?.space1 ?? 0;
-    return GestureDetector(
-      onScaleStart: (_) => _stepped = false,
-      onScaleUpdate: _pinch,
-      child: CustomScrollView(
+    return StubeMediaGridDensity(
+      initialColumns: columns,
+      builder: (columns) => CustomScrollView(
         slivers: <Widget>[
-          for (final section in widget.sections) ...<Widget>[
+          for (final section in sections) ...<Widget>[
             if (section.title.isNotEmpty)
               SliverPersistentHeader(
                 pinned: true,
@@ -173,28 +150,28 @@ class _StubeMediaGridState extends State<StubeMediaGrid> {
                   childCount: section.items.length,
                   (context, index) {
                     final item = section.items[index];
-                    final canOpen = widget.canOpen?.call(item) ?? true;
-                    if (widget.onItemShown case final shown?) {
+                    final canOpen = this.canOpen?.call(item) ?? true;
+                    if (onItemShown case final shown?) {
                       WidgetsBinding.instance.addPostFrameCallback(
                         (_) => shown(item),
                       );
                     }
                     return StubeMediaTile(
-                      key: widget.focusableTiles ? ValueKey(item.id) : null,
-                      focusable: widget.focusableTiles,
+                      key: focusableTiles ? ValueKey(item.id) : null,
+                      focusable: focusableTiles,
                       item: item,
-                      selected: widget.selected.contains(item.id),
-                      selectionMode: widget.selectionMode,
+                      selected: selected.contains(item.id),
+                      selectionMode: selectionMode,
                       canOpen: canOpen,
                       onTap: () {
-                        if (widget.selectionMode) widget.onTap?.call(item);
+                        if (selectionMode) onTap?.call(item);
                       },
-                      onOpen: widget.onOpen == null || !canOpen
+                      onOpen: onOpen == null || !canOpen
                           ? null
-                          : () => widget.onOpen!(item),
-                      onRetry: widget.onRetry == null || canOpen || !item.failed
+                          : () => onOpen!(item),
+                      onRetry: onRetry == null || canOpen || !item.failed
                           ? null
-                          : () => widget.onRetry!(item),
+                          : () => onRetry!(item),
                     );
                   },
                 ),
@@ -205,6 +182,92 @@ class _StubeMediaGridState extends State<StubeMediaGrid> {
       ),
     );
   }
+}
+
+/// Shares pinch steps between a media grid and custom day-grouped slivers.
+class StubeMediaGridDensity extends StatefulWidget {
+  /// Starts at the given density until a pinch or a new starting count.
+  const StubeMediaGridDensity({
+    required this.initialColumns,
+    required this.builder,
+    super.key,
+  });
+
+  /// Three, five or seven columns, or two on a narrow Library pane.
+  final int initialColumns;
+
+  /// Builds the scrollable grid at the current column count.
+  final Widget Function(int columns) builder;
+
+  @override
+  State<StubeMediaGridDensity> createState() => _StubeMediaGridDensityState();
+}
+
+class _StubeMediaGridDensityState extends State<StubeMediaGridDensity> {
+  List<int> get steps =>
+      widget.initialColumns == 2 ? const [2, 3, 5, 7] : const [3, 5, 7];
+  int get _initial =>
+      steps.indexOf(widget.initialColumns).clamp(0, steps.length - 1);
+  late int _step = _initial;
+
+  @override
+  void didUpdateWidget(StubeMediaGridDensity oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.initialColumns != oldWidget.initialColumns) _step = _initial;
+  }
+
+  bool _stepped = false;
+
+  int get columns => steps[_step];
+
+  bool get _canAdd => _step < steps.length - 1;
+  bool get _canRemove => _step > 0;
+
+  void _moreColumns() {
+    if (_canAdd) setState(() => _step++);
+  }
+
+  void _fewerColumns() {
+    if (_canRemove) setState(() => _step--);
+  }
+
+  void _pinch(ScaleUpdateDetails details) {
+    if (_stepped) return;
+    if (details.scale > 1.2 && _canRemove) {
+      _stepped = true;
+      _fewerColumns();
+    } else if (details.scale < 0.8 && _canAdd) {
+      _stepped = true;
+      _moreColumns();
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => CallbackShortcuts(
+    bindings: {
+      const SingleActivator(LogicalKeyboardKey.minus): _moreColumns,
+      const SingleActivator(LogicalKeyboardKey.numpadSubtract): _moreColumns,
+      const SingleActivator(LogicalKeyboardKey.equal, shift: true):
+          _fewerColumns,
+      const SingleActivator(LogicalKeyboardKey.add): _fewerColumns,
+      const SingleActivator(LogicalKeyboardKey.numpadAdd): _fewerColumns,
+    },
+    child: Semantics(
+      container: true,
+      explicitChildNodes: true,
+      label: 'Photos per row',
+      value: '$columns',
+      onIncrease: _canAdd ? _moreColumns : null,
+      increasedValue: _canAdd ? '${steps[_step + 1]}' : null,
+      onDecrease: _canRemove ? _fewerColumns : null,
+      decreasedValue: _canRemove ? '${steps[_step - 1]}' : null,
+      child: GestureDetector(
+        onScaleStart: (_) => _stepped = false,
+        onScaleUpdate: _pinch,
+        child: widget.builder(columns),
+      ),
+    ),
+  );
 }
 
 /// One picture: its thumbnail, the ThumbHash colour until it loads, the selection state and the

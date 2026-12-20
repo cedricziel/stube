@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:typed_data';
 
+import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:http/http.dart' as http;
 import 'package:material_ui/material_ui.dart';
 import 'package:stube_core/stube_core.dart';
@@ -84,6 +85,12 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
   int _generation = 0;
   int _pageRequestId = 0;
   Timer? _deadlineTimer;
+  final _albumsBack = FocusNode();
+  final _previewFocus = FocusNode();
+  final _previewBack = FocusNode();
+  final _removeButton = FocusNode();
+  final _cancelButton = FocusNode();
+  FocusNode? _opener;
   PhotosTimelineBucketItem? _previewAsset;
   StubeProblem? _previewProblem;
   MemoryImage? _previewImage;
@@ -126,6 +133,11 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
 
   @override
   void dispose() {
+    _albumsBack.dispose();
+    _previewFocus.dispose();
+    _previewBack.dispose();
+    _removeButton.dispose();
+    _cancelButton.dispose();
     ++_generation;
     ++_previewGeneration;
     _deadlineTimer?.cancel();
@@ -489,6 +501,9 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
         _deniedBeforePageRequest.containsKey(asset.id)) {
       return;
     }
+    final focus = FocusManager.instance.primaryFocus;
+    _opener = _tileId(focus) == assetId ? focus : null;
+    if (_opener != null) _previewBack.requestFocus();
     final generation = ++_previewGeneration;
     setState(() {
       _previewAsset = asset;
@@ -664,6 +679,8 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
         _previewImage == null) {
       return;
     }
+    // The confirmation buttons leave the tree while the request runs.
+    if (_previewFocus.hasFocus) _previewFocus.requestFocus();
     setState(() {
       _removing = true;
       _removalError = null;
@@ -704,10 +721,46 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
         _removalError =
             problem?.title ?? 'Could not remove this photo. Try again.';
       });
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (current() &&
+            _previewFocus.hasPrimaryFocus &&
+            _confirmRemoval &&
+            !_removing) {
+          _cancelButton.requestFocus();
+        }
+      });
     }
   }
 
-  void _returnToContents() {
+  String? _tileId(FocusNode? node) {
+    final tileContext = node?.context;
+    if (tileContext == null || !tileContext.mounted) return null;
+    return tileContext.findAncestorWidgetOfExactType<StubeMediaTile>()?.item.id;
+  }
+
+  void _cancelRemoval() {
+    setState(() {
+      _confirmRemoval = false;
+      _removalError = null;
+    });
+    _removeButton.requestFocus();
+  }
+
+  void _escapePreview() {
+    if (_previewAsset != null) {
+      if (_removing) return;
+      if (_confirmRemoval) return _cancelRemoval();
+    }
+    _backToContents();
+  }
+
+  void _backToContents() => _returnToContents(restoreTile: true);
+
+  void _returnToContents({bool restoreTile = false}) {
+    final restoreFocus = _previewFocus.hasFocus;
+    final opener = restoreTile ? _opener : null;
+    final asset = _previewAsset;
+    _opener = null;
     ++_previewGeneration;
     final iterator = _previewIterator;
     _previewIterator = null;
@@ -721,6 +774,24 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
       _previewImage = null;
       _previewLoading = false;
       _previewWaitingForDeadline = false;
+    });
+    if (!restoreFocus) return;
+    final generation = _previewGeneration;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted ||
+          generation != _previewGeneration ||
+          !widget.isSessionActive(widget.session) ||
+          ModalRoute.isCurrentOf(context) == false) {
+        return;
+      }
+      if (!_accessLost &&
+          opener != null &&
+          asset != null &&
+          _tileId(opener) == asset.id) {
+        opener.requestFocus();
+      } else {
+        _albumsBack.requestFocus();
+      }
     });
   }
 
@@ -815,7 +886,16 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
           child: _buildContents(context),
         ),
         if (previewAsset != null || _previewUnavailable)
-          _buildStillPreview(context),
+          CallbackShortcuts(
+            bindings: {
+              const SingleActivator(LogicalKeyboardKey.escape): _escapePreview,
+            },
+            child: Focus(
+              focusNode: _previewFocus,
+              skipTraversal: true,
+              child: _buildStillPreview(context),
+            ),
+          ),
       ],
     );
   }
@@ -836,7 +916,8 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             TextButton.icon(
-              onPressed: _removing && asset != null ? null : _returnToContents,
+              focusNode: _previewBack,
+              onPressed: _removing && asset != null ? null : _backToContents,
               icon: const Icon(Icons.arrow_back),
               label: const Text('Back to album contents', softWrap: true),
             ),
@@ -851,9 +932,13 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
             widget.album.role == 'owner')
           if (!_confirmRemoval)
             TextButton(
+              focusNode: _removeButton,
               onPressed: _loading || _remaining != null
                   ? null
-                  : () => setState(() => _confirmRemoval = true),
+                  : () {
+                      setState(() => _confirmRemoval = true);
+                      _cancelButton.requestFocus();
+                    },
               child: const Text('Remove from album'),
             )
           else ...[
@@ -868,10 +953,8 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
               Wrap(
                 children: [
                   TextButton(
-                    onPressed: () => setState(() {
-                      _confirmRemoval = false;
-                      _removalError = null;
-                    }),
+                    focusNode: _cancelButton,
+                    onPressed: _cancelRemoval,
                     child: const Text('Cancel'),
                   ),
                   TextButton(
@@ -947,6 +1030,7 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             TextButton.icon(
+              focusNode: _albumsBack,
               onPressed: widget.onBack,
               icon: const Icon(Icons.arrow_back),
               label: const Text('Back to Albums', softWrap: true),
@@ -1011,6 +1095,7 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
           SizedBox(
             height: MediaQuery.sizeOf(context).height * 0.48,
             child: StubeMediaGrid(
+              focusableTiles: true,
               onOpen: (item) => _openStillPreview(item.id),
               canOpen: (item) => !item.video,
               sections: [

@@ -17,6 +17,7 @@ import 'package:photos/backup/backup_ledger.dart';
 import 'package:photos/backup/backup_policy.dart';
 import 'package:photos/backup/backup_problem.dart' show StorageScope;
 import 'package:photos/backup/backup_run.dart';
+import 'package:photos/backup/existing_device_folders.dart';
 import 'package:photos/backup/files_target.dart';
 import 'package:photos/backup/foreground_run.dart';
 import 'package:photos/backup/library_source.dart';
@@ -204,6 +205,8 @@ void main() {
     RunObserver? observer,
     Future<int> Function()? free,
     Future<DeviceFolderResult> Function()? verifyWith,
+    DateTime? since,
+    Future<DeviceFolderHashes> Function()? continuedFolder,
   }) => ForegroundRun(
     ledger: ledger,
     deviceId: 'dev-1',
@@ -211,7 +214,9 @@ void main() {
     copies: copies,
     pipeline: pipelineOver(linkWith ?? linker),
     verifyFolder: verifyWith ?? verify,
+    continuedFolder: continuedFolder,
     policy: policy,
+    since: since,
     conditions: () async {
       whenConditionsRead?.call();
       return now;
@@ -457,6 +462,264 @@ void main() {
         expect(linkedNames(), ['IMG_3.jpg', 'IMG_2.jpg', 'IMG_1.jpg']);
       },
     );
+  });
+
+  group('a start day', () {
+    // photo(n) is taken (and modified) n days after _t0.
+    final day3 = _t0.add(const Duration(days: 3));
+
+    test('assets_before_it_are_never_scanned_staged_hashed_or_sent', () async {
+      // The platform's order is not by date: old ones sit between new ones.
+      library.assetList = [photo(5), photo(1), photo(4), photo(2), photo(3)];
+
+      final ended = await runOnce(with_: runner(since: day3));
+
+      expect((ended.uploaded, ended.stopReason), (3, null));
+      expect(library.opened.map((o) => o.split('/').first).toSet(), {
+        'p5',
+        'p4',
+        'p3',
+      }, reason: 'the bytes of an older one are never read');
+      expect(linkedNames().toSet(), {'IMG_5.jpg', 'IMG_4.jpg', 'IMG_3.jpg'});
+      for (final id in ['p1', 'p2']) {
+        expect(await ledger.asset(key(id)), isNull, reason: '$id: no row');
+      }
+      for (final id in ['p3', 'p4', 'p5']) {
+        expect(await status(id), 'done');
+      }
+      expect(stagedFiles(), 0);
+    });
+
+    test('the_boundary_is_inclusive_to_the_millisecond', () async {
+      library.assetList = [photo(3)];
+
+      final on = await runOnce(with_: runner(since: day3));
+      expect(on.uploaded, 1);
+
+      await ledger.close();
+      dir.listSync().whereType<File>().forEach((f) {
+        if (f.path.endsWith('ledger.sqlite')) f.deleteSync();
+      });
+      ledger = await BackupLedger.open(
+        NativeDatabase(File('${dir.path}/ledger.sqlite')),
+        _scope,
+      );
+      await ledger.registerDevice(
+        id: 'dev-1',
+        owner: _scope,
+        household: 'h1',
+        name: 'Pixel',
+        createdAt: _t0,
+      );
+      library.opened.clear();
+      final after = await runOnce(
+        with_: runner(since: day3.add(const Duration(milliseconds: 1))),
+      );
+      expect(after.uploaded, 0);
+      expect(library.opened, isEmpty);
+      expect(await ledger.asset(key('p3')), isNull);
+    });
+
+    test(
+      'an_asset_without_a_taken_time_is_dated_by_its_modified_time',
+      () async {
+        library.assetList = [
+          LibraryAsset(
+            localId: 'p9',
+            kind: LibraryKind.photo,
+            originalName: 'IMG_9.jpg',
+            modifiedAt: _t0.add(const Duration(days: 9)),
+          ),
+          LibraryAsset(
+            localId: 'p1',
+            kind: LibraryKind.photo,
+            originalName: 'IMG_1.jpg',
+            modifiedAt: _t0.add(const Duration(days: 1)),
+          ),
+        ];
+
+        final ended = await runOnce(with_: runner(since: day3));
+
+        expect(ended.uploaded, 1);
+        expect(linkedNames(), ['IMG_9.jpg']);
+        expect(await ledger.asset(key('p1')), isNull);
+      },
+    );
+
+    test('an_edited_old_photo_stays_out', () async {
+      library.assetList = [
+        photo(1, modified: _t0.add(const Duration(days: 30))),
+        photo(4),
+      ];
+
+      final ended = await runOnce(with_: runner(since: day3));
+
+      expect(ended.uploaded, 1);
+      expect(linkedNames(), ['IMG_4.jpg']);
+      expect(await ledger.asset(key('p1')), isNull);
+    });
+
+    test('no_start_day_is_all_time', () async {
+      library.assetList = [photo(5), photo(1), photo(4)];
+
+      final ended = await runOnce(with_: runner());
+
+      expect(ended.uploaded, 3);
+    });
+
+    test('videos_follow_the_same_day_and_the_policy_on_top', () async {
+      library.assetList = [video(5), video(1), photo(4), photo(2)];
+
+      final ended = await runOnce(with_: runner(since: day3));
+      expect(ended.uploaded, 2);
+      expect(linkedNames().toSet(), {'MOV_5.mp4', 'IMG_4.jpg'});
+
+      policy = const BackupPolicy(includeVideos: false);
+      library.assetList = [video(7), photo(6), photo(2), video(1)];
+      library.opened.clear();
+      final noVideos = await runOnce(with_: runner(since: day3));
+      expect(noVideos.uploaded, 1);
+      expect(library.opened.map((o) => o.split('/').first), ['p6']);
+    });
+
+    group('what an earlier run left', () {
+      Future<void> leave(List<LibraryAsset> assets, {int upTo = 99}) async {
+        policy = const BackupPolicy(cellular: CellularUse.photos);
+        library
+          ..assetList = assets
+          ..onOpen = (n) {
+            if (n >= upTo) now = _offline;
+          };
+        await runOnce(with_: runner(stagedAhead: 8));
+        library.onOpen = null;
+        now = _cellular;
+        library.opened.clear();
+        linker.requests.clear();
+      }
+
+      test(
+        'older_uploading_and_linking_rows_are_neither_sent_nor_touched',
+        () async {
+          await leave([photo(4), photo(2), photo(1)], upTo: 3);
+          await ledger.markLinking(key('p2'));
+          expect(await status('p1'), 'uploading');
+          expect(await status('p2'), 'linking');
+          expect(await status('p4'), 'uploading');
+          final p1 = await ledger.asset(key('p1'));
+          final p2 = await ledger.asset(key('p2'));
+
+          library.assetList = [];
+          final ended = await runOnce(with_: runner(since: day3));
+
+          expect(ended.uploaded, 1);
+          expect(linkedNames(), ['IMG_4.jpg']);
+          expect(
+            library.opened,
+            isEmpty,
+            reason: 'no bytes of an older row read',
+          );
+          expect(await ledger.asset(key('p1')), p1, reason: 'row untouched');
+          expect(await ledger.asset(key('p2')), p2, reason: 'row untouched');
+          expect(
+            await copies.find((await ledger.asset(key('p1')))!),
+            isNotNull,
+          );
+          expect(
+            await copies.find((await ledger.asset(key('p2')))!),
+            isNotNull,
+          );
+          expect(await status('p4'), 'done');
+        },
+      );
+
+      test(
+        'a_leftover_is_dated_by_when_it_was_taken_and_the_day_itself_counts',
+        () async {
+          final edited = _t0.add(const Duration(days: 30));
+          final longAgo = _t0.subtract(const Duration(days: 30));
+          await leave([
+            photo(
+              3,
+              modified: longAgo,
+            ), // taken on the day, modified long ago: in
+            photo(2, modified: edited), // taken before, edited since: out
+            photo(5, modified: longAgo), // taken after, modified long ago: in
+          ], upTo: 3);
+          expect(await ledger.uploadQueue('dev-1'), hasLength(3));
+          final out = await ledger.asset(key('p2'));
+
+          library.assetList = [];
+          final ended = await runOnce(with_: runner(since: day3));
+
+          expect(ended.uploaded, 2);
+          expect(linkedNames().toSet(), {'IMG_3.jpg', 'IMG_5.jpg'});
+          expect(await ledger.asset(key('p2')), out);
+          expect(library.opened, isEmpty);
+        },
+      );
+
+      test(
+        'a_leftover_in_range_still_goes_and_all_time_takes_the_older_ones',
+        () async {
+          await leave([photo(4), photo(2), photo(1)], upTo: 3);
+
+          library.assetList = [];
+          await runOnce(with_: runner(since: day3));
+          expect(linkedNames(), ['IMG_4.jpg']);
+
+          linker.requests.clear();
+          final all = await runOnce();
+          expect(
+            all.uploaded,
+            2,
+            reason: 'widening the range finds them again',
+          );
+          expect(linkedNames().toSet(), {'IMG_2.jpg', 'IMG_1.jpg'});
+        },
+      );
+
+      test('older_pending_rows_of_an_earlier_scan_are_not_staged', () async {
+        await ledger.recordScan('dev-1', [
+          ScannedResource(
+            localId: 'p1',
+            resource: 'photo',
+            modifiedAt: _t0.add(const Duration(days: 1)),
+            takenAt: _t0.add(const Duration(days: 1)),
+          ),
+        ]);
+        final before = await ledger.asset(key('p1'));
+        library.assetList = [photo(1), photo(4)];
+
+        final ended = await runOnce(with_: runner(since: day3));
+
+        expect(ended.uploaded, 1);
+        expect(library.opened.map((o) => o.split('/').first), ['p4']);
+        expect(await ledger.asset(key('p1')), before);
+        expect(await status('p1'), 'pending');
+      });
+
+      test(
+        'an_older_leftover_does_not_hold_the_run_back_or_report_a_wait',
+        () async {
+          await leave([photo(2)], upTo: 1);
+          final waiting = (await ledger.asset(key('p2')))!;
+          expect(
+            await ledger.deferItem(
+              key('p2'),
+              clock.add(const Duration(days: 2)),
+              ifGeneration: waiting.generation!,
+            ),
+            isTrue,
+          );
+          library.assetList = [photo(5)];
+
+          final ended = await runOnce(with_: runner(since: day3));
+
+          expect((ended.uploaded, ended.stopReason), (1, null));
+          expect(sleeps, isEmpty);
+        },
+      );
+    });
   });
 
   group('network and policy', () {
@@ -2892,6 +3155,329 @@ void main() {
       expect(ended.stopReason, 'cancelled');
       expectNothingTouched();
     });
+  });
+
+  group('continuing an existing device folder', () {
+    const folder = 'stube:files:folder:00000000-0000-4000-8000-0000000000f1';
+    const other = 'stube:files:folder:00000000-0000-4000-8000-0000000000f2';
+    var reads = 0;
+
+    String fileIdOf(int n) =>
+        'stube:files:file:0193a4f2-7c1e-7b3a-9f00-${n.toRadixString(16).padLeft(12, '0')}';
+
+    // What the folder holds: the content of `p<n>` under its server name.
+    DeviceFolderHashesRead holding(List<int> ns, {String id = folder}) =>
+        DeviceFolderHashesRead(
+          ExistingDeviceFolder(id: id, name: 'Pixel'),
+          {
+            for (final n in ns)
+              _hashOf(_bytes(n)): DeviceFolderFile(
+                id: fileIdOf(n),
+                name: 'Server $n.jpg',
+              ),
+          },
+          withoutHash: 0,
+          duplicates: 0,
+        );
+
+    Future<DeviceFolderHashes> Function() reading(
+      DeviceFolderHashes Function() answer,
+    ) => () async {
+      reads++;
+      return answer();
+    };
+
+    setUp(() async {
+      reads = 0;
+      expect(await ledger.bindRootFolder('dev-1', folder), isTrue);
+    });
+
+    test('continue_run_adopts_matches_and_uploads_only_the_misses', () async {
+      library.assetList = [photo(3), photo(2), photo(1)];
+
+      final ended = await runOnce(
+        with_: runner(continuedFolder: reading(() => holding([1, 2]))),
+      );
+
+      expect(
+        (ended.uploaded, ended.alreadyBackedUp, ended.failed, ended.stopReason),
+        (1, 2, 0, null),
+      );
+      expect(linkedNames(), ['IMG_3.jpg']);
+      for (final n in [1, 2]) {
+        final r = (await ledger.asset(key('p$n')))!;
+        expect(
+          (r.status, r.fileId, r.fileName, r.fileBlake3),
+          ('done', fileIdOf(n), 'Server $n.jpg', _hashOf(_bytes(n))),
+          reason: 'the server\'s own name and id, together',
+        );
+      }
+      expect(await status('p3'), 'done');
+      expect(library.opened, [
+        'p3/photo',
+        'p2/photo',
+        'p1/photo',
+      ], reason: 'each eligible resource was read once');
+      expect(stagedFiles(), 0);
+      expect(reads, 1);
+    });
+
+    test(
+      'an ordinary backup is the control: every resource is uploaded',
+      () async {
+        library.assetList = [photo(3), photo(2), photo(1)];
+
+        final ended = await runOnce();
+
+        expect((ended.uploaded, ended.alreadyBackedUp), (3, 0));
+        expect(linker.requests, hasLength(3));
+        expect(reads, 0);
+      },
+    );
+
+    test('an empty folder is a valid list: everything is a miss', () async {
+      library.assetList = [photo(2), photo(1)];
+
+      final ended = await runOnce(
+        with_: runner(continuedFolder: reading(() => holding([]))),
+      );
+
+      expect(
+        (ended.uploaded, ended.alreadyBackedUp, ended.stopReason),
+        (2, 0, null),
+      );
+    });
+
+    group('a list that is not there fails closed', () {
+      const reasons = {
+        DeviceFoldersProblem.unavailable: 'files-unreachable',
+        DeviceFoldersProblem.unverified: 'backup-folder-unverified',
+        DeviceFoldersProblem.shared: 'backup-folder-shared',
+        DeviceFoldersProblem.changed: 'folder-changed',
+        DeviceFoldersProblem.sessionChanged: 'account-switched',
+      };
+      for (final entry in reasons.entries) {
+        test('${entry.key.name}: the run stops with ${entry.value}', () async {
+          library.assetList = [photo(2), photo(1)];
+
+          final ended = await runOnce(
+            with_: runner(
+              continuedFolder: reading(
+                () => DeviceFolderHashesUnknown(entry.key),
+              ),
+            ),
+          );
+
+          expect(ended.stopReason, entry.value);
+          expect(ended.uploaded, 0);
+          expect(library.opened, isEmpty, reason: 'nothing was read');
+          expect(linker.requests, isEmpty, reason: 'nothing was sent');
+          expect(await ledger.asset(key('p1')), isNull, reason: 'not scanned');
+        });
+      }
+    });
+
+    test('rows an earlier run left are not sent without the list', () async {
+      // The earlier run staged the photo and lost the network before it uploaded.
+      library
+        ..assetList = [photo(1)]
+        ..onOpen = (_) => now = _offline;
+      final earlier = await runOnce(
+        with_: runner(continuedFolder: reading(() => holding([]))),
+      );
+      expect(earlier.stopReason, 'offline');
+      expect(await status('p1'), 'uploading');
+      library.onOpen = null;
+      now = _wifi;
+
+      final ended = await runOnce(
+        with_: runner(
+          continuedFolder: reading(
+            () => const DeviceFolderHashesUnknown(
+              DeviceFoldersProblem.unavailable,
+            ),
+          ),
+        ),
+      );
+
+      expect(ended.stopReason, 'files-unreachable');
+      expect(linker.requests, isEmpty, reason: 'nothing left was sent');
+      expect(await status('p1'), 'uploading');
+    });
+
+    test('every run reads the list again', () async {
+      library.assetList = [photo(2), photo(1)];
+      final first = await runOnce(
+        with_: runner(continuedFolder: reading(() => holding([1]))),
+      );
+      expect((first.uploaded, first.alreadyBackedUp), (1, 1));
+      library.assetList = [photo(3), photo(2), photo(1)];
+
+      final second = await runOnce(
+        with_: runner(continuedFolder: reading(() => holding([1, 3]))),
+      );
+
+      expect(reads, 2);
+      expect((second.uploaded, second.alreadyBackedUp), (0, 1));
+      expect(await status('p3'), 'done', reason: 'matched by the new list');
+    });
+
+    group('after the gates, under the lock', () {
+      test('a policy that holds the run back reads nothing', () async {
+        library.assetList = [photo(1)];
+        now = _offline;
+
+        final ended = await runOnce(
+          with_: runner(continuedFolder: reading(() => holding([1]))),
+        );
+
+        expect(ended.stopReason, 'offline');
+        expect(reads, 0);
+      });
+
+      test('a folder that is not private reads nothing', () async {
+        library.assetList = [photo(1)];
+
+        final ended = await runOnce(
+          with_: runner(
+            verifyWith: () async =>
+                const DeviceFolderBlocked('backup-folder-shared'),
+            continuedFolder: reading(() => holding([1])),
+          ),
+        );
+
+        expect(ended.stopReason, 'backup-folder-shared');
+        expect(reads, 0);
+      });
+
+      test('another run holding the lock reads nothing', () async {
+        library.assetList = [photo(1)];
+        final held = await BackupRun.tryStart(lockFile);
+
+        final result = await runner(
+          continuedFolder: reading(() => holding([1])),
+        ).run(origin: RunOrigin.explicit);
+
+        expect(result, isA<RunNotStarted>());
+        expect(reads, 0);
+        await held!.finish();
+      });
+    });
+
+    group('while the list is being read', () {
+      Future<RunEnded> held({
+        required Future<void> Function() meanwhile,
+        Future<void>? cancel,
+        Future<void>? accountSwitched,
+        DeviceFolderHashes Function()? answer,
+      }) async {
+        final reached = Completer<void>();
+        final release = Completer<void>();
+        final running = runOnce(
+          with_: runner(
+            continuedFolder: () async {
+              reads++;
+              reached.complete();
+              await release.future;
+              return (answer ?? () => holding([1]))();
+            },
+          ),
+          cancel: cancel,
+          accountSwitched: accountSwitched,
+        );
+        await reached.future;
+        await meanwhile();
+        release.complete();
+        return running;
+      }
+
+      test(
+        'a folder rebound meanwhile ends the run before anything is read',
+        () async {
+          library.assetList = [photo(1)];
+
+          final ended = await held(
+            meanwhile: () async {
+              await ledger.replaceRootFolder(
+                'dev-1',
+                other,
+                expectedOld: folder,
+              );
+            },
+          );
+
+          expect(ended.stopReason, 'folder-changed');
+          expect(library.opened, isEmpty);
+          expect(linker.requests, isEmpty);
+          expect(await ledger.asset(key('p1')), isNull);
+        },
+      );
+
+      test('a list of another folder than the device\'s is refused', () async {
+        library.assetList = [photo(1)];
+
+        final ended = await held(
+          meanwhile: () async {},
+          answer: () => holding([1], id: other),
+        );
+
+        expect(ended.stopReason, 'folder-changed');
+        expect(library.opened, isEmpty);
+      });
+
+      test('a session that ended meanwhile stages nothing', () async {
+        library.assetList = [photo(1)];
+        final gone = Completer<void>();
+
+        final ended = await held(
+          meanwhile: () async => gone.complete(),
+          accountSwitched: gone.future,
+        );
+
+        expect(ended.stopReason, 'account-switched');
+        expect(library.opened, isEmpty);
+        expect(linker.requests, isEmpty);
+      });
+
+      test('a cancel meanwhile stages nothing', () async {
+        library.assetList = [photo(1)];
+        final stop = Completer<void>();
+
+        final ended = await held(
+          meanwhile: () async => stop.complete(),
+          cancel: stop.future,
+        );
+
+        expect(ended.stopReason, 'cancelled');
+        expect(library.opened, isEmpty);
+      });
+    });
+
+    test(
+      'a folder rebound after the first read stops the pass with nothing sent',
+      () async {
+        library.assetList = [photo(2), photo(1)];
+        library.onOpen = (n) {
+          if (n == 1) {
+            unawaited(
+              ledger.replaceRootFolder('dev-1', other, expectedOld: folder),
+            );
+          }
+        };
+
+        final ended = await runOnce(
+          with_: runner(continuedFolder: reading(() => holding([]))),
+        );
+
+        expect(ended.stopReason, 'folder-changed');
+        expect(
+          linker.requests,
+          isEmpty,
+          reason: 'no upload for a folder that is gone',
+        );
+        expect(await status('p2'), isNot('done'));
+      },
+    );
   });
 }
 

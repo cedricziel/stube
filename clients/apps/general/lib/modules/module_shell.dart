@@ -271,6 +271,28 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
       session: widget.session,
       httpClient: widget.httpClient,
       factories: [widget.nativeModules[id]!],
+      openSourceFile: widget.loadHostPage == null
+          ? null
+          : (file, current) async {
+              final origin = widget.session.server.origin;
+              final url = origin
+                  .replace(pathSegments: ['app', 'files', 'file', file])
+                  .toString();
+              final (link, _) = FilesLink.parse(url, origin);
+              if (link?.id != file || link?.kind != 'file') return false;
+              bool active() =>
+                  current() &&
+                  mounted &&
+                  _open == id &&
+                  !_signingOut &&
+                  _switching == null;
+              if (!active()) return false;
+              final error = await _filesLinkOpener(
+                isCurrent: active,
+                showRoute: _showFilesRoute,
+              ).open(url, pasted: false);
+              return error == null;
+            },
       onToast: _toast,
       onAuthenticationFailure: _endSession,
       onSignInAgain: widget.onSignInAgain,

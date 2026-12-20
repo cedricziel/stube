@@ -145,7 +145,11 @@ When Hub on Android shares a file to Files, it uploads the file first and Files 
 
 ## See your photos in Hub
 
-Choose **Photos** to see your household's photo library, newest month first. Tap a photo to open it. To zoom in or reset, double-tap the photo, activate it with your screen reader, or focus it and press Enter or Space. With the photo focused, use Left and Right to browse within the month. When zoomed in, use all four arrow keys to pan. Hub only reads the library on your server: it does not look at the photos on your phone, start a backup or ask for access to them. To back up this phone, use the Stube Photos app.
+Choose **Photos** to see your household's photo library, newest month first. Tap a photo to open it. To zoom in or reset, double-tap the photo, activate it with your screen reader, or focus it and press Enter or Space. With the photo focused, use Left and Right to browse within the month. When zoomed in, use all four arrow keys to pan. Resizing the window keeps the same part of the photo in view. Hub only reads the library on your server: it does not look at the photos on your phone, start a backup or ask for access to them. To back up this phone, use the Stube Photos app.
+
+To check when a photo was taken, open it in the Library and tap **Photo info** (ⓘ). The time is the local time at capture. You’ll also see the file name and size, plus the dimensions, camera and place when available. **Back** returns to the same photo. Opening the panel doesn’t download the original.
+
+If the photo has a backing file, choose **Open in Files** in Photo info to see it in the Files tab. Hub checks that your current household can still open that file. If the check fails, you stay in Photo info.
 
 Open a photo in the library and choose **Add to album**. Tap **Add** beside an album you own. If the photo already belongs to that album, you’ll see **Already in** followed by its name. Use **Back** to return to the photo.
 
@@ -155,13 +159,17 @@ To add several photos from one month, tap **Select** above the grid, tap each ph
 
 To take a photo out of an album you own, open it from **Albums**, choose **Remove from album**, check the album name and tap **Remove**. A motion photo’s paired clip leaves the album too. Both stay in your library.
 
-Choose **Albums** in Photos to browse albums you own. Open an album and tap a photo for a still preview. **Back to album contents** returns to the photos and **Back to Albums** returns to the list. Use the top back arrow to return to the library. To rename an album, choose the pencil beside its name, enter a new name and choose **Save**. If the album changed elsewhere, Hub loads its latest name. Review it before editing again.
+Choose **Albums** in Photos to browse albums you own. Open an album and tap a photo for a still preview. With a keyboard, press **Tab** to reach a photo and **Enter** or **Space** to preview it. Press **Escape** or activate **Back to album contents** to return to the same photo.
+
+If you choose **Remove from album**, focus starts on **Cancel**. Press **Escape** once to cancel and again to leave the preview. If you stay in the preview while waiting, focus moves to **Back to Albums** when the photo is removed or no longer available. A temporary failure returns focus to **Cancel**.
+
+**Back to album contents** returns to the photos and **Back to Albums** returns to the list. Use the top back arrow to return to the library. To rename an album, choose the pencil beside its name, enter a new name and choose **Save**. If the album changed elsewhere, Hub loads its latest name. Review it before editing again.
 
 To find a photo by name, choose **Search** in Photos, type part of the name and press Enter. Tap a result to preview it. Back returns to the results, then to the library. Search appears after the library loads if your server confirms it can search photos. Hub keeps the query and results only while the search screen is open.
 
 Hub reads Photos the first time you open its tab, for the account and household you are signed in to. If you switch household or sign out, the library disappears at once and nothing it was still loading shows up.
 
-To send a photo to another app, open it and choose **Send copy**. The original can include where and when you took it. For supported JPEGs, turn on **Remove metadata** to leave that information out. If Hub cannot remove it, nothing is shared. Choose **Cancel** to go back without downloading the original, or confirm and pick a destination in your phone’s share sheet. This sends a file and grants no access to the rest of the library.
+To send a photo to another app, open it and choose **Send copy**. Choose **Preview** for a screen-sized copy or keep **Original** for the full file. Both may include metadata such as where and when you took the photo. For supported JPEGs, choose **Original** and turn on **Remove metadata** to leave that information out. If Hub cannot remove it, nothing is shared. Choose **Cancel** to go back without downloading the original, or confirm and pick a destination in your phone’s share sheet. This sends a file and grants no access to the rest of the library.
 
 To save a photo to your device’s library, use **Save to device** in the standalone Stube Photos app.
 

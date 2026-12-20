@@ -37,6 +37,13 @@ final class AlbumAdded extends AlbumAddResponse {
   final Map<String, AlbumSkip> skipped;
 }
 
+/// The add's deadline had passed when the request was about to leave: nothing was sent.
+/// The step ends as it does for any add found past its deadline.
+final class AlbumAddPastDeadline extends AlbumAddResponse {
+  /// Nothing was sent.
+  const AlbumAddPastDeadline();
+}
+
 /// Any other answer or fault: [failure] is the upload SDK's shape, as for the
 /// link step.
 final class AlbumAddRejected extends AlbumAddResponse {
@@ -52,10 +59,16 @@ final class AlbumAddRejected extends AlbumAddResponse {
 abstract interface class AlbumAdds implements AlbumList {
   /// `POST /api/photos/v1/albums/{albumId}/assets` with [idempotencyKey] in
   /// `Idempotency-Key`. Never throws for an expected answer.
+  ///
+  /// [pastDeadline] belongs to this call alone: the last thing before the request
+  /// leaves, with no await after it, it is asked, and past it nothing is sent and the
+  /// answer is [AlbumAddPastDeadline]. It never gates a request that was sent, nor its
+  /// answer. Absent, the add has no deadline of its own.
   Future<AlbumAddResponse> add(
     String albumId,
     List<String> assetIds, {
     required String idempotencyKey,
+    bool Function()? pastDeadline,
   });
 }
 
@@ -388,16 +401,22 @@ final class AlbumAdder {
     );
   }
 
-  // The last thing before the request: no await lies between this check and
-  // the POST, so nothing is sent once the wait is over, however long the awaits
-  // before it took. A request sent in time is another matter: its answer, late
-  // or not, is recorded, since the server may have added the asset.
+  // The check here is the first of two: the awaits between it and the transport (the
+  // guard reads the body and takes a turn) can outlast the wait, so the deadline also
+  // travels with the request and is asked again as the last thing before it leaves. A
+  // request sent in time is another matter: its answer, late or not, is recorded, since
+  // the server may have added the asset.
   Future<AlbumOutcome> _add(ImportItemRow row, AlbumIdentity identity) async {
     if (_expired(row)) return _end(row, identity);
-    final response = await albums.add(identity.albumId!, [
-      row.assetId!,
-    ], idempotencyKey: identity.addKey);
+    final response = await albums.add(
+      identity.albumId!,
+      [row.assetId!],
+      idempotencyKey: identity.addKey,
+      pastDeadline: () => _expired(row),
+    );
     switch (response) {
+      case AlbumAddPastDeadline():
+        return _end(row, identity);
       case AlbumAdded(:final added, :final skipped):
         final skip = skipped[row.assetId];
         if (skip == null && added.contains(row.assetId) ||

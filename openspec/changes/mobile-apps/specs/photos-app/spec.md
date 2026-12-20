@@ -23,7 +23,12 @@ On first launch the Photos app SHALL guide the person through adding a server, s
 #### Scenario: Existing device folder
 
 - **WHEN** the account's home space already contains the folder `Photos/Anna's iPhone`
-- **THEN** onboarding offers "Continue backup of Anna's iPhone" or a new name
+- **THEN** onboarding offers "Continue backup of Anna's iPhone" or a new name, selects neither for the person, and registers, binds and uploads nothing until a folder is explicitly chosen; skipping or choosing a new name never binds the existing folder
+
+#### Scenario: Continuing shows the chosen folder
+
+- **WHEN** the person chooses "Continue backup of Anna's iPhone"
+- **THEN** the setup form shows that folder's name without a field to edit, keeps the network, power, video and start-day choices, and confirming binds only that folder; if it was renamed, moved, replaced or shared before anything was saved the person is sent back to choose again, and if the pending setup was already saved the person is told it is kept for that folder and can only retry it with the network, power, video and start-day choices they made; either way nothing is bound to another folder, no backup starts, and the setup stays pending until the ledger is reconciled
 
 ### Requirement: Timeline
 
@@ -48,6 +53,24 @@ The timeline SHALL list the household's visible photos and videos newest first, 
 
 The viewer SHALL page horizontally through the current list, zoom by pinch and double tap, show the preview rendition first and the original when zoomed past 2x, play videos with seeking through ranged requests, and show an info sheet with capture date, camera, location text, albums and a link to the backing file in Files.
 
+#### Scenario: Library photo info on demand
+
+- **WHEN** a member opens Photo info on a loaded Library still in Hub or Photos
+- **THEN** the viewer reads only that asset through the active session and shows the file name, capture wall clock, size and available dimensions, camera and place text without fetching the original
+- **AND** Back returns to the same preview without reloading it
+
+#### Scenario: Open a Library still in Files from Hub
+
+- **WHEN** a member chooses Open in Files from Photo info for a still with a backing file
+- **THEN** Hub checks the Files manifest and resolves that exact file in the current household before opening its Files route
+- **AND** a refused or missing file leaves the member in Photo info, and closing the panel or changing households discards a pending answer
+
+#### Scenario: The photo becomes unavailable while reading info
+
+- **WHEN** the server refuses the asset or reports it missing
+- **THEN** the viewer retires the preview and removes that tile just as for a denied preview
+- **AND** a reply for another asset, a retired session or a closed panel displays no details
+
 #### Scenario: Zoom into a photo
 
 - **WHEN** the person zooms a photo to 3x
@@ -66,6 +89,39 @@ The viewer SHALL page horizontally through the current list, zoom by pinch and d
 ### Requirement: The library adapts without losing selection or viewer state
 
 The timeline SHALL adjust the number of tiles that fit the content area. Compact windows SHALL show the grid and viewer as successive screens. Wide windows SHALL show the timeline alongside the viewer when both fit. Both SHALL provide the same selection, viewer, and info actions. Resizing SHALL preserve the timeline position, selected assets, open asset, zoom, and video position while access still permits them.
+
+#### Scenario: Pinch the Library grid
+
+- **WHEN** a member pinches inward or spreads two fingers over the Library
+- **THEN** the grid moves one step toward more or fewer columns respectively, keeping the top photo in view where possible without opening or selecting a photo
+- **AND** the steps are three, five and seven, with a two-column starting step on narrow panes. Changing to a different automatic width range restores its starting count.
+- **AND** a photo removed after access loss stays absent when density changes
+
+#### Scenario: Resize thumbnails without pinching
+
+- **WHEN** a member uses a keyboard with focus in the grid
+- **THEN** minus makes thumbnails smaller and plus makes them larger by one pinch step without opening or selecting a photo
+- **AND** a screen reader can adjust Photos per row, hear the current count and reach the individual tiles
+- **AND** an unavailable photo has no open action after adjustment
+
+#### Scenario: Widen the Library month grid
+
+- **WHEN** a member widens the Library content area from 390 to 600 to 840 logical pixels and back
+- **THEN** each day's grid shows three, five and seven columns respectively and returns to three, keeping the photos in order
+- **AND** a narrow 320 logical pixel pane retains two columns even in a wide window
+
+#### Scenario: Resize partway through a month
+
+- **WHEN** a member scrolls partway through a day and resizes the visible Library pane, even if the number of columns stays the same
+- **THEN** the first photo of the top visible row stays in the top row as far as the scroll limits allow
+- **AND** when a day heading or a gap between rows crosses the top edge, the next row keeps its distance from the edge where space allows
+- **AND** if access to that photo ends during the resize, it disappears and the grid skips its repositioning
+
+#### Scenario: Resize while inspecting a still
+
+- **WHEN** a member pans a zoomed Library still and resizes the window
+- **THEN** the same point in the photo stays at the center of the preview at the same zoom without another request
+- **AND** loss of access during the resize clears the preview and its controls immediately
 
 #### Scenario: Review selected photos in Split View
 
@@ -138,6 +194,12 @@ The app SHALL list albums, create, rename and delete albums, and add and remove 
 
 - **WHEN** the person selects 12 photos in the timeline and creates album "Summer"
 - **THEN** the album exists with those 12 photos and appears in the album list
+
+#### Scenario: Review an album selection with a screen reader
+
+- **WHEN** a member selects or deselects a Library still for an album
+- **THEN** the tile exposes its selected state, capture day and the action the next tap performs, and the count updates in a live region
+- **AND** resizing the window preserves both the selection and those actions
 
 #### Scenario: A selection contains unavailable photos
 
@@ -307,6 +369,32 @@ The app SHALL preview one still selected from current owner album contents by fe
 - **THEN** the app reports the problem without claiming success and clears inaccessible content
 - **AND** a reply after session retirement cannot change the next view
 
+#### Scenario: Browse an owned album with a keyboard
+
+- **WHEN** a member tabs to a still in an owned album and presses Enter or Space
+- **THEN** the preview gives keyboard focus to Back to album contents, and activating Back returns focus to the same tile if it remains available
+- **AND** a forbidden preview (`urn:stube:problem:forbidden`, HTTP 403) removes the tile and Back never focuses it
+
+#### Scenario: Cancel removal with the keyboard
+
+- **WHEN** a member activates Remove from album, the confirmation puts focus on Cancel
+- **THEN** Escape cancels the confirmation without sending a removal request and restores focus to Remove from album
+- **AND** Escape in the preview acts like Back to album contents, including after a forbidden preview. It cannot interrupt a removal in progress.
+
+#### Scenario: Recover from a temporary album removal failure
+
+- **WHEN** a member confirms removal by keyboard and the request fails temporarily (HTTP 503)
+- **THEN** focus returns to Cancel so Escape can dismiss the confirmation without retrying
+- **AND** if the member moved focus elsewhere while waiting, the reply leaves that focus alone
+- **AND** loss of access still clears the preview and offers no retry
+
+#### Scenario: Leave an album preview without a source tile
+
+- **WHEN** a keyboard user removes a photo from an album or leaves a preview whose photo is no longer available
+- **THEN** Back to Albums receives focus if the preview still held focus and the session is active
+- **AND** a forbidden removal (HTTP 403) clears the preview and leaves Back to Albums available without focusing a hidden tile
+- **AND** a reply after focus moved elsewhere leaves that focus alone
+
 #### Scenario: Still preview does not open the full viewer
 
 - **WHEN** the person opens a still preview from owner album contents
@@ -320,6 +408,11 @@ The app SHALL search the household's photos through the core search endpoint res
 
 - **WHEN** the person searches "beach"
 - **THEN** the results contain visible photos whose indexed text matches the lexical query, and none the person cannot view
+
+#### Scenario: Escape returns to search results
+
+- **WHEN** a person presses Escape in a search preview in Photos or Hub
+- **THEN** the preview closes like Back without repeating the search, and focus returns to the source tile or the results heading if the tile is gone
 
 ### Requirement: Share
 
@@ -353,7 +446,14 @@ The app SHALL share an album, or a single photo or video through Photos' asset l
 #### Scenario: Send a copy from the library viewer
 
 - **WHEN** the person chooses "Send copy" on a photo open in the Library viewer
-- **THEN** the app says the original can include where and when the photo was taken, requests nothing until the person agrees, and then offers the unchanged original, metadata included, to the system share sheet; no link is created and nothing is sent to anyone by the app itself
+- **THEN** the app says the original can include where and when the photo was taken, defaults to Original, requests nothing until the person agrees, and then offers the unchanged original, metadata included, to the system share sheet; no link is created and nothing is sent to anyone by the app itself
+
+#### Scenario: Choose a smaller copy
+
+- **WHEN** a member selects Preview in Send copy and confirms
+- **THEN** the app requests only the preview rendition again through the active session, offers it to the system share sheet and deletes its temporary copy afterwards
+- **AND** a refused preview shares nothing, with no fallback to the original or the displayed image
+- **AND** cancelling before confirmation requests nothing and the next question defaults to Original
 
 #### Scenario: Copy cannot be prepared
 

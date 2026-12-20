@@ -34,6 +34,7 @@ enum PhotosCopyAction {
 /// The words for a copy that did not leave or land, or null when nothing is to be said.
 String? photosSendCopyFailureMessage(
   PhotosSendCopyStatus status, {
+  bool preview = false,
   PhotosCopyAction action = PhotosCopyAction.send,
 }) {
   final nothing = action == PhotosCopyAction.send
@@ -50,7 +51,9 @@ String? photosSendCopyFailureMessage(
     PhotosSendCopyStatus.tooLarge =>
       'This photo is too large to $what. $nothing',
     PhotosSendCopyStatus.unavailable =>
-      'The original is not available right now. $nothing',
+      preview
+          ? 'The preview is not available right now. $nothing'
+          : 'The original is not available right now. $nothing',
     PhotosSendCopyStatus.failed =>
       'The copy could not be prepared. $nothing Try again.',
     PhotosSendCopyStatus.permissionDenied =>
@@ -121,6 +124,7 @@ class PhotosSendCopyController extends ChangeNotifier {
   ThumbnailTransfer? _transfer;
   var _disposed = false;
   var _committing = false;
+  var _preview = false;
   var _removeMetadata = false;
 
   /// Whether a send is going on, in any phase, or a save handed to the device has not
@@ -147,10 +151,25 @@ class PhotosSendCopyController extends ChangeNotifier {
   /// and never remembered, and it does not apply to saving.
   bool get removeMetadata => _removeMetadata;
 
+  /// Whether this send requests the screen-sized rendition.
+  bool get preview => _preview;
+
+  /// Switches the rendition before any download starts.
+  void selectPreview(bool value) {
+    if (_phase != PhotosSendCopyPhase.confirming ||
+        _action != PhotosCopyAction.send ||
+        _removeMetadata) {
+      return;
+    }
+    _preview = value;
+    notifyListeners();
+  }
+
   /// Turns "Remove metadata" on or off while the question is shown.
   void setRemoveMetadata(bool value) {
     if (_phase != PhotosSendCopyPhase.confirming ||
         _action != PhotosCopyAction.send ||
+        _preview ||
         _removeMetadata == value) {
       return;
     }
@@ -169,6 +188,7 @@ class PhotosSendCopyController extends ChangeNotifier {
     _notice = null;
     _action = action;
     _savedBefore = savedBefore;
+    _preview = false;
     _removeMetadata = false;
     _phase = PhotosSendCopyPhase.confirming;
     notifyListeners();
@@ -212,7 +232,7 @@ class PhotosSendCopyController extends ChangeNotifier {
     _removeMetadata = false;
   }
 
-  /// Fetches the original of [assetId] and opens the share sheet. The person agreed to the
+  /// Fetches the chosen rendition of [assetId] and opens the share sheet. The person agreed to the
   /// contents of a copy before this is called. [isCurrent] says whether the viewer, its photo
   /// and its account are still the ones this send began with.
   Future<void> confirm({
@@ -223,7 +243,8 @@ class PhotosSendCopyController extends ChangeNotifier {
     if (_phase != PhotosSendCopyPhase.confirming || _disposed || _committing) {
       return;
     }
-    final removeMetadata = _removeMetadata && _action == PhotosCopyAction.send;
+    final removeMetadata =
+        !_preview && _removeMetadata && _action == PhotosCopyAction.send;
     final transfer = ThumbnailTransfer();
     _transfer = transfer;
     _phase = PhotosSendCopyPhase.preparing;
@@ -257,6 +278,7 @@ class PhotosSendCopyController extends ChangeNotifier {
               transfer: transfer,
               isCurrent: () => isCurrent() && !transfer.isCancelled,
               origin: origin,
+              preview: _preview,
               removeMetadata: removeMetadata,
             );
     } on Object {
@@ -272,7 +294,11 @@ class PhotosSendCopyController extends ChangeNotifier {
     }
     _transfer = null;
     _phase = PhotosSendCopyPhase.idle;
-    _failure = photosSendCopyFailureMessage(result.status, action: _action);
+    _failure = photosSendCopyFailureMessage(
+      result.status,
+      action: _action,
+      preview: _preview,
+    );
     _notice = result.status == PhotosSendCopyStatus.saved
         ? photosSavedMessage
         : null;
@@ -346,6 +372,8 @@ class PhotosSendCopyPanel extends StatelessWidget {
             'this device. It can include where and when the photo was taken. '
             '${controller.savedBefore ? 'You saved this photo already, so this adds another copy. ' : ''}'
             'Nothing is sent to anyone.'
+      : controller.preview
+      ? 'This sends a screen-sized copy. It may include metadata. Nothing is sent until you pick an app or a person in the next step.'
       : controller.removeMetadata
       ? photosRemoveMetadataQuestion
       : 'This sends the original file, unchanged. It can include where '
@@ -356,14 +384,24 @@ class PhotosSendCopyPanel extends StatelessWidget {
     mainAxisSize: MainAxisSize.min,
     crossAxisAlignment: CrossAxisAlignment.start,
     children: [
+      if (controller.action == PhotosCopyAction.send &&
+          !controller.removeMetadata) ...[
+        SegmentedButton<bool>(
+          segments: const [
+            ButtonSegment(value: false, label: Text('Original')),
+            ButtonSegment(value: true, label: Text('Preview')),
+          ],
+          selected: {controller.preview},
+          onSelectionChanged: (choice) =>
+              controller.selectPreview(choice.single),
+        ),
+        SizedBox(height: tokens.space3),
+      ],
       StubeMessageBlock.info(message: _questionText),
-      if (controller.action == PhotosCopyAction.send)
+      if (controller.action == PhotosCopyAction.send && !controller.preview)
         StubeSwitchTile(
           key: const ValueKey('photos-send-copy-remove-metadata'),
           title: 'Remove metadata (JPEG only)',
-          subtitle:
-              'Supported JPEG photos only. Off: the original is sent, '
-              'unchanged.',
           value: controller.removeMetadata,
           onChanged: controller.setRemoveMetadata,
         ),
@@ -400,7 +438,13 @@ class PhotosSendCopyPanel extends StatelessWidget {
         child: const CircularProgressIndicator(strokeWidth: 2),
       ),
       SizedBox(width: tokens.space3),
-      const Expanded(child: Text('Preparing a copy of the original')),
+      Expanded(
+        child: Text(
+          controller.preview
+              ? 'Preparing a preview'
+              : 'Preparing a copy of the original',
+        ),
+      ),
       TextButton(
         key: const ValueKey('photos-send-copy-cancel'),
         onPressed: controller.cancel,

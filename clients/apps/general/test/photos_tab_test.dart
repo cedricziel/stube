@@ -1,7 +1,9 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:ui' show SemanticsAction, Tristate;
 
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:general/modules/module_shell.dart';
 import 'package:general/modules/native_module_mount.dart';
@@ -10,13 +12,17 @@ import 'package:general/modules_index.dart';
 import 'package:general/web_session_cleanup.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:stube_core/stube_core.dart';
+import 'package:stube_module/module_web_view.dart'
+    show HostPageAssets, bridgeChannelName;
 import 'package:stube_photos/stube_photos.dart';
 import 'package:stube_ui/stube_ui.dart';
+import 'package:webview_flutter/webview_flutter.dart' show WebViewPlatform;
 
 import 'support/cookie_store.dart';
 import 'support/fixture.dart';
 import 'support/household_server.dart';
 import 'support/native_server.dart';
+import 'support/webview_platform.dart';
 
 /// The person's path into the Photos destination, from the real shell over a fake server: the
 /// manifest, the session, the library routes and the Photos views are the real code.
@@ -65,6 +71,7 @@ void main() {
 
   tearDown(() => phone.dispose());
 
+  HostPageAssets? assets;
   Future<void> open(
     WidgetTester tester, {
     Map<String, NativeModuleFactory> nativeModules = hubNativeModules,
@@ -81,6 +88,7 @@ void main() {
           httpClient: server,
           webSession: cleanup,
           nativeModules: nativeModules,
+          loadHostPage: assets == null ? null : () async => assets!,
           openInBrowser: (url) async {
             launched.add(url);
             return true;
@@ -224,6 +232,167 @@ void main() {
     '60e6kgAAAABJRU5ErkJggg==',
   );
 
+  final assetPath = '/api/photos/v1/assets/${photosAsset.split(':').last}';
+
+  Future<void> photoInfo(WidgetTester tester) async {
+    server.preview = preview;
+    await open(tester);
+    await previewPhoto(tester);
+    await settle(
+      tester,
+      done: () => find.byTooltip('Send copy').evaluate().isNotEmpty,
+    );
+    expect(server.count(assetPath), 0);
+    await tester.tap(find.byTooltip('Photo info'));
+    await idle(tester);
+  }
+
+  testWidgets('photo_info_on_demand', (tester) async {
+    await photoInfo(tester);
+    expect(server.count(assetPath), 1);
+    expect(find.text('Harbour.jpg'), findsOneWidget);
+    expect(find.textContaining('09:17'), findsOneWidget);
+    expect(find.text('Example Lens 2'), findsOneWidget);
+    expect(find.text('Kiel, Germany'), findsOneWidget);
+    expect(find.text('2048 × 1536'), findsOneWidget);
+    expect(find.textContaining('private/path'), findsNothing);
+    await tester.tap(find.byType(BackButton));
+    await idle(tester);
+    expect(find.text('Still preview'), findsOneWidget);
+    expect(server.count('$assetPath/thumbnail/preview'), 1);
+    expect(server.count('$assetPath/original'), 0);
+  });
+
+  testWidgets('photo_info_keyboard_back_restores_opener_focus', (tester) async {
+    await photoInfo(tester);
+    await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await idle(tester);
+    final opener = tester.widget<IconButton>(
+      find.widgetWithIcon(IconButton, Icons.info_outline),
+    );
+    expect(opener.focusNode!.hasPrimaryFocus, isTrue);
+  });
+
+  group('source file', () {
+    const id = 'stube:files:file:0190aa00-0000-7000-8000-000000000002';
+    late HostWebViewPlatform platform;
+    setUp(() {
+      platform = HostWebViewPlatform();
+      WebViewPlatform.instance = platform;
+      const folder = '../../packages/stube_module/assets/host';
+      assets = HostPageAssets(
+        template: File('$folder/host.html').readAsStringSync(),
+        bridge: File('$folder/host.js').readAsStringSync(),
+      );
+      server.sourceFile = id;
+      households.objects[homeId] = {id: objectSummary(id)};
+    });
+    tearDown(() => assets = null);
+
+    Future<void> choose(WidgetTester tester) async {
+      await photoInfo(tester);
+      expect(households.resolves, isEmpty);
+      platform.page.post(
+        bridgeChannelName,
+        jsonEncode({
+          'id': 1,
+          'method': 'session.verify',
+          'args': {'accountId': subject, 'householdId': homeId},
+        }),
+      );
+      platform.page.post(
+        bridgeChannelName,
+        jsonEncode({
+          'id': 2,
+          'method': 'ready',
+          'args': {'route': '/'},
+        }),
+      );
+      await idle(tester);
+      final button = find.text('Open in Files');
+      await tester.ensureVisible(button);
+      await tester.tap(button);
+      await idle(tester);
+    }
+
+    testWidgets('photo_source_opens_files', (tester) async {
+      await choose(tester);
+      await idle(tester);
+      expect(households.resolves.single.ids, [id]);
+      expect(households.resolves.single.household, homeId);
+      expect(find.byType(PhotosLibraryStillPreview), findsNothing);
+      expect(platform.page.scripts.join(), contains('/file/$id'));
+      expect(launched, isEmpty);
+    });
+
+    testWidgets('photo_source_absent', (tester) async {
+      server.sourceFile = null;
+      await photoInfo(tester);
+      expect(find.text('Harbour.jpg'), findsOneWidget);
+      expect(find.text('Open in Files'), findsNothing);
+      expect(households.resolves, isEmpty);
+    });
+
+    testWidgets('photo_source_denied', (tester) async {
+      households.resolveStatus = 403;
+      await choose(tester);
+      expect(find.text('Could not open this file.'), findsOneWidget);
+      expect(find.text('Harbour.jpg'), findsOneWidget);
+      expect(platform.page.scripts.join(), isNot(contains('/file/$id')));
+      expect(launched, isEmpty);
+    });
+
+    testWidgets('photo_source_closed', (tester) async {
+      final hold = households.holdNextResolve = Completer<void>();
+      await choose(tester);
+      expect(households.resolves, hasLength(1));
+      await tester.tap(find.byType(BackButton));
+      await tester.pump();
+      hold.complete();
+      await idle(tester);
+      expect(find.text('Still preview'), findsOneWidget);
+      expect(platform.page.scripts.join(), isNot(contains('/file/$id')));
+    });
+  });
+
+  testWidgets('photo_info_denied', (tester) async {
+    server.infoStatus = 403;
+    await photoInfo(tester);
+    await idle(tester);
+    expect(find.byType(PhotosLibraryStillPreview), findsNothing);
+    expect(find.byType(StubeMediaTile), findsNothing);
+  });
+
+  testWidgets('photo_info_wrong_id', (tester) async {
+    server.infoId = 'stube:photos:asset:$newAlbumUuid';
+    await photoInfo(tester);
+    expect(find.text('Harbour.jpg'), findsNothing);
+    expect(find.text('Retry'), findsOneWidget);
+  });
+
+  testWidgets('photo_info_retry', (tester) async {
+    server.infoStatus = 503;
+    await photoInfo(tester);
+    server.infoStatus = null;
+    await tester.tap(find.text('Retry'));
+    await idle(tester);
+    expect(server.count(assetPath), 2);
+    expect(find.text('Harbour.jpg'), findsOneWidget);
+  });
+
+  testWidgets('photo_info_late_reply', (tester) async {
+    server.holdInfo = Completer<void>();
+    await photoInfo(tester);
+    await tester.tap(find.byType(BackButton));
+    await idle(tester);
+    server.holdInfo!.complete();
+    await idle(tester);
+    expect(find.text('Harbour.jpg'), findsNothing);
+    expect(find.text('Still preview'), findsOneWidget);
+  });
+
   Future<void> chooseCopy(
     WidgetTester tester, {
     PhotosSendCopyService? service,
@@ -235,13 +404,17 @@ void main() {
           ? hubNativeModules
           : {
               'photos':
-                  ({required session, required httpClient, onSignInAgain}) =>
-                      PhotosNativeModule(
-                        session: session,
-                        httpClient: httpClient,
-                        onSignInAgain: onSignInAgain,
-                        sendCopy: service,
-                      ),
+                  ({
+                    required session,
+                    required httpClient,
+                    onSignInAgain,
+                    openSourceFile,
+                  }) => PhotosNativeModule(
+                    session: session,
+                    httpClient: httpClient,
+                    onSignInAgain: onSignInAgain,
+                    sendCopy: service,
+                  ),
             },
     );
     await previewPhoto(tester);
@@ -588,6 +761,10 @@ void main() {
     await tester.tap(find.text('Remove'));
     await tester.tap(find.text('Remove'));
     await idle(tester);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await idle(tester);
+    expect(find.text('Still preview'), findsOneWidget);
+    expect(find.text('Cancel'), findsNothing);
     expect(server.removals.single.body, {
       'assets': [photosAsset],
     });
@@ -601,6 +778,50 @@ void main() {
     await idle(tester);
     expect(find.text('0 photos'), findsOneWidget);
   });
+
+  for (final (name, denied, leave) in [
+    ('album_removal_keyboard_returns_to_albums', false, false),
+    ('album_removal_denied_focuses_back', true, false),
+    ('album_removal_keeps_moved_focus', false, true),
+  ]) {
+    testWidgets(name, (tester) async {
+      await confirmRemoval(tester);
+      server.holdRemoval = Completer<void>();
+      if (denied) server.removeStatus = 403;
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+      await idle(tester);
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await idle(tester);
+      expect(server.removals, hasLength(1));
+      final pending = FocusManager.instance.primaryFocus;
+      if (leave) {
+        await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+        await idle(tester);
+        expect(FocusManager.instance.primaryFocus, isNot(same(pending)));
+      }
+      final before = FocusManager.instance.primaryFocus;
+      server.holdRemoval!.complete();
+      await idle(tester);
+      expect(find.byType(StubeMediaTile), findsNothing);
+      expect(
+        find.text(denied ? 'problem' : 'Removed from Hillside'),
+        findsOneWidget,
+      );
+      if (leave) {
+        expect(FocusManager.instance.primaryFocus, same(before));
+        return;
+      }
+      expect(
+        Focus.of(tester.element(find.text('Back to Albums'))).hasFocus,
+        isTrue,
+      );
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await idle(tester);
+      expect(find.text('Back to Albums'), findsNothing);
+      expect(find.text('Hillside'), findsOneWidget);
+      expect(server.removals, hasLength(1));
+    });
+  }
 
   testWidgets('remove_from_album_cancel', (tester) async {
     await confirmRemoval(tester);
@@ -637,6 +858,49 @@ void main() {
     expect(find.byType(StubeMediaTile), findsNothing);
   });
 
+  for (final leave in [false, true]) {
+    testWidgets(
+      leave
+          ? 'album_remove_failure_respects_moved_focus'
+          : 'album_remove_failure_focuses_cancel',
+      (tester) async {
+        await confirmRemoval(tester);
+        server.holdRemoval = Completer<void>();
+        server.removeStatus = 503;
+        await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+        await idle(tester);
+        expect(Focus.of(tester.element(find.text('Remove'))).hasFocus, isTrue);
+        await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+        await idle(tester);
+        expect(server.removals, hasLength(1));
+        if (leave) {
+          final pending = FocusManager.instance.primaryFocus;
+          await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+          await idle(tester);
+          expect(FocusManager.instance.primaryFocus, isNotNull);
+          expect(FocusManager.instance.primaryFocus, isNot(same(pending)));
+        }
+        final before = FocusManager.instance.primaryFocus;
+        server.holdRemoval!.complete();
+        await idle(tester);
+        expect(find.text('problem'), findsOneWidget);
+        if (leave) {
+          expect(FocusManager.instance.primaryFocus, same(before));
+        } else {
+          expect(
+            Focus.of(tester.element(find.text('Cancel'))).hasFocus,
+            isTrue,
+          );
+          await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+          await idle(tester);
+          expect(find.text('Remove from album'), findsOneWidget);
+        }
+        expect(server.removals, hasLength(1));
+        expect(server.removed, isFalse);
+      },
+    );
+  }
+
   testWidgets('remove_from_album_motion_retry', (tester) async {
     server.motionPhoto = true;
     await confirmRemoval(tester);
@@ -665,6 +929,16 @@ void main() {
     await idle(tester);
     expect(find.text('Removed from Hillside'), findsNothing);
     expect(inBar('Photos'), findsNothing);
+  });
+
+  testWidgets('photo_info_retired', (tester) async {
+    server.holdInfo = Completer<void>();
+    await photoInfo(tester);
+    await turnOffPhotos(tester);
+    server.holdInfo!.complete();
+    await idle(tester);
+    expect(find.text('Harbour.jpg'), findsNothing);
+    expect(find.byType(PhotosLibraryStillPreview), findsNothing);
   });
 
   Future<void> selectPhotos(WidgetTester tester, {int count = 2}) async {
@@ -700,6 +974,48 @@ void main() {
     await tester.tap(find.text('Create and add'));
     await idle(tester);
   }
+
+  testWidgets('photos_voiceover_announces_selection_count', (tester) async {
+    await selectPhotos(tester);
+    final tile = find.byKey(
+      ValueKey('photos-library-item-${server.libraryIds.first}'),
+    );
+
+    void checkCount(int count) {
+      final label = '$count selected';
+      final node = tester.getSemantics(find.text(label));
+      expect(node.label, label);
+      expect(node.getSemanticsData().flagsCollection.isLiveRegion, isTrue);
+    }
+
+    Future<void> toggle() async {
+      final node = tester.getSemantics(tile);
+      expect(node.getSemanticsData().hasAction(SemanticsAction.tap), isTrue);
+      tester.binding.renderViews.first.owner!.semanticsOwner!.performAction(
+        node.id,
+        SemanticsAction.tap,
+      );
+      await idle(tester);
+    }
+
+    checkCount(2);
+    tester.view.physicalSize = const Size(1024, 768);
+    await idle(tester);
+    checkCount(2);
+    final selected = tester.getSemantics(tile).getSemanticsData();
+    expect(selected.flagsCollection.isSelected, Tristate.isTrue);
+    expect(selected.label, startsWith('Deselect photo, '));
+    await toggle();
+    checkCount(1);
+    tester.view.physicalSize = const Size(390, 844);
+    await idle(tester);
+    final cleared = tester.getSemantics(tile).getSemanticsData();
+    expect(cleared.flagsCollection.isSelected, Tristate.isFalse);
+    expect(cleared.label, selected.label.replaceFirst('Deselect', 'Select'));
+    await toggle();
+    checkCount(2);
+    expect(find.byType(PhotosLibraryStillPreview), findsNothing);
+  });
 
   testWidgets('create_album_from_selection', (tester) async {
     server.emptyAlbums = true;
@@ -1071,6 +1387,18 @@ void main() {
     expect(find.text('Hillside'), findsNothing);
     expect(find.text('Albums'), findsNothing);
     expect(inBar('Photos'), findsNothing);
+  });
+
+  testWidgets('hub_escape_keeps_search_results', (tester) async {
+    await startSearch(tester);
+    await tester.tap(find.byType(StubeMediaTile));
+    await idle(tester);
+    expect(find.byType(PhotosSearchStillPreview), findsOneWidget);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    expect(find.byType(PhotosSearchStillPreview), findsNothing);
+    expect(find.byType(StubeMediaTile), findsOneWidget);
+    expect(server.searches, hasLength(1));
   });
 
   testWidgets('retiring_photos_clears_search', (tester) async {

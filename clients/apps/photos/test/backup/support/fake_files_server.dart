@@ -69,6 +69,9 @@ class FakeFilesServer {
   /// The BLAKE3 hashes the account holds a claim on (uploaded, not yet linked).
   final claimed = <String>{};
 
+  /// The most children `GET /folders/{id}/children` gives in a page, whatever limit is asked.
+  int? childrenPageSize;
+
   /// Makes the server process a request and then drop the connection.
   bool Function(FilesSeen request)? loseResponse;
 
@@ -102,7 +105,7 @@ class FakeFilesServer {
   }
 
   /// A file of [blake3] named [name] that is already in [parent] (default: the home root).
-  FakeNode addFile(String name, String blake3, {String? parent}) => _add(
+  FakeNode addFile(String name, String? blake3, {String? parent}) => _add(
     kind: 'file',
     name: name,
     parent: parent ?? root.id,
@@ -263,6 +266,11 @@ class FakeFilesServer {
     if (s.method == 'GET' && s.path == '/api/v1/share-links') {
       return _listed(s, publicLinks);
     }
+    final children = RegExp(r'^/api/files/v1/folders/([0-9a-f-]{36})/children$')
+        .firstMatch(s.path);
+    if (s.method == 'GET' && children != null) {
+      return _children(children.group(1)!, s.query);
+    }
     final pathOf = RegExp(r'^/api/files/v1/nodes/([0-9a-f-]{36})/path$')
         .firstMatch(s.path);
     if (s.method == 'GET' && pathOf != null) return _path(pathOf.group(1)!);
@@ -281,6 +289,41 @@ class FakeFilesServer {
       return _rename(node.group(1)!, s.body!);
     }
     return _problem(404, 'urn:stube:problem:not-found');
+  }
+
+  /// `GET /folders/{id}/children`: the live children the account can see, folders first and
+  /// each group by name, in pages of the asked limit (50 by default, 200 at most) and of at most
+  /// [childrenPageSize]; the cursor is the position after the page.
+  http.StreamedResponse _children(String uuid, Map<String, String> query) {
+    final folder = nodes[uuid];
+    if (folder == null || !folder.live || invisible.contains(folder.id)) {
+      return _problem(404, 'urn:stube:problem:not-found');
+    }
+    if (folder.kind != 'folder') {
+      return _problem(409, 'urn:stube:problem:files:not-a-folder');
+    }
+    final all =
+        [
+          for (final n in nodes.values)
+            if (n.live && n.parent == folder.id && !invisible.contains(n.id)) n,
+        ]..sort((a, b) {
+          if (a.kind != b.kind) return a.kind == 'folder' ? -1 : 1;
+          return a.name.toLowerCase().compareTo(b.name.toLowerCase());
+        });
+    final start = switch (query['cursor']) {
+      null => 0,
+      final c when c.startsWith('at-') => int.tryParse(c.substring(3)),
+      _ => null,
+    };
+    if (start == null) return _problem(422, 'urn:stube:problem:validation');
+    var size = (int.tryParse(query['limit'] ?? '') ?? 50).clamp(1, 200);
+    if (childrenPageSize case final cap? when cap < size) size = cap;
+    final end = start + size < all.length ? start + size : all.length;
+    return _json(200, {
+      'items': [for (final n in all.sublist(start, end)) _item(n)],
+      'next_cursor': end < all.length ? 'at-$end' : null,
+      'state': 's1',
+    });
   }
 
   http.StreamedResponse _rename(String uuid, Map<String, Object?> body) {

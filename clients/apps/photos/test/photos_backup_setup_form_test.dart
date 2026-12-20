@@ -8,6 +8,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:photos/backup/account_scope.dart';
 import 'package:photos/backup/backup_policy.dart';
+import 'package:photos/backup/device_folder_name.dart';
+import 'package:photos/backup/device_name.dart';
 import 'package:photos/photos_backup_setup_form.dart';
 import 'package:stube_ui/stube_ui.dart';
 
@@ -57,6 +59,9 @@ void main() {
     String deviceName = 'Pixel 8',
     bool counting = true,
     DateTime Function()? clock,
+    String? fixedDeviceName,
+    VoidCallback? onBack,
+    BackupSetupChoice? initialChoice,
   }) => MaterialApp(
     theme: StubeTheme.light(),
     home: Scaffold(
@@ -68,6 +73,9 @@ void main() {
         onSubmit: caller.submit,
         onSkip: () => caller.skips++,
         now: clock ?? () => _now,
+        fixedDeviceName: fixedDeviceName,
+        onBack: onBack,
+        initialChoice: initialChoice,
       ),
     ),
   );
@@ -130,6 +138,73 @@ void main() {
   });
 
   group('device name', () {
+    testWidgets(
+      'the form enables the action exactly when registration would take '
+      'the trimmed name',
+      (tester) async {
+        tall(tester);
+        await tester.pumpWidget(form(deviceName: 'Pixel 8'));
+        for (final typed in [
+          ' ',
+          ' a ',
+          '.',
+          '..',
+          '...',
+          'a/b',
+          r'a\b',
+          'a\u0000b',
+          'a\u0085b',
+          'a\u00a0b',
+          'x' * 255,
+          'x' * 256,
+          'é' * 127,
+          'é' * 128,
+          'e\u0301' * 127,
+          'e\u0301' * 128,
+          '🙂' * 63,
+          '🙂' * 64,
+        ]) {
+          await tester.enterText(_name, typed);
+          await tester.pump();
+
+          final trimmed = typed.trim();
+          expect(
+            tester.widget<FilledButton>(_submit).onPressed != null,
+            trimmed.isNotEmpty && isDeviceFolderName(trimmed),
+            reason: 'typed ${typed.runes.length} characters',
+          );
+        }
+      },
+    );
+
+    for (final (label, suggestion) in [
+      (
+        'a model',
+        suggestedDeviceName(
+          manufacturer: 'Google',
+          model: 'Pixel 8',
+          platform: TargetPlatform.android,
+        ),
+      ),
+      (
+        'a platform word, when no model is known',
+        suggestedDeviceName(platform: TargetPlatform.iOS),
+      ),
+    ]) {
+      testWidgets('a suggestion made of $label fills the name, passes the '
+          'form and can be changed', (tester) async {
+        tall(tester);
+        await tester.pumpWidget(form(deviceName: suggestion));
+
+        expect(tester.widget<TextField>(_name).controller!.text, suggestion);
+        expect(tester.widget<FilledButton>(_submit).onPressed, isNotNull);
+        await tester.enterText(_name, 'Kitchen tablet');
+        await tester.tap(_submit);
+        await tester.pump();
+        expect(caller.submits.single.deviceName, 'Kitchen tablet');
+      });
+    }
+
     testWidgets('an empty name cannot be submitted', (tester) async {
       tall(tester);
       await tester.pumpWidget(form(deviceName: ''));
@@ -564,6 +639,146 @@ void main() {
       await tester.tap(find.text('Include videos'));
       await tester.pump();
       expect(caller.counts.last.includeVideos, isFalse);
+    });
+  });
+
+  group('continuing an earlier folder', () {
+    Future<void> showFixed(
+      WidgetTester tester, {
+      String name = "Anna's iPhone",
+      VoidCallback? onBack,
+    }) async {
+      tall(tester);
+      await tester.pumpWidget(form(fixedDeviceName: name, onBack: onBack));
+    }
+
+    testWidgets('names the folder and offers no name to edit', (tester) async {
+      await showFixed(tester);
+
+      expect(_name, findsNothing);
+      expect(find.text("Anna's iPhone"), findsWidgets);
+      expect(find.text("Photos/Anna's iPhone"), findsOneWidget);
+      expect(find.text('Set up backup'), findsWidgets);
+    });
+
+    testWidgets('submits the folder name whatever was suggested', (
+      tester,
+    ) async {
+      tall(tester);
+      await tester.pumpWidget(
+        form(deviceName: 'Pixel 8', fixedDeviceName: 'Pixel 6'),
+      );
+      await tester.tap(_submit);
+      await tester.pump();
+
+      expect(caller.submits.single.deviceName, 'Pixel 6');
+    });
+
+    testWidgets('keeps the policy and the start day', (tester) async {
+      await showFixed(tester);
+      await tester.tap(find.text('Wi-Fi and mobile data for photos'));
+      await tester.pump();
+      await tester.tap(_allTime);
+      await tester.pump();
+      await tester.tap(_submit);
+      await tester.pump();
+
+      final choice = caller.submits.single;
+      expect(choice.policy.cellular, CellularUse.photos);
+      expect(choice.since, isNull);
+    });
+
+    testWidgets('a name that is not a folder name is no obstacle: it is the '
+        'folder\'s', (tester) async {
+      await showFixed(tester, name: 'Pixel 6');
+      expect(tester.widget<FilledButton>(_submit).onPressed, isNotNull);
+    });
+
+    testWidgets('going back is offered, and not while submitting', (
+      tester,
+    ) async {
+      var backs = 0;
+      await showFixed(tester, onBack: () => backs++);
+      final back = find.byKey(const ValueKey('photos-backup-setup-back'));
+      await tester.tap(back);
+      await tester.pump();
+      expect(backs, 1);
+
+      await tester.tap(_submit);
+      await tester.pump();
+      expect(tester.widget<TextButton>(back).onPressed, isNull);
+    });
+
+    testWidgets('no back button when none is given', (tester) async {
+      await showFixed(tester);
+      expect(
+        find.byKey(const ValueKey('photos-backup-setup-back')),
+        findsNothing,
+      );
+    });
+
+    testWidgets('another folder starts the form over', (tester) async {
+      await showFixed(tester, name: 'Pixel 6');
+      await tester.tap(_allTime);
+      await tester.pump();
+      await tester.pumpWidget(form(fixedDeviceName: 'Pixel 7'));
+
+      expect(find.text('Photos/Pixel 7'), findsOneWidget);
+      await tester.tap(_submit);
+      await tester.pump();
+      expect(caller.submits.single.deviceName, 'Pixel 7');
+      expect(caller.submits.single.since, _today, reason: 'defaults again');
+    });
+
+    testWidgets('an initial choice shows the policy and the exact start day', (
+      tester,
+    ) async {
+      tall(tester);
+      final earlier = DateTime(2026, 12, 18);
+      await tester.pumpWidget(
+        form(
+          fixedDeviceName: 'Pixel 6',
+          initialChoice: BackupSetupChoice(
+            deviceName: 'ignored',
+            policy: const BackupPolicy(
+              cellular: CellularUse.photos,
+              pauseOnBatterySaver: false,
+              onlyWhileCharging: true,
+              includeVideos: false,
+            ),
+            since: earlier,
+          ),
+        ),
+      );
+
+      expect(find.text('From 18 Dec 2026'), findsOneWidget);
+      await tester.tap(_submit);
+      await tester.pump();
+      final sent = caller.submits.single;
+      expect(sent.deviceName, 'Pixel 6');
+      expect(sent.since, earlier, reason: 'not moved to today');
+      expect(sent.policy.cellular, CellularUse.photos);
+      expect(sent.policy.pauseOnBatterySaver, isFalse);
+      expect(sent.policy.onlyWhileCharging, isTrue);
+      expect(sent.policy.includeVideos, isFalse);
+    });
+
+    testWidgets('an initial all-time choice stays all time', (tester) async {
+      tall(tester);
+      await tester.pumpWidget(
+        form(
+          fixedDeviceName: 'Pixel 6',
+          initialChoice: const BackupSetupChoice(
+            deviceName: 'x',
+            policy: BackupPolicy(),
+            since: null,
+          ),
+        ),
+      );
+      await tester.tap(_submit);
+      await tester.pump();
+
+      expect(caller.submits.single.since, isNull);
     });
   });
 }

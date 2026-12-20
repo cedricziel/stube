@@ -32,6 +32,10 @@ In the **Albums** section, choose **Load albums** to load albums owned by the si
 
 In the contents of an album you own, tap a photo tile to open **Still preview**. Video tiles do not open in this still view. If the server has not generated the preview yet, its problem message appears with **Retry**. Tap **Retry** to request the preview again. If the server supplies a `Retry-After` delay, wait until it expires before retrying.
 
+With a keyboard, press **Tab** to reach a photo and **Enter** or **Space** to preview it. Press **Escape** or activate **Back to album contents** to return to the same photo.
+
+If you choose **Remove from album**, focus starts on **Cancel**. Press **Escape** once to cancel and again to leave the preview. If you stay in the preview while waiting, focus moves to **Back to Albums** when the photo is removed or no longer available. A temporary failure returns focus to **Cancel**.
+
 Choose **Back to album contents** to return to the grid. The app keeps the same grid and scroll position, loaded pages, and next-page cursor, so you can continue where you left off. Choose **Back to Albums** from the grid when you want to select a different owned album.
 
 ![Synthetic current-main still preview from an owned album; not in the Build 3 release](images/photos-getting-started/album-still-preview.png)

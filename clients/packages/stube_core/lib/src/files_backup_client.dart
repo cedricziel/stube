@@ -136,6 +136,19 @@ final class FilesNode {
   final String? blake3;
 }
 
+/// One page of a folder's children, as `GET /folders/{id}/children` lists them: folders first,
+/// then files, each group by name, only what the account may see.
+final class FilesChildrenPage {
+  const FilesChildrenPage._(this.items, this.nextCursor);
+
+  /// The nodes of this page. A page can be short, or empty, and still have a [nextCursor]: what
+  /// the account may not see is filtered after the page is cut.
+  final List<FilesNode> items;
+
+  /// The cursor of the next page; null on the last one.
+  final String? nextCursor;
+}
+
 /// The Files calls a device backup makes, as narrow typed operations over the account's
 /// [StubeClient]. Problems are [StubeProblem]s; the caller decides what each means.
 final class FilesBackupClient {
@@ -250,13 +263,20 @@ final class FilesBackupClient {
   /// `POST /files`: a file made from the blob [blob] the account holds a claim on, in the
   /// folder [parent]. [onConflict] is `fail` or `rename`. The same [idempotencyKey] with the
   /// same arguments replays the server's stored answer.
+  ///
+  /// [modifiedAt] and [mediaType] are optional on the server and sent only when given, never
+  /// filled in here: an absent [modifiedAt] is not "now", because the server compares the body
+  /// of a replayed key and a clock reading would make the retry another request. The members go
+  /// out in the order `parent, name, blob, media_type, on_conflict, modified_at`, so the same
+  /// arguments are the same bytes on every attempt and for every caller.
   Future<FilesNode> createFile({
     required String parent,
     required String name,
     required String blob,
     required String onConflict,
-    required DateTime modifiedAt,
     required String idempotencyKey,
+    DateTime? modifiedAt,
+    String? mediaType,
   }) async {
     final file = await _client.post<Object?>(
       '$_filesApi/files',
@@ -264,8 +284,9 @@ final class FilesBackupClient {
         'parent': parent,
         'name': name,
         'blob': blob,
+        'media_type': ?mediaType,
         'on_conflict': onConflict,
-        'modified_at': modifiedAt.toUtc().toIso8601String(),
+        'modified_at': ?modifiedAt?.toUtc().toIso8601String(),
       },
       idempotencyKey: idempotencyKey,
     );
@@ -292,6 +313,44 @@ final class FilesBackupClient {
     );
     if (node.id != id) throw const FilesAnswerMalformed('renameNode');
     return node;
+  }
+
+  /// `GET /folders/{id}/children`: one page of the live children of the folder [folder] the
+  /// account may see, after [cursor] (the first page without one). Read every page until
+  /// [FilesChildrenPage.nextCursor] is null (an explicit `next_cursor: null`; a page without the
+  /// member is malformed) to have them all; a cursor is only good for this
+  /// folder. A folder that is gone, not visible or a file is a [StubeProblem] (404, 409), a
+  /// [folder] that is not a Files global id an [ArgumentError] before any request, and a page
+  /// that is not the documented shape [FilesAnswerMalformed].
+  Future<FilesChildrenPage> listChildren(
+    String folder, {
+    String? cursor,
+    int? limit,
+  }) async {
+    final match = _globalId.firstMatch(folder);
+    if (match == null || match.group(1) != 'folder') {
+      throw ArgumentError.value(folder, 'folder', 'not a Files folder id');
+    }
+    final body = await _client.get<Object?>(
+      '$_filesApi/folders/${match.group(2)}/children',
+      query: {'cursor': ?cursor, if (limit != null) 'limit': '$limit'},
+    );
+    final items = body is Map ? body['items'] : null;
+    final next = body is Map ? body['next_cursor'] : null;
+    // The server always says where the listing ends: an explicit null on the last page. A page
+    // without the member is not one of its pages, and must not read as the end.
+    if (items is! List ||
+        body is! Map ||
+        !body.containsKey('next_cursor') ||
+        (next != null && (next is! String || next.isEmpty))) {
+      throw const FilesAnswerMalformed('listChildren');
+    }
+    return FilesChildrenPage._(
+      List.unmodifiable([
+        for (final item in items) FilesNode.parse(item, 'listChildren'),
+      ]),
+      next as String?,
+    );
   }
 
   /// `GET /nodes/{id}`: the node with the global id [id]; a [StubeProblem] with status 404
