@@ -74,6 +74,18 @@ extension AssetRowGeneration on AssetRow {
   }
 }
 
+/// What [BackupLedger.adoptContinuedFile] did.
+enum AdoptOutcome {
+  /// The resource is `done`, linked to the file.
+  adopted,
+
+  /// The row was in another state, of another version or already linked: left as it is.
+  kept,
+
+  /// The device's folder is not the one asked for: nothing written.
+  folderNotBound,
+}
+
 /// The device's record of what is backed up (mobile-apps D6), for one
 /// [AccountScope].
 ///
@@ -408,6 +420,83 @@ final class BackupLedger {
     ),
     ifGeneration: ifGeneration,
   );
+
+  /// Records a resource whose content the folder [folderId] already holds, as `done` in one
+  /// transaction (continuing the backup of an existing device folder, mobile-apps 17.2): the
+  /// Files entry [fileId] named [fileName] holding [blake3] and [size], with the row's own hash
+  /// and size the same, no attempt counted and no upload state. A row is never `hashing` or
+  /// `linking` on the way, so nothing can be stranded there.
+  ///
+  /// Guarded by what the ledger holds when it writes, not by what the caller read earlier: the
+  /// device must still have [folderId] as its folder ([AdoptOutcome.folderNotBound], nothing
+  /// written, if not), and the row must be absent (made `done` with [takenAt]) or `pending` with
+  /// no Files link and [modifiedAt] as its modification; any other row (active work, finished
+  /// work, an earlier backup's link, another version of the item) is [AdoptOutcome.kept]
+  /// untouched. A device the ledger does not hold is [LedgerUnknownDevice].
+  Future<AdoptOutcome> adoptContinuedFile(
+    AssetKey key, {
+    required String folderId,
+    required DateTime modifiedAt,
+    DateTime? takenAt,
+    required String blake3,
+    required int size,
+    required String fileId,
+    required String fileName,
+  }) => _tx(() async {
+    final device = await (_db.select(
+      _db.devices,
+    )..where((d) => d.id.equals(key.deviceId))).getSingleOrNull();
+    if (device == null) throw const LedgerUnknownDevice();
+    if (device.rootFolderId != folderId) return AdoptOutcome.folderNotBound;
+    final modified = modifiedAt.toUtc().millisecondsSinceEpoch;
+    final row = await _byKey(key).getSingleOrNull();
+    if (row == null) {
+      await _db
+          .into(_db.assets)
+          .insert(
+            AssetsCompanion.insert(
+              localId: key.localId,
+              resource: key.resource,
+              deviceId: key.deviceId,
+              modifiedAt: modified,
+              status: 'done',
+              takenAt: Value(takenAt?.toUtc().millisecondsSinceEpoch),
+              blake3: Value(blake3),
+              size: Value(size),
+              fileId: Value(fileId),
+              fileName: Value(fileName),
+              fileBlake3: Value(blake3),
+              fileSize: Value(size),
+            ),
+          );
+      return AdoptOutcome.adopted;
+    }
+    if (row.status != 'pending' ||
+        row.fileId != null ||
+        row.modifiedAt != modified) {
+      return AdoptOutcome.kept;
+    }
+    await _update(
+      key,
+      AssetsCompanion(
+        status: const Value('done'),
+        blake3: Value(blake3),
+        size: Value(size),
+        fileId: Value(fileId),
+        fileName: Value(fileName),
+        fileBlake3: Value(blake3),
+        fileSize: Value(size),
+        uploadUrl: const Value(null),
+        idemKey: const Value(null),
+        uploadBlake3: const Value(null),
+        uploadSize: const Value(null),
+        attempts: const Value(0),
+        lastProblem: const Value(null),
+        retryNotBefore: const Value(null),
+      ),
+    );
+    return AdoptOutcome.adopted;
+  });
 
   /// `hashing` to `done` for a resource whose fresh hash equals the content its
   /// Files link already holds (a metadata-only change, or an unchanged resource
