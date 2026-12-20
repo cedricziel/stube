@@ -281,7 +281,7 @@ class ModuleBrowserRow extends StatelessWidget {
 /// It shows only what the app read: [module], [serverName] and [serverOrigin]. The version, how
 /// the app runs the module and the full address are in Settings → Modules, on the module's
 /// [ModuleBrowserRow]. Needs the Stube theme above it.
-class ModuleBrowserLanding extends StatelessWidget {
+class ModuleBrowserLanding extends StatefulWidget {
   /// Creates the landing for [module] on the server named [serverName] at [serverOrigin].
   const ModuleBrowserLanding({
     required this.module,
@@ -307,6 +307,12 @@ class ModuleBrowserLanding extends StatelessWidget {
   /// Opens the link in the platform browser.
   final ModuleBrowserLauncher openInBrowser;
 
+  @override
+  State<ModuleBrowserLanding> createState() => _ModuleBrowserLandingState();
+}
+
+class _ModuleBrowserLandingState extends State<ModuleBrowserLanding>
+    with AddressSharing {
   /// The widest the page's text and action grow, so a wide window stays readable.
   static const double _maxWidth = 480;
 
@@ -317,13 +323,20 @@ class ModuleBrowserLanding extends StatelessWidget {
     final quiet = theme.textTheme.bodyMedium?.copyWith(
       color: theme.colorScheme.onSurfaceVariant,
     );
-    final name = serverName.trim();
+    final module = widget.module;
+    final serverOrigin = widget.serverOrigin;
+    final notice = widget.notice;
+    final appName = ModuleBrowserRow.nameOf(module);
+    final address = module.enabled
+        ? moduleAppUrl(serverOrigin, module.id)?.toString()
+        : null;
+    final name = widget.serverName.trim();
     final host = canonicalOrigin(serverOrigin).authority;
     return Center(
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: _maxWidth),
         child: StubeEmptyState(
-          title: ModuleBrowserRow.nameOf(module),
+          title: appName,
           icon: moduleDestination(module)?.icon ?? StubeIcon.fallback,
           description: notice == null
               ? 'Opens in your browser.'
@@ -348,10 +361,21 @@ class ModuleBrowserLanding extends StatelessWidget {
               ModuleBrowserAction(
                 module: module,
                 serverOrigin: serverOrigin,
-                openInBrowser: openInBrowser,
+                openInBrowser: widget.openInBrowser,
                 variant: ModuleBrowserActionVariant.primary,
               ),
               SizedBox(height: tokens.space4),
+              if (address != null) ...[
+                Wrap(
+                  alignment: WrapAlignment.center,
+                  children: [
+                    CopyAddressButton(address: address, appName: appName),
+                    shareAddressButton(address, appName: appName),
+                  ],
+                ),
+                ?shareError(address),
+                SizedBox(height: tokens.space4),
+              ],
               const StubeMessageBlock.info(
                 message:
                     'Your browser signs in on its own and may be in a different '
