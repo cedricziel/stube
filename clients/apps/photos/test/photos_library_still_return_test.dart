@@ -478,6 +478,45 @@ class _Rig {
 }
 
 void main() {
+  testWidgets('back_after_resize_reveals_source', (tester) async {
+    final rig = await _Rig.open(tester);
+    await rig.openStill(12);
+    final reads = (rig.bucketReads, rig.monthReads);
+    tester.view.physicalSize = const Size(1024, 600);
+    await tester.pump();
+    await rig.back();
+    final source = rig.tile(12);
+    expect(tester.getRect(source).bottom, closeTo(rig.viewport.bottom, 1));
+    expect(rig.focusedIn(source), isTrue);
+    expect((rig.bucketReads, rig.monthReads), reads);
+  });
+
+  testWidgets('back_after_resize_keeps_visible_source', (tester) async {
+    final rig = await _Rig.open(tester);
+    await tester.drag(rig.scrollable, const Offset(0, -250));
+    await settle(tester, done: () => true);
+    await rig.openStill(12);
+    final offset = rig.pixels;
+    expect(offset, greaterThan(0));
+    tester.view.physicalSize = const Size(430, 800);
+    await tester.pump();
+    await rig.back();
+    expect(rig.pixels, offset);
+    expect(rig.focusedIn(rig.tile(12)), isTrue);
+  });
+
+  testWidgets('back_after_resize_skips_denied_source', (tester) async {
+    final rig = await _Rig.open(tester);
+    await rig.openStill(12);
+    tester.view.physicalSize = const Size(1024, 600);
+    await tester.pump();
+    await rig.denyOnGrid(12);
+    await tester.pump(const Duration(seconds: 1));
+    expect(find.byType(PhotosLibraryStillPreview), findsNothing);
+    expect(_tileKeyOf(FocusManager.instance.primaryFocus), isNull);
+    expect(rig.pixels, 0);
+  });
+
   testWidgets(
     'photos_library_still_back_without_navigation_restores_exact_offset_and_source_focus',
     (tester) async {
@@ -596,9 +635,7 @@ void main() {
         return false;
       };
       bool? shown;
-      unawaited(
-        back.show(item, scroll: true, valid: () => true).then((v) => shown = v),
-      );
+      unawaited(back.show(item, valid: () => true).then((v) => shown = v));
       for (var i = 0; i < 4; i++) {
         await tester.pump();
       }
@@ -613,9 +650,7 @@ void main() {
       };
       var live = true;
       shown = null;
-      unawaited(
-        back.show(item, scroll: true, valid: () => live).then((v) => shown = v),
-      );
+      unawaited(back.show(item, valid: () => live).then((v) => shown = v));
       live = false;
       await tester.pump();
       await tester.pump();

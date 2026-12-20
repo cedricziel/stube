@@ -316,12 +316,18 @@ A change of the session generation (the active `AccountSession`), the refresh ge
 
 ### Requirement: Back without navigation restores the exact offset and source tile
 
-When the person opens a still, optionally zooms it, and returns with Back without a successful Previous, Next or swipe move while the opened asset is authorized, the Library SHALL keep the exact original scroll offset, which 3.1 already does, and SHALL return focus to the same source tile, which is new. It SHALL retain month data and make no bucket request and no reload of retained thumbnails. The Back target table in design.md decides ties.
+On Back without navigation, the Library SHALL focus the authorized source tile and keep the exact original offset unless the viewport resized. After a resize it SHALL keep the current offset if the tile is fully visible or reveal the nearest edge otherwise. It SHALL retain month data without requesting buckets or reloading retained thumbnails. The Back target table in design.md decides ties.
 
 #### Scenario: Open, zoom and go Back
 
-- **WHEN** the person opens a still, zooms it, and activates Back without a successful Previous, Next or swipe move
+- **WHEN** the person opens a still, zooms it, and activates Back without resizing or a successful Previous, Next or swipe move
 - **THEN** the Library shows the exact original scroll offset, focus is on the same source tile, and no bucket request or reload of retained thumbnails occurs
+
+#### Scenario: The grid resizes behind the viewer
+
+- **WHEN** a member resizes the window while viewing an authorized still and goes Back without moving to another photo
+- **THEN** the Library reveals and focuses that tile in the resized grid without reloading the month or buckets
+- **AND** an automatic dismissal still uses the safe target
 
 ### Requirement: Back after navigation reveals the last-viewed tile
 

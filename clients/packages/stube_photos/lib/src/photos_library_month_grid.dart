@@ -412,8 +412,10 @@ class _PhotosLibraryVisibilityViewportState
     return _scheduleVisibilityRefresh();
   }
 
-  bool _onSizeChanged(SizeChangedLayoutNotification _) =>
-      _scheduleVisibilityRefresh();
+  bool _onSizeChanged(SizeChangedLayoutNotification _) {
+    widget.tileReturn?.viewportRevision++;
+    return _scheduleVisibilityRefresh();
+  }
 
   bool _scheduleVisibilityRefresh() {
     if (!mounted || _visibilityRefreshScheduled) return false;
