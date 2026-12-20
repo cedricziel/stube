@@ -30,11 +30,15 @@ class ShareCopyTest {
         private val denyAt: Long = -1,
         private val onRead: (position: Long) -> Unit = {},
     ) : InputStream() {
+        @Volatile
         var position = 0L
             private set
         var maxRequest = 0
+        @Volatile
         var reads = 0
+        @Volatile
         var closed = false
+        var closes = 0
         override fun read(): Int {
             val one = ByteArray(1)
             return if (read(one, 0, 1) < 0) -1 else one[0].toInt() and 0xff
@@ -55,14 +59,16 @@ class ShareCopyTest {
 
         override fun close() {
             closed = true
+            closes++
         }
     }
 
     private class Fake : ShareProvider {
-        val opened = mutableListOf<String>()
-        val flags = mutableListOf<Boolean>()
-        val streams = mutableMapOf<String, Generated>()
-        val make = mutableMapOf<String, () -> InputStream>()
+        /** `open` runs on an opener thread, so everything it records is safe to read from a test. */
+        val opened: MutableList<String> = java.util.Collections.synchronizedList(mutableListOf<String>())
+        val flags: MutableList<Boolean> = java.util.Collections.synchronizedList(mutableListOf<Boolean>())
+        val streams = java.util.concurrent.ConcurrentHashMap<String, Generated>()
+        val make = java.util.concurrent.ConcurrentHashMap<String, () -> InputStream>()
         override fun open(uri: String, requireOriginal: Boolean): InputStream {
             opened += uri
             flags += requireOriginal
@@ -89,7 +95,9 @@ class ShareCopyTest {
     }
 
     /** The active share: items 0..19 are `content://p/<index>`. */
-    private val permit: EligibilityPermit by lazy { permitOf(*(0..19).map { "content://p/$it" }.toTypedArray()) }
+    private var permitCache: EligibilityPermit? = null
+    private val permit: EligibilityPermit
+        get() = permitCache ?: permitOf(*(0..19).map { "content://p/$it" }.toTypedArray()).also { permitCache = it }
     private fun copier(
         granted: Boolean = false,
         sync: (java.nio.channels.FileChannel) -> Unit = { it.force(true) },
@@ -308,25 +316,45 @@ class ShareCopyTest {
 
     @Test
     fun a_cancel_that_was_seen_once_stays_seen() {
-        var asked = 0
+        var fired = false
         provider.serve("content://p/0", 10)
         provider.serve("content://p/1", 10)
         provider.serve("content://p/2", 10)
 
-        // True once, at the start of the second item (the 5th question), and false again afterwards.
-        val out = copier().copy(permit, dir, (0..2).map { req(it) }, big(), isCancelled = { ++asked == 5 })
+        // True once, at the first question after the first item was published, and false again afterwards.
+        val out = copier().copy(
+            permit,
+            dir,
+            (0..2).map { req(it) },
+            big(),
+            isCancelled = {
+                val now = !fired && File(dir, "item0").exists()
+                if (now) fired = true
+                now
+            },
+        )
 
         assertEquals(listOf(ItemOutcome.Copied(0, 10), ItemOutcome.Cancelled(1), ItemOutcome.Cancelled(2)), out)
     }
 
     @Test
     fun a_cancel_seen_inside_an_item_stays_seen_for_the_rest() {
-        var asked = 0
+        var fired = false
         provider.serve("content://p/0", 10)
         provider.serve("content://p/1", 10)
 
-        // True once, inside the first item, and false again afterwards.
-        val out = copier().copy(permit, dir, (0..1).map { req(it) }, big(), isCancelled = { ++asked == 3 })
+        // True once, at the first question after the first item was opened, and false again afterwards.
+        val out = copier().copy(
+            permit,
+            dir,
+            (0..1).map { req(it) },
+            big(),
+            isCancelled = {
+                val now = !fired && provider.opened.isNotEmpty()
+                if (now) fired = true
+                now
+            },
+        )
 
         assertEquals(listOf(ItemOutcome.Cancelled(0), ItemOutcome.Cancelled(1)), out)
         assertEquals(listOf("content://p/0"), provider.opened)
@@ -690,47 +718,115 @@ class ShareCopyTest {
         }
     }
 
+    private fun expectFailure(code: String, body: () -> Unit): ShareWriteFailed {
+        try {
+            body()
+        } catch (e: ShareWriteFailed) {
+            assertEquals(code, e.code)
+            return e
+        }
+        fail("expected ShareWriteFailed($code)")
+        throw IllegalStateException()
+    }
+
     @Test
-    fun a_partial_file_that_cannot_be_deleted_keeps_its_bytes_charged_after_a_cancel() {
+    fun a_partial_file_that_cannot_be_deleted_fails_the_batch_and_keeps_its_bytes_charged_after_a_cancel() {
         var cancelled = false
         provider.make["content://p/0"] = { Generated(5_000_000, onRead = { if (it >= 300_000) cancelled = true }) }
         val budget = big()
         val files = FailingDelete()
 
-        val out = copier(files = files).copy(permit, dir, listOf(req(0)), budget, isCancelled = { cancelled })
+        val failure = expectFailure("cleanup_failed") {
+            copier(files = files).copy(permit, dir, listOf(req(0)), budget, isCancelled = { cancelled })
+        }
 
-        assertEquals(listOf<ItemOutcome>(ItemOutcome.Cancelled(0)), out)
         assertEquals(1, files.deletes)
         val leftover = File(dir, "item0.tmp")
         assertTrue("the partial file is still there", leftover.exists())
         assertEquals("what it still occupies stays charged", leftover.length(), budget.spent)
+        assertEquals("and the failure says how much", leftover.length(), failure.retainedBytes)
         assertTrue(budget.spent > 0)
     }
 
     @Test
-    fun a_partial_file_that_cannot_be_deleted_keeps_its_bytes_charged_after_a_read_failure() {
+    fun a_partial_file_that_cannot_be_deleted_fails_the_batch_after_a_read_failure() {
         provider.make["content://p/0"] = { Generated(500_000, failAt = 70_000) }
         val budget = big()
 
-        val out = copier(files = FailingDelete()).copy(permit, dir, listOf(req(0)), budget)
+        val failure = expectFailure("cleanup_failed") {
+            copier(files = FailingDelete()).copy(permit, dir, listOf(req(0)), budget)
+        }
 
-        assertEquals(listOf<ItemOutcome>(ItemOutcome.Unreadable(0, UnreadableCause.Io)), out)
         assertTrue("the partial file is still there", File(dir, "item0.tmp").exists())
         assertEquals(File(dir, "item0.tmp").length(), budget.spent)
+        assertEquals(budget.spent, failure.retainedBytes)
         assertTrue(budget.spent > 0)
     }
 
     @Test
-    fun a_partial_file_that_cannot_be_deleted_keeps_its_bytes_charged_after_a_budget_stop() {
+    fun a_partial_file_that_cannot_be_deleted_fails_the_batch_after_a_budget_stop() {
         provider.make["content://p/0"] = { Generated(5_000_000) }
         val budget = ShareBudget(capRoom = 200_000, spaceRoom = 10_000_000)
 
-        val out = copier(files = FailingDelete()).copy(permit, dir, listOf(req(0)), budget)
+        val failure = expectFailure("cleanup_failed") {
+            copier(files = FailingDelete()).copy(permit, dir, listOf(req(0)), budget)
+        }
 
-        assertEquals(listOf<ItemOutcome>(ItemOutcome.BudgetExceeded(0, Overrun.Cap)), out)
         assertTrue("the partial file is still there", File(dir, "item0.tmp").exists())
         assertEquals(File(dir, "item0.tmp").length(), budget.spent)
+        assertEquals(budget.spent, failure.retainedBytes)
         assertTrue(budget.spent > 0)
+    }
+
+    @Test
+    fun a_failed_deletion_stops_every_later_call_with_the_same_permit() {
+        provider.make["content://p/0"] = { Generated(500_000, failAt = 70_000) }
+        provider.serve("content://p/1", 10)
+        val live = permit
+        val budget = big()
+        expectFailure("cleanup_failed") { copier(files = FailingDelete()).copy(live, dir, listOf(req(0)), budget) }
+        val leftover = File(dir, "item0.tmp")
+        val length = leftover.length()
+        val spent = budget.spent
+
+        val again = copier().copy(live, dir, listOf(req(1)), budget)
+
+        assertEquals("the second call sees the abort", listOf<ItemOutcome>(ItemOutcome.Cancelled(1)), again)
+        assertFalse(live.isValid())
+        assertEquals("nothing else was opened", listOf("content://p/0"), provider.opened)
+        assertEquals("the leaked bytes are neither refunded nor grown", spent, budget.spent)
+        assertEquals(length, leftover.length())
+    }
+
+    @Test
+    fun a_retry_over_a_leaked_temporary_file_is_name_taken_and_leaves_it_alone() {
+        provider.make["content://p/0"] = { Generated(500_000, failAt = 70_000) }
+        expectFailure("cleanup_failed") { copier(files = FailingDelete()).copy(permit, dir, listOf(req(0)), big()) }
+        val leftover = File(dir, "item0.tmp")
+        val before = leftover.readBytes()
+        holder.finish(permit.shareId)
+        provider.serve("content://p/0", 1_000)
+        val fresh = permitOf("content://p/0")
+
+        val out = copier().copy(fresh, dir, listOf(CopyRequest(fresh.shareId, 0, "item0")), big())
+
+        assertEquals(listOf<ItemOutcome>(ItemOutcome.Refused(0, CopyRefusal.NameTaken)), out)
+        assertArrayEquals("never truncated or replaced", before, leftover.readBytes())
+        assertEquals("the provider was not asked for it again", listOf("content://p/0"), provider.opened)
+    }
+
+    @Test
+    fun a_retry_over_an_existing_final_name_never_replaces_it() {
+        provider.serve("content://p/0", 100, seed = 5)
+        copier().copy(permit, dir, listOf(req(0)), big())
+        val before = File(dir, "item0").readBytes()
+        provider.serve("content://p/0", 300, seed = 9)
+
+        val out = copier().copy(permit, dir, listOf(req(0)), big())
+
+        assertEquals(listOf<ItemOutcome>(ItemOutcome.Refused(0, CopyRefusal.NameTaken)), out)
+        assertArrayEquals(before, File(dir, "item0").readBytes())
+        assertEquals(listOf("content://p/0"), provider.opened)
     }
 
     @Test
@@ -1015,5 +1111,537 @@ class ShareCopyTest {
             out,
         )
         assertEquals(listOf("content://next/0"), provider.opened)
+    }
+
+    // ---- a copy blocked in the provider is stopped by a cancel or a finish ----
+
+    private val pool = java.util.concurrent.Executors.newCachedThreadPool { r -> Thread(r).apply { isDaemon = true } }
+
+    @org.junit.After
+    fun stopPool() {
+        pool.shutdownNow()
+    }
+
+    private fun <T> async(body: () -> T): java.util.concurrent.Future<T> = pool.submit(java.util.concurrent.Callable { body() })
+
+    private fun <T> java.util.concurrent.Future<T>.result(): T = get(10, java.util.concurrent.TimeUnit.SECONDS)
+
+    /** How a blocked read ends once the stream is closed under it. */
+    private enum class EndsWith { IoError, ChannelClosed, Interrupted, EndOfStream, Runtime }
+
+    /** Serves [prefix] bytes, then blocks in `read` until it is closed. */
+    private class Blocking(private val prefix: Int = 0, private val ends: EndsWith = EndsWith.IoError) : InputStream() {
+        val blocked = java.util.concurrent.CountDownLatch(1)
+        private val released = java.util.concurrent.CountDownLatch(1)
+        @Volatile
+        var closed = false
+        @Volatile
+        var reads = 0
+        private var served = 0
+        override fun read(): Int = throw UnsupportedOperationException()
+        override fun read(b: ByteArray, off: Int, len: Int): Int {
+            reads++
+            if (served < prefix) {
+                val n = minOf(len, prefix - served)
+                served += n
+                return n
+            }
+            blocked.countDown()
+            released.await()
+            return when (ends) {
+                EndsWith.IoError -> throw IOException("stream closed")
+                EndsWith.ChannelClosed -> throw java.nio.channels.ClosedChannelException()
+                EndsWith.Interrupted -> throw java.io.InterruptedIOException("interrupted")
+                EndsWith.EndOfStream -> -1
+                EndsWith.Runtime -> throw IllegalStateException("stream closed")
+            }
+        }
+
+        override fun close() {
+            closed = true
+            released.countDown()
+        }
+    }
+
+    private fun await(latch: java.util.concurrent.CountDownLatch) =
+        assertTrue("never got there", latch.await(10, java.util.concurrent.TimeUnit.SECONDS))
+
+    private fun blockedRead(ends: EndsWith, stop: () -> Unit) {
+        val source = Blocking(prefix = 100_000, ends = ends)
+        provider.make["content://p/0"] = { source }
+        provider.serve("content://p/1", 10)
+        val budget = big()
+        val running = async { copier().copy(permit, dir, listOf(req(0), req(1)), budget) }
+        await(source.blocked)
+
+        stop()
+
+        assertEquals(
+            "$ends: cancelled, not unreadable or io",
+            listOf(ItemOutcome.Cancelled(0), ItemOutcome.Cancelled(1)),
+            running.result(),
+        )
+        assertTrue(source.closed)
+        assertTrue("$ends: nothing left", dir.list()!!.isEmpty())
+        assertEquals(0L, budget.spent)
+        assertEquals(listOf("content://p/0"), provider.opened)
+    }
+
+    @Test
+    fun a_cancel_releases_a_read_that_is_blocked() {
+        EndsWith.values().forEach { ends ->
+            blockedRead(ends) { assertTrue(holder.cancel(permit.shareId)) }
+            tearDownBatch()
+        }
+    }
+
+    @Test
+    fun a_finish_releases_a_read_that_is_blocked() {
+        EndsWith.values().forEach { ends ->
+            blockedRead(ends) { holder.finish(permit.shareId) }
+            tearDownBatch()
+        }
+    }
+
+    /** Lets the next round of a looping test start from a fresh share and an empty directory. */
+    private fun tearDownBatch() {
+        holder.active?.let { holder.finish(it.id) }
+        provider.opened.clear()
+        provider.make.clear()
+        dir.listFiles()!!.forEach { it.delete() }
+        permitCache = null
+    }
+
+    /** An open that waits until [release]; with [honoursInterrupt] an interrupt ends it with an I/O error. */
+    private class HeldOpen(private val stream: () -> InputStream, private val honoursInterrupt: Boolean) {
+        val entered = java.util.concurrent.CountDownLatch(1)
+        val release = java.util.concurrent.CountDownLatch(1)
+        @Volatile
+        var interrupted = false
+        @Volatile
+        var returned: InputStream? = null
+
+        fun open(): InputStream {
+            entered.countDown()
+            while (true) {
+                try {
+                    release.await()
+                    break
+                } catch (e: InterruptedException) {
+                    interrupted = true
+                    if (honoursInterrupt) throw java.io.InterruptedIOException("open interrupted")
+                }
+            }
+            return stream().also { returned = it }
+        }
+    }
+
+    @Test
+    fun a_cancel_interrupts_an_open_that_is_blocked() {
+        val held = HeldOpen({ Generated(10) }, honoursInterrupt = true)
+        provider.make["content://p/0"] = { held.open() }
+        provider.serve("content://p/1", 10)
+        val budget = big()
+        val running = async { copier().copy(permit, dir, listOf(req(0), req(1)), budget) }
+        await(held.entered)
+
+        permit.cancel()
+
+        assertEquals(listOf(ItemOutcome.Cancelled(0), ItemOutcome.Cancelled(1)), running.result())
+        assertTrue("the provider thread was interrupted", held.interrupted)
+        assertTrue(dir.list()!!.isEmpty())
+        assertEquals(0L, budget.spent)
+    }
+
+    @Test
+    fun a_finish_stops_an_open_that_is_blocked() {
+        val held = HeldOpen({ Generated(10) }, honoursInterrupt = true)
+        provider.make["content://p/0"] = { held.open() }
+        val running = async { copier().copy(permit, dir, listOf(req(0)), big()) }
+        await(held.entered)
+
+        holder.finish(permit.shareId)
+
+        assertEquals(listOf<ItemOutcome>(ItemOutcome.Cancelled(0)), running.result())
+        assertTrue(dir.list()!!.isEmpty())
+    }
+
+    @Test
+    fun an_open_that_ignores_the_interrupt_and_returns_late_is_closed_and_never_read() {
+        val held = HeldOpen({ Generated(1_000_000) }, honoursInterrupt = false)
+        provider.make["content://p/0"] = { held.open() }
+        val running = async { copier().copy(permit, dir, listOf(req(0)), big()) }
+        await(held.entered)
+        permit.cancel()
+        assertEquals(listOf<ItemOutcome>(ItemOutcome.Cancelled(0)), running.result())
+
+        held.release.countDown()
+        val deadline = System.nanoTime() + 10_000_000_000L
+        while (held.returned == null && System.nanoTime() < deadline) Thread.sleep(5)
+        val late = held.returned as Generated
+        while (!late.closed && System.nanoTime() < deadline) Thread.sleep(5)
+
+        assertTrue("the stream that came back late was closed", late.closed)
+        assertEquals("and never read", 0, late.reads)
+        assertTrue(dir.list()!!.isEmpty())
+    }
+
+    @Test
+    fun a_cancel_that_comes_while_the_open_returns_closes_the_stream_unread() {
+        // The cancel lands inside the open, before it hands the stream back: registration sees it.
+        provider.make["content://p/0"] = {
+            permit.cancel()
+            Generated(1_000_000)
+        }
+        val out = copier().copy(permit, dir, listOf(req(0)), big())
+
+        assertEquals(listOf<ItemOutcome>(ItemOutcome.Cancelled(0)), out)
+        val stream = provider.streams.getValue("content://p/0")
+        assertTrue(stream.closed)
+        assertEquals(0, stream.reads)
+        assertTrue(dir.list()!!.isEmpty())
+    }
+
+    @Test
+    fun a_cancel_before_the_open_opens_nothing_even_after_the_file_was_created() {
+        provider.serve("content://p/0", 10)
+        val files = object : ShareFiles by RealShareFiles {
+            override fun createExclusive(file: File): java.nio.channels.FileChannel {
+                val channel = RealShareFiles.createExclusive(file)
+                permit.cancel()
+                return channel
+            }
+        }
+
+        val out = copier(files = files).copy(permit, dir, listOf(req(0)), big())
+
+        assertEquals(listOf<ItemOutcome>(ItemOutcome.Cancelled(0)), out)
+        assertTrue("the provider was never asked", provider.opened.isEmpty())
+        assertTrue(dir.list()!!.isEmpty())
+    }
+
+    @Test
+    fun a_cancel_after_the_open_and_before_the_first_read_reads_nothing() {
+        provider.make["content://p/0"] = { Generated(1_000_000) }
+        val out = copier().copy(permit, dir, listOf(req(0)), big(), isCancelled = { provider.opened.isNotEmpty() })
+
+        assertEquals(listOf<ItemOutcome>(ItemOutcome.Cancelled(0)), out)
+        val stream = provider.streams.getValue("content://p/0")
+        assertEquals(0, stream.reads)
+        assertTrue(stream.closed)
+        assertTrue(dir.list()!!.isEmpty())
+    }
+
+    @Test
+    fun a_cancel_that_comes_with_the_progress_report_reads_nothing_more() {
+        provider.make["content://p/0"] = { Generated(5_000_000) }
+        var cancelled = false
+        var readsAtReport = -1
+        val out = copier().copy(
+            permit,
+            dir,
+            listOf(req(0)),
+            big(),
+            isCancelled = { cancelled },
+            onProgress = { _, _ ->
+                cancelled = true
+                readsAtReport = provider.streams.getValue("content://p/0").reads
+            },
+        )
+
+        assertEquals(listOf<ItemOutcome>(ItemOutcome.Cancelled(0)), out)
+        assertTrue(readsAtReport > 0)
+        assertEquals("no read after the cancel", readsAtReport, provider.streams.getValue("content://p/0").reads)
+        assertTrue(dir.list()!!.isEmpty())
+    }
+
+    @Test
+    fun a_finish_that_comes_with_the_progress_report_reads_nothing_more() {
+        provider.make["content://p/0"] = { Generated(5_000_000) }
+        var readsAtReport = -1
+        val out = copier().copy(permit, dir, listOf(req(0)), big(), onProgress = { _, _ ->
+            holder.finish(permit.shareId)
+            readsAtReport = provider.streams.getValue("content://p/0").reads
+        })
+
+        assertEquals(listOf<ItemOutcome>(ItemOutcome.Cancelled(0)), out)
+        assertEquals(readsAtReport, provider.streams.getValue("content://p/0").reads)
+        assertTrue(dir.list()!!.isEmpty())
+    }
+
+    @Test
+    fun no_read_is_made_after_a_cancel_seen_in_a_read() {
+        var cancelled = false
+        var readsAtCancel = -1
+        provider.make["content://p/0"] = {
+            Generated(1_000_000, onRead = {
+                if (it >= 100_000 && !cancelled) {
+                    cancelled = true
+                    readsAtCancel = provider.streams["content://p/0"]?.reads ?: -1
+                }
+            })
+        }
+        copier().copy(permit, dir, listOf(req(0)), big(), isCancelled = { cancelled })
+        assertEquals(readsAtCancel, provider.streams.getValue("content://p/0").reads)
+    }
+
+    @Test
+    fun an_error_without_a_cancel_is_still_unreadable() {
+        provider.make["content://p/0"] = { Generated(500_000, failAt = 70_000) }
+        val out = copier().copy(permit, dir, listOf(req(0)), big())
+        assertEquals(listOf<ItemOutcome>(ItemOutcome.Unreadable(0, UnreadableCause.Io)), out)
+    }
+
+
+    @Test
+    fun an_open_that_fails_after_an_outside_cancel_is_cancelled_not_unreadable() {
+        provider.make["content://p/0"] = { throw SecurityException("grant gone") }
+        val out = copier().copy(permit, dir, listOf(req(0)), big(), isCancelled = { provider.opened.isNotEmpty() })
+
+        assertEquals(listOf<ItemOutcome>(ItemOutcome.Cancelled(0)), out)
+        assertTrue(dir.list()!!.isEmpty())
+    }
+
+    /** One thread that keeps its interrupt flag between tasks, as a plain looper thread would. */
+    private class KeepsFlag : java.util.concurrent.Executor {
+        private val queue = java.util.concurrent.LinkedBlockingQueue<Runnable>()
+
+        init {
+            Thread {
+                while (true) {
+                    // Polls, never blocks in a call that an interrupt flag would make throw.
+                    val task = queue.poll()
+                    if (task == null) java.util.concurrent.locks.LockSupport.parkNanos(1_000_000) else task.run()
+                }
+            }.apply { isDaemon = true }.start()
+        }
+
+        override fun execute(command: Runnable) {
+            queue.put(command)
+        }
+    }
+
+    @Test
+    fun the_interrupt_that_abandoned_an_open_does_not_reach_the_next_open_on_the_same_thread() {
+        val thread = KeepsFlag()
+        val entered = java.util.concurrent.CountDownLatch(1)
+        val returned = java.util.concurrent.CountDownLatch(1)
+        // Waits for the interrupt without clearing it, and returns with the flag still set.
+        provider.make["content://p/0"] = {
+            entered.countDown()
+            while (!Thread.currentThread().isInterrupted) Thread.yield()
+            returned.countDown()
+            Generated(10)
+        }
+        val first = async { ShareCopy(provider, false, RealShareFiles, { it.force(true) }, thread).copy(permit, dir, listOf(req(0)), big()) }
+        await(entered)
+        permit.cancel()
+        assertEquals(listOf<ItemOutcome>(ItemOutcome.Cancelled(0)), first.result())
+        await(returned)
+        var sawInterrupt = true
+        provider.make["content://p/1"] = {
+            sawInterrupt = Thread.currentThread().isInterrupted
+            Generated(10)
+        }
+        holder.finish(permit.shareId)
+        permitCache = null
+
+        val nextDir = folder.newFolder("next")
+        val next = async { ShareCopy(provider, false, RealShareFiles, { it.force(true) }, thread).copy(permit, nextDir, listOf(req(1)), big()) }
+            .result()
+
+        assertEquals(listOf<ItemOutcome>(ItemOutcome.Copied(1, 10)), next)
+        assertFalse("the opener thread starts its next task clean", sawInterrupt)
+    }
+
+    @Test
+    fun targets_that_differ_only_by_case_are_one_target_while_written() {
+        val source = Blocking(prefix = 70_000)
+        provider.make["content://p/0"] = { source }
+        provider.serve("content://p/1", 10)
+        val first = async { copier().copy(permit, dir, listOf(req(0, "Dup")), big()) }
+        await(source.blocked)
+
+        val creates = mutableListOf<String>()
+        val watching = object : ShareFiles by RealShareFiles {
+            override fun createExclusive(file: File): java.nio.channels.FileChannel {
+                creates += file.name
+                return RealShareFiles.createExclusive(file)
+            }
+        }
+        val second = copier(files = watching).copy(permit, dir, listOf(req(1, "dup")), big())
+
+        assertEquals(listOf<ItemOutcome>(ItemOutcome.Refused(1, CopyRefusal.NameTaken)), second)
+        assertTrue("one target whatever the case: $creates", creates.isEmpty())
+        permit.cancel()
+        first.result()
+    }
+
+
+    @Test
+    fun an_outside_cancel_that_comes_once_the_file_exists_opens_nothing() {
+        provider.serve("content://p/0", 10)
+        val out = copier().copy(permit, dir, listOf(req(0)), big(), isCancelled = { File(dir, "item0.tmp").exists() })
+
+        assertEquals(listOf<ItemOutcome>(ItemOutcome.Cancelled(0)), out)
+        assertTrue(provider.opened.isEmpty())
+        assertTrue(dir.list()!!.isEmpty())
+    }
+
+    @Test
+    fun a_cancel_that_lands_between_the_last_check_and_the_open_still_opens_nothing() {
+        provider.serve("content://p/0", 10)
+        var landed = false
+        // The callback is asked last: the permit is cancelled after it was seen valid, before the open starts.
+        val out = copier().copy(permit, dir, listOf(req(0)), big(), isCancelled = {
+            if (!landed && File(dir, "item0.tmp").exists()) {
+                landed = true
+                permit.cancel()
+            }
+            false
+        })
+
+        assertEquals(listOf<ItemOutcome>(ItemOutcome.Cancelled(0)), out)
+        assertTrue("the provider was never asked", provider.opened.isEmpty())
+        assertTrue(dir.list()!!.isEmpty())
+    }
+
+    @Test
+    fun a_result_that_is_ready_when_the_cancel_comes_is_closed_unread() {
+        provider.make["content://p/0"] = { Generated(1_000_000) }
+        // Runs the open on the calling thread, then cancels before the caller takes its result.
+        val inline = java.util.concurrent.Executor {
+            it.run()
+            permit.cancel()
+        }
+
+        val out = ShareCopy(provider, false, RealShareFiles, { it.force(true) }, inline)
+            .copy(permit, dir, listOf(req(0)), big())
+
+        assertEquals(listOf<ItemOutcome>(ItemOutcome.Cancelled(0)), out)
+        val stream = provider.streams.getValue("content://p/0")
+        assertTrue(stream.closed)
+        assertEquals(0, stream.reads)
+    }
+
+    @Test
+    fun a_finished_copy_leaves_nothing_registered_to_close_again() {
+        provider.serve("content://p/0", 100)
+        val live = permit
+        copier().copy(live, dir, listOf(req(0)), big())
+        val stream = provider.streams.getValue("content://p/0")
+        assertEquals(1, stream.closes)
+
+        live.cancel()
+
+        assertEquals("a finished stream is not closed again by a later cancel", 1, stream.closes)
+    }
+
+    // ---- one writer per target ----
+
+    @Test
+    fun a_second_copy_of_a_target_that_is_being_written_is_refused_and_opens_nothing() {
+        val source = Blocking(prefix = 70_000)
+        provider.make["content://p/0"] = { source }
+        provider.serve("content://p/1", 10)
+        val first = async { copier().copy(permit, dir, listOf(req(0, "dup")), big()) }
+        await(source.blocked)
+
+        val creates = mutableListOf<String>()
+        val watching = object : ShareFiles by RealShareFiles {
+            override fun createExclusive(file: File): java.nio.channels.FileChannel {
+                creates += file.name
+                return RealShareFiles.createExclusive(file)
+            }
+        }
+        val second = copier(files = watching).copy(permit, dir, listOf(req(1, "dup")), big())
+
+        assertEquals(listOf<ItemOutcome>(ItemOutcome.Refused(1, CopyRefusal.NameTaken)), second)
+        assertTrue("the second writer never touched the target: $creates", creates.isEmpty())
+        assertEquals("only the first was opened", listOf("content://p/0"), provider.opened)
+        val inFlight = File(dir, "dup.tmp")
+        assertTrue("the first writer's file is untouched", inFlight.exists())
+
+        permit.cancel()
+        assertEquals(listOf<ItemOutcome>(ItemOutcome.Cancelled(0)), first.result())
+    }
+
+    @Test
+    fun the_same_name_in_another_directory_is_not_in_the_way() {
+        val other = folder.newFolder("other")
+        val source = Blocking(prefix = 70_000)
+        provider.make["content://p/0"] = { source }
+        provider.serve("content://p/1", 10)
+        val first = async { copier().copy(permit, dir, listOf(req(0, "dup")), big()) }
+        await(source.blocked)
+
+        val second = copier().copy(permit, other, listOf(req(1, "dup")), big())
+
+        assertEquals(listOf<ItemOutcome>(ItemOutcome.Copied(1, 10)), second)
+        permit.cancel()
+        first.result()
+    }
+
+    @Test
+    fun the_target_is_free_again_once_its_writer_is_done() {
+        provider.serve("content://p/0", 10)
+        provider.make["content://p/1"] = { Generated(500_000, failAt = 70_000) }
+        provider.serve("content://p/2", 10)
+
+        val failed = copier().copy(permit, dir, listOf(req(1, "again")), big())
+        assertEquals(listOf<ItemOutcome>(ItemOutcome.Unreadable(1, UnreadableCause.Io)), failed)
+        val retry = copier().copy(permit, dir, listOf(req(2, "again")), big())
+
+        assertEquals("a failed writer left nothing and released the target", listOf<ItemOutcome>(ItemOutcome.Copied(2, 10)), retry)
+    }
+
+    // ---- the control that carries the cancel ----
+
+    private class Spy : java.io.Closeable {
+        var closes = 0
+        override fun close() {
+            closes++
+        }
+    }
+
+    @Test
+    fun a_cancel_closes_what_was_registered_once() {
+        val control = CopyControl()
+        val a = Spy()
+        val b = Spy()
+        assertTrue(control.register(a))
+        assertTrue(control.register(b))
+        control.unregister(b)
+
+        control.cancel()
+        control.cancel()
+
+        assertEquals(1, a.closes)
+        assertEquals("what was unregistered is left to its owner", 0, b.closes)
+        assertTrue(control.isCancelled)
+    }
+
+    @Test
+    fun registering_after_the_cancel_closes_at_once_and_says_no() {
+        val control = CopyControl()
+        control.cancel()
+        val late = Spy()
+
+        assertFalse(control.register(late))
+
+        assertEquals(1, late.closes)
+    }
+
+    @Test
+    fun a_closer_that_throws_does_not_stop_the_others() {
+        val control = CopyControl()
+        val bad = java.io.Closeable { throw IOException("stuck") }
+        val good = Spy()
+        control.register(bad)
+        control.register(good)
+
+        control.cancel()
+
+        assertEquals(1, good.closes)
     }
 }

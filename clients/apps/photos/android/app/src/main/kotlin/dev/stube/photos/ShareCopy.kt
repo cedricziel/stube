@@ -6,6 +6,7 @@ import java.io.IOException
 import java.io.InputStream
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
+import kotlin.concurrent.withLock
 
 /*
  * The streaming copy of a shared item into the directory the staging area handed over
@@ -30,6 +31,8 @@ import java.nio.file.StandardCopyOption
 /** Opens the content behind a shared URI; the Android adapter is `ContentResolver` (4.2b). */
 interface ShareProvider {
     /**
+     * Called on a worker thread, never the one that reads, so a cancel can stop a call that blocks:
+     * the worker is interrupted, and a stream that is returned after the cancel is closed unread.
      * Throws [SecurityException] when the grant is denied or gone, [FileNotFoundException] when the
      * content is, and [IOException] otherwise. With [requireOriginal] the stream is of the original
      * bytes (`MediaStore.setRequireOriginal`); it is set only under a location grant the app
@@ -113,13 +116,19 @@ sealed class ItemOutcome {
 }
 
 /** The device could not write or make durable what was read: the share is lost, as in Dart. */
-class ShareWriteFailed(val code: String = "write_failed", cause: Throwable? = null) : IOException(code, cause)
+class ShareWriteFailed(
+    val code: String = "write_failed",
+    cause: Throwable? = null,
+    /** Bytes still on disk that could not be removed (`cleanup_failed`): the caller must not refund them. */
+    val retainedBytes: Long = 0,
+) : IOException(code, cause)
 
 class ShareCopy(
     private val provider: ShareProvider,
     private val mediaLocationGranted: Boolean,
     private val files: ShareFiles = RealShareFiles,
     private val sync: (java.nio.channels.FileChannel) -> Unit = { it.force(true) },
+    private val opener: java.util.concurrent.Executor = defaultOpener,
 ) {
     /**
      * Copies [requests] in order into [directory], one outcome each. A failed item never stops the
@@ -127,8 +136,16 @@ class ShareCopy(
      * finished is [ItemOutcome.Cancelled]. [onProgress] is told the item's bytes so far about every
      * [PROGRESS_EVERY] bytes and at the end (the caller keeps the batch's lease alive with it).
      *
+     * A cancel is seen before an open, before every read (the first one and the one after a
+     * progress report included), after every read, and before the move; a call blocked in an open or a read is ended by
+     * [EligibilityPermit.cancel] (or the finish of the share), which closes the stream under it,
+     * and the item is [ItemOutcome.Cancelled] even when the close made the read fail. Only one
+     * call at a time writes a target: a second one for the same directory and name is refused.
+     *
      * Throws [ShareWriteFailed], after removing the partial file, when [directory] is not there or
      * a write, sync or rename fails; items already copied stay, and the caller deletes the batch.
+     * When the partial file itself cannot be removed the code is `cleanup_failed`, its bytes stay
+     * charged ([ShareWriteFailed.retainedBytes]) and the permit is cancelled for good.
      */
     fun copy(
         permit: EligibilityPermit,
@@ -145,7 +162,7 @@ class ShareCopy(
         val outcomes = ArrayList<ItemOutcome>(requests.size)
         var stopped = false
         for (request in requests) {
-            if (!stopped && (isCancelled() || !permit.isValid())) stopped = true
+            if (!stopped && stopped(permit, isCancelled)) stopped = true
             if (stopped) {
                 outcomes += ItemOutcome.Cancelled(request.index)
                 continue
@@ -173,7 +190,27 @@ class ShareCopy(
         if (!isSafeName(request.name)) return ItemOutcome.Refused(index, CopyRefusal.BadName)
         if (!taken.add(request.name.lowercase())) return ItemOutcome.Refused(index, CopyRefusal.NameTaken)
         budget.roomFor(request.declaredSize)?.let { return ItemOutcome.BudgetExceeded(index, it) }
+        // One writer per target, across calls and threads: the second is refused, never started.
+        val key = directory.absolutePath + "/" + request.name.lowercase()
+        if (!inFlight.add(key)) return ItemOutcome.Refused(index, CopyRefusal.NameTaken)
+        try {
+            return write(request, uri, directory, budget, buffer, permit, isCancelled, onProgress)
+        } finally {
+            inFlight.remove(key)
+        }
+    }
 
+    private fun write(
+        request: CopyRequest,
+        uri: String,
+        directory: File,
+        budget: ShareBudget,
+        buffer: ByteArray,
+        permit: EligibilityPermit,
+        isCancelled: () -> Boolean,
+        onProgress: (Int, Long) -> Unit,
+    ): ItemOutcome {
+        val index = request.index
         val target = File(directory, request.name)
         val temp = File(directory, request.name + ".tmp")
         // Exclusive creation: an existing entry at the name, a link included, is never opened,
@@ -190,34 +227,33 @@ class ShareCopy(
         var finished = false
 
         try {
-            val stream = try {
-                provider.open(uri, mediaLocationGranted && isMediaStoreUri(uri))
-            } catch (e: SecurityException) {
-                return ItemOutcome.Unreadable(index, UnreadableCause.Denied)
-            } catch (e: FileNotFoundException) {
-                return ItemOutcome.Unreadable(index, UnreadableCause.Missing)
-            } catch (e: IOException) {
-                return ItemOutcome.Unreadable(index, UnreadableCause.Io)
-            } catch (e: RuntimeException) {
-                return ItemOutcome.Unreadable(index, UnreadableCause.Io)
+            // The file exists now; whatever was cancelled meanwhile never reaches the provider.
+            if (stopped(permit, isCancelled)) return ItemOutcome.Cancelled(index)
+            val stream = when (val opened = openStopping(uri, permit)) {
+                is Opened.Stream -> opened.stream
+                Opened.Stopped -> return ItemOutcome.Cancelled(index)
+                is Opened.Failed -> {
+                    if (stopped(permit, isCancelled)) return ItemOutcome.Cancelled(index)
+                    return ItemOutcome.Unreadable(index, causeOf(opened.error))
+                }
             }
             input = stream
             var sinceProgress = 0
             while (true) {
+                if (stopped(permit, isCancelled)) return ItemOutcome.Cancelled(index)
                 val read = try {
                     stream.read(buffer, 0, CHUNK)
-                } catch (e: SecurityException) {
-                    return ItemOutcome.Unreadable(index, UnreadableCause.Denied)
-                } catch (e: FileNotFoundException) {
-                    return ItemOutcome.Unreadable(index, UnreadableCause.Missing)
                 } catch (e: IOException) {
-                    return ItemOutcome.Unreadable(index, UnreadableCause.Io)
+                    // A close made by the cancel fails the read: that is the cancel, not a bad source.
+                    if (stopped(permit, isCancelled)) return ItemOutcome.Cancelled(index)
+                    return ItemOutcome.Unreadable(index, causeOf(e))
                 } catch (e: RuntimeException) {
-                    return ItemOutcome.Unreadable(index, UnreadableCause.Io)
+                    if (stopped(permit, isCancelled)) return ItemOutcome.Cancelled(index)
+                    return ItemOutcome.Unreadable(index, causeOf(e))
                 }
                 // A read can block for long: a cancel or a finish that came meanwhile is seen now,
                 // also on the read that returns the end of the stream.
-                if (isCancelled() || !permit.isValid()) return ItemOutcome.Cancelled(index)
+                if (stopped(permit, isCancelled)) return ItemOutcome.Cancelled(index)
                 if (read < 0) break
                 if (read == 0) continue
                 budget.charge(read)?.let { return ItemOutcome.BudgetExceeded(index, it) }
@@ -241,7 +277,7 @@ class ShareCopy(
                 throw ShareWriteFailed("write_failed", e)
             }
             // The sync can block too: nothing is published for a share that ended or was cancelled.
-            if (isCancelled() || !permit.isValid()) return ItemOutcome.Cancelled(index)
+            if (stopped(permit, isCancelled)) return ItemOutcome.Cancelled(index)
             if (files.exists(target)) return ItemOutcome.Refused(index, CopyRefusal.NameTaken)
             try {
                 files.moveAtomic(temp, target)
@@ -252,6 +288,7 @@ class ShareCopy(
             onProgress(index, written)
             return ItemOutcome.Copied(index, written)
         } finally {
+            input?.let { permit.control.unregister(it) }
             try {
                 input?.close()
             } catch (_: IOException) {
@@ -259,24 +296,132 @@ class ShareCopy(
             }
             if (!finished) {
                 // Every way out but a finished copy ends here. The partial file is ours: it goes, and
-                // its bytes are given back only once it is gone. A file that could not be removed may
-                // still occupy the room, so its bytes stay charged (the batch's cleanup removes it).
+                // its bytes are given back only once it is gone.
                 try {
                     sink.close()
                 } catch (_: IOException) {
                     // The failure being handled is the one to report.
                 }
-                if (files.delete(temp)) budget.release(written)
+                if (files.delete(temp)) {
+                    budget.release(written)
+                } else {
+                    // A file that could not be removed may still occupy the room: its bytes stay charged
+                    // and the batch is lost (its cleanup removes the directory). Nothing else of this
+                    // share is opened, and the caller must not refund the bytes.
+                    permit.cancel()
+                    throw ShareWriteFailed("cleanup_failed", retainedBytes = written)
+                }
+            }
+        }
+    }
+
+    private fun stopped(permit: EligibilityPermit, isCancelled: () -> Boolean): Boolean =
+        !permit.isValid() || isCancelled()
+
+    private fun causeOf(e: Exception): UnreadableCause = when (e) {
+        is SecurityException -> UnreadableCause.Denied
+        is FileNotFoundException -> UnreadableCause.Missing
+        else -> UnreadableCause.Io
+    }
+
+    private sealed class Opened {
+        class Stream(val stream: InputStream) : Opened()
+        class Failed(val error: Exception) : Opened()
+        object Stopped : Opened()
+    }
+
+    /**
+     * Opens [uri] on a worker thread and waits for it here, so the permit's cancel can end the wait:
+     * the worker is interrupted and a stream it returns later is closed unread. A stream that comes
+     * back is registered with the permit before it is handed on, so a cancel that came in between
+     * has already closed it and says [Opened.Stopped].
+     */
+    private fun openStopping(uri: String, permit: EligibilityPermit): Opened {
+        val call = OpenCall()
+        val abandon = java.io.Closeable { call.abandon() }
+        if (!permit.control.register(abandon)) return Opened.Stopped
+        try {
+            opener.execute { call.run { provider.open(uri, mediaLocationGranted && isMediaStoreUri(uri)) } }
+            val result = call.await() ?: return Opened.Stopped
+            result.error?.let { return Opened.Failed(it) }
+            val stream = result.stream ?: return Opened.Stopped
+            return if (permit.control.register(stream)) Opened.Stream(stream) else Opened.Stopped
+        } finally {
+            permit.control.unregister(abandon)
+        }
+    }
+
+    /** One open call that can be abandoned: what comes back after that is closed. */
+    private class OpenCall {
+        class Result(val stream: InputStream?, val error: Exception?)
+
+        private val lock = java.util.concurrent.locks.ReentrantLock()
+        private val changed = lock.newCondition()
+        private var result: Result? = null
+        private var abandoned = false
+        private var worker: Thread? = null
+
+        fun run(open: () -> InputStream) {
+            lock.withLock {
+                if (abandoned) return
+                worker = Thread.currentThread()
+            }
+            val outcome = try {
+                Result(open(), null)
+            } catch (e: Exception) {
+                Result(null, e)
+            }
+            lock.withLock {
+                worker = null
+                if (abandoned) {
+                    // The interrupt that abandoned the call must not reach the next task of this thread.
+                    Thread.interrupted()
+                    closeQuietly(outcome.stream)
+                    return
+                }
+                result = outcome
+                changed.signalAll()
+            }
+        }
+
+        /** The result, or none when the call was abandoned. */
+        fun await(): Result? = lock.withLock {
+            while (result == null && !abandoned) changed.awaitUninterruptibly()
+            if (abandoned) null else result
+        }
+
+        fun abandon() {
+            lock.withLock {
+                if (abandoned) return
+                abandoned = true
+                worker?.interrupt()
+                closeQuietly(result?.stream)
+                changed.signalAll()
+            }
+        }
+
+        private fun closeQuietly(stream: InputStream?) {
+            try {
+                stream?.close()
+            } catch (_: IOException) {
+                // Late and unwanted: nothing reads it.
             }
         }
     }
 
     companion object {
+        private val defaultOpener: java.util.concurrent.Executor = java.util.concurrent.Executors.newCachedThreadPool { r ->
+            Thread(r, "share-open").apply { isDaemon = true }
+        }
+
         /** Bytes read, and so held, at a time. */
         const val CHUNK = 64 * 1024
 
         /** About how often [copy] reports an item's progress. */
         const val PROGRESS_EVERY = 512 * 1024
+
+        /** The targets a copy is writing now, process wide: `<directory>/<lowercased name>`. */
+        private val inFlight: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
 
         private val MEDIA_STORE = Regex("^content://media([/?#].*)?$", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
         private val SAFE_NAME = Regex("[A-Za-z0-9_-]{1,64}")

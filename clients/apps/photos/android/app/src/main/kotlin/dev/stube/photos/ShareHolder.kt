@@ -11,9 +11,58 @@ package dev.stube.photos
  * holds, and the sender's read grant is lost with the process anyway.
  */
 
+/**
+ * What a copy that is blocked in the provider is stopped with. [cancel] closes every stream and
+ * open call registered so far, once, and from then on [register] closes what it is given at once
+ * and says no: a stream that arrives after the cancel (the open returned meanwhile) is never read.
+ */
+class CopyControl {
+    @Volatile
+    var isCancelled = false
+        private set
+    private val closers = ArrayList<java.io.Closeable>()
+
+    fun cancel() {
+        val toClose: List<java.io.Closeable>
+        synchronized(this) {
+            isCancelled = true
+            toClose = closers.toList()
+            closers.clear()
+        }
+        toClose.forEach { closeQuietly(it) }
+    }
+
+    /** Whether [closer] is now held; false, and closed already, when the cancel came first. */
+    fun register(closer: java.io.Closeable): Boolean {
+        synchronized(this) {
+            if (!isCancelled) {
+                closers += closer
+                return true
+            }
+        }
+        closeQuietly(closer)
+        return false
+    }
+
+    fun unregister(closer: java.io.Closeable) {
+        synchronized(this) { closers.remove(closer) }
+    }
+
+    private fun closeQuietly(closer: java.io.Closeable) {
+        try {
+            closer.close()
+        } catch (_: Exception) {
+            // The cancel is what matters; a stream that will not close is abandoned.
+        }
+    }
+}
+
 /** The right to open the active share's URIs, given only once Dart says the share is eligible. */
 class EligibilityPermit internal constructor(val shareId: Long, items: List<IncomingMedia> = emptyList()) {
     private val uris: Map<Int, String> = items.associate { it.index to it.uri }
+
+    /** What stops a copy of this share that is blocked in the provider. */
+    val control = CopyControl()
 
     /** The accepted URI of item [index] of share [forShare]; none for anything else. */
     fun uriFor(forShare: Long, index: Int): String? = if (forShare == shareId) uris[index] else null
@@ -23,9 +72,16 @@ class EligibilityPermit internal constructor(val shareId: Long, items: List<Inco
 
     @Volatile
     private var open = true
-    fun isValid(): Boolean = open
+    fun isValid(): Boolean = open && !control.isCancelled
+
+    /** Stops every copy this permit started, for good; the share stays held until it is finished. */
+    fun cancel() {
+        control.cancel()
+    }
+
     internal fun revoke() {
         open = false
+        control.cancel()
     }
 }
 
@@ -77,6 +133,14 @@ class ShareHolder(val maxPending: Int = 1, val maxItems: Int = 200) {
     fun markEligible(shareId: Long): EligibilityPermit? {
         if (current?.id != shareId) return null
         return permit ?: EligibilityPermit(shareId, current!!.parsed.items).also { permit = it }
+    }
+
+    /** Stops the copy of the active share [shareId] without ending the share; whether there was one. */
+    @Synchronized
+    fun cancel(shareId: Long): Boolean {
+        val live = permit?.takeIf { current?.id == shareId } ?: return false
+        live.cancel()
+        return true
     }
 
     /**
