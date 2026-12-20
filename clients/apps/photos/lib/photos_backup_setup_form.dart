@@ -3,7 +3,7 @@ import 'package:stube_ui/stube_ui.dart';
 
 import 'backup/account_scope.dart';
 import 'backup/backup_policy.dart';
-import 'backup/device_name.dart';
+import 'backup/device_folder_name.dart';
 
 /// What the setup form asks its caller to count (mobile-apps 17.1): the items a backup of
 /// [scope] would cover, from [since] on.

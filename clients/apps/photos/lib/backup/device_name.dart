@@ -1,28 +1,8 @@
-import 'dart:convert' show utf8;
-
 import 'package:flutter/foundation.dart'
     show TargetPlatform, defaultTargetPlatform;
 import 'package:unorm_dart/unorm_dart.dart' as unorm;
 
-/// Why [name], trimmed and not empty, would be refused as a Files folder name, or null.
-///
-/// The rules of the Files API (`Name::parse`): NFC, 1 to 255 bytes of UTF-8, not `.` or `..`, no
-/// `/`, `\`, NUL or control characters. The setup form and [suggestedDeviceName] both ask here,
-/// so what is suggested is always what the form accepts.
-String? deviceFolderNameProblem(String name) {
-  final nfc = unorm.nfc(name);
-  if (utf8.encode(nfc).length > 255) {
-    return 'A name can be at most 255 bytes long.';
-  }
-  if (nfc == '.' || nfc == '..') return 'A name cannot be “.” or “..”.';
-  if (nfc.contains('/') || nfc.contains('\\')) {
-    return 'A name cannot contain “/” or “\\”.';
-  }
-  if (nfc.runes.any(_isControl)) {
-    return 'A name cannot contain control characters.';
-  }
-  return null;
-}
+import 'device_folder_name.dart';
 
 bool _isControl(int c) => c < 0x20 || (c >= 0x7f && c <= 0x9f);
 
@@ -35,7 +15,7 @@ const _longest = 60;
 /// known. It must be the model, never a name the owner gave the phone, never a serial number or
 /// another identifier. The name is cleaned (control characters and slashes become spaces,
 /// whitespace is collapsed, NFC) and cut to a length a person can read. When there is no usable
-/// model, or it does not pass [deviceFolderNameProblem], the platform is named instead; this
+/// model, or it is not an [isDeviceFolderName], the platform is named instead; this
 /// never throws and never returns a name the form would refuse.
 String suggestedDeviceName({
   String? manufacturer,
@@ -63,7 +43,7 @@ String? _fromModel(String? manufacturer, String? model) {
       ? type
       : '$maker $type';
   final name = String.fromCharCodes(whole.runes.take(_longest)).trim();
-  if (name.isEmpty || deviceFolderNameProblem(name) != null) return null;
+  if (name.isEmpty || !isDeviceFolderName(name)) return null;
   return name;
 }
 
