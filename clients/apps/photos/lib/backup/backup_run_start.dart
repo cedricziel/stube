@@ -48,6 +48,14 @@ enum BackupRunRefusal {
 
   /// The ledger's device has no private folder in Files, though its setup is complete.
   folderMissing,
+
+  /// A Continue was asked for and the setup is not a pending Continue: a new device's, or one that
+  /// is finished.
+  continueNotPending,
+
+  /// The pending Continue names a folder, by id and name, that is not the one the ledger's device
+  /// is bound to and named after.
+  continueFolderMismatch,
 }
 
 /// A run that was not prepared.
@@ -108,6 +116,15 @@ final class PreparedBackup {
 ///
 /// **The session is guarded across every await.** [isCurrent] and [sessionEnded] are checked after
 /// each step; a ledger opened by then is closed again before the refusal is thrown.
+///
+/// **A pending Continue** (mobile-apps 17.2) is prepared by [prepareContinuing] and run by
+/// [runContinuing], never by [prepare] and [run], which refuse it as an unfinished setup. It is
+/// built from what #1164 persisted and the existing ledger only: the record must be a pending
+/// Continue of this account (its folder's id and name are the device's), and the ledger must hold
+/// exactly that device, in the household of the record, the session and the server, bound to
+/// exactly that folder and named after it. A device with no folder is refused, not given one;
+/// nothing is ever created, bound or finished here, so the record stays pending. The run's
+/// [ForegroundBackup] gets the folder and household as its explicit continued target.
 ///
 /// It starts nothing by itself: [prepare] only builds, [run] builds, runs once and releases the
 /// ledger. Who calls it, and when, is the caller's.
@@ -176,7 +193,12 @@ final class BackupRunStart {
 
   /// Checks everything and builds the run, or throws [BackupRunRefused]. The caller closes the
   /// result.
-  Future<PreparedBackup> prepare() async {
+  Future<PreparedBackup> prepare() => _prepare(continuing: false);
+
+  /// Like [prepare], for the device of a pending Continue (see the class documentation).
+  Future<PreparedBackup> prepareContinuing() => _prepare(continuing: true);
+
+  Future<PreparedBackup> _prepare({required bool continuing}) async {
     var over = false;
     unawaited(
       sessionEnded.then((_) => over = true, onError: (Object _) => over = true),
@@ -206,7 +228,12 @@ final class BackupRunStart {
     if (setup == null) {
       throw const BackupRunRefused(BackupRunRefusal.setupMissing);
     }
-    if (setup.state != BackupSetupState.complete) {
+    final target = setup.continueFolder;
+    if (continuing) {
+      if (setup.state != BackupSetupState.pending || target == null) {
+        throw const BackupRunRefused(BackupRunRefusal.continueNotPending);
+      }
+    } else if (setup.state != BackupSetupState.complete) {
       throw const BackupRunRefused(BackupRunRefusal.setupUnfinished);
     }
 
@@ -266,6 +293,11 @@ final class BackupRunStart {
           if (folder == null || folder.trim().isEmpty) {
             throw const BackupRunRefused(BackupRunRefusal.folderMissing);
           }
+          if (continuing && (folder != target!.id || row.name != target.name)) {
+            throw const BackupRunRefused(
+              BackupRunRefusal.continueFolderMismatch,
+            );
+          }
           final ledger = enrollment.ledger;
           final backup = ForegroundBackup(
             session: session,
@@ -283,6 +315,9 @@ final class BackupRunStart {
             stagingSpace: stagingSpace,
             clock: clock,
             sleep: sleep,
+            continuing: continuing
+                ? ContinuedBackupTarget(folder: target!, household: served)
+                : null,
           );
           return PreparedBackup(
             scope: scope,
@@ -309,7 +344,21 @@ final class BackupRunStart {
     RunOrigin origin = RunOrigin.explicit,
     RunObserver? observer,
     Future<void>? cancel,
-  }) async {
+  }) => _run(prepare, origin, observer, cancel);
+
+  /// Like [run], for the device of a pending Continue ([prepareContinuing]).
+  Future<ForegroundRunResult> runContinuing({
+    RunOrigin origin = RunOrigin.explicit,
+    RunObserver? observer,
+    Future<void>? cancel,
+  }) => _run(prepareContinuing, origin, observer, cancel);
+
+  Future<ForegroundRunResult> _run(
+    Future<PreparedBackup> Function() prepare,
+    RunOrigin origin,
+    RunObserver? observer,
+    Future<void>? cancel,
+  ) async {
     final prepared = await prepare();
     try {
       return await prepared.backup.run(
