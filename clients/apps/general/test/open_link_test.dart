@@ -226,6 +226,35 @@ void main() {
     expect(routePushes().last, contains('/folder/$folderId'));
   });
 
+  testWidgets('escape_clears_only_the_editable_link', (tester) async {
+    await openShell(tester);
+    await mountFiles(tester);
+    await openLinkScreen(tester);
+    await paste(tester, 'https://other.example.net/app/files/folder/$folderId');
+    await submit(tester);
+    expect(refusal('another server'), findsOneWidget);
+    final field = tester.widget<TextField>(find.byType(TextField));
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await idle(tester);
+    expect(field.controller!.text, isEmpty);
+    expect(field.focusNode!.hasFocus, isTrue);
+    expect(refusal('another server'), findsNothing);
+    expect(server.resolves, isEmpty);
+
+    await paste(tester, folderLink);
+    final gate = server.holdNextResolve = Completer<void>();
+    await tester.tap(find.widgetWithText(FilledButton, 'Open'));
+    await settle(tester, done: () => server.resolves.isNotEmpty);
+    field.focusNode!.requestFocus();
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pump();
+    gate.complete();
+    expect(field.controller!.text, folderLink);
+    await idle(tester);
+    expect(routePushes().last, contains('/folder/$folderId'));
+  });
+
   testWidgets('a_pasted_folder_link_opens_that_folder_in_files', (
     tester,
   ) async {

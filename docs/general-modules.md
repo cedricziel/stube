@@ -38,7 +38,7 @@ While Files uploads, Hub shows a row above the tab bar with what is uploading an
 
 If someone sends you a link to a folder or file in your household's Files, open it in Hub instead of the browser: choose **Settings**, then **Open a link**, paste the link and choose **Open**. The link has to look like `https://<your server>/app/files/folder/…` or `…/file/…`, copied from Files on the server you are signed in to (see [Copy a link to a folder or file](#copy-a-link-to-a-folder-or-file)). Hub shows the folder or file in the **Files** tab, and Back returns to where you were in Files.
 
-To replace a pasted or shared address, choose **Clear link**. The field stays ready for a new link. Choose **Open** when you’re ready.
+To replace a pasted or shared address, choose **Clear link** or press **Escape** while editing the link. Paste the new address and choose **Open**.
 
 Hub opens the link only when your account can see it in the household you are in. Otherwise the screen says why next to the field and keeps what you pasted, so you can fix it:
 
