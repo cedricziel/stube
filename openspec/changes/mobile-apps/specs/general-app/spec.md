@@ -200,6 +200,12 @@ Settings SHALL contain a "Modules" screen listing every enabled module with its 
 - **WHEN** the person opens Settings and taps "Modules"
 - **THEN** the screen lists every enabled module of the signed-in household, including one with no navigation entry, from the same module list as the navigation, and Back returns to Settings
 
+#### Scenario: Open a running tab from Modules
+
+- **WHEN** a person chooses "Open in Hub" for a running Web or Native module in Settings → Modules
+- **THEN** Hub SHALL close the list and select the existing tab without resetting it or opening a browser
+- **AND** the action SHALL name the app for screen readers, remain separate from "Open in browser", and be unavailable for browser-only modules, missing tabs and stale account or household state
+
 #### Scenario: Actions follow the list
 
 - **WHEN** a refresh no longer lists a module, answers 403 or 401, or the account changes

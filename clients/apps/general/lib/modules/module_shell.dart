@@ -393,6 +393,7 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
   }
 
   void _openModules() {
+    final household = widget.session.tokens.household;
     final navigator = _navigator = Navigator.of(context);
     final route = MaterialPageRoute<void>(
       builder: (context) => ListenableBuilder(
@@ -432,6 +433,20 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
                     modules: modules,
                     serverOrigin: widget.session.server.origin,
                     hostModeOf: _hostModeOf,
+                    openInHub: household == null
+                        ? null
+                        : (module) {
+                            if (!_isCurrentHousehold(household) ||
+                                !context.mounted ||
+                                ModalRoute.isCurrentOf(context) != true ||
+                                !identical(modules, _modules.value) ||
+                                moduleDestination(module) == null ||
+                                _hostModeOf(module) == ModuleHostMode.browser) {
+                              return;
+                            }
+                            setState(() => _open = module.id);
+                            navigator.pop();
+                          },
                     openInBrowser: widget.openInBrowser,
                   ),
           );
