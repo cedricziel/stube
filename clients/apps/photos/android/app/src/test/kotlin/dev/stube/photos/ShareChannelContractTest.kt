@@ -58,6 +58,9 @@ class ShareChannelContractTest {
         val files: ShareFiles = RealShareFiles,
         val opener: java.util.concurrent.Executor? = null,
         maxItems: Int = 200,
+        val workers: java.util.concurrent.Executor = java.util.concurrent.Executor { it.run() },
+        describeOpener: java.util.concurrent.Executor = java.util.concurrent.Executor { it.run() },
+        roots: (() -> List<File>)? = null,
     ) {
         /** A directory of its own for each case: nothing one case wrote is there for the next. */
         val batch: File = File(root, "batch${made++}").also { it.mkdirs() }
@@ -69,9 +72,19 @@ class ShareChannelContractTest {
             holder,
             { if (opener == null) ShareCopy(provider, false, files) else ShareCopy(provider, false, files, opener = opener) },
             describer,
-            { listOf(root) },
+            roots ?: { listOf(root) },
             { method, args -> pings += mapOf("method" to method, "args" to args) },
+            describeOpener,
         )
+
+        /** The calls go through the same [ShareCalls] the plugin uses; here the main thread is the caller. */
+        val calls = ShareCalls(workers) { it.run() }
+
+        fun call(method: String, args: Map<String, Any?>): ChannelReply {
+            var reply: ChannelReply? = null
+            calls.handle(channel, method, args) { reply = it }
+            return reply!!
+        }
 
         fun send(vararg uris: String, type: String = "image/jpeg") = IntentSnapshot(
             ShareIntake.ACTION_SEND_MULTIPLE,
@@ -103,10 +116,13 @@ class ShareChannelContractTest {
         files: ShareFiles = RealShareFiles,
         opener: java.util.concurrent.Executor? = null,
         maxItems: Int = 200,
+        workers: java.util.concurrent.Executor = java.util.concurrent.Executor { it.run() },
+        describeOpener: java.util.concurrent.Executor = java.util.concurrent.Executor { it.run() },
+        roots: (() -> List<File>)? = null,
         given: Env.() -> Unit = {},
         trigger: (Env.() -> Unit)? = null,
     ): (Unit) -> Pair<Env, (() -> Unit)?> = {
-        val env = Env(files, opener, maxItems).also(given)
+        val env = Env(files, opener, maxItems, workers, describeOpener, roots).also(given)
         env to trigger?.let { t -> { env.t() } }
     }
 
@@ -146,6 +162,8 @@ class ShareChannelContractTest {
             "describe_not_eligible" to spec(given = { three() }),
             "describe_unknown_share" to spec(given = { three(); eligible() }),
             "describe_bad_args" to spec(given = { three(); eligible() }),
+            "describe_error_cancelled" to spec(given = { three(); eligible(); channel.call("cancel", mapOf("shareId" to 1L)) }),
+            "describe_error_busy" to spec(describeOpener = BoundedOpener(0), given = { three(); eligible() }),
             "copy_copied" to spec(given = { three(); eligible(); serve() }),
             "copy_unreadable_denied" to spec(given = { three(); eligible(); fail("content://p/0") { SecurityException("grant") } }),
             "copy_unreadable_missing" to spec(given = { three(); eligible() }),
@@ -166,6 +184,14 @@ class ShareChannelContractTest {
                 eligible()
                 provider.make["content://p/0"] = readThenFail
             }),
+            "copy_error_busy" to spec(
+                workers = java.util.concurrent.Executor { throw java.util.concurrent.RejectedExecutionException() },
+                given = { three(); eligible(); serve() },
+            ),
+            "copy_error_internal" to spec(
+                roots = { throw SecurityException("/data/user/0/dev.stube/secret") },
+                given = { three(); eligible(); serve() },
+            ),
             "cancel_ok" to spec(given = { three(); eligible() }),
             "cancel_bad_args" to spec(given = { three(); eligible() }),
             "finish_ok" to spec(given = { three(); eligible() }),
@@ -234,7 +260,7 @@ class ShareChannelContractTest {
             val args = substitute(request["args"], env.batch) as Map<*, *>
             env.pings.clear()
 
-            val reply = env.channel.call(request["method"] as String, args.entries.associate { it.key.toString() to it.value })
+            val reply = env.call(request["method"] as String, args.entries.associate { it.key.toString() to it.value })
 
             assertEquals("reply of $id", json(case["reply"]), json(asJson(reply)))
             assertEquals("pings of $id", json(case["pings"] ?: emptyList<Any?>()), json(env.pings.toList()))

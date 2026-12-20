@@ -15,8 +15,6 @@ import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
 import java.io.FileNotFoundException
 import java.io.InputStream
-import java.util.concurrent.ExecutorService
-import java.util.concurrent.Executors
 
 /**
  * The Android adapters of the share intake (photos-share-import 4.2b): the Flutter channel, the
@@ -30,7 +28,7 @@ import java.util.concurrent.Executors
  */
 class ShareIntakePlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
     private var channel: MethodChannel? = null
-    private var worker: ExecutorService? = null
+    private var calls: ShareCalls? = null
     private var shareChannel: ShareChannel? = null
     private val main = Handler(Looper.getMainLooper())
 
@@ -38,13 +36,16 @@ class ShareIntakePlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
         val app = binding.applicationContext
         val methods = MethodChannel(binding.binaryMessenger, CHANNEL).also { it.setMethodCallHandler(this) }
         channel = methods
-        worker = Executors.newCachedThreadPool()
+        // The threads are the process's (ShareWorkers), so their bounds hold across engines; what is
+        // per engine is the right to post: nothing reaches this messenger once it is detached.
+        val shareCalls = ShareCalls(ShareWorkers.calls) { main.post(it) }
+        calls = shareCalls
         val share = ShareChannel(
             holder,
             { ShareCopy(ContentResolverProvider(app.contentResolver), mediaLocationGranted(app)) },
             ContentResolverDescriber(app.contentResolver),
             { listOfNotNull(app.filesDir, app.cacheDir, app.externalCacheDir) },
-            { method, args -> main.post { methods.invokeMethod(method, args) } },
+            { method, args -> shareCalls.postLive { methods.invokeMethod(method, args) } },
         )
         shareChannel = share
         synchronized(lock) {
@@ -55,31 +56,25 @@ class ShareIntakePlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
     }
 
     override fun onDetachedFromEngine(binding: FlutterPlugin.FlutterPluginBinding) {
+        calls?.detach()
         synchronized(lock) { if (live === shareChannel) live = null }
         channel?.setMethodCallHandler(null)
         channel = null
-        worker?.shutdown()
-        worker = null
+        calls = null
         shareChannel = null
     }
 
     override fun onMethodCall(call: MethodCall, result: MethodChannel.Result) {
         val share = shareChannel
-        val pool = worker
-        if (share == null || pool == null) {
+        val shareCalls = calls
+        if (share == null || shareCalls == null) {
             result.error("detached", null, null)
             return
         }
         val args = (call.arguments as? Map<*, *>)?.entries?.associate { it.key.toString() to it.value } ?: emptyMap()
-        // The calls that read from the provider can block: off the main thread, answered on it.
-        if (call.method == "copyItem" || call.method == "describe") {
-            pool.execute {
-                val reply = share.call(call.method, args)
-                main.post { answer(result, reply) }
-            }
-        } else {
-            answer(result, share.call(call.method, args))
-        }
+        // The calls that read from the provider wait on a bounded set of threads and are answered on
+        // the main thread; every call gets one reply (ShareCalls), safe whatever went wrong.
+        shareCalls.handle(share, call.method, args) { reply -> answer(result, reply) }
     }
 
     private fun answer(result: MethodChannel.Result, reply: ChannelReply) = when (reply) {

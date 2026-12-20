@@ -42,6 +42,7 @@ class ShareChannel(
     private val describer: ShareDescriber,
     private val roots: () -> List<File>,
     private val notify: (method: String, args: Map<String, Any?>) -> Unit,
+    private val describeOpener: java.util.concurrent.Executor = ShareWorkers.describes,
 ) {
     /**
      * A new intent arrived. A share is held (and announced if it became the active one) or refused
@@ -61,7 +62,17 @@ class ShareChannel(
         }
     }
 
-    fun call(method: String, args: Map<String, Any?>): ChannelReply = when (method) {
+    /**
+     * Answers [method]; never throws an exception: what goes wrong inside is the reply `internal`,
+     * which says nothing of the cause (it could name a path or a URI).
+     */
+    fun call(method: String, args: Map<String, Any?>): ChannelReply = try {
+        dispatch(method, args)
+    } catch (e: Exception) {
+        ChannelReply.Error("internal")
+    }
+
+    private fun dispatch(method: String, args: Map<String, Any?>): ChannelReply = when (method) {
         "activeShare" -> ChannelReply.Ok(holder.active?.let { shareMap(it) })
         "markEligible" -> withShare(args) { id ->
             holder.markEligible(id)?.let { ChannelReply.Ok(it.size) } ?: ChannelReply.Error("not_active")
@@ -96,10 +107,10 @@ class ShareChannel(
         val share = holder.active?.takeIf { it.id == id } ?: return ChannelReply.Error("not_active")
         val items = share.parsed.items.map { item ->
             val uri = permit.uriFor(id, item.index) ?: return ChannelReply.Error("not_eligible")
-            val meta = try {
-                describer.describe(uri)
-            } catch (e: Exception) {
-                null
+            val meta = when (val read = readMetadata(permit, uri)) {
+                is Read.Meta -> read.value
+                Read.Cancelled -> return ChannelReply.Error("cancelled")
+                Read.Busy -> return ChannelReply.Error("busy")
             }
             mapOf(
                 "index" to item.index,
@@ -109,6 +120,34 @@ class ShareChannel(
             )
         }
         return ChannelReply.Ok(items)
+    }
+
+    private sealed class Read {
+        class Meta(val value: ItemMetadata?) : Read()
+        object Cancelled : Read()
+        object Busy : Read()
+    }
+
+    /**
+     * The provider's metadata of one item, read on a thread of [describeOpener] that a cancel or a
+     * finish stops waiting for: the read, if it blocks, holds that place until it returns and
+     * nothing else. A provider that fails to say is no metadata, not an error.
+     */
+    private fun readMetadata(permit: EligibilityPermit, uri: String): Read {
+        val call = AbandonableValue<ItemMetadata?>()
+        val abandon = java.io.Closeable { call.abandon() }
+        if (!permit.control.register(abandon, quick = true)) return Read.Cancelled
+        try {
+            try {
+                describeOpener.execute { call.run { describer.describe(uri) } }
+            } catch (e: java.util.concurrent.RejectedExecutionException) {
+                return Read.Busy
+            }
+            val done = call.await() ?: return Read.Cancelled
+            return Read.Meta(if (done.error != null) null else done.value)
+        } finally {
+            permit.control.unregister(abandon)
+        }
     }
 
     private fun copyItem(args: Map<String, Any?>): ChannelReply {
