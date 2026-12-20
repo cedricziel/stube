@@ -50,7 +50,10 @@ final _key = RegExp(r'^[\x21\x23-\x5B\x5D-\x7E]{1,128}$');
 /// the exact `409 files:name-conflict` that names what holds the name. Every
 /// other answer or fault is a [LinkRejected] that says what it was and nothing
 /// of what the server wrote. A listing that cannot be read to its end is
-/// [ChildrenPage.truncated], never an empty one.
+/// [ChildrenPage.truncated], never an empty one. The node a conflict names is
+/// read only while its visible parent is the folder the create asked for; a
+/// node moved out since, or answered without a parent, is
+/// [RemoteAccessDenied], never a node to link to.
 final class SdkFilesLinks implements FilesLinks {
   /// The adapter for one run of [session]'s account.
   ///
@@ -89,6 +92,10 @@ final class SdkFilesLinks implements FilesLinks {
 
   final FilesBackupClient _files;
   final LandingGuard _guard;
+
+  // The folder each name conflict was asked for, by the node that held the
+  // name: what a later read of that node must still be in.
+  final Map<String, String> _askedIn = {};
 
   // One call: the run is looked at before and after, and a fault is read only
   // after that look, so a run that is over reports why, never what the server
@@ -145,7 +152,9 @@ final class SdkFilesLinks implements FilesLinks {
         }),
       );
     } on StubeProblem catch (problem) {
-      return _answerOf(problem);
+      final answer = _answerOf(problem);
+      if (answer is LinkConflict) _askedIn[answer.existing] = request.parent;
+      return answer;
     } on FilesAnswerMalformed {
       return const LinkRejected(
         UploadFailed(UploadFailureKind.contractViolation),
@@ -185,7 +194,16 @@ final class SdkFilesLinks implements FilesLinks {
       throw const RemoteFailure(kind: RemoteFailureKind.invalidInput);
     }
     try {
-      return _nodeOf(await _run(() => _files.getNode(id)));
+      final node = await _run(() => _files.getNode(id));
+      // The node that held a name is the item's only while it still sits in the
+      // folder the create asked for. One moved out since, or whose parent the
+      // answer does not say, is not the node the 409 meant. A wait would
+      // only replay the stored 409 (same key), so the person is asked.
+      final asked = _askedIn[id];
+      if (asked != null && node.parent != asked) {
+        throw const RemoteAccessDenied();
+      }
+      return _nodeOf(node);
     } on StubeProblem catch (problem) {
       if (problem.status == 404 && problem.type == _notFound) return null;
       throw _readFailure(problem);

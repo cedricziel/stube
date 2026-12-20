@@ -24,7 +24,7 @@ class _LNode {
   final String id;
   final String kind;
   String name;
-  final String parent;
+  String parent;
   final String? blake3;
   bool trashed = false;
 }
@@ -109,6 +109,12 @@ final class LinksWire {
     _nodes[id] = _LNode(id, 'folder', name, parent ?? landing, null);
     return id;
   }
+
+  /// Moves the live node [id] under the folder [parent].
+  void move(String id, String parent) => _nodes[id]!.parent = parent;
+
+  /// The body the server answers for [id] on `GET /nodes/{id}`.
+  Map<String, Object?> nodeBody(String id) => _item(_nodes[id]!);
 
   /// Puts [id] in the trash.
   void trash(String id) => _nodes[id]!.trashed = true;
