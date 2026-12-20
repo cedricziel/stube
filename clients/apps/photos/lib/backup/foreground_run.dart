@@ -12,6 +12,7 @@ import 'files_target.dart';
 import 'library_scan.dart' show LibraryScanFailed;
 import 'library_source.dart';
 import 'run_progress.dart';
+import 'since_library_source.dart';
 import 'staged_copies.dart';
 import 'staging_sweep.dart';
 import 'upload_pipeline.dart';
@@ -157,6 +158,7 @@ final class ForegroundRun {
     required this.pipeline,
     required this.verifyFolder,
     required this.policy,
+    this.since,
     required this.conditions,
     required this.lockFile,
     required this.freeBytes,
@@ -204,6 +206,11 @@ final class ForegroundRun {
 
   /// What the person allows.
   final BackupPolicy policy;
+
+  /// The first day of the backup, or `null` for all time. What is dated before it
+  /// ([libraryDateOf]) is not scanned, staged or sent, and a row an earlier run left for such an
+  /// item is not queued and stays as it is.
+  final DateTime? since;
 
   /// The network and battery now, read before every item.
   final Future<DeviceConditions> Function() conditions;
@@ -528,6 +535,9 @@ final class _Session {
   Future<void> _loadLeftovers() async {
     final now = run.clock();
     for (final row in await run.ledger.uploadQueue(run.deviceId)) {
+      // Outside the range of this backup: not this run's work, and not touched.
+      final dated = row.takenAt ?? row.modifiedAt;
+      if (!isOnOrAfter(run.since, dated)) continue;
       final item = _Item(row);
       final at = row.retryNotBefore;
       final deadline = at == null
@@ -576,8 +586,11 @@ final class _Session {
 
   Future<void> _produce() async {
     try {
+      final ranged = run.since == null
+          ? run.source
+          : SinceLibrarySource(run.source, run.since);
       final outcome = await stageBackup(
-        source: _withVideos ? run.source : _WithoutVideos(run.source),
+        source: _withVideos ? ranged : _WithoutVideos(ranged),
         ledger: run.ledger,
         deviceId: run.deviceId,
         directory: run.copies.directory,
