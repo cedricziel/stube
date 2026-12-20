@@ -74,6 +74,7 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection> {
   final _newAlbum = FocusNode();
   final _rename = FocusNode();
   String? _renameId;
+  final _filter = TextEditingController();
   final _name = TextEditingController();
   String? _editing;
   ({String title, int revision})? _original;
@@ -131,6 +132,7 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection> {
     _sectionFocus.dispose();
     _newAlbum.dispose();
     _rename.dispose();
+    _filter.dispose();
     _name.dispose();
     super.dispose();
   }
@@ -232,6 +234,7 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection> {
       }
       setState(() {
         if (accessDenied || authenticationFailed) {
+          _filter.clear();
           _albums.clear();
           _nextCursor = null;
           _failedCursor = null;
@@ -287,6 +290,7 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection> {
         final id = await client.createAlbum(_creation!);
         if (!current()) return;
         _createdId = id;
+        _filter.clear();
       }
       if (assets == null) {
         _closeEditor();
@@ -410,7 +414,10 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection> {
         _needsRefresh = true;
         try {
           await client.renameAlbum(id, _name.text.trim(), _original!.revision);
-          if (current()) _closeEditor();
+          if (current()) {
+            _filter.clear();
+            _closeEditor();
+          }
           return;
         } on StubeProblem catch (problem) {
           if (!current()) return;
@@ -630,6 +637,12 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection> {
         ],
       );
     }
+    final query = _filter.text.trim().toLowerCase();
+    final matches = query.isEmpty
+        ? _albums
+        : _albums
+              .where((album) => album.title.toLowerCase().contains(query))
+              .toList();
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -648,13 +661,47 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection> {
             icon: const Icon(Icons.add),
             label: const Text('New album'),
           ),
-        _refreshButton(error),
+        Row(
+          mainAxisAlignment: MainAxisAlignment.end,
+          children: [
+            if (_albums.length > 1 ||
+                _nextCursor != null ||
+                _filter.text.isNotEmpty)
+              Expanded(
+                child: TextField(
+                  controller: _filter,
+                  enabled: !_busy,
+                  autocorrect: false,
+                  enableSuggestions: false,
+                  onChanged: (_) => setState(() {}),
+                  decoration: InputDecoration(
+                    labelText: 'Filter loaded albums',
+                    suffixIcon: _filter.text.isEmpty
+                        ? null
+                        : IconButton(
+                            tooltip: 'Clear album filter',
+                            icon: const Icon(Icons.close),
+                            onPressed: _busy
+                                ? null
+                                : () => setState(_filter.clear),
+                          ),
+                  ),
+                ),
+              ),
+            _refreshButton(error),
+          ],
+        ),
         if (_albums.isEmpty)
           const StubeEmptyState(
             title: 'No albums yet',
             description: 'Albums you own will appear here.',
           ),
-        for (final album in _albums)
+        if (_albums.isNotEmpty && matches.isEmpty)
+          Semantics(
+            liveRegion: true,
+            child: const Text('No matching albums loaded'),
+          ),
+        for (final album in matches)
           if (widget.addAssetIds != null) ...[
             if (album.role == 'owner')
               ListTile(
