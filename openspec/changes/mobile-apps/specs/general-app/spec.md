@@ -65,6 +65,12 @@ The General app SHALL ask for sign-in with its own claimed callback `/oauth/app-
 - **THEN** Hub lists only saved server origins and choosing one fills the editable field without contacting a server or starting sign-in
 - **AND** dismissing the list preserves the draft, Connect follows the usual address checks and the list is unavailable when no server is saved
 
+#### Scenario: Copy a saved address before sign-in
+
+- **WHEN** a person chooses Copy beside a saved server
+- **THEN** Hub SHALL close the list, write only the chosen canonical origin to the clipboard and report success or failure
+- **AND** Hub SHALL preserve the draft, never read the clipboard, contact no server and start no sign-in
+
 ### Requirement: General signs out only after the person confirms
 
 The signed-in page SHALL offer Sign out. After a confirmation that can be cancelled, the app SHALL sign the account out through `AccountSessions.signOut` and return to that server's sign-in step. A blocked or partial sign-out SHALL be said plainly and keep the session when its secret may still be live.

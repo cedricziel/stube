@@ -28,6 +28,7 @@ class ServerConnectScreen extends StatefulWidget {
     this.onBack,
     this.holdBack = false,
     this.showSavedServers = false,
+    this.onCopySavedServer,
     this.initialAddress = '',
     this.onAddressChanged,
     super.key,
@@ -69,6 +70,9 @@ class ServerConnectScreen extends StatefulWidget {
 
   /// Offer the registry's saved origins as editable suggestions.
   final bool showSavedServers;
+
+  /// Copies a saved origin after the picker closes, leaving the field alone.
+  final void Function(BuildContext context, String origin)? onCopySavedServer;
 
   /// What the address field starts with, so what was typed survives a trip away and back.
   final String initialAddress;
@@ -195,7 +199,7 @@ class _ServerConnectScreenState extends State<ServerConnectScreen> {
       for (final server in widget.registry.servers)
         canonicalOrigin(server.origin).toString(),
     ];
-    final address = await showModalBottomSheet<String>(
+    final choice = await showModalBottomSheet<({String address, bool copy})>(
       context: context,
       showDragHandle: true,
       builder: (context) => StubeSheet(
@@ -208,7 +212,18 @@ class _ServerConnectScreenState extends State<ServerConnectScreen> {
                 for (final origin in origins)
                   ListTile(
                     title: Text(origin),
-                    onTap: () => Navigator.of(context).pop(origin),
+                    onTap: () =>
+                        Navigator.of(context)
+                            .pop((address: origin, copy: false)),
+                    trailing: widget.onCopySavedServer == null
+                        ? null
+                        : IconButton(
+                            tooltip: 'Copy $origin',
+                            icon: const Icon(Icons.copy),
+                            onPressed: () =>
+                                Navigator.of(context)
+                                    .pop((address: origin, copy: true)),
+                          ),
                   ),
               ],
             ),
@@ -216,7 +231,12 @@ class _ServerConnectScreenState extends State<ServerConnectScreen> {
         ],
       ),
     );
-    if (!mounted || address == null || _busy) return;
+    if (!mounted || choice == null || _busy) return;
+    final address = choice.address;
+    if (choice.copy) {
+      widget.onCopySavedServer?.call(context, address);
+      return;
+    }
     _address.value = TextEditingValue(
       text: address,
       selection: TextSelection.collapsed(offset: address.length),

@@ -432,6 +432,7 @@ The smallest honest General start: it connects to a server, signs in through the
 - [ ] 40.5 Real-browser sign-in checked by hand on an iOS and an Android device (ASWebAuthenticationSession, Android Auth Tab with Custom Tabs fallback) on General's app-link callback; no automated test claimed.
 - [x] 40.6 Show “Stube Hub” on both launchers, in the app switcher and in account messages. Keep General's package identity, storage and callback paths. Failing test `app_root_test.dart` `app_switcher_names_stube_hub`. Check the Android application label and iOS display name against the same title.
 - [x] 40.7 Offer saved server origins on Hub's address form. Choosing one only fills the field. Failing tests in `sign_in_test.dart` are `saved_server_waits_for_connect` and `dismiss_saved_servers_keeps_the_draft`.
+- [x] 40.8 Copy a saved origin from Hub before signing in. Failing tests in `sign_in_test.dart` are `copy_saved_server_keeps_draft` and `copy_saved_server_refused_keeps_draft`.
 
 ## 41. Photos app: send a copy of a library still (scope `app-photos`)
 

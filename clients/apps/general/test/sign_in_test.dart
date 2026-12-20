@@ -1,3 +1,4 @@
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:general/main.dart';
 import 'package:jose_plus/jose.dart';
@@ -83,6 +84,58 @@ void main() {
     expect(find.text('Connected to $home'), findsOneWidget);
     expect(browser.opened, isEmpty);
   });
+
+  for (final refused in [false, true]) {
+    testWidgets(
+      refused
+          ? 'copy_saved_server_refused_keeps_draft'
+          : 'copy_saved_server_keeps_draft',
+      (tester) async {
+        await connect(tester);
+        await changeAddress(tester);
+        final requests = server.paths.length;
+        const draft = 'work.example.org';
+        await tester.enterText(find.byType(TextField), draft);
+        final calls = <MethodCall>[];
+        final messenger = tester.binding.defaultBinaryMessenger;
+        messenger.setMockMethodCallHandler(SystemChannels.platform, (
+          call,
+        ) async {
+          if (call.method.startsWith('Clipboard.')) {
+            calls.add(call);
+            if (refused) throw PlatformException(code: 'refused');
+          }
+          return null;
+        });
+        addTearDown(
+          () =>
+              messenger.setMockMethodCallHandler(SystemChannels.platform, null),
+        );
+        await tester.tap(find.text('Saved servers'));
+        await tester.pumpAndSettle();
+        expect(calls, isEmpty);
+        await tester.tap(find.byTooltip('Copy $home'));
+        await tester.pumpAndSettle();
+        expect(calls.single.method, 'Clipboard.setData');
+        expect(calls.single.arguments, {'text': home});
+        expect(
+          find.text(
+            refused
+                ? "Couldn't copy the server address."
+                : 'Server address copied',
+          ),
+          findsOneWidget,
+        );
+        expect(find.text(home), findsNothing);
+        expect(
+          tester.widget<TextField>(find.byType(TextField)).controller!.text,
+          draft,
+        );
+        expect(server.paths, hasLength(requests));
+        expect(browser.opened, isEmpty);
+      },
+    );
+  }
 
   testWidgets('dismiss_saved_servers_keeps_the_draft', (tester) async {
     await connect(tester);
