@@ -117,6 +117,7 @@ extension StagingAdoption on StagingArea {
     final staged = await batch(batchId);
     if (staged == null) throw StateError('no such staged batch');
     final manifest = staged.manifest;
+    final choices = manifest.choices;
     if (manifest.phase == StagingPhase.adopted) return false;
     if (manifest.phase != StagingPhase.confirmed) {
       throw StateError('only a confirmed batch can be adopted');
@@ -140,7 +141,21 @@ extension StagingAdoption on StagingArea {
         householdId: manifest.householdId!,
         createdAt: manifest.createdAt,
         confirmedAt: manifest.confirmedAt,
+        albumId: choices?.albumId,
+        albumRole: choices?.albumRole,
+        cellularOk: choices?.cellular ?? false,
       );
+      // The person's acknowledgement as they gave it, with their time.
+      final ack = choices?.ack;
+      if (ack != null) {
+        await queue.acknowledgeAudience(
+          batchId,
+          albumId: ack.albumId,
+          role: ack.role,
+          shared: ack.shared,
+          now: ack.at,
+        );
+      }
       for (final i in manifest.items) {
         // Items are numbered per share (`s0`, `s1`): the row id carries the
         // batch, so a second share's first file is not the first one's.

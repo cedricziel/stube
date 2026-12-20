@@ -488,8 +488,11 @@ final class ShareIntake {
 
   /// Confirms the staged [share] and hands it to the queue (D12, D14): the
   /// gate checks again, confirms, and adopts into [ShareGate.queue].
-  Future<IntakeDecision> confirm(StagedShare share) async {
-    final confirmed = await gate.confirm(share);
+  Future<IntakeDecision> confirm(
+    StagedShare share, {
+    ConfirmedChoices? choices,
+  }) async {
+    final confirmed = await gate.confirm(share, choices: choices);
     final queue = gate.queue;
     if (confirmed is! Confirmed || queue == null) {
       return IntakeDecision(confirmed, null);

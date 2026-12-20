@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 
+import 'album_guard.dart' show albumWriterRoles;
 import 'import_queue.dart';
 import 'staging_adoption.dart';
 import 'staging_area.dart';
@@ -83,6 +84,16 @@ enum Ineligible {
   /// The share ended (cancelled or finished) while the platform copied it:
   /// nothing was staged.
   shareEnded,
+
+  /// The person's choices are malformed (an album id that is not a global id,
+  /// a role that is not `owner` or `editor`, an acknowledgement that does not
+  /// fit its album or time): nothing was confirmed, the share stays staged for
+  /// a corrected choice.
+  choiceInvalid,
+
+  /// The person's choices were made for another household or epoch than the
+  /// share's: nothing was confirmed.
+  choiceStale,
 }
 
 /// What the app knows at one moment: the answer of an injected reader.
@@ -649,7 +660,10 @@ final class ShareGate {
   /// are exclusive and compare the batch they act on: a late refusal finds a
   /// batch another call confirmed and deletes nothing; of two confirms one
   /// wins and the other is [Ineligible.alreadyDecided].
-  Future<ConfirmOutcome> confirm(StagedShare share) async {
+  Future<ConfirmOutcome> confirm(
+    StagedShare share, {
+    ConfirmedChoices? choices,
+  }) async {
     final read = await _ask();
     return _exclusive(share.batchId, () async {
       if (share._account.scope != area.scope || share._epoch != area.epoch) {
@@ -691,13 +705,54 @@ final class ShareGate {
           deleted: await _deleteUnconfirmed(staged),
         );
       }
+      final fault = _choiceFault(choices, share, manifest);
+      if (fault != null) return ConfirmRefused(fault, deleted: false);
       try {
-        await staged.confirm(householdId: share._account.household);
+        await staged.confirm(
+          householdId: share._account.household,
+          choices: choices,
+        );
       } on StateError {
         return const ConfirmRefused(Ineligible.unavailable, deleted: false);
       }
       return const Confirmed();
     });
+  }
+
+  static final RegExp _albumId = RegExp(
+    r'^stube:photos:album:'
+    r'[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$',
+  );
+
+  // Why the person's [choices] cannot be kept, or null. Nothing is defaulted in:
+  // a malformed destination refuses the confirmation, it never becomes a
+  // private batch, and an acknowledgement is only the one the person gave for
+  // this album and role.
+  Ineligible? _choiceFault(
+    ConfirmedChoices? choices,
+    StagedShare share,
+    StagingManifest manifest,
+  ) {
+    if (choices == null) return null;
+    if (choices.householdId != share._account.household ||
+        choices.epoch != area.epoch) {
+      return Ineligible.choiceStale;
+    }
+    final album = choices.albumId, role = choices.albumRole;
+    final ack = choices.ack;
+    if (album == null) {
+      return role != null || ack != null ? Ineligible.choiceInvalid : null;
+    }
+    if (!_albumId.hasMatch(album) || !albumWriterRoles.contains(role)) {
+      return Ineligible.choiceInvalid;
+    }
+    if (ack != null &&
+        (ack.albumId != album ||
+            ack.role != role ||
+            !ack.plausible(area.now(), manifest.createdAt))) {
+      return Ineligible.choiceInvalid;
+    }
+    return null;
   }
 
   // The unconfirmed instance the caller evaluated, in this generation's own

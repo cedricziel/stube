@@ -6,6 +6,7 @@ import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart' show visibleForTesting;
 
 import '../backup/account_scope.dart';
+import 'import_queue.dart' show AudienceAck;
 
 /// Where a batch's staging directory is in its life (design D12).
 enum StagingPhase {
@@ -312,6 +313,77 @@ final class StagedItem {
   };
 }
 
+/// What the person chose when they confirmed a share (design D7, D11): the
+/// destination, the audience acknowledgement and the mobile-data opt-in of this
+/// batch alone. Only ids, enums, flags and timestamps: never an album title or
+/// a credential.
+final class ConfirmedChoices {
+  /// Choices made for [householdId] under staging [epoch]; [albumId] null is a
+  /// private batch.
+  const ConfirmedChoices({
+    this.householdId,
+    this.epoch,
+    this.albumId,
+    this.albumRole,
+    this.ack,
+    this.cellular = false,
+  });
+
+  /// The household the person chose for (checked at confirmation, not stored).
+  final String? householdId;
+
+  /// The staging epoch the person chose under (checked, not stored).
+  final int? epoch;
+
+  /// The global id of the album (`stube:photos:album:<uuid>`), or null.
+  final String? albumId;
+
+  /// The role the album list showed for it: `owner` or `editor`.
+  final String? albumRole;
+
+  /// The audience acknowledgement the person gave, if any.
+  final AudienceAck? ack;
+
+  /// Whether this batch may use mobile data.
+  final bool cellular;
+
+  /// The stored form: nothing of [householdId] and [epoch].
+  Map<String, Object?> _toJson() => {
+    'album': albumId,
+    'role': albumRole,
+    'ack': ack == null ? null : jsonDecode(ack!.encode()),
+    'cellular': cellular,
+  };
+
+  // Strict: whatever is not exactly what was written refuses the manifest.
+  factory ConfirmedChoices._fromJson(Map<String, Object?> json) {
+    final album = json['album'],
+        role = json['role'],
+        cellular = json['cellular'];
+    final stored = json['ack'];
+    if ((album != null && album is! String) ||
+        (role != null && role is! String) ||
+        cellular is! bool) {
+      throw const FormatException();
+    }
+    final ack = stored == null ? null : AudienceAck.parse(jsonEncode(stored));
+    if (stored != null && ack == null) throw const FormatException();
+    if (album == null && (role != null || ack != null)) {
+      throw const FormatException();
+    }
+    if (album != null && role == null) throw const FormatException();
+    if (ack != null && (ack.albumId != album || ack.role != role)) {
+      throw const FormatException();
+    }
+    return ConfirmedChoices(
+      albumId: album as String?,
+      albumRole: role as String?,
+      ack: ack,
+      cellular: cellular,
+    );
+  }
+}
+
 /// `manifest.json` of a batch: its owner and phase, who confirmed it for which
 /// household, and what was staged.
 final class StagingManifest {
@@ -323,6 +395,7 @@ final class StagingManifest {
     required this.createdAt,
     this.confirmedAt,
     this.householdId,
+    this.choices,
     this.items = const [],
   });
 
@@ -336,6 +409,11 @@ final class StagingManifest {
             ? null
             : _fromMs(json['confirmed_at']! as int),
         householdId: json['household_id'] as String?,
+        choices: json['choices'] == null
+            ? null
+            : ConfirmedChoices._fromJson(
+                json['choices']! as Map<String, Object?>,
+              ),
         items: [
           for (final i in json['items']! as List<Object?>)
             StagedItem._fromJson(i! as Map<String, Object?>),
@@ -362,6 +440,10 @@ final class StagingManifest {
   /// The household the batch was confirmed for.
   final String? householdId;
 
+  /// What the person chose when they confirmed; null for a batch confirmed
+  /// before choices were kept (private, Wi-Fi only).
+  final ConfirmedChoices? choices;
+
   /// What was staged.
   final List<StagedItem> items;
 
@@ -369,6 +451,7 @@ final class StagingManifest {
     StagingPhase? phase,
     DateTime? confirmedAt,
     String? householdId,
+    ConfirmedChoices? choices,
     List<StagedItem>? items,
   }) => StagingManifest(
     batchId: batchId,
@@ -377,6 +460,7 @@ final class StagingManifest {
     createdAt: createdAt,
     confirmedAt: confirmedAt ?? this.confirmedAt,
     householdId: householdId ?? this.householdId,
+    choices: choices ?? this.choices,
     items: items ?? this.items,
   );
 
@@ -388,6 +472,7 @@ final class StagingManifest {
     'created_at': createdAt.millisecondsSinceEpoch,
     'confirmed_at': confirmedAt?.millisecondsSinceEpoch,
     'household_id': householdId,
+    if (choices != null) 'choices': choices!._toJson(),
     'items': [for (final i in items) i._toJson()],
   };
 }
@@ -472,7 +557,10 @@ final class StagingBatch {
 
   /// Records the person's confirmation for [householdId] (an atomic rename)
   /// and drops the lease: a confirmed batch is protected by its phase.
-  Future<void> confirm({required String householdId}) async {
+  Future<void> confirm({
+    required String householdId,
+    ConfirmedChoices? choices,
+  }) async {
     if (_manifest.phase != StagingPhase.unconfirmed) {
       throw StateError('only an unconfirmed batch can be confirmed');
     }
@@ -481,6 +569,7 @@ final class StagingBatch {
         phase: StagingPhase.confirmed,
         confirmedAt: _area.now().toUtc(),
         householdId: householdId,
+        choices: choices,
       ),
     );
     if (_lease.existsSync()) await _lease.delete();

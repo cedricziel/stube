@@ -224,9 +224,12 @@ final class ForegroundImport {
 
   /// Confirms [share] (the person's Add) and adopts it into the queue; the
   /// import starts at once when nothing else runs, else it waits its turn.
-  Future<Submission> submit(StagedShare share) async {
+  Future<Submission> submit(
+    StagedShare share, {
+    ConfirmedChoices? choices,
+  }) async {
     if (_signedOut) return Submission.refused;
-    final decision = await intake.confirm(share);
+    final decision = await intake.confirm(share, choices: choices);
     if (decision.confirmed is! Confirmed) return Submission.refused;
     return _taken(share.batchId, decision.adoption);
   }
