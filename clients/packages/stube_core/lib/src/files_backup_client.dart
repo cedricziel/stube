@@ -309,7 +309,8 @@ final class FilesBackupClient {
 
   /// `GET /folders/{id}/children`: one page of the live children of the folder [folder] the
   /// account may see, after [cursor] (the first page without one). Read every page until
-  /// [FilesChildrenPage.nextCursor] is null to have them all; a cursor is only good for this
+  /// [FilesChildrenPage.nextCursor] is null (an explicit `next_cursor: null`; a page without the
+  /// member is malformed) to have them all; a cursor is only good for this
   /// folder. A folder that is gone, not visible or a file is a [StubeProblem] (404, 409), a
   /// [folder] that is not a Files global id an [ArgumentError] before any request, and a page
   /// that is not the documented shape [FilesAnswerMalformed].
@@ -328,7 +329,12 @@ final class FilesBackupClient {
     );
     final items = body is Map ? body['items'] : null;
     final next = body is Map ? body['next_cursor'] : null;
-    if (items is! List || (next != null && (next is! String || next.isEmpty))) {
+    // The server always says where the listing ends: an explicit null on the last page. A page
+    // without the member is not one of its pages, and must not read as the end.
+    if (items is! List ||
+        body is! Map ||
+        !body.containsKey('next_cursor') ||
+        (next != null && (next is! String || next.isEmpty))) {
       throw const FilesAnswerMalformed('listChildren');
     }
     return FilesChildrenPage._(

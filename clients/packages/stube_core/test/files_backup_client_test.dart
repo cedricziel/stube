@@ -589,6 +589,14 @@ void main() {
     for (final (label, body) in <(String, Object?)>[
       ('not_an_object', <Object?>[]),
       ('no_items', {'next_cursor': null}),
+      ('no_cursor_member', {'items': <Object?>[]}),
+      (
+        'no_cursor_member_with_items',
+        {
+          'items': [_node()],
+          'state': 's1',
+        },
+      ),
       ('items_not_a_list', {'items': 'x', 'next_cursor': null}),
       ('a_cursor_that_is_not_text', {'items': <Object?>[], 'next_cursor': 3}),
       ('an_empty_cursor', {'items': <Object?>[], 'next_cursor': ''}),

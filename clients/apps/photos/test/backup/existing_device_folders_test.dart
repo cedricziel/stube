@@ -218,6 +218,30 @@ void main() {
       );
     });
 
+    test('a_later_page_without_its_end_marker_is_not_the_end', () async {
+      for (final n in 'ABCD'.split('')) {
+        device(n);
+      }
+      server.childrenPageSize = 2;
+      answerOnce(
+        (r) => listsChildren(r) && r.query['cursor'] == 'at-2',
+        () => server.answer(200, {
+          'items': [
+            {
+              'id': server.folderAt('Photos/C')!.id,
+              'kind': 'folder',
+              'name': 'C',
+              'parent': photos().id,
+              'blake3': null,
+            },
+          ],
+          'state': 's1',
+        }),
+      );
+
+      expect(await unknown(), DeviceFoldersProblem.unverified);
+    });
+
     test('a_device_listed_twice_is_not_trusted', () async {
       final folder = device(_anna);
       server.childrenPageSize = 1;
