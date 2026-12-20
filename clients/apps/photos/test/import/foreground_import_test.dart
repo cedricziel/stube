@@ -262,6 +262,25 @@ void main() {
       expect(await h.rig.area.stagedBytes(), 0);
     });
 
+    test('cleanup_owed_says_which_batch_still_has_copies_to_remove', () async {
+      await startAndHold();
+      expect(h.engine.cleanupOwed('b1'), isFalse);
+      expect(h.engine.cleanupOwed('unknown'), isFalse);
+      h.rig.stagingDeleteFails = true;
+
+      await h.engine.cancel('b1');
+      h.release();
+      await h.engine.whenIdle();
+      expect(h.engine.cleanupOwed('b1'), isTrue);
+
+      await h.engine.retryCleanup();
+      expect(h.engine.cleanupOwed('b1'), isTrue, reason: 'the delete failed');
+
+      h.rig.stagingDeleteFails = false;
+      await h.engine.retryCleanup();
+      expect(h.engine.cleanupOwed('b1'), isFalse);
+    });
+
     test('a_cancelled_share_does_not_stop_the_next_one', () async {
       await startAndHold();
       h.bridge.declared[0] = 50;

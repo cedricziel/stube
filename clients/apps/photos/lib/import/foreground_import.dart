@@ -648,6 +648,11 @@ final class ForegroundImport {
     _events.add(_reading(run));
   }
 
+  /// Whether the staged copies of [batchId] are still owed a deletion: its
+  /// cancel or its finish could not delete them and [retryCleanup] has not yet.
+  /// A progress row shows the retry for as long as this is true.
+  bool cleanupOwed(String batchId) => _cleanupOwed.contains(batchId);
+
   /// Deletes staging a cancel or a finished batch could not delete; the budget
   /// is given back as the bytes go.
   Future<void> retryCleanup() async {
