@@ -29,6 +29,10 @@ final class _Rows implements ImportRowSource {
   @override
   bool cleanupOwed(String batchId) => owed.contains(batchId);
   @override
+  bool canCancel(String batchId) => true;
+  @override
+  bool canResume(String batchId) => true;
+  @override
   Future<void> cancel(String batchId) async {
     if (batchId == 'cancelling') return held.future;
     throw StateError('synthetic failure');

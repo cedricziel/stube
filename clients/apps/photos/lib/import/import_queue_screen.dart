@@ -5,6 +5,7 @@ import 'package:stube_ui/stube_ui.dart';
 
 import 'import_composition.dart' show ImportSessionStamp;
 import 'import_progress_row.dart';
+import 'import_queue.dart' show ImportAccountClosing;
 
 /// What the import queue screen needs of one live binding (photos-share-import task
 /// 4.4): the batches of one server, account, household and session generation, and
@@ -123,11 +124,13 @@ class _ImportQueueScreenState extends State<ImportQueueScreen> {
           });
         }
       },
-      onError: (Object _) {
+      onError: (Object error) {
         if (shown == _shown && mounted) {
           setState(() {
             _answers++;
             _failed = true;
+            // The binding is over: nothing of it stays on the screen.
+            if (error is ImportAccountClosing) _batches = null;
           });
         }
       },
@@ -145,8 +148,11 @@ class _ImportQueueScreenState extends State<ImportQueueScreen> {
     final answers = _answers;
     setState(() => _reloading = true);
     List<String>? read;
+    var over = false;
     try {
       read = await source.reload();
+    } on ImportAccountClosing {
+      over = true;
     } on Object {
       read = null;
     }
@@ -157,6 +163,7 @@ class _ImportQueueScreenState extends State<ImportQueueScreen> {
       if (answers != _answers) return;
       if (read == null) {
         _failed = true;
+        if (over) _batches = null;
       } else {
         _batches = _once(read);
         _failed = false;

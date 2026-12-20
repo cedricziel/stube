@@ -23,6 +23,14 @@ abstract interface class ImportRowSource {
   /// Whether the batch's staged copies are still owed a deletion.
   bool cleanupOwed(String batchId);
 
+  /// Whether the batch can be cancelled through a real engine path. A row
+  /// offers Cancel only when this is true, so no button does nothing.
+  bool canCancel(String batchId);
+
+  /// Whether a paused batch can be run again by the engine. A row offers
+  /// Resume only when this is true.
+  bool canResume(String batchId);
+
   /// Cancels the batch through the engine's existing path.
   Future<void> cancel(String batchId);
 
@@ -44,6 +52,10 @@ final class _EngineSource implements ImportRowSource {
   ImportProgress? current(String batchId) => _engine.current(batchId);
   @override
   bool cleanupOwed(String batchId) => _engine.cleanupOwed(batchId);
+  @override
+  bool canCancel(String batchId) => true;
+  @override
+  bool canResume(String batchId) => true;
   @override
   Future<void> cancel(String batchId) => _engine.cancel(batchId);
   @override
@@ -76,6 +88,7 @@ abstract final class ImportRowWords {
     'access' || 'auth_retry' => 'Sign in again to continue.',
     'unavailable' => 'The server could not be reached.',
     'unreadable' => 'A file could not be read.',
+    'not_running' => 'Not running right now.',
     'waiting_asset' ||
     'not_added_to_album' ||
     'adding_to_album' => 'The files are uploaded; the album step is waiting.',
@@ -273,7 +286,8 @@ class _ImportProgressRowState extends State<ImportProgressRow> {
                         ),
                   child: const Text('Remove temporary copies'),
                 ),
-              if (p.phase == ImportPhase.paused)
+              if (p.phase == ImportPhase.paused &&
+                  widget.source.canResume(widget.batchId))
                 TextButton(
                   key: const ValueKey('import-resume'),
                   style: touchTarget(),
@@ -282,7 +296,7 @@ class _ImportProgressRowState extends State<ImportProgressRow> {
                       : () => _act(() => widget.source.resume(widget.batchId)),
                   child: const Text('Resume'),
                 ),
-              if (!over)
+              if (!over && widget.source.canCancel(widget.batchId))
                 TextButton(
                   key: const ValueKey('import-cancel'),
                   style: touchTarget(),

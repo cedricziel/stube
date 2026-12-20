@@ -10,6 +10,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:photos/import/foreground_import.dart';
 import 'package:photos/import/import_progress_row.dart';
+import 'package:photos/import/import_queue.dart' show ImportAccountClosing;
 import 'package:photos/import/import_queue_screen.dart';
 import 'package:stube_ui/stube_ui.dart';
 
@@ -498,6 +499,53 @@ void main() {
       expect(find.text('Cancel'), findsOneWidget);
       expect(tester.widget<TextButton>(cancel).onPressed, isNotNull);
       expect(find.textContaining('0 of 3 added'), findsOneWidget);
+    });
+
+    testWidgets('a binding that ends clears its rows and offers no stale '
+        'cancel', (tester) async {
+      final q = make('a', {'b1': b('b1', ImportPhase.sending)});
+      await mount(tester, q);
+      expect(find.byType(ImportProgressRow), findsOneWidget);
+      expect(cancel, findsOneWidget);
+
+      q.lists.addError(const ImportAccountClosing());
+      await tester.pump();
+
+      expect(find.byType(ImportProgressRow), findsNothing);
+      expect(cancel, findsNothing);
+      expect(find.text('No imports'), findsNothing);
+      expect(find.text("Couldn't read your imports"), findsOneWidget);
+      // A retry of an ended binding stays unreadable and shows no old row.
+      q.reloadFails = const ImportAccountClosing();
+      await tester.tap(find.byKey(const ValueKey('import-queue-retry')));
+      await tester.pump();
+      expect(find.byType(ImportProgressRow), findsNothing);
+      expect(find.text("Couldn't read your imports"), findsOneWidget);
+    });
+
+    testWidgets('an ordinary failure keeps the rows and their Cancel, and a '
+        'retry that finds the binding over takes both away', (tester) async {
+      final q = make('a', {'b1': b('b1', ImportPhase.sending)});
+      await mount(tester, q);
+      expect(cancel, findsOneWidget);
+
+      // An ordinary failure: what is known stays, said to be out of date.
+      q.lists.addError(StateError('disk'));
+      await tester.pump();
+      expect(find.byType(ImportProgressRow), findsOneWidget);
+      expect(cancel, findsOneWidget);
+      expect(find.textContaining('may be out of date'), findsOneWidget);
+
+      // The retry learns the binding is over: not a failure to keep rows through.
+      q.reloadFails = const ImportAccountClosing();
+      await tester.tap(retryQueue);
+      await tester.pump();
+
+      expect(find.byType(ImportProgressRow), findsNothing);
+      expect(cancel, findsNothing);
+      expect(find.text('No imports'), findsNothing);
+      expect(find.textContaining('may be out of date'), findsNothing);
+      expect(find.text("Couldn't read your imports"), findsOneWidget);
     });
 
     testWidgets('what the first account says late is dropped: a list, a '
