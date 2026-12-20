@@ -297,6 +297,7 @@ final class UploadPipeline {
     required this.copies,
     this.backoff = const BackupBackoff(),
     double Function()? jitter,
+    this.pinnedFolder,
   }) : _jitter = jitter ?? (() => 0.5) {
     if (copies.deviceId != deviceId) {
       throw ArgumentError('the copies belong to another device');
@@ -317,6 +318,11 @@ final class UploadPipeline {
 
   /// Where the staged copies are.
   final StagedCopies copies;
+
+  /// For a continued run: the folder a link may be recorded for. A file made for it is recorded
+  /// `done` only while the device still has it as its folder (checked in the same transaction);
+  /// otherwise the row stays `linking` and the turn is [ItemPaused] `folder-changed`.
+  final String? pinnedFolder;
 
   /// The retry schedule.
   final BackupBackoff backoff;
@@ -571,9 +577,12 @@ final class UploadPipeline {
             fileId: fileId,
             fileName: fileName,
             ifGeneration: generation,
+            ifFolder: pinnedFolder,
           );
         } on LedgerRowReplaced {
           return const ItemStale();
+        } on LedgerFolderChanged {
+          return const ItemPaused('folder-changed');
         }
         await _dropCopy(key, generation);
         return ItemBackedUp(fileId);
