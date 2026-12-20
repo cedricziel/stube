@@ -171,6 +171,15 @@ void main() {
   });
 
   testWidgets('album_filter_keeps_cursor', (tester) async {
+    Future<void> checkBlankName() async {
+      await tapAndSettle(tester, find.text('New album'));
+      expect(
+        tester.widget<TextField>(find.byType(TextField)).controller!.text,
+        isEmpty,
+      );
+      await tapAndSettle(tester, find.text('Cancel'));
+    }
+
     final requests = <http.Request>[];
     final client = MockClient((request) async {
       requests.add(request);
@@ -186,11 +195,13 @@ void main() {
     expect(find.text('Family'), findsNothing);
     expect(find.text('No matching albums loaded'), findsOneWidget);
     expect(requests, hasLength(1));
+    await checkBlankName();
     await tapAndSettle(tester, find.text('Load more albums'));
     expect(requests.last.url.queryParameters['cursor'], 'next-1');
     expect(requests.last.url.toString(), isNot(contains('tRiP')));
     expect(find.text('Summer trip'), findsOneWidget);
     expect(find.text('Family'), findsNothing);
+    await checkBlankName();
     await tapAndSettle(tester, find.byTooltip('Clear album filter'));
     expect(find.text('Family'), findsOneWidget);
     expect(find.text('Summer trip'), findsOneWidget);

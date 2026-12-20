@@ -9,6 +9,7 @@ import 'household_server.dart';
 /// The Photos routes a household's library reads.
 const photosAsset = 'stube:photos:asset:018f0f3e-8b2a-7c11-9a4d-6d10a2b3c4d5';
 
+const winterAlbumUuid = '018f0f3e-8b2a-7c11-9a4d-6d10a2b3c4d8';
 const newAlbumUuid = '018f0f3e-8b2a-7c11-9a4d-6d10a2b3c4d7';
 const albumUuid = '018f0f3e-8b2a-7c11-9a4d-6d10a2b3c4d6';
 
@@ -173,7 +174,7 @@ class NativeServer extends http.BaseClient {
           'items': [
             if (secondAlbum)
               {
-                'id': 'stube:photos:album:$newAlbumUuid',
+                'id': 'stube:photos:album:$winterAlbumUuid',
                 'role': 'owner',
                 'title': 'Winter',
                 'description': '',
@@ -236,6 +237,7 @@ class NativeServer extends http.BaseClient {
             if (skipRemoval) {'id': photosAsset, 'reason': 'not-found'},
           ],
         }, request);
+      case '/api/photos/v1/albums/$winterAlbumUuid/assets':
       case '/api/photos/v1/albums/$newAlbumUuid/assets':
       case '/api/photos/v1/albums/$albumUuid/assets':
         if (request.method == 'POST') {
