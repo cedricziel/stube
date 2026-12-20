@@ -10,6 +10,10 @@ The screens below are synthetic real-widget renders of the Hub UI. They use a fa
 
 In **Settings**, tap **Share server address** beside the address under your name and choose a messaging app. To set up Stube Photos on the same device, tap **Copy server address** instead and paste it into the server field in Photos. The address contains no sign-in details. Each person still needs to sign in.
 
+## Return to a saved server
+
+On the sign-in screen, tap **Use a different address** and then **Saved servers**. Choose an address to fill the field. You can edit it before tapping **Connect**. Choosing an address alone sends nothing to the server.
+
 ## Use Files in Hub
 
 Choose the **Files** tab. Hub signs the page in for you, shows "Opening Files…" and then your household's files. Files uses Hub's colors, shows its messages as Hub notices and opens links to other sites in your browser. Opening a file from a folder shows it in Files, and Back returns to that folder. The Back button goes to the folder you came from before it leaves Hub, and switching to another tab keeps your place in Files.
