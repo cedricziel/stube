@@ -31,6 +31,7 @@ final class PendingContinueFixture {
     this.scope,
     this._registrar,
     this.files,
+    this._clock,
   );
 
   /// Creates the fixture; the caller deletes [dir] (see [dispose]).
@@ -102,6 +103,7 @@ final class PendingContinueFixture {
       tokens: tokens,
     );
     var ids = 0;
+    final clock = <DateTime>[DateTime.utc(2026, 3, 1)];
     BackupRegistrar registrar() => BackupRegistrar(
       session: session,
       directories: directories,
@@ -110,7 +112,7 @@ final class PendingContinueFixture {
       httpClient: network,
       currentHousehold: () async => fixtureHousehold,
       newDeviceId: () => 'dev-${++ids}',
-      clock: () => DateTime.utc(2026, 3, 1),
+      clock: () => clock.single,
       temporaryToken: () => '0123456789abcdef',
     );
     return PendingContinueFixture._(
@@ -120,6 +122,7 @@ final class PendingContinueFixture {
       scope,
       registrar,
       files,
+      clock,
     );
   }
 
@@ -139,6 +142,12 @@ final class PendingContinueFixture {
   final FakeFilesServer files;
 
   final BackupRegistrar Function() _registrar;
+  final List<DateTime> _clock;
+
+  /// Moves the registration's clock on, so the next write is stamped later.
+  void advanceClock([Duration by = const Duration(minutes: 5)]) {
+    _clock[0] = _clock.single.add(by);
+  }
 
   /// Deletes everything.
   Future<void> dispose() => dir.delete(recursive: true);

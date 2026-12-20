@@ -72,6 +72,7 @@ class PhotosPendingContinue extends StatefulWidget {
     required this.onLeave,
     required this.onNothing,
     this.now = DateTime.now,
+    this.notice,
     super.key,
   });
 
@@ -102,6 +103,9 @@ class PhotosPendingContinue extends StatefulWidget {
 
   /// The current time, for the start day's words.
   final DateTime Function() now;
+
+  /// Said above the saved setup: why it is shown again.
+  final String? notice;
 
   @override
   State<PhotosPendingContinue> createState() => _PhotosPendingContinueState();
@@ -289,6 +293,10 @@ class _PhotosPendingContinueState extends State<PhotosPendingContinue> {
         body: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: <Widget>[
+            if (widget.notice case final notice?) ...<Widget>[
+              StubeMessageBlock.info(message: notice),
+              SizedBox(height: tokens.space4),
+            ],
             Text('Finish continuing this backup?', style: text.headlineSmall),
             SizedBox(height: tokens.space4),
             const Text(
@@ -309,7 +317,7 @@ class _PhotosPendingContinueState extends State<PhotosPendingContinue> {
               style: text.bodySmall,
             ),
             SizedBox(height: tokens.space4),
-            for (final line in _policyLines(setup.policy, setup.since))
+            for (final line in pendingContinueLines(setup.policy, setup.since))
               Text(line),
           ],
         ),
@@ -346,18 +354,21 @@ const _months = [
   'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec', //
 ];
 
-List<String> _policyLines(BackupPolicy policy, DateTime? since) => <String>[
-  switch (policy.cellular) {
-    CellularUse.never => 'Network: Wi-Fi only',
-    CellularUse.photos => 'Network: Wi-Fi and mobile data for photos',
-    CellularUse.photosAndVideos =>
-      'Network: Wi-Fi and mobile data for photos and videos',
-  },
-  'Pause on battery saver: ${policy.pauseOnBatterySaver ? 'yes' : 'no'}',
-  'Only while charging: ${policy.onlyWhileCharging ? 'yes' : 'no'}',
-  'Videos: ${policy.includeVideos ? 'included' : 'left out'}',
-  if (since == null)
-    'Back up from: all time'
-  else
-    'Back up from: ${since.day} ${_months[since.month - 1]} ${since.year}',
-];
+/// The saved choices in words, one per line: network, battery saver, charging, videos and the
+/// start day. The same words wherever a saved setup is shown.
+List<String> pendingContinueLines(BackupPolicy policy, DateTime? since) =>
+    <String>[
+      switch (policy.cellular) {
+        CellularUse.never => 'Network: Wi-Fi only',
+        CellularUse.photos => 'Network: Wi-Fi and mobile data for photos',
+        CellularUse.photosAndVideos =>
+          'Network: Wi-Fi and mobile data for photos and videos',
+      },
+      'Pause on battery saver: ${policy.pauseOnBatterySaver ? 'yes' : 'no'}',
+      'Only while charging: ${policy.onlyWhileCharging ? 'yes' : 'no'}',
+      'Videos: ${policy.includeVideos ? 'included' : 'left out'}',
+      if (since == null)
+        'Back up from: all time'
+      else
+        'Back up from: ${since.day} ${_months[since.month - 1]} ${since.year}',
+    ];
