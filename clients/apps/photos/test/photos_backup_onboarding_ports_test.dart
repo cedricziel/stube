@@ -4,6 +4,7 @@
 // beyond the fake. The flow is the real widget; the account, the access and the session change
 // under it exactly where each test says.
 
+import 'dart:async';
 import 'dart:io';
 
 import 'package:drift/drift.dart' show driftRuntimeOptions;
@@ -14,7 +15,9 @@ import 'package:material_ui/material_ui.dart';
 import 'package:photos/backup/backup_access_request.dart';
 import 'package:photos/backup/backup_enrollment.dart';
 import 'package:photos/backup/backup_ledger.dart';
+import 'package:photos/backup/backup_policy.dart';
 import 'package:photos/backup/backup_registration.dart';
+import 'package:photos/backup/existing_device_folders.dart';
 import 'package:photos/backup/ledger_file.dart';
 import 'package:photos/backup/library_source.dart';
 import 'package:photos/photos_backup_onboarding.dart';
@@ -69,7 +72,7 @@ void main() {
   var ids = 0;
   var tokens = 0;
 
-  Future<AccountSession> sessionFor() async {
+  Future<AccountSession> sessionFor({String token = 'active-token'}) async {
     final manager = TokenManager.forAccount(
       secrets: FakeSecrets(),
       accountId: _account,
@@ -81,7 +84,7 @@ void main() {
     );
     await manager.adopt(
       TokenSet(
-        accessToken: 'active-token',
+        accessToken: token,
         refreshToken: 'refresh-token',
         expiresAt: DateTime.now().add(const Duration(hours: 1)),
         scopes: const ['openid'],
@@ -103,18 +106,19 @@ void main() {
     );
   }
 
-  BackupRegistrar registrar() => BackupRegistrar(
-    session: session,
-    directories: directories,
-    isCurrent: () => true,
-    onAuthenticationFailure: (_) async {},
-    httpClient: network,
-    currentHousehold: () async => household,
-    newDeviceId: () => 'dev-${++ids}',
-    clock: () => _t0,
-    createLedger: createBackupLedger,
-    temporaryToken: () => (++tokens).toRadixString(16).padLeft(16, '0'),
-  );
+  BackupRegistrar registrar({AccountSession? as, bool Function()? alive}) =>
+      BackupRegistrar(
+        session: as ?? session,
+        directories: directories,
+        isCurrent: alive ?? () => true,
+        onAuthenticationFailure: (_) async {},
+        httpClient: network,
+        currentHousehold: () async => household,
+        newDeviceId: () => 'dev-${++ids}',
+        clock: () => _t0,
+        createLedger: createBackupLedger,
+        temporaryToken: () => (++tokens).toRadixString(16).padLeft(16, '0'),
+      );
 
   PhotosBackupOnboardingLibrary library_() => PhotosBackupOnboardingLibrary(
     access: BackupAccessFlow(
@@ -129,7 +133,9 @@ void main() {
 
   PhotosBackupOnboardingPorts compose({
     BackupRegistrar? Function(AccountScope scope)? registrarFor,
+    Object? continueSession,
   }) => composeBackupOnboardingPorts(
+    continueSession: continueSession,
     library: library_(),
     registrarFor: registrarFor ?? (s) => s == scope ? registrar() : null,
     startFirstRun: (submission) async {
@@ -150,6 +156,12 @@ void main() {
           await ledger.close();
         }
       }))!;
+
+  /// The devices of the ledger, none when no ledger was made.
+  Future<List<DeviceRow>> devicesIfAny(WidgetTester tester) async =>
+      File('${durable.path}/$backupLedgerFileName').existsSync()
+      ? devicesOnDisk(tester)
+      : <DeviceRow>[];
 
   bool nothingOnDisk() =>
       !Directory(directories.directoryFor(_origin, _account).path).existsSync();
@@ -625,6 +637,437 @@ void main() {
       expect(ids, 1);
       expect(await devicesOnDisk(tester), hasLength(1));
       expect(requests.length, before, reason: 'Files was not asked again');
+    });
+  });
+
+  group('continuing an earlier backup', () {
+    final asNew = find.byKey(const ValueKey('photos-existing-folder-new'));
+    final gone = find.textContaining('That folder changed');
+
+    FakeNode earlier([String name = "Anna's iPhone"]) => files.addFolder(
+      name,
+      parent:
+          (files.folderAt('Photos') ??
+                  files.addFolder('Photos', parent: files.root.id))
+              .id,
+    );
+    Finder pick(FakeNode folder) =>
+        find.byKey(ValueKey('photos-existing-folder-continue-${folder.id}'));
+    Future<void> showChoice(WidgetTester tester, FakeNode folder) =>
+        show(tester, compose(continueSession: session), until: pick(folder));
+    Future<void> continueIt(WidgetTester tester, FakeNode folder) async {
+      await tester.tap(pick(folder));
+      await tester.pump();
+      await waitFor(tester, _submit, 'the form');
+      await tester.tap(_submit);
+      await tester.pump();
+    }
+
+    bool wroteToFiles() => requests.any((r) => r.method != 'GET');
+
+    test('building the ports touches nothing', () {
+      compose(continueSession: session);
+
+      expect(requests, isEmpty);
+      expect(nothingOnDisk(), isTrue);
+    });
+
+    testWidgets('without a session there is no choice at all', (tester) async {
+      earlier();
+      await show(tester, compose(), until: _submit);
+
+      expect(asNew, findsNothing);
+      expect(requests, isEmpty, reason: 'no folders were looked up');
+    });
+
+    testWidgets('looking only reads, then Continue binds the chosen folder, '
+        'pending, and starts nothing', (tester) async {
+      final anna = earlier();
+      await showChoice(tester, anna);
+      expect(requests.every((r) => r.method == 'GET'), isTrue);
+      expect(nothingOnDisk(), isTrue, reason: 'nothing bound by looking');
+
+      await continueIt(tester, anna);
+      await settleOrFail(
+        tester,
+        done: () => finished.isNotEmpty,
+        what: 'the flow to finish',
+      );
+
+      expect(finished, [BackupOnboardingOutcome.continuePending]);
+      expect(starts, isEmpty, reason: 'no ordinary backup');
+      final device = (await devicesOnDisk(tester)).single;
+      expect(device.rootFolderId, anna.id);
+      expect(device.name, "Anna's iPhone");
+      final setup = (await tester.runAsync(
+        () => readBackupSetup(durable, scope),
+      ))!;
+      expect(setup.state, BackupSetupState.pending);
+      expect(setup.continueFolder!.id, anna.id);
+      expect(wroteToFiles(), isFalse, reason: 'nothing created or renamed');
+    });
+
+    testWidgets('"new" registers a device and never adopts a candidate, '
+        'even one of its own name', (tester) async {
+      final taken = earlier('Android device');
+      await showChoice(tester, taken);
+      await tester.tap(asNew);
+      await tester.pump();
+      await waitFor(tester, _submit, 'the form');
+      await tester.tap(_submit);
+      await tester.pump();
+      await waitFor(tester, _failedSetUp, 'the failed submit');
+
+      expect(finished, isEmpty);
+      expect(starts, isEmpty);
+      expect(
+        (await devicesOnDisk(tester)).single.rootFolderId,
+        isNull,
+        reason: 'the folder of that name was not adopted',
+      );
+      expect(files.folderAt('Photos/Android device')!.id, taken.id);
+    });
+
+    testWidgets('"new" with another name registers as before', (tester) async {
+      final anna = earlier();
+      await showChoice(tester, anna);
+      await tester.tap(asNew);
+      await tester.pump();
+      await waitFor(tester, _submit, 'the form');
+      await tester.tap(_submit);
+      await tester.pump();
+      await settleOrFail(
+        tester,
+        done: () => finished.isNotEmpty,
+        what: 'the flow to finish',
+      );
+
+      expect(finished, [BackupOnboardingOutcome.setUp]);
+      expect(files.folderAt('Photos/Android device'), isNotNull);
+      expect((await devicesOnDisk(tester)).single.rootFolderId, isNot(anna.id));
+    });
+
+    testWidgets('skipping from the choice leaves nothing', (tester) async {
+      final anna = earlier();
+      await showChoice(tester, anna);
+      await tester.tap(
+        find.byKey(const ValueKey('photos-existing-folder-skip')),
+      );
+      await tester.pump();
+
+      expect(finished, [BackupOnboardingOutcome.skipped]);
+      expect(nothingOnDisk(), isTrue);
+      expect(wroteToFiles(), isFalse);
+    });
+
+    testWidgets('access withdrawn on submit binds nothing, and a retry '
+        'continues the same folder', (tester) async {
+      final anna = earlier();
+      await showChoice(tester, anna);
+      await tester.tap(pick(anna));
+      await tester.pump();
+      await waitFor(tester, _submit, 'the form');
+
+      library.level = LibraryAccess.denied;
+      await tester.tap(_submit);
+      await tester.pump();
+      await waitFor(tester, _failedSetUp, 'the failed submit');
+      expect(nothingOnDisk(), isTrue);
+      expect(finished, isEmpty);
+
+      library.level = LibraryAccess.full;
+      await tester.tap(_submit);
+      await tester.pump();
+      await settleOrFail(
+        tester,
+        done: () => finished.isNotEmpty,
+        what: 'the flow to finish',
+      );
+      expect((await devicesOnDisk(tester)).single.rootFolderId, anna.id);
+      expect(starts, isEmpty);
+    });
+
+    testWidgets('selected items that became everything bind nothing until '
+        'the person confirms again, for the same folder', (tester) async {
+      library.level = LibraryAccess.limited;
+      final anna = earlier();
+      await showChoice(tester, anna);
+      await tester.tap(pick(anna));
+      await tester.pump();
+      await waitFor(tester, _submit, 'the form');
+
+      library.level = LibraryAccess.full;
+      await tester.tap(_submit);
+      await tester.pump();
+      await waitFor(tester, _widened, 'the notice');
+
+      expect(nothingOnDisk(), isTrue);
+      expect(find.text("Photos/Anna's iPhone"), findsOneWidget);
+      await tester.tap(_submit);
+      await tester.pump();
+      await settleOrFail(
+        tester,
+        done: () => finished.isNotEmpty,
+        what: 'the flow to finish',
+      );
+      expect((await devicesOnDisk(tester)).single.rootFolderId, anna.id);
+    });
+
+    testWidgets('a folder that was deleted goes back to the choice: nothing '
+        'bound, nothing made, no other target', (tester) async {
+      final anna = earlier();
+      final pixel = earlier('Pixel 6');
+      await showChoice(tester, anna);
+      files.delete(anna);
+
+      await continueIt(tester, anna);
+      await waitFor(tester, gone, 'the notice');
+      await waitFor(tester, pick(pixel), 'the choice, again');
+
+      expect(finished, isEmpty);
+      expect(pick(anna), findsNothing);
+      expect(wroteToFiles(), isFalse);
+      expect(starts, isEmpty);
+      expect(await devicesIfAny(tester), isEmpty);
+    });
+
+    testWidgets('a folder lost after the setup was saved is a retry of that '
+        'folder, truthfully, never "nothing was set up"', (tester) async {
+      final anna = earlier();
+      await showChoice(tester, anna);
+      await tester.tap(pick(anna));
+      await tester.pump();
+      await waitFor(tester, _submit, 'the form');
+      await tester.runAsync(
+        () => registrar().prepareContinue(
+          BackupContinueRequest(
+            scope: scope,
+            folder: ExistingDeviceFolder(id: anna.id, name: anna.name),
+            policy: const BackupPolicy(),
+            since: null,
+          ),
+        ),
+      );
+      anna.live = false;
+
+      await tester.tap(_submit);
+      await tester.pump();
+      await waitFor(
+        tester,
+        find.textContaining('setup is saved'),
+        'the notice',
+      );
+
+      expect(gone, findsNothing);
+      expect(find.textContaining('nothing was set up'), findsNothing);
+      expect(
+        find.byKey(const ValueKey('photos-backup-setup-back')),
+        findsNothing,
+      );
+      expect(finished, isEmpty);
+      expect((await devicesOnDisk(tester)).single.rootFolderId, anna.id);
+
+      anna.live = true; // it is back; the same folder is continued
+      await tester.tap(_submit);
+      await tester.pump();
+      await settleOrFail(
+        tester,
+        done: () => finished.isNotEmpty,
+        what: 'the flow to finish',
+      );
+      expect(finished, [BackupOnboardingOutcome.continuePending]);
+      expect(starts, isEmpty);
+    });
+
+    testWidgets('a folder shared meanwhile goes back to the choice', (
+      tester,
+    ) async {
+      final anna = earlier();
+      await showChoice(tester, anna);
+      files.grants.add(anna.id);
+
+      await continueIt(tester, anna);
+      await waitFor(tester, gone, 'the notice');
+
+      expect(starts, isEmpty);
+      expect(await devicesIfAny(tester), isEmpty);
+    });
+
+    testWidgets('a folder renamed meanwhile is not continued by its old name', (
+      tester,
+    ) async {
+      final anna = earlier();
+      await showChoice(tester, anna);
+      anna.name = 'Renamed';
+
+      await continueIt(tester, anna);
+      await waitFor(tester, gone, 'the notice');
+
+      expect(await devicesIfAny(tester), isEmpty);
+      expect(wroteToFiles(), isFalse);
+    });
+
+    testWidgets('Files out of reach is a retry of the same folder, not a '
+        'switch', (tester) async {
+      final anna = earlier();
+      await showChoice(tester, anna);
+      await tester.tap(pick(anna));
+      await tester.pump();
+      await waitFor(tester, _submit, 'the form');
+      files.intercept = (r) => r.path.endsWith('/path')
+          ? files.refuse(503, 'urn:stube:problem:unavailable')
+          : null;
+
+      await tester.tap(_submit);
+      await tester.pump();
+      await waitFor(tester, _failedSetUp, 'the failed submit');
+      expect(gone, findsNothing);
+      expect(nothingOnDisk(), isFalse);
+      expect(await devicesIfAny(tester), isEmpty);
+
+      files.intercept = null;
+      await tester.tap(_submit);
+      await tester.pump();
+      await settleOrFail(
+        tester,
+        done: () => finished.isNotEmpty,
+        what: 'the flow to finish',
+      );
+      expect(finished, [BackupOnboardingOutcome.continuePending]);
+      expect((await devicesOnDisk(tester)).single.rootFolderId, anna.id);
+    });
+
+    testWidgets('no registrar for the account: nothing is bound and the '
+        'folders are not looked up', (tester) async {
+      earlier();
+      await show(
+        tester,
+        compose(continueSession: session, registrarFor: (_) => null),
+        until: find.byKey(const ValueKey('photos-existing-folder-retry')),
+      );
+
+      expect(requests, isEmpty);
+      expect(asNew, findsOneWidget, reason: 'new stays the person\'s choice');
+      expect(nothingOnDisk(), isTrue);
+    });
+
+    testWidgets('the session ending at the submit is a failure of the same '
+        'folder, never gone', (tester) async {
+      final anna = earlier();
+      var alive = true;
+      await show(
+        tester,
+        compose(
+          continueSession: session,
+          registrarFor: (s) => s == scope && alive ? registrar() : null,
+        ),
+        until: pick(anna),
+      );
+      await tester.tap(pick(anna));
+      await tester.pump();
+      await waitFor(tester, _submit, 'the form');
+      alive = false;
+
+      await tester.tap(_submit);
+      await tester.pump();
+      await waitFor(tester, _failedSetUp, 'the failed submit');
+
+      expect(gone, findsNothing);
+      expect(nothingOnDisk(), isTrue);
+      expect(starts, isEmpty);
+    });
+
+    group('a session replaced under an operation in flight', () {
+      // The account is the same, the session is another: the operation that began under the old
+      // one must end under it, never borrow the new one's credentials.
+      late AccountSession replacement;
+      var generation = 0;
+
+      BackupRegistrar? live(AccountScope s) {
+        if (s != scope) return null;
+        return generation == 0
+            ? registrar(alive: () => generation == 0)
+            : registrar(as: replacement, alive: () => generation == 1);
+      }
+
+      setUp(() async {
+        generation = 0;
+        replacement = await sessionFor(token: 'replacement-token');
+      });
+
+      testWidgets('a Continue waiting for the access is not completed by the '
+          'replacement', (tester) async {
+        final anna = earlier();
+        await show(
+          tester,
+          compose(continueSession: session, registrarFor: live),
+          until: pick(anna),
+        );
+        await tester.tap(pick(anna));
+        await tester.pump();
+        await waitFor(tester, _submit, 'the form');
+        final before = requests.length;
+
+        library.accessGate = Completer<void>();
+        await tester.tap(_submit);
+        await tester.pump();
+        generation = 1; // the session is replaced while the access is read
+        library.accessGate!.complete();
+        await tester.pump();
+        await waitFor(tester, _failedSetUp, 'the failed submit');
+
+        expect(requests.length, before, reason: 'no request under any session');
+        expect(
+          requests.where(
+            (r) => r.headers['authorization'] == 'Bearer replacement-token',
+          ),
+          isEmpty,
+        );
+        expect(nothingOnDisk(), isTrue, reason: 'nothing was written');
+        expect(finished, isEmpty);
+        expect(starts, isEmpty);
+      });
+
+      testWidgets('folders being looked up under a replaced session are not '
+          'offered', (tester) async {
+        final anna = earlier();
+        final reached = Completer<void>();
+        final release = Completer<void>();
+        files.before = (r) async {
+          if (!reached.isCompleted) {
+            reached.complete();
+            await release.future;
+          }
+        };
+        tall(tester);
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: StubeTheme.light(),
+            home: Scaffold(
+              body: PhotosBackupOnboarding(
+                scope: scope,
+                ports: compose(continueSession: session, registrarFor: live),
+                onFinished: finished.add,
+              ),
+            ),
+          ),
+        );
+        await settleOrFail(
+          tester,
+          done: () => reached.isCompleted,
+          what: 'the folders request',
+        );
+        generation = 1;
+        release.complete();
+        await waitFor(
+          tester,
+          find.byKey(const ValueKey('photos-existing-folder-retry')),
+          'the unknown answer',
+        );
+
+        expect(pick(anna), findsNothing, reason: 'nothing of the old session');
+        expect(nothingOnDisk(), isTrue);
+      });
     });
   });
 }

@@ -102,10 +102,19 @@ enum BackupRegistrationProblem {
 final class BackupRegistrationFailure implements Exception {
   /// Stopped for [problem]; [reason] is a fixed Files code for [BackupRegistrationProblem.folderBlocked]
   /// and [BackupRegistrationProblem.folderNameTaken].
-  const BackupRegistrationFailure(this.problem, {this.reason});
+  const BackupRegistrationFailure(
+    this.problem, {
+    this.reason,
+    this.setupKept = false,
+  });
 
   /// Why.
   final BackupRegistrationProblem problem;
+
+  /// For a Continue whose folder no longer holds up: the setup record was already written (now or
+  /// by an earlier attempt), so the setup stays pending for that folder and only that folder can be
+  /// retried. False when nothing was written, and for every failure that is not about the folder.
+  final bool setupKept;
 
   /// A fixed code, such as `backup-folder-shared`, or `null`.
   final String? reason;
@@ -767,8 +776,29 @@ final class BackupRegistrar {
         _requireBound(before, earlier, household, folder);
       }
 
+      // Whether a record of this Continue is on disk: what the person is told about a folder
+      // that fails depends on it.
+      var kept = earlier != null;
+      Future<void> confirm() async {
+        try {
+          await _confirmFolder(folder, requireActive);
+        } on BackupRegistrationFailure catch (failure) {
+          if (kept &&
+              (failure.problem ==
+                      BackupRegistrationProblem.continueFolderChanged ||
+                  failure.problem == BackupRegistrationProblem.folderBlocked)) {
+            throw BackupRegistrationFailure(
+              failure.problem,
+              reason: failure.reason,
+              setupKept: true,
+            );
+          }
+          rethrow;
+        }
+      }
+
       // The folder is checked as the person chose it, before anything is written for it.
-      await _confirmFolder(folder, requireActive);
+      await confirm();
       final id = earlier?.deviceId ?? newDeviceId();
       if (!isDeviceId(id)) {
         throw const BackupRegistrationFailure(
@@ -787,6 +817,7 @@ final class BackupRegistrar {
         continueFolder: folder,
         requireActive: requireActive,
       );
+      kept = true;
       requireActive();
       ledger ??= await _open(ledgerFile, scope);
       requireActive();
@@ -806,7 +837,7 @@ final class BackupRegistrar {
       // chosen, immediately before the device is bound or the preparation is reported. A folder
       // that moved, was replaced or renamed, or was shared during the checks above binds nothing
       // and reports no success, and a session that ended while it was looked at is the answer.
-      await _confirmFolder(folder, requireActive);
+      await confirm();
       requireActive();
       var resumed = earlier != null;
       if (held.isEmpty) {
@@ -845,28 +876,34 @@ final class BackupRegistrar {
     }
   }
 
+  /// The account's earlier device folders (`Photos/<name>`), read through this session's own
+  /// Files clients ([ExistingDeviceFolderFinder.find]). It only reads and binds nothing; a
+  /// session that is no longer current is [DeviceFoldersProblem.sessionChanged].
+  Future<ExistingDeviceFolders> findExistingFolders() => _finder().find();
+
+  ExistingDeviceFolderFinder _finder() => ExistingDeviceFolderFinder(
+    files: FilesBackupClient.forSession(
+      session,
+      httpClient: httpClient,
+      isCurrent: isCurrent,
+      onAuthenticationFailure: onAuthenticationFailure,
+    ),
+    sharing: SharingClient.forSession(
+      session,
+      httpClient: httpClient,
+      isCurrent: isCurrent,
+      onAuthenticationFailure: onAuthenticationFailure,
+    ),
+    isCurrent: isCurrent,
+  );
+
   /// Confirms [folder] now, read-only, through the session's own Files clients. A session that
   /// ended outranks every other answer.
   Future<void> _confirmFolder(
     ExistingDeviceFolder folder,
     void Function() requireActive,
   ) async {
-    final finder = ExistingDeviceFolderFinder(
-      files: FilesBackupClient.forSession(
-        session,
-        httpClient: httpClient,
-        isCurrent: isCurrent,
-        onAuthenticationFailure: onAuthenticationFailure,
-      ),
-      sharing: SharingClient.forSession(
-        session,
-        httpClient: httpClient,
-        isCurrent: isCurrent,
-        onAuthenticationFailure: onAuthenticationFailure,
-      ),
-      isCurrent: isCurrent,
-    );
-    final confirmation = await finder.confirm(folder);
+    final confirmation = await _finder().confirm(folder);
     requireActive();
     if (confirmation case DeviceFolderUnconfirmed(:final problem)) {
       throw switch (problem) {
