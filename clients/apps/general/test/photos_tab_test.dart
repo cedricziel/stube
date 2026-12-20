@@ -1425,6 +1425,44 @@ void main() {
     expect(find.text('Added to Summer'), findsNothing);
   });
 
+  for (final (name, picker) in [
+    ('album_filter_escape_before_back', true),
+    ('album_filter_escape_keeps_list_focus', false),
+  ]) {
+    testWidgets(name, (tester) async {
+      server.secondAlbum = true;
+      if (picker) {
+        await pickAlbum(tester);
+      } else {
+        await openAlbums(tester);
+      }
+      final requests = server.requests.length;
+      await tester.enterText(find.byType(TextField), 'win');
+      await tester.pump();
+      expect(find.text('Hillside'), findsNothing);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await idle(tester);
+      expect(find.text('Hillside'), findsOneWidget);
+      expect(find.text('Winter'), findsOneWidget);
+      expect(find.byTooltip('Clear album filter'), findsNothing);
+      expect(
+        tester
+            .widget<EditableText>(find.byType(EditableText))
+            .focusNode
+            .hasFocus,
+        isTrue,
+      );
+      expect(server.requests, hasLength(requests));
+      if (picker) {
+        await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+        await idle(tester);
+        expect(find.text('Still preview'), findsOneWidget);
+      }
+      expect(server.additions, isEmpty);
+      expect(server.creates, isEmpty);
+    });
+  }
+
   testWidgets('album_filter_suggests_name', (tester) async {
     server.secondAlbum = true;
     await pickAlbum(tester);
@@ -1433,8 +1471,12 @@ void main() {
     await tester.tap(find.text('New album'));
     await idle(tester);
     expect(find.text('Summer Trip'), findsOneWidget);
+    expect(
+      tester.widget<EditableText>(find.byType(EditableText)).focusNode.hasFocus,
+      isTrue,
+    );
     expect(server.creates, isEmpty);
-    await tester.tap(find.text('Cancel'));
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
     await idle(tester);
     expect(find.text('  Summer Trip  '), findsOneWidget);
     expect(server.creates, isEmpty);

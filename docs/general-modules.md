@@ -159,7 +159,7 @@ To check when a photo was taken, open it in the Library and tap **Photo info** (
 
 If the photo has a backing file, choose **Open in Files** in Photo info to see it in the Files tab. Hub checks that your current household can still open that file. If the check fails, you stay in Photo info.
 
-In **Albums** or **Add to album**, type part of a name in **Filter loaded albums** to narrow the list on your device. If the album is missing, choose **Load more albums** to check the next page with the same filter. Use **Clear album filter** to see all loaded albums again.
+In **Albums** or **Add to album**, type part of a name in **Filter loaded albums** to narrow the list on your device. If the album is missing, choose **Load more albums** to check the next page with the same filter. Use **Clear album filter** or press **Escape** in the filter field to see all loaded albums again. When adding a single photo, press **Escape** again to return to the photo.
 
 If you’ve loaded every page and nothing matches, **New album** fills in the name you typed. You can edit it before confirming or tap **Cancel** to return to the filtered list.
 

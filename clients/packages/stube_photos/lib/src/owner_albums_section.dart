@@ -75,6 +75,7 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection> {
   final _rename = FocusNode();
   String? _renameId;
   final _filter = TextEditingController();
+  final _nameFocus = FocusNode();
   final _name = TextEditingController();
   String? _editing;
   ({String title, int revision})? _original;
@@ -133,6 +134,7 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection> {
     _newAlbum.dispose();
     _rename.dispose();
     _filter.dispose();
+    _nameFocus.dispose();
     _name.dispose();
     super.dispose();
   }
@@ -506,6 +508,7 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection> {
           if ((_creating && _createdId == null) || _original != null)
             TextField(
               controller: _name,
+              focusNode: _nameFocus,
               autofocus: true,
               textInputAction: TextInputAction.done,
               onSubmitted: (_) => _submitName?.call(),
@@ -551,6 +554,32 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection> {
       ),
     );
   }
+
+  void _clearFilter() => setState(_filter.clear);
+
+  Widget _albumFilter() => CallbackShortcuts(
+    bindings: {
+      if (!_busy && _filter.text.isNotEmpty)
+        const SingleActivator(LogicalKeyboardKey.escape): _clearFilter,
+    },
+    child: TextField(
+      controller: _filter,
+      enabled: !_busy,
+      autocorrect: false,
+      enableSuggestions: false,
+      onChanged: (_) => setState(() {}),
+      decoration: InputDecoration(
+        labelText: 'Filter loaded albums',
+        suffixIcon: _filter.text.isEmpty
+            ? null
+            : IconButton(
+                tooltip: 'Clear album filter',
+                icon: const Icon(Icons.close),
+                onPressed: _busy ? null : _clearFilter,
+              ),
+      ),
+    ),
+  );
 
   Widget _refreshButton(StubeProblem? error) => Align(
     alignment: AlignmentDirectional.centerEnd,
@@ -658,6 +687,7 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection> {
                       _name.text = _filter.text.trim();
                     }
                     _creating = true;
+                    _nameFocus.requestFocus();
                     _notice = null;
                     _addingTo = null;
                   }),
@@ -670,27 +700,7 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection> {
             if (_albums.length > 1 ||
                 _nextCursor != null ||
                 _filter.text.isNotEmpty)
-              Expanded(
-                child: TextField(
-                  controller: _filter,
-                  enabled: !_busy,
-                  autocorrect: false,
-                  enableSuggestions: false,
-                  onChanged: (_) => setState(() {}),
-                  decoration: InputDecoration(
-                    labelText: 'Filter loaded albums',
-                    suffixIcon: _filter.text.isEmpty
-                        ? null
-                        : IconButton(
-                            tooltip: 'Clear album filter',
-                            icon: const Icon(Icons.close),
-                            onPressed: _busy
-                                ? null
-                                : () => setState(_filter.clear),
-                          ),
-                  ),
-                ),
-              ),
+              Expanded(child: _albumFilter()),
             _refreshButton(error),
           ],
         ),

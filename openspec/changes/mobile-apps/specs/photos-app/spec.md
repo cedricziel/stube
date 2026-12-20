@@ -194,6 +194,12 @@ The app SHALL list albums, create, rename and delete albums, and add and remove 
 - **THEN** the app filters loaded titles locally without regard to case or surrounding whitespace and keeps Load more albums available when there is another page
 - **AND** newly loaded pages use the same filter, clearing it reveals all loaded albums and a denied refresh clears the filter with the list
 
+#### Scenario: Clear an album filter from the keyboard
+
+- **WHEN** a member presses Escape in a nonempty album filter
+- **THEN** the app clears the filter, keeps the field focused when available and shows the loaded albums without requesting or changing anything
+- **AND** Escape in the empty field leaves the usual Back behaviour available, and Escape in the name editor still cancels editing without clearing the filter
+
 #### Scenario: Start a new album from an unmatched filter
 
 - **WHEN** a member chooses New album after filtering the complete owned list with no matches
