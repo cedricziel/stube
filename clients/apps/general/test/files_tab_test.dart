@@ -416,6 +416,42 @@ void main() {
     expect(pageLoaded(), isFalse);
   });
 
+  testWidgets('modules_returns_to_files_without_reloading', (tester) async {
+    await open(tester);
+    await mountFiles(tester);
+    final original = page();
+    post('navigate', {'path': '/docs', 'replace': false}, id: 3);
+    await modes(tester);
+    expect(find.text('Open in Hub'), findsOneWidget);
+    expect(find.text('Open in browser'), findsWidgets);
+    final scripts = original.scripts.length;
+    final loads = original.html.length;
+    await tester.tap(find.text('Open in Hub'));
+    await idle(tester);
+    expect(opened(), isTrue);
+    expect(platform.controllers, hasLength(1));
+    expect(original.html, hasLength(loads));
+    expect(original.scripts, hasLength(scripts));
+    expect(launched, isEmpty);
+  });
+
+  testWidgets('modules_cannot_reopen_disabled_files', (tester) async {
+    await open(tester);
+    await mountFiles(tester);
+    await modes(tester);
+    final action = tester
+        .widget<TextButton>(find.widgetWithText(TextButton, 'Open in Hub'))
+        .onPressed!;
+    server.modules[homeId] = [navModule('notes', 'Notes', icon: 'file-text')];
+    await tester.tap(find.byTooltip('Refresh apps'));
+    await settle(tester, done: () => find.text('Files').evaluate().isEmpty);
+    expect(find.text('Open in Hub'), findsNothing);
+    action();
+    await idle(tester);
+    expect(find.byType(ModulesIndex), findsOneWidget);
+    expect(launched, isEmpty);
+  });
+
   testWidgets('settings_says_web_only_while_files_is_mounted', (tester) async {
     await open(tester);
     await waitForPage(tester);

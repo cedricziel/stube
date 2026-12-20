@@ -187,9 +187,9 @@ If the browser cannot open, the page says so. Choose **Try again** to repeat it.
 
 ## See every app
 
-Choose **Settings**, then **Modules**. The list shows every app your household has turned on, including apps that have no tab. This is where each app's version, how Hub runs it and its full address are. Each row has its own **Open in browser**. Choose Back to return to Settings.
+Choose **Settings**, then **Modules**. The list shows every app your household has turned on, including apps that have no tab. This is where each app's version, how Hub runs it and its full address are. Choose **Open in Hub** on a Web or Native row to return to the running tab where you left it. Each row also has **Open in browser**, which uses your browser’s own sign-in. Choose Back to return to Settings.
 
-![Settings → Modules with an Open in browser action on each row](images/general-modules/modules.png)
+![Settings → Modules with Open in Hub and Open in browser for Files (real widgets, synthetic data)](images/general-modules/modules.png)
 
 Choose **Refresh apps** at the top right to check for changes without leaving Hub. This works even when the list is empty. Hub also refreshes when you return to the app. If an app was turned off, its row and tab disappear. If your sign-in can no longer read the list, Hub asks you to sign in again and shows no app until you do.
 
