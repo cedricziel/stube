@@ -248,7 +248,7 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection> {
     if (album == null ? !_creating : album.role != 'owner') return;
     final title = album?.title ?? _name.text.trim();
     final session = widget.session;
-    final assets = widget.addAssetIds!;
+    final assets = widget.addAssetIds;
     final generation = ++_generation;
     bool current() =>
         _current(generation, session) && listEquals(widget.addAssetIds, assets);
@@ -270,6 +270,10 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection> {
         final id = await client.createAlbum(_creation!);
         if (!current()) return;
         _createdId = id;
+      }
+      if (assets == null) {
+        _closeEditor();
+        return;
       }
       final result = await client.addPhotosToAlbum(
         album?.id ?? _createdId!,
@@ -313,7 +317,7 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection> {
       } else {
         _notice =
             problem?.title ??
-            (assets.length > 1
+            ((assets?.length ?? 0) > 1
                 ? 'Could not add these photos.'
                 : 'Could not add this photo.');
       }
@@ -406,6 +410,7 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection> {
   }
 
   Widget _editor(String? id) {
+    final creatingEmpty = _creating && widget.addAssetIds == null;
     final photos = (widget.addAssetIds?.length ?? 0) > 1 ? 'photos' : 'photo';
     final title = _name.text.trim();
     final invalid = title.isEmpty || title.runes.length > 200;
@@ -424,7 +429,9 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection> {
           ),
           if (_busy)
             StubeLoading(
-              label: _creating
+              label: creatingEmpty
+                  ? 'Creating album'
+                  : _creating
                   ? (_createdId == null
                         ? 'Creating album and adding $photos'
                         : 'Adding $photos')
@@ -464,7 +471,13 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection> {
                 if (!_added)
                   TextButton(
                     onPressed: enabled && !invalid ? () => _add() : null,
-                    child: Text(_notice == null ? 'Create and add' : 'Retry'),
+                    child: Text(
+                      _notice != null
+                          ? 'Retry'
+                          : creatingEmpty
+                          ? 'Create'
+                          : 'Create and add',
+                    ),
                   ),
               ] else if (_original != null)
                 TextButton(
@@ -565,7 +578,7 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection> {
       children: [
         if (_loading) const StubeLoading(label: 'Refreshing albums'),
         if (_loadingMore) const StubeLoading(label: 'Loading more albums'),
-        if (widget.addAssetIds != null && error == null)
+        if (error == null)
           TextButton.icon(
             onPressed: _loading || _loadingMore || _busy || remaining != null
                 ? null
