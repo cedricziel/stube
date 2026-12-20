@@ -365,7 +365,29 @@ final class AlbumIdentity {
     required this.addKey,
     required this.albumId,
     required this.createKey,
+    this.epoch,
+    this.isCurrent,
   });
+
+  /// The generation the step was bound to by its caller: every claim and result
+  /// of the step is written only while the account is still on it (a handle
+  /// that moved on with [ImportQueue.recoverAfterSignIn] does not count). Null:
+  /// the handle's own.
+  final int? epoch;
+
+  /// Whether the caller's run is still the live one, asked right before each
+  /// request of the step. Null: always.
+  final bool Function()? isCurrent;
+
+  /// This identity, bound to the caller's [epoch] and [isCurrent].
+  AlbumIdentity bound({int? epoch, bool Function()? isCurrent}) =>
+      AlbumIdentity(
+        addKey: addKey,
+        albumId: albumId,
+        createKey: createKey,
+        epoch: epoch,
+        isCurrent: isCurrent,
+      );
 
   /// `add_key` of the item.
   final String addKey;
@@ -2345,7 +2367,7 @@ final class ImportQueue {
     required AlbumIdentity identity,
     required DateTime now,
     bool wake = false,
-  }) => _tx(() async {
+  }) => _tx(epoch: identity.epoch, () async {
     final row = await _itemOrNull(itemId);
     if (row == null) return const AlbumClaim._(SendClaimKind.stale);
     final owner = await batch(row.batchId);
@@ -2467,7 +2489,7 @@ final class ImportQueue {
     required AlbumSnapshot at,
     required String assetId,
     required DateTime now,
-  }) => _tx(() async {
+  }) => _tx(epoch: identity.epoch, () async {
     final claim = await claimAlbumStep(itemId, identity: identity, now: now);
     if (claim.kind != SendClaimKind.go) return claim;
     final row = claim.item!;
@@ -2522,7 +2544,7 @@ final class ImportQueue {
     required AlbumSnapshot at,
     required List<String> from,
     required ImportItemsCompanion Function(ImportItemRow row) change,
-  }) => _tx(() async {
+  }) => _tx(epoch: identity.epoch, () async {
     final row = await _itemOrNull(itemId);
     if (row == null) return PlanWrite.stale;
     final owner = await batch(row.batchId);

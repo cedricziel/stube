@@ -4,6 +4,7 @@ import 'dart:math';
 
 import 'package:flutter/foundation.dart' show visibleForTesting;
 
+import 'album_adder.dart';
 import 'import_cancellation.dart';
 import 'import_linker.dart';
 import 'import_planner.dart';
@@ -117,11 +118,28 @@ final class ForegroundImport {
     required this.linker,
     required this.landing,
     required this.cancellation,
+    this.albumAdder,
     this.watchEvery = const Duration(seconds: 1),
     @visibleForTesting this.beforeCheck,
     @visibleForTesting this.beforeRecover,
     @visibleForTesting this.beforeJoin,
-  });
+  }) {
+    // Fail closed before any request: an adder over another handle would claim
+    // and write rows this engine's generation does not own.
+    final adder = albumAdder;
+    if (adder != null && !identical(adder.queue, queue)) {
+      throw ArgumentError.value(
+        albumAdder,
+        'albumAdder',
+        'is not bound to the queue of this import',
+      );
+    }
+  }
+
+  /// The album step, for a batch whose destination is an album: null (the
+  /// default) drives no album step, as before. It must work over [queue]
+  /// itself, else the constructor throws an [ArgumentError].
+  final AlbumAdder? albumAdder;
 
   /// Runs in [submit] and [resumePending] once a share's items are read and
   /// before the run is entered or joined (tests let another call in there).
@@ -260,6 +278,12 @@ final class ForegroundImport {
   // The states in which an item still has work this engine drives.
   static const _driven = {'staged', 'hashing', 'uploading', 'linking'};
 
+  // Whether an item has work to resume: a file step, or (with an album step) the
+  // album's.
+  bool _wanted(String state) =>
+      _driven.contains(state) ||
+      albumAdder != null && _albumStates.contains(state);
+
   // Whether this engine's generation is still the account's live one, before
   // any run exists: not signed out, the epoch the staging was made under, not
   // closing and not fenced.
@@ -283,7 +307,7 @@ final class ForegroundImport {
       final batch = await queue.batch(listed.id);
       if (batch == null || batch.state != 'staged') continue;
       final items = await queue.items(batch.id);
-      if (!items.any((i) => _driven.contains(i.state))) continue;
+      if (!items.any((i) => _wanted(i.state))) continue;
       final block = await queue.sendBlockFor(batch.id);
       if (!await _scopeLive()) break;
       if (sessionBlocks.contains(block)) {
@@ -392,6 +416,14 @@ final class ForegroundImport {
     final id = run.batchId;
     if (!await _live(run)) return _settle(run);
 
+    // Only the album step is left (a restart found the files linked): no
+    // landing folder, plan, upload or link is made again.
+    if (albumAdder != null && !await _hasFileWork(id)) {
+      _set(run, ImportPhase.sending);
+      if (await _albums(run)) return _settle(run);
+      return _finish(run);
+    }
+
     _set(run, ImportPhase.preparing);
     final folder = await landing.prepare(id);
     if (!folder.isReady) {
@@ -409,8 +441,48 @@ final class ForegroundImport {
 
     _set(run, ImportPhase.sending);
     if (await _send(run)) return _settle(run);
+    if (await _albums(run)) return _settle(run);
     await _finish(run);
   }
+
+  Future<bool> _hasFileWork(String batchId) async =>
+      (await queue.items(batchId)).any((i) => _driven.contains(i.state));
+
+  // One pass of the album step over the items that wait for it, from what the
+  // queue persisted: the adder reads the album, the acknowledgement, the add
+  // key and the asset from the rows and writes the outcome itself, so the
+  // engine decides nothing about them. An item that is not due, held or
+  // parked is left as it is and [_finish] reports the reason the queue holds.
+  // True when the run stopped before the end.
+  Future<bool> _albums(_Run run) async {
+    final adder = albumAdder;
+    if (adder == null) return false;
+    final pass = AlbumRun();
+    for (final item in await queue.items(run.batchId)) {
+      if (!_albumStates.contains(item.state)) continue;
+      if (!await _live(run)) return true;
+      final out = await adder.step(
+        item.id,
+        run: pass,
+        wake: true,
+        epoch: area.epoch,
+        isCurrent: () => _bound && !run.token.isCancelled,
+      );
+      // An answer that came after the run lost its generation is not counted.
+      if (!await _live(run)) return true;
+      await _count(run);
+      // The batch may not send now (held, the session, the network): the rest
+      // would only be told the same, and the run pauses with that block's name.
+      if ((out.result == AlbumResult.blocked ||
+              out.result == AlbumResult.retryLater) &&
+          await queue.sendBlockFor(run.batchId) != null) {
+        return true;
+      }
+    }
+    return !await _live(run);
+  }
+
+  static const _albumStates = {'waiting_asset', 'adding_to_album'};
 
   // One pass over the items in the order they were shared; true when the run
   // stopped before the end: cancelled, signed out, on a new epoch, or paused
