@@ -173,13 +173,12 @@ final class SdkAlbums implements AlbumAdds {
     List<String> assetIds, {
     required String idempotencyKey,
   }) async {
+    // The caller may change its list as soon as this returns a future, and the guard
+    // settles first: what is sent and checked is the list as it is now.
+    final asked = List<String>.unmodifiable(assetIds);
     try {
       final done = await _run(
-        () => _client.addAssets(
-          albumId,
-          assetIds,
-          idempotencyKey: idempotencyKey,
-        ),
+        () => _client.addAssets(albumId, asked, idempotencyKey: idempotencyKey),
       );
       return AlbumAdded(
         added: done.added,

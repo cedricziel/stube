@@ -406,6 +406,42 @@ void main() {
       );
     });
 
+    // The caller's list is theirs to change as soon as `add` has returned its future: the
+    // guard is still settling then, so what is sent and what is checked must be the list
+    // as it was when the call was made, under the key it was made with.
+    final changes = <String, void Function(List<String>)>{
+      'an element replaced': (ids) => ids[0] = assetOf(9),
+      'an element appended': (ids) => ids.add(assetOf(9)),
+      'an element removed': (ids) => ids.removeLast(),
+      'the list cleared': (ids) => ids.clear(),
+    };
+    for (final change in changes.entries) {
+      test(
+        'sends and checks the list as it was asked, though ${change.key} at once',
+        () async {
+          final ids = [assetOf(3), assetOf(1), assetOf(2)];
+
+          final pending = albums.add(albumGlobal, ids, idempotencyKey: 'key-1');
+          change.value(ids);
+          final response = await pending;
+
+          final post = w.wire.seen.single;
+          expect(
+            utf8.decode(post.body),
+            '{"assets":["${assetOf(3)}","${assetOf(1)}","${assetOf(2)}"]}',
+          );
+          expect(post.headers['idempotency-key'], '"key-1"');
+          expect(response, isA<AlbumAdded>());
+          expect((response as AlbumAdded).added, {
+            assetOf(3),
+            assetOf(1),
+            assetOf(2),
+          });
+          expect(w.wire.members, {assetOf(3), assetOf(1), assetOf(2)});
+        },
+      );
+    }
+
     final holes = <String, Map<String, Object?>>{
       'an omission': {
         'added': [assetOf(1)],
