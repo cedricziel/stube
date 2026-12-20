@@ -42,6 +42,11 @@ class FakePorts {
   final prepares = <BackupContinueSubmission>[];
   final prepareReplies = <Completer<void>>[];
 
+  /// The start of a prepared Continue, present only when [withContinueStart] is also set.
+  bool withContinueStart = false;
+  final continueStarts = <BackupContinueSubmission>[];
+  final continueStartReplies = <Completer<void>>[];
+
   late final PhotosBackupOnboardingPorts ports = PhotosBackupOnboardingPorts(
     continuing: !withContinuing
         ? null
@@ -61,6 +66,15 @@ class FakePorts {
               prepareReplies.add(reply);
               return reply.future;
             },
+            startContinue: !withContinueStart
+                ? null
+                : (submission) {
+                    calls.add('start-continue');
+                    continueStarts.add(submission);
+                    final reply = Completer<void>();
+                    continueStartReplies.add(reply);
+                    return reply.future;
+                  },
           ),
     readAccess: (scope) {
       calls.add('read');

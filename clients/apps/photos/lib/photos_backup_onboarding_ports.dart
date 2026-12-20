@@ -104,6 +104,12 @@ Future<BackupOnboardingSubmission> submissionUnderLiveAccess(
 /// `household` is the one the device was bound under. It is how a host pins the household the
 /// person confirmed, so that a later run is judged against it and never against a lookup made
 /// afterwards. It is called after the binding, never for a Continue that failed.
+///
+/// [startContinue], when given together with [continueSession], launches the first run of the
+/// Continue just bound, with the exact submission the person confirmed (not a live-access
+/// copy: the launch looks at the library itself). Without it the flow is prepare-only and
+/// finishes as pending. Like [startFirstRun] it completes when a run has been accepted, and it is
+/// never called for a Continue that failed to bind. It is ignored without [continueSession].
 PhotosBackupOnboardingPorts composeBackupOnboardingPorts({
   required PhotosBackupOnboardingLibrary library,
   required BackupRegistrar? Function(AccountScope scope) registrarFor,
@@ -116,6 +122,7 @@ PhotosBackupOnboardingPorts composeBackupOnboardingPorts({
     BackupContinuePrepared bound,
   )?
   continuePrepared,
+  Future<void> Function(BackupContinueSubmission submission)? startContinue,
 }) {
   return library.ports(
     continuing: continueSession == null
@@ -131,6 +138,7 @@ PhotosBackupOnboardingPorts composeBackupOnboardingPorts({
               }
               return registrar.findExistingFolders();
             },
+            startContinue: startContinue,
             prepareContinue: (confirmed) async {
               // The registrar of the session this confirmation began under, taken before any
               // await: a session that replaces it meanwhile (the same account signed in again)
