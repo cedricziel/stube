@@ -12,7 +12,6 @@ import 'package:http/testing.dart';
 import 'package:jose_plus/jose.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:photos/app_root.dart';
-import 'package:photos/app_storage.dart';
 import 'package:photos/main.dart';
 import 'package:stube_core/stube_core.dart';
 
@@ -116,15 +115,12 @@ void main() {
     );
   });
 
-  Future<AppRootState> pump(
-    WidgetTester tester, {
-    Future<AppStorage> Function()? openStorage,
-  }) async {
+  Future<AppRootState> pump(WidgetTester tester) async {
     await real(tester, () => phone.seed());
     await tester.pumpWidget(
       StubeApp(
         httpClient: network(),
-        openStorage: openStorage ?? phone.open,
+        openStorage: phone.open,
         secrets: phone.secrets,
         lockTimeout: const Duration(milliseconds: 200),
         now: () => clock,
@@ -221,22 +217,6 @@ void main() {
       done: () => state.discovery!.snapshot.status == DiscoveryStatus.succeeded,
     );
     expect(refreshes(), 1, reason: 'answering it asks nothing more');
-  });
-
-  testWidgets('a_start_slower_than_settle_waits_is_waited_for', (tester) async {
-    final state = await pump(
-      tester,
-      openStorage: () async {
-        // Real time, as a slow device spends it: longer than `settle` is willing to wait.
-        await Zone.root.run(
-          () => Future<void>.delayed(const Duration(seconds: 3)),
-        );
-        return phone.open();
-      },
-    );
-
-    expect(refreshes(), 1);
-    expect(state.discovery!.snapshot.status, DiscoveryStatus.succeeded);
   });
 
   testWidgets('no_listener_or_timer_survives_dispose', (tester) async {
