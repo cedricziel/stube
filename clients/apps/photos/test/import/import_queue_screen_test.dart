@@ -829,8 +829,8 @@ void main() {
     }
   });
 
-  test('only the app root builds the screen, and production gives it no '
-      'binding', () {
+  test('only the app root builds the screen, from the live token\'s household '
+      'and with a read-only opener', () {
     final owners = <String>[];
     final binders = <String>[];
     for (final f in Directory('lib').listSync(recursive: true)) {
@@ -844,6 +844,17 @@ void main() {
       }
     }
     expect(owners, ['lib/app_root.dart']);
-    expect(binders, isEmpty, reason: 'no household for a session: not offered');
+    expect(binders, isEmpty, reason: 'production binds from the token only');
+    expect(
+      File('lib/app_root.dart').readAsStringSync(),
+      allOf(
+        contains('session.tokens.household'),
+        contains('session.tokens.serverConfirmedRevocation'),
+      ),
+    );
+    final opener = File('lib/import/import_queue_file.dart').readAsStringSync();
+    expect(opener, contains('OpenMode.readOnly'));
+    expect(opener, isNot(contains('ImportQueue.open(')));
+    expect(opener, isNot(contains('readWrite')));
   });
 }

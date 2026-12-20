@@ -2,11 +2,14 @@
 // only when the account's own import queue file holds a batch of the session's binding, over
 // nothing but that file (no engine, no network), and gone with the session.
 
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
 import 'package:drift/drift.dart' show driftRuntimeOptions;
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:photos/backup/backup_enrollment.dart';
 import 'package:photos/import/import_composition.dart' show ImportSessionStamp;
@@ -22,6 +25,23 @@ import 'import/queue_file_support.dart';
 import 'support/app_fixture.dart';
 
 const _secondServer = 'https://second.example.org';
+
+/// The household of the fixture accounts' tokens.
+const _household = 'stube:identity:household:h1';
+
+/// A keystore whose delete can be held, to stand in the window between a server-confirmed
+/// revocation and the token manager forgetting the household.
+class _HoldingSecrets extends FakeSecrets {
+  Completer<void>? holdDelete;
+  Completer<void>? deleting;
+
+  @override
+  Future<void> delete(String key) async {
+    if (deleting?.isCompleted == false) deleting!.complete();
+    await holdDelete?.future;
+    await super.delete(key);
+  }
+}
 
 class _Sessions extends AccountSessions {
   _Sessions(Directory base, SecretStore secrets, this.sessions)
@@ -82,38 +102,41 @@ void main() {
     }
   }
 
-  ImportSessionStamp? stampOf(AccountSession s) => ImportSessionStamp(
-    scope: scopeOf(s),
-    household: 'h1',
-    tokenGeneration: 1,
-    aclEpoch: 1,
-  );
+  // What a test changes to move the binding it injects; the app's own (the live token) is used
+  // unless a test asks to inject.
+  var generation = 1;
+  var injectedHousehold = _household;
+  var injectedGone = false;
+  ImportSessionStamp? injected(AccountSession s) => injectedGone
+      ? null
+      : ImportSessionStamp(
+          scope: scopeOf(s),
+          household: injectedHousehold,
+          tokenGeneration: generation,
+          aclEpoch: 1,
+        );
 
   Future<void> realFor(WidgetTester tester, Duration d) =>
       tester.runAsync(() => Future<void>.delayed(d)).then((_) => tester.pump());
 
-  Future<void> start(
-    WidgetTester tester, {
-    bool withStamp = true,
-    bool production = false,
-  }) async {
+  Widget app({required bool inject}) => StubeApp(
+    httpClient: silentNetwork(),
+    openStorage: phone.open,
+    secrets: phone.secrets,
+    createSessions: (base) => _Sessions(base, phone.secrets, [alex, bea]),
+    libraryContentBuilder: (s) => ListView(
+      key: const ValueKey<String>('photos-library-scroll'),
+      children: [Text('Library for ${s.record.name}')],
+    ),
+    openImportQueue: open,
+    importStamp: inject ? injected : null,
+  );
+
+  Future<void> start(WidgetTester tester, {bool inject = false}) async {
     tester.view.physicalSize = const Size(390, 844);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
-    await tester.pumpWidget(
-      StubeApp(
-        httpClient: silentNetwork(),
-        openStorage: phone.open,
-        secrets: phone.secrets,
-        createSessions: (base) => _Sessions(base, phone.secrets, [alex, bea]),
-        libraryContentBuilder: (s) => ListView(
-          key: const ValueKey<String>('photos-library-scroll'),
-          children: [Text('Library for ${s.record.name}')],
-        ),
-        openImportQueue: production ? null : open,
-        importStamp: withStamp ? stampOf : null,
-      ),
-    );
+    await tester.pumpWidget(app(inject: inject));
     await settle(
       tester,
       done: () => find.byType(PhotosLibraryNavigation).evaluate().isNotEmpty,
@@ -131,16 +154,30 @@ void main() {
   setUp(() {
     opens = [];
     queues = [];
+    generation = 1;
+    injectedHousehold = _household;
+    injectedGone = false;
   });
 
-  Future<void> arrange(WidgetTester tester) async {
+  Future<void> arrange(
+    WidgetTester tester, {
+    FakeSecrets? secrets,
+    http.Client? tokenClient,
+  }) async {
     platform(TargetPlatform.android);
     phone = (await tester.runAsync(Phone.create))!;
     addTearDown(phone.dispose);
     final accounts = (await tester.runAsync(() async {
       final second = serverAt(_secondServer, name: 'Second server');
       final servers = [serverAt(home, name: 'Home server'), second];
-      final manager = phone.sessions();
+      final manager = tokenClient == null
+          ? phone.sessions()
+          : AccountSessions(
+              base: phone.accounts,
+              secrets: secrets ?? phone.secrets,
+              hooks: const AccountSignOutHooks.none(),
+              httpClient: tokenClient,
+            );
       await phone.accounts.create(recursive: true);
       await FileServerStorage(File('${phone.root.path}/servers.json'))
           .save(servers);
@@ -182,28 +219,16 @@ void main() {
     expect(phone.files(), before);
   });
 
-  testWidgets(
-    'production has no binding yet, so nothing is opened or offered',
-    (tester) async {
-      await arrange(tester);
-      await tester.runAsync(
-        () => seedQueue(queueOf(alex), scopeOf(alex), batches: [('b1', 'h1')]),
-      );
-      await start(tester, withStamp: false, production: true);
-
-      await openMenu(tester);
-
-      expect(importsEntry, findsNothing);
-      expect(opens, isEmpty);
-    },
-  );
-
   testWidgets('a queue with no batch of the household is not offered', (
     tester,
   ) async {
     await arrange(tester);
     await tester.runAsync(
-      () => seedQueue(queueOf(alex), scopeOf(alex), batches: [('x', 'h2')]),
+      () => seedQueue(
+        queueOf(alex),
+        scopeOf(alex),
+        batches: [('x', 'stube:identity:household:h2')],
+      ),
     );
     await start(tester);
 
@@ -222,7 +247,7 @@ void main() {
         () => seedQueue(
           queueOf(alex),
           scopeOf(alex),
-          batches: [('b1', 'h1'), ('x', 'h2')],
+          batches: [('b1', _household), ('x', 'stube:identity:household:h2')],
         ),
       );
       await start(tester);
@@ -253,7 +278,11 @@ void main() {
       'first one\'s queue is closed', (tester) async {
     await arrange(tester);
     await tester.runAsync(
-      () => seedQueue(queueOf(alex), scopeOf(alex), batches: [('b1', 'h1')]),
+      () => seedQueue(
+        queueOf(alex),
+        scopeOf(alex),
+        batches: [('b1', _household)],
+      ),
     );
     await start(tester);
     await openMenu(tester);
@@ -281,7 +310,11 @@ void main() {
   testWidgets('the app going away closes the queue it opened', (tester) async {
     await arrange(tester);
     await tester.runAsync(
-      () => seedQueue(queueOf(alex), scopeOf(alex), batches: [('b1', 'h1')]),
+      () => seedQueue(
+        queueOf(alex),
+        scopeOf(alex),
+        batches: [('b1', _household)],
+      ),
     );
     await start(tester);
     await openMenu(tester);
@@ -294,4 +327,249 @@ void main() {
     expect(await tester.runAsync(() => closed(queues.single)), isTrue);
     expect(tester.takeException(), isNull);
   });
+
+  Future<void> resume(WidgetTester tester) async {
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pump();
+    await realFor(tester, const Duration(milliseconds: 150));
+    await tester.pumpAndSettle();
+  }
+
+  Future<void> openImportsScreen(WidgetTester tester) async {
+    await openMenu(tester);
+    await tester.tap(importsEntry);
+    await tester.pumpAndSettle();
+    await realFor(tester, const Duration(milliseconds: 100));
+    await tester.pumpAndSettle();
+  }
+
+  testWidgets('the live token\'s household is the binding: a batch of that '
+      'household is offered and no other', (tester) async {
+    await arrange(tester);
+    await tester.runAsync(
+      () => seedQueue(
+        queueOf(alex),
+        scopeOf(alex),
+        batches: [
+          ('mine', _household),
+          ('theirs', 'stube:identity:household:h2'),
+        ],
+      ),
+    );
+    await start(tester);
+
+    await openImportsScreen(tester);
+
+    expect(find.byType(ImportProgressRow), findsOneWidget);
+  });
+
+  testWidgets('another household of the same session retires the screen and '
+      'the entry, closes the queue and shows nothing of the old binding', (
+    tester,
+  ) async {
+    await arrange(tester);
+    await tester.runAsync(
+      () => seedQueue(
+        queueOf(alex),
+        scopeOf(alex),
+        batches: [('b1', _household), ('b2', 'stube:identity:household:h2')],
+      ),
+    );
+    await start(tester, inject: true);
+    await openImportsScreen(tester);
+    expect(find.byType(ImportProgressRow), findsOneWidget);
+
+    injectedHousehold = 'stube:identity:household:h2';
+    await resume(tester);
+
+    expect(find.byType(ImportQueueScreen), findsNothing);
+    expect(find.byType(ImportProgressRow), findsNothing);
+    expect(await tester.runAsync(() => closed(queues.first)), isTrue);
+    // The other household's own batch is a new holder over the same file.
+    await openImportsScreen(tester);
+    expect(find.byType(ImportProgressRow), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('a token generation that moves retires the screen', (
+    tester,
+  ) async {
+    await arrange(tester);
+    await tester.runAsync(
+      () => seedQueue(
+        queueOf(alex),
+        scopeOf(alex),
+        batches: [('b1', _household)],
+      ),
+    );
+    await start(tester, inject: true);
+    await openImportsScreen(tester);
+    expect(find.byType(ImportQueueScreen), findsOneWidget);
+
+    generation = 2;
+    await resume(tester);
+
+    expect(find.byType(ImportQueueScreen), findsNothing);
+    expect(find.text('Library for Alex'), findsOneWidget);
+    expect(await tester.runAsync(() => closed(queues.first)), isTrue);
+  });
+
+  testWidgets('a binding that goes away (signed out, revoked) retires the '
+      'screen and hides the entry', (tester) async {
+    await arrange(tester);
+    await tester.runAsync(
+      () => seedQueue(
+        queueOf(alex),
+        scopeOf(alex),
+        batches: [('b1', _household)],
+      ),
+    );
+    await start(tester, inject: true);
+    await openImportsScreen(tester);
+    expect(find.byType(ImportQueueScreen), findsOneWidget);
+
+    injectedGone = true;
+    await resume(tester);
+
+    expect(find.byType(ImportQueueScreen), findsNothing);
+    await openMenu(tester);
+    expect(importsEntry, findsNothing);
+    expect(await tester.runAsync(() => closed(queues.first)), isTrue);
+  });
+
+  testWidgets('an entry in an open menu goes when its binding does', (
+    tester,
+  ) async {
+    await arrange(tester);
+    await tester.runAsync(
+      () => seedQueue(
+        queueOf(alex),
+        scopeOf(alex),
+        batches: [('b1', _household)],
+      ),
+    );
+    await start(tester, inject: true);
+    await openMenu(tester);
+    expect(importsEntry, findsOneWidget);
+
+    injectedGone = true;
+    await resume(tester);
+
+    expect(importsEntry, findsNothing);
+  });
+
+  testWidgets('a switch of account leaves no screen and no open queue of the '
+      'first', (tester) async {
+    await arrange(tester);
+    await tester.runAsync(
+      () => seedQueue(
+        queueOf(alex),
+        scopeOf(alex),
+        batches: [('b1', _household)],
+      ),
+    );
+    await start(tester);
+    await openImportsScreen(tester);
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    await openMenu(tester);
+    await tester.tap(find.text('Bea on $_secondServer'));
+    await settle(
+      tester,
+      done: () => find.text('Library for Bea').evaluate().isNotEmpty,
+    );
+    await elapse(tester);
+    await realFor(tester, const Duration(milliseconds: 150));
+
+    expect(find.byType(ImportQueueScreen), findsNothing);
+    expect(await tester.runAsync(() => closed(queues.first)), isTrue);
+  });
+
+  testWidgets('a rebuild alone, with no resume, retires a screen whose binding '
+      'moved', (tester) async {
+    await arrange(tester);
+    await tester.runAsync(
+      () => seedQueue(
+        queueOf(alex),
+        scopeOf(alex),
+        batches: [('b1', _household)],
+      ),
+    );
+    await start(tester, inject: true);
+    await openImportsScreen(tester);
+    expect(find.byType(ImportQueueScreen), findsOneWidget);
+
+    generation = 2;
+    await tester.pumpWidget(app(inject: true));
+    await tester.pumpAndSettle();
+
+    expect(find.byType(ImportQueueScreen), findsNothing);
+  });
+
+  testWidgets(
+    'a revocation the server confirmed hides the entry and retires the '
+    'screen at once, while the household is still held, and never flaps '
+    'back',
+    (tester) async {
+      var revoke = false;
+      final secrets = _HoldingSecrets();
+      await arrange(
+        tester,
+        secrets: secrets,
+        tokenClient: MockClient(
+          (_) async => revoke
+              ? http.Response(
+                  '{"error":"invalid_grant"}',
+                  400,
+                  headers: {'content-type': 'application/json'},
+                )
+              : http.Response('{}', 404),
+        ),
+      );
+      await tester.runAsync(
+        () => seedQueue(
+          queueOf(alex),
+          scopeOf(alex),
+          batches: [('b1', _household)],
+        ),
+      );
+      await start(tester);
+      await openImportsScreen(tester);
+      expect(find.byType(ImportQueueScreen), findsOneWidget);
+      final reads = opens.length;
+
+      // The server revokes; the keystore's delete is held, as a slow keystore does.
+      revoke = true;
+      late Future<String?> refreshing;
+      await tester.runAsync(() async {
+        // Gates the real token manager waits on are made in the real zone.
+        secrets
+          ..holdDelete = Completer<void>()
+          ..deleting = Completer<void>();
+        refreshing = alex.tokens.refresh();
+        await secrets.deleting!.future.timeout(const Duration(seconds: 5));
+      });
+
+      // The window: revoked as far as the server goes, the household still in memory.
+      expect(alex.tokens.serverConfirmedRevocation, isTrue);
+      expect(alex.tokens.household, isNotNull);
+      await resume(tester);
+      expect(find.byType(ImportQueueScreen), findsNothing);
+      await openMenu(tester);
+      expect(importsEntry, findsNothing);
+      expect(opens, hasLength(reads), reason: 'no new queue read is started');
+      expect(await tester.runAsync(() => closed(queues.first)), isTrue);
+
+      // The delete ends: the household clears and nothing comes back.
+      await tester.runAsync(() async {
+        secrets.holdDelete!.complete();
+        await refreshing;
+      });
+      expect(alex.tokens.household, isNull);
+      await resume(tester);
+      expect(importsEntry, findsNothing);
+      expect(find.byType(ImportQueueScreen), findsNothing);
+      expect(opens, hasLength(reads));
+    },
+  );
 }

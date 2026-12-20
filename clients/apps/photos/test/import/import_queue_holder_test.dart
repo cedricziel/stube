@@ -13,7 +13,7 @@ import 'package:photos/import/import_queue_file.dart';
 import 'package:photos/import/import_queue_holder.dart';
 
 import 'queue_file_support.dart';
-import 'support.dart' show ada;
+import 'support.dart' show ada, grace;
 
 const _limit = Timeout(Duration(seconds: 30));
 
@@ -191,48 +191,50 @@ void main() {
   }, timeout: _limit);
 
   test(
-    'a file that cannot be read is offered, says so and is tried again',
+    'a file that cannot be opened is not offered and nothing stays open',
     () async {
       await seedQueue(file, ada, batches: [('b1', 'h1')]);
       openFails = const ImportReadFailed();
       final h = holder();
       addTearDown(h.dispose);
+
       await h.start();
-      expect(h.offered.value, isTrue);
-      final stuck = h.source.value!;
-      expect(stuck.batches, isNull);
-      final errors = <Object>[];
-      final sub = stuck.changes.listen((_) {}, onError: errors.add);
-      await settleHolder();
-      expect(errors, [isA<ImportReadFailed>()]);
-      await sub.cancel();
-      expect(stuck.rows.canCancel('b1'), isFalse);
-      expect(stuck.rows.canResume('b1'), isFalse);
 
-      openFails = null;
-      await expectLater(stuck.reload(), throwsA(isA<ImportReadFailed>()));
-      await settleHolder();
-
-      expect(h.offered.value, isTrue);
-      expect(identical(h.source.value, stuck), isFalse);
-      expect(h.source.value!.batches ?? await h.source.value!.reload(), ['b1']);
+      expect(h.offered.value, isFalse);
+      expect(h.source.value, isNull);
+      expect(opened, isEmpty);
     },
     timeout: _limit,
   );
 
-  test('a retry that finds no file takes the offer away', () async {
-    openFails = const ImportReadFailed();
-    final h = holder();
+  test('a queue that cannot be read is not offered and is closed', () async {
+    await seedQueue(file, ada, batches: [('b1', 'h1')]);
+    final h = ImportQueueHolder(
+      file: file,
+      scope: ada,
+      stamp: () => binding,
+      open: (f, scope) async {
+        final q = await open(f, scope);
+        await q!.close();
+        return q;
+      },
+    );
     addTearDown(h.dispose);
-    await h.start();
-    final stuck = h.source.value!;
 
-    openFails = null;
-    await expectLater(stuck.reload(), throwsA(isA<ImportReadFailed>()));
-    await settleHolder();
+    await h.start();
 
     expect(h.offered.value, isFalse);
     expect(h.source.value, isNull);
+  }, timeout: _limit);
+
+  test('a file of another account is never offered', () async {
+    await seedQueue(file, grace, batches: [('b1', 'h1')]);
+    final h = ImportQueueHolder(file: file, scope: ada, stamp: () => binding);
+    addTearDown(h.dispose);
+
+    await h.start();
+
+    expect(h.offered.value, isFalse);
   }, timeout: _limit);
 
   test('a binding that moves ends the offer and closes the queue', () async {

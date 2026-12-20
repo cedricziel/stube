@@ -3,9 +3,7 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 
-import 'foreground_import.dart' show ImportProgress;
 import 'import_composition.dart' show ImportSessionStamp;
-import 'import_progress_row.dart';
 import 'import_queue.dart';
 import 'import_queue_file.dart';
 import 'import_queue_screen.dart';
@@ -14,12 +12,13 @@ import 'import_queue_source.dart';
 /// What one signed-in session offers of the import queue (photos-share-import 4.4c): whether
 /// the account has any import to show, and the [ImportQueueSource] to show it over.
 ///
-/// **Only a real queue is offered.** [start] first asks for the session's binding ([stamp]);
-/// with none, nothing is opened. Then it looks for the account's queue file and opens one that
-/// exists, never making one ([OpenImportQueue]); no file, or a queue with no batch of this
-/// binding, is [offered] false and nothing stays open. A file that exists but cannot be read is
-/// offered, over a source that says it cannot read and retries the open: an unreadable file is
-/// never called empty.
+/// **Only a real, visible queue is offered.** [start] first asks for the session's binding
+/// ([stamp]); with none, nothing is opened. Then it looks for the account's queue file and
+/// opens one that exists, read-only and never making one ([OpenImportQueue]). The entry is
+/// [offered] only when the file is this account's queue and at least one confirmed batch of the
+/// binding's household is listed; a missing, empty, foreign, unreadable or unexpected file, or a
+/// queue with no such batch, is not offered and nothing stays open. Nothing is ever called
+/// "empty" for a file that could not be read: it is simply not offered.
 ///
 /// **Viewing only.** There is no engine: every row is read-only, the source reads and writes
 /// nothing of the queue, and no share, staging or network is touched. Acting on a batch needs
@@ -58,7 +57,6 @@ final class ImportQueueHolder {
 
   ImportQueue? _queue;
   QueueImportSource? _live;
-  _UnreadableSource? _stuck;
   StreamSubscription<List<String>>? _watch;
   bool _disposed = false;
   Future<void>? _starting;
@@ -84,8 +82,6 @@ final class ImportQueueHolder {
     try {
       queue = await _open(file, scope);
     } on Object {
-      if (_disposed) return;
-      _unreadable(bound);
       return;
     }
     if (queue == null) return;
@@ -102,7 +98,6 @@ final class ImportQueueHolder {
       );
     } on Object {
       await _closeQuietly(queue);
-      if (!_disposed) _unreadable(bound);
       return;
     }
     _queue = queue;
@@ -116,14 +111,9 @@ final class ImportQueueHolder {
     List<String> listed;
     try {
       listed = await live.reload();
-    } on ImportAccountClosing {
-      await _release();
-      return;
     } on Object {
-      if (_disposed || _live != live) return;
-      // The queue opened but would not be read: offer it, and the screen says so.
-      _offered.value = true;
-      _source.value = live;
+      // Closing, or a read that failed: nothing is known to show, so nothing is offered.
+      await _release();
       return;
     }
     if (_disposed || _live != live) return;
@@ -144,24 +134,11 @@ final class ImportQueueHolder {
         aclEpoch: -1,
       );
 
-  void _unreadable(ImportSessionStamp bound) {
-    late final _UnreadableSource retrying;
-    retrying = _UnreadableSource(bound, () {
-      if (_disposed || !identical(_stuck, retrying)) return;
-      unawaited(_release().then((_) => start()));
-    });
-    _stuck = retrying;
-    _source.value = retrying;
-    _offered.value = true;
-  }
-
   /// Takes the offer away and closes what was opened, leaving the holder ready to [start]
   /// again.
   Future<void> _release() async {
     final live = _live;
     final queue = _queue;
-    final stuck = _stuck;
-    _stuck = null;
     _live = null;
     _queue = null;
     _offered.value = false;
@@ -169,7 +146,6 @@ final class ImportQueueHolder {
     final watch = _watch?.cancel();
     _watch = null;
     await watch;
-    await stuck?.close();
     await live?.close();
     if (queue != null) await _closeQuietly(queue);
   }
@@ -190,60 +166,4 @@ final class ImportQueueHolder {
       // Nothing more is to be done with a queue that will not close.
     }
   }
-}
-
-// The source of a queue file that exists but could not be opened: it says it cannot read, and
-// asking again looks at the file again (through the holder, which then offers a new source).
-final class _UnreadableSource implements ImportQueueSource {
-  _UnreadableSource(this.stamp, this._again);
-
-  @override
-  final ImportSessionStamp stamp;
-
-  final void Function() _again;
-
-  late final StreamController<List<String>> _changes =
-      StreamController<List<String>>.broadcast(
-        onListen: () => scheduleMicrotask(() {
-          if (!_changes.isClosed) _changes.addError(const ImportReadFailed());
-        }),
-      );
-
-  Future<void> close() => _changes.close();
-
-  @override
-  List<String>? get batches => null;
-
-  @override
-  Stream<List<String>> get changes => _changes.stream;
-
-  @override
-  Future<List<String>> reload() async {
-    _again();
-    throw const ImportReadFailed();
-  }
-
-  @override
-  ImportRowSource get rows => const _NoRows();
-}
-
-final class _NoRows implements ImportRowSource {
-  const _NoRows();
-
-  @override
-  Stream<ImportProgress> get progress => const Stream.empty();
-  @override
-  ImportProgress? current(String batchId) => null;
-  @override
-  bool cleanupOwed(String batchId) => false;
-  @override
-  bool canCancel(String batchId) => false;
-  @override
-  bool canResume(String batchId) => false;
-  @override
-  Future<void> cancel(String batchId) async {}
-  @override
-  Future<void> resume(String batchId) async {}
-  @override
-  Future<void> retryCleanup(String batchId) async {}
 }

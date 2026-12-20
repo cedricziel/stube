@@ -108,8 +108,8 @@ class StubeApp extends StatefulWidget {
   /// opens an existing queue and never creates one. Tests inject their own.
   final OpenImportQueue? openImportQueue;
 
-  /// The import binding of a session now (household, token generation, ACL epoch), or null while
-  /// it has none. Production passes none yet, so the Imports entry is never offered.
+  /// A test's import binding for a session; none (production) means the app's own, made from the
+  /// session's live token (`ImportBinding`).
   final ImportSessionStamp? Function(AccountSession session)? importStamp;
 
   /// What the backup onboarding flow calls; none means the flow is not offered (production until
