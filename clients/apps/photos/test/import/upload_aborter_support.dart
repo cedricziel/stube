@@ -87,6 +87,7 @@ final class AbortWorld {
     Uri? origin,
     String account = 'ada',
     Rig? rig,
+    String token = abortToken,
   }) async {
     final theRig = rig ?? await Rig.open();
     final owns = rig == null;
@@ -103,7 +104,7 @@ final class AbortWorld {
     );
     await tokens.adopt(
       TokenSet(
-        accessToken: abortToken,
+        accessToken: token,
         refreshToken: 'refresh-token',
         expiresAt: DateTime.now().add(const Duration(hours: 1)),
         scopes: const ['openid'],

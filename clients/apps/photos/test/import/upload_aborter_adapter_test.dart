@@ -416,6 +416,58 @@ void main() {
     });
   });
 
+  group('a token that is not a usable bearer credential', () {
+    final unusable = <String, String>{
+      'empty': '',
+      'whitespace only': ' \t\r\n ',
+      'padded': ' real-token ',
+      'a header split': 'real-token\r\nX-Evil: 1',
+    };
+    for (final entry in unusable.entries) {
+      test('${entry.key}_sends_nothing_and_is_unauthenticated', () async {
+        final other = await AbortWorld.open(rig: w.rig, token: entry.value);
+        addTearDown(other.close);
+
+        final error = await thrownBy(other.aborter().abort(path));
+        final report = await w.cancellation(other.aborter()).cancelBatch('b1');
+        await drain();
+
+        expect(error, isA<RemoteFailure>());
+        expect(
+          (error! as RemoteFailure).kind,
+          RemoteFailureKind.unauthenticated,
+        );
+        expect('$error', isNot(contains('real-token')));
+        expect(report.uploadsNotAborted, 1);
+        expect(other.wire.requests, isEmpty);
+      });
+    }
+
+    test('a_usable_token_is_sent_exactly_as_held', () async {
+      const token = 'a.b-c_d~e+f/g==';
+      final other = await AbortWorld.open(rig: w.rig, token: token);
+      addTearDown(other.close);
+
+      await other.aborter().abort(path);
+
+      expect(
+        other.wire.requests.single.headers['authorization'],
+        'Bearer $token',
+      );
+    });
+
+    test('every_request_carries_a_well_formed_bearer', () async {
+      await w.cancellation(w.aborter()).cancelBatch('b1');
+      for (final request in w.wire.requests) {
+        expect(
+          request.headers['authorization'],
+          matches(RegExp(r'^Bearer [\x21-\x7e]+$')),
+        );
+      }
+      expect(w.wire.requests, isNotEmpty);
+    });
+  });
+
   group('the guard', () {
     test('a_run_that_is_not_current_sends_nothing', () async {
       w.current = false;
