@@ -189,6 +189,39 @@ class ShareOpenFailureTest {
         eventually("the stream's place is back") { admission.outstanding == 0 }
     }
 
+    @Test
+    fun the_opener_place_of_a_failing_open_is_given_back_exactly_once() {
+        for (error in listOf<() -> Throwable>({ AssertionError(secret) }, { NoClassDefFoundError(secret) }, { OutOfMemoryError(secret) })) {
+            val bounded = BoundedOpener(2) { r -> Thread(r, "share-open").apply { isDaemon = true; setUncaughtExceptionHandler { _, _ -> } } }
+            provider = Provider(error)
+            val failing = ShareCopy(provider, false, opener = bounded, closer = closers, admission = StreamAdmission(8))
+            repeat(3) { n ->
+                val permit = permitFor("content://bad/$n")
+                val outcome = calls.submit<List<ItemOutcome>> {
+                    failing.copy(permit, dir, listOf(CopyRequest(permit.shareId, 0, "f$n")), ShareBudget(1000, 1000))
+                }.get(3, TimeUnit.SECONDS)
+                assertEquals(listOf<ItemOutcome>(ItemOutcome.Unreadable(0, UnreadableCause.Io)), outcome)
+            }
+            eventually("the place is back") { bounded.outstanding == 0 }
+
+            // Not one place more than the bound: two blocked opens fill it and the third is refused.
+            val hold = java.util.concurrent.CountDownLatch(1)
+            val started = java.util.concurrent.CountDownLatch(2)
+            repeat(2) { bounded.execute { started.countDown(); hold.await(10, TimeUnit.SECONDS) } }
+            assertTrue(started.await(5, TimeUnit.SECONDS))
+            assertEquals(2, bounded.outstanding)
+            try {
+                bounded.execute { }
+                throw AssertionError("a third open was admitted: the places were given back more than once")
+            } catch (_: java.util.concurrent.RejectedExecutionException) {
+                // The bound holds.
+            } finally {
+                hold.countDown()
+            }
+            eventually("both places back, never below none") { bounded.outstanding == 0 }
+        }
+    }
+
     // ---- through the channel: what goes on the wire ----
 
     private val pings = java.util.Collections.synchronizedList(mutableListOf<Pair<String, Map<String, Any?>>>())
