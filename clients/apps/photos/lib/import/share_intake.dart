@@ -79,7 +79,8 @@ final class NativeCopied extends NativeCopy {
 
 /// The source could not be read; nothing of it is left.
 final class NativeUnreadable extends NativeCopy {
-  /// Unreadable for [cause] (`denied`, `missing`, `io`).
+  /// Unreadable for [cause] (`denied`, `missing`, `io`, or `busy` when too many
+  /// opens are still blocked in the provider and a later try can work).
   const NativeUnreadable(this.cause);
 
   /// The cause.
@@ -284,7 +285,12 @@ final class MethodChannelShareIntake implements ShareIntakeBridge {
         'declaredSize': declaredSize,
       });
     } on PlatformException catch (e) {
-      throw PlatformCopyFailed(e.code);
+      final details = e.details;
+      final retained = details is Map ? details['retainedBytes'] : null;
+      throw PlatformCopyFailed(
+        e.code,
+        retainedBytes: retained is num ? retained.toInt() : 0,
+      );
     }
     switch (answer?['outcome']) {
       case 'copied':

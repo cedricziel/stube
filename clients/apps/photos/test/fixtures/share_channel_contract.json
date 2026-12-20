@@ -1,0 +1,295 @@
+{
+  "about": "The share intake channel contract (photos-share-import 4.2b): one file read by the Dart adapter test (test/import/share_intake_contract_test.dart) and by the Kotlin dispatcher test (android/app/src/test/kotlin/dev/stube/photos/ShareChannelContractTest.kt). Each case is one exchange: the request the Dart side sends and the reply the Kotlin side gives, or a ping the Kotlin side sends alone. Dart must emit exactly each request and parse exactly each reply; Kotlin must accept exactly each request and answer exactly each reply. '$batch' stands for a directory inside the staging roots and '$outside' for one outside them. A case has either request and reply, or ping. A case marked malformed is a request the Dart side never sends (missing arguments, an unknown method): only the Kotlin dispatcher is held to it. 'pings' lists what a call sends meanwhile. Change a name, a code or a shape here and both suites say so.",
+  "version": 1,
+  "channel": "dev.stube.photos/share_intake",
+  "codes": {
+    "methods": ["activeShare", "markEligible", "describe", "copyItem", "cancel", "finish"],
+    "pings": ["shareArrived", "shareRefused", "progress"],
+    "outcomes": ["copied", "unreadable", "refused", "budget", "cancelled"],
+    "unreadableCauses": ["denied", "missing", "io", "busy"],
+    "refusals": ["bad_name", "not_in_share", "name_taken"],
+    "budgetWhich": ["cap", "no_space"],
+    "errors": {
+      "activeShare": [],
+      "markEligible": ["bad_args", "not_active"],
+      "describe": ["bad_args", "not_eligible"],
+      "copyItem": ["bad_args", "not_eligible", "bad_directory", "write_failed", "cleanup_failed"],
+      "cancel": ["bad_args"],
+      "finish": ["bad_args"],
+      "any": ["unknown_method"]
+    },
+    "errorDetails": {
+      "cleanup_failed": ["retainedBytes"]
+    },
+    "itemRefusals": ["no_uri", "not_content_uri", "type_unknown", "not_media", "duplicate"],
+    "shareRefusals": ["empty", "too_many_shares", "too_many_items"]
+  },
+  "cases": [
+    {
+      "id": "active_share_none",
+      "request": { "method": "activeShare", "args": {} },
+      "reply": { "ok": null }
+    },
+    {
+      "id": "active_share_held",
+      "request": { "method": "activeShare", "args": {} },
+      "reply": {
+        "ok": {
+          "shareId": 1,
+          "itemCount": 1,
+          "leftOut": 0,
+          "refused": [
+            { "index": 1, "reason": "not_content_uri" },
+            { "index": 2, "reason": "not_media" }
+          ]
+        }
+      }
+    },
+    {
+      "id": "active_share_over_the_item_cap",
+      "request": { "method": "activeShare", "args": {} },
+      "reply": { "ok": { "shareId": 1, "itemCount": 100, "leftOut": 2, "refused": [] } }
+    },
+    {
+      "id": "mark_eligible_ok",
+      "request": { "method": "markEligible", "args": { "shareId": 1 } },
+      "reply": { "ok": 3 }
+    },
+    {
+      "id": "mark_eligible_not_active",
+      "request": { "method": "markEligible", "args": { "shareId": 9 } },
+      "reply": { "error": { "code": "not_active" } }
+    },
+    {
+      "id": "mark_eligible_bad_args",
+      "malformed": true,
+      "request": { "method": "markEligible", "args": {} },
+      "reply": { "error": { "code": "bad_args" } }
+    },
+    {
+      "id": "describe_ok",
+      "request": { "method": "describe", "args": { "shareId": 1 } },
+      "reply": {
+        "ok": [
+          { "index": 0, "displayName": "IMG_1.jpg", "mediaType": "image/jpeg", "size": 1234 },
+          { "index": 1, "displayName": "shared", "mediaType": "image/jpeg", "size": -1 },
+          { "index": 2, "displayName": "IMG_3.mp4", "mediaType": "image/jpeg", "size": -1 }
+        ]
+      }
+    },
+    {
+      "id": "describe_not_eligible",
+      "request": { "method": "describe", "args": { "shareId": 1 } },
+      "reply": { "error": { "code": "not_eligible" } }
+    },
+    {
+      "id": "describe_unknown_share",
+      "request": { "method": "describe", "args": { "shareId": 9 } },
+      "reply": { "error": { "code": "not_eligible" } }
+    },
+    {
+      "id": "describe_bad_args",
+      "malformed": true,
+      "request": { "method": "describe", "args": {} },
+      "reply": { "error": { "code": "bad_args" } }
+    },
+    {
+      "id": "copy_copied",
+      "request": {
+        "method": "copyItem",
+        "args": { "shareId": 1, "index": 0, "directory": "$batch", "name": "s0", "capRoom": 1048576, "spaceRoom": 1048576, "declaredSize": 100 }
+      },
+      "reply": { "ok": { "outcome": "copied", "size": 100 } },
+      "pings": [{ "method": "progress", "args": { "shareId": 1, "index": 0, "bytes": 100 } }]
+    },
+    {
+      "id": "copy_unreadable_denied",
+      "request": {
+        "method": "copyItem",
+        "args": { "shareId": 1, "index": 0, "directory": "$batch", "name": "s0", "capRoom": 1048576, "spaceRoom": 1048576, "declaredSize": -1 }
+      },
+      "reply": { "ok": { "outcome": "unreadable", "cause": "denied" } }
+    },
+    {
+      "id": "copy_unreadable_missing",
+      "request": {
+        "method": "copyItem",
+        "args": { "shareId": 1, "index": 0, "directory": "$batch", "name": "s0", "capRoom": 1048576, "spaceRoom": 1048576, "declaredSize": -1 }
+      },
+      "reply": { "ok": { "outcome": "unreadable", "cause": "missing" } }
+    },
+    {
+      "id": "copy_unreadable_io",
+      "request": {
+        "method": "copyItem",
+        "args": { "shareId": 1, "index": 0, "directory": "$batch", "name": "s0", "capRoom": 1048576, "spaceRoom": 1048576, "declaredSize": -1 }
+      },
+      "reply": { "ok": { "outcome": "unreadable", "cause": "io" } }
+    },
+    {
+      "id": "copy_unreadable_busy",
+      "request": {
+        "method": "copyItem",
+        "args": { "shareId": 1, "index": 0, "directory": "$batch", "name": "s0", "capRoom": 1048576, "spaceRoom": 1048576, "declaredSize": -1 }
+      },
+      "reply": { "ok": { "outcome": "unreadable", "cause": "busy" } }
+    },
+    {
+      "id": "copy_refused_bad_name",
+      "request": {
+        "method": "copyItem",
+        "args": { "shareId": 1, "index": 0, "directory": "$batch", "name": "../s0", "capRoom": 1048576, "spaceRoom": 1048576, "declaredSize": -1 }
+      },
+      "reply": { "ok": { "outcome": "refused", "reason": "bad_name" } }
+    },
+    {
+      "id": "copy_refused_name_taken",
+      "request": {
+        "method": "copyItem",
+        "args": { "shareId": 1, "index": 0, "directory": "$batch", "name": "s0", "capRoom": 1048576, "spaceRoom": 1048576, "declaredSize": -1 }
+      },
+      "reply": { "ok": { "outcome": "refused", "reason": "name_taken" } }
+    },
+    {
+      "id": "copy_refused_not_in_share",
+      "request": {
+        "method": "copyItem",
+        "args": { "shareId": 1, "index": 9, "directory": "$batch", "name": "s9", "capRoom": 1048576, "spaceRoom": 1048576, "declaredSize": -1 }
+      },
+      "reply": { "ok": { "outcome": "refused", "reason": "not_in_share" } }
+    },
+    {
+      "id": "copy_budget_cap",
+      "request": {
+        "method": "copyItem",
+        "args": { "shareId": 1, "index": 0, "directory": "$batch", "name": "s0", "capRoom": 10, "spaceRoom": 1048576, "declaredSize": -1 }
+      },
+      "reply": { "ok": { "outcome": "budget", "which": "cap" } }
+    },
+    {
+      "id": "copy_budget_no_space",
+      "request": {
+        "method": "copyItem",
+        "args": { "shareId": 1, "index": 0, "directory": "$batch", "name": "s0", "capRoom": 1048576, "spaceRoom": 10, "declaredSize": -1 }
+      },
+      "reply": { "ok": { "outcome": "budget", "which": "no_space" } }
+    },
+    {
+      "id": "copy_cancelled",
+      "request": {
+        "method": "copyItem",
+        "args": { "shareId": 1, "index": 0, "directory": "$batch", "name": "s0", "capRoom": 1048576, "spaceRoom": 1048576, "declaredSize": -1 }
+      },
+      "reply": { "ok": { "outcome": "cancelled" } }
+    },
+    {
+      "id": "copy_error_bad_args",
+      "malformed": true,
+      "request": { "method": "copyItem", "args": { "shareId": 1 } },
+      "reply": { "error": { "code": "bad_args" } }
+    },
+    {
+      "id": "copy_error_not_eligible",
+      "request": {
+        "method": "copyItem",
+        "args": { "shareId": 1, "index": 0, "directory": "$batch", "name": "s0", "capRoom": 1048576, "spaceRoom": 1048576, "declaredSize": -1 }
+      },
+      "reply": { "error": { "code": "not_eligible" } }
+    },
+    {
+      "id": "copy_error_bad_directory",
+      "request": {
+        "method": "copyItem",
+        "args": { "shareId": 1, "index": 0, "directory": "$outside", "name": "s0", "capRoom": 1048576, "spaceRoom": 1048576, "declaredSize": -1 }
+      },
+      "reply": { "error": { "code": "bad_directory" } }
+    },
+    {
+      "id": "copy_error_write_failed",
+      "request": {
+        "method": "copyItem",
+        "args": { "shareId": 1, "index": 0, "directory": "$batch", "name": "s0", "capRoom": 1048576, "spaceRoom": 1048576, "declaredSize": -1 }
+      },
+      "reply": { "error": { "code": "write_failed" } }
+    },
+    {
+      "id": "copy_error_cleanup_failed",
+      "request": {
+        "method": "copyItem",
+        "args": { "shareId": 1, "index": 0, "directory": "$batch", "name": "s0", "capRoom": 1048576, "spaceRoom": 1048576, "declaredSize": -1 }
+      },
+      "reply": { "error": { "code": "cleanup_failed", "details": { "retainedBytes": 70000 } } }
+    },
+    {
+      "id": "cancel_ok",
+      "request": { "method": "cancel", "args": { "shareId": 1 } },
+      "reply": { "ok": null }
+    },
+    {
+      "id": "cancel_bad_args",
+      "malformed": true,
+      "request": { "method": "cancel", "args": {} },
+      "reply": { "error": { "code": "bad_args" } }
+    },
+    {
+      "id": "finish_ok",
+      "request": { "method": "finish", "args": { "shareId": 1 } },
+      "reply": { "ok": null }
+    },
+    {
+      "id": "finish_promotes_the_next_share",
+      "request": { "method": "finish", "args": { "shareId": 1 } },
+      "reply": { "ok": null },
+      "pings": [
+        { "method": "shareArrived", "args": { "shareId": 2, "itemCount": 1, "leftOut": 0, "refused": [] } }
+      ]
+    },
+    {
+      "id": "finish_bad_args",
+      "malformed": true,
+      "request": { "method": "finish", "args": {} },
+      "reply": { "error": { "code": "bad_args" } }
+    },
+    {
+      "id": "unknown_method",
+      "malformed": true,
+      "request": { "method": "openUri", "args": { "uri": "content://p/0" } },
+      "reply": { "error": { "code": "unknown_method" } }
+    },
+    {
+      "id": "ping_share_arrived",
+      "ping": { "method": "shareArrived", "args": { "shareId": 1, "itemCount": 3, "leftOut": 0, "refused": [] } }
+    },
+    {
+      "id": "ping_share_arrived_with_refusals",
+      "ping": {
+        "method": "shareArrived",
+        "args": {
+          "shareId": 1,
+          "itemCount": 1,
+          "leftOut": 0,
+          "refused": [
+            { "index": 1, "reason": "not_content_uri" },
+            { "index": 2, "reason": "not_media" }
+          ]
+        }
+      }
+    },
+    {
+      "id": "ping_share_refused_empty",
+      "ping": { "method": "shareRefused", "args": { "reason": "empty" } }
+    },
+    {
+      "id": "ping_share_refused_too_many_shares",
+      "ping": { "method": "shareRefused", "args": { "reason": "too_many_shares" } }
+    },
+    {
+      "id": "ping_share_refused_too_many_items",
+      "ping": { "method": "shareRefused", "args": { "reason": "too_many_items" } }
+    },
+    {
+      "id": "ping_progress",
+      "ping": { "method": "progress", "args": { "shareId": 1, "index": 0, "bytes": 100 } }
+    }
+  ]
+}

@@ -95,10 +95,17 @@ final class StagingCancelled extends StagingException {
 /// batch is lost: [StagingArea.stageCopied] deletes it.
 final class PlatformCopyFailed extends StagingException {
   /// A failure with a fixed [code] (`write_failed`, `cleanup_failed`, ...).
-  const PlatformCopyFailed(this.code);
+  /// [retainedBytes] is what the platform says is still on the disk when it
+  /// could not remove a partial file (`cleanup_failed`); the staging area does
+  /// not rely on it, it deletes the batch directory itself and gives bytes back
+  /// only once that worked.
+  const PlatformCopyFailed(this.code, {this.retainedBytes = 0});
 
   /// The fixed code.
   final String code;
+
+  /// Bytes the platform could not remove, or 0.
+  final int retainedBytes;
 
   @override
   String toString() => 'PlatformCopyFailed($code)';
