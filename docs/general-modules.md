@@ -159,7 +159,9 @@ To add several photos from one month, tap **Select** above the grid, tap each ph
 
 To take a photo out of an album you own, open it from **Albums**, choose **Remove from album**, check the album name and tap **Remove**. A motion photo’s paired clip leaves the album too. Both stay in your library.
 
-Choose **Albums** in Photos to browse albums you own. Open an album and tap a photo for a still preview. **Back to album contents** returns to the photos and **Back to Albums** returns to the list. Use the top back arrow to return to the library. To rename an album, choose the pencil beside its name, enter a new name and choose **Save**. If the album changed elsewhere, Hub loads its latest name. Review it before editing again.
+Choose **Albums** in Photos to browse albums you own. Open an album and tap a photo for a still preview. With a keyboard, press **Tab** to reach a photo and **Enter** or **Space** to preview it. Press **Enter** on **Back to album contents** to return to the same photo if it’s still available.
+
+**Back to album contents** returns to the photos and **Back to Albums** returns to the list. Use the top back arrow to return to the library. To rename an album, choose the pencil beside its name, enter a new name and choose **Save**. If the album changed elsewhere, Hub loads its latest name. Review it before editing again.
 
 To find a photo by name, choose **Search** in Photos, type part of the name and press Enter. Tap a result to preview it. Back returns to the results, then to the library. Search appears after the library loads if your server confirms it can search photos. Hub keeps the query and results only while the search screen is open.
 

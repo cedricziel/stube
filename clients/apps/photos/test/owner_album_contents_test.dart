@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -2085,6 +2086,55 @@ void main() {
     expect(find.text('Back to album contents'), findsOneWidget);
     client.close();
   });
+
+  for (final denied in [false, true]) {
+    testWidgets(
+      denied
+          ? 'album_keyboard_skips_denied_source'
+          : 'album_keyboard_returns_to_source',
+      (t) async {
+        final client = previewClient(
+          contents: (_) => page([asset('one'), asset('two')]),
+          preview: (_) => denied
+              ? previewProblem('urn:stube:problem:forbidden', 'Denied', 403)
+              : previewImage(),
+        );
+        addTearDown(client.close);
+        await startPreviewTest(t, client);
+        String? focused() => FocusManager.instance.primaryFocus?.context
+            ?.findAncestorWidgetOfExactType<StubeMediaTile>()
+            ?.item
+            .id;
+        final id = _assetId('two');
+        for (var i = 0; i < 20 && focused() != id; i++) {
+          await t.sendKeyEvent(LogicalKeyboardKey.tab);
+          await t.pumpAndSettle();
+        }
+        expect(focused(), id);
+        await t.sendKeyEvent(
+          denied ? LogicalKeyboardKey.space : LogicalKeyboardKey.enter,
+        );
+        await t.pumpAndSettle();
+        expect(
+          find.text(denied ? 'Preview unavailable' : 'Still preview'),
+          findsOneWidget,
+        );
+        expect(
+          Focus.of(t.element(find.text('Back to album contents'))).hasFocus,
+          isTrue,
+        );
+        await t.sendKeyEvent(LogicalKeyboardKey.enter);
+        await t.pumpAndSettle();
+        expect(find.text('Back to album contents'), findsNothing);
+        if (denied) {
+          expect(find.bySemanticsLabel(id), findsNothing);
+          expect(focused(), isNot(id));
+        } else {
+          expect(focused(), id);
+        }
+      },
+    );
+  }
 
   testWidgets(
     'owner_album_still_preview_back_retains_loaded_pages_and_cursor',
