@@ -175,6 +175,15 @@ void main() {
       expect(server.reads, ['node:$existing']);
     });
 
+    test('the_existing_file_is_read_for_the_folder_the_create_asked', () async {
+      final existing = server.addFile('IMG_i1.jpg', blake3: hash);
+
+      await linker.link('i1');
+
+      expect(server.reads, ['node:$existing']);
+      expect(server.expectedParents, [FakeFilesLinks.landing]);
+    });
+
     test('name_conflict_other_content_renames_under_a_new_key', () async {
       server.addFile('IMG_i1.jpg', blake3: blake3Of(bytesOf(72)));
 
@@ -482,7 +491,8 @@ final class _Racing implements FilesLinks {
   }
 
   @override
-  Future<LinkedNode?> node(String id) => _inner.node(id);
+  Future<LinkedNode?> node(String id, {String? expectedParent}) =>
+      _inner.node(id, expectedParent: expectedParent);
 
   @override
   Future<ChildrenPage> children(String folderId, {String? cursor}) =>
@@ -506,7 +516,8 @@ final class _LoseSecond implements FilesLinks {
   }
 
   @override
-  Future<LinkedNode?> node(String id) => _inner.node(id);
+  Future<LinkedNode?> node(String id, {String? expectedParent}) =>
+      _inner.node(id, expectedParent: expectedParent);
 
   @override
   Future<ChildrenPage> children(String folderId, {String? cursor}) =>

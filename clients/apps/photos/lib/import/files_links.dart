@@ -127,7 +127,12 @@ abstract interface class FilesLinks {
 
   /// `GET /api/files/v1/nodes/{id}`, or null on 404. Throws `RemoteAccessDenied`
   /// on 403 and `RemoteFailure` on anything it cannot tell from "unknown".
-  Future<LinkedNode?> node(String id);
+  ///
+  /// With [expectedParent] the node is returned only while its visible parent
+  /// is exactly that folder id; one that sits elsewhere, or whose answer says
+  /// no parent, throws `RemoteAccessDenied` too: it is not the node the caller
+  /// meant. Without it the node is returned wherever it is.
+  Future<LinkedNode?> node(String id, {String? expectedParent});
 
   /// One page of `GET /api/files/v1/folders/{id}/children`, from [cursor] (the
   /// first page when null), with the same exceptions. Callers that need the

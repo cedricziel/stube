@@ -332,7 +332,7 @@ final class _Run {
     if (gone != null) return gone;
     final LinkedNode? node;
     try {
-      node = await files.node(conflict.existing);
+      node = await files.node(conflict.existing, expectedParent: folder);
     } on RemoteAccessDenied {
       return _hold('existing_unreadable');
     } on RemoteFailure {
@@ -494,9 +494,9 @@ final class _GatedFiles implements FilesLinks {
   }) => _files.createFile(request, idempotencyKey: idempotencyKey);
 
   @override
-  Future<LinkedNode?> node(String id) async {
+  Future<LinkedNode?> node(String id, {String? expectedParent}) async {
     await _gate();
-    return _files.node(id);
+    return _files.node(id, expectedParent: expectedParent);
   }
 
   @override

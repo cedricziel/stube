@@ -170,7 +170,10 @@ void main() {
       expect(response, isA<LinkConflict>());
       t.wire.move(existing, t.wire.addFolder('Elsewhere'));
 
-      expect(await thrownBy(adapter.node(existing)), isA<RemoteAccessDenied>());
+      expect(
+        await thrownBy(adapter.node(existing, expectedParent: t.wire.landing)),
+        isA<RemoteAccessDenied>(),
+      );
     });
 
     test('a node nobody asked a conflict about is read as it is', () async {
@@ -276,7 +279,8 @@ final class _After implements FilesLinks {
   }
 
   @override
-  Future<LinkedNode?> node(String id) => _files.node(id);
+  Future<LinkedNode?> node(String id, {String? expectedParent}) =>
+      _files.node(id, expectedParent: expectedParent);
 
   @override
   Future<ChildrenPage> children(String folderId, {String? cursor}) =>

@@ -54,6 +54,9 @@ final class FakeFilesLinks implements FilesLinks {
   /// Every read, as `node:<id>` or `children:<id>`.
   final List<String> reads = [];
 
+  /// The `expectedParent` of every node read, in order.
+  final List<String?> expectedParents = [];
+
   /// Answers handed out first, before the server's own logic (and not stored).
   final List<LinkResponse> script = [];
 
@@ -152,8 +155,9 @@ final class FakeFilesLinks implements FilesLinks {
   }
 
   @override
-  Future<LinkedNode?> node(String id) async {
+  Future<LinkedNode?> node(String id, {String? expectedParent}) async {
     reads.add('node:$id');
+    expectedParents.add(expectedParent);
     if (nodeForbidden.contains(id)) throw const RemoteAccessDenied();
     if (nodeFails.contains(id)) throw const RemoteFailure();
     final n = nodes[id];
