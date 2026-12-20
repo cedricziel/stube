@@ -55,6 +55,8 @@ void main() {
 
   ConfirmedChoices choose(
     Harness h, {
+    AccountScope? scope,
+    String? batchId = 'b1',
     String? household = 'h1',
     int? epoch,
     String? albumId = album,
@@ -63,6 +65,8 @@ void main() {
     AudienceAck? ack,
     bool cellular = false,
   }) => ConfirmedChoices(
+    scope: scope ?? h.rig.area.scope,
+    batchId: batchId,
     householdId: household,
     epoch: epoch ?? h.rig.area.epoch,
     albumId: albumId,
@@ -230,6 +234,8 @@ void main() {
     test('an acknowledgement with no album', () async {
       await refused(
         ConfirmedChoices(
+          scope: a.rig.area.scope,
+          batchId: 'b1',
           householdId: 'h1',
           epoch: a.rig.area.epoch,
           ack: AudienceAck(
@@ -433,7 +439,7 @@ void main() {
       );
       await a.intake.confirm(
         await share(a, size: 41, id: 2),
-        choices: choose(a, cellular: second),
+        choices: choose(a, cellular: second, batchId: 'b2'),
       );
       a.rig.now = SendConditions(
         network: onMobile,
@@ -567,5 +573,280 @@ void main() {
         expect(a.events.last.phase, ImportPhase.done);
       },
     );
+  });
+
+  group('choices are bound to who made them and for which share', () {
+    const otherServer = AccountScope(
+      server: 'https://elsewhere.example',
+      account: 'ada',
+    );
+
+    Future<void> staysUnconfirmed(Harness h, ConfirmedChoices choices) async {
+      final decision = await h.intake.confirm(await share(h), choices: choices);
+
+      final out = decision.confirmed;
+      expect(out, isA<ConfirmRefused>());
+      expect((out as ConfirmRefused).reason, Ineligible.choiceStale);
+      expect(out.deleted, isFalse);
+      expect(await batchRow(h), isNull);
+      expect((await staged(h)).manifest.phase, StagingPhase.unconfirmed);
+      expect(h.rig.albums.calls, isEmpty);
+    }
+
+    test('another account of the same household cannot use the ack', () async {
+      await staysUnconfirmed(a, choose(a, scope: grace));
+    });
+
+    test('nor the mobile opt-in', () async {
+      await staysUnconfirmed(
+        a,
+        choose(
+          a,
+          scope: grace,
+          albumId: null,
+          role: null,
+          withAck: false,
+          cellular: true,
+        ),
+      );
+    });
+
+    test('the same account id on another server cannot either', () async {
+      await staysUnconfirmed(a, choose(a, scope: otherServer));
+    });
+
+    test('choices made for another batch are refused', () async {
+      await staysUnconfirmed(a, choose(a, batchId: 'b9'));
+    });
+
+    test('the batch they were made for takes them', () async {
+      final decision = await a.intake.confirm(
+        await share(a),
+        choices: choose(a, batchId: 'b1', cellular: true),
+      );
+
+      expect(decision.adoption, Adoption.adopted);
+      expect((await batchRow(a))!.cellularOk, isTrue);
+    });
+
+    test('with no account or batch named, they fail closed', () async {
+      await staysUnconfirmed(
+        a,
+        ConfirmedChoices(
+          householdId: 'h1',
+          epoch: a.rig.area.epoch,
+          albumId: album,
+          albumRole: 'owner',
+        ),
+      );
+    });
+
+    test('naming the account but not the batch fails closed', () async {
+      await staysUnconfirmed(
+        a,
+        ConfirmedChoices(
+          scope: a.rig.area.scope,
+          householdId: 'h1',
+          epoch: a.rig.area.epoch,
+          albumId: album,
+          albumRole: 'owner',
+        ),
+      );
+    });
+
+    test('naming the batch but not the account fails closed', () async {
+      await staysUnconfirmed(
+        a,
+        ConfirmedChoices(
+          batchId: 'b1',
+          householdId: 'h1',
+          epoch: a.rig.area.epoch,
+          albumId: album,
+          albumRole: 'owner',
+        ),
+      );
+    });
+
+    test('a swapped batch on the second share is refused too', () async {
+      await a.intake.confirm(await share(a), choices: choose(a));
+      final decision = await a.intake.confirm(
+        await share(a, size: 41, id: 2),
+        choices: choose(a, batchId: 'b1'),
+      );
+
+      expect(decision.confirmed, isA<ConfirmRefused>());
+      expect(await batchRow(a, 'b2'), isNull);
+    });
+  });
+
+  group('a choice offered straight to the staged batch', () {
+    Future<void> refusedByTheBatch(
+      ConfirmedChoices choices,
+      ChoiceFault fault,
+    ) async {
+      await share(a);
+      final batch = await staged(a);
+
+      await expectLater(
+        batch.confirm(householdId: 'h1', choices: choices),
+        throwsA(
+          isA<StagingChoiceRefused>().having((e) => e.fault, 'fault', fault),
+        ),
+      );
+
+      expect((await staged(a)).manifest.phase, StagingPhase.unconfirmed);
+      expect((await staged(a)).manifest.choices, isNull);
+    }
+
+    test('with a malformed album is refused, nothing written', () async {
+      await refusedByTheBatch(
+        choose(a, albumId: 'album-1', withAck: false),
+        ChoiceFault.invalid,
+      );
+    });
+
+    test('with a viewer role is refused, nothing written', () async {
+      await refusedByTheBatch(
+        choose(a, role: 'viewer', withAck: false),
+        ChoiceFault.invalid,
+      );
+    });
+
+    test('with an implausible acknowledgement is refused', () async {
+      await refusedByTheBatch(
+        choose(
+          a,
+          ack: AudienceAck(
+            albumId: album,
+            role: 'owner',
+            shared: false,
+            at: a.rig.area.now().add(const Duration(hours: 1)),
+          ),
+        ),
+        ChoiceFault.invalid,
+      );
+    });
+
+    test('made as another account is refused as not for this share', () async {
+      await refusedByTheBatch(choose(a, scope: grace), ChoiceFault.stale);
+    });
+
+    test(
+      'a valid one is kept, and a phase misuse is still a StateError',
+      () async {
+        await share(a);
+        final batch = await staged(a);
+        await batch.confirm(householdId: 'h1', choices: choose(a));
+
+        expect((await staged(a)).manifest.choices!.albumId, album);
+        await expectLater(
+          batch.confirm(householdId: 'h1', choices: choose(a)),
+          throwsStateError,
+        );
+      },
+    );
+  });
+
+  group('choices read back from the manifest after a restart', () {
+    Future<void> notAdopted(
+      void Function(Map<String, Object?> choices, Map<String, Object?> m) edit,
+    ) async {
+      final s = await share(a);
+      await a.intake.gate.confirm(s, choices: choose(a));
+      await a.crash();
+      final path = '${a.rig.area.accountDirectory.path}/b1/manifest.json';
+      final manifest =
+          jsonDecode(File(path).readAsStringSync()) as Map<String, Object?>;
+      edit(manifest['choices']! as Map<String, Object?>, manifest);
+      File(path).writeAsStringSync(jsonEncode(manifest));
+
+      final b = await boot(restartOf: a);
+      addTearDown(b.rig.dispose);
+      final out = await b.intake.resume(b.rig.queue);
+      await b.engine.resumePending();
+      await b.engine.whenIdle();
+
+      expect(out, isEmpty);
+      expect(await b.rig.queue.batches(), isEmpty);
+      expect(b.server.seen, isEmpty);
+      expect(b.rig.albums.calls, isEmpty);
+      expect(b.engine.current('b1'), isNull);
+    }
+
+    void ack(
+      Map<String, Object?> c,
+      Object? Function(Map<String, Object?>) at,
+    ) {
+      (c['ack']! as Map<String, Object?>)['at'] = at(
+        c['ack']! as Map<String, Object?>,
+      );
+    }
+
+    for (final bad in ['', 'album-1', 'stube:photos:album:zzzz']) {
+      test('an album id "$bad" is not adopted', () async {
+        await notAdopted((c, _) {
+          c['album'] = bad;
+          (c['ack']! as Map<String, Object?>)['album'] = bad;
+        });
+      });
+    }
+
+    for (final role in ['viewer', 'owner ', '', 'Editor']) {
+      test('a role "$role" is not adopted', () async {
+        await notAdopted((c, _) {
+          c['role'] = role;
+          (c['ack']! as Map<String, Object?>)['role'] = role;
+        });
+      });
+    }
+
+    test('an acknowledgement past the confirmation is not adopted', () async {
+      await notAdopted((c, m) {
+        ack(
+          c,
+          (_) =>
+              (m['confirmed_at']! as int) +
+              const Duration(hours: 1).inMilliseconds,
+        );
+      });
+    });
+
+    test('an acknowledgement from before the batch is not adopted', () async {
+      await notAdopted((c, m) {
+        ack(
+          c,
+          (_) =>
+              (m['created_at']! as int) -
+              const Duration(days: 1).inMilliseconds,
+        );
+      });
+    });
+
+    test('one acknowledged long after the batch was staged adopts', () async {
+      final s = await share(a);
+      a.rig.stagingWorld.advance(const Duration(hours: 2));
+      await a.intake.gate.confirm(s, choices: choose(a));
+      await a.crash();
+
+      final b = await boot(restartOf: a);
+      addTearDown(b.rig.dispose);
+      final out = await b.intake.resume(b.rig.queue);
+
+      expect(out, {'b1': Adoption.adopted});
+    });
+
+    test('a valid stored choice still adopts after a restart', () async {
+      final s = await share(a);
+      await a.intake.gate.confirm(s, choices: choose(a, cellular: true));
+      await a.crash();
+
+      final b = await boot(restartOf: a);
+      addTearDown(b.rig.dispose);
+      final out = await b.intake.resume(b.rig.queue);
+
+      expect(out, {'b1': Adoption.adopted});
+      expect((await batchRow(b))!.albumId, album);
+      expect((await batchRow(b))!.cellularOk, isTrue);
+    });
   });
 }

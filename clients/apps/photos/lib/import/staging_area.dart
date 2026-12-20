@@ -6,6 +6,7 @@ import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart' show visibleForTesting;
 
 import '../backup/account_scope.dart';
+import 'album_guard.dart' show albumWriterRoles;
 import 'import_queue.dart' show AudienceAck;
 
 /// Where a batch's staging directory is in its life (design D12).
@@ -50,6 +51,31 @@ final class StagingBatchExists extends StagingException {
 
   @override
   String toString() => 'StagingBatchExists';
+}
+
+/// Why the person's choices cannot be kept.
+enum ChoiceFault {
+  /// Malformed: an album id that is not a global id, a role that is not
+  /// `owner` or `editor`, an acknowledgement that does not fit its album, role
+  /// or time.
+  invalid,
+
+  /// Made as another account, for another batch, household or epoch than the
+  /// batch they are offered to (or not saying which).
+  stale,
+}
+
+/// The choices offered to [StagingBatch.confirm] cannot be kept; nothing was
+/// written.
+final class StagingChoiceRefused extends StagingException {
+  /// Refused for [fault].
+  const StagingChoiceRefused(this.fault);
+
+  /// Why.
+  final ChoiceFault fault;
+
+  @override
+  String toString() => 'StagingChoiceRefused';
 }
 
 /// A manifest does not describe the directory it sits in.
@@ -321,6 +347,8 @@ final class ConfirmedChoices {
   /// Choices made for [householdId] under staging [epoch]; [albumId] null is a
   /// private batch.
   const ConfirmedChoices({
+    this.scope,
+    this.batchId,
     this.householdId,
     this.epoch,
     this.albumId,
@@ -328,6 +356,13 @@ final class ConfirmedChoices {
     this.ack,
     this.cellular = false,
   });
+
+  /// The account (server and account id) the person chose as (checked at
+  /// confirmation, not stored).
+  final AccountScope? scope;
+
+  /// The batch the person chose for (checked at confirmation, not stored).
+  final String? batchId;
 
   /// The household the person chose for (checked at confirmation, not stored).
   final String? householdId;
@@ -347,7 +382,58 @@ final class ConfirmedChoices {
   /// Whether this batch may use mobile data.
   final bool cellular;
 
-  /// The stored form: nothing of [householdId] and [epoch].
+  static final RegExp _albumShape = RegExp(
+    r'^stube:photos:album:'
+    r'[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$',
+  );
+
+  /// Whether the choices are well formed, for one validator on every path (the
+  /// confirmation and what is read back from the manifest): a global album id,
+  /// a role of exactly `owner` or `editor`, and an acknowledgement for that
+  /// album and role dated no later than [now] (with the usual skew) and no
+  /// earlier than the batch's [createdAt]. Nothing is defaulted in.
+  ChoiceFault? semanticFault({
+    required DateTime now,
+    required DateTime createdAt,
+  }) {
+    final album = albumId, role = albumRole, given = ack;
+    if (album == null) {
+      return role != null || given != null ? ChoiceFault.invalid : null;
+    }
+    if (!_albumShape.hasMatch(album) || !albumWriterRoles.contains(role)) {
+      return ChoiceFault.invalid;
+    }
+    if (given != null &&
+        (given.albumId != album ||
+            given.role != role ||
+            !given.plausible(now, createdAt))) {
+      return ChoiceFault.invalid;
+    }
+    return null;
+  }
+
+  /// Why these choices cannot be kept for [batchId] of [scope] and
+  /// [householdId] under [epoch], or null: they must have been made as that
+  /// account, for that batch, household and epoch (a choice that names none of
+  /// them fails closed), and be well formed.
+  ChoiceFault? faultFor({
+    required AccountScope scope,
+    required String batchId,
+    required String householdId,
+    required int epoch,
+    required DateTime now,
+    required DateTime createdAt,
+  }) {
+    if (this.scope != scope ||
+        this.batchId != batchId ||
+        this.householdId != householdId ||
+        this.epoch != epoch) {
+      return ChoiceFault.stale;
+    }
+    return semanticFault(now: now, createdAt: createdAt);
+  }
+
+  /// The stored form: nothing of [scope], [batchId], [householdId], [epoch].
   Map<String, Object?> _toJson() => {
     'album': albumId,
     'role': albumRole,
@@ -399,26 +485,37 @@ final class StagingManifest {
     this.items = const [],
   });
 
-  factory StagingManifest._fromJson(Map<String, Object?> json) =>
-      StagingManifest(
-        batchId: json['batch_id']! as String,
-        owner: json['owner']! as String,
-        phase: StagingPhase.values.byName(json['phase']! as String),
-        createdAt: _fromMs(json['created_at']! as int),
-        confirmedAt: json['confirmed_at'] == null
-            ? null
-            : _fromMs(json['confirmed_at']! as int),
-        householdId: json['household_id'] as String?,
-        choices: json['choices'] == null
-            ? null
-            : ConfirmedChoices._fromJson(
-                json['choices']! as Map<String, Object?>,
-              ),
-        items: [
-          for (final i in json['items']! as List<Object?>)
-            StagedItem._fromJson(i! as Map<String, Object?>),
-        ],
-      );
+  factory StagingManifest._fromJson(Map<String, Object?> json) {
+    final createdAt = _fromMs(json['created_at']! as int);
+    final confirmedAt = json['confirmed_at'] == null
+        ? null
+        : _fromMs(json['confirmed_at']! as int);
+    final stored = json['choices'];
+    final choices = stored == null
+        ? null
+        : ConfirmedChoices._fromJson(stored as Map<String, Object?>);
+    // What was kept must still pass the confirmation's own checks, against the
+    // time it was confirmed at: a hand-edited manifest never reaches the queue.
+    if (choices != null &&
+        (confirmedAt == null ||
+            choices.semanticFault(now: confirmedAt, createdAt: createdAt) !=
+                null)) {
+      throw const FormatException();
+    }
+    return StagingManifest(
+      batchId: json['batch_id']! as String,
+      owner: json['owner']! as String,
+      phase: StagingPhase.values.byName(json['phase']! as String),
+      createdAt: createdAt,
+      confirmedAt: confirmedAt,
+      householdId: json['household_id'] as String?,
+      choices: choices,
+      items: [
+        for (final i in json['items']! as List<Object?>)
+          StagedItem._fromJson(i! as Map<String, Object?>),
+      ],
+    );
+  }
 
   /// The batch's id; it must equal its directory's name.
   final String batchId;
@@ -564,10 +661,21 @@ final class StagingBatch {
     if (_manifest.phase != StagingPhase.unconfirmed) {
       throw StateError('only an unconfirmed batch can be confirmed');
     }
+    final now = _area.now().toUtc();
+    // Checked here, so no caller can keep a choice the gate would refuse.
+    final fault = choices?.faultFor(
+      scope: _area.scope,
+      batchId: _manifest.batchId,
+      householdId: householdId,
+      epoch: _area.epoch,
+      now: now,
+      createdAt: _manifest.createdAt,
+    );
+    if (fault != null) throw StagingChoiceRefused(fault);
     await _setManifest(
       _manifest._with(
         phase: StagingPhase.confirmed,
-        confirmedAt: _area.now().toUtc(),
+        confirmedAt: now,
         householdId: householdId,
         choices: choices,
       ),

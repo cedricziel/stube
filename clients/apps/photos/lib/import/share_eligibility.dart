@@ -2,7 +2,6 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 
-import 'album_guard.dart' show albumWriterRoles;
 import 'import_queue.dart';
 import 'staging_adoption.dart';
 import 'staging_area.dart';
@@ -91,8 +90,8 @@ enum Ineligible {
   /// a corrected choice.
   choiceInvalid,
 
-  /// The person's choices were made for another household or epoch than the
-  /// share's: nothing was confirmed.
+  /// The person's choices were not made as this account, for this share,
+  /// household and epoch (or do not say): nothing was confirmed.
   choiceStale,
 }
 
@@ -705,54 +704,24 @@ final class ShareGate {
           deleted: await _deleteUnconfirmed(staged),
         );
       }
-      final fault = _choiceFault(choices, share, manifest);
-      if (fault != null) return ConfirmRefused(fault, deleted: false);
       try {
         await staged.confirm(
           householdId: share._account.household,
           choices: choices,
+        );
+      } on StagingChoiceRefused catch (refused) {
+        // Nothing was written: the share stays staged for a corrected choice.
+        return ConfirmRefused(
+          refused.fault == ChoiceFault.stale
+              ? Ineligible.choiceStale
+              : Ineligible.choiceInvalid,
+          deleted: false,
         );
       } on StateError {
         return const ConfirmRefused(Ineligible.unavailable, deleted: false);
       }
       return const Confirmed();
     });
-  }
-
-  static final RegExp _albumId = RegExp(
-    r'^stube:photos:album:'
-    r'[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$',
-  );
-
-  // Why the person's [choices] cannot be kept, or null. Nothing is defaulted in:
-  // a malformed destination refuses the confirmation, it never becomes a
-  // private batch, and an acknowledgement is only the one the person gave for
-  // this album and role.
-  Ineligible? _choiceFault(
-    ConfirmedChoices? choices,
-    StagedShare share,
-    StagingManifest manifest,
-  ) {
-    if (choices == null) return null;
-    if (choices.householdId != share._account.household ||
-        choices.epoch != area.epoch) {
-      return Ineligible.choiceStale;
-    }
-    final album = choices.albumId, role = choices.albumRole;
-    final ack = choices.ack;
-    if (album == null) {
-      return role != null || ack != null ? Ineligible.choiceInvalid : null;
-    }
-    if (!_albumId.hasMatch(album) || !albumWriterRoles.contains(role)) {
-      return Ineligible.choiceInvalid;
-    }
-    if (ack != null &&
-        (ack.albumId != album ||
-            ack.role != role ||
-            !ack.plausible(area.now(), manifest.createdAt))) {
-      return Ineligible.choiceInvalid;
-    }
-    return null;
   }
 
   // The unconfirmed instance the caller evaluated, in this generation's own
