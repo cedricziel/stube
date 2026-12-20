@@ -56,6 +56,7 @@ void main() {
   late PhotosSendCopyService service;
   late List<http.BaseRequest> requests;
   late Future<http.StreamedResponse> Function(http.BaseRequest) original;
+  var denyPreview = false;
   var active = true;
   var reauthentications = 0;
 
@@ -68,6 +69,7 @@ void main() {
       tempRoot: () async => root,
       sweepsShareCache: false,
     );
+    denyPreview = false;
     requests = [];
     active = true;
     reauthentications = 0;
@@ -79,6 +81,7 @@ void main() {
   http.Client transport() => MockClient.streaming((request, _) async {
     requests.add(request);
     if (request.url.path == _originalPath) return original(request);
+    if (denyPreview) return http.StreamedResponse(const Stream.empty(), 403);
     return http.StreamedResponse(Stream.value(_pixel), 200);
   });
 
@@ -163,6 +166,61 @@ void main() {
   }
 
   final warning = find.textContaining('where and when the photo was taken');
+
+  Future<void> selectPreview(WidgetTester tester) async {
+    await open(tester);
+    await tester.tap(find.byTooltip('Send copy'));
+    await tester.pump();
+    await tester.tap(find.text('Preview'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('screen-sized'), findsOneWidget);
+    expect(find.text('Remove metadata (JPEG only)'), findsNothing);
+    expect(originalRequests(), 0);
+    expect(requests.where((r) => r.url.path == _thumbnailPath), hasLength(1));
+  }
+
+  testWidgets('send_preview_only_after_confirming', (tester) async {
+    await selectPreview(tester);
+    await tester.tap(find.text('Choose where to send'));
+    await settleOrFail(
+      tester,
+      done: () =>
+          sharer.shared.isNotEmpty &&
+          !File(sharer.shared.single.file.path).existsSync(),
+      what: 'preview cleanup',
+    );
+    expect(sharer.shared.single.bytes, _pixel);
+    expect(requests.last.url.path, _thumbnailPath);
+    expect(requests.last.headers['authorization'], 'Bearer $accessToken');
+    expect(requests.where((r) => r.url.path == _thumbnailPath), hasLength(2));
+    expect(originalRequests(), 0);
+  });
+
+  testWidgets('send_preview_denied', (tester) async {
+    await selectPreview(tester);
+    denyPreview = true;
+    await tester.tap(find.text('Choose where to send'));
+    await settleOrFail(
+      tester,
+      done: () =>
+          find.textContaining('Nothing was shared.').evaluate().isNotEmpty,
+      what: 'preview refusal',
+    );
+    expect(sharer.shared, isEmpty);
+    expect(originalRequests(), 0);
+  });
+
+  testWidgets('send_preview_cancel', (tester) async {
+    await selectPreview(tester);
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Send copy'));
+    await tester.pump();
+    expect(find.textContaining('original file, unchanged'), findsOneWidget);
+    expect(requests.where((r) => r.url.path == _thumbnailPath), hasLength(1));
+    expect(originalRequests(), 0);
+    expect(sharer.shared, isEmpty);
+  });
 
   testWidgets('viewer_without_a_send_copy_service_has_no_send_copy_action', (
     tester,
@@ -552,6 +610,7 @@ void main() {
         await tester.pump();
 
         expect(find.text(photosRemoveMetadataQuestion), findsOneWidget);
+        expect(find.text('Preview'), findsNothing);
         for (final word in [
           'where and when it was taken',
           'who took it',
