@@ -273,8 +273,12 @@ final class AlbumWorld {
 
   DateTime clock = DateTime.utc(2026, 4, 1, 12);
 
+  /// Runs on the n-th question of `isCurrent` (from 1), before it is answered.
+  void Function(int ask)? onAsk;
+
   bool _isCurrent() {
     asked++;
+    onAsk?.call(asked);
     if (staleFromAsk != null && asked >= staleFromAsk!) current = false;
     return current;
   }

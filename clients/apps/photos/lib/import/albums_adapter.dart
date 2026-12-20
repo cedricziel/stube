@@ -8,6 +8,7 @@ import 'package:stube_core/stube_core.dart'
         OwnedAlbumsPage,
         PhotosAlbumsClient,
         PhotosAlbumsMalformed,
+        RequestPastDeadline,
         StubeProblem;
 import 'package:stube_core/upload.dart'
     show UploadFailed, UploadFailureKind, UploadServerFailure;
@@ -172,13 +173,19 @@ final class SdkAlbums implements AlbumAdds {
     String albumId,
     List<String> assetIds, {
     required String idempotencyKey,
+    bool Function()? pastDeadline,
   }) async {
     // The caller may change its list as soon as this returns a future, and the guard
     // settles first: what is sent and checked is the list as it is now.
     final asked = List<String>.unmodifiable(assetIds);
     try {
       final done = await _run(
-        () => _client.addAssets(albumId, asked, idempotencyKey: idempotencyKey),
+        () => _client.addAssets(
+          albumId,
+          asked,
+          idempotencyKey: idempotencyKey,
+          pastDeadline: pastDeadline,
+        ),
       );
       return AlbumAdded(
         added: done.added,
@@ -192,6 +199,7 @@ final class SdkAlbums implements AlbumAdds {
         },
       );
     } on RemoteFailure catch (failure) {
+      // Cancel and stale come first: `_run` looks at the run before it lets a fault out.
       return AlbumAddRejected(
         UploadFailed(switch (failure.kind) {
           RemoteFailureKind.cancelled => UploadFailureKind.cancelled,
@@ -199,6 +207,9 @@ final class SdkAlbums implements AlbumAdds {
           _ => UploadFailureKind.network,
         }),
       );
+    } on RequestPastDeadline {
+      // Held back by the deadline at the last look: nothing was sent.
+      return const AlbumAddPastDeadline();
     } on StubeProblem catch (problem) {
       return AlbumAddRejected(
         UploadServerFailure(
