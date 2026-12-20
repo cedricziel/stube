@@ -9,8 +9,14 @@ import 'import_queue.dart' show AccountScope;
 /// refresh, so a blank household, a signed-out or a revoked token (whose household is gone) is
 /// no binding at all. The token generation is the app's own counter: it moves whenever the
 /// session object or its household is not the one last seen, so a household switch or a replaced
-/// session is another binding even though the token carries no counter. The ACL epoch has no
-/// source in the app yet and stays 0.
+/// session is another binding even though the token carries no counter.
+///
+/// Neither number is a claim the server made. The server's ACL epoch is not available to the app
+/// (no endpoint or token claim carries it to a client), so the viewer's [ImportSessionStamp.aclEpoch]
+/// is the constant 0, "unavailable", and its token generation a local counter. They only tell
+/// bindings of this process apart; they prove nothing about what the household may see, and the
+/// viewer must never be read as an authorization decision. A host that has real values passes its
+/// own stamp (`AppRoot.importStamp`, the test seam); nothing in the app does yet.
 ///
 /// One instance follows one shown session at a time; asking about another session moves the
 /// generation, so a binding is never reused for a different one.

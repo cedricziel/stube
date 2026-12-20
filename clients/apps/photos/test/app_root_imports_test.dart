@@ -572,4 +572,190 @@ void main() {
       expect(opens, hasLength(reads));
     },
   );
+
+  // A token endpoint that counts every request it gets and answers a household exchange.
+  const h2 = 'stube:identity:household:h2';
+  String segment(Map<String, Object?> json) =>
+      base64Url.encode(utf8.encode(jsonEncode(json))).replaceAll('=', '');
+  late List<Map<String, String>> tokenRequests;
+  http.Client countingClient() => MockClient((request) async {
+    tokenRequests.add(request.bodyFields);
+    if (request.bodyFields['household'] == h2) {
+      return http.Response(
+        jsonEncode({
+          'refresh_token': 'refresh-rotated',
+          'access_token':
+              'e30.${segment({'sub': 'alex', 'sid': 'session-1', 'hh': h2})}.sig',
+          'expires_in': 3600,
+        }),
+        200,
+        headers: {'content-type': 'application/json'},
+      );
+    }
+    return http.Response('{}', 404);
+  });
+
+  Finder rows() => find.byType(ImportProgressRow);
+
+  testWidgets('viewing makes no request: entry, screen, menu and resume never '
+      'touch the token endpoint', (tester) async {
+    tokenRequests = [];
+    await arrange(tester, tokenClient: countingClient());
+    await tester.runAsync(
+      () => seedQueue(
+        queueOf(alex),
+        scopeOf(alex),
+        batches: [('b1', _household)],
+      ),
+    );
+    await start(tester);
+
+    await openImportsScreen(tester);
+    await resume(tester);
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    await openMenu(tester);
+    await resume(tester);
+
+    expect(tokenRequests, isEmpty);
+  });
+
+  testWidgets('a household switch the token really made retires the old screen '
+      'and shows only the new household, whatever the stored record says', (
+    tester,
+  ) async {
+    tokenRequests = [];
+    await arrange(tester, tokenClient: countingClient());
+    await tester.runAsync(
+      () => seedQueue(
+        queueOf(alex),
+        scopeOf(alex),
+        batches: [('a1', _household), ('c1', h2), ('c2', h2)],
+      ),
+    );
+    await start(tester);
+    await openImportsScreen(tester);
+    expect(rows(), findsOneWidget);
+    expect(alex.record.household, _household);
+
+    final switched = await tester.runAsync(
+      () => alex.tokens.switchHousehold(h2),
+    );
+    expect(switched, HouseholdSwitch.switched);
+    expect(alex.tokens.household, h2);
+    // The stored record still names the old household: it is not the binding.
+    expect(alex.record.household, _household);
+    final requestsBefore = tokenRequests.length;
+    await resume(tester);
+
+    expect(find.byType(ImportQueueScreen), findsNothing);
+    expect(await tester.runAsync(() => closed(queues.first)), isTrue);
+    await openImportsScreen(tester);
+    expect(rows(), findsNWidgets(2));
+    expect(tokenRequests, hasLength(requestsBefore));
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('a token whose household is gone offers nothing and shows '
+      'nothing of the old one', (tester) async {
+    tokenRequests = [];
+    await arrange(tester, tokenClient: countingClient());
+    await tester.runAsync(
+      () => seedQueue(
+        queueOf(alex),
+        scopeOf(alex),
+        batches: [('a1', _household)],
+      ),
+    );
+    await start(tester);
+    await openImportsScreen(tester);
+    expect(rows(), findsOneWidget);
+
+    await tester.runAsync(() async {
+      await phone.secrets.delete(phone.secretKeyOf(alex.record.accountId));
+      expect(await alex.tokens.switchHousehold(h2), HouseholdSwitch.failed);
+    });
+    expect(alex.tokens.household, isNull);
+    // The stored record still names a household; it must not stand in.
+    expect(alex.record.household, _household);
+    await resume(tester);
+
+    expect(find.byType(ImportQueueScreen), findsNothing);
+    await openMenu(tester);
+    expect(importsEntry, findsNothing);
+  });
+
+  testWidgets('a menu opened with the entry shown and a binding that moves '
+      'before the tap does not push the old binding\'s screen', (tester) async {
+    await arrange(tester);
+    await tester.runAsync(
+      () => seedQueue(
+        queueOf(alex),
+        scopeOf(alex),
+        batches: [('b1', _household), ('b2', h2)],
+      ),
+    );
+    await start(tester, inject: true);
+    await openMenu(tester);
+    expect(importsEntry, findsOneWidget);
+
+    // No resume and no rebuild between the change and the tap.
+    injectedHousehold = h2;
+    await tester.tap(importsEntry);
+    // The very next frame: not even a moment on screen.
+    await tester.pump();
+    expect(find.byType(ImportQueueScreen, skipOffstage: false), findsNothing);
+    await tester.pumpAndSettle();
+    await realFor(tester, const Duration(milliseconds: 100));
+    await tester.pumpAndSettle();
+
+    expect(find.byType(ImportQueueScreen), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('a menu opened with the entry shown and a binding that ends '
+      'before the tap pushes nothing', (tester) async {
+    await arrange(tester);
+    await tester.runAsync(
+      () => seedQueue(
+        queueOf(alex),
+        scopeOf(alex),
+        batches: [('b1', _household)],
+      ),
+    );
+    await start(tester, inject: true);
+    await openMenu(tester);
+    expect(importsEntry, findsOneWidget);
+
+    injectedGone = true;
+    await tester.tap(importsEntry);
+    await tester.pump();
+    expect(find.byType(ImportQueueScreen, skipOffstage: false), findsNothing);
+    await tester.pumpAndSettle();
+
+    expect(find.byType(ImportQueueScreen), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('the viewer offers no action: no Cancel, Resume or retry', (
+    tester,
+  ) async {
+    await arrange(tester);
+    await tester.runAsync(
+      () => seedQueue(
+        queueOf(alex),
+        scopeOf(alex),
+        batches: [('b1', _household), ('b2', _household)],
+      ),
+    );
+    await start(tester);
+    await openImportsScreen(tester);
+
+    expect(rows(), findsNWidgets(2));
+    for (final label in ['Cancel', 'Resume', 'Retry', 'Discard']) {
+      expect(find.widgetWithText(TextButton, label), findsNothing);
+      expect(find.widgetWithText(FilledButton, label), findsNothing);
+      expect(find.widgetWithText(OutlinedButton, label), findsNothing);
+    }
+  });
 }
