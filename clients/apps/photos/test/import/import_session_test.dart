@@ -33,45 +33,44 @@ void main() {
   Future<void> Function()? onConditions;
   Future<void> Function()? onWriter;
   Object? writerFails;
+  late Completer<void> holdWriter;
 
-  ImportSession make({bool Function(AccountSession)? photosModuleOn}) =>
-      ImportSession(
-        session: session,
-        durable: durable,
-        scope: scope,
-        stamp: () => stamp,
-        bridge: bridge,
-        httpClient: CompositionWire(),
-        conditions: () async {
-          conditionReads++;
-          await onConditions?.call();
-          return const DeviceConditions(
-            network: NetworkState(link: NetworkLink.wifi),
-          );
-        },
-        freeSpace: (_) async => 1 << 40,
-        onAuthenticationFailure: (_) async {},
-        photosModuleOn: photosModuleOn,
-        openWriter: (executor, scope, {conditions}) async {
-          writerOpens++;
-          await onWriter?.call();
-          final failure = writerFails;
-          if (failure != null) {
-            writerFails = null;
-            throw failure;
-          }
-          final q = await ImportQueue.open(
-            executor,
-            scope,
-            conditions: conditions,
-          );
-          queues.add(q);
-          return q;
-        },
-        stopWait: const Duration(milliseconds: 100),
-        conditionsEvery: const Duration(milliseconds: 20),
-        watchEvery: const Duration(milliseconds: 10),
+  ImportSession make({
+    bool Function(AccountSession)? photosModuleOn,
+    Duration stopWait = const Duration(milliseconds: 100),
+  }) => ImportSession(
+    session: session,
+    durable: durable,
+    scope: scope,
+    stamp: () => stamp,
+    bridge: bridge,
+    httpClient: CompositionWire(),
+    conditions: () async {
+      conditionReads++;
+      await onConditions?.call();
+      return const DeviceConditions(
+        network: NetworkState(link: NetworkLink.wifi),
       );
+    },
+    freeSpace: (_) async => 1 << 40,
+    onAuthenticationFailure: (_) async {},
+    photosModuleOn: photosModuleOn,
+    openWriter: (executor, scope, {conditions}) async {
+      writerOpens++;
+      await onWriter?.call();
+      final failure = writerFails;
+      if (failure != null) {
+        writerFails = null;
+        throw failure;
+      }
+      final q = await ImportQueue.open(executor, scope, conditions: conditions);
+      queues.add(q);
+      return q;
+    },
+    stopWait: stopWait,
+    conditionsEvery: const Duration(milliseconds: 20),
+    watchEvery: const Duration(milliseconds: 10),
+  );
 
   setUp(() async {
     final made = await compSession((_) async => throw StateError('no refresh'));
@@ -249,27 +248,37 @@ void main() {
       aclEpoch: 0,
     );
 
-    test(
-      'an end during the conditions read opens no writer and resolves as ended',
-      () async {
-        final entered = Completer<void>();
-        final hold = Completer<void>();
-        onConditions = () {
-          if (!entered.isCompleted) entered.complete();
-          return hold.future;
-        };
-        final opening = import.open();
-        await entered.future;
+    test('an end during the conditions read opens no writer; it returns only after the read is released', () async {
+      import = make(
+        photosModuleOn: (_) => false,
+        stopWait: const Duration(seconds: 30),
+      );
+      final entered = Completer<void>();
+      final hold = Completer<void>();
+      onConditions = () {
+        if (!entered.isCompleted) entered.complete();
+        return hold.future;
+      };
+      final opening = import.open();
+      await entered.future;
 
-        await import.end();
-        hold.complete();
+      var returned = false;
+      final ending = import.end().whenComplete(() => returned = true);
+      expect(
+        import.isEnded,
+        isTrue,
+        reason: 'ended at once, not when it returns',
+      );
+      await pumpEventQueue();
+      expect(returned, isFalse, reason: 'the pending open is still running');
+      hold.complete();
+      await ending;
 
-        expect(await opening, isNull);
-        expect(writerOpens, 0);
-        expect(queues, isEmpty);
-        expect(await import.open(), isNull);
-      },
-    );
+      expect(await opening, isNull);
+      expect(writerOpens, 0);
+      expect(queues, isEmpty);
+      expect(await import.open(), isNull);
+    });
 
     test(
       'a binding that moves during the conditions read opens no writer',
@@ -317,23 +326,113 @@ void main() {
       expect(conditionReads, readsBefore);
     });
 
-    test('an end while the writer opens closes the late queue and publishes nothing', () async {
+    // The writer is held inside its open: [entered] says it is there, [hold] lets it go.
+    Future<Future<Object?>> holdingWriter({Object? fails}) async {
       final entered = Completer<void>();
-      final hold = Completer<void>();
       onWriter = () {
         if (!entered.isCompleted) entered.complete();
-        return hold.future;
+        return holdWriter.future;
       };
+      writerFails = fails;
       final opening = import.open();
       await entered.future;
+      return opening;
+    }
 
-      await import.end();
-      hold.complete();
+    group('an end while the writer opens', () {
+      setUp(() {
+        holdWriter = Completer<void>();
+        import = make(
+          photosModuleOn: (_) => false,
+          stopWait: const Duration(seconds: 30),
+        );
+      });
+
+      test('is ended at once, returns only after the late queue is closed, publishes nothing', () async {
+        final opening = await holdingWriter();
+
+        var returned = false;
+        final ending = import.end().whenComplete(() => returned = true);
+        expect(import.isEnded, isTrue);
+        await pumpEventQueue();
+        expect(returned, isFalse, reason: 'the writer is still opening');
+        expect(queues, isEmpty);
+
+        holdWriter.complete();
+        await ending;
+
+        // The queue the held open produced is closed by the time end returns.
+        expect(queues, hasLength(1));
+        await expectLater(queues.single.batches(), throwsA(anything));
+        expect(await opening, isNull);
+        expect(import.composition, isNull);
+        expect(import.queue, isNull);
+        expect(import.conditionsNow, isNull);
+      });
+
+      test('concurrent ends share one teardown and none returns before the queue is closed', () async {
+        final opening = await holdingWriter();
+
+        final a = import.end();
+        final b = import.end();
+        final c = import.end();
+        expect(identical(a, b) && identical(b, c), isTrue);
+        var returned = 0;
+        for (final f in [a, b, c]) {
+          unawaited(f.whenComplete(() => returned++));
+        }
+        await pumpEventQueue();
+        expect(returned, 0);
+
+        holdWriter.complete();
+        await Future.wait([a, b, c]);
+
+        expect(returned, 3);
+        await expectLater(queues.single.batches(), throwsA(anything));
+        expect(await opening, isNull);
+        // A later call is the same, finished teardown.
+        await import.end();
+      });
+
+      test('a writer that fails after entering still lets end return, with nothing published', () async {
+        final opening = await holdingWriter(fails: StateError('writer'));
+        final failed = expectLater(opening, throwsStateError);
+
+        final ending = import.end();
+        holdWriter.complete();
+        await ending;
+        await failed;
+
+        expect(queues, isEmpty);
+        expect(import.composition, isNull);
+        expect(import.queue, isNull);
+      });
+    });
+
+    test('a writer held past the bound: end returns at the bound, the late queue is still closed', () async {
+      import = make(photosModuleOn: (_) => false);
+      holdWriter = Completer<void>();
+      final opening = await holdingWriter();
+      final readsBefore = conditionReads;
+
+      await import
+          .end(); // returns at stopWait (100 ms) with the writer still held
+      expect(queues, isEmpty, reason: 'the writer has not come back yet');
+      expect(import.isEnded, isTrue);
+
+      holdWriter.complete();
 
       expect(await opening, isNull);
+      expect(queues, hasLength(1));
       await expectLater(queues.single.batches(), throwsA(anything));
       expect(import.composition, isNull);
       expect(import.conditionsNow, isNull);
+      await pumpEventQueue();
+      expect(
+        conditionReads,
+        readsBefore,
+        reason: 'no timer was started for it',
+      );
     });
 
     test('a transient failure rejects the open, and a retry succeeds; concurrent opens share one attempt', () async {

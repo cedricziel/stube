@@ -276,32 +276,55 @@ final class ImportSession {
     cancel: _ended.future,
   );
 
-  /// Ends the import for good: every request of the composition stops at its
-  /// next look, the conditions stop, and the queue closes once what runs now
-  /// has stopped. Safe to call again.
-  Future<void> end() async {
-    if (isEnded) return;
+  Future<void>? _ending;
+
+  /// Ends the import for good. It is ended AT ONCE (the first call completes [ended] before it
+  /// returns, so [isEnded] is true and any open in flight sees it at its next look), the
+  /// conditions stop, and the returned future finishes the teardown:
+  ///
+  /// * a published import: the runs stop at their next look and the queue closes once they have
+  ///   (a bounded wait of [stopWait]);
+  /// * an open that is still running (the conditions are being read or the writer is opening):
+  ///   the wait is for that open to come back and close the late queue it made, also bounded by
+  ///   [stopWait], whether it ends in a queue or an error. After the bound the open still closes
+  ///   its late queue on its own and publishes nothing.
+  ///
+  /// Every call returns the same future: the teardown runs once, and no caller returns before it
+  /// is done.
+  Future<void> end() => _ending ??= _teardown();
+
+  Future<void> _teardown() async {
     _ended.complete();
     _cache?.stop();
     final composition = _composition;
     final queue = _queue;
+    final opening = _opening;
     _composition = null;
-    if (composition == null || queue == null) return;
-    // Every request of a run stops at its next look (the composition's checks all say no now)
-    // and the ones in flight are cut by [ended]; the wait for them is bounded.
+    if (composition != null && queue != null) {
+      // Every request of a run stops at its next look (the composition's checks all say no now)
+      // and the ones in flight are cut by [ended]; the wait for them is bounded.
+      await _boundedWait(composition.engine.whenIdle());
+      try {
+        await queue.close();
+      } on Object {
+        // Already closed.
+      }
+      return;
+    }
+    if (opening != null) await _boundedWait(opening);
+  }
+
+  // Waits for [work] for at most [stopWait]; whatever it ends in (a value, an error) has
+  // finished, and the timer never outlives the wait.
+  Future<void> _boundedWait(Future<void> work) async {
     final gaveUp = Completer<void>();
     final timer = Timer(stopWait, gaveUp.complete);
     try {
-      await Future.any<void>([composition.engine.whenIdle(), gaveUp.future]);
+      await Future.any<void>([work, gaveUp.future]);
     } on Object {
-      // A run that fails while stopping has stopped.
+      // A run that fails while stopping, or an open that fails, has stopped.
     } finally {
       timer.cancel();
-    }
-    try {
-      await queue.close();
-    } on Object {
-      // Already closed.
     }
   }
 
