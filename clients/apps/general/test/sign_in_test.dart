@@ -95,6 +95,25 @@ void main() {
     expect(browser.opened, isEmpty);
   });
 
+  testWidgets('escape_from_copy_restores_saved_servers', (tester) async {
+    await openSavedList(tester);
+    await tester.enterText(filter, 'work');
+    await tester.pumpAndSettle();
+    final copy = find.byTooltip('Copy https://work.example.org');
+    final button = Focus.of(tester.element(copy));
+    button.requestFocus();
+    await tester.pumpAndSettle();
+    expect(button.hasPrimaryFocus, isTrue);
+    expect(find.text(home), findsNothing);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    expect(find.text(home), findsOneWidget);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    expect(filter, findsNothing);
+    expect(browser.opened, isEmpty);
+  });
+
   testWidgets('dismiss_filtered_servers_preserves_draft', (tester) async {
     await openSavedList(tester);
     await tester.enterText(filter, 'unknown');

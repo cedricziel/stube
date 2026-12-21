@@ -1,3 +1,4 @@
+import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:material_ui/material_ui.dart';
 
 import '../theme/tokens.dart';
@@ -73,36 +74,47 @@ class _ChoicesState<T> extends State<_Choices<T>> {
     final matches = widget.choices
         .where((choice) => widget.labelOf(choice).toLowerCase().contains(query))
         .toList();
-    return StubeSheet(
-      title: widget.title,
-      children: <Widget>[
-        Flexible(
-          child: ListView(
-            shrinkWrap: true,
-            children: <Widget>[
-              if (widget.choices.length > 2)
-                Padding(
-                  padding: EdgeInsets.all(tokens.space4),
-                  child: StubeFilterField(
-                    label: widget.filterLabel,
-                    clearTooltip: widget.clearTooltip,
-                    controller: _filter,
-                    onChanged: () => setState(() {}),
+    return CallbackShortcuts(
+      bindings: {
+        if (_filter.text.isNotEmpty)
+          const SingleActivator(LogicalKeyboardKey.escape): () =>
+              setState(_filter.clear),
+      },
+      child: StubeSheet(
+        title: widget.title,
+        children: <Widget>[
+          Flexible(
+            child: ListView(
+              shrinkWrap: true,
+              children: <Widget>[
+                if (widget.choices.length > 2)
+                  Padding(
+                    padding: EdgeInsets.all(tokens.space4),
+                    child: StubeFilterField(
+                      label: widget.filterLabel,
+                      clearTooltip: widget.clearTooltip,
+                      controller: _filter,
+                      onChanged: () => setState(() {}),
+                    ),
                   ),
-                ),
-              if (matches.isEmpty)
-                Padding(
-                  padding: EdgeInsets.all(tokens.space4),
-                  child: Semantics(
-                    liveRegion: true,
-                    child: Text(widget.emptyMessage),
+                if (matches.isEmpty)
+                  Padding(
+                    padding: EdgeInsets.all(tokens.space4),
+                    child: Semantics(
+                      liveRegion: true,
+                      child: Text(widget.emptyMessage),
+                    ),
                   ),
-                ),
-              for (final choice in matches) widget.row(context, choice),
-            ],
+                for (final choice in matches)
+                  KeyedSubtree(
+                    key: ValueKey(choice),
+                    child: widget.row(context, choice),
+                  ),
+              ],
+            ),
           ),
-        ),
-      ],
+        ],
+      ),
     );
   }
 }
