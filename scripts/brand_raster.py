@@ -1,8 +1,8 @@
 """A small, dependency-free vector rasterizer for the brand marks.
 
 It reads the restricted SVG the marks are drawn in (rect with optional rx, circle, and path with
-M L H V A Z in absolute or relative form, circular arcs only, even-odd fill) and paints it with
-exact horizontal and 8-sample vertical coverage. Standard library only, so the same bytes come out
+M L H V A Z in absolute or relative form, circular arcs only, nonzero or even-odd fill) and paints
+it with exact horizontal and 8-sample vertical coverage. Standard library only, so the same bytes come out
 of every machine and the exporter needs no installed tool.
 """
 
@@ -20,7 +20,8 @@ SVG_NS = "{http://www.w3.org/2000/svg}"
 SUBROWS = 8
 CIRCLE_SEGMENTS = 192
 _NUMBER = re.compile(r"[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?")
-_TOKEN = re.compile(r"[MmLlHhVvAaZz]|[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?")
+_COMMANDS = "MmLlHhVvAaZz"
+_TOKEN = re.compile(r"[A-Za-z]|[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?")
 
 Color = tuple[int, int, int]
 Polygon = list[tuple[float, float]]
@@ -32,12 +33,16 @@ class SvgError(ValueError):
 
 @dataclass(frozen=True)
 class Layer:
-    """One painted element: its id, its fill and its outline as even-odd polygons (user units)."""
+    """One painted element: its id, its fill and its outline as polygons (user units).
+
+    Fills follow the element's `fill-rule`: nonzero (the SVG default) or even-odd.
+    """
 
     ident: str
     fill: Color
     polygons: tuple[Polygon, ...]
     full_tile: bool = False
+    evenodd: bool = False
 
     @property
     def is_cut(self) -> bool:
@@ -96,7 +101,8 @@ def parse_color(value: str) -> Color:
 def _arc(
     polygon: Polygon,
     start: tuple[float, float],
-    radius: float,
+    rx: float,
+    ry: float,
     large: bool,
     sweep: bool,
     end: tuple[float, float],
@@ -104,6 +110,13 @@ def _arc(
     (x1, y1), (x2, y2) = start, end
     if (x1, y1) == (x2, y2):
         return
+    rx, ry = abs(rx), abs(ry)
+    if rx == 0 or ry == 0:
+        polygon.append((x2, y2))
+        return
+    if rx != ry:
+        raise SvgError("only circular arcs are supported")
+    radius = rx
     dx, dy = (x1 - x2) / 2, (y1 - y2) / 2
     r = max(radius, math.hypot(dx, dy))
     factor = math.sqrt(max(0.0, (r * r - dx * dx - dy * dy) / (dx * dx + dy * dy)))
@@ -124,8 +137,24 @@ def _arc(
         polygon.append((cx + r * math.cos(angle), cy + r * math.sin(angle)))
 
 
+def _tokenize(data: str) -> list[str]:
+    """Every command letter and number in [data]; anything else is rejected, not skipped."""
+    tokens: list[str] = []
+    position = 0
+    for match in _TOKEN.finditer(data):
+        gap = data[position : match.start()]
+        if gap.strip(" \t\r\n,"):
+            raise SvgError(f"unsupported path data {gap.strip()!r}")
+        tokens.append(match.group())
+        position = match.end()
+    tail = data[position:]
+    if tail.strip(" \t\r\n,"):
+        raise SvgError(f"unsupported path data {tail.strip()!r}")
+    return tokens
+
+
 def parse_path(data: str) -> tuple[Polygon, ...]:
-    tokens = _TOKEN.findall(data)
+    tokens = _tokenize(data)
     polygons: list[Polygon] = []
     polygon: Polygon = []
     x = y = 0.0
@@ -135,6 +164,8 @@ def parse_path(data: str) -> tuple[Polygon, ...]:
 
     def number() -> float:
         nonlocal i
+        if i >= len(tokens) or tokens[i] in _COMMANDS:
+            raise SvgError("a path command is missing its numbers")
         value = float(tokens[i])
         i += 1
         return value
@@ -179,9 +210,9 @@ def parse_path(data: str) -> tuple[Polygon, ...]:
             nx, ny = number(), number()
             if relative:
                 nx, ny = x + nx, y + ny
-            if rx != ry or rotation != 0:
+            if rotation != 0 and rx != 0 and ry != 0:
                 raise SvgError("only circular arcs are supported")
-            _arc(polygon, (x, y), rx, large, sweep, (nx, ny))
+            _arc(polygon, (x, y), rx, ry, large, sweep, (nx, ny))
             x, y = nx, ny
         else:
             raise SvgError(f"unsupported path command {command!r}")
@@ -229,8 +260,9 @@ def parse_svg(text: str) -> Mark:
         tag = node.tag.removeprefix(SVG_NS)
         ident = node.attrib.get("id", f"layer{index}")
         fill = parse_color(node.attrib["fill"])
-        if node.attrib.get("fill-rule", "nonzero") not in ("evenodd", "nonzero"):
-            raise SvgError("unsupported fill-rule")
+        rule = node.attrib.get("fill-rule", "nonzero")
+        if rule not in ("evenodd", "nonzero"):
+            raise SvgError(f"unsupported fill-rule {rule!r}")
         if tag == "rect":
             x = float(node.attrib.get("x", 0))
             y = float(node.attrib.get("y", 0))
@@ -251,7 +283,7 @@ def parse_svg(text: str) -> Mark:
             full = False
         else:
             raise SvgError(f"unsupported element {tag}")
-        layers.append(Layer(ident, fill, polygons, full))
+        layers.append(Layer(ident, fill, polygons, full, rule == "evenodd"))
     return Mark(box[2], tuple(layers))
 
 
@@ -282,9 +314,10 @@ class Canvas:
         *,
         alpha: float = 1.0,
         erase: bool = False,
+        evenodd: bool = False,
     ) -> None:
-        """Paints [polygons] (user units) mapped by x*scale+dx, y*scale+dy, even-odd."""
-        edges: list[tuple[float, float, float, float]] = []
+        """Paints [polygons] (user units) mapped by x*scale+dx, y*scale+dy, nonzero unless [evenodd]."""
+        edges: list[tuple[float, float, float, float, int]] = []
         ymin, ymax = math.inf, -math.inf
         for polygon in polygons:
             n = len(polygon)
@@ -294,15 +327,17 @@ class Canvas:
                 ax, ay, bx, by = ax * scale + dx, ay * scale + dy, bx * scale + dx, by * scale + dy
                 if ay == by:
                     continue
+                direction = 1
                 if ay > by:
                     ax, ay, bx, by = bx, by, ax, ay
-                edges.append((ax, ay, bx, by))
+                    direction = -1
+                edges.append((ax, ay, bx, by, direction))
                 ymin, ymax = min(ymin, ay), max(ymax, by)
         if not edges:
             return
         first = max(0, math.floor(ymin))
         last = min(self.height - 1, math.ceil(ymax))
-        by_row: dict[int, list[tuple[float, float, float, float]]] = {}
+        by_row: dict[int, list[tuple[float, float, float, float, int]]] = {}
         for edge in edges:
             top = max(0, math.floor(edge[1]))
             bottom = min(self.height - 1, math.floor(edge[3]))
@@ -319,13 +354,22 @@ class Canvas:
             for sub in range(SUBROWS):
                 y = row_index + (sub + 0.5) / SUBROWS
                 crossings = sorted(
-                    ax + (y - ay) * (bx - ax) / (by - ay)
-                    for ax, ay, bx, by in active
+                    (ax + (y - ay) * (bx - ax) / (by - ay), direction)
+                    for ax, ay, bx, by, direction in active
                     if ay <= y < by
                 )
-                for k in range(0, len(crossings) - 1, 2):
-                    a = min(max(crossings[k], 0.0), float(width))
-                    b = min(max(crossings[k + 1], 0.0), float(width))
+                winding = 0
+                span_start = 0.0
+                for crossing, direction in crossings:
+                    was_inside = winding != 0
+                    winding = 1 - winding if evenodd else winding + direction
+                    if was_inside == (winding != 0):
+                        continue
+                    if not was_inside:
+                        span_start = crossing
+                        continue
+                    a = min(max(span_start, 0.0), float(width))
+                    b = min(max(crossing, 0.0), float(width))
                     if b <= a:
                         continue
                     any_cover = True
@@ -439,12 +483,16 @@ def decode_png(data: bytes) -> Image:
         body = data[position + 8 : position + 8 + length]
         position += 12 + length
         if kind == b"IHDR":
+            if len(body) != 13:
+                raise ValueError("bad PNG header")
             header = struct.unpack(">IIBBBBB", body)
         elif kind == b"IDAT":
             idat += body
     if header is None:
         raise ValueError("no header")
-    width, height, depth, color_type, _, _, _ = header
+    width, height, depth, color_type, compression, filter_method, interlace = header
+    if compression != 0 or filter_method != 0 or interlace != 0:
+        raise ValueError("unsupported PNG compression, filter or interlace method")
     if depth != 8 or color_type not in (2, 6):
         raise ValueError("unsupported PNG format")
     stride = width * (3 if color_type == 2 else 4)

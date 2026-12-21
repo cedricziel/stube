@@ -84,13 +84,13 @@ def draw(
         if layer.full_tile and not tile:
             continue
         if layer.is_cut and (mono is not None or not (solid or tile)):
-            canvas.paint(layer.polygons, (0, 0, 0), scale, dx, dy, erase=True)
+            canvas.paint(layer.polygons, (0, 0, 0), scale, dx, dy, erase=True, evenodd=layer.evenodd)
             continue
         if mono is not None:
             color = mono
         else:
             color = remap(layer.fill, palette) if palette else layer.fill
-        canvas.paint(layer.polygons, color, scale, dx, dy)
+        canvas.paint(layer.polygons, color, scale, dx, dy, evenodd=layer.evenodd)
 
 
 def full_bleed(mark: Mark, px: int, palette: dict[str, Color]) -> Image:

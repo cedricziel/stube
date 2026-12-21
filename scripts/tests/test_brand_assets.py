@@ -14,6 +14,7 @@ from scripts.brand_export import (
     export_approved,
     stale_files,
 )
+from scripts.brand_raster import Canvas, SvgError, decode_png, parse_path, parse_svg
 
 REPOSITORY = Path(__file__).resolve().parents[2]
 
@@ -213,3 +214,102 @@ class BrandExportTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+SQUARE_OUTER = "M0 0H20V20H0z"
+SQUARE_INNER_SAME_WAY = "M5 5H15V15H5z"
+SQUARE_INNER_OPPOSITE = "M5 5V15H15V5z"
+
+
+def _alpha_at(canvas: Canvas, x: int, y: int) -> int:
+    return canvas.rows[y][x * 4 + 3]
+
+
+class BrandRasterTest(unittest.TestCase):
+    def test_a_negative_arc_radius_is_its_absolute_value(self) -> None:
+        # The chord is 10 long, so a radius of 8 bows less than a half circle; a negative radius
+        # must not be mistaken for "too small" and enlarged to the half circle of radius 5.
+        positive = parse_path("M10 0a8 8 0 0 1 0 10")
+        negative = parse_path("M10 0a-8 -8 0 0 1 0 10")
+        self.assertEqual(positive, negative)
+        half_circle = parse_path("M10 0a5 5 0 0 1 0 10")
+        self.assertNotEqual(negative, half_circle)
+
+    def test_a_zero_radius_arc_is_a_straight_line(self) -> None:
+        for data in ("M0 0a0 5 0 0 1 10 10", "M0 0a5 0 0 0 1 10 10", "M0 0A0 0 0 1 0 10 10"):
+            self.assertEqual(parse_path(data), ([(0.0, 0.0), (10.0, 10.0)],), data)
+
+    def test_a_too_small_radius_is_still_enlarged_to_reach_the_end(self) -> None:
+        (polygon,) = parse_path("M0 0a1 1 0 0 1 10 0")
+        self.assertAlmostEqual(polygon[-1][0], 10.0)
+        self.assertAlmostEqual(polygon[-1][1], 0.0)
+        self.assertAlmostEqual(max(abs(y) for _, y in polygon), 5.0, places=1)
+
+    def test_path_data_outside_the_supported_commands_is_rejected(self) -> None:
+        for data in (
+            "M0 0C1 1 2 2 3 3",
+            "M0 0L10 10 Q5 5 0 0z",
+            "M0 0 L1 1 #",
+            "M0 0 L1 1 z foo",
+            "M0 0 L1",
+            "M0 0 L",
+            "10 10 L5 5",
+        ):
+            with self.assertRaises(SvgError, msg=data):
+                parse_path(data)
+
+    def test_the_supported_commands_with_separators_still_parse(self) -> None:
+        polygons = parse_path("M 1,2 l 3,0 h2 v-3 L0 0 Z")
+        self.assertEqual(len(polygons), 1)
+        self.assertEqual(polygons[0][0], (1.0, 2.0))
+
+    def test_nonzero_and_even_odd_fills_differ_where_subpaths_overlap(self) -> None:
+        cases = (
+            # (subpaths, even-odd hole at the centre, nonzero hole at the centre)
+            (SQUARE_OUTER + SQUARE_INNER_SAME_WAY, True, False),
+            (SQUARE_OUTER + SQUARE_INNER_OPPOSITE, True, True),
+        )
+        for data, evenodd_hole, nonzero_hole in cases:
+            polygons = parse_path(data)
+            for evenodd, hole in ((True, evenodd_hole), (False, nonzero_hole)):
+                canvas = Canvas(20, 20)
+                canvas.paint(polygons, (255, 0, 0), 1.0, 0.0, 0.0, evenodd=evenodd)
+                self.assertEqual(_alpha_at(canvas, 10, 10), 0 if hole else 255, (data, evenodd))
+                self.assertEqual(_alpha_at(canvas, 2, 10), 255, "the ring is painted")
+
+    def test_the_fill_rule_attribute_reaches_the_layer_and_defaults_to_nonzero(self) -> None:
+        def layer(attribute: str) -> bool:
+            svg = (
+                '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">'
+                f'<path id="a" d="{SQUARE_OUTER}" fill="#112233"{attribute}/></svg>'
+            )
+            return parse_svg(svg).layers[0].evenodd
+
+        self.assertFalse(layer(""))
+        self.assertFalse(layer(' fill-rule="nonzero"'))
+        self.assertTrue(layer(' fill-rule="evenodd"'))
+        with self.assertRaises(SvgError):
+            layer(' fill-rule="inherit"')
+
+    def test_the_committed_marks_render_the_same_under_either_rule(self) -> None:
+        # Each committed path is a single outline, so honouring the declared (default nonzero)
+        # rule must not move a pixel of the approved artwork.
+        for source in (STUBE_SOURCE, PHOTOS_SOURCE):
+            mark = parse_svg((REPOSITORY / source).read_text(encoding="utf-8"))
+            for layer in mark.layers:
+                nonzero, evenodd = Canvas(64, 64), Canvas(64, 64)
+                nonzero.paint(layer.polygons, layer.fill, 1.0, 0.0, 0.0)
+                evenodd.paint(layer.polygons, layer.fill, 1.0, 0.0, 0.0, evenodd=True)
+                self.assertEqual(nonzero.rows, evenodd.rows, f"{source} {layer.ident}")
+
+    def test_a_png_with_an_unsupported_ihdr_method_is_rejected_before_decoding(self) -> None:
+        canvas = Canvas(2, 2)
+        canvas.fill((1, 2, 3))
+        good = canvas.to_rgba().encode()
+        self.assertEqual(decode_png(good).width, 2)
+        # IHDR body starts at byte 16: width, height, depth, colour type, then the three methods.
+        for name, offset in (("compression", 26), ("filter", 27), ("interlace", 28)):
+            bad = bytearray(good)
+            bad[offset] = 1
+            with self.assertRaisesRegex(ValueError, "compression, filter or interlace", msg=name):
+                decode_png(bytes(bad))
