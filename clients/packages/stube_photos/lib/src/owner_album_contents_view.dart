@@ -511,7 +511,7 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
       !_previewDeniedAssets.containsKey(asset.id) &&
       !_deniedBeforePageRequest.containsKey(asset.id);
 
-  PhotosTimelineBucketItem? _neighbor(int step) {
+  PhotosTimelineBucketItem? _targetPhoto(int step, {required bool edge}) {
     final current = _previewAsset;
     if (current == null ||
         _previewImage == null ||
@@ -523,21 +523,28 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
     }
     final index = _assets.indexWhere((item) => item.id == current.id);
     if (index < 0) return null;
+    if (edge) {
+      final start = step < 0 ? 0 : _assets.length - 1;
+      for (var i = start; i != index; i -= step) {
+        if (_eligible(_assets[i])) return _assets[i];
+      }
+      return null;
+    }
     for (var i = index + step; i >= 0 && i < _assets.length; i += step) {
       if (_eligible(_assets[i])) return _assets[i];
     }
     return null;
   }
 
-  VoidCallback? _stepAction(int step) {
-    final target = _neighbor(step);
+  VoidCallback? _stepAction(int step, {bool edge = false}) {
+    final target = _targetPhoto(step, edge: edge);
     if (target == null) return null;
     final generation = _previewGeneration;
     return () {
       if (!mounted ||
           generation != _previewGeneration ||
           !widget.isSessionActive(widget.session) ||
-          !identical(target, _neighbor(step))) {
+          !identical(target, _targetPhoto(step, edge: edge))) {
         return;
       }
       unawaited(_evictImage(_previewImage!));
@@ -965,6 +972,14 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
               const SingleActivator(LogicalKeyboardKey.escape): _escapePreview,
               const SingleActivator(LogicalKeyboardKey.arrowLeft): ?previous,
               const SingleActivator(LogicalKeyboardKey.arrowRight): ?next,
+              const SingleActivator(LogicalKeyboardKey.home): ?_stepAction(
+                -1,
+                edge: true,
+              ),
+              const SingleActivator(LogicalKeyboardKey.end): ?_stepAction(
+                1,
+                edge: true,
+              ),
             },
             child: Focus(
               focusNode: _previewFocus,
