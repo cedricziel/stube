@@ -19,6 +19,7 @@ class OwnerAlbumContentsView extends StatefulWidget {
     required this.retryDeadline,
     required this.onRetryAfter,
     required this.onBack,
+    this.focusBackOnOpen = false,
     this.onMembershipChanged,
     this.now,
     super.key,
@@ -47,6 +48,9 @@ class OwnerAlbumContentsView extends StatefulWidget {
 
   /// Returns to the owner list.
   final VoidCallback onBack;
+
+  /// Carry keyboard focus from the album list into its contents.
+  final bool focusBackOnOpen;
 
   /// Requests fresh counts and permissions when the member returns.
   final VoidCallback? onMembershipChanged;
@@ -117,6 +121,7 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
   @override
   void initState() {
     super.initState();
+    if (widget.focusBackOnOpen) _albumsBack.requestFocus();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       if (_remaining != null) {
@@ -883,7 +888,12 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
         Visibility(
           visible: previewAsset == null && !_previewUnavailable,
           maintainState: true,
-          child: _buildContents(context),
+          child: CallbackShortcuts(
+            bindings: {
+              const SingleActivator(LogicalKeyboardKey.escape): widget.onBack,
+            },
+            child: _buildContents(context),
+          ),
         ),
         if (previewAsset != null || _previewUnavailable)
           CallbackShortcuts(
