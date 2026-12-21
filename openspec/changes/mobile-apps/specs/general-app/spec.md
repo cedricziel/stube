@@ -516,7 +516,13 @@ On iOS, General SHALL accept `dev.stube.general:/open?url=<percent-encoded web U
 
 ### Requirement: A tapped HTTPS link for the signed-in server opens in the app on iOS
 
-On iOS, in a build associated with the signed-in server's own domain, General SHALL open a tapped `https://<host>/app/…` link in Files when the active account's server, household manifest and lookup confirm it, as a pasted link is opened, and SHALL hand every other `/app/…` link to the platform browser unchanged. The link SHALL never be fetched, followed, logged or turned into a Flutter route, and SHALL share nothing with the sign-in callback, which is handled first.
+For iOS builds associated with the server’s domain, Hub SHALL select an enabled tab for its exact Modules address, open Files objects only after the same origin, manifest and lookup checks as pasted links, and hand unsupported `/app/…` links to the browser unchanged. Hub SHALL never fetch, follow, log or use the link as a Flutter route. The separate sign-in callback SHALL take priority.
+
+#### Scenario: Tap an app address
+
+- **WHEN** iOS delivers an exact Modules address on the signed-in server for an enabled tab in this household
+- **THEN** Hub SHALL wait for the module list, close Settings screens and select the tab without replacing its mounted page or resolving a Files object
+- **AND** a browser tab SHALL wait for confirmation and suppress a returned link for ten seconds after launch
 
 #### Scenario: Tap while the app is closed
 

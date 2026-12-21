@@ -273,7 +273,8 @@ The widget tests cover the shell with a fake server (`scheme_link_test.dart`, gr
 - [ ] **Association** — after install, `curl https://<your server>/.well-known/apple-app-site-association` lists `/app/*` and the callback path under Hub's entry. In Notes, a pasted `https://<your server>/app/files/folder/<id>` shows the Hub banner or opens Hub when tapped.
 - [ ] **Cold tap** — force-quit Hub, tap that link in Notes: Hub starts and shows the folder in the Files tab, once.
 - [ ] **Warm tap** — with Hub on **Settings → Modules**, tap it again from Notes: Settings closes and Files shows the folder. Repeat with Hub in the background.
-- [ ] **Unsupported page** — tap `https://<your server>/app/photos` (or Files trash): the page opens in Safari on that server and does not return to Hub. Note whether iOS shows the Hub banner on that page.
+- [ ] **App address** — tap the Photos address copied from Modules in Notes, cold and from Settings. Check that Photos opens in Hub. Confirm a browser tab waits for **Open in browser** and a returned link does not reopen it.
+- [ ] **Unsupported page** — tap `https://<your server>/app/photos/albums` (or Files trash): the page opens in Safari on that server and does not return to Hub. Note whether iOS shows the Hub banner on that page.
 - [ ] **No loop** — repeat the tap three times quickly: Safari opens each time and Hub never takes the link back.
 - [ ] **Another server** — a `/app/…` link on a second associated domain opens Safari on that domain and moves nothing in Files.
 - [ ] **Denied** — a link to a folder in another household, or with Files turned off: Hub shows a notice, Files stays, Safari does not open.

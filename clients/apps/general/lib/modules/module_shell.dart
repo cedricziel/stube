@@ -416,6 +416,18 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
       widget.nativeModules.containsKey(id) &&
       _nativeMounts[id]?.phase != NativeMountPhase.browser;
 
+  Future<bool> _openModuleInBrowser(Uri url) {
+    // iOS may hand an associated app address straight back to this shell.
+    widget.incomingLinks?.browsed(url.toString());
+    return widget.openInBrowser(url);
+  }
+
+  bool _selectIncomingTab(ModuleItem module) {
+    if (!_selectTab(module)) return false;
+    _closeModules();
+    return true;
+  }
+
   bool _selectTab(ModuleItem module) {
     if (moduleDestination(module) == null) return false;
     setState(() => _open = module.id);
@@ -475,7 +487,7 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
                             }
                             if (_selectTab(module)) navigator.pop();
                           },
-                    openInBrowser: widget.openInBrowser,
+                    openInBrowser: _openModuleInBrowser,
                   ),
           );
         },
@@ -603,9 +615,7 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
       } else if (web == null) {
         message = privateLinkRefusedMessage;
       } else if (_appForAddress(web) case final module?) {
-        if (current() && _selectTab(module)) {
-          _closeModules();
-        } else {
+        if (current() && !_selectIncomingTab(module)) {
           message = 'That app has no tab in Hub. Check Settings → Modules.';
         }
       } else if (widget.loadHostPage == null) {
@@ -637,11 +647,8 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
     }
   }
 
-  /// Opens the `https://<host>/app/…` link that iOS handed over for an associated domain (task
-  /// 26.1f): in Files when it is a Files link of this account's server and the checks agree,
-  /// otherwise in the platform browser as it is, for a route Hub does not handle. A refusal that
-  /// is about this person's access or the server's state is told, never sent on. Returns the
-  /// words to show, or null.
+  /// Selects an exact app tab or opens a verified Files object. Unsupported
+  /// pages go to the browser. Access and server errors stay in Hub.
   Future<String?> _openUniversalLink(
     IncomingLinks links,
     String link,
@@ -649,6 +656,9 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
   ) async {
     final url = UniversalLink.parse(link);
     if (url == null) return privateLinkRefusedMessage;
+
+    final module = _appForAddress(link);
+    if (module != null && current() && _selectIncomingTab(module)) return null;
 
     Future<String?> inBrowser() async {
       if (!current()) return null;
@@ -1204,7 +1214,7 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
                         module: byId[module.id]!,
                         serverName: widget.session.server.info.name,
                         serverOrigin: widget.session.server.origin,
-                        openInBrowser: widget.openInBrowser,
+                        openInBrowser: _openModuleInBrowser,
                         onSignInAgain: widget.onSignInAgain,
                       )
               : hosted(module)
@@ -1216,7 +1226,7 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
                         module: byId[module.id]!,
                         serverName: widget.session.server.info.name,
                         serverOrigin: widget.session.server.origin,
-                        openInBrowser: widget.openInBrowser,
+                        openInBrowser: _openModuleInBrowser,
                         onSignInAgain: widget.onSignInAgain,
                       )
               : ModuleBrowserLanding(
@@ -1224,7 +1234,7 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
                   module: byId[module.id]!,
                   serverName: widget.session.server.info.name,
                   serverOrigin: widget.session.server.origin,
-                  openInBrowser: widget.openInBrowser,
+                  openInBrowser: _openModuleInBrowser,
                 ),
         ),
       StubeDestination(
