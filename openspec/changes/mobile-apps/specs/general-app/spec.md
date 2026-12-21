@@ -620,6 +620,12 @@ While the app hosts Files, Settings SHALL offer "Open a link", where the person 
 - **THEN** choosing Copy shortcut link writes the canonical address in the private scheme without opening it, checking access or making a request. Opening the shortcut still requires the usual access checks.
 - **AND** clearing the field, entering a foreign or invalid address, or receiving a refusal removes the action.
 
+#### Scenario: Send the web address behind a Files shortcut
+
+- **WHEN** a person reviews a Files shortcut or enters a Files link eligible for shortcut copying
+- **THEN** Copy address and Share address use only the canonical web address of the displayed folder or file. Neither action opens the item, grants access or asks the server about it.
+- **AND** an unreviewed shortcut, invalid or foreign link, or refused item offers neither action. A failed share can be retried without opening the link.
+
 #### Scenario: Folder link
 
 - **WHEN** the person pastes `https://home.example.org/app/files/folder/stube:files:folder:0190…` for the signed-in server and the household can see that folder

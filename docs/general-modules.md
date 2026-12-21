@@ -50,6 +50,8 @@ In **Settings → Open a link**, paste the address copied from **Modules** and c
 
 If someone sends you a link to a folder or file in your household's Files, open it in Hub instead of the browser: choose **Settings**, then **Open a link**, paste the link and choose **Open**. The link has to look like `https://<your server>/app/files/folder/…` or `…/file/…`, copied from Files on the server you are signed in to (see [Copy a link to a folder or file](#copy-a-link-to-a-folder-or-file)). Hub shows the folder or file in the **Files** tab, and Back returns to where you were in Files.
 
+On iPhone or Android, use the copy or share icon below the Files address to send the plain web link. If you pasted a shortcut, choose **Review shortcut** first. Anyone who receives the link still needs access to the item.
+
 To return to the same folder or file from a phone shortcut, choose **Copy shortcut link** below the address. Paste the result into **Open URLs** in iPhone Shortcuts or an Android shortcut tool. Hub checks access when you open the shortcut.
 
 To replace a pasted or shared address, choose **Clear link** or press **Escape** while editing the link. Paste the new address and choose **Open**.

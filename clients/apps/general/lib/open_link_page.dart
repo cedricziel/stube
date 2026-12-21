@@ -9,6 +9,7 @@ import 'package:stube_ui/stube_ui.dart';
 import 'copy_address_button.dart';
 import 'files_link.dart';
 import 'private_link.dart';
+import 'share_address_button.dart';
 
 /// Settings → Open a link (mobile-apps task 26.1a): the person pastes an app address
 /// or a Files folder or file link from their own server.
@@ -44,7 +45,7 @@ class OpenLinkPage extends StatefulWidget {
   State<OpenLinkPage> createState() => _OpenLinkPageState();
 }
 
-class _OpenLinkPageState extends State<OpenLinkPage> {
+class _OpenLinkPageState extends State<OpenLinkPage> with AddressSharing {
   // Android reserves an empty delivery for a share too large to send to Dart.
   late final bool _tooLong =
       widget.sharedText == '' || (widget.sharedText?.length ?? 0) > 2048;
@@ -74,7 +75,7 @@ class _OpenLinkPageState extends State<OpenLinkPage> {
   // Only edits come from the person. The platform already decoded the initial share.
   bool get _shortcut => _edited && PrivateLink.startsLikeWrapper(_link.text);
 
-  Widget? _copyShortcut(TargetPlatform platform) {
+  Widget? _filesActions(TargetPlatform platform) {
     if (!widget.hostsFiles ||
         _busy ||
         _error != null ||
@@ -88,9 +89,21 @@ class _OpenLinkPageState extends State<OpenLinkPage> {
         .replace(path: '/app${file.route}');
     final shortcut = PrivateLink.shortcut(address);
     if (shortcut == null) return null;
-    return CopyAddressButton.shortcut(
-      address: shortcut,
-      appName: 'Files ${file.kind}',
+    final name = 'Files ${file.kind}';
+    final web = address.toString();
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Wrap(
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            CopyAddressButton(address: web, appName: name),
+            shareAddressButton(web, appName: name),
+            CopyAddressButton.shortcut(address: shortcut, appName: name),
+          ],
+        ),
+        ?shareError(web),
+      ],
     );
   }
 
@@ -209,7 +222,7 @@ class _OpenLinkPageState extends State<OpenLinkPage> {
                 ),
               ),
             ),
-            ?_copyShortcut(Theme.of(context).platform),
+            ?_filesActions(Theme.of(context).platform),
           ],
         ),
         actions: <Widget>[
