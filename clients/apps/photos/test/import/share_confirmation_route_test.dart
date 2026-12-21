@@ -10,6 +10,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:flutter/scheduler.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:photos/import/import_queue.dart';
@@ -37,12 +38,20 @@ final class _Watch extends NavigatorObserver {
   int pops = 0;
   final List<Route<dynamic>> removed = [];
 
-  @override
-  void didPop(Route<dynamic> route, Route<dynamic>? previous) => pops++;
+  /// The scheduler's phase at every pop and removal: a route is never closed inside a build.
+  final List<SchedulerPhase> phases = [];
 
   @override
-  void didRemove(Route<dynamic> route, Route<dynamic>? previous) =>
-      removed.add(route);
+  void didPop(Route<dynamic> route, Route<dynamic>? previous) {
+    pops++;
+    phases.add(SchedulerBinding.instance.schedulerPhase);
+  }
+
+  @override
+  void didRemove(Route<dynamic> route, Route<dynamic>? previous) {
+    removed.add(route);
+    phases.add(SchedulerBinding.instance.schedulerPhase);
+  }
 }
 
 /// The routes of one test: a page under them that a stray pop would take.
@@ -53,6 +62,16 @@ final class Host {
   final watch = _Watch();
   final List<ShareRouteResult?> results = [];
   final List<ModalBottomSheetRoute<ShareRouteResult>> routes = [];
+
+  /// Runs once inside the build of a page of the app (not an ancestor of the routes it
+  /// pushes), the way a rebuild of the app's root ends a session; [rebuild] asks for it.
+  void Function()? duringBuild;
+  final ValueNotifier<int> _tick = ValueNotifier<int>(0);
+
+  Future<void> rebuild() async {
+    _tick.value++;
+    await e.tester.pump();
+  }
 
   NavigatorState get navigator => e.navigator.currentState!;
 
@@ -65,7 +84,15 @@ final class Host {
         navigatorKey: e.navigator,
         navigatorObservers: [watch],
         theme: StubeTheme.light(),
-        home: const Scaffold(body: Text('home')),
+        home: ListenableBuilder(
+          listenable: _tick,
+          builder: (_, _) {
+            final run = duringBuild;
+            duringBuild = null;
+            run?.call();
+            return const Scaffold(body: Text('home'));
+          },
+        ),
       ),
     );
     unawaited(
@@ -105,6 +132,10 @@ final class Host {
     await frames();
     return route;
   }
+
+  /// True when no route was popped or removed inside a build, layout or paint.
+  bool get neverClosedInAFrame =>
+      !watch.phases.contains(SchedulerPhase.persistentCallbacks);
 
   bool get sheetShown =>
       find.byType(ShareConfirmationSheet).evaluate().isNotEmpty;
@@ -465,6 +496,7 @@ void main() {
 
         expect(host.results, [_added]);
         expect(host.watch.pops, 1);
+        expect(host.neverClosedInAFrame, isTrue);
         expect(host.underShown, isTrue);
       });
     });
@@ -492,6 +524,193 @@ void main() {
         expect(host.underShown, isTrue);
         expect(host.deletes(), 0);
         expect(await e.rows(), 1);
+      });
+    });
+  });
+
+  group('the session ends while the framework is building', () {
+    // The decision is terminal at once (no Add can run), but no listener of it touches a route
+    // or marks a widget dirty inside a build: they hear it, and the route closes, after the frame.
+    testWidgets('closes the route after the frame, with no framework error', (
+      tester,
+    ) async {
+      await hosted(tester, (e, host) async {
+        host.duringBuild = () => unawaited(e.decision.sessionEnded());
+        await host.rebuild();
+
+        expect(tester.takeException(), isNull);
+        expect(e.decision.state, DecisionState.ended);
+        await host.frames();
+
+        expect(tester.takeException(), isNull);
+        expect(host.results, [
+          const ShareRouteResult(
+            ShareRouteOutcome.ended,
+            ShareRouteReason.accountChanged,
+          ),
+        ]);
+        expect(host.watch.pops, 1);
+        expect(host.neverClosedInAFrame, isTrue);
+        expect(host.sheetShown, isFalse);
+        expect(host.underShown, isTrue);
+      });
+    });
+
+    testWidgets('its listeners hear the end once, after the frame', (
+      tester,
+    ) async {
+      await hosted(tester, (e, host) async {
+        var heard = 0;
+        var stateWhenHeard = DecisionState.ready;
+        e.decision.addListener(() {
+          heard++;
+          stateWhenHeard = e.decision.state;
+        });
+        host.duringBuild = () {
+          unawaited(e.decision.sessionEnded());
+          expect(e.decision.state, DecisionState.ended);
+          expect(heard, 0, reason: 'nothing is told inside the build');
+        };
+        await host.rebuild();
+        await host.frames();
+
+        expect(heard, 1);
+        expect(stateWhenHeard, DecisionState.ended);
+      });
+    });
+
+    testWidgets('keeps the decision terminal at once: a tap in the same frame '
+        'sends nothing', (tester) async {
+      await hosted(tester, (e, host) async {
+        host.duringBuild = () => unawaited(e.decision.sessionEnded());
+        await host.rebuild();
+
+        expect(
+          await e.io(() => e.decision.confirm(e.privately())),
+          DecisionOutcome.closed,
+        );
+        await host.frames();
+
+        expect(e.steps, isNot(contains('adopt')));
+        expect(host.results, hasLength(1));
+        expect(tester.takeException(), isNull);
+      });
+    });
+
+    testWidgets('a failed deletion still closes the route, and says nothing '
+        'was removed', (tester) async {
+      await hosted(tester, (e, host) async {
+        e.fails.add('delete');
+        host.duringBuild = () => unawaited(e.decision.sessionEnded());
+        await host.rebuild();
+        await e.settled();
+        await host.frames();
+
+        expect(tester.takeException(), isNull);
+        expect(host.results, hasLength(1));
+        expect(host.results.single!.outcome, ShareRouteOutcome.ended);
+        expect(host.watch.pops, 1);
+        expect(host.underShown, isTrue);
+      });
+    });
+
+    testWidgets('a deletion that answers after the end changes nothing', (
+      tester,
+    ) async {
+      await hosted(tester, (e, host) async {
+        e.holds['delete'] = Completer<void>();
+        host.duringBuild = () => unawaited(e.decision.sessionEnded());
+        await host.rebuild();
+        await e.waitFor(() => e.steps.contains('delete'));
+        await host.frames();
+        expect(host.results, hasLength(1));
+
+        e.holds['delete']!.complete();
+        await e.settled();
+        await host.frames();
+
+        expect(tester.takeException(), isNull);
+        expect(host.results, hasLength(1));
+        expect(host.watch.pops, 1);
+        expect(e.decision.state, DecisionState.ended);
+      });
+    });
+
+    testWidgets('a route another route covers is removed from under it, and '
+        'the one on top is neither popped nor touched', (tester) async {
+      await hosted(tester, (e, host) async {
+        e.h.bridge.active = NativeShare(shareId: 2, itemCount: 1);
+        final other = await e.io(e.h.stage);
+        final second = e.controllerFor(other);
+        final top = await host.open(second, other);
+        expect(top.isCurrent, isTrue);
+
+        host.duringBuild = () => unawaited(e.decision.sessionEnded());
+        await host.rebuild();
+        await host.frames();
+
+        expect(tester.takeException(), isNull);
+        expect(host.results, hasLength(1));
+        expect(host.watch.removed, [host.routes.first]);
+        expect(host.watch.pops, 0);
+        expect(host.neverClosedInAFrame, isTrue);
+        expect(top.isCurrent, isTrue);
+        expect(host.sheetShown, isTrue);
+        expect(second.state, DecisionState.ready);
+      });
+    });
+
+    testWidgets('a route taken off the stack before the frame is over is left '
+        'alone and gets no second close', (tester) async {
+      await hosted(tester, (e, host) async {
+        host.duringBuild = () {
+          // First in the frame's after-callbacks, so the route is gone before the close runs.
+          WidgetsBinding.instance.addPostFrameCallback(
+            (_) => host.navigator.removeRoute(host.routes.first),
+          );
+          unawaited(e.decision.sessionEnded());
+        };
+        await host.rebuild();
+        await host.frames();
+
+        expect(tester.takeException(), isNull);
+        expect(host.results, [null]);
+        expect(host.watch.pops, 0);
+        expect(host.underShown, isTrue);
+      });
+    });
+
+    testWidgets('a host that is unmounted before the frame is over is left '
+        'alone', (tester) async {
+      await hosted(tester, (e, host) async {
+        unawaited(e.decision.sessionEnded());
+        // The whole tree goes in the frame that would have closed the route.
+        await tester.pumpWidget(const SizedBox());
+        await tester.pump();
+
+        expect(tester.takeException(), isNull);
+        expect(host.sheetShown, isFalse);
+      });
+    });
+
+    testWidgets('outside a build the route closes after one frame, without '
+        'anything else asking for it', (tester) async {
+      await hosted(tester, (e, host) async {
+        unawaited(e.decision.sessionEnded());
+        expect(e.decision.state, DecisionState.ended);
+        expect(
+          tester.binding.hasScheduledFrame,
+          isTrue,
+          reason: 'an idle app must be asked for the frame that closes it',
+        );
+
+        await tester.pump();
+
+        expect(host.watch.pops, 1);
+        await host.frames();
+        expect(host.results, hasLength(1));
+        expect(host.sheetShown, isFalse);
+        expect(tester.takeException(), isNull);
       });
     });
   });

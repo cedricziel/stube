@@ -60,6 +60,7 @@ final class ImportQueueHolder {
   StreamSubscription<List<String>>? _watch;
   bool _disposed = false;
   Future<void>? _starting;
+  bool _again = false;
 
   /// Whether there is anything to show: true only once a queue holding a batch of this binding
   /// was read, or a queue file exists that could not be read.
@@ -70,9 +71,37 @@ final class ImportQueueHolder {
 
   /// Looks for the queue once. Safe to call again: it only runs once at a time and does
   /// nothing after [dispose].
-  Future<void> start() => _starting ??= _run().whenComplete(() {
-    _starting = null;
-  });
+  Future<void> start() => _starting ??= _loop();
+
+  /// Looks again after something may have made the queue (the first confirmed share of an
+  /// account creates the file): a lookup that is still running is followed by exactly one more,
+  /// because the running one may have looked before the file existed, however many refreshes
+  /// asked. That includes a lookup whose source is open but still reading: it has offered
+  /// nothing yet, and an empty answer takes it away. An offer that is already made is left to
+  /// its live source, which follows the queue and takes the offer away by itself when the queue
+  /// closes. Never makes a queue, and does nothing after [dispose].
+  Future<void> refresh() {
+    if (_disposed || _offered.value) {
+      return _starting ?? Future<void>.value();
+    }
+    final running = _starting;
+    if (running == null) return start();
+    _again = true;
+    return running;
+  }
+
+  // The lookup is no longer "running" in the same step that decides no refresh is waiting, so a
+  // refresh is either taken by this loop or starts the next one, never lost between the two.
+  Future<void> _loop() async {
+    try {
+      do {
+        _again = false;
+        await _run();
+      } while (_again && !_disposed);
+    } finally {
+      _starting = null;
+    }
+  }
 
   Future<void> _run() async {
     if (_disposed || _live != null) return;

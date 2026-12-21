@@ -12,13 +12,20 @@ import 'account_labels.dart';
 import 'account_selection.dart';
 import 'app_storage.dart';
 import 'backup/backup_enrollment.dart';
+import 'backup/device_conditions.dart' show deviceConditionsFrom;
 import 'backup/ledger_file.dart' show openExistingBackupLedger;
+import 'backup/staging_space.dart' show freeBytesOf;
 import 'import/import_binding.dart';
 import 'import/import_composition.dart' show ImportSessionStamp;
 import 'import/import_queue_file.dart';
 import 'import/import_queue_holder.dart';
 import 'import/import_queue_screen.dart';
+import 'import/import_queue_source.dart';
+import 'import/import_session.dart';
 import 'import/imports_offer.dart';
+import 'import/share_flow.dart';
+import 'import/share_import_setup.dart';
+import 'import/share_sheet.dart' show ShareAccount, ShareIdentity;
 import 'photos_backup_onboarding.dart';
 import 'photos_backup_page.dart';
 import 'signed_in_screen.dart';
@@ -223,6 +230,7 @@ class AppRoot extends StatefulWidget {
     this.openBackupLedger,
     this.openImportQueue,
     this.importStamp,
+    this.shareImport,
     this.backupOnboarding,
     super.key,
   });
@@ -290,6 +298,11 @@ class AppRoot extends StatefulWidget {
   /// none. Without it (production) the binding is the app's own: the household of the session's
   /// live token, hidden while it is blank, signed out or revoked, with no network refresh.
   final ImportSessionStamp? Function(AccountSession session)? importStamp;
+
+  /// Arms the share intake (photos-share-import 4.2 and 4.3): the platform bridge and the
+  /// answers it needs. None in production: nothing is constructed or listened to and the app is
+  /// no share target. Arming it is its own reviewed change.
+  final ShareImportSetup? shareImport;
 
   /// What the backup onboarding flow calls (mobile-apps 17.1); none in production yet, so no
   /// signed-in person is offered it. When set, a signed-in account that has not finished or
@@ -511,6 +524,209 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
       ..ensureVisualUpdate();
   }
 
+  // ---- Share intake (photos-share-import 4.2 and 4.3), armed only by `widget.shareImport`.
+
+  ShareFlow? _shareFlow;
+  ImportSession? _shareImport;
+  AccountSession? _shareImportSession;
+  ImportSessionStamp? _shareImportBound;
+  // The import (one per session and binding) the platform was last asked for a share for; a poll
+  // made while the session had no binding consumed nothing, so it is asked again once there is one.
+  ImportSession? _polledImport;
+  Route<void>? _shareProgressRoute;
+  NavigatorState? _shareProgressNavigator;
+  QueueImportSource? _shareProgressSource;
+
+  /// The writable import of [session] while it is the shown one and holds a binding; replaced
+  /// (and the old one ended) when another session shows, none does, or the binding moved.
+  /// Nothing is made for it until a share has passed the app's eligibility.
+  ImportSession? _shareImportOf(AccountSession session) {
+    final setup = widget.shareImport;
+    if (setup == null) return null;
+    final now = _importStampOf(session);
+    final kept = _shareImport;
+    if (now != null &&
+        kept != null &&
+        identical(_shareImportSession, session) &&
+        _shareImportBound == now &&
+        !kept.isEnded) {
+      return kept;
+    }
+    _endShareImport();
+    final services = _services;
+    if (now == null || services == null) return null;
+    final record = session.record;
+    final made = ImportSession(
+      session: session,
+      durable: services.directories.durableFor(record.server, record.accountId),
+      scope: backupScopeFor(record.server, record.accountId),
+      stamp: () => _importStampOf(session),
+      bridge: setup.bridge,
+      httpClient: widget.httpClient,
+      conditions: setup.conditions ?? deviceConditionsFrom(),
+      freeSpace: setup.freeSpace ?? (dir) => freeBytesOf(dir)(),
+      onAuthenticationFailure: _authenticationFailure,
+      photosModuleOn: setup.photosModuleOn,
+      openWriter: setup.openWriter,
+      clock: setup.clock,
+      bounds: setup.bounds,
+      stopWait: setup.stopWait,
+      watchEvery: setup.watchEvery,
+      newBatchId: setup.newBatchId,
+    );
+    _shareImport = made;
+    _shareImportSession = session;
+    _shareImportBound = now;
+    return made;
+  }
+
+  /// Ends the writable import and takes its screens away.
+  void _endShareImport() {
+    final ended = _shareImport;
+    if (ended == null) return;
+    _shareImport = null;
+    _shareImportSession = null;
+    _shareImportBound = null;
+    _shareFlow?.sessionEnded(ended);
+    _retireShareProgress();
+    unawaited(ended.end());
+  }
+
+  ImportSession? _currentShareImport() {
+    final page = _page;
+    if (!mounted || page is! _SignedIn) return null;
+    return _shareImportOf(page.session);
+  }
+
+  /// Looks at the share import's binding again, outside a build, and asks the platform for a
+  /// share it holds once per sign-in and on every return to the front.
+  void _reevaluateShareImport({required bool poll}) {
+    if (widget.shareImport == null) return;
+    final page = _page;
+    if (!mounted || page is! _SignedIn) {
+      _endShareImport();
+      _polledImport = null;
+      return;
+    }
+    final import = _shareImportOf(page.session);
+    // Evaluated first, whatever [poll] says: a binding the resume brings is recorded by it, so
+    // the rebuild after does not ask for it again.
+    final first = _firstPollFor(import);
+    if (poll || first) _shareFlow?.poll();
+  }
+
+  /// Whether [import], the writable import of the shown session and binding, was not yet asked
+  /// the platform for a held share (and notes that it now is). Null (no binding) is never "first":
+  /// nothing is consumed until a session has one.
+  bool _firstPollFor(ImportSession? import) {
+    if (import == null || identical(import, _polledImport)) return false;
+    _polledImport = import;
+    return true;
+  }
+
+  ShareAccount _shareAccountOf(ImportSession import) {
+    final record = import.session.record;
+    final name = accountLabelValue(record.name);
+    final stamp = import.currentStamp;
+    return ShareAccount(
+      identity: ShareIdentity(scope: stamp.scope, household: stamp.household),
+      label: name.isEmpty ? 'Account' : name,
+      serverName: import.session.server.info.name,
+      householdName: null,
+    );
+  }
+
+  void _tellShare(String words) {
+    if (!mounted) return;
+    ScaffoldMessenger.maybeOf(context)
+        ?.showSnackBar(SnackBar(content: Text(words)));
+  }
+
+  void _retireShareProgress() {
+    final route = _shareProgressRoute;
+    final navigator = _shareProgressNavigator;
+    final source = _shareProgressSource;
+    _shareProgressRoute = null;
+    _shareProgressNavigator = null;
+    _shareProgressSource = null;
+    if (route == null) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (navigator != null && navigator.mounted && route.isActive) {
+        navigator.removeRoute(route);
+      }
+      unawaited(source?.close());
+    });
+  }
+
+  /// Shows the progress of the share just added: the live queue of the import, with its engine.
+  void _showShareProgress(ImportSession import) {
+    final queue = import.queue;
+    final composition = import.composition;
+    final stamp = import.stampNow;
+    if (!mounted || queue == null || composition == null || stamp == null) {
+      return;
+    }
+    _retireShareProgress();
+    final source = QueueImportSource(
+      queue: queue,
+      stamp: stamp,
+      engine: composition.engine,
+      current: () => import.currentStamp,
+    );
+    final navigator = Navigator.of(context);
+    late final Route<void> route;
+    route = MaterialPageRoute<void>(
+      settings: const RouteSettings(name: 'photos.share-progress'),
+      builder: (_) => ImportQueueScreen(source: source),
+    );
+    _shareProgressRoute = route;
+    _shareProgressNavigator = navigator;
+    _shareProgressSource = source;
+    unawaited(
+      navigator.push<void>(route).whenComplete(() {
+        if (!identical(_shareProgressRoute, route)) return;
+        _shareProgressRoute = null;
+        _shareProgressNavigator = null;
+        _shareProgressSource = null;
+        unawaited(source.close());
+        // The first confirmed share made the account's queue file: look for it again now that the
+        // person is back, even if the lookup the screen started is still running.
+        _refreshImports(import.session);
+      }),
+    );
+  }
+
+  /// Asks the Imports holder of [session] to look for the queue again (it never makes one).
+  void _refreshImports(AccountSession session) {
+    if (!mounted) return;
+    final holder = _importsOf(session);
+    if (holder != null) unawaited(holder.refresh());
+  }
+
+  /// The source of the Imports screen over the writable import of [session] while that import is
+  /// live and bound as the holder is, so a running batch has its own Cancel and Resume through
+  /// the engine that runs it; null when there is none, and the screen shows the read-only view.
+  /// It never makes an import: only one a share already made is used.
+  QueueImportSource? _liveImportSource(AccountSession session) {
+    final import = _shareImport;
+    if (import == null ||
+        import.isEnded ||
+        !identical(_shareImportSession, session) ||
+        _shareImportBound != _importsBound) {
+      return null;
+    }
+    final queue = import.queue;
+    final composition = import.composition;
+    final stamp = import.stampNow;
+    if (queue == null || composition == null || stamp == null) return null;
+    return QueueImportSource(
+      queue: queue,
+      stamp: stamp,
+      engine: composition.engine,
+      current: () => import.currentStamp,
+    );
+  }
+
   /// The Search scope of [session], replaced when another session shows or none does.
   _SearchScope? _searchScopeOf(AccountSession session) {
     final kept = _searchScope;
@@ -548,6 +764,19 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    final setup = widget.shareImport;
+    if (setup != null) {
+      _shareFlow = ShareFlow(
+        bridge: setup.bridge,
+        host: ShareFlowHost(
+          session: _currentShareImport,
+          context: () => mounted ? context : null,
+          accountOf: _shareAccountOf,
+          tell: _tellShare,
+          showProgress: _showShareProgress,
+        ),
+      );
+    }
     unawaited(_start());
   }
 
@@ -559,6 +788,9 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
     _services?.discovery.unbind(reason: DiscoveryUnbind.signOut);
     _searchScope?.dispose();
     _searchScope = null;
+    _shareFlow?.dispose();
+    _shareFlow = null;
+    _endShareImport();
     _retireImportsRoute();
     unawaited(_imports?.dispose());
     _imports = null;
@@ -575,6 +807,7 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
       _reevaluateImports();
+      _reevaluateShareImport(poll: true);
       unawaited(_foregroundReturn());
     }
   }
@@ -2190,12 +2423,14 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
     final holder = _importsOf(session);
     if (holder == null || !holder.offered.value) return;
     final navigator = Navigator.of(context);
+    final live = _liveImportSource(session);
     late final Route<void> route;
     route = MaterialPageRoute<void>(
       settings: const RouteSettings(name: 'photos.imports'),
       builder: (_) => ValueListenableBuilder<ImportQueueSource?>(
         valueListenable: holder.source,
-        builder: (_, source, _) => ImportQueueScreen(source: source),
+        builder: (_, source, _) =>
+            ImportQueueScreen(source: source == null ? null : live ?? source),
       ),
     );
     void watch() {
@@ -2209,6 +2444,7 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
     holder.offered.addListener(watch);
     unawaited(
       navigator.push<void>(route).whenComplete(() {
+        unawaited(live?.close());
         if (!identical(_importsRoute, route)) return;
         holder.offered.removeListener(watch);
         _importsRoute = null;
@@ -2679,7 +2915,13 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
     if (page is! _SignedIn) {
       _dropSearchScope();
       _dropImports();
+      _endShareImport();
+      _polledImport = null;
     } else {
+      if (widget.shareImport != null &&
+          _firstPollFor(_shareImportOf(page.session))) {
+        WidgetsBinding.instance.addPostFrameCallback((_) => _shareFlow?.poll());
+      }
       // Looks for the account's queue file once its screen shows, so the entry is there, or
       // not, by the time the menu opens.
       _importsOf(page.session);

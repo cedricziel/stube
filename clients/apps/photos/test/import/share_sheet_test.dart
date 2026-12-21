@@ -89,6 +89,7 @@ void main() {
     List<ShareAccount> accounts = const [_anna],
     List<ShareItem>? items,
     List<String> leftOut = const [],
+    int overCap = 0,
     bool networkAllowed = true,
     FutureOr<void> Function()? onDismiss,
     ShareIdentity? initial,
@@ -104,6 +105,7 @@ void main() {
         albumsFor: (account) => albums[account.identity]!,
         items: items ?? [_item('a.jpg'), _item('b.jpg'), _item('c.mp4')],
         leftOut: leftOut,
+        overCap: overCap,
         networkAllowed: networkAllowed,
         initial: initial,
         busy: busy,
@@ -149,10 +151,29 @@ void main() {
       expect(find.text('Anna'), findsOneWidget);
       expect(find.textContaining('photos.example'), findsOneWidget);
       expect(find.textContaining('Home'), findsOneWidget);
+      expect(find.text('photos.example · Household Home'), findsOneWidget);
       final named = tester.getBottomLeft(find.text('Anna')).dy;
       expect(named, lessThan(tester.getTopLeft(confirm).dy));
       expect(find.byType(StubeSheet), findsOneWidget);
       expect(find.byType(StubeProgressRow), findsNWidgets(3));
+    });
+
+    testWidgets('sheet_without_a_household_name_says_current_household', (
+      tester,
+    ) async {
+      const unnamed = ShareAccount(
+        identity: ShareIdentity(
+          scope: AccountScope(server: 'https://s1.example', account: 'anna'),
+          household: 'h1',
+        ),
+        label: 'Anna',
+        serverName: 'photos.example',
+        householdName: null,
+      );
+      await show(tester, sheet(accounts: const [unnamed]));
+
+      expect(find.text('photos.example · Current household'), findsOneWidget);
+      expect(find.textContaining('Household Current'), findsNothing);
     });
 
     testWidgets('second_account_selects_its_own_album_list', (tester) async {
@@ -234,6 +255,66 @@ void main() {
         expect(result.destination.albumId, 'a-trip');
         expect(result.ack!.albumId, 'a-trip');
         expect(result.ack!.at, DateTime.utc(2026, 3, 1, 12));
+      },
+    );
+
+    testWidgets('items_over_the_cap_are_counted_before_add_in_singular', (
+      tester,
+    ) async {
+      await show(tester, sheet(items: [_item('a.jpg')], overCap: 1));
+
+      expect(
+        find.text(
+          '1 more item is over the limit for one share and was left out.',
+        ),
+        findsOneWidget,
+      );
+      expect(enabled(tester, confirm), isTrue);
+    });
+
+    testWidgets('items_over_the_cap_are_counted_before_add_in_plural', (
+      tester,
+    ) async {
+      await show(tester, sheet(items: [_item('a.jpg')], overCap: 7));
+
+      expect(
+        find.text(
+          '7 more items are over the limit for one share and were left out.',
+        ),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('no_items_over_the_cap_shows_no_notice', (tester) async {
+      await show(tester, sheet(items: [_item('a.jpg')]));
+
+      expect(find.textContaining('over the limit'), findsNothing);
+    });
+
+    testWidgets(
+      'the_cap_count_and_the_unsupported_names_are_separate_notices',
+      (tester) async {
+        await show(
+          tester,
+          sheet(
+            items: [_item('a.jpg')],
+            leftOut: const ['notes.txt'],
+            overCap: 2,
+          ),
+        );
+
+        expect(
+          find.text(
+            '1 item is not a photo or video and was left out: notes.txt',
+          ),
+          findsOneWidget,
+        );
+        expect(
+          find.text(
+            '2 more items are over the limit for one share and were left out.',
+          ),
+          findsOneWidget,
+        );
       },
     );
 

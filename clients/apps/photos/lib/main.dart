@@ -11,6 +11,7 @@ import 'app_storage.dart';
 import 'backup/backup_enrollment.dart' show OpenBackupLedger;
 import 'import/import_composition.dart' show ImportSessionStamp;
 import 'import/import_queue_file.dart' show OpenImportQueue;
+import 'import/share_import_setup.dart' show ShareImportSetup;
 import 'photos_backup_onboarding.dart' show PhotosBackupOnboardingPorts;
 import 'photos_browser_authenticator.dart';
 
@@ -46,6 +47,7 @@ class StubeApp extends StatefulWidget {
     this.openBackupLedger,
     this.openImportQueue,
     this.importStamp,
+    this.shareImport,
     this.backupOnboarding,
     this.themeMode = ThemeMode.system,
     this.navigatorObservers = const <NavigatorObserver>[],
@@ -112,6 +114,10 @@ class StubeApp extends StatefulWidget {
   /// session's live token (`ImportBinding`).
   final ImportSessionStamp? Function(AccountSession session)? importStamp;
 
+  /// Arms the share intake; none (production) means nothing is constructed or listened to and
+  /// the app is no share target.
+  final ShareImportSetup? shareImport;
+
   /// What the backup onboarding flow calls; none means the flow is not offered (production until
   /// device registration and the first run exist).
   final PhotosBackupOnboardingPorts? backupOnboarding;
@@ -168,6 +174,7 @@ class _StubeAppState extends State<StubeApp> {
         openBackupLedger: widget.openBackupLedger,
         openImportQueue: widget.openImportQueue,
         importStamp: widget.importStamp,
+        shareImport: widget.shareImport,
         backupOnboarding: widget.backupOnboarding,
       ),
     );

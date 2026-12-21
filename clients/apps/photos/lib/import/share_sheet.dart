@@ -38,7 +38,7 @@ final class ShareIdentity {
 /// change it.
 final class ShareAccount {
   /// The account [identity], shown as [label] on the server named [serverName], in the
-  /// household named [householdName].
+  /// household named [householdName] (or in the current household, when none has a name).
   const ShareAccount({
     required this.identity,
     required this.label,
@@ -55,8 +55,9 @@ final class ShareAccount {
   /// The server's name.
   final String serverName;
 
-  /// The household's name.
-  final String householdName;
+  /// The household's name; null when the app has none to show (the sheet then says "Current
+  /// household"; the household is the session's own either way).
+  final String? householdName;
 }
 
 /// One staged item of the share and how much of it is copied.
@@ -156,6 +157,7 @@ class ShareConfirmationSheet extends StatefulWidget {
     required this.onConfirm,
     required this.onDismiss,
     this.leftOut = const [],
+    this.overCap = 0,
     this.busy = false,
     this.problem,
     this.initial,
@@ -174,6 +176,10 @@ class ShareConfirmationSheet extends StatefulWidget {
 
   /// The names of the shared items that are not a photo or a video.
   final List<String> leftOut;
+
+  /// How many items past the cap of one share were not staged (the first items were); zero
+  /// shows nothing. Apart from [leftOut], which names unsupported media.
+  final int overCap;
 
   /// Whether the current network may carry the upload (D10); false offers the opt-in.
   final bool networkAllowed;
@@ -402,7 +408,11 @@ class _ShareConfirmationSheetState extends State<ShareConfirmationSheet> {
           ListTile(
             key: ValueKey(a.identity),
             title: Text(a.label),
-            subtitle: Text('${a.serverName} · Household ${a.householdName}'),
+            subtitle: Text(
+              a.householdName == null
+                  ? '${a.serverName} · Current household'
+                  : '${a.serverName} · Household ${a.householdName}',
+            ),
             selected: widget.accounts.length > 1 && a.identity == selected,
             onTap: a.identity == selected
                 ? null
@@ -425,7 +435,19 @@ class _ShareConfirmationSheetState extends State<ShareConfirmationSheet> {
         padding: EdgeInsets.all(tokens.space4),
         child: StubeMessageBlock.info(message: _leftOutText),
       ),
+    if (widget.overCap > 0)
+      Padding(
+        padding: EdgeInsets.all(tokens.space4),
+        child: StubeMessageBlock.info(message: _overCapText),
+      ),
   ];
+
+  String get _overCapText {
+    final n = widget.overCap;
+    return n == 1
+        ? '1 more item is over the limit for one share and was left out.'
+        : '$n more items are over the limit for one share and were left out.';
+  }
 
   String get _leftOutText {
     final n = widget.leftOut.length;

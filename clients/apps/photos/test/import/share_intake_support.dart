@@ -69,6 +69,12 @@ final class FakeBridge implements ShareIntakeBridge {
   onCopy;
   Future<void> Function()? onDescribe;
 
+  /// Runs inside `activeShare` before it answers (a test holds the answer there).
+  Future<void> Function()? onActiveShare;
+
+  /// Runs inside `finish` (a test moves the session here, after staging is done).
+  Future<void> Function()? onFinish;
+
   /// Runs inside `markEligible` before it answers; may throw.
   Future<void> Function()? onMarkEligible;
   final StreamController<ShareEvent> controller = StreamController.broadcast();
@@ -85,7 +91,9 @@ final class FakeBridge implements ShareIntakeBridge {
   @override
   Future<NativeShare?> activeShare() async {
     log.add('activeShare');
-    return active;
+    final answer = active;
+    await onActiveShare?.call();
+    return answer;
   }
 
   @override
@@ -147,6 +155,7 @@ final class FakeBridge implements ShareIntakeBridge {
   @override
   Future<void> finish(int shareId) async {
     log.add('finish');
+    await onFinish?.call();
     eligible = false;
     active = waiting.isEmpty ? null : waiting.removeAt(0);
   }

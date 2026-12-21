@@ -1,0 +1,339 @@
+import 'dart:async';
+
+import 'package:flutter/widgets.dart';
+
+import '../backup/backup_policy.dart' show networkWait;
+import 'import_composition.dart' show ImportComposition, ImportSessionStamp;
+import 'import_session.dart';
+import 'share_confirmation_route.dart';
+import 'share_decision.dart';
+import 'share_eligibility.dart';
+import 'share_intake.dart';
+import 'share_sheet.dart';
+
+/// What the share flow asks of the app around it.
+final class ShareFlowHost {
+  /// The pieces the flow cannot own: the live import of the shown session, the
+  /// context to push routes from, how the sheet names the account, and where
+  /// the person is told something or taken to the progress.
+  const ShareFlowHost({
+    required this.session,
+    required this.context,
+    required this.accountOf,
+    required this.tell,
+    required this.showProgress,
+  });
+
+  /// The import of the session that is shown now, or null when none is signed
+  /// in (or its binding is gone). Asked at every step, never kept.
+  final ImportSession? Function() session;
+
+  /// A context under the app's navigator, or null while there is none.
+  final BuildContext? Function() context;
+
+  /// How the confirmation sheet names the account of [session].
+  final ShareAccount Function(ImportSession session) accountOf;
+
+  /// Tells the person [words]: reasons and counts only, never a name, a path or
+  /// an error text.
+  final void Function(String words) tell;
+
+  /// Takes the person to the progress of the share just added to [session].
+  final void Function(ImportSession session) showProgress;
+}
+
+/// What the person is told when taking a share failed unexpectedly. Before Add nothing was sent;
+/// after it something may have been queued and stays visible in Imports, so nothing is promised.
+String shareFailureWords({required bool confirmed}) => confirmed
+    ? 'Adding the shared items could not be completed. What was queued stays in Imports.'
+    : 'That share could not be added. Nothing was sent.';
+
+/// Takes the shares the platform holds through the whole way to the engine
+/// (photos-share-import 4.2 and 4.3), for the signed-in session the app shows:
+/// the eligibility gate, bounded staging, the confirmation route, the decision.
+///
+/// One share at a time: a share that arrives while another is handled is taken
+/// after it, from what the platform holds then, never from what the event said.
+///
+/// **Nothing is done for a share before the app says it is eligible.** The
+/// session's own reading (module on, an account bound to a household) is asked
+/// before the import is even opened: a share that is refused there creates no
+/// queue file, no staging folder and no request, and the platform is told only
+/// to finish it, which opens none of its URIs. The gate of the composition then
+/// asks again before the platform may open anything and again after, and only
+/// the active session's account is ever offered or staged for.
+///
+/// The confirmation route is the one the person decides in: Add confirms and
+/// hands the batch to the engine, Cancel deletes the unconfirmed copies, and a
+/// session that ends under an open sheet dismisses it. Nothing is sent before
+/// Add.
+///
+/// The flow is not armed unless the app is given a bridge: the shipped app has
+/// none, so nothing here runs and nothing advertises the app as a share target.
+final class ShareFlow {
+  /// A flow over [bridge], asking [host] for what the app knows.
+  ShareFlow({required this.bridge, required this.host}) {
+    _events = bridge.events.listen(_onEvent, onError: (Object _) {});
+  }
+
+  /// The platform.
+  final ShareIntakeBridge bridge;
+
+  /// The app around it.
+  final ShareFlowHost host;
+
+  late final StreamSubscription<ShareEvent> _events;
+  bool _busy = false;
+  bool _again = false;
+  bool _disposed = false;
+  bool _delegated = false;
+  ShareDecision? _decision;
+  ImportSession? _deciding;
+
+  /// Whether a share is being handled.
+  bool get busy => _busy;
+
+  /// Asks the platform for the share it holds and takes it: at start and when
+  /// the app returns to the front, since a share that arrived while the app
+  /// was away is held, not announced.
+  void poll() => _run();
+
+  /// The session [ended]: a sheet open for it is dismissed, so no decision is
+  /// taken for an account that is not shown any more.
+  void sessionEnded(ImportSession ended) {
+    if (!identical(_deciding, ended)) return;
+    final decision = _decision;
+    if (decision != null) unawaited(decision.sessionEnded());
+  }
+
+  /// Stops listening. A sheet that is open is dismissed.
+  void dispose() {
+    if (_disposed) return;
+    _disposed = true;
+    unawaited(_events.cancel());
+    final decision = _decision;
+    if (decision != null) unawaited(decision.sessionEnded());
+  }
+
+  void _onEvent(ShareEvent event) {
+    switch (event) {
+      case ShareArrived():
+        _run();
+      case ShareNotHeld():
+        host.tell(
+          'Stube could not take that share. Try sharing fewer items at once.',
+        );
+      case CopyProgress():
+        break;
+    }
+  }
+
+  void _run() {
+    if (_disposed) return;
+    if (_busy) {
+      _again = true;
+      return;
+    }
+    _busy = true;
+    unawaited(
+      _take().whenComplete(() {
+        _busy = false;
+        _decision = null;
+        _deciding = null;
+        if (_again && !_disposed) {
+          _again = false;
+          _run();
+        }
+      }),
+    );
+  }
+
+  // The session and binding a share is taken for are pinned before the first await and looked at
+  // again after every one: an answer that comes late belongs to what was asked, so it is never
+  // taken for whatever account is shown by then.
+  //
+  // No session yet (the app is still restoring its accounts, or none is signed in) means the share
+  // is not asked for at all: it stays held by the platform, and the poll that follows a sign-in
+  // takes it for the account that shows then.
+  Future<void> _take() async {
+    final session = host.session();
+    final pinned = session?.stampNow;
+    if (session == null || pinned == null) return;
+    NativeShare? share;
+    try {
+      share = await bridge.activeShare();
+    } on Object {
+      return;
+    }
+    if (share == null || _disposed) return;
+    final held = share;
+    _delegated = false;
+    try {
+      await _handle(held, session, pinned);
+    } on Object {
+      // The intake ends the share on the platform itself once it has it.
+      if (!_delegated) await _finish(held);
+      host.tell(
+        shareFailureWords(confirmed: _decision?.state == DecisionState.added),
+      );
+    }
+  }
+
+  bool _holds(ImportSession session, ImportSessionStamp pinned) =>
+      !_disposed &&
+      !session.isEnded &&
+      identical(host.session(), session) &&
+      session.stampNow == pinned;
+
+  Future<void> _moved(NativeShare share) =>
+      _refuse(share, _words(Ineligible.generationChanged));
+
+  Future<void> _finish(NativeShare share) async {
+    try {
+      await bridge.finish(share.shareId);
+    } on Object {
+      // The platform drops it with the process at the latest.
+    }
+  }
+
+  Future<void> _refuse(NativeShare share, String words) async {
+    host.tell(words);
+    await _finish(share);
+  }
+
+  Future<void> _handle(
+    NativeShare share,
+    ImportSession? session,
+    ImportSessionStamp? pinned,
+  ) async {
+    if (session == null || pinned == null) return _moved(share);
+    if (!_holds(session, pinned)) return _moved(share);
+    // The app's own answer first: nothing is created for a share it refuses.
+    final before = judge(await session.read());
+    if (!_holds(session, pinned)) return _moved(share);
+    if (before is NotEligible) {
+      return _refuse(share, _words(before.reason));
+    }
+    final composition = await session.open();
+    if (!_holds(session, pinned)) return _moved(share);
+    if (composition == null) {
+      return _refuse(
+        share,
+        'Photos is not ready to add shared items. Nothing was sent.',
+      );
+    }
+    final eligibility = await composition.intake.check();
+    if (!_holds(session, pinned)) return _moved(share);
+    if (eligibility is! Eligible) {
+      return _refuse(share, _words((eligibility as NotEligible).reason));
+    }
+    final account = [
+      for (final a in eligibility.accounts)
+        if (a.scope == pinned.scope && a.household == pinned.household) a,
+    ];
+    if (account.length != 1 ||
+        eligibility.generation != pinned.tokenGeneration) {
+      return _moved(share);
+    }
+    // From here the intake finishes the share on the platform, whatever
+    // happens.
+    _delegated = true;
+    final StageOutcome outcome;
+    try {
+      outcome = await composition.intake.stage(
+        share,
+        account.single,
+        eligibility.generation,
+      );
+    } on Object {
+      // The intake ended the share on the platform itself.
+      host.tell(_words(Ineligible.unavailable));
+      return;
+    }
+    switch (outcome) {
+      case StageRefused(:final reason):
+        host.tell(_words(reason));
+      case StageFull():
+        host.tell(
+          'Earlier shared items are still waiting. Add or cancel them first.',
+        );
+      case Staged(:final share):
+        await _decide(session, pinned, composition, share);
+    }
+  }
+
+  Future<void> _decide(
+    ImportSession session,
+    ImportSessionStamp pinned,
+    ImportComposition composition,
+    StagedShare staged,
+  ) async {
+    final decision = ShareDecision(share: staged, engine: composition.engine);
+    if (staged.result.staged.isEmpty) {
+      await decision.dismiss();
+      host.tell('None of the shared items could be added. Nothing was sent.');
+      return;
+    }
+    final context = host.context();
+    // Staging took time: the share is shown only to the session it was staged for.
+    if (context == null || !context.mounted || !_holds(session, pinned)) {
+      await decision.dismiss();
+      host.tell(_words(Ineligible.generationChanged));
+      return;
+    }
+    _decision = decision;
+    _deciding = session;
+    final now = session.conditionsNow;
+    final shown = host.accountOf(session);
+    final route = shareConfirmationRoute(
+      context: context,
+      decision: decision,
+      accounts: [shown],
+      albumsFor: (_) => session.albums(),
+      items: [
+        for (final item in staged.result.staged)
+          ShareItem(
+            id: item.id,
+            name: item.displayName,
+            size: item.size,
+            copied: item.size,
+          ),
+      ],
+      overCap: staged.result.leftOut,
+      networkAllowed:
+          now != null &&
+          networkWait(now.network, cellularAllowed: false) == null,
+      initial: shown.identity,
+    );
+    final result = await Navigator.of(context).push<ShareRouteResult>(route);
+    if (result == null) return;
+    switch (result.outcome) {
+      case ShareRouteOutcome.added:
+        if (!session.isEnded) host.showProgress(session);
+      case ShareRouteOutcome.dismissed:
+        break;
+      case ShareRouteOutcome.ended:
+        host.tell(switch (result.reason) {
+          ShareRouteReason.accountChanged =>
+            'The account changed, so the shared items were not added.',
+          ShareRouteReason.alreadyDecided => 'That share was already decided.',
+          _ => 'The shared items could not be added.',
+        });
+    }
+  }
+
+  static String _words(Ineligible reason) => switch (reason) {
+    Ineligible.noAccount => 'Sign in to Stube to add shared photos.',
+    Ineligible.noHousehold =>
+      'Choose a household in Stube before adding shared photos.',
+    Ineligible.moduleOff => 'Photos is not available on this server.',
+    Ineligible.signedOut ||
+    Ineligible.householdChanged ||
+    Ineligible.generationChanged =>
+      'The account changed, so the shared items were not added.',
+    Ineligible.shareEnded => 'The share ended before it was copied.',
+    Ineligible.unavailable =>
+      'Stube could not read the shared items. Nothing was added.',
+    _ => 'The shared items could not be added.',
+  };
+}
