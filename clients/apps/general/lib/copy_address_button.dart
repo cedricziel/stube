@@ -10,9 +10,19 @@ class CopyAddressButton extends StatelessWidget {
     this.appName,
     this.enabled = true,
     super.key,
-  });
+  }) : _shortcut = false;
 
-  /// The canonical web address, without credentials or query parameters.
+  /// Copies a link for the Open URLs action in iPhone Shortcuts.
+  const CopyAddressButton.shortcut({
+    required this.address,
+    required String this.appName,
+    super.key,
+  }) : enabled = true,
+       _shortcut = true;
+
+  final bool _shortcut;
+
+  /// The canonical address or its encoded shortcut link.
   final String address;
 
   /// The app named in the tooltip, or null for the server itself.
@@ -26,6 +36,7 @@ class CopyAddressButton extends StatelessWidget {
     BuildContext context,
     String address, {
     String? appName,
+    bool shortcut = false,
   }) async {
     var copied = false;
     try {
@@ -35,14 +46,17 @@ class CopyAddressButton extends StatelessWidget {
       // The platform may refuse clipboard access.
     }
     if (!context.mounted) return;
-    final server = appName == null;
+    final (success, failure) = switch ((shortcut, appName)) {
+      (true, _) => ('Shortcut link copied', "Couldn't copy the shortcut link."),
+      (false, null) => (
+        'Server address copied',
+        "Couldn't copy the server address.",
+      ),
+      _ => ('App address copied', "Couldn't copy the app address."),
+    };
     showStubeToast(
       ScaffoldMessenger.of(context),
-      copied
-          ? (server ? 'Server address copied' : 'App address copied')
-          : (server
-                ? "Couldn't copy the server address."
-                : "Couldn't copy the app address."),
+      copied ? success : failure,
       kind: copied ? StubeToastKind.success : StubeToastKind.error,
     );
   }
@@ -51,12 +65,21 @@ class CopyAddressButton extends StatelessWidget {
   Widget build(BuildContext context) => Builder(
     // Drop a late clipboard result if this address disappears or sign-out starts.
     key: ValueKey((address, enabled)),
-    builder: (button) => IconButton(
-      tooltip: 'Copy ${appName ?? 'server'} address',
-      onPressed: enabled
-          ? () => copyAddress(button, address, appName: appName)
-          : null,
-      icon: const Icon(Icons.copy),
-    ),
+    builder: (button) => _shortcut
+        ? TextButton(
+            onPressed: () => copyAddress(button, address, shortcut: true),
+            child: Semantics(
+              label: 'Copy shortcut link for $appName',
+              excludeSemantics: true,
+              child: const Text('Copy shortcut link'),
+            ),
+          )
+        : IconButton(
+            tooltip: 'Copy ${appName ?? 'server'} address',
+            onPressed: enabled
+                ? () => copyAddress(button, address, appName: appName)
+                : null,
+            icon: const Icon(Icons.copy),
+          ),
   );
 }

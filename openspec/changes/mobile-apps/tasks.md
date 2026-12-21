@@ -299,6 +299,7 @@ A signed-in General session exists only after group 40; before it the app has no
 - [x] 25.14 Restore all enabled modules with Escape from a filtered result action. Test: `escape_from_module_action_restores_list_and_keeps_focus`.
 - [x] 25.15 Remove refused household choices immediately and retire stale retries. Tests: `refused_household_stays_removed_when_refresh_fails`, `refresh_drops_retry_for_removed_household`.
 - [x] 25.16 Refresh memberships from Settings without switching households. Tests: `refresh_households_finds_new_membership_without_switching`, `refresh_households_denied_removes_choices`, `refresh_households_failure_retries_without_switching`.
+- [x] 25.17 Copy a ready-to-use iPhone shortcut link from Modules. Tests: `copy_shortcut_retries_and_round_trips`, `shortcut_requires_an_eligible_tab`, `android_keeps_the_web_address_only`.
 
 ## 26. General app: links and share intents (scope `ui`)
 

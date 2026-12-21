@@ -254,7 +254,7 @@ The widget tests cover the shell with a fake server (`clients/apps/general/test/
 
 ## General private-use link (iOS, mobile-apps 26.1d and 26.1n)
 
-- [ ] **App shortcut** — encode the Photos address from Modules as shown in the guide. Run the shortcut from a cold start and from Settings. Check that Photos opens both times. Repeat with a browser app and check that Safari waits for confirmation.
+- [ ] **App shortcut** — choose **Copy shortcut link** under Photos in Modules and paste it into **Open URLs** in Shortcuts. Run the shortcut from a cold start and from Settings. Check that Photos opens both times. Repeat with a browser app and check that Safari waits for confirmation.
 
 The widget tests cover the shell with a fake server (`clients/apps/general/test/scheme_link_test.dart`, with `link_intakes_test.dart` for the app root), `private_link_test.dart` covers the one strict reader that Android's review uses too, and `ios/RunnerTests/PrivateLinkTests.swift` covers the inbox; the Runner's `SceneDelegate` and `Info.plist` are only type-checked. These need a real iPhone, a server with the Files bundle and the example from `docs/general-links.md`:
 

@@ -23,6 +23,14 @@ abstract final class PrivateLink {
   /// of which is escaped as one three-byte `%XX` escape. The native sides drop a longer link.
   static const maxLength = 28 + maxUrlLength * 3;
 
+  /// Wraps a canonical app address only when the receiving phone can read it.
+  static String? shortcut(Uri address) {
+    final web = address.toString();
+    if (web.length > maxUrlLength) return null;
+    final link = '$_head${Uri.encodeComponent(web)}';
+    return webUrl(link) == web ? link : null;
+  }
+
   /// Whether [text] starts the way a wrapper does, whatever follows.
   static bool startsLikeWrapper(String text) => text.startsWith(_prefix);
 
