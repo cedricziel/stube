@@ -4,8 +4,8 @@ import 'files_link.dart';
 /// app is associated with (mobile-apps task 26.1f).
 ///
 /// iOS names the domain, not the sender, and a link can carry anything, so it is only a web URL
-/// to decide about: it is never fetched or followed. Hub opens it in Files when it is a canonical
-/// Files link of the server the person is signed in to and the usual checks agree; every other
+/// to decide about: it is never fetched or followed. Hub selects an enabled tab for its exact app address. It opens a canonical
+/// Files link when the signed-in server confirms access. An unsupported
 /// `/app/…` link goes to the platform browser, unchanged, so the page still opens.
 abstract final class UniversalLink {
   /// Longer than any link Hub handles; the native side drops a longer one as well.

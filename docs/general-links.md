@@ -64,8 +64,9 @@ Your server and your build both have to opt in. Do these steps once.
 
 | The link | Hub |
 | --- | --- |
+| An exact address copied from **Settings → Modules** for an enabled tab on this server | Opens that tab where you left it. For a browser app, choose **Open in browser** to continue. |
 | A Files folder or file of the server you are signed in to | Checks it like a pasted link, then shows it in the **Files** tab |
-| Any other `/app/…` page: another app such as Photos, a Files place such as Trash, a link with extra parts, a link to another server, or a server whose Files Hub can't run | Hands the link to the browser, unchanged, so the page opens on the server the link names |
+| Any other `/app/…` page: a nested page such as a Photos album, a Files place such as Trash, a link with extra parts, a link to another server, or a server whose Files Hub can't run | Hands the link to the browser, unchanged, so the page opens on the server the link names |
 | A Files folder or file Hub may not open: no access, not visible in this household, Files off, offline, or your sign-in ended | Says so and leaves Files where it was. It does not send the link to the browser |
 
 Hub claims only `https` links to a `/app/…` path, with no sign-in in the address and no port but 443; it leaves everything else to iOS. It never fetches the link or follows a redirect, and the link never signs you in. It never repeats the link in a message or a log, and it sends your sign-in only to your own server. When Hub starts, it waits up to a minute to restore your session and load your household’s apps. If you’re signed out, Hub discards the link immediately. Tap it again after signing in. Tapping the same link twice opens it once.
