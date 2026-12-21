@@ -8,6 +8,7 @@ import 'import_queue.dart';
 import 'import_queue_file.dart';
 import 'import_queue_screen.dart';
 import 'import_queue_source.dart';
+import 'import_sign_out_intent.dart';
 
 /// What one signed-in session offers of the import queue (photos-share-import 4.4c): whether
 /// the account has any import to show, and the [ImportQueueSource] to show it over.
@@ -78,6 +79,8 @@ final class ImportQueueHolder {
     if (_disposed || _live != null) return;
     final bound = stamp();
     if (bound == null) return;
+    // A sign-out whose cleanup is not finished: nothing of the account is shown.
+    if (importSignOutPendingBeside(file)) return;
     final ImportQueue? queue;
     try {
       queue = await _open(file, scope);

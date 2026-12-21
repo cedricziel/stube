@@ -4,12 +4,15 @@ import 'dart:io';
 import 'package:drift/drift.dart' show driftRuntimeOptions;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:photos/import/import_composition.dart' show ImportSessionStamp;
 import 'package:photos/import/import_queue.dart';
 import 'package:photos/import/import_queue_file.dart';
+import 'package:photos/import/import_queue_holder.dart';
 import 'package:photos/import/import_sign_out.dart';
+import 'package:photos/import/import_sign_out_intent.dart';
+import 'package:photos/import/import_sign_out_queue.dart';
 import 'package:photos/import/staging_area.dart';
-
-import 'package:sqlite3/sqlite3.dart' show sqlite3;
+import 'package:sqlite3/sqlite3.dart' show OpenMode, sqlite3;
 
 import 'staging_support.dart' as staging;
 
@@ -270,6 +273,257 @@ void main() {
     });
   });
 
+  group('a failure before the fence is written', () {
+    Future<void> unreadable(Directory d) =>
+        Process.run('chmod', ['000', fileOf(d).path]);
+    Future<void> readable(Directory d) =>
+        Process.run('chmod', ['644', fileOf(d).path]);
+
+    test('the next finish still tears the account down', () async {
+      final epoch = await seed(durable, scope);
+      // The queue cannot be opened at sign-out (a transient fault): no fence is written.
+      await unreadable(durable);
+      final failed = await signOutOf(durable, scope).run();
+      await readable(durable);
+      expect(failed.isOwed, isTrue);
+      expect(files(Directory('${durable.path}/import/staging')), isNotEmpty);
+
+      // The account signs in again and the owed cleanup runs.
+      final later = await signOutOf(durable, scope).finishOwed();
+
+      expect(later.state, ImportSignOutState.clean);
+      expect(files(Directory('${durable.path}/import/staging')), isEmpty);
+      final reopened = await open(durable, scope);
+      expect(reopened.epoch, epoch + 1);
+      expect(await reopened.batches(), isEmpty);
+      await reopened.close();
+    });
+
+    test(
+      'the intent is recorded first, the file untouched, the account blocked',
+      () async {
+        await seed(durable, scope);
+        final bytes = fileOf(durable).readAsBytesSync();
+        await unreadable(durable);
+
+        final failed = await signOutOf(durable, scope).run();
+        await readable(durable);
+
+        expect(failed.state, ImportSignOutState.unreadable);
+        expect(importSignOutPending(durable), isTrue);
+        expect(fileOf(durable).readAsBytesSync(), bytes);
+        final queue = await open(durable, scope);
+        expect(await queue.isFenced(), isFalse, reason: 'no fence was written');
+        await queue.close();
+      },
+    );
+
+    test('a restart finds the account blocked for the viewer', () async {
+      await seed(durable, scope);
+      await unreadable(durable);
+      await signOutOf(durable, scope).run();
+      await readable(durable);
+      var opened = 0;
+      // New objects, as after a restart: the holder never even looks at the file.
+      final holder = ImportQueueHolder(
+        file: fileOf(durable),
+        scope: scope,
+        stamp: () => const ImportSessionStamp(
+          scope: scope,
+          household: 'h1',
+          tokenGeneration: 1,
+          aclEpoch: 0,
+        ),
+        open: (file, scope) async {
+          opened++;
+          return openExistingImportQueue(file, scope);
+        },
+      );
+
+      await holder.start();
+
+      expect(holder.offered.value, isFalse);
+      expect(opened, 0);
+      await holder.dispose();
+    });
+
+    test(
+      'the other account is not blocked and nothing of it changes',
+      () async {
+        await seed(durable, scope);
+        await seed(other, otherAccount);
+        final bytes = fileOf(other).readAsBytesSync();
+        final staged = files(Directory('${other.path}/import/staging'));
+        await unreadable(durable);
+
+        await signOutOf(durable, scope).run();
+        await readable(durable);
+
+        expect(importSignOutPending(durable), isTrue);
+        expect(importSignOutPending(other), isFalse);
+        expect(fileOf(other).readAsBytesSync(), bytes);
+        expect(files(Directory('${other.path}/import/staging')), staged);
+      },
+    );
+
+    test(
+      'a lock another process holds blocks the fence; it is finished after',
+      () async {
+        final epoch = await seed(durable, scope);
+        final holder = sqlite3.open(fileOf(durable).path)
+          ..execute('BEGIN EXCLUSIVE');
+        final signOut = ImportSignOut(
+          durable: durable,
+          scope: scope,
+          open: (f, s) => openExistingImportQueueForSignOut(
+            f,
+            s,
+            busyTimeout: const Duration(milliseconds: 50),
+          ),
+        );
+
+        final failed = await signOut.run();
+        holder
+          ..execute('ROLLBACK')
+          ..close();
+
+        expect(failed.isOwed, isTrue);
+        expect(importSignOutPending(durable), isTrue);
+        expect(files(Directory('${durable.path}/import/staging')), isNotEmpty);
+
+        final done = await signOutOf(durable, scope).finishOwed();
+
+        expect(done.state, ImportSignOutState.clean);
+        expect(importSignOutPending(durable), isFalse);
+        expect(files(Directory('${durable.path}/import/staging')), isEmpty);
+        // A fresh queue is made normally afterwards, on the next generation.
+        final fresh = await open(durable, scope);
+        expect(fresh.epoch, epoch + 1);
+        await fresh.createBatch(
+          id: 'new',
+          owner: scope,
+          householdId: 'h1',
+          createdAt: DateTime.utc(2026, 2, 1),
+        );
+        expect(await fresh.batches(), hasLength(1));
+        await fresh.close();
+      },
+    );
+
+    test(
+      'an intent for a generation that is gone deletes nothing newer',
+      () async {
+        final epoch = await seed(durable, scope);
+        await signOutOf(durable, scope).run();
+        // The next generation works; a stale intent for the old one turns up (its removal had
+        // failed).
+        final fresh = await open(durable, scope);
+        expect(fresh.epoch, epoch + 1);
+        await fresh.close();
+        final newer = areaOf(durable, scope, epoch + 1);
+        await staging.stage(newer, 'new', ['new-file']);
+        File(importSignOutIntentFor(durable).path)
+            .writeAsStringSync('{"version":1,"epoch":$epoch}');
+        final bytes = fileOf(durable).readAsBytesSync();
+        final survivors = files(newer.accountDirectory);
+
+        final result = await signOutOf(durable, scope).finishOwed();
+
+        expect(result.state, ImportSignOutState.clean);
+        expect(importSignOutPending(durable), isFalse);
+        expect(files(newer.accountDirectory), survivors);
+        expect(fileOf(durable).readAsBytesSync(), bytes);
+      },
+    );
+
+    test(
+      'a file pinned to another account is never written and the intent stands',
+      () async {
+        await seed(durable, otherAccount);
+        final bytes = fileOf(durable).readAsBytesSync();
+
+        final result = await signOutOf(durable, scope).run();
+
+        expect(result.state, ImportSignOutState.unreadable);
+        expect(fileOf(durable).readAsBytesSync(), bytes);
+        expect(importSignOutPending(durable), isTrue);
+      },
+    );
+
+    test(
+      'an unpinned file is not claimed: bytes, mtime and rows identical',
+      () async {
+        await seed(durable, scope);
+        sqlite3.open(fileOf(durable).path)
+          ..execute('DELETE FROM import_scope')
+          ..close();
+        final bytes = fileOf(durable).readAsBytesSync();
+        final modified = fileOf(durable).lastModifiedSync();
+        final listing = everything(fileOf(durable).parent)
+          ..removeWhere((p) => p.contains('/staging'));
+
+        final result = await signOutOf(durable, scope).run();
+
+        expect(result.state, ImportSignOutState.absent);
+        expect(fileOf(durable).readAsBytesSync(), bytes);
+        expect(fileOf(durable).lastModifiedSync(), modified);
+        final check = sqlite3.open(
+          fileOf(durable).path,
+          mode: OpenMode.readOnly,
+        );
+        expect(
+          check.select('SELECT count(*) AS n FROM import_scope').single['n'],
+          0,
+          reason: 'no scope row was inserted',
+        );
+        check.close();
+        // No sidecar appeared (-wal, -shm, -journal) and the intent is gone.
+        expect(
+          everything(fileOf(durable).parent)
+            ..removeWhere((p) => p.contains('/staging')),
+          listing,
+        );
+        expect(importSignOutPending(durable), isFalse);
+        expect(files(Directory('${durable.path}/import/staging')), isEmpty);
+      },
+    );
+
+    test('the file of another account keeps its mtime too', () async {
+      await seed(durable, otherAccount);
+      final modified = fileOf(durable).lastModifiedSync();
+      final listing = everything(fileOf(durable).parent)
+        ..removeWhere((p) => p.contains('/sign-out.intent'));
+
+      await signOutOf(durable, scope).run();
+
+      expect(fileOf(durable).lastModifiedSync(), modified);
+      expect(
+        everything(fileOf(durable).parent)
+          ..removeWhere((p) => p.contains('/sign-out.intent')),
+        listing,
+      );
+    });
+
+    test('no queue file, but staged leftovers: swept, intent cleared, nothing made', () async {
+      await seed(durable, scope);
+      fileOf(durable).deleteSync();
+
+      final result = await signOutOf(durable, scope).run();
+
+      expect(result.state, ImportSignOutState.absent);
+      expect(fileOf(durable).existsSync(), isFalse);
+      expect(importSignOutPending(durable), isFalse);
+      expect(files(Directory('${durable.path}/import/staging')), isEmpty);
+    });
+
+    test('no import folder at all: no intent and nothing made', () async {
+      final before = everything(root);
+      await signOutOf(durable, scope).run();
+      expect(importSignOutPending(durable), isFalse);
+      expect(everything(root), before);
+    });
+  });
+
   group('what is owed', () {
     // Makes [dir] impossible to empty: a read-only folder with a file in it, as a busy volume
     // refuses a delete.
@@ -292,6 +546,7 @@ void main() {
 
       expect(result.state, ImportSignOutState.owed);
       expect(result.isOwed, isTrue);
+      expect(importSignOutPending(durable), isTrue, reason: 'partial: kept');
       // The fence is in the file: a handle opened now (a restart) can make no new work, and
       // the viewer does not offer the queue.
       final restarted = await open(durable, scope);
@@ -322,6 +577,7 @@ void main() {
       final done = await signOutOf(durable, scope).finishOwed();
 
       expect(done.state, ImportSignOutState.clean);
+      expect(importSignOutPending(durable), isFalse);
       expect(files(area.accountDirectory), isEmpty);
       final later = await open(durable, scope);
       expect(later.epoch, epoch + 1);

@@ -3,6 +3,8 @@ import 'dart:io';
 import 'import_cancellation.dart';
 import 'import_queue.dart';
 import 'import_queue_file.dart';
+import 'import_sign_out_intent.dart';
+import 'import_sign_out_queue.dart';
 import 'staging_area.dart';
 
 /// Opens the queue file of an account for a sign-out: the existing one, or null (see
@@ -92,36 +94,43 @@ final class ImportSignOut {
   /// The account's queue file.
   File get file => importQueueFileFor(durable);
 
-  /// Fences the account's queue and deletes its staging, now.
-  Future<ImportSignOutResult> run() => _pass(onlyWhenOwed: false);
+  /// Fences the account's queue and deletes its staging, now. The intent is recorded first.
+  Future<ImportSignOutResult> run() async {
+    await recordSignOutIntent(durable);
+    return _pass(unconditional: true);
+  }
 
-  /// Finishes a sign-out that was left owed: the same teardown, but only when the file says one
-  /// is under way (its fence stands). A queue that is not fenced is not written at all.
-  Future<ImportSignOutResult> finishOwed() => _pass(onlyWhenOwed: true);
+  /// Finishes a sign-out that was left owed: when an intent stands (whatever the file says: the
+  /// fence may never have been written) or the file's fence stands. A queue with neither is not
+  /// written at all. [ImportSignOutState.clean] is returned only when the intent is gone too.
+  Future<ImportSignOutResult> finishOwed() => _pass(unconditional: false);
 
-  Future<ImportSignOutResult> _pass({required bool onlyWhenOwed}) async {
+  Future<ImportSignOutResult> _pass({required bool unconditional}) async {
+    final intent = await readSignOutIntent(durable);
     final ImportQueue? queue;
     try {
       queue = await _open(file, scope);
     } on Object {
+      // Nothing is fenced and nothing is touched; the intent (if any) stands and blocks.
       return const ImportSignOutResult(ImportSignOutState.unreadable);
     }
-    if (queue == null) {
-      return const ImportSignOutResult(ImportSignOutState.absent);
-    }
+    if (queue == null) return _noQueue(intent);
     try {
-      if (onlyWhenOwed && !await queue.isFenced()) {
+      if (!unconditional && intent == null && !await queue.isFenced()) {
         return const ImportSignOutResult(ImportSignOutState.clean);
       }
-      final area = StagingArea(
-        root: Directory(
-          '${durable.path}/$importQueueFolderName/'
-          '$importStagingFolderName',
-        ),
-        scope: scope,
-        epoch: queue.epoch,
-        freeSpace: () async => 0,
-      );
+      final noted = intent?.epoch;
+      if (noted != null && queue.epoch > noted) {
+        // The generation this was owed for is gone (its teardown ended) and the file's work is
+        // newer than the sign-out: nothing is deleted, nothing written.
+        return await clearSignOutIntent(durable)
+            ? const ImportSignOutResult(ImportSignOutState.clean)
+            : const ImportSignOutResult(ImportSignOutState.owed);
+      }
+      if (intent != null && noted == null) {
+        await noteSignOutIntentEpoch(durable, queue.epoch);
+      }
+      final area = _area(queue.epoch);
       final cancellation = ImportCancellation(
         queue: queue,
         uploads: _NoUploads(scope),
@@ -129,8 +138,11 @@ final class ImportSignOut {
         now: _now,
       );
       final report = await cancellation.signOut();
+      // The intent goes only when the fence was written AND the generation's bytes are gone
+      // (the report is clean only then); a partial cleanup keeps it.
+      final cleared = report.clean && await clearSignOutIntent(durable);
       return ImportSignOutResult(
-        report.clean ? ImportSignOutState.clean : ImportSignOutState.owed,
+        cleared ? ImportSignOutState.clean : ImportSignOutState.owed,
         report,
       );
     } on Object {
@@ -144,6 +156,33 @@ final class ImportSignOut {
       }
     }
   }
+
+  // No queue to fence (no file, or one nothing was ever pinned in). With an intent, what the
+  // account staged is swept (no queue exists and none can be made while the intent stands, so
+  // all of it is dead) and the intent goes only when that is clean.
+  Future<ImportSignOutResult> _noQueue(SignOutIntent? intent) async {
+    if (intent == null) {
+      return const ImportSignOutResult(ImportSignOutState.absent);
+    }
+    try {
+      final swept = await _area(1 << 30).deleteAll();
+      if (swept.failed == 0 && await clearSignOutIntent(durable)) {
+        return const ImportSignOutResult(ImportSignOutState.absent);
+      }
+    } on Object {
+      // Owed below.
+    }
+    return const ImportSignOutResult(ImportSignOutState.owed);
+  }
+
+  StagingArea _area(int epoch) => StagingArea(
+    root: Directory(
+      '${durable.path}/$importQueueFolderName/$importStagingFolderName',
+    ),
+    scope: scope,
+    epoch: epoch,
+    freeSpace: () async => 0,
+  );
 }
 
 // No live session at sign-out: every abort is counted as not made.
