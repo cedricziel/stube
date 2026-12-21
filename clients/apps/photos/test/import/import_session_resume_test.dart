@@ -620,7 +620,7 @@ void main() {
       final first = make(stopWait: const Duration(minutes: 5));
       final comp = (await first.open())!;
       await landing(first);
-      final release = wire.upload.hold((r) => r.method == 'PATCH');
+      final release = wire.upload.holdForTheTest((r) => r.method == 'PATCH');
       bridge.active = NativeShare(shareId: 1, itemCount: 1);
       final out = await comp.intake.stage(
         bridge.active!,

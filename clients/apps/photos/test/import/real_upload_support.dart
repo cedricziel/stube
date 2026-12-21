@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:flutter_test/flutter_test.dart' show addTearDown;
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:photos/import/import_queue.dart';
@@ -63,13 +64,28 @@ final class MiniUploadServer {
         r.headers['idempotency-key']!,
   ];
 
-  /// Holds the next request [when] selects; returns what lets the answer go.
+  /// Holds the next request [when] selects; returns what lets the answer go. Letting it go twice
+  /// is harmless.
   void Function() hold(bool Function(Seen request) when) {
     held = Completer<void>();
     _release = Completer<void>();
     holdWhen = when;
     final release = _release!;
-    return release.complete;
+    return () {
+      if (!release.isCompleted) release.complete();
+    };
+  }
+
+  /// [hold], and the release is also registered as a teardown of the running test at once, before
+  /// anything is awaited: a test that fails while the answer is held never leaves it held for the
+  /// teardown that waits on it. The returned release still works for a test that lets it go itself.
+  void Function() holdForTheTest(
+    bool Function(Seen request) when, {
+    void Function(dynamic Function() release) registerTearDown = addTearDown,
+  }) {
+    final release = hold(when);
+    registerTearDown(release);
+    return release;
   }
 
   http.StreamedResponse _respond(
