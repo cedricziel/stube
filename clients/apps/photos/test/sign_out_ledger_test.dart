@@ -479,6 +479,26 @@ void main() {
       });
     });
 
+    test('only an explicit sign-out can acknowledge: an authentication failure that claims a cleanup acknowledges nothing', () async {
+      final owed = await explicit('alex');
+      final failure = await store.beginSignOut(
+        'alex',
+        _origin,
+        cause: SignOutCause.authFailure,
+      );
+
+      await store.updateSignOutStatus(
+        failure,
+        SignOutRecoveryStatus.completed,
+        importCleaned: true,
+        covered: {owed.attemptId, failure.attemptId},
+      );
+
+      expect(store.attemptOf(failure.attemptId)?.acknowledged, isFalse);
+      expect(store.attemptOf(owed.attemptId)?.acknowledged, isFalse);
+      expect(await gate('alex'), ImportGate.owedExplicit);
+    });
+
     test('a failed acknowledgement write leaves the cleanup owed', () async {
       final a = await explicit('alex');
       final failing = AccountSelection(
