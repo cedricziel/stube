@@ -131,7 +131,12 @@ final class ImportSignOut {
       // Nothing is fenced and nothing is touched; the intent (if any) stands and blocks.
       return const ImportSignOutResult(ImportSignOutState.unreadable);
     }
-    if (queue == null) return _noQueue(intent);
+    if (queue == null) {
+      // The same look as with a queue: a marker another pass replaced or cleared since it was
+      // read is not this pass's to act on, so nothing is deleted for it.
+      if (!await signOutIntentStands(durable, intent)) return _superseded;
+      return _noQueue(intent);
+    }
     try {
       // Before anything is fenced or deleted: is this still the cleanup that is owed?
       if (!await signOutIntentStands(durable, intent)) return _superseded;
@@ -146,8 +151,21 @@ final class ImportSignOut {
             ? const ImportSignOutResult(ImportSignOutState.clean)
             : const ImportSignOutResult(ImportSignOutState.owed);
       }
-      if (intent != null && noted == null) {
-        await noteSignOutIntentEpoch(durable, intent, queue.epoch);
+      if (intent != null) {
+        // Nothing is fenced, deleted or advanced unless THIS pass's marker stands on disk with
+        // the epoch it works on. A marker kept in memory blocks the account and authorizes
+        // nothing; neither does an epoch that cannot be recorded, or another one.
+        if (noted != null && noted != queue.epoch) {
+          return const ImportSignOutResult(ImportSignOutState.owed);
+        }
+        // Also for an epoch the marker already knows: one kept in memory only is written to disk
+        // now, and read back, before anything is destroyed.
+        final pinned = await noteSignOutIntentEpoch(
+          durable,
+          intent,
+          queue.epoch,
+        );
+        if (!pinned) return const ImportSignOutResult(ImportSignOutState.owed);
       }
       final area = _area(queue.epoch);
       final cancellation = ImportCancellation(
@@ -191,6 +209,10 @@ final class ImportSignOut {
     try {
       final known = intent.epoch;
       if (known != null) {
+        // Bytes are deleted only for an epoch the marker pins on disk.
+        if (!await noteSignOutIntentEpoch(durable, intent, known)) {
+          return const ImportSignOutResult(ImportSignOutState.owed);
+        }
         final swept = await _area(known).deleteAll();
         if (swept.failed == 0 && await clearSignOutIntent(durable, intent)) {
           return const ImportSignOutResult(ImportSignOutState.absent);

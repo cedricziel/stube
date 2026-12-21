@@ -922,7 +922,7 @@ void main() {
       },
     );
 
-    test('a marker that cannot be written does not stop the fence', () async {
+    test('a marker kept in memory is written to disk once storage is back, and then the fence goes ahead', () async {
       final epoch = await seed(durable, scope);
       await lockFolder();
       var opens = 0;
@@ -980,6 +980,230 @@ void main() {
       final queue = await open(durable, scope);
       expect(await queue.isFenced(), isFalse);
       await queue.close();
+    });
+  });
+
+  // A pass destroys nothing (no fence, no deleted byte, no epoch moved) unless the marker that
+  // stands ON DISK carries this pass's id and the epoch it works on. A marker kept in memory
+  // blocks the account and authorizes nothing.
+  group('a pass destroys only what a durable marker pinned', () {
+    Directory stagingOf(Directory d) => Directory('${d.path}/import/staging');
+    tearDown(() {
+      signOutIntentFault = null;
+      forgetUnrecordedSignOutIntents();
+    });
+
+    // The queue of [durable] as a fresh handle sees it.
+    Future<(int, bool)> look() async {
+      final q = await open(durable, scope);
+      try {
+        return (q.epoch, await q.isFenced());
+      } finally {
+        await q.close();
+      }
+    }
+
+    test('an epoch that cannot be recorded stops the pass before anything moves, and the retry keeps newer bytes', () async {
+      final epoch = await seed(durable, scope);
+      final newer = areaOf(durable, scope, epoch + 1);
+      await staging.stage(newer, 'newer', ['n-file']);
+      final newerFiles = files(newer.accountDirectory);
+      final oldFiles = files(areaOf(durable, scope, epoch).accountDirectory);
+      // The marker is on disk; storage fails once the queue is opened, so the epoch cannot be
+      // written (and the marker could not be cleared either).
+      final failing = ImportSignOut(
+        durable: durable,
+        scope: scope,
+        open: (file, scope) async {
+          // Storage fails for the epoch and for the clear once the queue is open.
+          signOutIntentFault = (op) async {
+            if (op == 'epoch' || op == 'clear') throw StateError(op);
+          };
+          return openExistingImportQueueForSignOut(file, scope);
+        },
+      );
+
+      final first = await failing.run();
+      signOutIntentFault = null;
+
+      expect(first.state, ImportSignOutState.owed);
+      expect(importSignOutPending(durable), isTrue);
+      expect(await look(), (epoch, false), reason: 'no fence, no new epoch');
+      expect(files(areaOf(durable, scope, epoch).accountDirectory), oldFiles);
+      expect(files(newer.accountDirectory), newerFiles);
+
+      final retry = await signOutOf(durable, scope).finishOwed();
+
+      expect(retry.state, ImportSignOutState.clean);
+      expect(files(areaOf(durable, scope, epoch).accountDirectory), isEmpty);
+      expect(
+        files(newer.accountDirectory),
+        newerFiles,
+        reason: 'a later generation is never the one that was owed',
+      );
+      expect(importSignOutPending(durable), isFalse);
+    });
+
+    void failWrites() => signOutIntentFault = (op) async {
+      if (op == 'write') throw StateError(op);
+    };
+
+    test('a marker kept in memory blocks the account and deletes nothing, and is finished once storage is back', () async {
+      final epoch = await seed(durable, scope);
+      final newer = areaOf(durable, scope, epoch + 1);
+      await staging.stage(newer, 'newer', ['n-file']);
+      final newerFiles = files(newer.accountDirectory);
+      final staged = files(areaOf(durable, scope, epoch).accountDirectory);
+      // Marker writes fail for the whole pass: it only exists in memory, epoch included.
+      failWrites();
+
+      final result = await signOutOf(durable, scope).run();
+
+      expect(result.state, ImportSignOutState.owed);
+      expect(importSignOutPending(durable), isTrue);
+      expect(await look(), (epoch, false), reason: 'nothing was fenced');
+      expect(files(areaOf(durable, scope, epoch).accountDirectory), staged);
+
+      // Storage still failing on the retry: still owed, still nothing moved.
+      final again = await signOutOf(durable, scope).finishOwed();
+      expect(again.state, ImportSignOutState.owed);
+      expect(await look(), (epoch, false));
+      expect(files(areaOf(durable, scope, epoch).accountDirectory), staged);
+
+      // Storage is back: the epoch the memory marker knows is written to disk and read back
+      // first, then the generation is torn down, and nothing newer is touched.
+      signOutIntentFault = null;
+      final recovered = await signOutOf(durable, scope).finishOwed();
+
+      expect(recovered.state, ImportSignOutState.clean);
+      expect(files(areaOf(durable, scope, epoch).accountDirectory), isEmpty);
+      expect(files(newer.accountDirectory), newerFiles);
+      expect(importSignOutPending(durable), isFalse);
+      expect(File(importSignOutIntentFor(durable).path).existsSync(), isFalse);
+      expect(await look(), (epoch + 1, false));
+    });
+
+    test('no queue and a marker only in memory: the epoch it carries deletes nothing', () async {
+      final epoch = await seed(durable, scope);
+      fileOf(durable).deleteSync();
+      final staged = files(stagingOf(durable));
+      signOutIntentFault = (op) async {
+        if (op == 'write') throw StateError(op);
+      };
+      final own = (await recordSignOutIntent(durable))!;
+      // The epoch cannot reach the disk either: the marker, with the epoch, lives in memory only.
+      expect(await noteSignOutIntentEpoch(durable, own, epoch), isFalse);
+      final read = (await readSignOutIntent(durable))!;
+      expect(read.epoch, epoch);
+
+      final result = await signOutOf(durable, scope).finishOwed();
+
+      expect(result.state, ImportSignOutState.owed);
+      expect(files(stagingOf(durable)), staged);
+      expect(importSignOutPending(durable), isTrue);
+    });
+
+    test('no queue: a known epoch in memory is written to disk before anything is deleted, and newer bytes stay', () async {
+      final epoch = await seed(durable, scope);
+      fileOf(durable).deleteSync();
+      final newer = areaOf(durable, scope, epoch + 1);
+      await staging.stage(newer, 'newer', ['n-file']);
+      final newerFiles = files(newer.accountDirectory);
+      failWrites();
+      final own = (await recordSignOutIntent(durable))!;
+      expect(await noteSignOutIntentEpoch(durable, own, epoch), isFalse);
+      final old = files(areaOf(durable, scope, epoch).accountDirectory);
+
+      final stuck = await signOutOf(durable, scope).finishOwed();
+      expect(stuck.state, ImportSignOutState.owed);
+      expect(files(areaOf(durable, scope, epoch).accountDirectory), old);
+
+      signOutIntentFault = null;
+      final recovered = await signOutOf(durable, scope).finishOwed();
+
+      expect(recovered.state, ImportSignOutState.absent);
+      expect(files(areaOf(durable, scope, epoch).accountDirectory), isEmpty);
+      expect(files(newer.accountDirectory), newerFiles);
+      expect(importSignOutPending(durable), isFalse);
+    });
+
+    test('a different epoch pinned on disk is never overwritten by the one in memory', () async {
+      final epoch = await seed(durable, scope);
+      final own = (await recordSignOutIntent(durable))!;
+      expect(await noteSignOutIntentEpoch(durable, own, epoch + 5), isTrue);
+      final staged = files(stagingOf(durable));
+
+      // The marker on disk names another generation than the queue's: nothing is deleted, the
+      // marker is not rewritten, and the account stays blocked.
+      final result = await signOutOf(durable, scope).finishOwed();
+
+      expect(result.state, ImportSignOutState.owed);
+      expect(files(stagingOf(durable)), staged);
+      expect((await readSignOutIntent(durable))!.epoch, epoch + 5);
+      expect(await look(), (epoch, false));
+    });
+
+    test('an epoch pinned by a marker is never replaced', () async {
+      await seed(durable, scope);
+      final own = (await recordSignOutIntent(durable))!;
+      expect(await noteSignOutIntentEpoch(durable, own, 0), isTrue);
+
+      expect(await noteSignOutIntentEpoch(durable, own, 3), isFalse);
+
+      expect((await readSignOutIntent(durable))!.epoch, 0);
+      expect(
+        await noteSignOutIntentEpoch(durable, own, 0),
+        isTrue,
+        reason: 'the same epoch is already pinned',
+      );
+    });
+
+    test(
+      'an epoch is not pinned on a marker another sign-out owns, or on none',
+      () async {
+        await seed(durable, scope);
+        final own = (await recordSignOutIntent(durable))!;
+        expect(await clearSignOutIntent(durable, own), isTrue);
+        expect(await noteSignOutIntentEpoch(durable, own, 0), isFalse);
+        final newer = (await recordSignOutIntent(durable))!;
+
+        expect(await noteSignOutIntentEpoch(durable, own, 0), isFalse);
+
+        expect((await readSignOutIntent(durable))!.id, newer.id);
+        expect((await readSignOutIntent(durable))!.epoch, isNull);
+      },
+    );
+
+    test('a null open held while the marker is replaced deletes nothing of the newer work', () async {
+      final epoch = await seed(durable, scope);
+      fileOf(durable).deleteSync();
+      final own = (await recordSignOutIntent(durable))!;
+      await noteSignOutIntentEpoch(durable, own, epoch);
+      final staged = files(stagingOf(durable));
+      final reached = Completer<void>();
+      final held = Completer<void>();
+      final stale = ImportSignOut(
+        durable: durable,
+        scope: scope,
+        open: (file, scope) async {
+          reached.complete();
+          await held.future;
+          return null;
+        },
+      );
+
+      final pass = stale.finishOwed();
+      await reached.future;
+      // Another sign-out replaced the marker while the open was held, and the account has new
+      // staged work.
+      expect(await clearSignOutIntent(durable, own), isTrue);
+      final newer = (await recordSignOutIntent(durable))!;
+      held.complete();
+      final result = await pass;
+
+      expect(result.state, ImportSignOutState.superseded);
+      expect(files(stagingOf(durable)), staged);
+      expect((await readSignOutIntent(durable))!.id, newer.id);
     });
   });
 

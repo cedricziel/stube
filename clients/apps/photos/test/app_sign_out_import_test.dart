@@ -240,14 +240,13 @@ void main() {
     return _files(area.accountDirectory);
   }))!;
 
-  Future<ImportSignOutResult> signOut(
-    WidgetTester tester,
-    AccountSession s,
-  ) async => (await tester.runAsync(() async {
-    await hooks.cancelScheduledWork(s.record);
-    // What the hook left, as a second look would find it.
-    return ImportSignOut(durable: durableOf(s), scope: scopeOf(s)).finishOwed();
-  }))!;
+  // The hook alone: whether the account's cleanup marker still stands right after it returned.
+  // Nothing finishes anything here; what the hook left is what the test looks at.
+  Future<bool> signOut(WidgetTester tester, AccountSession s) async =>
+      (await tester.runAsync(() async {
+        await hooks.cancelScheduledWork(s.record);
+        return importSignOutPending(durableOf(s));
+      }))!;
 
   // The queue of [s] as a later open finds it.
   Future<({int epoch, bool fenced, int batches})> look(
@@ -295,9 +294,9 @@ void main() {
         final beaSeeded = await seed(tester, bea);
         await start(tester);
 
-        final result = await signOut(tester, alex);
+        final pending = await signOut(tester, alex);
 
-        expect(result.state, ImportSignOutState.clean);
+        expect(pending, isFalse, reason: 'the hook finished the cleanup');
         expect(_files(stagingOf(alex)), isEmpty);
         final after = await look(tester, alex);
         expect(after.epoch, 1);
@@ -316,9 +315,9 @@ void main() {
       await start(tester);
       final before = phone.files();
 
-      final result = await signOut(tester, alex);
+      final pending = await signOut(tester, alex);
 
-      expect(result.state, ImportSignOutState.absent);
+      expect(pending, isFalse, reason: 'there was nothing to clean');
       expect(phone.files(), before);
       expect(queueOf(alex).existsSync(), isFalse);
     });
@@ -332,14 +331,14 @@ void main() {
         await until(tester, () => confirm.evaluate().isNotEmpty, 'the sheet');
         expect(_files(stagingOf(alex)), isNotEmpty);
 
-        final result = await signOut(tester, alex);
+        final pending = await signOut(tester, alex);
         await until(
           tester,
           () => confirm.evaluate().isEmpty,
           'the sheet to go',
         );
 
-        expect(result.state, ImportSignOutState.clean);
+        expect(pending, isFalse, reason: 'the hook finished the cleanup');
         expect(_files(stagingOf(alex)), isEmpty);
         expect(
           wire.log.where(
@@ -375,12 +374,12 @@ void main() {
           'the upload to be held',
         );
 
-        final result = await signOut(tester, alex);
+        final pending = await signOut(tester, alex);
         final sentAtSignOut = wire.log.length;
         release();
         await elapse(tester);
 
-        expect(result.state, ImportSignOutState.clean);
+        expect(pending, isFalse, reason: 'the hook finished the cleanup');
         expect(find.byType(ImportQueueScreen), findsNothing);
         expect(wire.where('POST', '/api/files/v1/files'), isEmpty);
         expect(wire.log.length, sentAtSignOut, reason: 'nothing late went out');
@@ -398,10 +397,10 @@ void main() {
         arrive(1);
         await until(tester, () => confirm.evaluate().isNotEmpty, 'the sheet');
 
-        final result = await signOut(tester, bea);
+        final pending = await signOut(tester, bea);
         await elapse(tester);
 
-        expect(result.state, ImportSignOutState.clean);
+        expect(pending, isFalse, reason: 'the hook finished the cleanup');
         expect(confirm, findsOneWidget, reason: "Alex's share stays");
         expect(_files(stagingOf(alex)), isNotEmpty);
         expect(await tester.runAsync(() => queues.single.isFenced()), isFalse);

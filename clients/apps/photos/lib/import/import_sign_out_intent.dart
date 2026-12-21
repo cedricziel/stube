@@ -2,6 +2,8 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
 
+import 'package:flutter/foundation.dart' show visibleForTesting;
+
 import 'import_queue_file.dart';
 
 /// The name of the sign-out intent inside [importQueueFolderName].
@@ -33,6 +35,12 @@ bool _onDisk(String path) =>
 // Intents that could not be written to disk (a storage failure), by the path they would have:
 // process-lifetime only. See [recordSignOutIntent] for what that does and does not guarantee.
 final Map<String, SignOutIntent> _inMemory = {};
+
+/// Makes a write or a delete of the intent file fail, for a test: called with `write` (any
+/// write), `epoch` (a write that carries an epoch) or `clear` (the delete) and expected to
+/// throw to make that step fail.
+@visibleForTesting
+Future<void> Function(String operation)? signOutIntentFault;
 
 /// Forgets every intent that is kept in memory only, as a restart would. For tests.
 void forgetUnrecordedSignOutIntents() => _inMemory.clear();
@@ -66,6 +74,11 @@ Future<SignOutIntent?> readSignOutIntent(Directory durable) {
 Future<SignOutIntent?> _read(Directory durable) async {
   final path = importSignOutIntentFor(durable).path;
   if (!_onDisk(path)) return _inMemory[path];
+  return _readFile(durable);
+}
+
+// What the file on disk says, never what memory holds.
+Future<SignOutIntent?> _readFile(Directory durable) async {
   try {
     final json = jsonDecode(
       await importSignOutIntentFor(durable).readAsString(),
@@ -92,14 +105,15 @@ Future<SignOutIntent?> _read(Directory durable) async {
 /// **A double storage failure.** When the intent cannot be written either (the same storage
 /// that kept the queue from being fenced), it is kept in this process's memory instead: the
 /// account stays blocked (viewer, writer, resume) until a pass cleans it or the process ends, a
-/// later call retries the write, and nothing is deleted on a guess. What it does NOT guarantee
+/// later call retries the write, and nothing is fenced or deleted on a guess. What it does NOT guarantee
 /// is anything across a restart: with no intent on disk and no fence in the queue file, the
 /// restarted app finds nothing owed, and the staged bytes the sign-out could not remove are
 /// still on disk and may be resumed if the account signs in again.
 ///
-/// The failed write never stops the pass from trying to fence the queue. To recover, sign in again
-/// once storage works (the owed cleanup is retried), or delete the account's import folder by
-/// hand with the app closed.
+/// A marker kept in memory blocks the account and authorizes nothing: the pass writes it to disk
+/// again (with the epoch it works on) before it fences or deletes, and reports it owed when that
+/// fails. To recover, sign in again once storage works (the owed cleanup is retried), or delete
+/// the account's import folder by hand with the app closed.
 Future<SignOutIntent?> recordSignOutIntent(Directory durable) {
   return _serialized(durable, () async {
     final path = importSignOutIntentFor(durable).path;
@@ -131,19 +145,39 @@ Future<bool> signOutIntentStands(Directory durable, SignOutIntent? own) {
   });
 }
 
-/// Notes the generation the cleanup is for, once the queue file was opened, on the intent [own]
-/// still stands as. Best effort, and only for the pass's own intent: one that was replaced by a
-/// newer sign-out, or cleared, is left as it is.
-Future<void> noteSignOutIntentEpoch(
+/// Pins the generation the cleanup is for, once the queue file was opened, on the intent [own]
+/// stands as, and says whether it IS pinned ON DISK afterwards: this pass's id, this epoch. Only
+/// then may the pass destroy anything. It is true for an epoch that is already pinned to the same
+/// value (one that only lives in memory is written to disk again, and read back); it is false, and nothing is written over it, for another epoch (one pass's pin is never
+/// replaced), for a marker another sign-out replaced or cleared, and when the write fails. A
+/// marker that only exists in memory is written to disk here if storage works again; if it does
+/// not, the answer is false: memory keeps the account blocked and never authorizes a deletion.
+Future<bool> noteSignOutIntentEpoch(
   Directory durable,
   SignOutIntent own,
   int epoch,
 ) {
   return _serialized(durable, () async {
     final current = await _read(durable);
-    if (current == null || current.id != own.id) return;
-    await _store(durable, current._withEpoch(epoch));
+    if (current == null || current.id != own.id) return false;
+    final pinned = current.epoch;
+    if (pinned != null && pinned != epoch) return false;
+    if (pinned == null || !_onDisk(importSignOutIntentFor(durable).path)) {
+      await _store(durable, current._withEpoch(epoch));
+    }
+    return _pinnedOnDisk(durable, own, epoch);
   });
+}
+
+Future<bool> _pinnedOnDisk(
+  Directory durable,
+  SignOutIntent own,
+  int epoch,
+) async {
+  final path = importSignOutIntentFor(durable).path;
+  if (!_onDisk(path)) return false;
+  final onDisk = await _readFile(durable);
+  return onDisk != null && onDisk.id == own.id && onDisk.epoch == epoch;
 }
 
 /// Clears the intent [own]: the fence was written and the generation's staged bytes are gone.
@@ -156,6 +190,7 @@ Future<bool> clearSignOutIntent(Directory durable, SignOutIntent own) {
     if (current != null && current.id == own.id) {
       _inMemory.remove(path);
       try {
+        await signOutIntentFault?.call('clear');
         if (_onDisk(path)) await File(path).delete();
       } on Object {
         // Whatever is left is still an intent.
@@ -170,6 +205,8 @@ Future<SignOutIntent> _store(Directory durable, SignOutIntent intent) async {
   final path = importSignOutIntentFor(durable).path;
   final temp = File('$path.${intent.id ?? 'x'}-${_nonce()}.tmp');
   try {
+    await signOutIntentFault?.call('write');
+    if (intent.epoch != null) await signOutIntentFault?.call('epoch');
     await temp.writeAsString(
       jsonEncode(<String, Object?>{
         'version': 1,
