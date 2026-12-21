@@ -100,6 +100,7 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
   final _removeButton = FocusNode();
   final _cancelButton = FocusNode();
   FocusNode? _opener;
+  String? _openerId;
   PhotosTimelineBucketItem? _previewAsset;
   StubeProblem? _previewProblem;
   MemoryImage? _previewImage;
@@ -494,26 +495,67 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
     _watchDeadline();
   }
 
+  bool _eligible(PhotosTimelineBucketItem asset) =>
+      asset.kind == 'photo' &&
+      !_awaitingThumbnailAuthorization.contains(asset.id) &&
+      !_previewDeniedAssets.containsKey(asset.id) &&
+      !_deniedBeforePageRequest.containsKey(asset.id);
+
+  PhotosTimelineBucketItem? _neighbor(int step) {
+    final current = _previewAsset;
+    if (current == null ||
+        _previewImage == null ||
+        _accessLost ||
+        _confirmRemoval ||
+        _removing ||
+        _remaining != null) {
+      return null;
+    }
+    final index = _assets.indexWhere((item) => item.id == current.id);
+    if (index < 0) return null;
+    for (var i = index + step; i >= 0 && i < _assets.length; i += step) {
+      if (_eligible(_assets[i])) return _assets[i];
+    }
+    return null;
+  }
+
+  VoidCallback? _stepAction(int step) {
+    final target = _neighbor(step);
+    if (target == null) return null;
+    final generation = _previewGeneration;
+    return () {
+      if (!mounted ||
+          generation != _previewGeneration ||
+          !widget.isSessionActive(widget.session) ||
+          !identical(target, _neighbor(step))) {
+        return;
+      }
+      unawaited(_evictImage(_previewImage!));
+      _previewBack.requestFocus();
+      _showStill(target);
+    };
+  }
+
   void _openStillPreview(String assetId) {
     if (!mounted ||
         !widget.isSessionActive(widget.session) ||
         _accessLost ||
         _previewAsset != null ||
-        _previewUnavailable ||
-        _awaitingThumbnailAuthorization.contains(assetId)) {
+        _previewUnavailable) {
       return;
     }
     final assetIndex = _assets.indexWhere((item) => item.id == assetId);
     if (assetIndex < 0) return;
     final asset = _assets[assetIndex];
-    if (asset.kind != 'photo' ||
-        _previewDeniedAssets.containsKey(asset.id) ||
-        _deniedBeforePageRequest.containsKey(asset.id)) {
-      return;
-    }
+    if (!_eligible(asset)) return;
     final focus = FocusManager.instance.primaryFocus;
     _opener = _tileId(focus) == assetId ? focus : null;
+    _openerId = assetId;
     if (_opener != null) _previewBack.requestFocus();
+    _showStill(asset);
+  }
+
+  void _showStill(PhotosTimelineBucketItem asset) {
     final generation = ++_previewGeneration;
     setState(() {
       _previewAsset = asset;
@@ -770,7 +812,8 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
   void _returnToContents({bool restoreTile = false}) {
     final restoreFocus = _previewFocus.hasFocus;
     final opener = restoreTile ? _opener : null;
-    final asset = _previewAsset;
+    final openerId = _openerId;
+    _openerId = null;
     _opener = null;
     ++_previewGeneration;
     final iterator = _previewIterator;
@@ -797,8 +840,9 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
       }
       if (!_accessLost &&
           opener != null &&
-          asset != null &&
-          _tileId(opener) == asset.id) {
+          openerId != null &&
+          _tileId(opener) == openerId &&
+          _assets.any((item) => item.id == openerId && _eligible(item))) {
         opener.requestFocus();
       } else {
         _albumsBack.requestFocus();
@@ -888,6 +932,8 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
   @override
   Widget build(BuildContext context) {
     final previewAsset = _previewAsset;
+    final previous = _stepAction(-1);
+    final next = _stepAction(1);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -905,18 +951,24 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
           CallbackShortcuts(
             bindings: {
               const SingleActivator(LogicalKeyboardKey.escape): _escapePreview,
+              const SingleActivator(LogicalKeyboardKey.arrowLeft): ?previous,
+              const SingleActivator(LogicalKeyboardKey.arrowRight): ?next,
             },
             child: Focus(
               focusNode: _previewFocus,
               skipTraversal: true,
-              child: _buildStillPreview(context),
+              child: _buildStillPreview(context, previous, next),
             ),
           ),
       ],
     );
   }
 
-  Widget _buildStillPreview(BuildContext context) {
+  Widget _buildStillPreview(
+    BuildContext context,
+    VoidCallback? previous,
+    VoidCallback? next,
+  ) {
     final asset = _previewAsset;
     final generation = _previewGeneration;
     final retry = asset != null && _canRetryStillPreview(asset, generation)
@@ -982,6 +1034,24 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
                 ],
               ),
           ],
+        if (previous != null || next != null)
+          Wrap(
+            alignment: WrapAlignment.center,
+            children: [
+              if (previous != null)
+                IconButton(
+                  tooltip: 'Previous photo',
+                  onPressed: previous,
+                  icon: const StubeIcon('chevron-left'),
+                ),
+              if (next != null)
+                IconButton(
+                  tooltip: 'Next photo',
+                  onPressed: next,
+                  icon: const StubeIcon('chevron-right'),
+                ),
+            ],
+          ),
         if (_previewLoading) const StubeLoading(label: 'Loading still preview'),
         if (_previewWaitingForDeadline)
           TextButton(onPressed: retry, child: const Text('Retry preview')),

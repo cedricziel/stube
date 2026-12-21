@@ -439,6 +439,12 @@ A future supported conditional page response MAY reuse only a live body matching
 
 The app SHALL preview one still selected from current owner album contents by fetching the existing `preview` rendition through the active `AccountSession`-bound `stube_core` SDK path with `PhotosApi.getAssetThumbnail` and the asset's current `thumb_v`. The Photos server remains authoritative for asset authorization. Preview bytes SHALL stay in memory only and clear when selection, session, access, or view lifetime ends.
 
+#### Scenario: Step through loaded album photos
+
+- **WHEN** a member uses Previous photo, Next photo or the corresponding arrow key on a loaded album still
+- **THEN** the app clears the old preview and requests only the chosen preview in loaded server order. It skips videos and unavailable photos without wrapping or fetching another page.
+- **AND** a pending preview, denied selection, inactive session or removal confirmation cannot advance. Back keeps the original grid position and returns keyboard focus to the opening tile when still available.
+
 #### Scenario: Open an authenticated still preview
 
 - **WHEN** the person deliberately selects a still image in the active owner's album contents
@@ -522,7 +528,8 @@ The app SHALL preview one still selected from current owner album contents by fe
 #### Scenario: Still preview does not open the full viewer
 
 - **WHEN** the person opens a still preview from owner album contents
-- **THEN** the surface presents only that selected still with Back and an owner-only Remove from album action and offers no adjacent-asset navigation, original download, zoom viewer, video playback, sharing, info sheet, or Files link
+- **THEN** the preview shows one still at a time with Back, navigation between eligible loaded photos and an owner-only Remove from album action
+- **AND** it offers no original download, zoom viewer, video playback, sharing, info sheet or Files link
 
 ### Requirement: Search
 
