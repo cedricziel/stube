@@ -195,7 +195,7 @@ To add several photos from one month, tap **Select** above the grid, tap each ph
 
 To take a photo out of an album you own, open it from **Albums**, choose **Remove from album**, check the album name and tap **Remove**. A motion photo’s paired clip leaves the album too. Both stay in your library.
 
-Choose **Albums** in Photos to browse albums you own. Open an album and tap a photo for a still preview. Use **Previous photo** and **Next photo** or the left and right arrow keys to browse photos already loaded in this album. Videos and unavailable photos are skipped. To see more, go back to the grid and load another page. With a keyboard, press **Tab** to reach a photo and **Enter** or **Space** to preview it. Press **Escape** or activate **Back to album contents** to return to the original tile when it’s still available.
+Choose **Albums** in Photos to browse albums you own. Open an album and tap a photo for a still preview. Swipe left for the next photo or right for the previous one. You can also use **Previous photo**, **Next photo** or the left and right arrow keys to browse photos already loaded in this album. Videos and unavailable photos are skipped. To see more, go back to the grid and load another page. With a keyboard, press **Tab** to reach a photo and **Enter** or **Space** to preview it. Press **Escape** or activate **Back to album contents** to return to the original tile when it’s still available.
 
 If you choose **Remove from album**, focus starts on **Cancel**. Press **Escape** once to cancel and again to leave the preview. If you stay in the preview while waiting, focus moves to **Back to Albums** when the photo is removed or no longer available. A temporary failure returns focus to **Cancel**.
 

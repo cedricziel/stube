@@ -1062,41 +1062,52 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
             now: widget.now ?? DateTime.now,
           ),
         if (_previewImage case final image?)
-          SizedBox(
-            height: MediaQuery.sizeOf(context).height * 0.62,
-            width: double.infinity,
-            child: Image(
-              image: image,
-              fit: BoxFit.contain,
-              semanticLabel: 'Photo preview',
-              errorBuilder: (context, error, stackTrace) {
-                if (!identical(_decodeFailureScheduledFor, image)) {
-                  _decodeFailureScheduledFor = image;
-                  WidgetsBinding.instance.addPostFrameCallback((_) {
-                    if (identical(_decodeFailureScheduledFor, image)) {
-                      _decodeFailureScheduledFor = null;
-                    }
-                    if (!mounted ||
-                        !_currentPreview(generation, asset!) ||
-                        !identical(_previewImage, image)) {
+          GestureDetector(
+            key: ObjectKey(image),
+            excludeFromSemantics: true,
+            onHorizontalDragEnd: previous == null && next == null
+                ? null
+                : (details) {
+                    final velocity = details.primaryVelocity!;
+                    if (velocity < 0) next?.call();
+                    if (velocity > 0) previous?.call();
+                  },
+            child: SizedBox(
+              height: MediaQuery.sizeOf(context).height * 0.62,
+              width: double.infinity,
+              child: Image(
+                image: image,
+                fit: BoxFit.contain,
+                semanticLabel: 'Photo preview',
+                errorBuilder: (context, error, stackTrace) {
+                  if (!identical(_decodeFailureScheduledFor, image)) {
+                    _decodeFailureScheduledFor = image;
+                    WidgetsBinding.instance.addPostFrameCallback((_) {
+                      if (identical(_decodeFailureScheduledFor, image)) {
+                        _decodeFailureScheduledFor = null;
+                      }
+                      if (!mounted ||
+                          !_currentPreview(generation, asset!) ||
+                          !identical(_previewImage, image)) {
+                        unawaited(_evictImage(image));
+                        return;
+                      }
                       unawaited(_evictImage(image));
-                      return;
-                    }
-                    unawaited(_evictImage(image));
-                    setState(() {
-                      _previewImage = null;
-                      _previewLoading = false;
-                      _previewWaitingForDeadline = false;
-                      _previewProblem = const StubeProblem(
-                        type: 'urn:stube:problem:internal',
-                        title: 'Could not load preview',
-                        status: 500,
-                      );
+                      setState(() {
+                        _previewImage = null;
+                        _previewLoading = false;
+                        _previewWaitingForDeadline = false;
+                        _previewProblem = const StubeProblem(
+                          type: 'urn:stube:problem:internal',
+                          title: 'Could not load preview',
+                          status: 500,
+                        );
+                      });
                     });
-                  });
-                }
-                return const SizedBox.shrink();
-              },
+                  }
+                  return const SizedBox.shrink();
+                },
+              ),
             ),
           ),
       ],

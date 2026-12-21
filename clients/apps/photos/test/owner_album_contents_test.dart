@@ -1666,6 +1666,41 @@ void main() {
     done: () => find.bySemanticsLabel('Photo preview').evaluate().isNotEmpty,
   );
 
+  testWidgets('album_preview_swipes', (t) async {
+    final requests = <http.Request>[];
+    final client = previewClient(
+      requests: requests,
+      contents: (_) => page([asset('one'), asset('two')], cursor: 'more'),
+    );
+    addTearDown(client.close);
+    await startPreviewTest(t, client);
+    await openPreview(t);
+    await waitForStill(t);
+    Future<void> swipe(Offset offset) async {
+      await t.fling(find.byWidget(previewWidget(t)), offset, 900);
+      await t.pump();
+      await waitForStill(t);
+    }
+
+    const left = Offset(-120, 0);
+    await swipe(const Offset(0, -80));
+    await swipe(-left);
+    expect(find.byTooltip('Previous photo'), findsNothing);
+    await swipe(left);
+    expect(find.byTooltip('Previous photo'), findsOneWidget);
+    await swipe(left);
+    await swipe(-left);
+    expect(find.byTooltip('Next photo'), findsOneWidget);
+    await tapAndSettle(t, find.text('Remove from album'));
+    await swipe(left);
+    expect(find.text('Cancel'), findsOneWidget);
+    expect(requests.where((r) => r.url.path.endsWith('/assets')), hasLength(1));
+    expect(
+      requests.where((r) => r.url.path.endsWith('/thumbnail/preview')),
+      hasLength(3),
+    );
+  });
+
   testWidgets('album_preview_steps_in_loaded_order', (t) async {
     final requests = <http.Request>[];
     final client = previewClient(

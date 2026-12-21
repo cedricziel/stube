@@ -441,7 +441,7 @@ The app SHALL preview one still selected from current owner album contents by fe
 
 #### Scenario: Step through loaded album photos
 
-- **WHEN** a member uses Previous photo, Next photo or the corresponding arrow key on a loaded album still
+- **WHEN** a member swipes left for next or right for previous on a loaded album still, uses Previous photo or Next photo, or presses the corresponding arrow key
 - **THEN** the app clears the old preview and requests only the chosen preview in loaded server order. It skips videos and unavailable photos without wrapping or fetching another page.
 - **AND** a pending preview, denied selection, inactive session or removal confirmation cannot advance. Back keeps the original grid position and returns keyboard focus to the opening tile when still available.
 
