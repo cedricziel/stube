@@ -287,6 +287,7 @@ A signed-in General session exists only after group 40; before it the app has no
 - [x] 25.12 Filter enabled modules locally by name or id. Tests: `filter_modules_by_name_or_id_and_clear`, `filter_modules_tracks_refresh_and_escape`.
 - [x] 25.13 Filter household choices locally when there are multiple alternatives. Tests: `filter_households_then_switch`, `clear_household_filter_and_dismiss`, `a_household_the_account_left_is_refused_and_the_current_one_stays`.
 - [x] 25.14 Restore all enabled modules with Escape from a filtered result action. Test: `escape_from_module_action_restores_list_and_keeps_focus`.
+- [x] 25.15 Remove refused household choices immediately and retire stale retries. Tests: `refused_household_stays_removed_when_refresh_fails`, `refresh_drops_retry_for_removed_household`.
 
 ## 26. General app: links and share intents (scope `ui`)
 

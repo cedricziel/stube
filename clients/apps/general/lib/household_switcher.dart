@@ -65,7 +65,7 @@ class _HouseholdSwitcherState extends State<HouseholdSwitcher> {
     super.dispose();
   }
 
-  Future<void> _load() async {
+  Future<void> _load({String? refusedId}) async {
     final generation = ++_generation;
     bool current() => mounted && generation == _generation;
     final client = MyHouseholdsClient(
@@ -94,7 +94,19 @@ class _HouseholdSwitcherState extends State<HouseholdSwitcher> {
     }
     if (!current()) return;
     setState(() {
-      _households = found;
+      _households = found.where((item) => item.id != refusedId).toList();
+      final failed = _failedTarget;
+      if (failed != null) {
+        final target = _choice(failed.id);
+        if (_current?.id == failed.id) {
+          _failedTarget = null;
+          _notice = null;
+        } else if (target == null) {
+          _removeTarget(failed);
+        } else {
+          _offerRetry(target);
+        }
+      }
       _problem = null;
     });
   }
@@ -109,6 +121,13 @@ class _HouseholdSwitcherState extends State<HouseholdSwitcher> {
   MyHousehold? get _current {
     for (final household in _households ?? const <MyHousehold>[]) {
       if (household.current) return household;
+    }
+    return null;
+  }
+
+  MyHousehold? _choice(String id) {
+    for (final item in _households ?? const <MyHousehold>[]) {
+      if (item.id == id && !item.current) return item;
     }
     return null;
   }
@@ -135,10 +154,12 @@ class _HouseholdSwitcherState extends State<HouseholdSwitcher> {
       ),
     );
     if (target == null || target.current || !mounted) return;
-    await _switch(target);
+    await _switch(target.id);
   }
 
-  Future<void> _switch(MyHousehold target) async {
+  Future<void> _switch(String id) async {
+    final target = _choice(id);
+    if (target == null || _switching) return;
     setState(() {
       _switching = true;
       _notice = null;
@@ -157,27 +178,33 @@ class _HouseholdSwitcherState extends State<HouseholdSwitcher> {
         // The shell rebuilds everything for the new household; this row goes with it.
         break;
       case HouseholdSwitch.notAMember:
-        setState(() {
-          _switching = false;
-          _notice =
-              'You are no longer a member of ${target.name}. It was taken off your list.';
-        });
-        unawaited(_load());
+        setState(() => _removeTarget(target));
+        unawaited(_load(refusedId: target.id));
       case HouseholdSwitch.failed:
         _failedSwitch(target);
     }
   }
 
+  void _removeTarget(MyHousehold target) {
+    _households = _households?.where((item) => item.id != target.id).toList();
+    _switching = false;
+    _failedTarget = null;
+    _notice =
+        'You are no longer a member of ${target.name}. It was taken off your list.';
+  }
+
   void _failedSwitch(MyHousehold target) {
-    final stay = _current?.name;
-    setState(() {
-      _switching = false;
-      _failedTarget = target;
-      _notice = stay == null
-          ? "Couldn't switch to ${target.name}."
-          : "Couldn't switch to ${target.name}. You're still in $stay.";
-    });
+    setState(() => _offerRetry(target));
     unawaited(_load());
+  }
+
+  void _offerRetry(MyHousehold target) {
+    final stay = _current?.name;
+    _switching = false;
+    _failedTarget = target;
+    _notice = stay == null
+        ? "Couldn't switch to ${target.name}."
+        : "Couldn't switch to ${target.name}. You're still in $stay.";
   }
 
   @override
@@ -233,7 +260,9 @@ class _HouseholdSwitcherState extends State<HouseholdSwitcher> {
           ),
           if (retrying != null)
             TextButton(
-              onPressed: _switching ? null : () => unawaited(_switch(retrying)),
+              onPressed: _switching
+                  ? null
+                  : () => unawaited(_switch(retrying.id)),
               style: touchTarget(),
               child: const Text('Try again'),
             ),
