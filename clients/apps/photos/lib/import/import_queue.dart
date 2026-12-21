@@ -1215,6 +1215,27 @@ final class ImportQueue {
     return (teardown: Teardown._(token, stopped), refusal: null);
   });
 
+  /// Writes ONLY the fence of the sign-out (`signing_out`) into the scope row, for generation
+  /// [epoch] of this handle's own account, and nothing else: no batch is cancelled, nothing is
+  /// deleted, the epoch and the teardown lease do not move, and no teardown is taken. It is the
+  /// narrowest fallback for a sign-out whose marker could not be stored: a handle opened after
+  /// it, or after a restart, finds the account fenced and makes no new work. It is one way: only
+  /// [endSignOut], at the end of a complete cleanup, lifts it. False, with nothing written, when
+  /// [epoch] is not this handle's generation or the row is no longer on it.
+  Future<bool> writeFenceOnly({required int epoch}) => _txOwn(() async {
+    if (epoch != _epoch) return false;
+    final changed = await _db.customUpdate(
+      'UPDATE import_scope SET signing_out = 1 '
+      'WHERE epoch = ?1 AND server = ?2 AND account = ?3',
+      variables: [
+        Variable.withInt(epoch),
+        Variable.withString(scope.server),
+        Variable.withString(scope.account),
+      ],
+    );
+    return changed > 0;
+  });
+
   /// Proves that [teardown] is still the owner's and renews its lease to [now].
   /// False when it is not (another sign-out took it over, it ended, or the
   /// account signed in again), and then nothing destructive may go on.

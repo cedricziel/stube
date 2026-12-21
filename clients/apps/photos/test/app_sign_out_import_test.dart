@@ -440,6 +440,8 @@ void main() {
           isTrue,
           reason: 'the intent outlives the failure',
         );
+        // The start took up the queue the account already had; the sign-out is after that.
+        final openedBefore = queues.length;
         final stagedBefore = _files(stagingOf(alex));
         expect(stagedBefore, seeded);
 
@@ -459,7 +461,11 @@ void main() {
           ),
           isEmpty,
         );
-        expect(queues, isEmpty, reason: 'no writer was opened for the account');
+        expect(
+          queues,
+          hasLength(openedBefore),
+          reason: 'no writer was opened for the account after the sign-out',
+        );
         expect(pending(alex), isTrue);
         // The other account is not blocked and nothing of it changed.
         expect(pending(bea), isFalse);
@@ -485,6 +491,7 @@ void main() {
         addTearDown(() => Process.run('chmod', ['755', inner.path]));
         await hookOnly(tester, alex);
         expect(pending(alex), isTrue);
+        final openedBefore = queues.length;
 
         arrive(2);
         await elapse(tester);
@@ -496,7 +503,7 @@ void main() {
         expect(confirm, findsNothing);
         expect(
           queues,
-          isEmpty,
+          hasLength(openedBefore),
           reason: 'no writer was opened while it is owed',
         );
         expect(pending(alex), isTrue);
@@ -522,6 +529,7 @@ void main() {
         await elapse(tester);
         expect(pending(alex), isTrue);
 
+        queues.clear();
         await start(tester, armed: setup());
         // Cleanup (fence, delete, next generation) finishes before anything else is offered.
         var after = await look(tester, alex);

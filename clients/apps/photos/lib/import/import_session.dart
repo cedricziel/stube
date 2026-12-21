@@ -3,6 +3,8 @@ import 'dart:io';
 
 import 'package:drift/drift.dart' show QueryExecutor;
 import 'package:drift/native.dart';
+import 'package:flutter/foundation.dart'
+    show ValueListenable, ValueNotifier, visibleForTesting;
 import 'package:http/http.dart' as http;
 import 'package:stube_core/stube_core.dart' show AccountSession;
 
@@ -102,6 +104,7 @@ final class ImportSession {
   final _ended = Completer<void>();
   Future<ImportComposition?>? _opening;
   ImportComposition? _composition;
+  final _published = ValueNotifier<ImportComposition?>(null);
   ImportQueue? _queue;
   SendConditionsCache? _cache;
   ImportSessionStamp? _opened;
@@ -120,6 +123,11 @@ final class ImportSession {
 
   /// The composition, once [open] made it; null before and after.
   ImportComposition? get composition => _composition;
+
+  /// Tells, once [open] published its composition (made and resumed), that it did, and tells
+  /// again when the session takes it back: what a screen opened before the publication waits on.
+  /// Its value is [composition].
+  ValueListenable<ImportComposition?> get published => _published;
 
   /// The queue the composition runs on, once [open] made it.
   ImportQueue? get queue => _queue;
@@ -197,6 +205,8 @@ final class ImportSession {
   Future<ImportComposition?> _make() async {
     final started = _stamp();
     if (started == null || started.scope != scope) return null;
+    await _earlierEnded();
+    if (_over(started)) return null;
     // A sign-out of this account that is not finished is finished first; while it is not, the
     // queue is not opened and nothing is staged for it.
     if (!await _signOutFinished()) return null;
@@ -222,8 +232,16 @@ final class ImportSession {
         scope,
         conditions: cache.call,
       );
-      // A writer that opened late is closed, and nothing of it is published.
-      if (_over(started)) {
+      // A writer that opened late is closed, and nothing of it is published. A sign-out that
+      // began while it opened blocks the account again: nothing is opened over it.
+      if (_over(started) || importSignOutPending(durable)) {
+        cache.stop();
+        await queue.close();
+        return null;
+      }
+      // A fenced queue (a sign-out that left only its fence, e.g. when its marker could not be
+      // stored) takes no writer and no resume: the complete cleanup lifts the fence first.
+      if (await queue.isFenced()) {
         cache.stop();
         await queue.close();
         return null;
@@ -252,10 +270,26 @@ final class ImportSession {
         watchEvery: _watchEvery,
       );
       cache.start();
+      // Nothing is published until the resume is over: a resume that fails, or that the session
+      // outlives, must not leave a composition behind for the next open to hand out.
+      try {
+        await _resumeConfirmed(composition, started);
+      } on Object {
+        await _stopRuns(composition);
+        rethrow;
+      }
+      if (_over(started) || importSignOutPending(durable)) {
+        cache.stop();
+        await _stopRuns(composition);
+        await queue.close();
+        return null;
+      }
       _cache = cache;
       _queue = queue;
       _opened = started;
-      return _composition = composition;
+      _composition = composition;
+      _published.value = composition;
+      return composition;
     } on ImportQueueException {
       cache.stop();
       await queue?.close();
@@ -268,6 +302,31 @@ final class ImportSession {
       cache.stop();
       await queue?.close();
       rethrow;
+    }
+  }
+
+  // Takes up what an earlier run of the app left confirmed, once, when the import is made: the
+  // only place that does, so every condition of [open] holds first (the binding, a finished
+  // sign-out cleanup, this account's queue). Eligibility is read again here: the Photos module
+  // is on and the account holds its household. Whatever the engine would not run (another
+  // household, an unconfirmed share, mobile data nobody allowed) stays as it is. A failure
+  // leaves the work for the next start; nothing repeats by itself.
+  Future<void> _resumeConfirmed(
+    ImportComposition composition,
+    ImportSessionStamp started,
+  ) async {
+    if (_over(started) || importSignOutPending(durable)) return;
+    final read = await this.read();
+    if (read is! EligibilityView ||
+        !read.photosModuleOn ||
+        read.accounts.isEmpty) {
+      return;
+    }
+    if (_over(started) || importSignOutPending(durable)) return;
+    try {
+      await composition.engine.resumePending();
+    } on Object {
+      // Stays for the next start.
     }
   }
 
@@ -308,7 +367,52 @@ final class ImportSession {
   ///
   /// Every call returns the same future: the teardown runs once, and no caller returns before it
   /// is done.
-  Future<void> end() => _ending ??= _teardown();
+  Future<void> end() => _ending ??= _registered(_teardown());
+
+  // The teardowns that are going on, by account folder, in this isolate only: an import made for
+  // the same folder waits for every earlier one's runs to stop and its queue to close, so one
+  // account never has two engines at once. Each leaves the set when it is over, so a quick one
+  // never hides a slow one. Another process or isolate is not covered by this map (see the
+  // pre-activation note in the share-import tasks).
+  static final Map<String, Set<Future<void>>> _tearingDown = {};
+
+  /// How many teardowns are going on in this isolate, for a test.
+  @visibleForTesting
+  static int get teardownsGoingOn =>
+      _tearingDown.values.fold(0, (sum, going) => sum + going.length);
+
+  Future<void> _registered(Future<void> teardown) {
+    final key = durable.path;
+    late final Future<void> done;
+    done = teardown.whenComplete(() {
+      final going = _tearingDown[key];
+      if (going == null) return;
+      going.remove(done);
+      if (going.isEmpty) _tearingDown.remove(key);
+    });
+    (_tearingDown[key] ??= {}).add(done);
+    return done;
+  }
+
+  // Waits for every other import of this account's folder that is being torn down, including
+  // one that began while this waited.
+  Future<void> _earlierEnded() async {
+    while (true) {
+      final earlier = [
+        for (final going
+            in _tearingDown[durable.path] ?? const <Future<void>>{})
+          if (!identical(going, _ending)) going,
+      ];
+      if (earlier.isEmpty) return;
+      for (final going in earlier) {
+        try {
+          await going;
+        } on Object {
+          // A teardown that failed is over.
+        }
+      }
+    }
+  }
 
   Future<void> _teardown() async {
     _ended.complete();
@@ -317,6 +421,7 @@ final class ImportSession {
     final queue = _queue;
     final opening = _opening;
     _composition = null;
+    _published.value = null;
     if (composition != null && queue != null) {
       // Every request of a run stops at its next look (the composition's checks all say no now)
       // and the ones in flight are cut by [ended]; the wait for them is bounded.
@@ -330,6 +435,11 @@ final class ImportSession {
     }
     if (opening != null) await _boundedWait(opening);
   }
+
+  // Lets the runs of a composition that was never published stop at their next look (its checks
+  // all say no once the session is over or moved), bounded like every teardown.
+  Future<void> _stopRuns(ImportComposition composition) =>
+      _boundedWait(composition.engine.whenIdle());
 
   // Waits for [work] for at most [stopWait]; whatever it ends in (a value, an error) has
   // finished, and the timer never outlives the wait.

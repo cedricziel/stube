@@ -23,6 +23,7 @@ import 'import/import_queue_screen.dart';
 import 'import/import_queue_source.dart';
 import 'import/import_session.dart';
 import 'import/import_sign_out.dart';
+import 'import/imports_live_source.dart';
 import 'import/imports_offer.dart';
 import 'import/share_flow.dart';
 import 'import/share_import_setup.dart';
@@ -622,7 +623,23 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
     // Evaluated first, whatever [poll] says: a binding the resume brings is recorded by it, so
     // the rebuild after does not ask for it again.
     final first = _firstPollFor(import);
+    if (first) _resumeConfirmedImport(import);
     if (poll || first) _shareFlow?.poll();
+  }
+
+  /// Takes up what an earlier run confirmed and left, once per session and binding: only when
+  /// the account already has a queue file (nothing is made for one that never shared), and only
+  /// by opening the import, which is where every condition of a resume is checked.
+  void _resumeConfirmedImport(ImportSession? import) {
+    if (!mounted || import == null || import.isEnded) return;
+    if (!importQueueFileFor(import.durable).existsSync()) return;
+    // After the sign-out cleanup that may be owed: both open the queue file, and two opens at
+    // once can fail on the file's lock, which would leave the confirmed work untaken.
+    unawaited(
+      _owedPassOf(import.session)
+          .then<void>((_) => mounted && !import.isEnded ? import.open() : null)
+          .then<void>((_) {}, onError: (Object _) {}),
+    );
   }
 
   /// Whether [import], the writable import of the shown session and binding, was not yet asked
@@ -801,7 +818,9 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
     _shareFlow?.dispose();
     _shareFlow = null;
     _endShareImport();
+    final live = _importsLive;
     _retireImportsRoute();
+    live?.dispose();
     unawaited(_imports?.dispose());
     _imports = null;
     _importsOffer.dispose();
@@ -1041,21 +1060,34 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
 
   // The session whose owed sign-out cleanup was looked at, so it is looked at once.
   AccountSession? _owedLookedAt;
+  AccountSession? _owedPassFor;
+  Future<void> _owedPass = Future<void>.value();
 
   /// Finishes a sign-out of this account that was left owed (its fence still stands), once per
   /// session shown and outside a build. A queue that is not fenced is not written.
   void _finishOwedImport(AccountSession session) {
-    final services = _services;
-    if (services == null || identical(_owedLookedAt, session)) return;
+    if (_services == null || identical(_owedLookedAt, session)) return;
     _owedLookedAt = session;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      unawaited(_owedPassOf(session));
+    });
+  }
+
+  // The one pass of [session], started by whichever of the screen and the resume asks first.
+  Future<void> _owedPassOf(AccountSession session) {
+    final services = _services;
+    if (services == null) return Future<void>.value();
+    if (identical(_owedPassFor, session)) return _owedPass;
+    _owedPassFor = session;
     final record = session.record;
     final signOut = ImportSignOut(
       durable: services.directories.durableFor(record.server, record.accountId),
       scope: backupScopeFor(record.server, record.accountId),
     );
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      unawaited(signOut.finishOwed());
-    });
+    return _owedPass = signOut.finishOwed().then<void>(
+      (_) {},
+      onError: (Object _) {},
+    );
   }
 
   /// The servers and sessions over a granted folder.
@@ -2434,11 +2466,18 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
   NavigatorState? _importsNavigator;
   VoidCallback? _importsRouteWatch;
 
+  /// The engine-backed source of the open Imports screen, which follows the import's publication.
+  ImportsLiveSource<QueueImportSource>? _importsLive;
+
   /// Removes the Imports screen, once the frame in progress is done.
   void _retireImportsRoute() {
     final route = _importsRoute;
     if (route == null) return;
     final navigator = _importsNavigator;
+    // The screen is going: nothing it follows may change it now. The route's own end closes what
+    // it holds.
+    _importsLive?.stop();
+    _importsLive = null;
     _importsRouteHolder?.offered.removeListener(_importsRouteWatch!);
     _importsRoute = null;
     _importsRouteHolder = null;
@@ -2487,14 +2526,27 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
     final holder = _importsOf(session);
     if (holder == null || !holder.offered.value) return;
     final navigator = Navigator.of(context);
-    final live = _liveImportSource(session);
+    // The screen may open before the import has published its engine (a cold start still taking
+    // up confirmed work): it shows the holder's read-only source until then, and switches to one
+    // engine-backed source when the same import publishes, without being reopened.
+    final import = _shareImport;
+    final live = ImportsLiveSource<QueueImportSource>(
+      published: import?.published,
+      make: () =>
+          identical(_shareImport, import) ? _liveImportSource(session) : null,
+      close: (source) => source.close(),
+    );
     late final Route<void> route;
     route = MaterialPageRoute<void>(
       settings: const RouteSettings(name: 'photos.imports'),
       builder: (_) => ValueListenableBuilder<ImportQueueSource?>(
         valueListenable: holder.source,
-        builder: (_, source, _) =>
-            ImportQueueScreen(source: source == null ? null : live ?? source),
+        builder: (_, source, _) => ValueListenableBuilder<QueueImportSource?>(
+          valueListenable: live.source,
+          builder: (_, engine, _) => ImportQueueScreen(
+            source: source == null ? null : engine ?? source,
+          ),
+        ),
       ),
     );
     void watch() {
@@ -2505,10 +2557,12 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
     _importsRouteHolder = holder;
     _importsNavigator = navigator;
     _importsRouteWatch = watch;
+    _importsLive = live;
     holder.offered.addListener(watch);
     unawaited(
       navigator.push<void>(route).whenComplete(() {
-        unawaited(live?.close());
+        live.dispose();
+        if (identical(_importsLive, live)) _importsLive = null;
         if (!identical(_importsRoute, route)) return;
         holder.offered.removeListener(watch);
         _importsRoute = null;
@@ -2982,9 +3036,14 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
       _endShareImport();
       _polledImport = null;
     } else {
-      if (widget.shareImport != null &&
-          _firstPollFor(_shareImportOf(page.session))) {
-        WidgetsBinding.instance.addPostFrameCallback((_) => _shareFlow?.poll());
+      if (widget.shareImport != null) {
+        final import = _shareImportOf(page.session);
+        if (_firstPollFor(import)) {
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            _resumeConfirmedImport(import);
+            _shareFlow?.poll();
+          });
+        }
       }
       // Looks for the account's queue file once its screen shows, so the entry is there, or
       // not, by the time the menu opens.
