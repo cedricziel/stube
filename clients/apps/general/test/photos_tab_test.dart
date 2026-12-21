@@ -2097,6 +2097,50 @@ void main() {
     });
   }
 
+  for (final (name, status) in [
+    ('album_photo_order_saved', 200),
+    ('album_photo_order_denied', 403),
+    ('album_photo_order_conflict', 412),
+  ]) {
+    testWidgets(name, (tester) async {
+      await openAlbums(tester);
+      await tester.tap(find.byTooltip('Edit album Hillside'));
+      await idle(tester);
+      String? selected() => tester
+          .widget<RadioGroup<String>>(find.byType(RadioGroup<String>))
+          .groupValue;
+      expect(selected(), 'taken_desc');
+      await tester.tap(find.text('Oldest photos first'));
+      await idle(tester);
+      expect(server.patches, isEmpty);
+      if (status == 403) server.renameStatus = 403;
+      if (status == 412) {
+        server.albumSort = 'added_desc';
+        server.revision++;
+      }
+      await tester.tap(find.text('Save'));
+      await idle(tester);
+      expect(server.patches.single.body, {'sort': 'taken_asc'});
+      expect(server.patches.single.match, '"3"');
+      if (status == 403) {
+        expect(find.text('problem'), findsOneWidget);
+        expect(find.text('Oldest photos first'), findsNothing);
+        expect(server.albumSort, 'taken_desc');
+      } else if (status == 412) {
+        expect(find.text('Changed elsewhere, try again'), findsOneWidget);
+        expect(selected(), 'added_desc');
+      } else {
+        await tester.tap(find.byTooltip('Edit album Hillside'));
+        await idle(tester);
+        expect(selected(), 'taken_asc');
+        await tester.tap(find.text('Recently added first'));
+        await tester.tap(find.text('Cancel'));
+        await idle(tester);
+        expect(server.patches, hasLength(1));
+      }
+    });
+  }
+
   testWidgets('album_details_save_together', (tester) async {
     await editAlbum(tester);
     await tester.enterText(
@@ -2104,11 +2148,14 @@ void main() {
       'Hike',
     );
     await tester.pump();
+    await tester.tap(find.text('Recently added first'));
+    await tester.pump();
     await tester.tap(find.text('Save'));
     await idle(tester);
     expect(server.patches.single.body, {
       'title': 'Summer',
       'description': 'Hike',
+      'sort': 'added_desc',
     });
     expect(find.text('Summer'), findsOneWidget);
     expect(find.textContaining('Hike'), findsOneWidget);

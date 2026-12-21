@@ -264,10 +264,9 @@ class OwnerAlbumContentsClient {
     );
   }
 
-  /// Reads the name, description and revision together before the owner edits an album.
-  Future<({String title, String description, int revision})> albumDetails(
-    String albumId,
-  ) async {
+  /// Reads the name, description, photo order and revision together before the owner edits an album.
+  Future<({String title, String description, String sort, int revision})>
+  albumDetails(String albumId) async {
     final id = _localId(albumId, 'album');
     await _prepareRequest();
     final api = PhotosApi(_client(transport: _guardedTransport(isCurrent)));
@@ -279,6 +278,7 @@ class OwnerAlbumContentsClient {
     return (
       title: album.title,
       description: album.description,
+      sort: album.sort,
       revision: album.revision,
     );
   }
@@ -381,6 +381,7 @@ class OwnerAlbumContentsClient {
     int revision, {
     String? title,
     String? description,
+    String? sort,
   }) async {
     final id = _localId(albumId, 'album');
     await _prepareRequest();
@@ -388,7 +389,11 @@ class OwnerAlbumContentsClient {
     await api.updateAlbum(
       id: id,
       ifMatch: '"$revision"',
-      body: PhotosUpdateAlbum(title: title, description: description),
+      body: PhotosUpdateAlbum(
+        title: title,
+        description: description,
+        sort: sort,
+      ),
     );
     _checkCurrent();
   }

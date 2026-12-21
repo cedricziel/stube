@@ -82,7 +82,8 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection> {
   final _name = TextEditingController();
   String? _editing;
   final _description = TextEditingController();
-  ({String title, String description, int revision})? _original;
+  String? _photoOrder;
+  ({String title, String description, String sort, int revision})? _original;
   String? _notice;
   bool _busy = false;
   bool _needsRefresh = false;
@@ -435,6 +436,7 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection> {
             _original!.revision,
             title: _changedTitle,
             description: _changedDescription,
+            sort: _changedOrder,
           );
           if (current()) {
             _filter.clear();
@@ -453,6 +455,7 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection> {
       if (!current()) return;
       setState(() {
         _original = original;
+        _photoOrder = original.sort;
         _name.text = original.title;
         _description.text = original.description;
         if (save) _notice = 'Changed elsewhere, try again';
@@ -490,6 +493,8 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection> {
       _name.text.trim() == _original!.title.trim() ? null : _name.text.trim();
   String? get _changedDescription =>
       _description.text == _original!.description ? null : _description.text;
+  String? get _changedOrder =>
+      _photoOrder == _original!.sort ? null : _photoOrder;
   bool get _invalidDescription => _description.text.runes.length > 2000;
 
   VoidCallback? get _submitName {
@@ -498,7 +503,9 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection> {
     }
     if (_creating) return _added ? null : () => _add();
     if (_original == null ||
-        (_changedTitle == null && _changedDescription == null)) {
+        (_changedTitle == null &&
+            _changedDescription == null &&
+            _changedOrder == null)) {
       return null;
     }
     return () => _edit(_editing!, save: true);
@@ -573,6 +580,30 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection> {
               ),
             ),
           ],
+          if (_original != null)
+            RadioGroup<String>(
+              groupValue: _photoOrder,
+              onChanged: (value) {
+                if (enabled && value != null) {
+                  setState(() => _photoOrder = value);
+                }
+              },
+              child: StubeSettingsGroup(
+                title: 'Photo order',
+                children: [
+                  for (final (value, label) in const [
+                    ('taken_desc', 'Newest photos first'),
+                    ('taken_asc', 'Oldest photos first'),
+                    ('added_desc', 'Recently added first'),
+                  ])
+                    RadioListTile<String>(
+                      value: value,
+                      enabled: enabled,
+                      title: Text(label),
+                    ),
+                ],
+              ),
+            ),
           Wrap(
             children: [
               TextButton(

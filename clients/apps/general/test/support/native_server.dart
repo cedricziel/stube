@@ -45,6 +45,7 @@ class NativeServer extends http.BaseClient {
   String? unavailableAsset;
   bool secondAlbum = false;
   String albumDescription = '';
+  String albumSort = 'taken_desc';
   String secondAlbumTitle = 'Winter';
   bool emptyAlbums = false;
   int? createStatus;
@@ -213,6 +214,7 @@ class NativeServer extends http.BaseClient {
           if (request.headers['if-match'] != '"$revision"') {
             return _problem(412, request);
           }
+          albumSort = body['sort'] as String? ?? albumSort;
           albumTitle = body['title'] as String? ?? albumTitle;
           albumDescription = body['description'] as String? ?? albumDescription;
           revision++;
@@ -223,7 +225,7 @@ class NativeServer extends http.BaseClient {
           'title': albumTitle,
           'revision': revision,
           'description': albumDescription,
-          'sort': 'taken_desc',
+          'sort': albumSort,
           'created_at': '2026-01-01T00:00:00Z',
           'updated_at': '2026-01-01T00:00:00Z',
         }, request);
