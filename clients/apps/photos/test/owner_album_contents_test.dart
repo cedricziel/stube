@@ -1822,6 +1822,30 @@ void main() {
     );
   });
 
+  testWidgets('album_touch_then_keyboard', (t) async {
+    final client = previewClient(
+      contents: (_) => page([asset('one'), asset('two')]),
+    );
+    addTearDown(client.close);
+    await startPreviewTest(t, client);
+    await openPreview(t);
+    await waitForStill(t);
+    await t.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+    await t.pumpAndSettle();
+    await waitForStill(t);
+    expect(find.text('Photo 2 of 2 loaded'), findsOneWidget);
+    await t.sendKeyEvent(LogicalKeyboardKey.escape);
+    await t.pumpAndSettle();
+    expect(find.text('Back to album contents'), findsNothing);
+    expect(
+      FocusManager.instance.primaryFocus?.context
+          ?.findAncestorWidgetOfExactType<StubeMediaTile>()
+          ?.item
+          .id,
+      _assetId('one'),
+    );
+  });
+
   testWidgets('album_preview_capture_time', (t) async {
     final requests = <http.Request>[];
     final pending = Completer<http.Response>();

@@ -519,8 +519,8 @@ The app SHALL preview one still selected from current owner album contents by fe
 
 #### Scenario: Browse an owned album with a keyboard
 
-- **WHEN** a member tabs to a still in an owned album and presses Enter or Space
-- **THEN** the preview gives keyboard focus to Back to album contents, and activating Back returns focus to the same tile if it remains available
+- **WHEN** a member taps a still in an owned album or tabs to it and presses Enter or Space
+- **THEN** the preview gives keyboard focus to Back to album contents so arrow keys and Escape work immediately. Activating Back returns focus to the same tile if it remains available
 - **AND** a forbidden preview (`urn:stube:problem:forbidden`, HTTP 403) removes the tile and Back never focuses it
 
 #### Scenario: Cancel removal with the keyboard

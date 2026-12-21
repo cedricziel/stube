@@ -96,6 +96,7 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
   int _generation = 0;
   int _pageRequestId = 0;
   Timer? _deadlineTimer;
+  final _gridFocus = FocusNode(skipTraversal: true);
   final _albumsBack = FocusNode();
   final _previewFocus = FocusNode();
   final _previewBack = FocusNode();
@@ -146,6 +147,7 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
 
   @override
   void dispose() {
+    _gridFocus.dispose();
     _albumsBack.dispose();
     _previewFocus.dispose();
     _previewBack.dispose();
@@ -550,10 +552,11 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
     if (assetIndex < 0) return;
     final asset = _assets[assetIndex];
     if (!_eligible(asset)) return;
-    final focus = FocusManager.instance.primaryFocus;
-    _opener = _tileId(focus) == assetId ? focus : null;
+    _opener = _gridFocus.traversalDescendants
+        .where((node) => _tileId(node) == assetId)
+        .firstOrNull;
     _openerId = assetId;
-    if (_opener != null) _previewBack.requestFocus();
+    _previewBack.requestFocus();
     _showStill(asset);
   }
 
@@ -1276,28 +1279,31 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
         if (visibleAssets.isNotEmpty) ...[
           SizedBox(
             height: MediaQuery.sizeOf(context).height * 0.48,
-            child: StubeMediaGrid(
-              focusableTiles: true,
-              onOpen: (item) => _openStillPreview(item.id),
-              canOpen: (item) => !item.video,
-              sections: [
-                StubeMediaSection(
-                  title: '',
-                  items: [
-                    for (final asset in visibleAssets)
-                      StubeMediaItem(
-                        id: asset.id,
-                        caption: asset.id,
-                        thumb: _thumbnails[asset.id],
-                        thumbhash:
-                            _awaitingThumbnailAuthorization.contains(asset.id)
-                            ? null
-                            : asset.thumbhash,
-                        video: asset.kind == 'video',
-                      ),
-                  ],
-                ),
-              ],
+            child: Focus(
+              focusNode: _gridFocus,
+              child: StubeMediaGrid(
+                focusableTiles: true,
+                onOpen: (item) => _openStillPreview(item.id),
+                canOpen: (item) => !item.video,
+                sections: [
+                  StubeMediaSection(
+                    title: '',
+                    items: [
+                      for (final asset in visibleAssets)
+                        StubeMediaItem(
+                          id: asset.id,
+                          caption: asset.id,
+                          thumb: _thumbnails[asset.id],
+                          thumbhash:
+                              _awaitingThumbnailAuthorization.contains(asset.id)
+                              ? null
+                              : asset.thumbhash,
+                          video: asset.kind == 'video',
+                        ),
+                    ],
+                  ),
+                ],
+              ),
             ),
           ),
         ],
