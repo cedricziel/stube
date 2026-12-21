@@ -34,6 +34,8 @@ To open a folder or file:
 
 ## Open it from a shortcut (Android)
 
+For an app tab, choose **Settings → Modules → Copy shortcut link** under the app in Hub. Paste the result into a shortcut tool that can open a custom URL. No extra encoding is needed.
+
 Start the link with a home-screen shortcut or another tool that opens a link. Hub shows the web address on the **Open a link** screen, makes no request and opens nothing until you choose **Open**. Sharing the plain web address from another app works the same way (see [Your apps in Hub](general-modules.md#open-a-link-shared-from-another-app-android)).
 
 ## What Hub checks

@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:general/modules/module_shell.dart';
 import 'package:general/open_link_page.dart';
+import 'package:general/private_link.dart';
 import 'package:general/shared_link.dart';
 import 'package:general/web_session_cleanup.dart';
 import 'package:material_ui/material_ui.dart';
@@ -648,23 +649,29 @@ void main() {
     expect(server.resolves, isEmpty);
   });
 
-  testWidgets('shared_browser_address_without_files_waits_for_confirmation', (
-    tester,
-  ) async {
-    final inbox = SharedLinkInbox();
-    await openShell(tester, hosted: false, shared: inbox);
-    inbox.offer('$home/app/notes');
-    await idle(tester);
-    expect(onLinkScreen(), isTrue);
-    expect(launched, isEmpty);
-    await submit(tester);
-    expect(onLinkScreen(), isFalse);
-    expect(launched, isEmpty);
-    await tester.tap(find.text('Open in browser'));
-    await idle(tester);
-    expect(launched, [Uri.parse('$home/app/notes')]);
-    expect(server.resolves, isEmpty);
-  });
+  for (final (source, link) in [
+    ('shared', '$home/app/notes'),
+    ('shortcut', PrivateLink.shortcut(Uri.parse('$home/app/notes'))!),
+  ]) {
+    testWidgets(
+      '${source}_browser_address_without_files_waits_for_confirmation',
+      (tester) async {
+        final inbox = SharedLinkInbox();
+        await openShell(tester, hosted: false, shared: inbox);
+        inbox.offer(link);
+        await idle(tester);
+        expect(onLinkScreen(), isTrue);
+        expect(launched, isEmpty);
+        await submit(tester);
+        expect(onLinkScreen(), isFalse);
+        expect(launched, isEmpty);
+        await tester.tap(find.text('Open in browser'));
+        await idle(tester);
+        expect(launched, [Uri.parse('$home/app/notes')]);
+        expect(server.resolves, isEmpty);
+      },
+    );
+  }
 
   testWidgets('no_tab_has_no_link_action', (tester) async {
     server.modules[homeId] = [];

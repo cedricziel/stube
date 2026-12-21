@@ -194,6 +194,8 @@ void main() {
       reason: 'version and mode live in Settings → Modules',
     );
 
+    await tester.ensureVisible(openButton('Photos'));
+    await tester.pumpAndSettle();
     await tester.tap(openButton('Photos'));
     await tester.pump();
     expect(launched, [Uri.parse('https://home.example.org/app/photos')]);

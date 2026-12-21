@@ -216,7 +216,8 @@ class ModuleBrowserRow extends StatelessWidget {
     final icon = destination?.icon ?? StubeIcon.fallback;
     final url = moduleAppUrl(serverOrigin, module.id);
     final shortcut =
-        theme.platform == TargetPlatform.iOS &&
+        (theme.platform == TargetPlatform.iOS ||
+                theme.platform == TargetPlatform.android) &&
             module.enabled &&
             destination != null &&
             url != null
@@ -271,16 +272,16 @@ class ModuleBrowserRow extends StatelessWidget {
                   appName: nameOf(module),
                 ),
               if (url != null) shareAction(url),
-              if (shortcut != null)
-                CopyAddressButton.shortcut(
-                  address: shortcut,
-                  appName: nameOf(module),
-                ),
               ModuleBrowserAction(
                 module: module,
                 serverOrigin: serverOrigin,
                 openInBrowser: openInBrowser,
               ),
+              if (shortcut != null)
+                CopyAddressButton.shortcut(
+                  address: shortcut,
+                  appName: nameOf(module),
+                ),
             ],
           ),
         ],
