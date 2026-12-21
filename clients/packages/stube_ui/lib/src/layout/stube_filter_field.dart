@@ -28,17 +28,31 @@ class StubeFilterField extends StatelessWidget {
   /// Whether edits are available.
   final bool enabled;
 
-  void _clearFilter() {
+  static void _clear(TextEditingController controller, VoidCallback onChanged) {
     controller.clear();
     onChanged();
   }
 
-  @override
-  Widget build(BuildContext context) => CallbackShortcuts(
+  /// Also wrap the results to let Escape clear the query from a row action.
+  static Widget withEscape({
+    required TextEditingController controller,
+    required VoidCallback onChanged,
+    required Widget child,
+    bool enabled = true,
+  }) => CallbackShortcuts(
     bindings: {
       if (enabled && controller.text.isNotEmpty)
-        const SingleActivator(LogicalKeyboardKey.escape): _clearFilter,
+        const SingleActivator(LogicalKeyboardKey.escape): () =>
+            _clear(controller, onChanged),
     },
+    child: child,
+  );
+
+  @override
+  Widget build(BuildContext context) => withEscape(
+    controller: controller,
+    enabled: enabled,
+    onChanged: onChanged,
     child: TextField(
       controller: controller,
       enabled: enabled,
@@ -52,7 +66,9 @@ class StubeFilterField extends StatelessWidget {
             : IconButton(
                 tooltip: clearTooltip,
                 icon: const Icon(Icons.close),
-                onPressed: !enabled ? null : _clearFilter,
+                onPressed: !enabled
+                    ? null
+                    : () => _clear(controller, onChanged),
               ),
       ),
     ),

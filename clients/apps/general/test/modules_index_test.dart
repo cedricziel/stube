@@ -86,6 +86,37 @@ void main() {
     expect(find.text('Records'), findsOneWidget);
   });
 
+  testWidgets('escape_from_module_action_restores_list_and_keeps_focus', (
+    tester,
+  ) async {
+    await _pump(
+      tester,
+      modules: [
+        _module('files', name: 'Files'),
+        _module('music', name: 'Music'),
+        _module('notes', enabled: false),
+      ],
+      launch: (_) async => fail('Escape opened a browser'),
+    );
+    await tester.enterText(find.byType(TextField), 'music');
+    await tester.pumpAndSettle();
+    final copy = find.descendant(
+      of: find.byTooltip('Copy Music address'),
+      matching: find.byIcon(Icons.copy),
+    );
+    final button = Focus.of(tester.element(copy));
+    button.requestFocus();
+    await tester.pumpAndSettle();
+    expect(button.hasPrimaryFocus, isTrue);
+    expect(find.text('Files'), findsNothing);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    expect(find.text('Files'), findsOneWidget);
+    expect(find.text('notes'), findsNothing);
+    expect(find.byTooltip('Clear module filter'), findsNothing);
+    expect(Focus.of(tester.element(copy)).hasPrimaryFocus, isTrue);
+  });
+
   testWidgets('filter_modules_tracks_refresh_and_escape', (tester) async {
     final files = _module('files', name: 'Files');
     await _pump(

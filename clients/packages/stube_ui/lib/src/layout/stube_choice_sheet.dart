@@ -1,4 +1,3 @@
-import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:material_ui/material_ui.dart';
 
 import '../theme/tokens.dart';
@@ -74,12 +73,9 @@ class _ChoicesState<T> extends State<_Choices<T>> {
     final matches = widget.choices
         .where((choice) => widget.labelOf(choice).toLowerCase().contains(query))
         .toList();
-    return CallbackShortcuts(
-      bindings: {
-        if (_filter.text.isNotEmpty)
-          const SingleActivator(LogicalKeyboardKey.escape): () =>
-              setState(_filter.clear),
-      },
+    return StubeFilterField.withEscape(
+      controller: _filter,
+      onChanged: () => setState(() {}),
       child: StubeSheet(
         title: widget.title,
         children: <Widget>[

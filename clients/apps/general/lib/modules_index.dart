@@ -472,39 +472,43 @@ class _ModulesIndexState extends State<ModulesIndex> with AddressSharing {
         )
         .toList();
     final tokens = Theme.of(context).extension<StubeTokens>()!;
-    return ListView(
-      children: <Widget>[
-        if (rows.length > 1 || _filter.text.isNotEmpty)
-          Padding(
-            padding: EdgeInsets.all(tokens.space4),
-            child: StubeFilterField(
-              controller: _filter,
-              label: 'Filter modules',
-              clearTooltip: 'Clear module filter',
-              onChanged: () => setState(() {}),
+    return StubeFilterField.withEscape(
+      controller: _filter,
+      onChanged: () => setState(() {}),
+      child: ListView(
+        children: <Widget>[
+          if (rows.length > 1 || _filter.text.isNotEmpty)
+            Padding(
+              padding: EdgeInsets.all(tokens.space4),
+              child: StubeFilterField(
+                controller: _filter,
+                label: 'Filter modules',
+                clearTooltip: 'Clear module filter',
+                onChanged: () => setState(() {}),
+              ),
             ),
-          ),
-        if (matches.isEmpty)
-          Padding(
-            padding: EdgeInsets.all(tokens.space4),
-            child: Semantics(
-              liveRegion: true,
-              child: const Text('No matching modules'),
+          if (matches.isEmpty)
+            Padding(
+              padding: EdgeInsets.all(tokens.space4),
+              child: Semantics(
+                liveRegion: true,
+                child: const Text('No matching modules'),
+              ),
             ),
-          ),
-        for (final module in matches)
-          ModuleBrowserRow(
-            key: ValueKey<String>(module.id),
-            module: module,
-            serverOrigin: widget.serverOrigin,
-            shareAction: (url) => _shareAction(url, module),
-            mode: widget.hostModeOf(module),
-            openInHub: widget.openInHub == null
-                ? null
-                : () => widget.openInHub!(module),
-            openInBrowser: widget.openInBrowser,
-          ),
-      ],
+          for (final module in matches)
+            ModuleBrowserRow(
+              key: ValueKey<String>(module.id),
+              module: module,
+              serverOrigin: widget.serverOrigin,
+              shareAction: (url) => _shareAction(url, module),
+              mode: widget.hostModeOf(module),
+              openInHub: widget.openInHub == null
+                  ? null
+                  : () => widget.openInHub!(module),
+              openInBrowser: widget.openInBrowser,
+            ),
+        ],
+      ),
     );
   }
 }
