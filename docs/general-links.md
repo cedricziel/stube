@@ -22,6 +22,8 @@ dev.stube.general:/open?url=https%3A%2F%2Fhome.example.org%2Fapp%2Ffiles%2Ffolde
 
 Use exactly this form. Hub refuses `dev.stube.general://open?…`, a second `url`, any other parameter, a `#` part and a web address longer than 2048 characters. It accepts only letters, digits, `-`, `.`, `_`, `~` and `%XX` after `url=`, so an address that is not encoded, or that uses `+` for a space, is refused. Write the scheme in lower case: only an iPhone also accepts capitals, because it hands Hub the link as you wrote it.
 
+To inspect a shortcut, paste the complete `dev.stube.general:/open?url=…` link into **Settings → Open a link**. Choose **Review shortcut** to see the decoded address. You can edit it, choose **Open**, or leave without opening it.
+
 ## Open it from Shortcuts (iPhone)
 
 To jump to an app, go to **Settings → Modules** in Hub. Choose **Copy shortcut link** under the app, then paste it into the **Open URLs** action in Shortcuts. The link is already encoded. Hub selects the matching tab in your current household and keeps your place if it’s already open. For an app that runs in the browser, choose **Open in browser** to continue.

@@ -12,7 +12,7 @@ Two clients implement this:
 - Web: `@stube/ui` in `web/packages/ui/src`, consumed by `web/shell`, `web/system` and module web UIs (`server/crates/<module>/web`).
 - Flutter: `stube_ui` in `clients/packages/stube_ui`, consumed by `clients/apps/*`.
 
-In Hub, use `CopyAddressButton` in `clients/apps/general/lib/copy_address_button.dart` for the displayed canonical server or app address. Pass the app name for an app-specific screen reader label. For iOS and Android tabs in Modules, use `CopyAddressButton.shortcut` with the result of `PrivateLink.shortcut` when available. Use the `AddressSharing` mixin on the enclosing page for the system share sheet. Its `shareAddressButton` and `shareError` keep a single share active across rows.
+In Hub, use `CopyAddressButton` in `clients/apps/general/lib/copy_address_button.dart` for the displayed canonical server or app address. Pass the app name for an app-specific screen reader label. For iOS and Android tabs in Modules, use `CopyAddressButton.shortcut` with the result of `PrivateLink.shortcut` when available. Keep manual shortcut review in `OpenLinkPage`. Show the decoded address before submitting it through the existing Open action. Use the `AddressSharing` mixin on the enclosing page for the system share sheet. Its `shareAddressButton` and `shareError` keep a single share active across rows.
 
 Both are token-driven. A screen composes them; it does not restyle them.
 

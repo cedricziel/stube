@@ -581,6 +581,12 @@ On the existing Open a link screen, Hub SHALL also accept the exact address show
 - **THEN** Settings SHALL offer Open a link for app addresses, omit Files from its instructions and refuse Files object links before any request
 - **AND** this includes households with only browser tabs. Settings SHALL omit Open a link when no tab has a usable address and Files is unavailable.
 
+#### Scenario: Inspect a pasted shortcut
+
+- **WHEN** a person pastes a Hub shortcut into Settings → Open a link and chooses Review shortcut or presses Go
+- **THEN** Hub SHALL decode the private link once and display its editable web address without a lookup, tab change or browser launch. Only a separate Open action SHALL submit the displayed address for the usual checks.
+- **AND** malformed or nested shortcuts SHALL stay in the field with an error and trigger no request.
+
 #### Scenario: An app address arrives
 
 - **WHEN** a person pastes an app address or receives it for review from another app

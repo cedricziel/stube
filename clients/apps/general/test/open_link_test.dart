@@ -1083,6 +1083,68 @@ void main() {
 
     Finder reviewScreen() => find.byType(OpenLinkPage);
 
+    Future<void> startReview(WidgetTester tester) async {
+      await openShell(tester);
+      await mountFiles(tester);
+      await openLinkScreen(tester);
+    }
+
+    Future<void> inspect(WidgetTester tester) async {
+      await tester.tap(find.widgetWithText(FilledButton, 'Review shortcut'));
+      await idle(tester);
+    }
+
+    testWidgets('review_pasted_shortcut_before_lookup', (tester) async {
+      await startReview(tester);
+      final reads = server.manifestReads.length;
+      await paste(tester, wrap(folderLink));
+      await inspect(tester);
+      expect(fieldText(tester), folderLink);
+      expect(server.manifestReads, hasLength(reads));
+      expect(server.resolves, isEmpty);
+      expect(launched, isEmpty);
+      await submit(tester);
+      expect(server.resolves.single.ids, [folderId]);
+      expect(routePushes().last, contains('/folder/$folderId'));
+    });
+
+    testWidgets('keyboard_review_uses_the_edited_address', (tester) async {
+      await startReview(tester);
+      await paste(tester, PrivateLink.shortcut(Uri.parse('$home/app/notes'))!);
+      await tester.testTextInput.receiveAction(TextInputAction.go);
+      await idle(tester);
+      expect(fieldText(tester), '$home/app/notes');
+      expect(launched, isEmpty);
+      await paste(tester, 'https://other.example.net/app/notes');
+      await submit(tester);
+      expect(reviewScreen(), findsOneWidget);
+      expect(server.resolves, isEmpty);
+      expect(launched, isEmpty);
+      await paste(tester, '$home/app/notes');
+      await submit(tester);
+      expect(find.text('Opens in your browser.'), findsOneWidget);
+      expect(launched, isEmpty);
+    });
+
+    testWidgets('reject_nested_and_malformed_shortcuts', (tester) async {
+      await startReview(tester);
+      final reads = server.manifestReads.length;
+      for (final raw in [
+        wrap(wrap(folderLink)),
+        wrap('file:///tmp/x'),
+        '${wrap(folderLink)}&url=x',
+        'dev.stube.general:/open?url=%zz',
+      ]) {
+        await paste(tester, raw);
+        await inspect(tester);
+        expect(fieldText(tester), raw);
+        expect(find.text(privateLinkRefusedMessage), findsOneWidget);
+      }
+      expect(server.manifestReads, hasLength(reads));
+      expect(server.resolves, isEmpty);
+      expect(launched, isEmpty);
+    });
+
     testWidgets('the_web_address_is_reviewed_and_opens_only_on_open', (
       tester,
     ) async {

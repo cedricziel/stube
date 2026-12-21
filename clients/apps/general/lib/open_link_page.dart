@@ -5,6 +5,8 @@ import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:material_ui/material_ui.dart';
 import 'package:stube_ui/stube_ui.dart';
 
+import 'private_link.dart';
+
 /// Settings → Open a link (mobile-apps task 26.1a): the person pastes an app address
 /// or a Files folder or file link from their own server.
 ///
@@ -65,8 +67,35 @@ class _OpenLinkPageState extends State<OpenLinkPage> {
     _focus.requestFocus();
   }
 
+  // Shared text already passed through the platform intake. Never unwrap it twice.
+  bool get _shortcut =>
+      widget.sharedText == null && PrivateLink.startsLikeWrapper(_link.text);
+
+  void _reviewShortcut() {
+    final web = PrivateLink.webUrl(_link.text);
+    final uri = web == null ? null : Uri.tryParse(web);
+    if (web == null ||
+        uri == null ||
+        (uri.scheme != 'https' && uri.scheme != 'http') ||
+        uri.host.isEmpty) {
+      setState(() => _error = privateLinkRefusedMessage);
+    } else {
+      // Keep the origin visible even for a long Files path.
+      _link.value = TextEditingValue(
+        text: web,
+        selection: const TextSelection.collapsed(offset: 0),
+      );
+      setState(() => _error = null);
+    }
+    _focus.requestFocus();
+  }
+
   Future<void> _submit() async {
     if (_busy) return;
+    if (_shortcut) {
+      _reviewShortcut();
+      return;
+    }
     setState(() {
       _busy = true;
       _error = null;
@@ -159,7 +188,13 @@ class _OpenLinkPageState extends State<OpenLinkPage> {
         actions: <Widget>[
           FilledButton(
             onPressed: _busy ? null : () => unawaited(_submit()),
-            child: Text(_busy ? 'Opening…' : 'Open'),
+            child: Text(
+              _busy
+                  ? 'Opening…'
+                  : _shortcut
+                  ? 'Review shortcut'
+                  : 'Open',
+            ),
           ),
         ],
       ),
