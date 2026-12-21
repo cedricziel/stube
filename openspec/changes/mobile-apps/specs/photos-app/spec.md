@@ -324,6 +324,12 @@ The signed-in Photos app SHALL load album pages and thumbnails through the accou
 - **WHEN** a later cursor page fails with a retryable problem after earlier pages loaded
 - **THEN** the app retains the visible pages and failed cursor, and Retry requests that same cursor before appending the returned page
 
+#### Scenario: Navigate an album by keyboard
+
+- **WHEN** a person activates a focused album row with the keyboard
+- **THEN** Back to Albums receives focus
+- **AND** Escape in the contents view acts like Back to Albums, keeping the filter. Escape inside a still preview or removal confirmation handles only that inner step.
+
 #### Scenario: Return to Albums
 
 - **WHEN** the person activates Back to Albums from album contents

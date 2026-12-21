@@ -950,6 +950,26 @@ void main() {
     await idle(tester);
   }
 
+  testWidgets('album_keyboard_enter_escape', (tester) async {
+    server.secondAlbum = true;
+    await openAlbums(tester);
+    await tester.enterText(find.byType(TextField), 'hill');
+    await idle(tester);
+    FocusNode focus(String label) => Focus.of(tester.element(find.text(label)));
+    focus('Hillside').requestFocus();
+    await idle(tester);
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await idle(tester);
+    expect(focus('Back to Albums').hasPrimaryFocus, isTrue);
+    final requests = server.requests.length;
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await idle(tester);
+    expect(find.text('Back to Albums'), findsNothing);
+    expect(find.text('Winter'), findsNothing);
+    expect(focus('Hillside').hasPrimaryFocus, isTrue);
+    expect(server.requests, hasLength(requests));
+  });
+
   testWidgets('album_back_restores_filtered_row', (tester) async {
     server.secondAlbum = true;
     await openAlbums(tester);

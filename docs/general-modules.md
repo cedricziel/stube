@@ -189,7 +189,7 @@ Choose **Albums** in Photos to browse albums you own. Open an album and tap a ph
 
 If you choose **Remove from album**, focus starts on **Cancel**. Press **Escape** once to cancel and again to leave the preview. If you stay in the preview while waiting, focus moves to **Back to Albums** when the photo is removed or no longer available. A temporary failure returns focus to **Cancel**.
 
-**Back to album contents** returns to the photos and **Back to Albums** returns to the list. With a keyboard, focus returns to the album you opened if it’s still listed and you haven’t moved focus elsewhere. Use the top back arrow to return to the library. To rename an album, choose the pencil beside its name, enter a new name and choose **Save**. If the album changed elsewhere, Hub loads its latest name. Review it before editing again.
+**Back to album contents** returns to the photos and **Back to Albums** returns to the list. Opening an album with Enter focuses **Back to Albums**. Press Escape in the album contents to return to the filtered list. Focus returns to the album you opened if it’s still listed and you haven’t moved focus elsewhere. Use the top back arrow to return to the library. To rename an album, choose the pencil beside its name, enter a new name and choose **Save**. If the album changed elsewhere, Hub loads its latest name. Review it before editing again.
 
 To find a photo by name, choose **Search** in Photos, type part of the name and press Enter. Tap a result to preview it. Back returns to the results, then to the library. Search appears after the library loads if your server confirms it can search photos. Hub keeps the query and results only while the search screen is open.
 

@@ -610,6 +610,10 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection> {
         onRetryAfter: widget.onRetryAfter,
         now: widget.now,
         onMembershipChanged: () => _needsRefresh = true,
+        focusBackOnOpen:
+            _sectionFocus.hasFocus &&
+            FocusManager.instance.highlightMode ==
+                FocusHighlightMode.traditional,
         onBack: _returnToAlbums,
       );
     }
