@@ -596,6 +596,21 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection> {
     child: Focus(focusNode: _sectionFocus, skipTraversal: true, child: _body()),
   );
 
+  Widget? _albumSubtitle(PhotosAlbumSummary album) {
+    final description = album.description.trim();
+    final details = [
+      if (widget.addAssetIds == null)
+        album.count == 1 ? '1 photo' : '${album.count} photos',
+      if (description.isNotEmpty) description,
+    ];
+    if (details.isEmpty) return null;
+    return Text(
+      details.join(' · '),
+      maxLines: 2,
+      overflow: TextOverflow.ellipsis,
+    );
+  }
+
   Widget _body() {
     final editing = _editing;
     if (_creating || editing != null) return _editor(editing);
@@ -729,7 +744,7 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection> {
                 key: ObjectKey(album),
                 title: Text(album.title),
                 subtitle: _addingTo != album.id
-                    ? null
+                    ? _albumSubtitle(album)
                     : _busy
                     ? const StubeLoading(label: 'Adding photo')
                     : Semantics(liveRegion: true, child: Text(_notice!)),
@@ -738,7 +753,12 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection> {
                       _busy || _loading || _loadingMore || remaining != null
                       ? null
                       : () => _add(album),
-                  child: const Text('Add'),
+                  child: Text(
+                    'Add',
+                    semanticsLabel: album.description.trim().isEmpty
+                        ? 'Add to ${album.title}'
+                        : 'Add to ${album.title}, ${album.description.trim()}',
+                  ),
                 ),
               ),
           ] else
@@ -746,7 +766,7 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection> {
               key: ObjectKey(album),
               focusNode: album.id == _albumRowId ? _albumRow : null,
               title: Text(album.title),
-              subtitle: Text('${album.count} photos'),
+              subtitle: _albumSubtitle(album),
               leading: const Icon(Icons.photo_album_outlined),
               trailing: album.role == 'owner'
                   ? IconButton(

@@ -188,6 +188,12 @@ The app SHALL list albums, create, rename and delete albums, and add and remove 
 - **THEN** the name field takes focus and the keyboard's Done action submits only when the corresponding button is enabled
 - **AND** Escape performs the editor's Cancel or Done action without leaving the underlying list or picker, and cannot cancel a pending write
 
+#### Scenario: Distinguish albums with the same name
+
+- **WHEN** a member browses Albums or chooses a destination in Add to album
+- **THEN** a nonblank description from the album list appears as a short excerpt without another request. The Add button announces the album name and any description.
+- **AND** choosing Add targets the corresponding album ID even when titles match. A denied list refresh removes the descriptions with the rows.
+
 #### Scenario: Sort loaded albums by name
 
 - **WHEN** a member chooses Sort loaded albums by name in Albums or Add to album

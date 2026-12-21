@@ -1345,7 +1345,7 @@ void main() {
     expect(server.additions, isEmpty);
   });
 
-  Future<void> pickAlbum(WidgetTester tester) async {
+  Future<void> pickAlbum(WidgetTester tester, {int expectedRows = 1}) async {
     server.preview = preview;
     await open(tester);
     await previewPhoto(tester);
@@ -1358,7 +1358,7 @@ void main() {
     expect(server.albumFilter, 'owned');
     expect(
       find.text(server.emptyAlbums ? 'No albums yet' : 'Hillside'),
-      findsOneWidget,
+      findsNWidgets(expectedRows),
     );
     expect(find.byTooltip('Rename Hillside'), findsNothing);
     expect(server.additions, isEmpty);
@@ -1798,6 +1798,30 @@ void main() {
     expect(server.creates.single.body, {'title': 'Summer Trip'});
     expect(find.text('problem'), findsOneWidget);
     expect(server.additions, isEmpty);
+  });
+
+  testWidgets('album_description_distinguishes_destinations', (tester) async {
+    server.secondAlbum = true;
+    server.secondAlbumTitle = 'Hillside';
+    server.albumDescription = '  Summer hike  ';
+    await pickAlbum(tester, expectedRows: 2);
+    expect(find.text('Summer hike'), findsOneWidget);
+    expect(server.additions, isEmpty);
+    await tester.tap(find.bySemanticsLabel('Add to Hillside, Summer hike'));
+    await idle(tester);
+    expect(server.count('/api/photos/v1/albums/$albumUuid/assets'), 1);
+    expect(server.count('/api/photos/v1/albums/$winterAlbumUuid/assets'), 0);
+  });
+
+  testWidgets('album_description_clears_after_denial', (tester) async {
+    server.albumDescription = 'Summer hike';
+    await openAlbums(tester);
+    expect(find.textContaining('Summer hike'), findsOneWidget);
+    server.denyAlbums = true;
+    await tester.tap(find.byTooltip('Refresh albums'));
+    await idle(tester);
+    expect(find.textContaining('Summer hike'), findsNothing);
+    expect(find.text('Retry'), findsOneWidget);
   });
 
   testWidgets('album_sort_adds_to_visible_row', (tester) async {
