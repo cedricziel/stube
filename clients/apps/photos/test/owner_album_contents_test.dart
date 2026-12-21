@@ -1726,6 +1726,49 @@ void main() {
     expect(find.bySemanticsLabel(_assetId('one')), findsNothing);
   });
 
+  testWidgets('album_keyboard_pan', (t) async {
+    final requests = <http.Request>[];
+    final client = previewClient(
+      requests: requests,
+      contents: (_) => page([asset('one'), asset('two')]),
+    );
+    addTearDown(client.close);
+    await startPreviewTest(t, client);
+    await openPreview(t);
+    await waitForStill(t);
+    Future<void> press(LogicalKeyboardKey key) async {
+      await t.sendKeyEvent(key);
+      await t.pumpAndSettle();
+    }
+
+    Focus.of(t.element(find.text('Zoom in'))).requestFocus();
+    await t.pumpAndSettle();
+    await press(LogicalKeyboardKey.enter);
+    expect(Focus.of(t.element(find.text('Reset zoom'))).hasFocus, isTrue);
+    final image = find.byWidget(previewWidget(t));
+    final center = t.getTopLeft(image);
+    final size = t.getSize(image);
+    final count = requests.length;
+    await press(LogicalKeyboardKey.arrowRight);
+    expect(find.text('Photo 1 of 2 loaded'), findsOneWidget);
+    expect(t.getTopLeft(image).dx, closeTo(center.dx - size.width / 4, 0.01));
+    await press(LogicalKeyboardKey.arrowDown);
+    expect(t.getTopLeft(image).dy, closeTo(center.dy - size.height / 4, 0.01));
+    await press(LogicalKeyboardKey.arrowRight);
+    final edge = t.getTopLeft(image);
+    await press(LogicalKeyboardKey.arrowRight);
+    expect(t.getTopLeft(image), edge);
+    await press(LogicalKeyboardKey.arrowLeft);
+    await press(LogicalKeyboardKey.arrowLeft);
+    await press(LogicalKeyboardKey.arrowUp);
+    expect(t.getTopLeft(image), center);
+    expect(requests, hasLength(count));
+    await press(LogicalKeyboardKey.space);
+    await press(LogicalKeyboardKey.arrowRight);
+    await waitForStill(t);
+    expect(find.text('Photo 2 of 2 loaded'), findsOneWidget);
+  });
+
   testWidgets('album_preview_zoom', (t) async {
     final requests = <http.Request>[];
     final client = previewClient(

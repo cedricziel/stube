@@ -1329,14 +1329,39 @@ class _AlbumStillState extends State<_AlbumStill> {
     _pivot = _pivot == null ? Alignment.center : null;
   });
 
+  void _pan(double dx, double dy) {
+    final current = _pivot;
+    if (current == null || !widget.canZoom) return;
+    setState(() {
+      _pivot = Alignment(
+        (current.x + dx).clamp(-1.0, 1.0),
+        (current.y + dy).clamp(-1.0, 1.0),
+      );
+    });
+  }
+
   @override
   Widget build(BuildContext context) {
     final pivot = widget.canZoom ? _pivot : null;
     return Column(
       children: [
-        TextButton(
-          onPressed: widget.canZoom ? _toggle : null,
-          child: Text(pivot == null ? 'Zoom in' : 'Reset zoom'),
+        CallbackShortcuts(
+          bindings: {
+            if (pivot != null) ...{
+              const SingleActivator(LogicalKeyboardKey.arrowLeft): () =>
+                  _pan(-0.5, 0),
+              const SingleActivator(LogicalKeyboardKey.arrowRight): () =>
+                  _pan(0.5, 0),
+              const SingleActivator(LogicalKeyboardKey.arrowUp): () =>
+                  _pan(0, -0.5),
+              const SingleActivator(LogicalKeyboardKey.arrowDown): () =>
+                  _pan(0, 0.5),
+            },
+          },
+          child: TextButton(
+            onPressed: widget.canZoom ? _toggle : null,
+            child: Text(pivot == null ? 'Zoom in' : 'Reset zoom'),
+          ),
         ),
         SizedBox(
           height: MediaQuery.sizeOf(context).height * 0.62,
@@ -1359,16 +1384,11 @@ class _AlbumStillState extends State<_AlbumStill> {
                 onPanUpdate: pivot == null
                     ? null
                     : (details) {
-                        final current = _pivot;
-                        if (current == null || size.isEmpty) return;
-                        setState(() {
-                          _pivot = Alignment(
-                            (current.x - 2 * details.delta.dx / size.width)
-                                .clamp(-1.0, 1.0),
-                            (current.y - 2 * details.delta.dy / size.height)
-                                .clamp(-1.0, 1.0),
-                          );
-                        });
+                        if (size.isEmpty) return;
+                        _pan(
+                          -2 * details.delta.dx / size.width,
+                          -2 * details.delta.dy / size.height,
+                        );
                       },
                 child: ClipRect(
                   child: Transform.scale(

@@ -555,6 +555,12 @@ The app SHALL preview one still selected from current owner album contents by fe
 - **THEN** the app magnifies the existing preview to 2× without fetching more bytes. A drag pans within the preview without changing photos.
 - **AND** double-tapping again or activating Reset zoom restores the fitted view and swipe navigation. A new selection starts fitted. Removal confirmation suspends zoom. Denial clears the image and zoom controls.
 
+#### Scenario: Pan an album photo with a keyboard
+
+- **WHEN** a member uses an arrow key with Reset zoom focused
+- **THEN** the view moves a quarter of its width or height in that direction and stops at the edge without changing photos or requesting more bytes.
+- **AND** activating Reset zoom restores left and right photo navigation.
+
 ### Requirement: Search
 
 The app SHALL search the household's photos through the core search endpoint restricted to the `photos/asset` type and show results in the media grid.
