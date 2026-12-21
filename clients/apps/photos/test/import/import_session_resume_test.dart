@@ -5,6 +5,7 @@
 // counts what it is sent; the "previous run" is a real session that confirmed and stopped.
 
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:drift/native.dart';
@@ -896,6 +897,63 @@ void main() {
       expect(sends(), 0);
       expect(queueBytes(), bytes);
       expect(stagedFiles(), staged);
+    });
+
+    // Two entries of one attempt id that say different things have no winner, whichever comes
+    // first in the file: with import data nothing opens, sends or is deleted; with none the
+    // conflict is settled like other unknown history.
+    String conflictingFile(bool completedFirst) {
+      Map<String, Object?> entry(String outcome) => {
+        'attemptId': 'X',
+        'accountKey': key(),
+        'server': 'https://home.example.org',
+        'cause': 'explicit',
+        'outcome': outcome,
+      };
+      final entries = [entry('completed'), entry('begun')];
+      return jsonEncode({
+        'account': 'x',
+        'signOutAttempts': completedFirst ? entries : entries.reversed.toList(),
+      });
+    }
+
+    for (final completedFirst in [true, false]) {
+      test(
+        'conflicting entries of one id and import data: nothing opens, sends or is deleted (${completedFirst ? 'the owed one first' : 'the owed one last'})',
+        () async {
+          await confirmedThenStopped();
+          File('${scratch.path}/selection.json')
+              .writeAsStringSync(conflictingFile(completedFirst));
+          final bytes = queueBytes();
+          final staged = stagedFiles();
+          final opens = writerOpens;
+
+          expect(await make().open(), isNull);
+
+          expect(writerOpens, opens, reason: 'no writer');
+          expect(sends(), 0);
+          expect(queueBytes(), bytes);
+          expect(stagedFiles(), staged);
+        },
+      );
+    }
+
+    test('conflicting entries of one id and no import data: settled, nobody is locked out and nothing is created', () async {
+      File('${scratch.path}/selection.json')
+          .writeAsStringSync(conflictingFile(true));
+
+      expect(
+        await settleImportGate(
+          durable: durable,
+          scope: scope,
+          accountKey: key(),
+          ledger: ledger,
+        ),
+        ImportGate.clean,
+      );
+
+      expect(Directory('${durable.path}/import').existsSync(), isFalse);
+      expect((await ledger.read(key(), hasData: true)).gate, ImportGate.clean);
     });
 
     test('owedExplicit: the cleanup first, then the acknowledgement, then new work', () async {
