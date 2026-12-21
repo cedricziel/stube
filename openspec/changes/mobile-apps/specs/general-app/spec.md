@@ -795,6 +795,12 @@ When the account belongs to more than one household, the General app SHALL show 
 - **WHEN** the switch fails, or the server refuses it because the account left the target household
 - **THEN** the app stays in the current household with its destinations unchanged, says why ("You are no longer a member of <name>" takes the household off the list), and offers to try again when trying again can work; the cookie store is not touched, so the current household's web session stays usable
 
+#### Scenario: Membership changes during switch recovery
+
+- **WHEN** a switch is refused because membership ended
+- **THEN** Hub SHALL remove that choice immediately even if the following household refresh fails
+- **AND** when a refresh after a temporary switch failure no longer lists the target by id, Hub SHALL withdraw the retry and keep the active household
+
 #### Scenario: Old household's answer arrives late
 
 - **WHEN** a module list requested for Home answers after the account switched to Grandparents

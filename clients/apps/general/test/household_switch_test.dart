@@ -338,6 +338,55 @@ void main() {
     },
   );
 
+  testWidgets('refused_household_stays_removed_when_refresh_fails', (
+    tester,
+  ) async {
+    server.members['stube:core:household:lake'] = 'Lake';
+    await open(tester);
+    await openSettings(tester);
+    await openChooser(tester);
+    server.members.remove(cabinId);
+    server.householdsStatus = 503;
+    await choose(tester, 'Cabin');
+    await settle(
+      tester,
+      done: () =>
+          server.requests
+              .where((r) => r.path.endsWith('/me/households'))
+              .length >=
+          2,
+    );
+    await tester.pumpAndSettle();
+    expect(find.textContaining('no longer a member'), findsOneWidget);
+    await openChooser(tester);
+    expect(row('Lake'), findsOneWidget);
+    expect(row('Cabin'), findsNothing);
+    expect(session.tokens.household, homeId);
+  });
+
+  testWidgets('refresh_drops_retry_for_removed_household', (tester) async {
+    await open(tester);
+    await openSettings(tester);
+    await openChooser(tester);
+    server.exchangeRefusal = (status: 503, error: 'temporarily_unavailable');
+    server.members.remove(cabinId);
+    server.members['stube:core:household:lake'] = 'Cabin';
+    await choose(tester, 'Cabin');
+    await settle(
+      tester,
+      done: () =>
+          server.requests
+              .where((r) => r.path.endsWith('/me/households'))
+              .length >=
+          2,
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Try again'), findsNothing);
+    expect(find.textContaining('no longer a member'), findsOneWidget);
+    expect(session.tokens.household, homeId);
+    expect(server.exchanges, [cabinId]);
+  });
+
   testWidgets('a_failed_switch_keeps_the_household_and_try_again_switches', (
     tester,
   ) async {
