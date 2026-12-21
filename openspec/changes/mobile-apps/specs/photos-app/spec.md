@@ -198,6 +198,7 @@ The app SHALL list albums, create, rename and delete albums, and add and remove 
 
 - **WHEN** a member presses Escape in a nonempty album filter
 - **THEN** the app clears the filter, keeps the field focused when available and shows the loaded albums without requesting or changing anything
+- **AND** Escape on a result action with a nonempty filter also restores the loaded list locally and keeps focus on that same album action when available
 - **AND** Escape in the empty field leaves the usual Back behaviour available, and Escape in the name editor still cancels editing without clearing the filter
 
 #### Scenario: Start a new album from an unmatched filter

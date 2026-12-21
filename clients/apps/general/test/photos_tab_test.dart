@@ -1649,6 +1649,43 @@ void main() {
     });
   }
 
+  for (final (name, picker) in [
+    ('album_escape_from_add', true),
+    ('album_escape_from_rename', false),
+  ]) {
+    testWidgets(name, (tester) async {
+      server.secondAlbum = true;
+      if (picker) {
+        await pickAlbum(tester);
+      } else {
+        await openAlbums(tester);
+      }
+      final requests = server.requests.length;
+      await tester.enterText(find.byType(TextField), 'win');
+      await idle(tester);
+      expect(find.text('Hillside'), findsNothing);
+      final action = find.descendant(
+        of: find.widgetWithText(ListTile, 'Winter'),
+        matching: picker ? find.text('Add') : find.byIcon(Icons.edit_outlined),
+      );
+      final button = Focus.of(tester.element(action));
+      button.requestFocus();
+      await idle(tester);
+      expect(button.hasPrimaryFocus, isTrue);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await idle(tester);
+      expect(find.text('Hillside'), findsOneWidget);
+      expect(Focus.of(tester.element(action)).hasPrimaryFocus, isTrue);
+      expect(server.requests, hasLength(requests));
+      expect(server.additions, isEmpty);
+      if (picker) {
+        await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+        await idle(tester);
+        expect(find.text('Still preview'), findsOneWidget);
+      }
+    });
+  }
+
   testWidgets('album_filter_suggests_name', (tester) async {
     server.secondAlbum = true;
     await pickAlbum(tester);
