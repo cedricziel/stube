@@ -4,6 +4,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:photos/backup/backup_enrollment.dart';
 import 'package:photos/backup/backup_policy.dart';
@@ -11,7 +12,9 @@ import 'package:photos/import/import_composition.dart' show ImportSessionStamp;
 import 'package:photos/import/import_queue.dart';
 import 'package:photos/import/import_queue_file.dart';
 import 'package:photos/import/import_session.dart';
+import 'package:photos/import/import_sign_out_intent.dart';
 import 'package:photos/import/share_eligibility.dart';
+import 'package:sqlite3/sqlite3.dart' show OpenMode, sqlite3;
 import 'package:stube_core/stube_core.dart' show AccountSession;
 
 import 'composition_support.dart' show CompositionWire, compSession;
@@ -127,6 +130,48 @@ void main() {
       expect(import.conditionsNow?.household, 'h1');
     },
   );
+
+  test('an existing file with no scope row is not pinned or resumed while a sign-out is owed', () async {
+    final file = importQueueFileFor(durable)
+      ..parent.createSync(recursive: true);
+    final seeded = await ImportQueue.open(NativeDatabase(file), scope);
+    final at = DateTime.utc(2026, 1, 1);
+    await seeded.createBatch(
+      id: 'b1',
+      owner: scope,
+      householdId: 'h1',
+      createdAt: at,
+      confirmedAt: at,
+    );
+    await seeded.addItem(
+      id: 'b1-i',
+      batchId: 'b1',
+      part: 'single',
+      stagedName: 'b1-file',
+      displayName: 'b1.jpg',
+      mediaType: 'image/jpeg',
+      size: 10,
+    );
+    await seeded.close();
+    sqlite3.open(file.path)
+      ..execute('DELETE FROM import_scope')
+      ..close();
+    expect(await recordSignOutIntent(durable), isNotNull);
+    final bytes = file.readAsBytesSync();
+
+    expect(await import.open(), isNull);
+
+    expect(writerOpens, 0, reason: 'no writer was opened over it');
+    expect(file.readAsBytesSync(), bytes);
+    final check = sqlite3.open(file.path, mode: OpenMode.readOnly);
+    expect(
+      check.select('SELECT count(*) AS n FROM import_scope').single['n'],
+      0,
+      reason: 'no scope row was inserted',
+    );
+    check.close();
+    expect(importSignOutPending(durable), isTrue);
+  });
 
   test('concurrent opens make one import', () async {
     final both = await Future.wait([import.open(), import.open()]);

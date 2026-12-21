@@ -14,6 +14,9 @@ const importQueueFolderName = 'import';
 /// The import queue's file name inside [importQueueFolderName].
 const importQueueFileName = 'queue.sqlite';
 
+/// The staging folder inside [importQueueFolderName]: `<durable>/import/staging`.
+const importStagingFolderName = 'staging';
+
 /// The import queue file of the account whose durable folder is [durable]:
 /// `<durable>/import/queue.sqlite`, the one place the app and its tests look for it.
 File importQueueFileFor(Directory durable) =>

@@ -22,6 +22,7 @@ import 'import/import_queue_holder.dart';
 import 'import/import_queue_screen.dart';
 import 'import/import_queue_source.dart';
 import 'import/import_session.dart';
+import 'import/import_sign_out.dart';
 import 'import/imports_offer.dart';
 import 'import/share_flow.dart';
 import 'import/share_import_setup.dart';
@@ -218,6 +219,7 @@ class AppRoot extends StatefulWidget {
     required this.browser,
     this.lockTimeout,
     this.createSessions,
+    this.createSessionsWithHooks,
     this.debugServers,
     this.selectionLog,
     this.selectionWrite,
@@ -252,6 +254,11 @@ class AppRoot extends StatefulWidget {
 
   /// Builds the account sessions over a granted folder; a test passes one that records calls.
   final AccountSessions Function(Directory base)? createSessions;
+
+  /// Like [createSessions], and handed the app's own sign-out hooks, which a test builds its sessions
+  /// with to run the real durable import sign-out. [createSessions] wins when both are given.
+  final AccountSessions Function(Directory base, AccountSignOutHooks hooks)?
+  createSessionsWithHooks;
 
   /// Whether plain-http servers on loopback are allowed, as in debug builds (the default of a
   /// debug build). A release build follows only https, and never offers a move to anything else.
@@ -581,15 +588,18 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
   }
 
   /// Ends the writable import and takes its screens away.
-  void _endShareImport() {
+  void _endShareImport() => unawaited(_endShareImportNow());
+
+  /// [_endShareImport], for a caller that waits until the run has stopped (bounded).
+  Future<void> _endShareImportNow() {
     final ended = _shareImport;
-    if (ended == null) return;
+    if (ended == null) return Future.value();
     _shareImport = null;
     _shareImportSession = null;
     _shareImportBound = null;
     _shareFlow?.sessionEnded(ended);
     _retireShareProgress();
-    unawaited(ended.end());
+    return ended.end();
   }
 
   ImportSession? _currentShareImport() {
@@ -975,23 +985,77 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
     if (factory != null) {
       return factory(base);
     }
+    final hooks = AccountSignOutHooks(
+      clearWebviewCookies: (_) async {},
+      cancelScheduledWork: (account) =>
+          _cancelImportWork(AccountDirectories(base), account),
+    );
+    final withHooks = widget.createSessionsWithHooks;
+    if (withHooks != null) {
+      return withHooks(base, hooks);
+    }
     final timeout = widget.lockTimeout;
     return timeout == null
         ? AccountSessions(
             base: base,
             secrets: widget.secrets,
-            hooks: const AccountSignOutHooks.none(),
+            hooks: hooks,
             httpClient: widget.httpClient,
           )
         : AccountSessions(
             base: base,
             secrets: widget.secrets,
-            hooks: const AccountSignOutHooks.none(),
+            hooks: hooks,
             httpClient: widget.httpClient,
             adoptLockTimeout: timeout,
             restoreLockTimeout: timeout,
             storageLockTimeout: timeout,
           );
+  }
+
+  /// The sign-out's cancelation of the account's scheduled work: its running import is stopped and
+  /// its screens retired, then the account's queue file is fenced and what it staged deleted
+  /// ([ImportSignOut]), whether or not this run ever opened the queue. It runs inside the
+  /// account lock, after the secret is gone, so a sign-in that follows finds either a clean queue
+  /// or a fence that says what is owed. One failing step does not stop the next.
+  Future<void> _cancelImportWork(
+    AccountDirectories directories,
+    AccountRecord account,
+  ) async {
+    final live = _shareImport;
+    if (live != null && live.session.record.accountKey == account.accountKey) {
+      try {
+        await _endShareImportNow();
+      } on Object {
+        // The fence below does not depend on the run having stopped cleanly.
+      }
+    }
+    if (_importsSession?.record.accountKey == account.accountKey) {
+      _dropImports();
+    }
+    await ImportSignOut(
+      durable: directories.durableFor(account.server, account.accountId),
+      scope: backupScopeFor(account.server, account.accountId),
+    ).run();
+  }
+
+  // The session whose owed sign-out cleanup was looked at, so it is looked at once.
+  AccountSession? _owedLookedAt;
+
+  /// Finishes a sign-out of this account that was left owed (its fence still stands), once per
+  /// session shown and outside a build. A queue that is not fenced is not written.
+  void _finishOwedImport(AccountSession session) {
+    final services = _services;
+    if (services == null || identical(_owedLookedAt, session)) return;
+    _owedLookedAt = session;
+    final record = session.record;
+    final signOut = ImportSignOut(
+      durable: services.directories.durableFor(record.server, record.accountId),
+      scope: backupScopeFor(record.server, record.accountId),
+    );
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      unawaited(signOut.finishOwed());
+    });
   }
 
   /// The servers and sessions over a granted folder.
@@ -2925,6 +2989,7 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
       // Looks for the account's queue file once its screen shows, so the entry is there, or
       // not, by the time the menu opens.
       _importsOf(page.session);
+      _finishOwedImport(page.session);
     }
     _retireImportsRouteIfStale();
     _closeSearchRouteIfSessionEnded();

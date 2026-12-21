@@ -12,6 +12,8 @@ import 'albums_adapter.dart' show SdkAlbums;
 import 'import_composition.dart';
 import 'import_queue.dart';
 import 'import_queue_file.dart';
+import 'import_sign_out.dart';
+import 'import_sign_out_intent.dart';
 import 'send_conditions_cache.dart';
 import 'share_eligibility.dart';
 import 'share_intake.dart' show ShareIntakeBridge;
@@ -195,6 +197,10 @@ final class ImportSession {
   Future<ImportComposition?> _make() async {
     final started = _stamp();
     if (started == null || started.scope != scope) return null;
+    // A sign-out of this account that is not finished is finished first; while it is not, the
+    // queue is not opened and nothing is staged for it.
+    if (!await _signOutFinished()) return null;
+    if (_over(started)) return null;
     final folder = Directory('${durable.path}/$importQueueFolderName');
     final cache = SendConditionsCache(
       read: _conditions,
@@ -223,7 +229,7 @@ final class ImportSession {
         return null;
       }
       final area = StagingArea(
-        root: Directory('${folder.path}/staging'),
+        root: Directory('${folder.path}/$importStagingFolderName'),
         scope: scope,
         epoch: queue.epoch,
         bounds: _bounds,
@@ -263,6 +269,17 @@ final class ImportSession {
       await queue?.close();
       rethrow;
     }
+  }
+
+  // Whether the account has no unfinished sign-out cleanup, after trying to finish one.
+  Future<bool> _signOutFinished() async {
+    if (!importSignOutPending(durable)) return true;
+    try {
+      await ImportSignOut(durable: durable, scope: scope).finishOwed();
+    } on Object {
+      // Still pending below.
+    }
+    return !importSignOutPending(durable);
   }
 
   /// The caller's own albums as the confirmation sheet lists them, over this
