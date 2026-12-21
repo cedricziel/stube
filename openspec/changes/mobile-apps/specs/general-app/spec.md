@@ -259,11 +259,12 @@ Settings SHALL contain a "Modules" screen listing every enabled module with its 
 - **THEN** Hub SHALL write only the displayed canonical app URL to the clipboard and report success or failure without opening the app or browser
 - **AND** the button SHALL name the app and be absent when the address cannot be linked safely
 
-#### Scenario: Copy an iPhone shortcut link
+#### Scenario: Copy a mobile shortcut link
 
-- **WHEN** a person chooses Copy shortcut link for an enabled tab in Modules on iOS
+- **WHEN** a person chooses Copy shortcut link for an enabled tab in Modules on iOS or Android
 - **THEN** Hub SHALL copy only its canonical app address encoded once in the private-use wrapper, report success or failure, and neither read the clipboard nor open a destination
 - **AND** Hub SHALL omit the action for apps without a tab or an address the private link reader accepts and on other platforms
+- **AND** opening a copied shortcut on Android SHALL still require review before selecting a tab
 
 #### Scenario: Send an app address
 

@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:general/modules_index.dart';
 import 'package:general/private_link.dart';
+import 'package:general/shared_link.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:stube_core/stube_core.dart';
 import 'package:stube_ui/stube_ui.dart';
@@ -268,8 +269,37 @@ void main() {
     expect(find.text('Copy shortcut link'), findsNothing);
   });
 
-  testWidgets('android_keeps_the_web_address_only', (tester) async {
+  testWidgets('android_shortcut_round_trips_into_review', (tester) async {
     platform(TargetPlatform.android);
+    final calls = <MethodCall>[];
+    final messenger = tester.binding.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+      if (call.method.startsWith('Clipboard.')) calls.add(call);
+      return null;
+    });
+    addTearDown(
+      () => messenger.setMockMethodCallHandler(SystemChannels.platform, null),
+    );
+    await _pump(
+      tester,
+      modules: [_module('notes', name: 'Notes')],
+      launch: (_) async => fail('Copy must not launch Notes'),
+    );
+    expect(find.byTooltip('Copy Notes address'), findsOneWidget);
+    expect(calls, isEmpty);
+    await tester.tap(find.text('Copy shortcut link'));
+    await tester.pumpAndSettle();
+    expect(calls.single.method, 'Clipboard.setData');
+    final args = calls.single.arguments as Map<Object?, Object?>;
+    final inbox = SharedLinkInbox();
+    addTearDown(inbox.dispose);
+    inbox.offer(args['text'] as String);
+    expect(inbox.take(), 'https://home.example.org/app/notes');
+    expect(inbox.take(), isNull);
+  });
+
+  testWidgets('desktop_keeps_the_web_address_only', (tester) async {
+    platform(TargetPlatform.linux);
     await _pump(tester, modules: [_module('photos', name: 'Photos')]);
     expect(find.byTooltip('Copy Photos address'), findsOneWidget);
     expect(find.text('Copy shortcut link'), findsNothing);

@@ -12,7 +12,7 @@ class CopyAddressButton extends StatelessWidget {
     super.key,
   }) : _shortcut = false;
 
-  /// Copies a link for the Open URLs action in iPhone Shortcuts.
+  /// Copies a link for iPhone Shortcuts or an Android shortcut tool.
   const CopyAddressButton.shortcut({
     required this.address,
     required String this.appName,
