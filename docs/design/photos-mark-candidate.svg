@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="Stube Photos">
+  <rect id="tile" width="64" height="64" rx="16" fill="#1b6b62"/>
+  <path id="arch" fill-rule="evenodd" d="M17 50V31a15 15 0 0 1 30 0v19zM21 50V31a11 11 0 0 1 22 0v19z" fill="#f0c171"/>
+  <path id="sun" d="M25 41a7 7 0 0 1 14 0z" fill="#f7e7cc"/>
+  <rect id="horizon" x="21" y="41" width="22" height="2.4" fill="#f7e7cc"/>
+  <rect id="sill" x="14" y="50" width="36" height="4" rx="2" fill="#f7e7cc"/>
+</svg>

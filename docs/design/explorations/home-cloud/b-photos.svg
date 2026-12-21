@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="Stube Photos, option B">
+  <rect id="tile" width="64" height="64" rx="16" fill="#1b6b62"/>
+  <circle id="hat-left" cx="24" cy="29" r="7" fill="#f7e7cc"/>
+  <circle id="hat-top" cx="32" cy="22.5" r="9" fill="#f7e7cc"/>
+  <circle id="hat-right" cx="40" cy="29" r="7" fill="#f7e7cc"/>
+  <rect id="hat-fill" x="24" y="27" width="16" height="6" fill="#f7e7cc"/>
+  <rect id="body" x="10" y="31" width="44" height="22" rx="3" fill="#f7e7cc"/>
+  <path id="cut-doorway" d="M23 53V42a9 9 0 0 1 18 0v11z" fill="#1b6b62"/>
+  <path id="sun" d="M27 49a5 5 0 0 1 10 0z" fill="#f0c171"/>
+  <rect id="horizon" x="23" y="49" width="18" height="2" fill="#f0c171"/>
+</svg>
