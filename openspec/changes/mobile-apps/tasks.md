@@ -301,6 +301,7 @@ A signed-in General session exists only after group 40; before it the app has no
 - [x] 25.16 Refresh memberships from Settings without switching households. Tests: `refresh_households_finds_new_membership_without_switching`, `refresh_households_denied_removes_choices`, `refresh_households_failure_retries_without_switching`.
 - [x] 25.17 Copy a ready-to-use iPhone shortcut link from Modules. Tests: `copy_shortcut_retries_and_round_trips`, `shortcut_requires_an_eligible_tab`.
 - [x] 25.18 Copy an app shortcut link for Android and keep the normal review step. Tests: `android_shortcut_round_trips_into_review`, `desktop_keeps_the_web_address_only`.
+- [x] 25.19 Submit a module filter to return to a single matching Hub tab. Tests: `submit_module_filter_returns_to_files`, `stale_module_filter_cannot_reopen_files`
 
 ## 26. General app: links and share intents (scope `ui`)
 
