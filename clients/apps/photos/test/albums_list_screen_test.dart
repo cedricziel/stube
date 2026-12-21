@@ -201,7 +201,10 @@ void main() {
     Future<void> checkBlankName() async {
       await tapAndSettle(tester, find.text('New album'));
       expect(
-        tester.widget<TextField>(find.byType(TextField)).controller!.text,
+        tester
+            .widget<TextField>(find.widgetWithText(TextField, 'Album name'))
+            .controller!
+            .text,
         isEmpty,
       );
       await tapAndSettle(tester, find.text('Cancel'));

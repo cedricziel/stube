@@ -919,6 +919,11 @@ void main() {
     expect(find.byType(StubeMediaTile).hitTestable(), findsNothing);
   });
 
+  Finder albumNameInput() => find.descendant(
+    of: find.widgetWithText(TextField, 'Album name'),
+    matching: find.byType(EditableText),
+  );
+
   Future<void> editAlbum(WidgetTester tester) async {
     await openAlbums(tester);
     await tester.tap(find.byTooltip('Edit album Hillside'));
@@ -1227,7 +1232,7 @@ void main() {
     await chooseDestination(tester);
     await tester.tap(find.text('New album'));
     await idle(tester);
-    await tester.enterText(find.byType(EditableText), 'Summer');
+    await tester.enterText(albumNameInput(), 'Summer');
     await tester.pump();
     await tester.tap(find.text('Create and add'));
     await idle(tester);
@@ -1371,7 +1376,10 @@ void main() {
     await pickAlbum(tester);
     await tester.tap(find.text('New album'));
     await idle(tester);
-    await tester.enterText(find.byType(TextField), '  Summer  ');
+    await tester.enterText(
+      find.widgetWithText(TextField, 'Album name'),
+      '  Summer  ',
+    );
     await tester.pump();
     expect(server.creates, isEmpty);
   }
@@ -1382,7 +1390,10 @@ void main() {
     await tester.tap(find.text('New album'));
     await idle(tester);
     expect(find.text('Create and add'), findsNothing);
-    await tester.enterText(find.byType(TextField), '  Summer  ');
+    await tester.enterText(
+      find.widgetWithText(TextField, 'Album name'),
+      '  Summer  ',
+    );
     await tester.pump();
     expect(server.creates, isEmpty);
   }
@@ -1394,7 +1405,7 @@ void main() {
     expect(Focus.of(tester.element(find.text('New album'))).hasFocus, isTrue);
     await tester.sendKeyEvent(LogicalKeyboardKey.enter);
     await idle(tester);
-    expect(find.byType(TextField), findsOneWidget);
+    expect(find.widgetWithText(TextField, 'Album name'), findsOneWidget);
     expect(server.creates, isEmpty);
   });
 
@@ -1440,7 +1451,7 @@ void main() {
     await tester.tap(find.text('New album'));
     await idle(tester);
     expect(
-      tester.widget<EditableText>(find.byType(EditableText)).focusNode.hasFocus,
+      tester.widget<EditableText>(albumNameInput()).focusNode.hasFocus,
       isTrue,
     );
     tester.testTextInput.enterText('  Summer  ');
@@ -1502,6 +1513,65 @@ void main() {
     expect(server.additions, hasLength(1));
   });
 
+  testWidgets('new_album_description_retry', (tester) async {
+    await startEmptyAlbum(tester);
+    final field = find.widgetWithText(TextField, 'Description');
+    await tester.enterText(field, 'x' * 2001);
+    await tester.pump();
+    expect(
+      tester
+          .widget<TextButton>(find.widgetWithText(TextButton, 'Create'))
+          .onPressed,
+      isNull,
+    );
+    await tester.enterText(field, 'Mountain trip');
+    await tester.pump();
+    server.lostCreates = 2;
+    await tester.tap(find.text('Create'));
+    await idle(tester);
+    await tester.tap(find.text('Retry'));
+    await idle(tester);
+    expect(server.creates, hasLength(3));
+    expect(server.creates.map((r) => r.key).toSet().single, isNotEmpty);
+    for (final request in server.creates) {
+      expect(request.body, {'title': 'Summer', 'description': 'Mountain trip'});
+    }
+    expect(find.textContaining('Mountain trip'), findsOneWidget);
+    expect(server.additions, isEmpty);
+  });
+
+  for (final denied in [true, false]) {
+    testWidgets(
+      denied ? 'new_album_description_denied' : 'new_album_description_changed',
+      (tester) async {
+        await startAlbum(tester);
+        final field = find.widgetWithText(TextField, 'Description');
+        await tester.enterText(field, 'Mountain trip');
+        await tester.pump();
+        if (denied) {
+          server.createStatus = 403;
+        } else {
+          server.lostCreates = 2;
+        }
+        await tester.tap(find.text('Create and add'));
+        await idle(tester);
+        expect(server.additions, isEmpty);
+        expect(server.creates.first.body['description'], 'Mountain trip');
+        if (denied) {
+          expect(find.text('problem'), findsOneWidget);
+          return;
+        }
+        await tester.enterText(field, 'Beach trip');
+        await tester.pump();
+        await tester.tap(find.text('Create and add'));
+        await idle(tester);
+        expect(server.creates.last.key, isNot(server.creates.first.key));
+        expect(server.creates.last.body['description'], 'Beach trip');
+        expect(server.additions, hasLength(1));
+      },
+    );
+  }
+
   testWidgets('empty_album_from_albums', (tester) async {
     await startEmptyAlbum(tester);
     await tester.tap(find.text('Cancel'));
@@ -1509,7 +1579,10 @@ void main() {
     expect(server.creates, isEmpty);
     await tester.tap(find.text('New album'));
     await idle(tester);
-    await tester.enterText(find.byType(TextField), '  Summer  ');
+    await tester.enterText(
+      find.widgetWithText(TextField, 'Album name'),
+      '  Summer  ',
+    );
     await tester.pump();
     await tester.tap(find.text('Create'));
     await tester.tap(find.text('Create'));
@@ -1527,7 +1600,7 @@ void main() {
     await tester.tap(find.text('Create'));
     await idle(tester);
     expect(find.text('problem'), findsOneWidget);
-    expect(find.byType(TextField), findsOneWidget);
+    expect(find.widgetWithText(TextField, 'Album name'), findsOneWidget);
     expect(server.additions, isEmpty);
   });
 
@@ -1770,7 +1843,7 @@ void main() {
     await idle(tester);
     expect(find.text('Summer Trip'), findsOneWidget);
     expect(
-      tester.widget<EditableText>(find.byType(EditableText)).focusNode.hasFocus,
+      tester.widget<EditableText>(albumNameInput()).focusNode.hasFocus,
       isTrue,
     );
     expect(server.creates, isEmpty);
@@ -1780,7 +1853,10 @@ void main() {
     expect(server.creates, isEmpty);
     await tester.tap(find.text('New album'));
     await idle(tester);
-    await tester.enterText(find.byType(TextField), 'Summer Trip 2026');
+    await tester.enterText(
+      find.widgetWithText(TextField, 'Album name'),
+      'Summer Trip 2026',
+    );
     await tester.pump();
     await tester.tap(find.text('Create and add'));
     await idle(tester);
@@ -1844,7 +1920,7 @@ void main() {
     await tester.tap(find.text('New album'));
     await idle(tester);
     expect(
-      tester.widget<EditableText>(find.byType(EditableText)).controller.text,
+      tester.widget<EditableText>(albumNameInput()).controller.text,
       isEmpty,
     );
     expect(server.creates, isEmpty);

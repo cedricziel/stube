@@ -225,11 +225,17 @@ The app SHALL list albums, create, rename and delete albums, and add and remove 
 - **THEN** focus returns to New album or the same album's Edit button once available
 - **AND** a refresh cannot take focus back from another control or focus a different album when the original is unavailable
 
+#### Scenario: Describe a new album
+
+- **WHEN** an owner creates an album with or without selected photos
+- **THEN** the editor accepts an optional description of up to 2000 Unicode code points in the creation request and omits an empty description
+- **AND** changing the description before resubmitting starts a new request with a new key. A refusal adds no photos.
+
 #### Scenario: Create an empty album
 
 - **WHEN** a member chooses New album in the owned Albums list in Hub or Photos and confirms a valid name
 - **THEN** the app creates an album without adding any photos and refreshes the list on confirmation
-- **AND** cancellation sends nothing, a refusal stays in the editor and retrying an uncertain creation with the same name reuses its key
+- **AND** cancellation sends nothing, a refusal stays in the editor and retrying an uncertain creation with the same name and description reuses its key
 
 #### Scenario: Create an album from one Library still
 
@@ -240,7 +246,7 @@ The app SHALL list albums, create, rename and delete albums, and add and remove 
 #### Scenario: Rate limiting interrupts creation or addition
 
 - **WHEN** a retry after an uncertain creation receives a rate limit
-- **THEN** the next retry with the same name keeps the original creation key
+- **THEN** the next retry with the same name and description keeps the original creation key
 - **AND** if the member closes the editor during a retry delay, the active picker refreshes the list once the delay ends without resubmitting either change
 
 #### Scenario: The album exists but the addition failed
