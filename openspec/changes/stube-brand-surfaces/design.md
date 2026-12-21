@@ -2,7 +2,7 @@
 
 ## Context
 
-There are no main OpenSpec specs yet. `docs/design/stube-mark.svg` is the current green Stube tile, arch, and baseline mark. `web/shell/vite/pwa.ts` copies it into a generated manifest with one SVG icon, while both Flutter apps contain static PNG launcher icons and splash assets. The functional icon registry in `design/icons/` and `@stube/tokens` serves UI glyphs and is not the product identity source.
+There are no main OpenSpec specs yet. `docs/design/stube-mark.svg` is the current green Stube tile, arch, and baseline mark, the legacy copy. `web/shell/vite/pwa.ts` copies it into a generated manifest with one SVG icon, while both Flutter apps contain static PNG launcher icons and splash assets. The functional icon registry in `design/icons/` and `@stube/tokens` serves UI glyphs and is not the product identity source.
 
 ## Goals / Non-Goals
 
@@ -12,7 +12,7 @@ There are no main OpenSpec specs yet. `docs/design/stube-mark.svg` is the curren
 
 ## Decisions
 
-- Keep `docs/design/stube-mark.svg` as the canonical Stube source. Add the Photos arch, horizon, and sun as a separate source only after design review confirms its relationship to the Stube geometry and ochre palette.
+- The canonical marks are two editable SVGs: `docs/design/stube-mark-candidate.svg` (a house with an ochre roof and an arched doorway) and `docs/design/photos-mark-candidate.svg` (a cloud with a sun behind it and the same doorway). Layers whose id starts with `cut` are punched out of one-colour and transparent renditions. `docs/design/stube-mark.svg` stays byte-identical as the legacy copy the web manifest pins (`web/shell/vite/pwa.ts` checks its digest); the web group replaces that pin when it adopts the house mark. The approval validator covers the two candidates, not the legacy file.
 - Treat small-size legibility and monochrome silhouette approval as a hard pre-export gate. Review source art in representative launcher, toolbar, favicon, adaptive-mask, and monochrome sizes; record approval alongside the sources. A failed review returns to vector design and does not produce replacements.
 - Keep authoring sources editable SVG and store review evidence as lightweight design documentation. Generate PNGs and platform catalogs from these sources using a repository-pinned deterministic tool and a checked-in command. Record source path, generator version, and command; CI fails on stale generated files. Do not edit generated PNGs by hand.
 - Generate platform-specific bundles from the same product source: iOS app icon variants with supported appearance/tint configuration and splash imagery; Android legacy density icons, adaptive foreground/background, API 31+ splash and API 33+ monochrome; web favicon, touch icon, PNG fallback and manifest `any`/`maskable` entries. Respect each platform's safe area and mask rather than stretching one raster size.

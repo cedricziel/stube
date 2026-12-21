@@ -39,6 +39,11 @@ class Layer:
     polygons: tuple[Polygon, ...]
     full_tile: bool = False
 
+    @property
+    def is_cut(self) -> bool:
+        """A punch-out: erased from one-colour and transparent renditions, tile-coloured elsewhere."""
+        return self.ident.startswith("cut")
+
 
 @dataclass(frozen=True)
 class Mark:
@@ -46,6 +51,39 @@ class Mark:
 
     size: float
     layers: tuple[Layer, ...]
+
+    def _points(self) -> list[tuple[float, float]]:
+        return [
+            point
+            for layer in self.layers
+            if not layer.full_tile and not layer.is_cut
+            for polygon in layer.polygons
+            for point in polygon
+        ]
+
+    @property
+    def bounds(self) -> tuple[float, float, float, float]:
+        """Left, top, right, bottom of the mark without its tile and its punch-outs."""
+        points = self._points()
+        xs, ys = [p[0] for p in points], [p[1] for p in points]
+        return min(xs), min(ys), max(xs), max(ys)
+
+    @property
+    def center(self) -> tuple[float, float]:
+        left, top, right, bottom = self.bounds
+        return (left + right) / 2, (top + bottom) / 2
+
+    @property
+    def extent(self) -> float:
+        """The longer side of the mark's bounds."""
+        left, top, right, bottom = self.bounds
+        return max(right - left, bottom - top)
+
+    @property
+    def radius(self) -> float:
+        """The farthest the mark reaches from its centre."""
+        cx, cy = self.center
+        return max(math.hypot(x - cx, y - cy) for x, y in self._points())
 
 
 def parse_color(value: str) -> Color:
@@ -320,6 +358,25 @@ class Canvas:
                 for ch in range(3):
                     row[o + ch] = round((color[ch] * c + row[o + ch] * da * (1 - c)) / oa)
                 row[o + 3] = round(oa * 255)
+
+    def blit(self, other: "Canvas", x: int, y: int) -> None:
+        """Composites [other] (straight alpha) onto this canvas with its corner at (x, y)."""
+        for row in range(other.height):
+            if not 0 <= y + row < self.height:
+                continue
+            src, dst = other.rows[row], self.rows[y + row]
+            for col in range(other.width):
+                if not 0 <= x + col < self.width:
+                    continue
+                a = src[col * 4 + 3] / 255
+                if a == 0:
+                    continue
+                o = (x + col) * 4
+                da = dst[o + 3] / 255
+                oa = a + da * (1 - a)
+                for ch in range(3):
+                    dst[o + ch] = round((src[col * 4 + ch] * a + dst[o + ch] * da * (1 - a)) / oa)
+                dst[o + 3] = round(oa * 255)
 
     def to_rgb(self, background: Color) -> "Image":
         """Composites onto [background] and drops alpha."""

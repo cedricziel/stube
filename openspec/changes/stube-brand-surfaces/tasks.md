@@ -4,10 +4,10 @@ Each implementation group is independently reviewable and targets fewer than 500
 
 ## 1. Photos iOS identity (scope `app-photos`)
 
-- [ ] 1.1 Add an approval record for both canonical marks covering small-size legibility and monochrome silhouette; prove exports are gated with `scripts/tests/test_brand_assets.py::test_exports_require_approved_small_and_monochrome_review`.
-- [ ] 1.2 Add the pinned deterministic SVG export command and source provenance; prove regeneration is reproducible with `scripts/tests/test_brand_assets.py::test_generated_assets_match_pinned_regeneration`.
-- [ ] 1.3 Generate Photos iOS app icon and launch assets from the approved ochre arch mark, including supported dark and tinted appearance metadata; prove with `clients/apps/photos/test/brand_assets_test.dart::photos_ios_icon_slots_and_launch_sources_use_approved_mark` and exact pixel dimensions for every catalog entry.
-- [ ] 1.4 Run this group’s focused asset checks, `openspec validate stube-brand-surfaces --strict`, and whitespace checks before its PR is complete.
+- [x] 1.1 Add an approval record for both canonical marks covering small-size legibility and monochrome silhouette; prove exports are gated with `scripts/tests/test_brand_assets.py::test_exports_require_approved_small_and_monochrome_review`.
+- [x] 1.2 Add the pinned deterministic SVG export command and source provenance; prove regeneration is reproducible with `scripts/tests/test_brand_assets.py::test_generated_assets_match_pinned_regeneration`.
+- [x] 1.3 Generate Photos iOS app icon and launch assets from the approved cloud-and-sun Photos mark, including supported dark and tinted appearance metadata; prove with `clients/apps/photos/test/brand_assets_test.dart::photos_ios_icon_slots_and_launch_sources_use_approved_mark` and exact pixel dimensions for every catalog entry.
+- [x] 1.4 Run this group’s focused asset checks, `openspec validate stube-brand-surfaces --strict`, and whitespace checks before its PR is complete.
 
 ## 2. Photos Android identity (scope `app-photos`)
 

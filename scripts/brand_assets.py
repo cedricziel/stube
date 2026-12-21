@@ -13,7 +13,7 @@ from typing import Any
 
 APPROVAL_RECORD = Path("docs/design/brand-asset-approval.json")
 SOURCE_PATHS = (
-    Path("docs/design/stube-mark.svg"),
+    Path("docs/design/stube-mark-candidate.svg"),
     Path("docs/design/photos-mark-candidate.svg"),
 )
 REVIEW_NAMES = ("small_size", "monochrome")

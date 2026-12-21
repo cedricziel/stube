@@ -1,12 +1,21 @@
 import hashlib
 import json
 import re
+import shutil
 import tempfile
 import unittest
 from pathlib import Path
 from typing import Any, Callable
 
 from scripts.brand_assets import ApprovalError, require_approved_brand_assets
+from scripts.brand_export import (
+    PHOTOS_SOURCE,
+    STUBE_SOURCE,
+    export_approved,
+    stale_files,
+)
+
+REPOSITORY = Path(__file__).resolve().parents[2]
 
 
 class BrandAssetApprovalTest(unittest.TestCase):
@@ -15,7 +24,7 @@ class BrandAssetApprovalTest(unittest.TestCase):
             root = Path(temporary_directory)
             products = {
                 "stube": {
-                    "source": "docs/design/stube-mark.svg",
+                    "source": "docs/design/stube-mark-candidate.svg",
                     "source_bytes": b"<svg>stube</svg>",
                 },
                 "photos": {
@@ -150,6 +159,56 @@ class BrandAssetApprovalTest(unittest.TestCase):
                         f"review evidence is missing or outside the repository: {evidence_path}",
                         remove_evidence_file,
                     )
+
+
+class BrandExportTest(unittest.TestCase):
+    def test_committed_sources_and_reviews_are_approved_for_these_bytes(self) -> None:
+        require_approved_brand_assets(REPOSITORY)
+
+    def test_generated_assets_match_pinned_regeneration(self) -> None:
+        self.assertEqual(stale_files(REPOSITORY), [])
+
+    def test_export_without_approval_opens_no_output_path(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            root = Path(temporary_directory)
+            for source in (PHOTOS_SOURCE, STUBE_SOURCE):
+                (root / source).parent.mkdir(parents=True, exist_ok=True)
+                (root / source).write_bytes((REPOSITORY / source).read_bytes())
+            shutil.copytree(REPOSITORY / "docs/design/reviews", root / "docs/design/reviews")
+            record = json.loads(
+                (REPOSITORY / "docs/design/brand-asset-approval.json").read_text(encoding="utf-8")
+            )
+            record["sources"][PHOTOS_SOURCE.as_posix()]["reviews"]["monochrome"]["status"] = "pending"
+            (root / "docs/design/brand-asset-approval.json").write_text(
+                json.dumps(record), encoding="utf-8"
+            )
+            before = sorted(path for path in root.rglob("*"))
+
+            with self.assertRaisesRegex(ApprovalError, "monochrome review is not approved"):
+                export_approved(root)
+
+            self.assertEqual(sorted(path for path in root.rglob("*")), before)
+            self.assertFalse((root / "clients").exists())
+
+    def test_an_edited_source_is_no_longer_the_approved_one(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            root = Path(temporary_directory)
+            for source in (PHOTOS_SOURCE, STUBE_SOURCE):
+                (root / source).parent.mkdir(parents=True, exist_ok=True)
+                (root / source).write_bytes((REPOSITORY / source).read_bytes())
+            shutil.copytree(REPOSITORY / "docs/design/reviews", root / "docs/design/reviews")
+            shutil.copy(
+                REPOSITORY / "docs/design/brand-asset-approval.json",
+                root / "docs/design/brand-asset-approval.json",
+            )
+            require_approved_brand_assets(root)
+            edited = (root / PHOTOS_SOURCE).read_text(encoding="utf-8").replace("#f0c171", "#f0c172")
+            (root / PHOTOS_SOURCE).write_text(edited, encoding="utf-8")
+
+            with self.assertRaisesRegex(ApprovalError, "source bytes do not match"):
+                export_approved(root)
+
+            self.assertFalse((root / "clients").exists())
 
 
 if __name__ == "__main__":
