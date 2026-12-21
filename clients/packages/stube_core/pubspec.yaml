@@ -16,7 +16,7 @@ dependencies:
   hashlib: ^4.2.3
   http: ^1.7.0
   jose_plus: ^1.0.1
-  path_provider: ^2.1.6
+  path_provider: ^2.1.7
   stube_api: ^0.1.0
 
 dev_dependencies:
