@@ -941,6 +941,55 @@ void main() {
     expect(server.removals, isEmpty);
   }
 
+  Future<void> keyboardBackToAlbums(WidgetTester tester) async {
+    final back = Focus.of(tester.element(find.text('Back to Albums')));
+    back.requestFocus();
+    await idle(tester);
+    expect(back.hasPrimaryFocus, isTrue);
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await idle(tester);
+  }
+
+  testWidgets('album_back_restores_filtered_row', (tester) async {
+    server.secondAlbum = true;
+    await openAlbums(tester);
+    await tester.enterText(find.byType(TextField), 'hill');
+    await idle(tester);
+    await tester.tap(find.text('Hillside'));
+    await idle(tester);
+    final requests = server.requests.length;
+    await keyboardBackToAlbums(tester);
+    expect(find.text('Winter'), findsNothing);
+    expect(server.requests, hasLength(requests));
+    expect(
+      Focus.of(tester.element(find.text('Hillside'))).hasPrimaryFocus,
+      isTrue,
+    );
+  });
+
+  for (final denied in [false, true]) {
+    testWidgets(
+      denied ? 'album_back_after_denial' : 'album_back_after_removal',
+      (tester) async {
+        await confirmRemoval(tester);
+        await tester.tap(find.text('Remove'));
+        await idle(tester);
+        server.denyAlbums = denied;
+        await keyboardBackToAlbums(tester);
+        if (denied) {
+          expect(find.text('Hillside'), findsNothing);
+          expect(find.text('Retry'), findsOneWidget);
+        } else {
+          expect(find.text('0 photos'), findsOneWidget);
+          expect(
+            Focus.of(tester.element(find.text('Hillside'))).hasPrimaryFocus,
+            isTrue,
+          );
+        }
+      },
+    );
+  }
+
   testWidgets('remove_from_album_confirmed_once', (tester) async {
     await confirmRemoval(tester);
     server.holdRemoval = Completer<void>();

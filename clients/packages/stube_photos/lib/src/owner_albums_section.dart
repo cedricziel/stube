@@ -72,6 +72,8 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection> {
   // reloading. A Tab away during either step takes precedence over restoration.
   final _sectionFocus = FocusNode();
   final _newAlbum = FocusNode();
+  final _albumRow = FocusNode();
+  String? _albumRowId;
   final _rename = FocusNode();
   String? _renameId;
   final _filter = TextEditingController();
@@ -132,6 +134,7 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection> {
     _deadlineTimer?.cancel();
     _sectionFocus.dispose();
     _newAlbum.dispose();
+    _albumRow.dispose();
     _rename.dispose();
     _filter.dispose();
     _nameFocus.dispose();
@@ -169,14 +172,11 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection> {
   }
 
   void _returnToAlbums() {
+    final opener = _sectionFocus.hasFocus ? _albumRow : null;
+    if (opener != null) _sectionFocus.requestFocus();
+    _albumRowId = _openAlbum?.id;
     setState(() => _openAlbum = null);
-    if (_needsRefresh) {
-      _needsRefresh = false;
-      _albums.clear();
-      _nextCursor = null;
-      _started = false;
-      if (_remaining == null) unawaited(_loadFirstPage());
-    }
+    _returnToList(opener);
   }
 
   Future<void> _loadNextPage() async {
@@ -367,6 +367,10 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection> {
       _original = null;
       _busy = false;
     });
+    _returnToList(opener);
+  }
+
+  void _returnToList(FocusNode? opener) {
     if (_needsRefresh) {
       _albums.clear();
       _nextCursor = null;
@@ -718,6 +722,7 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection> {
           ] else
             ListTile(
               key: ObjectKey(album),
+              focusNode: album.id == _albumRowId ? _albumRow : null,
               title: Text(album.title),
               subtitle: Text('${album.count} photos'),
               leading: const Icon(Icons.photo_album_outlined),
