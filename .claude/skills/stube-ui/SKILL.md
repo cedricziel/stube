@@ -144,4 +144,31 @@ Check each of these before a component or view is done:
 
 ## Before you report done
 
+### Visual review pass
+
+Review every UI change from a real screenshot in its common state, in Day and Evening
+themes. Code review alone does not show visual noise. Inventory the visible words,
+controls, colours and containers, then ask in order:
+
+1. Can anything go because it repeats a label, heading, value or obvious status?
+2. Can repeated information be merged?
+3. Can occasional or destructive actions move behind an explicit action, menu or
+   detail view? Prefer a readable summary before an edit form.
+4. Is the most-used action and the content the person came for first, with secondary
+   facts and navigation after them?
+
+Use the shared components and semantic tokens; do not impose a monochrome palette on
+Stube. Status, selection and other token roles remain meaningful, and accessibility
+requirements take priority over reducing visible controls.
+
+Then read the screenshot as someone unfamiliar with the screen. Each control should
+make clear what it acts on and what it does. Pickers need a label or nearby context;
+actions need to name their object when that is not already clear. If decluttering made
+the screen ambiguous, restore the smallest useful label or grouping.
+
+When practical, capture the revised state with the same viewport and data and compare
+it with the original. Check that the layout remains clear in both themes and that no
+content is clipped. For changes to shared components, also check the component's
+documented keyboard, focus and accessibility behavior.
+
 Run the focused local checks for what changed. Dart analysis is strict and `--fatal-infos`, and CI does not select `make check-dart-visuals`, so run it after Dart visual changes. Run the `verify` skill before opening the PR, then make every applicable required CI check pass.
