@@ -654,7 +654,7 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection> {
         : _albums
               .where((album) => album.title.toLowerCase().contains(query))
               .toList();
-    return Column(
+    final list = Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         if (_loading) const StubeLoading(label: 'Refreshing albums'),
@@ -700,6 +700,7 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection> {
           if (widget.addAssetIds != null) ...[
             if (album.role == 'owner')
               ListTile(
+                key: ObjectKey(album),
                 title: Text(album.title),
                 subtitle: _addingTo != album.id
                     ? null
@@ -716,6 +717,7 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection> {
               ),
           ] else
             ListTile(
+              key: ObjectKey(album),
               title: Text(album.title),
               subtitle: Text('${album.count} photos'),
               leading: const Icon(Icons.photo_album_outlined),
@@ -748,6 +750,12 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection> {
             child: const Text('Load more albums'),
           ),
       ],
+    );
+    return StubeFilterField.withEscape(
+      controller: _filter,
+      enabled: !_busy,
+      onChanged: () => setState(() {}),
+      child: list,
     );
   }
 }
