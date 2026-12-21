@@ -101,16 +101,19 @@ class Phone {
   Directory get accounts =>
       Directory('${root.path}/${AppStorage.accountsDirectoryName}');
 
-  AccountSessions sessions({Duration lock = const Duration(seconds: 5)}) =>
-      AccountSessions(
-        base: accounts,
-        secrets: secrets,
-        hooks: const AccountSignOutHooks.none(),
-        httpClient: MockClient((_) async => http.Response('{}', 404)),
-        adoptLockTimeout: lock,
-        restoreLockTimeout: lock,
-        storageLockTimeout: lock,
-      );
+  AccountSessions sessions({
+    Duration lock = const Duration(seconds: 5),
+    http.Client? tokenClient,
+  }) => AccountSessions(
+    base: accounts,
+    secrets: secrets,
+    hooks: const AccountSignOutHooks.none(),
+    httpClient:
+        tokenClient ?? MockClient((_) async => http.Response('{}', 404)),
+    adoptLockTimeout: lock,
+    restoreLockTimeout: lock,
+    storageLockTimeout: lock,
+  );
 
   /// Saves [servers] as the servers file and signs [account] in to the first.
   Future<AccountSession?> seed({

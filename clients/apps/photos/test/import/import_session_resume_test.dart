@@ -9,10 +9,12 @@ import 'dart:io';
 
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:photos/account_selection.dart';
 import 'package:photos/backup/backup_enrollment.dart';
 import 'package:photos/backup/backup_policy.dart';
 import 'package:photos/import/foreground_import.dart';
 import 'package:photos/import/import_composition.dart' show ImportSessionStamp;
+import 'package:photos/import/import_gate.dart';
 import 'package:photos/import/import_queue.dart';
 import 'package:photos/import/import_queue_file.dart';
 import 'package:photos/import/import_session.dart';
@@ -21,7 +23,10 @@ import 'package:photos/import/import_sign_out_intent.dart';
 import 'package:photos/import/share_eligibility.dart';
 import 'package:photos/import/share_intake.dart';
 import 'package:photos/import/staging_area.dart' show ConfirmedChoices;
-import 'package:stube_core/stube_core.dart' show AccountSession;
+import 'package:photos/sign_out_import_hook.dart';
+import 'package:photos/sign_out_ledger.dart';
+import 'package:stube_core/stube_core.dart'
+    show AccountSession, canonicalOrigin;
 
 import 'composition_support.dart' show CompositionWire, compSession;
 import 'share_intake_support.dart' show FakeBridge;
@@ -38,6 +43,7 @@ void main() {
   late bool moduleOn;
   late int writerOpens;
   late List<ImportSession> made;
+  late AccountSelection ledger;
   late List<ImportQueue> writers;
   void Function()? onEligibility;
   var batches = 0;
@@ -66,6 +72,7 @@ void main() {
           DeviceConditions(network: NetworkState(link: link)),
       freeSpace: (_) async => 1 << 40,
       onAuthenticationFailure: (_) async {},
+      ledger: ledger,
       photosModuleOn: (_) {
         onEligibility?.call();
         return moduleOn;
@@ -95,6 +102,7 @@ void main() {
     session = m.$1;
     scratch = m.$2;
     durable = Directory('${scratch.path}/durable');
+    ledger = AccountSelection(File('${scratch.path}/selection.json'));
     scope = backupScopeFor(session.record.server, session.record.accountId);
     bridge = FakeBridge()
       ..items = 1
@@ -790,5 +798,599 @@ void main() {
       expect(wire.upload.uploadCount, 1);
       expect(wire.where('POST', '/api/files/v1/files'), hasLength(1));
     });
+  });
+
+  // --- the sign-out ledger gate -------------------------------------------------------------
+
+  String key() => session.record.accountKey;
+  String origin() => canonicalOrigin(session.record.server).toString();
+
+  // An attempt of the account in the ledger, ended as [status] ([cleaned]: the import cleanup was
+  // acknowledged with it). The marker the sign-out left is consumed by a later sign-in, as the
+  // app does, so only the ledger remembers.
+  Future<SignOutRecoveryAttempt> attempted(
+    SignOutCause cause, {
+    SignOutRecoveryStatus? status = SignOutRecoveryStatus.completed,
+    bool cleaned = false,
+  }) async {
+    final a = await ledger.beginSignOut(key(), origin(), cause: cause);
+    if (status != null) {
+      await ledger.updateSignOutStatus(
+        a,
+        status,
+        importCleaned: cleaned,
+        covered: cleaned ? await ledger.openEntries(key()) : const {},
+      );
+    }
+    return a;
+  }
+
+  Future<bool> acknowledged(String attemptId) async =>
+      (await AccountSelection(
+        File('${scratch.path}/selection.json'),
+      ).load()).signOutAttempts[attemptId]?.acknowledged ??
+      true;
+
+  String queueBytes() => importQueueFileFor(durable).existsSync()
+      ? importQueueFileFor(durable).readAsBytesSync().join(',')
+      : '';
+
+  group('the sign-out ledger gate', () {
+    test('clean: no attempt, an acknowledged one, or an old file with fences and no import data', () async {
+      expect(
+        await settleImportGate(
+          durable: durable,
+          scope: scope,
+          accountKey: key(),
+          ledger: ledger,
+        ),
+        ImportGate.clean,
+      );
+
+      await attempted(SignOutCause.explicit, cleaned: true);
+      expect(
+        await settleImportGate(
+          durable: durable,
+          scope: scope,
+          accountKey: key(),
+          ledger: ledger,
+        ),
+        ImportGate.clean,
+      );
+
+      // An older file: historical fences, no ledger, and nothing of an import on disk.
+      File('${scratch.path}/selection.json').writeAsStringSync(
+        '{"account":"x","signOutFences":{"${key()}":"old-attempt"}}',
+      );
+      expect(
+        await settleImportGate(
+          durable: durable,
+          scope: scope,
+          accountKey: key(),
+          ledger: ledger,
+        ),
+        ImportGate.clean,
+        reason: 'nobody is locked out by history alone',
+      );
+      expect(
+        Directory('${durable.path}/import').existsSync(),
+        isFalse,
+        reason: 'and nothing is created',
+      );
+      final comp = await make().open();
+      expect(comp, isNotNull);
+    });
+
+    test('an old file with fences and import data is unknown history: nothing opens and nothing is deleted', () async {
+      await confirmedThenStopped();
+      File('${scratch.path}/selection.json').writeAsStringSync(
+        '{"account":"x","signOutFences":{"${key()}":"old-attempt"}}',
+      );
+      final bytes = queueBytes();
+      final staged = stagedFiles();
+      final opens = writerOpens;
+
+      expect(await make().open(), isNull);
+
+      expect(writerOpens, opens, reason: 'no writer');
+      expect(sends(), 0);
+      expect(queueBytes(), bytes);
+      expect(stagedFiles(), staged);
+    });
+
+    test('owedExplicit: the cleanup first, then the acknowledgement, then new work', () async {
+      await confirmedThenStopped();
+      final owed = await attempted(SignOutCause.explicit);
+      expect(stagedFiles(), greaterThan(0));
+      var stagedAtWriter = -1;
+      var ackedAtWriter = false;
+
+      final s = make(
+        onWriter: () async {
+          stagedAtWriter = stagedFiles();
+          ackedAtWriter = await acknowledged(owed.attemptId);
+        },
+      );
+      final comp = await s.open();
+
+      expect(comp, isNotNull);
+      expect(
+        stagedAtWriter,
+        0,
+        reason: 'the old bytes were gone before a writer opened',
+      );
+      expect(
+        ackedAtWriter,
+        isTrue,
+        reason: 'acknowledged before a writer opened',
+      );
+      expect(sends(), 0, reason: 'nothing of the old work was sent');
+      expect(await comp!.engine.resumePending(), isEmpty);
+
+      await s.end();
+      await confirmedThenStopped();
+      final next = make();
+      final again = (await next.open())!;
+      await again.engine.whenIdle();
+      expect(wire.upload.uploadCount, 1, reason: 'new work goes out normally');
+    });
+
+    test('an acknowledgement that cannot be written keeps the gate shut; a retry cleans old-only data again and acknowledges', () async {
+      await confirmedThenStopped();
+      final owed = await attempted(SignOutCause.explicit);
+      var failWrites = true;
+      ledger = AccountSelection(
+        File('${scratch.path}/selection.json'),
+        log: (_) {},
+        writeFile: (f, c) async {
+          if (failWrites) throw StateError('disk');
+          await writeSelectionFile(f, c);
+        },
+      );
+      final opens = writerOpens;
+
+      expect(await make().open(), isNull);
+      expect(
+        writerOpens,
+        opens,
+        reason: 'no writer while the acknowledgement is missing',
+      );
+      expect(sends(), 0);
+      expect(await acknowledged(owed.attemptId), isFalse);
+
+      // The crash between the cleanup and the acknowledgement: the next ask cleans (nothing is
+      // left, no writer was open) and acknowledges.
+      failWrites = false;
+      final comp = await make().open();
+      expect(comp, isNotNull);
+      expect(await acknowledged(owed.attemptId), isTrue);
+      expect(stagedFiles(), 0);
+      expect(sends(), 0);
+    });
+
+    test('an authentication failure keeps the work and sends nothing until a genuine new sign-in', () async {
+      await confirmedThenStopped();
+      await attempted(SignOutCause.authFailure);
+      final bytes = queueBytes();
+      final staged = stagedFiles();
+      final opens = writerOpens;
+
+      expect(await make().open(), isNull);
+      expect(
+        await make().open(),
+        isNull,
+        reason: 'a restore of the same session is not a sign-in',
+      );
+
+      expect(writerOpens, opens);
+      expect(sends(), 0);
+      expect(
+        queueBytes(),
+        bytes,
+        reason: 'no fence, no delete, no new generation',
+      );
+      expect(stagedFiles(), staged);
+      expect(importSignOutPending(durable), isFalse);
+
+      await ledger.selectAfterSignIn(key());
+      final comp = (await make().open())!;
+      await comp.engine.whenIdle();
+      expect(comp.engine.current('b1')?.phase, ImportPhase.done);
+      expect(wire.upload.uploadCount, 1);
+    });
+
+    test(
+      "another account's sign-in, or a plain selection, does not release it",
+      () async {
+        await confirmedThenStopped();
+        await attempted(SignOutCause.authFailure);
+
+        await ledger.selectAfterSignIn('someone-else');
+        await ledger.select(key());
+
+        expect(await make().open(), isNull);
+        expect(sends(), 0);
+      },
+    );
+
+    test(
+      'after the sign-in, work confirmed for another household stays parked',
+      () async {
+        await confirmedThenStopped(household: 'h2');
+        await attempted(SignOutCause.authFailure);
+        await ledger.selectAfterSignIn(key());
+
+        final comp = (await make().open())!;
+        await comp.engine.whenIdle();
+
+        expect(sends(), 0);
+        expect((await itemsOf('b1')).single.state, 'staged');
+      },
+    );
+
+    test('after the sign-in, the Photos module off sends nothing and keeps the work', () async {
+      await confirmedThenStopped();
+      await attempted(SignOutCause.authFailure);
+      await ledger.selectAfterSignIn(key());
+      moduleOn = false;
+
+      final comp = (await make().open())!;
+      await comp.engine.whenIdle();
+
+      expect(sends(), 0);
+      expect(stagedFiles(), greaterThan(0));
+    });
+
+    test('ambiguous: no writer, no send, nothing fenced or deleted, nothing made', () async {
+      await confirmedThenStopped();
+      final cases = <String, Future<void> Function()>{
+        'begun': () async => attempted(SignOutCause.explicit, status: null),
+        'partial': () async => attempted(
+          SignOutCause.explicit,
+          status: SignOutRecoveryStatus.secret,
+        ),
+        'blocked': () async =>
+            File('${scratch.path}/selection.json').writeAsStringSync(
+              '{"signOutAttempts":[{"attemptId":"b","accountKey":"${key()}","server":"${origin()}","cause":"explicit","outcome":"blocked"}]}',
+            ),
+        'unknown cause': () async =>
+            File('${scratch.path}/selection.json').writeAsStringSync(
+              '{"signOutAttempts":[{"attemptId":"u","accountKey":"${key()}","server":"${origin()}","outcome":"completed"}]}',
+            ),
+        'damaged entry': () async =>
+            File('${scratch.path}/selection.json')
+                .writeAsStringSync('{"signOutAttempts":["garbage"]}'),
+        'damaged file': () async =>
+            File('${scratch.path}/selection.json').writeAsStringSync('{nope'),
+      };
+      final bytes = queueBytes();
+      final staged = stagedFiles();
+      final opens = writerOpens;
+
+      for (final entry in cases.entries) {
+        File('${scratch.path}/selection.json').writeAsStringSync('{}');
+        await entry.value();
+        expect(await make().open(), isNull, reason: entry.key);
+        expect(writerOpens, opens, reason: '${entry.key}: no writer');
+        expect(sends(), 0, reason: entry.key);
+        expect(queueBytes(), bytes, reason: '${entry.key}: queue untouched');
+        expect(stagedFiles(), staged, reason: '${entry.key}: bytes kept');
+        expect(
+          importSignOutPending(durable),
+          isFalse,
+          reason: '${entry.key}: no marker made',
+        );
+      }
+    });
+
+    test('a ledger that cannot be read fails closed even for an empty import folder, then runs the owed cleanup first', () async {
+      await confirmedThenStopped();
+      final owed = await attempted(SignOutCause.explicit);
+      // The first look: an empty import folder (the earlier run's work is elsewhere) and a ledger
+      // whose read fails.
+      final other = Directory('${scratch.path}/other-durable');
+      var readable = false;
+      ledger = AccountSelection(
+        File('${scratch.path}/selection.json'),
+        log: (_) {},
+        readFile: (f) async {
+          if (!readable) throw const FileSystemException('transient');
+          return f.readAsString();
+        },
+      );
+      final empty = make(folder: other);
+
+      expect(await empty.open(), isNull);
+
+      expect(writerOpens, 1, reason: 'only the earlier run opened a writer');
+      expect(
+        other.existsSync(),
+        isFalse,
+        reason: 'no queue, no folder, nothing to stage a share into',
+      );
+      expect(empty.composition, isNull);
+      expect(sends(), 0);
+
+      // The ledger becomes readable and the explicit cleanup is outstanding: it runs first, then
+      // the acknowledgement, and only then can new work start.
+      readable = true;
+      var ackedAtWriter = false;
+      var stagedAtWriter = -1;
+      final later = make(
+        onWriter: () async {
+          ackedAtWriter = await acknowledged(owed.attemptId);
+          stagedAtWriter = stagedFiles();
+        },
+      );
+      final comp = await later.open();
+      expect(comp, isNotNull);
+      expect(ackedAtWriter, isTrue);
+      expect(stagedAtWriter, 0);
+      expect(sends(), 0);
+    });
+
+    test('settling: no import data and an open entry acknowledges it, creates nothing and opens', () async {
+      final a = await attempted(SignOutCause.explicit, status: null);
+      expect(Directory('${durable.path}/import').existsSync(), isFalse);
+
+      final gate = await settleImportGate(
+        durable: durable,
+        scope: scope,
+        accountKey: key(),
+        ledger: ledger,
+      );
+
+      expect(gate, ImportGate.clean);
+      expect(await acknowledged(a.attemptId), isTrue);
+      expect(Directory('${durable.path}/import').existsSync(), isFalse);
+    });
+
+    test('a fence left because its marker could not be stored is finished by the ledger: cleanup, acknowledgement, then new work', () async {
+      await confirmedThenStopped();
+      signOutIntentFault = (op) async {
+        if (op == 'write') throw StateError(op);
+      };
+      final result = await ImportSignOut(durable: durable, scope: scope).run();
+      expect(result.state, ImportSignOutState.owed);
+      // The sign-out completed and recorded that its cleanup was not clean.
+      final a = await attempted(SignOutCause.explicit);
+      // The restart: memory is gone and storage works.
+      forgetUnrecordedSignOutIntents();
+      signOutIntentFault = null;
+
+      final comp = await make().open();
+
+      expect(comp, isNotNull);
+      expect(await acknowledged(a.attemptId), isTrue);
+      expect(sends(), 0);
+      expect(stagedFiles(), 0);
+      addTearDown(() {
+        signOutIntentFault = null;
+        forgetUnrecordedSignOutIntents();
+      });
+    });
+
+    test('the way out of ambiguous: a later explicit sign-out that completes cleanly settles it, then work is allowed', () async {
+      await confirmedThenStopped();
+      await attempted(
+        SignOutCause.explicit,
+        status: null,
+      ); // crashed mid-attempt
+      expect(await make().open(), isNull);
+
+      // The person signs out explicitly: its hook cleans the whole import folder.
+      final runs = SignOutRuns();
+      final hook = SignOutImportHook(runs: runs, selection: ledger);
+      final attempt = await ledger.beginSignOut(key(), origin());
+      final run = SignOutRun(session, attempt);
+      runs.register(run);
+      await hook.cleanup(
+        account: session.record,
+        durable: durable,
+        scope: scope,
+      );
+      expect(run.importCleaned, isTrue);
+      await ledger.updateSignOutStatus(
+        attempt,
+        SignOutRecoveryStatus.completed,
+        importCleaned: run.importCleaned,
+        covered: run.covered,
+      );
+      runs.finish(run);
+      expect(stagedFiles(), 0);
+
+      // Signing in again: the account is clean and works.
+      await ledger.selectAfterSignIn(key());
+      await confirmedThenStopped();
+      final next = make();
+      final comp = (await next.open())!;
+      await comp.engine.whenIdle();
+      expect(wire.upload.uploadCount, 1);
+    });
+  });
+
+  group('the sign-out lock', () {
+    // An explicit sign-out destroys the account's import; a server refusal keeps it. Either way a
+    // run blocked on the account lock the hook holds neither holds the hook up nor sends anything.
+    for (final cause in SignOutCause.values) {
+      test(
+        'a run blocked on the account lock the hook holds does not hold the hook up (${cause.name})',
+        () async {
+          final made = await compSession(
+            (_) async => throw StateError('no refresh'),
+            lockTimeout: const Duration(seconds: 3),
+            expiresIn: const Duration(minutes: -5),
+          );
+          addTearDown(() => made.$2.delete(recursive: true));
+          session = made.$1;
+          await confirmedThenStopped();
+          final explicitCause = cause == SignOutCause.explicit;
+          final runs = SignOutRuns();
+          final hook = SignOutImportHook(runs: runs, selection: ledger);
+          moduleOn = false; // the import is open, and nothing runs yet
+          final import = make();
+          final comp = (await import.open())!;
+          final attempt = await ledger.beginSignOut(
+            key(),
+            origin(),
+            cause: cause,
+          );
+          final run = SignOutRun(session, attempt);
+          runs.register(run);
+          final watch = Stopwatch();
+          var hookReturned = false;
+
+          // The sign-out holds the account lock (as AccountSessions.signOut does) while the hook runs.
+          await session.tokens.signOut(
+            whileLocked: () async {
+              moduleOn = true;
+              final started = comp.engine.progress.firstWhere(
+                (p) => p.batchId == 'b1',
+              );
+              await comp.engine.resumePending(); // its first request waits for the lock held here
+              await started;
+              for (var i = 0; i < 50; i++) {
+                await Future<void>.delayed(Duration.zero);
+              }
+              watch.start();
+              await hook
+                  .cleanup(
+                    account: session.record,
+                    durable: durable,
+                    scope: scope,
+                    stopImport: import.end,
+                  )
+                  .timeout(const Duration(seconds: 2));
+              watch.stop();
+              hookReturned = true;
+            },
+          );
+
+          expect(
+            hookReturned,
+            isTrue,
+            reason: 'the hook finished inside the lock',
+          );
+          expect(
+            watch.elapsed,
+            lessThan(const Duration(milliseconds: 1500)),
+            reason: 'it did not wait for the blocked request (the lock times out after 3 s)',
+          );
+          expect(import.isEnded, isTrue);
+          await comp.engine.whenIdle();
+          expect(
+            sends(),
+            0,
+            reason: 'nothing is sent once the sign-out has begun',
+          );
+          expect(run.importCleaned, explicitCause);
+          if (explicitCause) {
+            expect(stagedFiles(), 0);
+            expect(importSignOutPending(durable), isFalse);
+          } else {
+            expect(
+              stagedFiles(),
+              greaterThan(0),
+              reason: 'a server refusal keeps the work',
+            );
+            final q = await ImportQueue.open(
+              NativeDatabase(importQueueFileFor(durable)),
+              scope,
+            );
+            try {
+              expect(await q.isFenced(), isFalse);
+              expect((await q.batches()).length, 1);
+            } finally {
+              await q.close();
+            }
+          }
+        },
+      );
+    }
+  });
+
+  group('a restart after both import writes failed', () {
+    tearDown(() {
+      signOutIntentFault = null;
+      forgetUnrecordedSignOutIntents();
+    });
+
+    test('the ledger alone remembers: re-login cleans first, then acknowledges, and nothing is sent before', () async {
+      await confirmedThenStopped();
+      final attempt = await ledger.beginSignOut(key(), origin());
+      final runs = SignOutRuns();
+      final run = SignOutRun(session, attempt);
+      runs.register(run);
+      // The marker cannot be stored and the queue file cannot be opened to fence it.
+      signOutIntentFault = (op) async {
+        if (op == 'write') throw StateError(op);
+      };
+      await Process.run('chmod', ['000', importQueueFileFor(durable).path]);
+      addTearDown(
+        () => Process.run('chmod', ['644', importQueueFileFor(durable).path]),
+      );
+      await SignOutImportHook(
+        runs: runs,
+        selection: ledger,
+      ).cleanup(account: session.record, durable: durable, scope: scope);
+      expect(run.importCleaned, isFalse, reason: 'nothing was cleaned');
+      await ledger.updateSignOutStatus(
+        attempt,
+        SignOutRecoveryStatus.completed,
+        importCleaned: run.importCleaned,
+        covered: run.covered,
+      );
+      runs.finish(run);
+      expect(stagedFiles(), greaterThan(0));
+
+      // The restart: memory is gone, storage works again, the person signs in again.
+      forgetUnrecordedSignOutIntents();
+      signOutIntentFault = null;
+      await Process.run('chmod', ['644', importQueueFileFor(durable).path]);
+      expect(importSignOutPending(durable), isFalse);
+      await ledger.selectAfterSignIn(key());
+      var stagedAtWriter = -1;
+      var ackedAtWriter = false;
+      final comp = await make(
+        onWriter: () async {
+          stagedAtWriter = stagedFiles();
+          ackedAtWriter = await acknowledged(attempt.attemptId);
+        },
+      ).open();
+
+      expect(comp, isNotNull);
+      expect(stagedAtWriter, 0, reason: 'cleaned before any writer opened');
+      expect(
+        ackedAtWriter,
+        isTrue,
+        reason: 'acknowledged before any writer opened',
+      );
+      expect(sends(), 0, reason: 'the old work was never sent');
+      expect(await comp!.engine.resumePending(), isEmpty);
+    });
+
+    test(
+      'a crash in the middle of an attempt is ambiguous: no send, no delete',
+      () async {
+        await confirmedThenStopped();
+        await ledger.beginSignOut(
+          key(),
+          origin(),
+        ); // begun, then the app was gone
+        final bytes = queueBytes();
+        final staged = stagedFiles();
+
+        expect(await make().open(), isNull);
+        expect(
+          await make().open(),
+          isNull,
+          reason: 'asked again, still not clean',
+        );
+
+        expect(sends(), 0);
+        expect(queueBytes(), bytes);
+        expect(stagedFiles(), staged);
+      },
+    );
   });
 }

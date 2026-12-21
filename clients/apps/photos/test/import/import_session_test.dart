@@ -6,6 +6,7 @@ import 'dart:io';
 
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:photos/account_selection.dart';
 import 'package:photos/backup/backup_enrollment.dart';
 import 'package:photos/backup/backup_policy.dart';
 import 'package:photos/import/import_composition.dart' show ImportSessionStamp;
@@ -24,6 +25,7 @@ void main() {
   late AccountSession session;
   late Directory scratch;
   late Directory durable;
+  late AccountSelection ledger;
   late AccountScope scope;
   late FakeBridge bridge;
   ImportSessionStamp? stamp;
@@ -57,6 +59,7 @@ void main() {
     },
     freeSpace: (_) async => 1 << 40,
     onAuthenticationFailure: (_) async {},
+    ledger: ledger,
     photosModuleOn: photosModuleOn,
     openWriter: (executor, scope, {conditions}) async {
       writerOpens++;
@@ -80,6 +83,7 @@ void main() {
     session = made.$1;
     scratch = made.$2;
     durable = Directory('${scratch.path}/durable');
+    ledger = AccountSelection(File('${scratch.path}/selection.json'));
     scope = backupScopeFor(session.record.server, session.record.accountId);
     bridge = FakeBridge();
     stamp = ImportSessionStamp(

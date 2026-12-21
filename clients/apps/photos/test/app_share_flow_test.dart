@@ -11,6 +11,7 @@ import 'package:drift/drift.dart' show driftRuntimeOptions;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:material_ui/material_ui.dart';
+import 'package:photos/account_selection.dart';
 import 'package:photos/app_root.dart' show AppRoot;
 import 'package:photos/backup/backup_enrollment.dart';
 import 'package:photos/backup/backup_policy.dart';
@@ -323,6 +324,7 @@ void main() {
         conditions: () async => conditions,
         freeSpace: (_) async => freeSpace,
         onAuthenticationFailure: (_) async {},
+        ledger: AccountSelection(phone.accountsSelectionFile),
         photosModuleOn: (_) => true,
         newBatchId: () => 'b1',
         stopWait: const Duration(milliseconds: 200),
