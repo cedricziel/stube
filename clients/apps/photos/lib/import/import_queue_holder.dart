@@ -76,11 +76,14 @@ final class ImportQueueHolder {
   /// Looks again after something may have made the queue (the first confirmed share of an
   /// account creates the file): a lookup that is still running is followed by exactly one more,
   /// because the running one may have looked before the file existed, however many refreshes
-  /// asked. An offer that is already made is left to its live source, which follows the queue
-  /// and takes the offer away by itself when the queue closes. Never makes a queue, and does
-  /// nothing after [dispose].
+  /// asked. That includes a lookup whose source is open but still reading: it has offered
+  /// nothing yet, and an empty answer takes it away. An offer that is already made is left to
+  /// its live source, which follows the queue and takes the offer away by itself when the queue
+  /// closes. Never makes a queue, and does nothing after [dispose].
   Future<void> refresh() {
-    if (_disposed || _live != null) return _starting ?? Future<void>.value();
+    if (_disposed || _offered.value) {
+      return _starting ?? Future<void>.value();
+    }
     final running = _starting;
     if (running == null) return start();
     _again = true;
