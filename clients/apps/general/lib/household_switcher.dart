@@ -65,6 +65,17 @@ class _HouseholdSwitcherState extends State<HouseholdSwitcher> {
     super.dispose();
   }
 
+  void _refresh() {
+    if (_switching || (_households == null && _problem == null)) return;
+    setState(() {
+      _households = null;
+      _problem = null;
+      _notice = null;
+      _failedTarget = null;
+    });
+    unawaited(_load());
+  }
+
   Future<void> _load({String? refusedId}) async {
     final generation = ++_generation;
     bool current() => mounted && generation == _generation;
@@ -226,9 +237,7 @@ class _HouseholdSwitcherState extends State<HouseholdSwitcher> {
             ),
           ),
           TextButton(
-            onPressed: _mustSignInAgain
-                ? widget.onSignInAgain
-                : () => unawaited(_load()),
+            onPressed: _mustSignInAgain ? widget.onSignInAgain : _refresh,
             style: touchTarget(),
             child: Text(_mustSignInAgain ? 'Sign in again' : 'Try again'),
           ),
@@ -236,16 +245,28 @@ class _HouseholdSwitcherState extends State<HouseholdSwitcher> {
       );
     } else {
       final choices = (households?.length ?? 0) > 1;
-      row = Semantics(
-        hint: choices ? 'Choose another household' : null,
-        child: StubeValueTile(
-          title: 'Household',
-          icon: 'household',
-          value: households == null
-              ? 'Loading…'
-              : (_current?.name ?? 'Unknown'),
-          onTap: choices && !_switching ? _choose : null,
-        ),
+      row = Row(
+        children: [
+          Expanded(
+            child: Semantics(
+              hint: choices ? 'Choose another household' : null,
+              child: StubeValueTile(
+                title: 'Household',
+                icon: 'household',
+                value: households == null
+                    ? 'Loading…'
+                    : (_current?.name ?? 'Unknown'),
+                onTap: choices && !_switching ? _choose : null,
+              ),
+            ),
+          ),
+          if (households != null)
+            IconButton(
+              tooltip: 'Refresh households',
+              onPressed: _switching ? null : _refresh,
+              icon: const Icon(Icons.refresh),
+            ),
+        ],
       );
     }
     return Column(

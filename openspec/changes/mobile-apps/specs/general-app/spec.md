@@ -768,6 +768,12 @@ On Android, a canonical Files folder or file link on the build-time app-link dom
 
 When the account belongs to more than one household, the General app SHALL show the active household and let the person switch, rebuilding navigation for the new household.
 
+#### Scenario: Refresh households from Settings
+
+- **WHEN** a person chooses Refresh households, even with just one listed household
+- **THEN** Hub SHALL reload memberships for that account without switching, disable selection during the request and offer only the new choices on success
+- **AND** if the request fails, Hub SHALL hide stale choices and offer retry for a temporary error or sign-in when access is denied
+
 #### Scenario: Find a household by name
 
 - **WHEN** the person has at least three households and types in the chooser

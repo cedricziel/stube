@@ -479,6 +479,63 @@ void main() {
     expect(signInAgain, 1);
   });
 
+  testWidgets('refresh_households_finds_new_membership_without_switching', (
+    tester,
+  ) async {
+    server.members.remove(cabinId);
+    await open(tester);
+    await openSettings(tester);
+    server.members[cabinId] = 'Cabin';
+    server.members[homeId] = 'Home';
+    await tester.tap(find.byTooltip('Refresh households'));
+    await settle(tester, done: () => find.text('Home').evaluate().isNotEmpty);
+    await openChooser(tester);
+    expect(row('Cabin'), findsOneWidget);
+    expect(row('Flat'), findsNothing);
+    expect(server.exchanges, isEmpty);
+    expect(server.modulesRequests(), 1);
+    expect(session.tokens.household, homeId);
+  });
+
+  testWidgets('refresh_households_denied_removes_choices', (tester) async {
+    await open(tester);
+    await openSettings(tester);
+    server.householdsStatus = 403;
+    await tester.tap(find.byTooltip('Refresh households'));
+    await settle(
+      tester,
+      done: () => find.text('Sign in again').evaluate().isNotEmpty,
+    );
+    expect(find.text('Household'), findsNothing);
+    expect(find.text('Flat'), findsNothing);
+    expect(find.byTooltip('Refresh households'), findsNothing);
+    await tester.tap(find.text('Sign in again'));
+    expect(signInAgain, 1);
+    expect(server.exchanges, isEmpty);
+  });
+
+  testWidgets('refresh_households_failure_retries_without_switching', (
+    tester,
+  ) async {
+    await open(tester);
+    await openSettings(tester);
+    server.householdsStatus = 503;
+    await tester.tap(find.byTooltip('Refresh households'));
+    await settle(
+      tester,
+      done: () => find.text('Try again').evaluate().isNotEmpty,
+    );
+    expect(find.text('Flat'), findsNothing);
+    server.householdsStatus = null;
+    server.members.remove(cabinId);
+    await tester.tap(find.text('Try again'));
+    await settle(tester, done: () => find.text('Flat').evaluate().isNotEmpty);
+    await tester.tap(find.text('Household'));
+    await tester.pumpAndSettle();
+    expect(find.byType(StubeSheet), findsNothing);
+    expect(server.exchanges, isEmpty);
+  });
+
   testWidgets('one_household_shows_its_name_and_no_chooser', (tester) async {
     server.members.remove(cabinId);
     await open(tester);
