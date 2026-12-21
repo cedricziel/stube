@@ -249,6 +249,26 @@ void main() {
       expect(tester.widget<FilledButton>(_backUpNow).onPressed, isNotNull);
     });
 
+    pageTest('a press that going to the background cancelled says so and '
+        'can be pressed again', (tester) async {
+      final backup = await enrolled(tester);
+      w.source.accessGate = Completer<void>();
+
+      await tester.tap(_backUpNow);
+      await tester.pump();
+      backup.stop();
+      w.source.accessGate!.complete();
+      await untilShown(
+        tester,
+        find.textContaining('left the app'),
+        'the explanation',
+      );
+
+      expect(w.source.opened, isEmpty);
+      expect(w.filed(), isEmpty);
+      expect(tester.widget<FilledButton>(_backUpNow).onPressed, isNotNull);
+    });
+
     pageTest('a household that changed says nothing was backed up', (
       tester,
     ) async {

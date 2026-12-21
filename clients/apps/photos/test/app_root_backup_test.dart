@@ -268,11 +268,11 @@ void main() {
       expect(find.text('Backup is not set up on this phone'), findsOneWidget);
       expect(
         find.text('Set up backup'),
-        findsOneWidget,
-        reason: 'setup is offered here, and only here',
+        findsNothing,
+        reason: 'the production backup is the iPhone\'s only; elsewhere it is read-only',
       );
       expect(find.text('Back up now'), findsNothing);
-      expect(find.textContaining('only while Photos is open'), findsOneWidget);
+      expect(find.textContaining('only while Photos is open'), findsNothing);
       expect(find.textContaining('up to date'), findsNothing);
       expect(opens.files, isEmpty);
       expect(ledgerOf(alex).existsSync(), isFalse);
@@ -282,6 +282,29 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.byType(PhotosBackupPage), findsNothing);
       expect(find.text('Library for Alex'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'on an iPhone the Backup screen offers the opt-in and writes nothing',
+    (tester) async {
+      await arrange(tester);
+      // The iPhone's own folder is kept out of backups by the Runner; here it says it is.
+      ExclusionRunner()
+        ..install()
+        ..answer = true;
+      final before = phone.files();
+      await start(tester, silentNetwork());
+
+      await openBackup(tester);
+
+      expect(find.text('Backup is not set up on this phone'), findsOneWidget);
+      expect(find.text('Set up backup'), findsOneWidget);
+      expect(find.text('Back up now'), findsNothing);
+      expect(find.textContaining('only while Photos is open'), findsOneWidget);
+      expect(opens.files, isEmpty);
+      expect(ledgerOf(alex).existsSync(), isFalse);
+      expect(phone.files(), before);
     },
   );
 

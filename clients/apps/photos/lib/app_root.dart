@@ -1,7 +1,8 @@
 import 'dart:async';
 import 'dart:io';
 
-import 'package:flutter/foundation.dart' show kDebugMode, visibleForTesting;
+import 'package:flutter/foundation.dart'
+    show defaultTargetPlatform, kDebugMode, visibleForTesting;
 import 'package:http/http.dart' as http;
 import 'package:material_ui/material_ui.dart';
 import 'package:stube_core/stube_core.dart';
@@ -2479,6 +2480,13 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
   PhotosBackup? _backup;
   AccountSession? _backupSession;
 
+  /// Whether the Backup screen can set up and start a backup: on an iPhone, which is the only
+  /// platform whose foreground backup is wired (free-space reader, privacy manifest), or where a
+  /// test injects its own. Elsewhere the screen stays read-only.
+  bool get _backupAllowed =>
+      widget.backupBuilder != null ||
+      defaultTargetPlatform == TargetPlatform.iOS;
+
   /// The backup of [session]'s account on this phone: one per signed-in session, made when the
   /// Backup screen first asks and shared by every visit to it, so a run that goes while the screen
   /// is left is the same run the person finds again, and no second one can start beside it.
@@ -2649,7 +2657,9 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
       record.accountId,
     );
     final scope = backupScopeFor(record.server, record.accountId);
-    final backup = _backupFor(session, services.directories);
+    final backup = _backupAllowed
+        ? _backupFor(session, services.directories)
+        : null;
     late final Route<void> route;
     route = MaterialPageRoute<void>(
       settings: const RouteSettings(name: 'photos.backup'),

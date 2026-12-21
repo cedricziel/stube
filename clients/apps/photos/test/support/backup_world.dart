@@ -65,8 +65,15 @@ final class WorldLibrary implements LibrarySource {
   Completer<void>? hold;
   Completer<void>? reached;
 
+  /// Holds every read of the access until it completes.
+  Completer<void>? accessGate;
+
   @override
-  Future<LibraryAccess> access() async => level;
+  Future<LibraryAccess> access() async {
+    final gate = accessGate;
+    if (gate != null) await gate.future;
+    return level;
+  }
 
   @override
   Stream<LibraryAsset> assets() async* {

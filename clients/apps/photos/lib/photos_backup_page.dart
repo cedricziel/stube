@@ -383,6 +383,9 @@ _Notice _launchNotice(Object error) => switch (error) {
     FirstRunRefusal.sessionEnded || FirstRunRefusal.closed =>
       'Your sign-in changed, so nothing was backed up. Close this screen '
           'and open Backup again to carry on.',
+    FirstRunRefusal.cancelled =>
+      'Backup stopped when you left the app, so nothing was backed up. '
+          'Press “Back up now” to carry on.',
     _ => 'Backup could not start, so nothing was backed up. Try again.',
   }),
   _ => const _Notice('Backup could not start. Try again.'),

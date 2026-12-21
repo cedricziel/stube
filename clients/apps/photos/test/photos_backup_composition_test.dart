@@ -8,11 +8,17 @@ import 'dart:io';
 
 import 'package:drift/drift.dart' show driftRuntimeOptions;
 import 'package:flutter_test/flutter_test.dart';
+import 'package:photos/backup/backup_policy.dart';
+import 'package:photos/backup/backup_registration.dart';
 import 'package:photos/backup/backup_run_start.dart';
+import 'package:photos/backup/existing_device_folders.dart';
 import 'package:photos/backup/first_run_launcher.dart';
 import 'package:photos/backup/foreground_run.dart';
 import 'package:photos/backup/library_source.dart';
+import 'package:photos/backup/pending_continue.dart';
 import 'package:photos/photos_backup_composition.dart';
+import 'package:photos/photos_backup_onboarding.dart';
+import 'package:photos/photos_backup_setup_form.dart';
 
 import 'support/backup_world.dart';
 
@@ -319,6 +325,187 @@ void main() {
       expect(later.uploaded, 2);
       expect(w.filed(), ['a.jpg', 'b.jpg']);
       expect(w.uploads.uploadCount, 2, reason: 'each item uploaded once');
+    });
+  });
+
+  group('the app goes to the background before a launch has started', () {
+    Matcher cancelled() => throwsA(
+      isA<FirstRunRefused>().having(
+        (e) => e.reason,
+        'reason',
+        FirstRunRefusal.cancelled,
+      ),
+    );
+
+    Future<void> idle() =>
+        Future<void>.delayed(const Duration(milliseconds: 20));
+
+    test('a press held at the access read starts nothing when released after '
+        'stop, and a deliberate press then does', () async {
+      final backup = w.makeBackup();
+      await w.register(backup);
+      w.source.accessGate = Completer<void>();
+      final press = backup.backUpNow();
+      final refused = expectLater(press, cancelled());
+      await idle();
+
+      backup.stop();
+      w.source.accessGate!.complete();
+      await refused;
+
+      expect(w.source.opened, isEmpty);
+      expect(w.source.enumerations, 0);
+      expect(w.filed(), isEmpty);
+      expect(backup.launcher.running, isFalse);
+      expect(backup.busy, isFalse);
+
+      w.source.accessGate = null;
+      expect(await backup.backUpNow(), PhotosBackUpNow.started);
+      await ends(backup);
+      expect(w.filed(), ['a.jpg', 'b.jpg']);
+    });
+
+    test('a deliberate press queued behind a cancelled one is cancelled by '
+        'the next stop too and starts no run', () async {
+      final backup = w.makeBackup();
+      await w.register(backup);
+      w.source.accessGate = Completer<void>();
+      final first = backup.backUpNow();
+      final firstRefused = expectLater(first, cancelled());
+      await idle();
+
+      backup.stop();
+      final queued = backup.backUpNow();
+      final queuedRefused = expectLater(queued, cancelled());
+      await idle();
+
+      backup.stop();
+      w.source.accessGate!.complete();
+      await firstRefused;
+      await queuedRefused;
+      await idle();
+
+      expect(w.source.opened, isEmpty);
+      expect(w.source.enumerations, 0, reason: 'no run ever read the library');
+      expect(backup.launcher.running, isFalse);
+      expect(backup.busy, isFalse);
+    });
+
+    test('a press made after one stop is cancelled by the next stop and '
+        'starts no second run', () async {
+      final backup = w.makeBackup();
+      await w.register(backup);
+      w.source.hold = Completer<void>();
+      w.source.reached = Completer<void>();
+      await backup.backUpNow();
+      await w.source.reached!.future;
+      backup.stop();
+      w.source.accessGate = Completer<void>();
+      final second = backup.backUpNow();
+      final refused = expectLater(second, cancelled());
+      await idle();
+
+      backup.stop();
+      w.source.accessGate!.complete();
+      w.source.hold!.complete();
+      await refused;
+      await backup.launcher.settled;
+
+      expect(
+        w.progress.map((p) => p.runId).toSet(),
+        hasLength(1),
+        reason: 'only the first run ever reported',
+      );
+      expect(backup.launcher.running, isFalse);
+      expect(backup.busy, isFalse);
+    });
+
+    test('a registration that finishes after stop does not start the first '
+        'run, keeps the setup, and a deliberate retry starts it', () async {
+      final backup = w.makeBackup();
+      final access = await backup.ports.readAccess(w.scope);
+      final submission = BackupOnboardingSubmission(
+        scope: w.scope,
+        choice: const BackupSetupChoice(
+          deviceName: 'Synthetic phone',
+          policy: BackupPolicy(),
+          since: null,
+        ),
+        access: access,
+      );
+      final held = Completer<void>();
+      final reached = Completer<void>();
+      w.files.before = (request) async {
+        if (request.method == 'POST' &&
+            request.path == '/api/files/v1/folders' &&
+            !reached.isCompleted) {
+          reached.complete();
+          await held.future;
+        }
+      };
+      final registering = backup.ports.registerDevice(submission);
+      await reached.future;
+
+      backup.stop();
+      held.complete();
+      await registering;
+      await expectLater(backup.ports.startFirstRun(submission), cancelled());
+
+      expect(w.source.opened, isEmpty);
+      expect(w.filed(), isEmpty);
+      expect(backup.launcher.running, isFalse);
+      final setup = await readBackupSetup(
+        w.directories.durableFor(backupWorldOrigin, backupWorldAccount),
+        w.scope,
+      );
+      expect(setup?.state, BackupSetupState.complete);
+
+      await backup.ports.startFirstRun(submission);
+      await ends(backup);
+      expect(w.filed(), ['a.jpg', 'b.jpg']);
+    });
+
+    test('a Continue that is bound after stop is not started, stays '
+        'pending, and a deliberate retry starts it', () async {
+      final backup = w.makeBackup();
+      final photos = w.files.addFolder('Photos', parent: w.files.root.id);
+      final node = w.files.addFolder('Anna', parent: photos.id);
+      final access = await backup.ports.readAccess(w.scope);
+      final submission = BackupContinueSubmission(
+        scope: w.scope,
+        folder: ExistingDeviceFolder(id: node.id, name: node.name),
+        choice: BackupSetupChoice(
+          deviceName: node.name,
+          policy: const BackupPolicy(),
+          since: null,
+        ),
+        access: access,
+      );
+      final continuing = backup.ports.continuing!;
+      final held = Completer<void>();
+      final reached = Completer<void>();
+      w.files.before = (request) async {
+        if (!reached.isCompleted) {
+          reached.complete();
+          await held.future;
+        }
+      };
+      final preparing = continuing.prepareContinue(submission);
+      await reached.future;
+
+      backup.stop();
+      held.complete();
+      await preparing;
+      await expectLater(continuing.startContinue!(submission), cancelled());
+
+      expect(w.source.opened, isEmpty);
+      expect(backup.launcher.running, isFalse);
+      final pending = await backup.pendingContinue();
+      expect(pending, isA<PendingContinueFound>(), reason: 'recoverable');
+
+      await continuing.startContinue!(submission);
+      await backup.launcher.settled;
+      expect(backup.launcher.state.phase, FirstRunPhase.ended);
     });
   });
 }

@@ -85,6 +85,12 @@ enum PhotosBackUpNow {
 /// it goes to the background), nothing resumes by itself, and the person starts it again with
 /// [backUpNow]. The ledger decides what is left, so an item that was sent is not sent twice.
 ///
+/// **Stopping covers what has not started yet.** [stop] also cancels a press that is still
+/// waiting (for the previous run to end, for the library access) and keeps the setup flow's launch
+/// from starting: a registration or Continue that finishes after [stop] leaves its setup saved and
+/// its first run refused as [FirstRunRefusal.cancelled]; the flow's own retry, or [backUpNow], is
+/// then the person's deliberate start. Nothing starts because the app came back.
+///
 /// **One run at a time.** [backUpNow] while a run is being prepared or goes does nothing; after
 /// [stop] it waits for the stopped run to end before it starts another, so two runs never send
 /// at once. The run lock of the account's folder backs this up across processes.
@@ -169,10 +175,63 @@ base class PhotosBackup {
   var _closed = false;
   Future<PhotosBackUpNow>? _starting;
   var _stopping = false;
+
+  // Counts the stops. A launch that began before a stop is refused instead of started after it.
+  var _epoch = 0;
+  var _startEpoch = 0;
+  // The epoch in which the setup flow last registered or bound a device.
+  var _setupEpoch = 0;
+  PhotosBackupOnboardingPorts? _ports;
   RunObserver? _attached;
 
   /// The ports of the setup flow (opt-in, from the Backup screen).
-  PhotosBackupOnboardingPorts get ports => host.ports;
+  PhotosBackupOnboardingPorts get ports => _ports ??= _guarded(host.ports);
+
+  // The host's ports, except that the launch that follows a registration (or a bound Continue)
+  // is refused when the app was stopped since that registration began. The refusal reaches the
+  // flow as "the first backup did not start", with its retry; the retry is the person's press and
+  // is let through.
+  PhotosBackupOnboardingPorts _guarded(PhotosBackupOnboardingPorts inner) {
+    void refuseIfStopped() {
+      if (_epoch == _setupEpoch) return;
+      _setupEpoch = _epoch;
+      throw const FirstRunRefused(FirstRunRefusal.cancelled);
+    }
+
+    final continuing = inner.continuing;
+    return PhotosBackupOnboardingPorts(
+      readAccess: inner.readAccess,
+      requestAccess: inner.requestAccess,
+      showSettings: inner.showSettings,
+      countItems: inner.countItems,
+      suggestedDeviceName: inner.suggestedDeviceName,
+      registerDevice: (submission) async {
+        _setupEpoch = _epoch;
+        await inner.registerDevice(submission);
+      },
+      startFirstRun: (submission) async {
+        refuseIfStopped();
+        await inner.startFirstRun(submission);
+      },
+      continuing: continuing == null
+          ? null
+          : PhotosBackupContinuePorts(
+              session: continuing.session,
+              find: continuing.find,
+              prepareContinue: (submission) async {
+                _setupEpoch = _epoch;
+                await continuing.prepareContinue(submission);
+              },
+              startContinue: continuing.startContinue == null
+                  ? null
+                  : (submission) async {
+                      refuseIfStopped();
+                      await continuing.startContinue!(submission);
+                    },
+              pending: continuing.pending,
+            ),
+    );
+  }
 
   /// The run's lifecycle: its state, progress and how it ended.
   FirstRunLauncher get launcher => host.launcher;
@@ -203,12 +262,26 @@ base class PhotosBackup {
       return Future.error(const FirstRunRefused(FirstRunRefusal.closed));
     }
     final going = _starting;
-    if (going != null) return going.then((_) => PhotosBackUpNow.alreadyRunning);
+    if (going != null) {
+      // A press that a stop has cancelled is on its way out: this one starts after it.
+      // It is the person's press as of now: a stop that comes while it waits cancels it too.
+      if (_startEpoch != _epoch) {
+        final pressed = _epoch;
+        return going.then<void>((_) {}, onError: (Object _) {}).then((_) {
+          if (_epoch != pressed) {
+            throw const FirstRunRefused(FirstRunRefusal.cancelled);
+          }
+          return backUpNow();
+        });
+      }
+      return going.then((_) => PhotosBackUpNow.alreadyRunning);
+    }
     // A run that was told to stop is on its way out: a new press waits for its end and starts
     // the next run then, instead of being told that one goes.
     if (launcher.running && !_stopping) {
       return Future.value(PhotosBackUpNow.alreadyRunning);
     }
+    _startEpoch = _epoch;
     final start = _start();
     _starting = start;
     unawaited(
@@ -220,11 +293,20 @@ base class PhotosBackup {
   }
 
   Future<PhotosBackUpNow> _start() async {
+    final epoch = _epoch;
+    void refuseIfStopped() {
+      if (_epoch != epoch) {
+        throw const FirstRunRefused(FirstRunRefusal.cancelled);
+      }
+    }
+
     await launcher.settled;
     if (_closed || !_isCurrent()) {
       throw const FirstRunRefused(FirstRunRefusal.sessionEnded);
     }
     final access = await _library.readAccess(scope);
+    // Nothing awaits between here and the launch, so one check covers a stop during either wait.
+    refuseIfStopped();
     if (access.media != LibraryAccess.full &&
         access.media != LibraryAccess.limited) {
       throw PhotosBackupAccessOff(access.media);
@@ -247,6 +329,7 @@ base class PhotosBackup {
 
   /// Ends a run that goes (or a launch that is being prepared). It resumes nothing by itself.
   void stop() {
+    _epoch++;
     if (launcher.running) {
       _stopping = true;
       unawaited(launcher.settled.whenComplete(() => _stopping = false));

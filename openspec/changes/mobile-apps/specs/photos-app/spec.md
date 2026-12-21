@@ -42,6 +42,8 @@ On first launch the Photos app SHALL guide the person through adding a server, s
 
 #### Scenario: Backup is set up and started only from the Backup screen
 
+(On the iPhone; on other platforms the Backup screen stays a read-only status.)
+
 - **WHEN** a person signed in to an account that has no backup on this phone opens Backup
 - **THEN** the screen says that backup works only while Photos is open and offers "Set up backup" (or "Finish setup" when a Continue was saved and not finished); nothing is read, asked, written or sent until they use it, and the sign-in itself never starts the setup
 
@@ -53,7 +55,7 @@ On first launch the Photos app SHALL guide the person through adding a server, s
 #### Scenario: Leaving the app ends the run, and nothing resumes by itself
 
 - **WHEN** Photos goes to the background, or the account is signed out, switched or its server changes, while a run goes
-- **THEN** the run stops, its ledger is closed and nothing restarts when the app returns; pressing "Back up now" again waits for the stopped run to end, never overlaps it and sends no item that was already sent
+- **THEN** the run stops, its ledger is closed and nothing restarts when the app returns; a press, registration or Continue that had not started its run yet is refused instead of starting late (a saved setup stays saved and can be finished), and pressing "Back up now" again, or retrying the first backup, is the person's deliberate start: it waits for the stopped run to end, never overlaps it and sends no item that was already sent
 
 #### Scenario: Not enough room on the phone
 
