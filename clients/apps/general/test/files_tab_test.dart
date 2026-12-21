@@ -435,6 +435,55 @@ void main() {
     expect(launched, isEmpty);
   });
 
+  testWidgets('submit_module_filter_returns_to_files', (tester) async {
+    await open(tester);
+    await mountFiles(tester);
+    final original = page();
+    post('navigate', {'path': '/docs', 'replace': false}, id: 3);
+    await modes(tester);
+    final loads = original.html.length;
+    final scripts = original.scripts.length;
+    final field = find.byType(TextField);
+    for (final query in ['  ', 'es', 'missing', 'Notes']) {
+      await tester.enterText(field, query);
+      await tester.pump();
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await idle(tester);
+      expect(find.byType(ModulesIndex), findsOneWidget);
+      expect(launched, isEmpty);
+    }
+    await tester.enterText(field, '  FiL ');
+    await tester.pump();
+    expect(tester.widget<TextField>(field).textInputAction, TextInputAction.go);
+    await tester.testTextInput.receiveAction(TextInputAction.go);
+    await idle(tester);
+    expect(opened(), isTrue);
+    expect(page(), same(original));
+    expect(original.html, hasLength(loads));
+    expect(original.scripts, hasLength(scripts));
+    expect(launched, isEmpty);
+  });
+
+  testWidgets('stale_module_filter_cannot_reopen_files', (tester) async {
+    await open(tester);
+    await mountFiles(tester);
+    await modes(tester);
+    final field = find.byType(TextField);
+    await tester.enterText(field, 'files');
+    await tester.pump();
+    final submit = tester.widget<TextField>(field).onSubmitted!;
+    server.modules[homeId] = [navModule('notes', 'Notes', icon: 'file-text')];
+    await tester.tap(find.byTooltip('Refresh apps'));
+    await settle(
+      tester,
+      done: () => find.text('No matching modules').evaluate().isNotEmpty,
+    );
+    submit('files');
+    await idle(tester);
+    expect(find.byType(ModulesIndex), findsOneWidget);
+    expect(launched, isEmpty);
+  });
+
   testWidgets('modules_cannot_reopen_disabled_files', (tester) async {
     await open(tester);
     await mountFiles(tester);

@@ -201,6 +201,9 @@ class ModuleBrowserRow extends StatelessWidget {
   /// Opens the link in the platform browser.
   final ModuleBrowserLauncher openInBrowser;
 
+  static bool _canOpenInHub(ModuleItem module, ModuleHostMode mode) =>
+      mode != ModuleHostMode.browser && moduleDestination(module) != null;
+
   /// The name the module's navigation entry gives it, or its id.
   static String nameOf(ModuleItem module) =>
       moduleDestination(module)?.name ?? module.id;
@@ -255,9 +258,7 @@ class ModuleBrowserRow extends StatelessWidget {
           ),
           Wrap(
             children: [
-              if (openInHub != null &&
-                  mode != ModuleHostMode.browser &&
-                  destination != null)
+              if (openInHub != null && _canOpenInHub(module, mode))
                 TextButton(
                   onPressed: openInHub,
                   child: Semantics(
@@ -486,6 +487,13 @@ class _ModulesIndexState extends State<ModulesIndex> with AddressSharing {
               module.id.toLowerCase().contains(query),
         )
         .toList();
+    final open = widget.openInHub;
+    final target = query.isNotEmpty && matches.length == 1
+        ? matches.single
+        : null;
+    final canSubmit =
+        target != null &&
+        ModuleBrowserRow._canOpenInHub(target, widget.hostModeOf(target));
     final tokens = Theme.of(context).extension<StubeTokens>()!;
     return StubeFilterField.withEscape(
       controller: _filter,
@@ -498,6 +506,11 @@ class _ModulesIndexState extends State<ModulesIndex> with AddressSharing {
               child: StubeFilterField(
                 controller: _filter,
                 label: 'Filter modules',
+                onSubmitted: canSubmit && open != null
+                    ? (value) {
+                        if (value.trim().toLowerCase() == query) open(target);
+                      }
+                    : null,
                 clearTooltip: 'Clear module filter',
                 onChanged: () => setState(() {}),
               ),
