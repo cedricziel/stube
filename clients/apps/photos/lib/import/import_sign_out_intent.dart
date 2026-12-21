@@ -135,7 +135,10 @@ Future<SignOutIntent?> recordSignOutIntent(Directory durable) {
 /// Whether the intent that stands is still the one a pass read, [own] (null: none stood). A pass
 /// asks this after it opened the queue and before it fences or deletes anything: if the intent
 /// was cleared (another instance finished the cleanup, and the account may since have new work)
-/// or replaced by a newer sign-out's, the pass is stale and must touch nothing.
+/// or replaced by a newer sign-out's, the pass is stale and must touch nothing. This catches a
+/// replacement that happened BEFORE the look. It does not make the look and the destructive step
+/// that follows one atomic step against another process or isolate: a replacement between the two
+/// can still go through (a pre-activation requirement, see the share-import tasks).
 Future<bool> signOutIntentStands(Directory durable, SignOutIntent? own) {
   return _serialized(durable, () async {
     final current = await _read(durable);
