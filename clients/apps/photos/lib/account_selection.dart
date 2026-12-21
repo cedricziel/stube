@@ -432,12 +432,37 @@ class AccountSelection implements ImportGateLedger {
       return {_damagedEntry.attemptId: _damagedEntry};
     }
     final attempts = <String, SignOutAttempt>{};
+    // The accounts that two entries of one id, saying different things, name: for these the file
+    // has no entry to believe. Which one comes first in the file decides nothing.
+    final conflicts = <String, Set<String>>{};
     for (var i = 0; i < value.length; i++) {
       final attempt = SignOutAttempt.fromJson(value[i], position: i);
       if (attempt.cause == null && attempt.accountKey == damagedLedgerAccount) {
         _note('selection_sign_out_attempts_invalid');
       }
-      attempts.putIfAbsent(attempt.attemptId, () => attempt);
+      final known = attempts[attempt.attemptId];
+      if (known == null) {
+        attempts[attempt.attemptId] = attempt;
+      } else if (known != attempt) {
+        (conflicts[attempt.attemptId] ??= {
+          known.accountKey,
+        }).add(attempt.accountKey);
+      }
+    }
+    for (final MapEntry(key: id, value: accounts) in conflicts.entries) {
+      _note('selection_sign_out_attempts_invalid');
+      attempts.remove(id);
+      for (final account in accounts) {
+        // Unresolved history of unknown cause, one for each account named (every account when one
+        // of the entries does not say). It is written back as an entry of its own and settled as
+        // other unknown history is: by an acknowledgement, never by the order of the file.
+        final conflict = SignOutAttempt(
+          attemptId: 'conflict-$id-$account',
+          accountKey: account,
+          server: '',
+        );
+        attempts[conflict.attemptId] = conflict;
+      }
     }
     return attempts;
   }
