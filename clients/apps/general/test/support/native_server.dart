@@ -44,6 +44,8 @@ class NativeServer extends http.BaseClient {
   String? existingAsset;
   String? unavailableAsset;
   bool secondAlbum = false;
+  String albumDescription = '';
+  String secondAlbumTitle = 'Winter';
   bool emptyAlbums = false;
   int? createStatus;
   Completer<void>? holdCreate;
@@ -176,7 +178,7 @@ class NativeServer extends http.BaseClient {
               {
                 'id': 'stube:photos:album:$winterAlbumUuid',
                 'role': 'owner',
-                'title': 'Winter',
+                'title': secondAlbumTitle,
                 'description': '',
                 'count': 0,
                 'shared': false,
@@ -187,7 +189,7 @@ class NativeServer extends http.BaseClient {
                   'stube:photos:album:${emptyAlbums ? newAlbumUuid : albumUuid}',
               'role': 'owner',
               'title': emptyAlbums ? creates.last.body['title'] : albumTitle,
-              'description': '',
+              'description': albumDescription,
               'count': removed ? 0 : 1,
               'shared': false,
               'updated_at': '2026-01-01T00:00:00Z',
