@@ -196,6 +196,67 @@ void main() {
 
   Finder refusal(String text) => find.textContaining(text);
 
+  testWidgets('copy_files_shortcut_without_opening', (tester) async {
+    await openShell(tester);
+    await mountFiles(tester);
+    await openLinkScreen(tester);
+    final reads = server.manifestReads.length;
+    final copies = <String>[];
+    final messenger = tester.binding.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+      if (call.method == 'Clipboard.setData') {
+        copies.add((call.arguments as Map)['text'] as String);
+      }
+      return null;
+    });
+    addTearDown(
+      () => messenger.setMockMethodCallHandler(SystemChannels.platform, null),
+    );
+    final copy = find.text('Copy shortcut link');
+    await paste(tester, folderLink.replaceAll('stube:', 'stube%3A'));
+    expect(copies, isEmpty);
+    await tester.tap(copy);
+    await tester.pump();
+    expect(PrivateLink.webUrl(copies.single), folderLink);
+    await paste(tester, fileLink);
+    await tester.tap(copy);
+    await tester.pump();
+    expect(copies.map(PrivateLink.webUrl), [folderLink, fileLink]);
+    await tester.tap(find.byTooltip('Clear link'));
+    await tester.pump();
+    expect(copy, findsNothing);
+    expect(onLinkScreen(), isTrue);
+    expect(server.manifestReads, hasLength(reads));
+    expect(server.resolves, isEmpty);
+    expect(launched, isEmpty);
+  });
+
+  testWidgets('only_offer_shortcuts_for_local_files_links', (tester) async {
+    await openShell(tester);
+    await mountFiles(tester);
+    await openLinkScreen(tester);
+    final copy = find.text('Copy shortcut link');
+    await paste(tester, fileLink);
+    expect(copy, findsOneWidget);
+    for (final link in [
+      fileLink.replaceFirst(home.toString(), 'https://other.example'),
+      '$fileLink?secret=1',
+      '$folderLink#fragment',
+      '$home/app/files/folder/$fileId',
+      '$home/app/notes',
+      PrivateLink.shortcut(Uri.parse(fileLink))!,
+    ]) {
+      await paste(tester, link);
+      expect(copy, findsNothing);
+    }
+    expect(server.resolves, isEmpty);
+    server.objects[homeId]!.clear();
+    await paste(tester, fileLink);
+    await submit(tester);
+    expect(onLinkScreen(), isTrue);
+    expect(copy, findsNothing);
+  });
+
   testWidgets('app_address_returns_to_the_running_tab', (tester) async {
     await openShell(tester);
     await mountFiles(tester);
@@ -639,6 +700,7 @@ void main() {
     await openLinkScreen(tester);
     expect(find.textContaining('Files'), findsNothing);
     await paste(tester, folderLink);
+    expect(find.text('Copy shortcut link'), findsNothing);
     await submit(tester);
     expect(find.textContaining("Files isn't available here"), findsOneWidget);
     await paste(tester, '$home/app/notes');
@@ -756,6 +818,7 @@ void main() {
 
         expect(reviewScreen(), findsOneWidget);
         expect(fieldText(tester), folderLink);
+        expect(find.text('Copy shortcut link'), findsOneWidget);
         expect(find.textContaining('Another app shared this'), findsOneWidget);
         expect(
           server.manifestReads,
