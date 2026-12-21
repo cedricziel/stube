@@ -327,6 +327,12 @@ The app SHALL list albums, create, rename and delete albums, and add and remove 
 - **THEN** the app sends only the trimmed title with the revision it read for that album and refreshes the list on success
 - **AND** cancelling before Save sends no mutation
 
+#### Scenario: Edit from an open album
+
+- **WHEN** an owner chooses Edit album from successfully loaded album contents in Hub or Photos
+- **THEN** the app opens the existing editor with freshly read details and revision. Save refreshes the album list. Cancel before a change returns to the album unless the list needs refreshing.
+- **AND** denied contents offer no edit action. A stale action after a denied refresh sends no request.
+
 #### Scenario: Save the order of photos in an owned album
 
 - **WHEN** an owner opens Edit album in Hub or Photos
