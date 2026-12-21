@@ -29,10 +29,13 @@ typedef LibraryPhotoInfo = ({
 /// One named creation attempt. Keep this instance across lost responses.
 final class AlbumCreation {
   /// Starts an independent creation, even if another album has this title.
-  AlbumCreation(this.title);
+  AlbumCreation(this.title, {this.description});
 
   /// The exact title sent with every attempt.
   final String title;
+
+  /// The optional description bound to this creation key.
+  final String? description;
 
   final String _key = _newKey();
 
@@ -287,7 +290,10 @@ class OwnerAlbumContentsClient {
     final album = await _client(transport: _guardedTransport(isCurrent))
         .post<PhotosAlbum>(
           '/api/photos/v1/albums',
-          body: PhotosNewAlbum(title: creation.title).toJson(),
+          body: PhotosNewAlbum(
+            title: creation.title,
+            description: creation.description,
+          ).toJson(),
           idempotencyKey: creation._key,
           decode: (json) => PhotosAlbum.fromJson(json as Map<String, dynamic>),
         );
@@ -295,7 +301,8 @@ class OwnerAlbumContentsClient {
     final id = _localId(album.id, 'album');
     if (album.id != 'stube:photos:album:$id' ||
         album.role != 'owner' ||
-        album.title != creation.title) {
+        album.title != creation.title ||
+        album.description != (creation.description ?? '')) {
       throw const FormatException('Unexpected created album');
     }
     return album.id;

@@ -160,7 +160,7 @@ class NativeServer extends http.BaseClient {
             'role': 'owner',
             'title': body['title'],
             'revision': 1,
-            'description': '',
+            'description': body['description'] ?? '',
             'sort': 'taken_desc',
             'created_at': '2026-01-01T00:00:00Z',
             'updated_at': '2026-01-01T00:00:00Z',
@@ -189,7 +189,9 @@ class NativeServer extends http.BaseClient {
                   'stube:photos:album:${emptyAlbums ? newAlbumUuid : albumUuid}',
               'role': 'owner',
               'title': emptyAlbums ? creates.last.body['title'] : albumTitle,
-              'description': albumDescription,
+              'description': emptyAlbums
+                  ? creates.last.body['description'] ?? ''
+                  : albumDescription,
               'count': removed ? 0 : 1,
               'shared': false,
               'updated_at': '2026-01-01T00:00:00Z',

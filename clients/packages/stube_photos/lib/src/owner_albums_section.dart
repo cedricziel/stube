@@ -291,7 +291,13 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection> {
         onAuthenticationFailure: widget.onAuthenticationFailure,
       );
       if (album == null && _createdId == null) {
-        if (_creation?.title != title) _creation = AlbumCreation(title);
+        final description = _description.text.isEmpty
+            ? null
+            : _description.text;
+        if (_creation?.title != title ||
+            _creation?.description != description) {
+          _creation = AlbumCreation(title, description: description);
+        }
         _needsRefresh = true;
         final id = await client.createAlbum(_creation!);
         if (!current()) return;
@@ -340,7 +346,7 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection> {
         }
         _notice =
             problem?.title ??
-            'Could not confirm album creation. Retry with the same name.';
+            'Could not confirm album creation. Retry with the same details.';
       } else {
         _notice =
             problem?.title ??
@@ -487,10 +493,11 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection> {
   bool get _invalidDescription => _description.text.runes.length > 2000;
 
   VoidCallback? get _submitName {
-    if (_busy || _remaining != null || _invalidName) return null;
+    if (_busy || _remaining != null || _invalidName || _invalidDescription) {
+      return null;
+    }
     if (_creating) return _added ? null : () => _add();
     if (_original == null ||
-        _invalidDescription ||
         (_changedTitle == null && _changedDescription == null)) {
       return null;
     }
@@ -532,7 +539,7 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection> {
             Text(
               'Created ${_name.text.trim()}. Retry to add the $photos to this album.',
             ),
-          if ((_creating && _createdId == null) || _original != null)
+          if ((_creating && _createdId == null) || _original != null) ...[
             TextField(
               controller: _name,
               focusNode: _nameFocus,
@@ -550,13 +557,14 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection> {
                     : null,
               ),
             ),
-          if (_original != null)
             TextField(
               controller: _description,
               enabled: enabled,
               maxLines: 3,
               minLines: 1,
-              onChanged: (_) => setState(() {}),
+              onChanged: (_) => setState(() {
+                if (_creating) _notice = null;
+              }),
               decoration: InputDecoration(
                 labelText: 'Description',
                 errorText: _invalidDescription
@@ -564,6 +572,7 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection> {
                     : null,
               ),
             ),
+          ],
           Wrap(
             children: [
               TextButton(

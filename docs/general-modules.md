@@ -175,13 +175,13 @@ With two or more albums loaded, choose **Sort loaded albums by name** (A–Z) be
 
 If you’ve loaded every page and nothing matches, **New album** fills in the name you typed. You can edit it before confirming or tap **Cancel** to return to the filtered list.
 
-To make an album before choosing photos, go to **Albums → New album**, enter a name and tap **Create**. If the connection drops, keep the same name and tap **Retry** to avoid creating a duplicate.
+To make an album before choosing photos, go to **Albums → New album**, enter a name and an optional description, then tap **Create**. If the connection drops, keep the name and description unchanged and tap **Retry** to avoid creating a duplicate.
 
 When creating or renaming an album, type the name and press **Done** on the keyboard to submit it. Press **Escape** before submitting to return to the list or photo picker without saving. When the editor closes, focus returns to **New album** or the same album’s pencil button if it’s still available. If you move focus while the list refreshes, it stays where you moved it.
 
 Open a photo in the library and choose **Add to album**. Tap **Add** beside an album you own. If the photo already belongs to that album, you’ll see **Already in** followed by its name. Use **Back** to return to the photo.
 
-To start an album with that photo, choose **New album**, enter a name and tap **Create and add**. If the connection drops, keep the same name and tap **Retry** in the open editor. Once the app confirms it created the album, **Retry** only adds the photo. Tap **Done** to return to the album list.
+To start an album with that photo, choose **New album**, enter a name and an optional description, then tap **Create and add**. If the connection drops, keep the name and description unchanged and tap **Retry** in the open editor. Once the app confirms it created the album, **Retry** only adds the photo. Tap **Done** to return to the album list.
 
 To add several photos from one month, tap **Select** above the grid, tap each photo, then choose **Add to album**. Tap **Add** beside an album you own or choose **New album**. **Back** lets you change the selection. You can select up to 500 stills at once. Photos already in the album count toward the total. If any are unavailable, the picker tells you how many.
 
