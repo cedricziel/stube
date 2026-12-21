@@ -81,6 +81,7 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
   bool _loadingMore = false;
   bool _waitingForDeadline = false;
   bool _hasLoadedContents = false;
+  bool _showDescription = false;
   bool _accessLost = false;
   String? _nextCursor;
   String? _failedCursor;
@@ -668,6 +669,7 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
     _deferredThumbnails.clear();
     _awaitingThumbnailAuthorization.clear();
     _hasLoadedContents = false;
+    _showDescription = false;
     _nextCursor = null;
     _failedCursor = null;
     _failedFirstPage = false;
@@ -1028,6 +1030,7 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
   }
 
   Widget _buildContents(BuildContext context) {
+    final description = widget.album.description.trim();
     final error = _error;
     final visibleAssets = _assets
         .where((asset) => !_awaitingThumbnailAuthorization.contains(asset.id))
@@ -1065,6 +1068,25 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
           widget.album.title,
           style: Theme.of(context).textTheme.titleMedium,
         ),
+        if (_hasLoadedContents && description.isNotEmpty) ...[
+          Align(
+            alignment: AlignmentDirectional.centerStart,
+            child: Semantics(
+              expanded: _showDescription,
+              child: TextButton.icon(
+                onPressed: () =>
+                    setState(() => _showDescription = !_showDescription),
+                icon: Icon(
+                  _showDescription ? Icons.expand_less : Icons.expand_more,
+                ),
+                label: Text(
+                  _showDescription ? 'Hide description' : 'Show description',
+                ),
+              ),
+            ),
+          ),
+          if (_showDescription) Text(description),
+        ],
         if (_removalNotice != null)
           Semantics(liveRegion: true, child: Text(_removalNotice!)),
         if (_loading && _assets.isEmpty)

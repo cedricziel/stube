@@ -1926,6 +1926,42 @@ void main() {
     expect(server.creates, isEmpty);
   });
 
+  for (final denied in [false, true]) {
+    testWidgets(
+      denied
+          ? 'album_description_hidden_after_contents_denial'
+          : 'album_description_expands_locally',
+      (tester) async {
+        const description = 'First day\nSecond day\nHike to the summit';
+        server.albumDescription = description;
+        server.removed = !denied;
+        await openAlbums(tester);
+        await tester.tap(find.text('Hillside'));
+        await idle(tester);
+        expect(find.text(description), findsNothing);
+        final requests = server.requests.length;
+        await tester.tap(find.text('Show description'));
+        await idle(tester);
+        expect(tester.widget<Text>(find.text(description)).maxLines, isNull);
+        expect(server.requests, hasLength(requests));
+        if (denied) {
+          server.denyAlbumContents = true;
+          await tester.tap(find.byTooltip('Refresh album contents'));
+          await idle(tester);
+          expect(find.text('problem'), findsOneWidget);
+          expect(find.text('Show description'), findsNothing);
+        } else {
+          expect(find.text('No photos in this album'), findsOneWidget);
+          await tester.tap(find.text('Hide description'));
+          await idle(tester);
+          expect(server.requests, hasLength(requests));
+        }
+        expect(find.text(description), findsNothing);
+        expect(find.text('Hide description'), findsNothing);
+      },
+    );
+  }
+
   testWidgets('album_description_clears_after_denial', (tester) async {
     server.secondAlbum = true;
     server.albumDescription = 'Summer hike';

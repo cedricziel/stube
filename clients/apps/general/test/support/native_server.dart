@@ -66,6 +66,7 @@ class NativeServer extends http.BaseClient {
   Completer<void>? holdRename;
   final patches = <({String? match, String? key, Object? body})>[];
   bool denyAlbums = false;
+  bool denyAlbumContents = false;
   Completer<void>? holdAlbums;
   String? albumFilter;
   bool searchable = true;
@@ -271,6 +272,7 @@ class NativeServer extends http.BaseClient {
             ],
           }, request);
         }
+        if (denyAlbumContents) return _problem(403, request);
         if (removed) return _json({'items': <Object>[]}, request);
         return _json({
           'items': [

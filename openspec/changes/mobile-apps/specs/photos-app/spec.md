@@ -334,6 +334,12 @@ The signed-in Photos app SHALL load album pages and thumbnails through the accou
 - **WHEN** a signed-in owner opens one of the albums returned by that account's owner list
 - **THEN** the app requests `GET /albums/{id}/assets` through generated `PhotosApi.listAlbumAssets`, requests each next page with the returned cursor, displays server-returned assets in order, and loads visible previews through `PhotosApi.getAssetThumbnail` using the same account-bound SDK session
 
+#### Scenario: Read a full album description
+
+- **WHEN** an owner opens an album with a nonblank description and its contents load successfully, including an empty album
+- **THEN** Show description reveals the full description from the list and Hide description collapses it without making a request
+- **AND** the app removes the description and its control if a refresh denies access
+
 #### Scenario: Empty owner album contents
 
 - **WHEN** the contents endpoint returns no assets and no next cursor
