@@ -15,6 +15,7 @@ import 'package:photos/backup/ledger_file.dart';
 import 'package:photos/backup/library_source.dart';
 import 'package:photos/photos_backup_composition.dart';
 import 'package:photos/photos_backup_page.dart';
+import 'package:photos/photos_backup_status_screen.dart';
 import 'package:photos/photos_pending_continue.dart';
 import 'package:stube_ui/stube_ui.dart';
 
@@ -247,6 +248,87 @@ void main() {
       await tester.pump();
       expect(w.settings.opened, 1);
       expect(tester.widget<FilledButton>(_backUpNow).onPressed, isNotNull);
+    });
+
+    pageTest('a pause while failed items are put back starts no run, and '
+        'says so', (tester) async {
+      final backup = await enrolled(tester);
+      tester
+          .widget<PhotosBackupStatusScreen>(
+            find.byType(PhotosBackupStatusScreen),
+          )
+          .onRetryFailed();
+      backup.stop();
+
+      await untilShown(
+        tester,
+        find.textContaining('left the app'),
+        'the explanation',
+      );
+
+      expect(w.source.enumerations, 0);
+      expect(w.source.opened, isEmpty);
+      expect(backup.busy, isFalse);
+      expect(tester.widget<FilledButton>(_backUpNow).onPressed, isNotNull);
+    });
+
+    pageTest('failed items put back after the page went away start no run', (
+      tester,
+    ) async {
+      final backup = await enrolled(tester);
+      final retry = tester
+          .widget<PhotosBackupStatusScreen>(
+            find.byType(PhotosBackupStatusScreen),
+          )
+          .onRetryFailed;
+      await tester.pumpWidget(const SizedBox());
+      retry();
+      for (var i = 0; i < 20; i++) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 10)),
+        );
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+
+      expect(w.source.enumerations, 0);
+      expect(backup.busy, isFalse);
+      expect(tester.takeException(), isNull);
+    });
+
+    pageTest('Settings that cannot be opened is said, and the button stays', (
+      tester,
+    ) async {
+      await enrolled(tester);
+      w.source.level = LibraryAccess.denied;
+      await tester.tap(_backUpNow);
+      await untilShown(tester, _openSettings, 'the explanation');
+      w.settings.failure = StateError('no settings');
+
+      await tester.tap(_openSettings);
+      await untilShown(
+        tester,
+        find.textContaining('could not be opened'),
+        'the words about Settings',
+      );
+
+      expect(w.settings.opened, 1);
+      expect(_openSettings, findsOneWidget, reason: 'the person can try again');
+    });
+
+    pageTest('Settings that opens changes nothing on the page', (tester) async {
+      await enrolled(tester);
+      w.source.level = LibraryAccess.denied;
+      await tester.tap(_backUpNow);
+      await untilShown(tester, _openSettings, 'the explanation');
+      final before = find.textContaining('read your photos');
+
+      await tester.tap(_openSettings);
+      await tester.pump();
+      await tester.pump();
+
+      expect(w.settings.opened, 1);
+      expect(before, findsOneWidget);
+      expect(find.textContaining('could not be opened'), findsNothing);
     });
 
     pageTest('a press that going to the background cancelled says so and '

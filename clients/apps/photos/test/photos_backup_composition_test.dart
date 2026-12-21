@@ -465,6 +465,83 @@ void main() {
       expect(w.filed(), ['a.jpg', 'b.jpg']);
     });
 
+    test(
+      'a first run held at its last access look is refused when the app '
+      'went to the background meanwhile, and a deliberate retry starts it',
+      () async {
+        final backup = w.makeBackup();
+        final access = await backup.ports.readAccess(w.scope);
+        final submission = BackupOnboardingSubmission(
+          scope: w.scope,
+          choice: const BackupSetupChoice(
+            deviceName: 'Synthetic phone',
+            policy: BackupPolicy(),
+            since: null,
+          ),
+          access: access,
+        );
+        await backup.ports.registerDevice(submission);
+        w.source.accessGate = Completer<void>();
+        final starting = backup.ports.startFirstRun(submission);
+        final refused = expectLater(starting, cancelled());
+        await idle();
+
+        backup.stop();
+        w.source.accessGate!.complete();
+        await refused;
+
+        expect(w.source.opened, isEmpty);
+        expect(backup.launcher.running, isFalse);
+        final setup = await readBackupSetup(
+          w.directories.durableFor(backupWorldOrigin, backupWorldAccount),
+          w.scope,
+        );
+        expect(setup?.state, BackupSetupState.complete);
+
+        w.source.accessGate = null;
+        await backup.ports.startFirstRun(submission);
+        await ends(backup);
+        expect(w.filed(), ['a.jpg', 'b.jpg']);
+      },
+    );
+
+    test('a Continue held at its last access look is refused when the app '
+        'went to the background meanwhile, and stays pending', () async {
+      final backup = w.makeBackup();
+      final photos = w.files.addFolder('Photos', parent: w.files.root.id);
+      final node = w.files.addFolder('Anna', parent: photos.id);
+      final access = await backup.ports.readAccess(w.scope);
+      final submission = BackupContinueSubmission(
+        scope: w.scope,
+        folder: ExistingDeviceFolder(id: node.id, name: node.name),
+        choice: BackupSetupChoice(
+          deviceName: node.name,
+          policy: const BackupPolicy(),
+          since: null,
+        ),
+        access: access,
+      );
+      final continuing = backup.ports.continuing!;
+      await continuing.prepareContinue(submission);
+      w.source.accessGate = Completer<void>();
+      final starting = continuing.startContinue!(submission);
+      final refused = expectLater(starting, cancelled());
+      await idle();
+
+      backup.stop();
+      w.source.accessGate!.complete();
+      await refused;
+
+      expect(w.source.opened, isEmpty);
+      expect(backup.launcher.running, isFalse);
+      expect(await backup.pendingContinue(), isA<PendingContinueFound>());
+
+      w.source.accessGate = null;
+      await continuing.startContinue!(submission);
+      await backup.launcher.settled;
+      expect(backup.launcher.state.phase, FirstRunPhase.ended);
+    });
+
     test('a Continue that is bound after stop is not started, stays '
         'pending, and a deliberate retry starts it', () async {
       final backup = w.makeBackup();

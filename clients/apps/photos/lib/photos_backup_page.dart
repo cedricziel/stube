@@ -176,8 +176,37 @@ class _PhotosBackupPageState extends State<PhotosBackupPage> {
   }
 
   Future<void> _retryFailed() async {
+    final backup = widget.backup;
+    final pressed = backup?.stopCount;
     await _controller?.retryFailed();
+    if (!mounted) return;
+    if (backup != null && backup.stopCount != pressed) {
+      // The app went to the background while the items were put back: the press is over.
+      setState(() {
+        _notice = _launchNotice(
+          const FirstRunRefused(FirstRunRefusal.cancelled),
+        );
+      });
+      return;
+    }
     await _backUpNow();
+  }
+
+  Future<void> _goToSettings() async {
+    final backup = widget.backup;
+    if (backup == null) return;
+    _Notice? notice;
+    try {
+      await backup.ports.showSettings();
+    } on Object {
+      notice = const _Notice(
+        'Settings could not be opened. Open Settings and allow Stube Photos to '
+        'access your photos, then tap “Back up now”.',
+        settings: true,
+      );
+    }
+    if (!mounted || notice == null) return;
+    setState(() => _notice = notice);
   }
 
   /// Opens the setup (the permission and consent flow, or the saved setup to finish) over this
@@ -249,7 +278,7 @@ class _PhotosBackupPageState extends State<PhotosBackupPage> {
                 notice: _notice,
                 onBackUpNow: _backUpNow,
                 onFinishSetup: _openSetup,
-                onOpenSettings: () => unawaited(backup.ports.showSettings()),
+                onOpenSettings: _goToSettings,
               ),
         now: widget.now,
       );
@@ -358,7 +387,7 @@ final class _Notice {
 
 _Notice _launchNotice(Object error) => switch (error) {
   PhotosBackupAccessOff() => const _Notice(
-    'Photos cannot read your photos right now, so nothing was backed up. '
+    'Stube Photos cannot read your photos right now, so nothing was backed up. '
     'Allow access in Settings, then press “Back up now” again.',
     settings: true,
   ),

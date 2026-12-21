@@ -149,6 +149,7 @@ base class PhotosBackup {
           ),
       observer: _relay,
       offerContinue: true,
+      admitFirstRun: _admitSetupLaunch,
       openLedger: openLedger,
       stagingSpace:
           device.stagingSpace ?? const MethodChannelStagingSpaceBridge(),
@@ -187,17 +188,20 @@ base class PhotosBackup {
   /// The ports of the setup flow (opt-in, from the Backup screen).
   PhotosBackupOnboardingPorts get ports => _ports ??= _guarded(host.ports);
 
+  // Refuses a setup launch (the first run after a registration, a bound Continue) when the app
+  // was stopped since that registration began, once, so the flow's own retry is let through.
+  // The host asks it after its last look at the library, where a stop can still land.
+  void _admitSetupLaunch() {
+    if (_epoch == _setupEpoch) return;
+    _setupEpoch = _epoch;
+    throw const FirstRunRefused(FirstRunRefusal.cancelled);
+  }
+
   // The host's ports, except that the launch that follows a registration (or a bound Continue)
   // is refused when the app was stopped since that registration began. The refusal reaches the
   // flow as "the first backup did not start", with its retry; the retry is the person's press and
   // is let through.
   PhotosBackupOnboardingPorts _guarded(PhotosBackupOnboardingPorts inner) {
-    void refuseIfStopped() {
-      if (_epoch == _setupEpoch) return;
-      _setupEpoch = _epoch;
-      throw const FirstRunRefused(FirstRunRefusal.cancelled);
-    }
-
     final continuing = inner.continuing;
     return PhotosBackupOnboardingPorts(
       readAccess: inner.readAccess,
@@ -210,8 +214,12 @@ base class PhotosBackup {
         await inner.registerDevice(submission);
       },
       startFirstRun: (submission) async {
-        refuseIfStopped();
-        await inner.startFirstRun(submission);
+        try {
+          await inner.startFirstRun(submission);
+        } on Object {
+          _setupEpoch = _epoch;
+          rethrow;
+        }
       },
       continuing: continuing == null
           ? null
@@ -225,8 +233,13 @@ base class PhotosBackup {
               startContinue: continuing.startContinue == null
                   ? null
                   : (submission) async {
-                      refuseIfStopped();
-                      await continuing.startContinue!(submission);
+                      try {
+                        _admitSetupLaunch();
+                        await continuing.startContinue!(submission);
+                      } on Object {
+                        _setupEpoch = _epoch;
+                        rethrow;
+                      }
                     },
               pending: continuing.pending,
             ),
@@ -235,6 +248,11 @@ base class PhotosBackup {
 
   /// The run's lifecycle: its state, progress and how it ended.
   FirstRunLauncher get launcher => host.launcher;
+
+  /// How many times the app was stopped. A caller that waits on something before a start compares
+  /// it before and after: a different count means a stop came in between, and the start is not
+  /// the person's press any more.
+  int get stopCount => _epoch;
 
   /// Whether a run is being prepared or goes.
   bool get busy => _starting != null || launcher.running;
