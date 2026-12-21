@@ -53,6 +53,7 @@ class _OpenLinkPageState extends State<OpenLinkPage> {
       ? 'The shared text is too long. Paste just the Files link.'
       : null;
   bool _busy = false;
+  bool _edited = false;
 
   @override
   void dispose() {
@@ -67,9 +68,8 @@ class _OpenLinkPageState extends State<OpenLinkPage> {
     _focus.requestFocus();
   }
 
-  // Shared text already passed through the platform intake. Never unwrap it twice.
-  bool get _shortcut =>
-      widget.sharedText == null && PrivateLink.startsLikeWrapper(_link.text);
+  // Only edits come from the person. The platform already decoded the initial share.
+  bool get _shortcut => _edited && PrivateLink.startsLikeWrapper(_link.text);
 
   void _reviewShortcut() {
     final web = PrivateLink.webUrl(_link.text);
@@ -160,7 +160,10 @@ class _OpenLinkPageState extends State<OpenLinkPage> {
                   autocorrect: false,
                   enableSuggestions: false,
                   textInputAction: TextInputAction.go,
-                  onChanged: (_) => setState(() => _error = null),
+                  onChanged: (_) => setState(() {
+                    _edited = true;
+                    _error = null;
+                  }),
                   onSubmitted: (_) => unawaited(_submit()),
                   decoration: InputDecoration(
                     labelText: 'Link',

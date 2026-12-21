@@ -1108,6 +1108,41 @@ void main() {
       expect(routePushes().last, contains('/folder/$folderId'));
     });
 
+    testWidgets('review_shortcut_replacing_shared_text', (tester) async {
+      final inbox = SharedLinkInbox();
+      await openShell(tester, shared: inbox);
+      await mountFiles(tester);
+      inbox.offer(fileLink);
+      await idle(tester);
+      final reads = server.manifestReads.length;
+      await tester.tap(find.byTooltip('Clear link'));
+      await tester.pump();
+      await paste(tester, wrap(folderLink));
+      await inspect(tester);
+      expect(fieldText(tester), folderLink);
+      expect(server.manifestReads, hasLength(reads));
+      expect(server.resolves, isEmpty);
+      expect(launched, isEmpty);
+      await submit(tester);
+      expect(server.resolves.single.ids, [folderId]);
+    });
+
+    testWidgets('untouched_shared_shortcut_is_not_decoded_twice', (
+      tester,
+    ) async {
+      final inbox = SharedLinkInbox();
+      await openShell(tester, shared: inbox);
+      await mountFiles(tester);
+      inbox.offer(wrap(wrap(folderLink)));
+      await idle(tester);
+      expect(fieldText(tester), wrap(folderLink));
+      expect(find.text('Review shortcut'), findsNothing);
+      await submit(tester);
+      expect(fieldText(tester), wrap(folderLink));
+      expect(server.resolves, isEmpty);
+      expect(launched, isEmpty);
+    });
+
     testWidgets('keyboard_review_uses_the_edited_address', (tester) async {
       await startReview(tester);
       await paste(tester, PrivateLink.shortcut(Uri.parse('$home/app/notes'))!);

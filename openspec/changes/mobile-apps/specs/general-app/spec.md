@@ -583,9 +583,9 @@ On the existing Open a link screen, Hub SHALL also accept the exact address show
 
 #### Scenario: Inspect a pasted shortcut
 
-- **WHEN** a person pastes a Hub shortcut into Settings → Open a link and chooses Review shortcut or presses Go
+- **WHEN** a person pastes a Hub shortcut into Open a link, including when replacing shared text, and chooses Review shortcut or presses Go
 - **THEN** Hub SHALL decode the private link once and display its editable web address without a lookup, tab change or browser launch. Only a separate Open action SHALL submit the displayed address for the usual checks.
-- **AND** malformed or nested shortcuts SHALL stay in the field with an error and trigger no request.
+- **AND** malformed or nested shortcuts SHALL stay in the field with an error and trigger no request. Hub SHALL NOT decode an untouched shared address again.
 
 #### Scenario: An app address arrives
 
