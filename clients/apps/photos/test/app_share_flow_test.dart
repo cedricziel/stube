@@ -306,6 +306,46 @@ void main() {
       if (!(r.method == 'GET' && r.path == '/api/photos/v1/albums')) r,
   ];
 
+  // An earlier run of the app: a share staged and confirmed, then the app stopped.
+  Future<void> confirmedByAnEarlierRun(WidgetTester tester) async {
+    await tester.runAsync(() async {
+      final earlier = FakeBridge()
+        ..items = 1
+        ..declared[0] = 40
+        ..active = NativeShare(shareId: 1, itemCount: 1);
+      final previous = ImportSession(
+        session: alex,
+        durable: durableOf(alex),
+        scope: scopeOf(alex),
+        stamp: () => boundStamp(alex),
+        bridge: earlier,
+        httpClient: wire,
+        conditions: () async => conditions,
+        freeSpace: (_) async => freeSpace,
+        onAuthenticationFailure: (_) async {},
+        photosModuleOn: (_) => true,
+        newBatchId: () => 'b1',
+        stopWait: const Duration(milliseconds: 200),
+      );
+      final comp = (await previous.open())!;
+      await previous.queue!.recordLandingFolder(
+        owner: scopeOf(alex),
+        householdId: _household,
+        folderId: wire.folder,
+        name: 'Shared to Stube',
+        now: DateTime.now().toUtc(),
+      );
+      final staged = await comp.intake.stage(
+        earlier.active!,
+        EligibleAccount(scope: scopeOf(alex), household: _household),
+        generation,
+      );
+      await comp.intake.confirm((staged as Staged).share);
+      await previous.end();
+      await earlier.dispose();
+    });
+  }
+
   group('armed', () {
     testWidgets(
       'a shared payload goes through intake, confirmation and the engine to a progress row',
@@ -836,43 +876,7 @@ void main() {
       'takes up what the person confirmed before the app stopped, once, with no new share',
       (tester) async {
         await arrange(tester);
-        // An earlier run of the app: a share staged and confirmed, then the app stopped.
-        await tester.runAsync(() async {
-          final earlier = FakeBridge()
-            ..items = 1
-            ..declared[0] = 40
-            ..active = NativeShare(shareId: 1, itemCount: 1);
-          final previous = ImportSession(
-            session: alex,
-            durable: durableOf(alex),
-            scope: scopeOf(alex),
-            stamp: () => boundStamp(alex),
-            bridge: earlier,
-            httpClient: wire,
-            conditions: () async => conditions,
-            freeSpace: (_) async => freeSpace,
-            onAuthenticationFailure: (_) async {},
-            photosModuleOn: (_) => true,
-            newBatchId: () => 'b1',
-            stopWait: const Duration(milliseconds: 200),
-          );
-          final comp = (await previous.open())!;
-          await previous.queue!.recordLandingFolder(
-            owner: scopeOf(alex),
-            householdId: _household,
-            folderId: wire.folder,
-            name: 'Shared to Stube',
-            now: DateTime.now().toUtc(),
-          );
-          final staged = await comp.intake.stage(
-            earlier.active!,
-            EligibleAccount(scope: scopeOf(alex), household: _household),
-            generation,
-          );
-          await comp.intake.confirm((staged as Staged).share);
-          await previous.end();
-          await earlier.dispose();
-        });
+        await confirmedByAnEarlierRun(tester);
         expect(wire.log, isEmpty, reason: 'the earlier run sent nothing');
         bridge.active = null;
 
@@ -962,6 +966,162 @@ void main() {
       tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
       await tester.pump();
     }
+
+    // Imports opened while the cold start is still taking up the confirmed work: the holder offers
+    // it read-only, and the engine that runs it is published later.
+    group('Imports opened before the cold-start engine is published', () {
+      final cancel = find.widgetWithText(TextButton, 'Cancel');
+      final resumeButton = find.widgetWithText(TextButton, 'Resume');
+
+      Future<void> coldStartHeld(WidgetTester tester) async {
+        await arrange(tester);
+        await confirmedByAnEarlierRun(tester);
+        bridge.active = null;
+        holdOpen = Completer<void>();
+        await start(tester, armed: setup());
+        await until(tester, () => opening, 'the import to be opening');
+      }
+
+      Future<void> openImportsScreen(WidgetTester tester) async {
+        await openMenu(tester);
+        await until(
+          tester,
+          () => importsEntry.evaluate().isNotEmpty,
+          'the Imports entry',
+        );
+        await tester.tap(importsEntry);
+        await tester.pumpAndSettle();
+        await elapse(tester);
+        expect(find.byType(ImportQueueScreen), findsOneWidget);
+      }
+
+      testWidgets(
+        'the open screen takes the engine once it is published: current progress and working controls, no reopening',
+        (tester) async {
+          await coldStartHeld(tester);
+          final release = wire.upload.holdForTheTest(
+            (s) => s.method == 'PATCH',
+          );
+          await openImportsScreen(tester);
+          final shown = tester.element(find.byType(ImportQueueScreen));
+          expect(cancel, findsNothing, reason: 'no engine yet: read-only');
+          expect(resumeButton, findsNothing);
+
+          holdOpen!.complete();
+          await until(
+            tester,
+            () => wire.upload.held?.isCompleted ?? false,
+            'the resumed upload to reach the server',
+          );
+          await until(
+            tester,
+            () => cancel.evaluate().isNotEmpty,
+            'the screen to take the engine',
+          );
+
+          expect(
+            identical(tester.element(find.byType(ImportQueueScreen)), shown),
+            isTrue,
+            reason: 'the same screen, not a reopened one',
+          );
+          expect(find.byType(ImportProgressRow), findsOneWidget);
+          await tester.tap(cancel);
+          await until(
+            tester,
+            () => wire.deletes >= 1,
+            'the abort to reach the server',
+          );
+          release();
+          await elapse(tester);
+          expect(
+            wire.upload.seen.where((r) => r.method == 'PATCH'),
+            hasLength(1),
+            reason: 'one send: the screen took the engine, it did not start another',
+          );
+          expect(wire.upload.uploadCount, 1);
+          expect(wire.where('POST', '/api/files/v1/files'), isEmpty);
+        },
+      );
+
+      testWidgets(
+        'a screen popped before the publication stays gone and nothing is sent for it',
+        (tester) async {
+          await coldStartHeld(tester);
+          final release = wire.upload.holdForTheTest(
+            (s) => s.method == 'PATCH',
+          );
+          await openImportsScreen(tester);
+          await goBack(tester);
+          expect(find.byType(ImportQueueScreen), findsNothing);
+          // The holder's source is the holder's: leaving the screen did not close it.
+          await openMenu(tester);
+          await tester.tap(importsEntry);
+          await tester.pumpAndSettle();
+          await elapse(tester);
+          expect(find.byType(ImportProgressRow), findsOneWidget);
+          await goBack(tester);
+
+          holdOpen!.complete();
+          await until(
+            tester,
+            () => wire.upload.held?.isCompleted ?? false,
+            'the resumed upload to reach the server',
+          );
+          await elapse(tester);
+
+          expect(find.byType(ImportQueueScreen), findsNothing);
+          expect(tester.takeException(), isNull);
+          release();
+          await elapse(tester);
+          expect(
+            wire.upload.seen.where((r) => r.method == 'PATCH'),
+            hasLength(1),
+          );
+        },
+      );
+
+      testWidgets(
+        'a sign-out while it waits retires the screen and the publication changes nothing',
+        (tester) async {
+          await coldStartHeld(tester);
+          await openImportsScreen(tester);
+
+          await endSession(tester);
+          await elapse(tester);
+          expect(find.byType(ImportQueueScreen), findsNothing);
+          holdOpen!.complete();
+          await elapse(tester);
+          await elapse(tester);
+
+          expect(find.byType(ImportQueueScreen), findsNothing);
+          expect(tester.takeException(), isNull);
+          expect(wire.upload.seen.where((r) => r.method == 'PATCH'), isEmpty);
+        },
+      );
+
+      testWidgets(
+        'another household while it waits retires the screen and the publication changes nothing',
+        (tester) async {
+          await coldStartHeld(tester);
+          await openImportsScreen(tester);
+
+          injectedHousehold = 'stube:identity:household:h2';
+          tester.binding.handleAppLifecycleStateChanged(
+            AppLifecycleState.resumed,
+          );
+          await tester.pump();
+          await elapse(tester);
+          expect(find.byType(ImportQueueScreen), findsNothing);
+          holdOpen!.complete();
+          await elapse(tester);
+          await elapse(tester);
+
+          expect(find.byType(ImportQueueScreen), findsNothing);
+          expect(tester.takeException(), isNull);
+          expect(wire.upload.seen.where((r) => r.method == 'PATCH'), isEmpty);
+        },
+      );
+    });
 
     group('Imports after the first Add (no restart)', () {
       testWidgets(

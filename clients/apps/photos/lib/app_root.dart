@@ -23,6 +23,7 @@ import 'import/import_queue_screen.dart';
 import 'import/import_queue_source.dart';
 import 'import/import_session.dart';
 import 'import/import_sign_out.dart';
+import 'import/imports_live_source.dart';
 import 'import/imports_offer.dart';
 import 'import/share_flow.dart';
 import 'import/share_import_setup.dart';
@@ -817,7 +818,9 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
     _shareFlow?.dispose();
     _shareFlow = null;
     _endShareImport();
+    final live = _importsLive;
     _retireImportsRoute();
+    live?.dispose();
     unawaited(_imports?.dispose());
     _imports = null;
     _importsOffer.dispose();
@@ -2463,11 +2466,18 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
   NavigatorState? _importsNavigator;
   VoidCallback? _importsRouteWatch;
 
+  /// The engine-backed source of the open Imports screen, which follows the import's publication.
+  ImportsLiveSource<QueueImportSource>? _importsLive;
+
   /// Removes the Imports screen, once the frame in progress is done.
   void _retireImportsRoute() {
     final route = _importsRoute;
     if (route == null) return;
     final navigator = _importsNavigator;
+    // The screen is going: nothing it follows may change it now. The route's own end closes what
+    // it holds.
+    _importsLive?.stop();
+    _importsLive = null;
     _importsRouteHolder?.offered.removeListener(_importsRouteWatch!);
     _importsRoute = null;
     _importsRouteHolder = null;
@@ -2516,14 +2526,27 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
     final holder = _importsOf(session);
     if (holder == null || !holder.offered.value) return;
     final navigator = Navigator.of(context);
-    final live = _liveImportSource(session);
+    // The screen may open before the import has published its engine (a cold start still taking
+    // up confirmed work): it shows the holder's read-only source until then, and switches to one
+    // engine-backed source when the same import publishes, without being reopened.
+    final import = _shareImport;
+    final live = ImportsLiveSource<QueueImportSource>(
+      published: import?.published,
+      make: () =>
+          identical(_shareImport, import) ? _liveImportSource(session) : null,
+      close: (source) => source.close(),
+    );
     late final Route<void> route;
     route = MaterialPageRoute<void>(
       settings: const RouteSettings(name: 'photos.imports'),
       builder: (_) => ValueListenableBuilder<ImportQueueSource?>(
         valueListenable: holder.source,
-        builder: (_, source, _) =>
-            ImportQueueScreen(source: source == null ? null : live ?? source),
+        builder: (_, source, _) => ValueListenableBuilder<QueueImportSource?>(
+          valueListenable: live.source,
+          builder: (_, engine, _) => ImportQueueScreen(
+            source: source == null ? null : engine ?? source,
+          ),
+        ),
       ),
     );
     void watch() {
@@ -2534,10 +2557,12 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
     _importsRouteHolder = holder;
     _importsNavigator = navigator;
     _importsRouteWatch = watch;
+    _importsLive = live;
     holder.offered.addListener(watch);
     unawaited(
       navigator.push<void>(route).whenComplete(() {
-        unawaited(live?.close());
+        live.dispose();
+        if (identical(_importsLive, live)) _importsLive = null;
         if (!identical(_importsRoute, route)) return;
         holder.offered.removeListener(watch);
         _importsRoute = null;

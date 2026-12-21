@@ -3,7 +3,8 @@ import 'dart:io';
 
 import 'package:drift/drift.dart' show QueryExecutor;
 import 'package:drift/native.dart';
-import 'package:flutter/foundation.dart' show visibleForTesting;
+import 'package:flutter/foundation.dart'
+    show ValueListenable, ValueNotifier, visibleForTesting;
 import 'package:http/http.dart' as http;
 import 'package:stube_core/stube_core.dart' show AccountSession;
 
@@ -103,6 +104,7 @@ final class ImportSession {
   final _ended = Completer<void>();
   Future<ImportComposition?>? _opening;
   ImportComposition? _composition;
+  final _published = ValueNotifier<ImportComposition?>(null);
   ImportQueue? _queue;
   SendConditionsCache? _cache;
   ImportSessionStamp? _opened;
@@ -121,6 +123,11 @@ final class ImportSession {
 
   /// The composition, once [open] made it; null before and after.
   ImportComposition? get composition => _composition;
+
+  /// Tells, once [open] published its composition (made and resumed), that it did, and tells
+  /// again when the session takes it back: what a screen opened before the publication waits on.
+  /// Its value is [composition].
+  ValueListenable<ImportComposition?> get published => _published;
 
   /// The queue the composition runs on, once [open] made it.
   ImportQueue? get queue => _queue;
@@ -281,6 +288,7 @@ final class ImportSession {
       _queue = queue;
       _opened = started;
       _composition = composition;
+      _published.value = composition;
       return composition;
     } on ImportQueueException {
       cache.stop();
@@ -413,6 +421,7 @@ final class ImportSession {
     final queue = _queue;
     final opening = _opening;
     _composition = null;
+    _published.value = null;
     if (composition != null && queue != null) {
       // Every request of a run stops at its next look (the composition's checks all say no now)
       // and the ones in flight are cut by [ended]; the wait for them is bounded.

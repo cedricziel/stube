@@ -23,30 +23,37 @@ void main() {
     expect((await answer).statusCode, isNonZero);
   });
 
-  test('a hold made for a test is released by its teardown, registered at once', () async {
-    final server = MiniUploadServer();
-    final teardowns = <dynamic Function()>[];
+  test(
+    'a hold made for a test is released by its teardown, registered at once',
+    () async {
+      final server = MiniUploadServer();
+      final teardowns = <dynamic Function()>[];
 
-    final release = server.holdForTheTest(
-      isPatch,
-      registerTearDown: teardowns.add,
-    );
+      final release = server.holdForTheTest(
+        isPatch,
+        registerTearDown: teardowns.add,
+      );
 
-    expect(teardowns, hasLength(1), reason: 'registered before anything is awaited');
-    final answer = server.client.patch(patch);
-    await server.held!.future;
-    var answered = false;
-    unawaited(answer.whenComplete(() => answered = true));
-    await pumpEventQueue();
-    expect(answered, isFalse, reason: 'held until released');
+      expect(
+        teardowns,
+        hasLength(1),
+        reason: 'registered before anything is awaited',
+      );
+      final answer = server.client.patch(patch);
+      await server.held!.future;
+      var answered = false;
+      unawaited(answer.whenComplete(() => answered = true));
+      await pumpEventQueue();
+      expect(answered, isFalse, reason: 'held until released');
 
-    // The test failed here and never called release: the teardown lets the answer go.
-    await teardowns.single();
-    await answer;
-    expect(answered, isTrue);
+      // The test failed here and never called release: the teardown lets the answer go.
+      await teardowns.single();
+      await answer;
+      expect(answered, isTrue);
 
-    // A test that releases it itself, and then the teardown runs: still harmless.
-    release();
-    await teardowns.single();
-  });
+      // A test that releases it itself, and then the teardown runs: still harmless.
+      release();
+      await teardowns.single();
+    },
+  );
 }
