@@ -2008,6 +2008,46 @@ void main() {
     expect(find.text('Added to Winter'), findsOneWidget);
   });
 
+  testWidgets('album_filter_go_opens_one_match', (tester) async {
+    server.secondAlbum = true;
+    server.albumDescription = 'Summer hike';
+    await openAlbums(tester);
+    final field = find.byType(TextField);
+    final requests = server.requests.length;
+    for (final query in ['  ', 'i', 'missing']) {
+      await tester.enterText(field, query);
+      await tester.pump();
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await idle(tester);
+      expect(find.text('Back to Albums'), findsNothing);
+    }
+    await tester.enterText(field, '  HiKe  ');
+    await tester.pump();
+    expect(server.requests, hasLength(requests));
+    expect(tester.widget<TextField>(field).textInputAction, TextInputAction.go);
+    await tester.testTextInput.receiveAction(TextInputAction.go);
+    await idle(tester);
+    expect(server.count('/api/photos/v1/albums/$albumUuid/assets'), 1);
+    expect(server.count('/api/photos/v1/albums/$winterAlbumUuid/assets'), 0);
+    await tester.tap(find.text('Back to Albums'));
+    await idle(tester);
+    expect(tester.widget<TextField>(field).controller!.text, '  HiKe  ');
+    expect(find.text('Winter'), findsNothing);
+  });
+
+  testWidgets('album_filter_go_never_adds', (tester) async {
+    server.secondAlbum = true;
+    await pickAlbum(tester);
+    await tester.enterText(find.byType(TextField), 'win');
+    await tester.pump();
+    final requests = server.requests.length;
+    await tester.testTextInput.receiveAction(TextInputAction.go);
+    await idle(tester);
+    expect(server.requests, hasLength(requests));
+    expect(server.additions, isEmpty);
+    expect(find.text('Add'), findsOneWidget);
+  });
+
   testWidgets('album_filter_clears_after_denial', (tester) async {
     server.secondAlbum = true;
     await openAlbums(tester);
@@ -2015,11 +2055,18 @@ void main() {
     await idle(tester);
     await tester.enterText(find.byType(TextField), 'win');
     await tester.pump();
+    final submit = tester
+        .widget<TextField>(find.byType(TextField))
+        .onSubmitted!;
     server.denyAlbums = true;
     await tester.tap(find.byTooltip('Refresh albums'));
     await idle(tester);
     expect(find.text('Winter'), findsNothing);
     expect(find.byType(TextField), findsNothing);
+    submit('win');
+    await idle(tester);
+    expect(find.text('Back to Albums'), findsNothing);
+    expect(server.count('/api/photos/v1/albums/$winterAlbumUuid/assets'), 0);
     server.denyAlbums = false;
     await tester.tap(find.text('Retry'));
     await idle(tester);

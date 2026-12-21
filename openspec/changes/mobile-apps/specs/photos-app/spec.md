@@ -206,6 +206,12 @@ The app SHALL list albums, create, rename and delete albums, and add and remove 
 - **THEN** the app filters loaded titles and descriptions locally without regard to case or surrounding whitespace and keeps Load more albums available when there is another page
 - **AND** newly loaded pages use the same filter, clearing it reveals all loaded albums and a denied refresh clears the filter with the list
 
+#### Scenario: Open a single loaded album from the keyboard
+
+- **WHEN** a member submits a nonblank filter with exactly one matching loaded album in Albums
+- **THEN** Hub and Photos open that album as if its row were tapped and Back retains the filter
+- **AND** submitting an empty, ambiguous, missing or stale match opens nothing. Submitting in Add to album never adds photos or opens an album.
+
 #### Scenario: Clear an album filter from the keyboard
 
 - **WHEN** a member presses Escape in a nonempty album filter

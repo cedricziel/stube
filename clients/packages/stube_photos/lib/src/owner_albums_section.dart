@@ -636,13 +636,54 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection> {
     );
   }
 
-  Widget _albumFilter() => StubeFilterField(
-    controller: _filter,
-    enabled: !_busy,
-    label: 'Filter loaded albums',
-    clearTooltip: 'Clear album filter',
-    onChanged: () => setState(() {}),
-  );
+  List<PhotosAlbumSummary> _matches(String query) => _albums
+      .where(
+        (album) =>
+            query.isEmpty ||
+            album.title.toLowerCase().contains(query) ||
+            album.description.toLowerCase().contains(query),
+      )
+      .toList();
+
+  bool get _canSubmitFilter =>
+      widget.addAssetIds == null &&
+      !_busy &&
+      !_loading &&
+      !_loadingMore &&
+      !_creating &&
+      _editing == null &&
+      _openAlbum == null &&
+      _remaining == null;
+
+  Widget _albumFilter(String query, List<PhotosAlbumSummary> matches) {
+    final session = widget.session;
+    final generation = _generation;
+    final target = query.isNotEmpty && matches.length == 1
+        ? matches.single
+        : null;
+    return StubeFilterField(
+      controller: _filter,
+      enabled: !_busy,
+      label: 'Filter loaded albums',
+      clearTooltip: 'Clear album filter',
+      onChanged: () => setState(() {}),
+      onSubmitted: target == null || !_canSubmitFilter
+          ? null
+          : (value) {
+              if (!_current(generation, session) ||
+                  !_canSubmitFilter ||
+                  value != _filter.text ||
+                  value.trim().toLowerCase() != query) {
+                return;
+              }
+              // A newly loaded page can turn one match into several.
+              final current = _matches(query);
+              if (current.length == 1 && identical(current.single, target)) {
+                _openOwnerAlbum(target);
+              }
+            },
+    );
+  }
 
   Widget _refreshButton(StubeProblem? error) => Align(
     alignment: AlignmentDirectional.centerEnd,
@@ -749,14 +790,7 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection> {
       );
     }
     final query = _filter.text.trim().toLowerCase();
-    final matches = _albums
-        .where(
-          (album) =>
-              query.isEmpty ||
-              album.title.toLowerCase().contains(query) ||
-              album.description.toLowerCase().contains(query),
-        )
-        .toList();
+    final matches = _matches(query);
     if (_sortByName) {
       matches.sort((a, b) {
         final order = a.title.toLowerCase().compareTo(b.title.toLowerCase());
@@ -791,7 +825,7 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection> {
             if (_albums.length > 1 ||
                 _nextCursor != null ||
                 _filter.text.isNotEmpty)
-              Expanded(child: _albumFilter()),
+              Expanded(child: _albumFilter(query, matches)),
             if (_albums.length > 1 || _sortByName)
               IconButton(
                 tooltip: _sortByName
