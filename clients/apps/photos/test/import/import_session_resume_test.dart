@@ -566,6 +566,53 @@ void main() {
     });
   });
 
+  group('a fence left by a sign-out whose marker could not be stored', () {
+    tearDown(() {
+      signOutIntentFault = null;
+      forgetUnrecordedSignOutIntents();
+    });
+
+    test('a restart resumes and sends nothing until the cleanup is done, then works normally', () async {
+      await confirmedThenStopped();
+      // Only the marker's storage fails: the queue file still takes the fence.
+      signOutIntentFault = (op) async {
+        if (op == 'write') throw StateError(op);
+      };
+      final first = await ImportSignOut(durable: durable, scope: scope).run();
+      expect(first.state, ImportSignOutState.owed);
+
+      // The restart: memory is gone, storage works again, nothing is owed by a marker.
+      forgetUnrecordedSignOutIntents();
+      signOutIntentFault = null;
+      expect(importSignOutPending(durable), isFalse);
+      final restarted = make();
+      expect(
+        await restarted.open(),
+        isNull,
+        reason: 'the account is fenced: no writer, no resume',
+      );
+      expect(sends(), 0);
+      expect(restarted.queue, isNull);
+
+      // The cleanup completes: the fence is lifted with the generation, nothing is sent.
+      final cleaned = await ImportSignOut(
+        durable: durable,
+        scope: scope,
+      ).finishOwed();
+      expect(cleaned.state, ImportSignOutState.clean);
+      expect(sends(), 0);
+
+      // New confirmed work of the next generation resumes normally, once.
+      await confirmedThenStopped();
+      final next = make();
+      final comp = (await next.open())!;
+      await comp.engine.whenIdle();
+      expect(comp.engine.current('b2')?.phase, ImportPhase.done);
+      expect(wire.upload.uploadCount, 1);
+      expect(wire.where('POST', '/api/files/v1/files'), hasLength(1));
+    });
+  });
+
   group('the teardown lane of one account folder', () {
     // A first import whose teardown is held by a PATCH that does not return.
     Future<(ImportSession, Future<void>, void Function())>

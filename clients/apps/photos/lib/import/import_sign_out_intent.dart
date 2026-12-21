@@ -42,6 +42,9 @@ final Map<String, SignOutIntent> _inMemory = {};
 @visibleForTesting
 Future<void> Function(String operation)? signOutIntentFault;
 
+/// The point where a test can make the fence-only write fail (see [signOutIntentFault]).
+Future<void> signOutFencePoint() async => signOutIntentFault?.call('fence');
+
 /// Forgets every intent that is kept in memory only, as a restart would. For tests.
 void forgetUnrecordedSignOutIntents() => _inMemory.clear();
 
@@ -169,6 +172,21 @@ Future<bool> noteSignOutIntentEpoch(
       await _store(durable, current._withEpoch(epoch));
     }
     return _pinnedOnDisk(durable, own, epoch);
+  });
+}
+
+/// Whether [own] stands ONLY in memory (a marker storage failure: nothing of it is on disk) and
+/// carries [epoch]. The one case in which a pass may write the fence alone.
+Future<bool> signOutIntentKeptInMemory(
+  Directory durable,
+  SignOutIntent own,
+  int epoch,
+) {
+  return _serialized(durable, () async {
+    final path = importSignOutIntentFor(durable).path;
+    if (_onDisk(path)) return false;
+    final held = _inMemory[path];
+    return held != null && held.id == own.id && held.epoch == epoch;
   });
 }
 

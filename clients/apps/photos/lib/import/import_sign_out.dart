@@ -166,7 +166,10 @@ final class ImportSignOut {
           intent,
           queue.epoch,
         );
-        if (!pinned) return const ImportSignOutResult(ImportSignOutState.owed);
+        if (!pinned) {
+          await _fenceOnly(intent, queue);
+          return const ImportSignOutResult(ImportSignOutState.owed);
+        }
       }
       final area = _area(queue.epoch);
       final cancellation = ImportCancellation(
@@ -194,6 +197,24 @@ final class ImportSignOut {
       } on Object {
         // Nothing more is to be done with a handle that will not close.
       }
+    }
+  }
+
+  // The marker could not be stored but the queue file works: write the fence alone (never a
+  // teardown: that would cancel batches), so a restarted app finds the account fenced. Only for
+  // a marker this pass still owns, kept in memory with the very epoch of the queue. Nothing is
+  // cancelled, deleted or advanced; the fence is lifted by the complete cleanup that follows
+  // once storage works. If it cannot be written either, the account stays blocked in memory only.
+  Future<void> _fenceOnly(SignOutIntent intent, ImportQueue queue) async {
+    try {
+      if (!await signOutIntentStands(durable, intent)) return;
+      if (!await signOutIntentKeptInMemory(durable, intent, queue.epoch)) {
+        return;
+      }
+      await signOutFencePoint();
+      await queue.writeFenceOnly(epoch: queue.epoch);
+    } on Object {
+      // Blocked in memory only; the next pass tries again.
     }
   }
 

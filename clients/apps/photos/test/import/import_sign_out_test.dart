@@ -1061,13 +1061,16 @@ void main() {
 
       expect(result.state, ImportSignOutState.owed);
       expect(importSignOutPending(durable), isTrue);
-      expect(await look(), (epoch, false), reason: 'nothing was fenced');
+      expect(await look(), (
+        epoch,
+        true,
+      ), reason: 'only the fence was written, nothing else moved');
       expect(files(areaOf(durable, scope, epoch).accountDirectory), staged);
 
       // Storage still failing on the retry: still owed, still nothing moved.
       final again = await signOutOf(durable, scope).finishOwed();
       expect(again.state, ImportSignOutState.owed);
-      expect(await look(), (epoch, false));
+      expect(await look(), (epoch, true));
       expect(files(areaOf(durable, scope, epoch).accountDirectory), staged);
 
       // Storage is back: the epoch the memory marker knows is written to disk and read back
@@ -1204,6 +1207,168 @@ void main() {
       expect(result.state, ImportSignOutState.superseded);
       expect(files(stagingOf(durable)), staged);
       expect((await readSignOutIntent(durable))!.id, newer.id);
+    });
+  });
+
+  // When only the marker's storage fails and the queue file works, the pass writes the fence
+  // alone (`signing_out`), so a restarted app finds the queue fenced and resumes nothing. The
+  // fence cancels nothing, deletes nothing and moves neither the epoch nor the lease; the later
+  // complete cleanup clears it.
+  group('a marker that cannot be stored leaves only the fence', () {
+    Directory stagingOf(Directory d) => Directory('${d.path}/import/staging');
+
+    tearDown(() {
+      signOutIntentFault = null;
+      forgetUnrecordedSignOutIntents();
+    });
+
+    void failWrites({bool fence = false}) => signOutIntentFault = (op) async {
+      if (op == 'write' || (fence && op == 'fence')) {
+        throw StateError(op);
+      }
+    };
+
+    // The scope row as the file holds it, read apart from any queue handle.
+    Map<String, Object?> row() {
+      final db = sqlite3.open(fileOf(durable).path, mode: OpenMode.readOnly);
+      try {
+        final r = db
+            .select(
+              'SELECT epoch, signing_out, teardown_owner, teardown_lease_at '
+              'FROM import_scope',
+            )
+            .single;
+        return {
+          'epoch': r['epoch'],
+          'fenced': r['signing_out'] != 0,
+          'owner': r['teardown_owner'],
+          'lease': r['teardown_lease_at'],
+        };
+      } finally {
+        db.close();
+      }
+    }
+
+    Future<List<String>> batchStates() async {
+      final q = await open(durable, scope);
+      try {
+        return [for (final b in await q.batches()) '${b.id}:${b.state}'];
+      } finally {
+        await q.close();
+      }
+    }
+
+    test(
+      'the fence alone: nothing cancelled, deleted, advanced or leased',
+      () async {
+        final epoch = await seed(durable, scope);
+        final before = row();
+        final states = await batchStates();
+        final staged = files(stagingOf(durable));
+        failWrites();
+
+        final result = await signOutOf(durable, scope).run();
+
+        expect(result.state, ImportSignOutState.owed);
+        expect(importSignOutPending(durable), isTrue);
+        expect(row(), {...before, 'fenced': true}, reason: 'only signing_out');
+        expect(row()['epoch'], epoch);
+        expect(await batchStates(), states, reason: 'no batch was cancelled');
+        expect(files(stagingOf(durable)), staged);
+      },
+    );
+
+    test('a marker already on disk adds no fence of its own', () async {
+      final epoch = await seed(durable, scope);
+      // The marker is on disk; only the epoch write and the clear fail.
+      signOutIntentFault = (op) async {
+        if (op == 'epoch' || op == 'clear') throw StateError(op);
+      };
+
+      final result = await signOutOf(durable, scope).run();
+
+      expect(result.state, ImportSignOutState.owed);
+      expect(row()['fenced'], isFalse);
+      expect(row()['epoch'], epoch);
+    });
+
+    test('a marker replaced while the queue opens fences nothing', () async {
+      await seed(durable, scope);
+      failWrites();
+      final reached = Completer<void>();
+      final held = Completer<void>();
+      final pass = ImportSignOut(
+        durable: durable,
+        scope: scope,
+        open: (file, scope) async {
+          reached.complete();
+          await held.future;
+          return openExistingImportQueueForSignOut(file, scope);
+        },
+      ).run();
+      await reached.future;
+      final own = (await readSignOutIntent(durable))!;
+      expect(await clearSignOutIntent(durable, own), isTrue);
+      await recordSignOutIntent(durable);
+      held.complete();
+
+      final result = await pass;
+
+      expect(result.state, ImportSignOutState.superseded);
+      expect(row()['fenced'], isFalse);
+    });
+
+    test(
+      'an epoch the marker does not share with the queue fences nothing',
+      () async {
+        final epoch = await seed(durable, scope);
+        failWrites();
+        final own = (await recordSignOutIntent(durable))!;
+        // The memory marker knows another generation than the queue's.
+        expect(await noteSignOutIntentEpoch(durable, own, epoch + 5), isFalse);
+
+        final result = await signOutOf(durable, scope).finishOwed();
+
+        expect(result.state, ImportSignOutState.owed);
+        expect(row()['fenced'], isFalse);
+        expect(row()['epoch'], epoch);
+      },
+    );
+
+    test('a fence that cannot be written either stays blocked in memory, touching nothing', () async {
+      final epoch = await seed(durable, scope);
+      final staged = files(stagingOf(durable));
+      failWrites(fence: true);
+
+      final result = await signOutOf(durable, scope).run();
+
+      expect(result.state, ImportSignOutState.owed);
+      expect(importSignOutPending(durable), isTrue);
+      expect(row()['fenced'], isFalse);
+      expect(row()['epoch'], epoch);
+      expect(files(stagingOf(durable)), staged);
+      // After a restart nothing is owed and nothing is fenced: the documented limit.
+      forgetUnrecordedSignOutIntents();
+      expect(importSignOutPending(durable), isFalse);
+    });
+
+    test('after a restart the fence alone is what is cleaned up, and it clears with the epoch moved on', () async {
+      final epoch = await seed(durable, scope);
+      failWrites();
+      await signOutOf(durable, scope).run();
+      expect(row()['fenced'], isTrue);
+      // The restart: memory is gone, storage works again.
+      forgetUnrecordedSignOutIntents();
+      signOutIntentFault = null;
+      expect(importSignOutPending(durable), isFalse);
+
+      final result = await signOutOf(durable, scope).finishOwed();
+
+      expect(result.state, ImportSignOutState.clean);
+      expect(files(stagingOf(durable)), isEmpty);
+      expect(row()['fenced'], isFalse);
+      expect(row()['epoch'], epoch + 1);
+      expect(row()['owner'], isNull);
     });
   });
 

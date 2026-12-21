@@ -232,6 +232,13 @@ final class ImportSession {
         await queue.close();
         return null;
       }
+      // A fenced queue (a sign-out that left only its fence, e.g. when its marker could not be
+      // stored) takes no writer and no resume: the complete cleanup lifts the fence first.
+      if (await queue.isFenced()) {
+        cache.stop();
+        await queue.close();
+        return null;
+      }
       final area = StagingArea(
         root: Directory('${folder.path}/$importStagingFolderName'),
         scope: scope,
