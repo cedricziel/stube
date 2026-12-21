@@ -19,6 +19,9 @@ import 'package:photos/import/import_progress_row.dart';
 import 'package:photos/import/import_queue.dart';
 import 'package:photos/import/import_queue_file.dart';
 import 'package:photos/import/import_queue_screen.dart';
+import 'package:photos/import/import_session.dart';
+import 'package:photos/import/share_eligibility.dart'
+    show EligibleAccount, Staged;
 import 'package:photos/import/share_flow.dart' show shareFailureWords;
 import 'package:photos/import/share_import_setup.dart';
 import 'package:photos/import/share_intake.dart';
@@ -827,6 +830,75 @@ void main() {
       expect(queueOf(alex).existsSync(), isFalse);
       expect(queueOf(bea).existsSync(), isFalse);
       expect(queues, isEmpty);
+    });
+
+    testWidgets(
+      'takes up what the person confirmed before the app stopped, once, with no new share',
+      (tester) async {
+        await arrange(tester);
+        // An earlier run of the app: a share staged and confirmed, then the app stopped.
+        await tester.runAsync(() async {
+          final earlier = FakeBridge()
+            ..items = 1
+            ..declared[0] = 40
+            ..active = NativeShare(shareId: 1, itemCount: 1);
+          final previous = ImportSession(
+            session: alex,
+            durable: durableOf(alex),
+            scope: scopeOf(alex),
+            stamp: () => boundStamp(alex),
+            bridge: earlier,
+            httpClient: wire,
+            conditions: () async => conditions,
+            freeSpace: (_) async => freeSpace,
+            onAuthenticationFailure: (_) async {},
+            photosModuleOn: (_) => true,
+            newBatchId: () => 'b1',
+            stopWait: const Duration(milliseconds: 200),
+          );
+          final comp = (await previous.open())!;
+          await previous.queue!.recordLandingFolder(
+            owner: scopeOf(alex),
+            householdId: _household,
+            folderId: wire.folder,
+            name: 'Shared to Stube',
+            now: DateTime.now().toUtc(),
+          );
+          final staged = await comp.intake.stage(
+            earlier.active!,
+            EligibleAccount(scope: scopeOf(alex), household: _household),
+            generation,
+          );
+          await comp.intake.confirm((staged as Staged).share);
+          await previous.end();
+          await earlier.dispose();
+        });
+        expect(wire.log, isEmpty, reason: 'the earlier run sent nothing');
+        bridge.active = null;
+
+        await start(tester, armed: setup());
+        await until(
+          tester,
+          () => wire.where('POST', '/api/files/v1/files').isNotEmpty,
+          'the confirmed work to be linked',
+        );
+        await elapse(tester);
+
+        expect(wire.where('POST', '/api/files/v1/files'), hasLength(1));
+        expect(wire.upload.uploadCount, 1);
+        expect(confirm, findsNothing, reason: 'no share was announced');
+      },
+    );
+
+    testWidgets('does not make a queue for an account that never shared', (
+      tester,
+    ) async {
+      await arrange(tester);
+      await start(tester, armed: setup());
+
+      expect(queueOf(alex).existsSync(), isFalse);
+      expect(queues, isEmpty);
+      expect(wire.log, isEmpty);
     });
   });
 

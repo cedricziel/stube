@@ -622,7 +622,23 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
     // Evaluated first, whatever [poll] says: a binding the resume brings is recorded by it, so
     // the rebuild after does not ask for it again.
     final first = _firstPollFor(import);
+    if (first) _resumeConfirmedImport(import);
     if (poll || first) _shareFlow?.poll();
+  }
+
+  /// Takes up what an earlier run confirmed and left, once per session and binding: only when
+  /// the account already has a queue file (nothing is made for one that never shared), and only
+  /// by opening the import, which is where every condition of a resume is checked.
+  void _resumeConfirmedImport(ImportSession? import) {
+    if (!mounted || import == null || import.isEnded) return;
+    if (!importQueueFileFor(import.durable).existsSync()) return;
+    // After the sign-out cleanup that may be owed: both open the queue file, and two opens at
+    // once can fail on the file's lock, which would leave the confirmed work untaken.
+    unawaited(
+      _owedPassOf(import.session)
+          .then<void>((_) => mounted && !import.isEnded ? import.open() : null)
+          .then<void>((_) {}, onError: (Object _) {}),
+    );
   }
 
   /// Whether [import], the writable import of the shown session and binding, was not yet asked
@@ -1041,21 +1057,34 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
 
   // The session whose owed sign-out cleanup was looked at, so it is looked at once.
   AccountSession? _owedLookedAt;
+  AccountSession? _owedPassFor;
+  Future<void> _owedPass = Future<void>.value();
 
   /// Finishes a sign-out of this account that was left owed (its fence still stands), once per
   /// session shown and outside a build. A queue that is not fenced is not written.
   void _finishOwedImport(AccountSession session) {
-    final services = _services;
-    if (services == null || identical(_owedLookedAt, session)) return;
+    if (_services == null || identical(_owedLookedAt, session)) return;
     _owedLookedAt = session;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      unawaited(_owedPassOf(session));
+    });
+  }
+
+  // The one pass of [session], started by whichever of the screen and the resume asks first.
+  Future<void> _owedPassOf(AccountSession session) {
+    final services = _services;
+    if (services == null) return Future<void>.value();
+    if (identical(_owedPassFor, session)) return _owedPass;
+    _owedPassFor = session;
     final record = session.record;
     final signOut = ImportSignOut(
       durable: services.directories.durableFor(record.server, record.accountId),
       scope: backupScopeFor(record.server, record.accountId),
     );
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      unawaited(signOut.finishOwed());
-    });
+    return _owedPass = signOut.finishOwed().then<void>(
+      (_) {},
+      onError: (Object _) {},
+    );
   }
 
   /// The servers and sessions over a granted folder.
@@ -2982,9 +3011,14 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
       _endShareImport();
       _polledImport = null;
     } else {
-      if (widget.shareImport != null &&
-          _firstPollFor(_shareImportOf(page.session))) {
-        WidgetsBinding.instance.addPostFrameCallback((_) => _shareFlow?.poll());
+      if (widget.shareImport != null) {
+        final import = _shareImportOf(page.session);
+        if (_firstPollFor(import)) {
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            _resumeConfirmedImport(import);
+            _shareFlow?.poll();
+          });
+        }
       }
       // Looks for the account's queue file once its screen shows, so the entry is there, or
       // not, by the time the menu opens.
