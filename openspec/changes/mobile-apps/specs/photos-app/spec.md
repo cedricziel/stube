@@ -328,6 +328,7 @@ The signed-in Photos app SHALL load album pages and thumbnails through the accou
 
 - **WHEN** the person activates Back to Albums from album contents
 - **THEN** the app returns to the owner album list without issuing another contents request
+- **AND** keyboard activation restores focus to the same album if still listed after any required refresh, unless focus has moved elsewhere. A denied refresh restores no row.
 
 #### Scenario: Owner loses album access while contents are open
 
