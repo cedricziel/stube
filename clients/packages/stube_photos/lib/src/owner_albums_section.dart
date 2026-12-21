@@ -77,6 +77,7 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection> {
   final _rename = FocusNode();
   String? _renameId;
   final _filter = TextEditingController();
+  bool _sortByName = false;
   final _nameFocus = FocusNode();
   final _name = TextEditingController();
   String? _editing;
@@ -237,6 +238,7 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection> {
       setState(() {
         if (accessDenied || authenticationFailed) {
           _filter.clear();
+          _sortByName = false;
           _albums.clear();
           _nextCursor = null;
           _failedCursor = null;
@@ -657,11 +659,17 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection> {
       );
     }
     final query = _filter.text.trim().toLowerCase();
-    final matches = query.isEmpty
-        ? _albums
-        : _albums
-              .where((album) => album.title.toLowerCase().contains(query))
-              .toList();
+    final matches = _albums
+        .where(
+          (album) => query.isEmpty || album.title.toLowerCase().contains(query),
+        )
+        .toList();
+    if (_sortByName) {
+      matches.sort((a, b) {
+        final order = a.title.toLowerCase().compareTo(b.title.toLowerCase());
+        return order == 0 ? a.id.compareTo(b.id) : order;
+      });
+    }
     final list = Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -691,6 +699,16 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection> {
                 _nextCursor != null ||
                 _filter.text.isNotEmpty)
               Expanded(child: _albumFilter()),
+            if (_albums.length > 1 || _sortByName)
+              IconButton(
+                tooltip: _sortByName
+                    ? 'Restore server order'
+                    : 'Sort loaded albums by name',
+                icon: Icon(_sortByName ? Icons.undo : Icons.sort_by_alpha),
+                onPressed: _busy
+                    ? null
+                    : () => setState(() => _sortByName = !_sortByName),
+              ),
             _refreshButton(error),
           ],
         ),

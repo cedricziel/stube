@@ -1800,6 +1800,23 @@ void main() {
     expect(server.additions, isEmpty);
   });
 
+  testWidgets('album_sort_adds_to_visible_row', (tester) async {
+    server.secondAlbum = true;
+    await pickAlbum(tester);
+    final requests = server.requests.length;
+    await tester.tap(find.byTooltip('Sort loaded albums by name'));
+    await idle(tester);
+    expect(server.requests, hasLength(requests));
+    expect(
+      tester.getTopLeft(find.text('Hillside')).dy,
+      lessThan(tester.getTopLeft(find.text('Winter')).dy),
+    );
+    await tester.tap(find.text('Add').first);
+    await idle(tester);
+    expect(server.count('/api/photos/v1/albums/$albumUuid/assets'), 1);
+    expect(find.text('Added to Hillside'), findsOneWidget);
+  });
+
   testWidgets('album_filter_targets_visible_album', (tester) async {
     server.secondAlbum = true;
     await pickAlbum(tester);
@@ -1816,6 +1833,8 @@ void main() {
   testWidgets('album_filter_clears_after_denial', (tester) async {
     server.secondAlbum = true;
     await openAlbums(tester);
+    await tester.tap(find.byTooltip('Sort loaded albums by name'));
+    await idle(tester);
     await tester.enterText(find.byType(TextField), 'win');
     await tester.pump();
     server.denyAlbums = true;
@@ -1829,6 +1848,7 @@ void main() {
     expect(find.text('Hillside'), findsOneWidget);
     expect(find.text('Winter'), findsOneWidget);
     expect(find.text('win'), findsNothing);
+    expect(find.byTooltip('Sort loaded albums by name'), findsOneWidget);
   });
 
   testWidgets('add_to_album_posts_once', (tester) async {
