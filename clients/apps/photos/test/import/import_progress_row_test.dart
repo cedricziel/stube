@@ -160,6 +160,12 @@ final class Pane {
 
   Future<void> idle() => io(() => h.engine.whenIdle());
 
+  // The upload worker can go idle while cancelBatch is still deleting staging.
+  Future<void> waitForDeletion(String batchId) {
+    final batch = Directory('${h.rig.area.accountDirectory.path}/$batchId');
+    return waitFor(() => !batch.existsSync());
+  }
+
   void noIdentifiers() {
     final text = _everything(tester);
     for (final planted in [
@@ -268,7 +274,11 @@ void main() {
         await p.show(['b1']);
 
         await p.tapAll(cancel, 2);
-        await p.frames(3);
+        await p.waitFor(
+          () =>
+              p.h.rig.aborts.paths.isNotEmpty &&
+              find.textContaining('Cancelling').evaluate().isNotEmpty,
+        );
         expect(find.textContaining('Cancelling'), findsOneWidget);
         expect(p.h.rig.aborts.paths, hasLength(1));
         await p.tapAll(cancel, 1);
@@ -276,16 +286,15 @@ void main() {
         abortGate.complete();
         await release();
         await p.idle();
-        await p.frames();
+        await p.waitForDeletion('b1');
+        await p.waitFor(
+          () => find.textContaining('Cancelled').evaluate().isNotEmpty,
+        );
 
         expect(find.textContaining('Cancelled'), findsOneWidget);
         expect(find.textContaining('Done'), findsNothing);
         expect(cancel, findsNothing);
         expect(p.h.rig.aborts.paths, hasLength(1), reason: 'one abort DELETE');
-        expect(
-          Directory('${p.h.rig.area.accountDirectory.path}/b1').existsSync(),
-          isFalse,
-        );
         expect(await p.io(p.h.rig.area.stagedBytes), 0);
         expect(retry, findsNothing);
         p.noIdentifiers();
@@ -506,7 +515,8 @@ void main() {
         abortGate.complete();
         await release();
         await p.idle();
-        await p.frames(3);
+        await p.waitForDeletion('b1');
+        await tester.pump();
 
         expect(tester.takeException(), isNull);
         expect(p.h.rig.aborts.paths, hasLength(1));
