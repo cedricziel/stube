@@ -1661,6 +1661,84 @@ void main() {
     },
   );
 
+  Future<void> waitForStill(WidgetTester t) => settle(
+    t,
+    done: () => find.bySemanticsLabel('Photo preview').evaluate().isNotEmpty,
+  );
+
+  testWidgets('album_preview_steps_in_loaded_order', (t) async {
+    final requests = <http.Request>[];
+    final client = previewClient(
+      requests: requests,
+      contents: (_) => page([
+        asset('one'),
+        {...asset('sibling'), 'kind': 'video'},
+        asset('two'),
+      ], cursor: 'more'),
+    );
+    addTearDown(client.close);
+    await startPreviewTest(t, client);
+    await openPreview(t);
+    await waitForStill(t);
+    final next = find.byTooltip('Next photo');
+    final previous = find.byTooltip('Previous photo');
+    expect(previous, findsNothing);
+    final stale = t
+        .widget<IconButton>(
+          find.ancestor(of: next, matching: find.byType(IconButton)),
+        )
+        .onPressed!;
+    final first = previewWidget(t).image;
+    await tapAndSettle(t, find.text('Remove from album'));
+    expect(next, findsNothing);
+    stale();
+    await t.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+    await t.pump();
+    expect(previewWidget(t).image, same(first));
+    await tapAndSettle(t, find.text('Cancel'));
+    await tapAndSettle(t, next);
+    await waitForStill(t);
+    expect(next, findsNothing);
+    expect(previous, findsOneWidget);
+    expect(t.binding.imageCache.containsKey(first), isFalse);
+    await t.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
+    await t.pump();
+    await waitForStill(t);
+    expect(previous, findsNothing);
+    expect(requests.where((r) => r.url.path.endsWith('/assets')), hasLength(1));
+    expect(
+      requests
+          .where((r) => r.url.path.endsWith('/thumbnail/preview'))
+          .map((r) => r.url.pathSegments.reversed.elementAt(2)),
+      ['one', 'two', 'one'].map((key) => _assetId(key).split(':').last),
+    );
+  });
+
+  testWidgets('album_preview_step_denial_clears_selection', (t) async {
+    final client = previewClient(
+      contents: (_) => page([asset('one'), asset('two')]),
+      preview: (call) => call == 2
+          ? previewProblem('urn:stube:problem:forbidden', 'Denied', 403)
+          : previewImage(),
+    );
+    addTearDown(client.close);
+    await startPreviewTest(t, client);
+    await openPreview(t);
+    await waitForStill(t);
+    await tapAndSettle(t, find.byTooltip('Next photo'));
+    await settle(
+      t,
+      done: () => find.text('Preview unavailable').evaluate().isNotEmpty,
+    );
+    expect(find.bySemanticsLabel('Photo preview'), findsNothing);
+    expect(find.byTooltip('Previous photo'), findsNothing);
+    await tapAndSettle(t, find.text('Back to album contents'));
+    expect(find.bySemanticsLabel(_assetId('two')), findsNothing);
+    await openPreview(t);
+    await waitForStill(t);
+    expect(find.byTooltip('Next photo'), findsNothing);
+  });
+
   testWidgets('preview_unavailable_ignores_stale_tile_callback_until_back', (
     t,
   ) async {
@@ -2125,6 +2203,12 @@ void main() {
         Focus.of(t.element(find.text('Back to album contents'))).hasFocus,
         isTrue,
       );
+      if (!confirm && !denied) {
+        await t.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
+        await t.pumpAndSettle();
+        await waitForStill(t);
+        expect(find.byTooltip('Next photo'), findsOneWidget);
+      }
       if (confirm) {
         await t.sendKeyEvent(LogicalKeyboardKey.tab);
         await t.pumpAndSettle();
