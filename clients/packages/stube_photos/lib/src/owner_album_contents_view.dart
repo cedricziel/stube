@@ -71,6 +71,7 @@ class OwnerAlbumContentsView extends StatefulWidget {
 
 class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
   static const _pageSize = 50;
+  bool _favouritesOnly = false;
   final _assets = <PhotosTimelineBucketItem>[];
   final _thumbnails = <String, ImageProvider>{};
   final _requestedThumbnails = <String, int>{};
@@ -500,7 +501,11 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
     _watchDeadline();
   }
 
+  bool _matchesFilter(PhotosTimelineBucketItem asset) =>
+      !_favouritesOnly || asset.favourite;
+
   bool _eligible(PhotosTimelineBucketItem asset) =>
+      _matchesFilter(asset) &&
       asset.kind == 'photo' &&
       !_awaitingThumbnailAuthorization.contains(asset.id) &&
       !_previewDeniedAssets.containsKey(asset.id) &&
@@ -715,6 +720,7 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
 
   void _clearContents() {
     ++_generation;
+    _favouritesOnly = false;
     _assets.clear();
     _thumbnails.clear();
     _requestedThumbnails.clear();
@@ -1172,10 +1178,13 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
     final generation = _generation;
     final description = widget.album.description.trim();
     final error = _error;
-    final visibleAssets = _assets
+    final matching = _assets.where(_matchesFilter);
+    final visibleAssets = matching
         .where((asset) => !_awaitingThumbnailAuthorization.contains(asset.id))
         .toList();
-    final awaitingThumbnail = _assets.length != visibleAssets.length;
+    final awaitingThumbnail = matching.any(
+      (asset) => _awaitingThumbnailAuthorization.contains(asset.id),
+    );
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -1212,6 +1221,17 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
                       : () => unawaited(_loadPage()),
                   icon: const Icon(Icons.refresh),
                 ),
+                if (_assets.isNotEmpty || _favouritesOnly)
+                  IconButton(
+                    tooltip: _favouritesOnly
+                        ? 'Show all items'
+                        : 'Show favourites only',
+                    isSelected: _favouritesOnly,
+                    icon: const Icon(Icons.favorite_border),
+                    selectedIcon: const Icon(Icons.favorite),
+                    onPressed: () =>
+                        setState(() => _favouritesOnly = !_favouritesOnly),
+                  ),
               ],
             ),
           ],
@@ -1264,10 +1284,16 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
             !awaitingThumbnail &&
             error == null &&
             !_loading)
-          const StubeEmptyState(
-            title: 'No photos in this album',
-            description: 'Photos added to this album will appear here.',
-          ),
+          _favouritesOnly
+              ? const StubeEmptyState(
+                  title: 'No favourites in loaded items',
+                  description:
+                      'Choose Show all items to see the rest of the album.',
+                )
+              : const StubeEmptyState(
+                  title: 'No photos in this album',
+                  description: 'Photos added to this album will appear here.',
+                ),
         if (visibleAssets.isNotEmpty) ...[
           SizedBox(
             height: MediaQuery.sizeOf(context).height * 0.48,
