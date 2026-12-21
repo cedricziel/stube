@@ -18,6 +18,7 @@ what the source produces.
 from __future__ import annotations
 
 import json
+import math
 import sys
 from pathlib import Path
 
@@ -31,6 +32,7 @@ PHOTOS_SOURCE = Path("docs/design/photos-mark-candidate.svg")
 STUBE_SOURCE = Path("docs/design/stube-mark-candidate.svg")
 REVIEW_DIR = Path("docs/design/reviews")
 IOS = Path("clients/apps/photos/ios/Runner/Assets.xcassets")
+ANDROID = Path("clients/apps/photos/android/app/src/main/res")
 
 
 def rgb(value: str) -> Color:
@@ -91,6 +93,13 @@ def draw(
         else:
             color = remap(layer.fill, palette) if palette else layer.fill
         canvas.paint(layer.polygons, color, scale, dx, dy, evenodd=layer.evenodd)
+
+
+def _circle_points(cx: float, cy: float, radius: float) -> list[tuple[float, float]]:
+    return [
+        (cx + radius * math.cos(2 * math.pi * k / 192), cy + radius * math.sin(2 * math.pi * k / 192))
+        for k in range(192)
+    ]
 
 
 def full_bleed(mark: Mark, px: int, palette: dict[str, Color]) -> Image:
@@ -232,10 +241,57 @@ def ios_assets(mark: Mark) -> dict[Path, Image | bytes]:
     return files
 
 
+# --- Android -----------------------------------------------------------------------------------
+
+ANDROID_DENSITIES = (("mdpi", 1.0), ("hdpi", 1.5), ("xhdpi", 2.0), ("xxhdpi", 3.0), ("xxxhdpi", 4.0))
+LEGACY_DP = 48
+ADAPTIVE_DP = 108
+ADAPTIVE_RADIUS_DP = 31.0  # inside the 33 dp circle every launcher mask keeps
+ROUND_FILL = 0.85  # the mark's share of the circle on a legacy round icon
+
+
+def tile_icon(mark: Mark, px: int, shape: str) -> Image:
+    """A legacy launcher icon: the source tile as a rounded square, or a circle of its colour."""
+    canvas = Canvas(px, px)
+    scale = px / mark.size
+    if shape == "round":
+        canvas.paint((_circle_points(mark.size / 2, mark.size / 2, mark.size / 2),), DAY["tile"], scale, 0, 0)
+        draw(canvas, mark, scale * ROUND_FILL, (px / 2, px / 2), DAY, solid=True)
+    else:
+        draw(canvas, mark, scale, (px / 2, px / 2), None, tile=True)
+    return canvas.to_rgba()
+
+
+def android_assets(mark: Mark) -> dict[Path, Image | bytes]:
+    files: dict[Path, Image | bytes] = {}
+    adaptive_per_unit = ADAPTIVE_RADIUS_DP / mark.radius
+    launch_per_unit = LAUNCH_EXTENT / mark.extent
+    for density, factor in ANDROID_DENSITIES:
+        legacy = round(LEGACY_DP * factor)
+        folder = ANDROID / f"mipmap-{density}"
+        files[folder / "ic_launcher.png"] = tile_icon(mark, legacy, "square")
+        files[folder / "ic_launcher_round.png"] = tile_icon(mark, legacy, "round")
+        adaptive = round(ADAPTIVE_DP * factor)
+        files[folder / "ic_launcher_foreground.png"] = mark_on_transparent(
+            mark, adaptive, adaptive_per_unit * factor, DAY
+        )
+        files[folder / "ic_launcher_monochrome.png"] = mark_on_transparent(
+            mark, adaptive, adaptive_per_unit * factor, None, mono=(0, 0, 0)
+        )
+        launch = round(LAUNCH_POINTS * factor)
+        files[ANDROID / f"drawable-{density}" / "launch_mark.png"] = mark_on_transparent(
+            mark, launch, launch_per_unit * factor, DAY
+        )
+        files[ANDROID / f"drawable-night-{density}" / "launch_mark.png"] = mark_on_transparent(
+            mark, launch, launch_per_unit * factor, EVENING
+        )
+    return files
+
+
 def photos_assets(root: Path) -> dict[Path, Image | bytes]:
     """Every generated Photos file by path from the repository root."""
     mark = read_mark(root / PHOTOS_SOURCE)
-    return {**ios_assets(mark)}
+    return {**ios_assets(mark), **android_assets(mark)}
 
 
 # --- Review sheets -----------------------------------------------------------------------------
@@ -303,13 +359,7 @@ def monochrome_sheet(mark: Mark) -> Image:
 
 
 def _circle(canvas: Canvas, cx: float, cy: float, radius: float, color: Color) -> None:
-    import math
-
-    ring = [
-        (cx + radius * math.cos(2 * math.pi * k / 192), cy + radius * math.sin(2 * math.pi * k / 192))
-        for k in range(192)
-    ]
-    canvas.paint((ring,), color, 1.0, 0.0, 0.0)
+    canvas.paint((_circle_points(cx, cy, radius),), color, 1.0, 0.0, 0.0)
 
 
 def appearances_sheet(mark: Mark) -> Image:
