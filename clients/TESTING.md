@@ -252,7 +252,9 @@ The widget tests cover the shell with a fake server (`clients/apps/general/test/
 - [ ] **Send copy from Hub (25.8c)** — on Android and iOS, open a photo and cancel Send copy before confirming. Check no original was fetched. Confirm and dismiss the system sheet, then share a synthetic JPEG with Remove metadata enabled. Check the recipient gets one file without location data and Hub never requests photo library access.
 - [ ] **Photos app** — the standalone Photos app's library, preview, Send copy and Save to device behave as before.
 
-## General private-use link (iOS, mobile-apps 26.1d)
+## General private-use link (iOS, mobile-apps 26.1d and 26.1n)
+
+- [ ] **App shortcut** — encode the Photos address from Modules as shown in the guide. Run the shortcut from a cold start and from Settings. Check that Photos opens both times. Repeat with a browser app and check that Safari waits for confirmation.
 
 The widget tests cover the shell with a fake server (`clients/apps/general/test/scheme_link_test.dart`, with `link_intakes_test.dart` for the app root), `private_link_test.dart` covers the one strict reader that Android's review uses too, and `ios/RunnerTests/PrivateLinkTests.swift` covers the inbox; the Runner's `SceneDelegate` and `Info.plist` are only type-checked. These need a real iPhone, a server with the Files bundle and the example from `docs/general-links.md`:
 

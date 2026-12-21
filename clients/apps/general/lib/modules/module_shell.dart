@@ -602,6 +602,12 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
         message = await _openUniversalLink(links, link, current);
       } else if (web == null) {
         message = privateLinkRefusedMessage;
+      } else if (_appForAddress(web) case final module?) {
+        if (current() && _selectTab(module)) {
+          _closeModules();
+        } else {
+          message = 'That app has no tab in Hub. Check Settings → Modules.';
+        }
       } else if (widget.loadHostPage == null) {
         message = filesLinkMessage(
           FilesLinkRefusal.filesUnsupported,
