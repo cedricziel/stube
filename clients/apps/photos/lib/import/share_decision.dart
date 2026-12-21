@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/scheduler.dart';
 import 'package:flutter/widgets.dart';
 
 import 'album_guard.dart' show AlbumList;
@@ -148,6 +149,35 @@ final class ShareDecision extends ChangeNotifier {
     _problem = problem;
     _submission = taken ?? _submission;
     notifyListeners();
+  }
+
+  bool _disposed = false;
+  bool _heardAfterFrame = false;
+
+  // The state is always the truth at once, so no Add can run on a stale one; only the telling
+  // waits. A session can end inside a build (the app's root asks for its import while it builds),
+  // and a listener (the sheet's builder, the route's host) must not mark a widget dirty or touch
+  // a route there: they hear it after the frame, once.
+  @override
+  void notifyListeners() {
+    if (_disposed) return;
+    final scheduler = SchedulerBinding.instance;
+    if (scheduler.schedulerPhase != SchedulerPhase.persistentCallbacks) {
+      super.notifyListeners();
+      return;
+    }
+    if (_heardAfterFrame) return;
+    _heardAfterFrame = true;
+    scheduler.addPostFrameCallback((_) {
+      _heardAfterFrame = false;
+      if (!_disposed) super.notifyListeners();
+    });
+  }
+
+  @override
+  void dispose() {
+    _disposed = true;
+    super.dispose();
   }
 
   /// The person pressed Add with [confirmation].

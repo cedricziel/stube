@@ -1206,6 +1206,86 @@ void main() {
       );
     });
 
+    group('a session that ends while the app is building', () {
+      // The app's root asks for its import as it builds; the binding being gone ends it there.
+      Future<void> endInBuild(WidgetTester tester) async {
+        bindingGone = true;
+        tester
+            .element(find.byType(AppRoot, skipOffstage: false))
+            .markNeedsBuild();
+        await tester.pump();
+      }
+
+      testWidgets('closes the sheet after the frame with no framework error', (
+        tester,
+      ) async {
+        await arrange(tester);
+        await start(tester, armed: setup());
+        await openSheet(tester);
+
+        await endInBuild(tester);
+        expect(tester.takeException(), isNull);
+        await until(
+          tester,
+          () => confirm.evaluate().isEmpty,
+          'the sheet to close',
+        );
+        await elapse(tester);
+
+        expect(tester.takeException(), isNull);
+        expect(sent(), isEmpty);
+        expect(find.byType(ImportQueueScreen), findsNothing);
+      });
+
+      testWidgets('closes it although the copies cannot be deleted', (
+        tester,
+      ) async {
+        await arrange(tester);
+        await start(tester, armed: setup());
+        await openSheet(tester);
+        await blockDiscard(tester);
+
+        await endInBuild(tester);
+        expect(tester.takeException(), isNull);
+        await until(
+          tester,
+          () => confirm.evaluate().isEmpty,
+          'the sheet to close',
+        );
+        await elapse(tester);
+
+        expect(tester.takeException(), isNull);
+        expect(find.textContaining("Couldn't remove"), findsNothing);
+        expect(sent(), isEmpty);
+      });
+
+      testWidgets('removes its own covered route and never the one on top', (
+        tester,
+      ) async {
+        await arrange(tester);
+        await start(tester, armed: setup());
+        await openSheet(tester);
+        Navigator.of(tester.element(confirm)).push<void>(
+          MaterialPageRoute<void>(
+            settings: const RouteSettings(name: 'test.unrelated'),
+            builder: (_) => const Scaffold(body: Text('UNRELATED')),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        await endInBuild(tester);
+        await elapse(tester);
+        await tester.pumpAndSettle();
+
+        expect(tester.takeException(), isNull);
+        expect(find.text('UNRELATED'), findsOneWidget);
+        Navigator.of(tester.element(find.text('UNRELATED'))).pop();
+        await tester.pumpAndSettle();
+        expect(find.text('UNRELATED'), findsNothing);
+        expect(confirm, findsNothing);
+      });
+    });
+
     group('items past the cap', () {
       testWidgets('are counted on the sheet before Add', (tester) async {
         await arrange(tester);

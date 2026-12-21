@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/scheduler.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'album_guard.dart' show AlbumList;
@@ -184,14 +185,13 @@ class _ShareConfirmationHost extends StatefulWidget {
 
 class _ShareConfirmationHostState extends State<_ShareConfirmationHost> {
   bool _closed = false;
+  bool _closing = false;
 
   @override
   void initState() {
     super.initState();
     widget.decision.addListener(_changed);
-    if (_resultOf(widget.decision) != null) {
-      WidgetsBinding.instance.addPostFrameCallback((_) => _changed());
-    }
+    if (_resultOf(widget.decision) != null) _changed();
   }
 
   @override
@@ -200,7 +200,26 @@ class _ShareConfirmationHostState extends State<_ShareConfirmationHost> {
     super.dispose();
   }
 
+  // Only schedules: the decision may end while a build is running (the app's root ends a session
+  // as it builds), and a route is never popped or removed from inside a build. The close runs
+  // after the frame, and a frame is asked for in case nothing else does.
   void _changed() {
+    if (_closed || _closing || !mounted) return;
+    if (_resultOf(widget.decision) == null) return;
+    _closing = true;
+    final scheduler = WidgetsBinding.instance;
+    if (scheduler.schedulerPhase == SchedulerPhase.postFrameCallbacks) {
+      _close();
+      return;
+    }
+    scheduler
+      ..addPostFrameCallback((_) => _close())
+      ..ensureVisualUpdate();
+  }
+
+  // Looks at everything again: the host, the route and the decision may all have changed since.
+  // Only this host's own route is closed, never one that merely is on top.
+  void _close() {
     if (_closed || !mounted) return;
     final result = _resultOf(widget.decision);
     if (result == null) return;
