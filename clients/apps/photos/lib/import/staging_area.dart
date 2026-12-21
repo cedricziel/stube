@@ -1053,6 +1053,31 @@ final class StagingArea {
     return (deleted: deleted, failed: failed);
   }
 
+  /// Whether anything is staged for this account in ANY epoch: a directory of the account (the
+  /// epoch-0 folder or any `-e<n>`) that holds at least one entry. Only reads; it follows no
+  /// link. A folder it cannot look into counts as holding something (it fails closed), and a
+  /// link or a file where the server or account folder should be throws [StagingUnsafePath].
+  Future<bool> hasAnyStaged() async {
+    _requireSafeDirectories();
+    if (FileSystemEntity.typeSync(_server.path, followLinks: false) !=
+        FileSystemEntityType.directory) {
+      return false;
+    }
+    final key = _key(scope.account);
+    final name = RegExp('^${RegExp.escape(key)}(?:-e[0-9]+)?\$');
+    try {
+      for (final entry in await _server.list(followLinks: false).toList()) {
+        final segment = entry.uri.pathSegments.where((s) => s.isNotEmpty).last;
+        if (!name.hasMatch(segment)) continue;
+        if (entry is! Directory) return true;
+        if (await entry.list(followLinks: false).isEmpty == false) return true;
+      }
+    } on FileSystemException {
+      return true;
+    }
+    return false;
+  }
+
   // The account's directories of epochs before [epoch], as the server
   // directory holds them (`<account-key>` for epoch 0, `<account-key>-e<n>`).
   Future<List<FileSystemEntity>> _olderDirectories() async {

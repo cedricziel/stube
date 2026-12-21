@@ -12,12 +12,12 @@ import 'import_queue.dart';
 /// **Existing-only.** The entry is looked at without following links and opened with SQLite's
 /// read-write flag but without the create flag, so an absent path is null and nothing appears
 /// (no file, folder, journal or `-wal`); a file that vanishes between the look and the open is
-/// null too. A file with no schema yet (user version 0), or a schema with no pinned scope, is
-/// null as well and is closed untouched: there is no queue to fence, and none is made. A newer
+/// null too. A file with no schema yet (user version 0) is null as well and is closed
+/// untouched: there is no queue in it to fence, and none is made. A newer
 /// schema is [ImportSchemaTooNew], an older one [ImportReadFailed] (it is never migrated), and
 /// an entry that is not a plain file, or a database that cannot be opened, is
 /// [ImportReadFailed]; those leave the file as it was, so the caller can say the cleanup is
-/// owed. A file pinned to another account is [ImportScopeMismatch], found by a read BEFORE
+/// owed. A schema with no pinned scope is [ImportReadFailed] (`Unpinned`), and a file pinned to another account is [ImportScopeMismatch], found by a read BEFORE
 /// [ImportQueue.open] is called: `ImportQueue.open` pins the scope (an `INSERT OR IGNORE`, a
 /// write) and only then checks it, so it is never handed a file this has not shown to be this
 /// account's.
@@ -60,13 +60,10 @@ Future<ImportQueue?> openExistingImportQueueForSignOut(
       throw const ImportReadFailed(causeType: 'SchemaVersion');
     }
     // The scope is validated BEFORE `ImportQueue.open`, which pins one (a write) and checks it
-    // after: a file with no scope row holds no queue of anyone (null, untouched), and one that
-    // is pinned to another account is refused without a single write.
+    // after. A file with a schema but no pinned scope is refused untouched (never claimed):
+    // what it is cannot be proven, so the caller keeps everything and stays blocked.
     final pinned = _pinnedScope(raw);
-    if (pinned == null) {
-      raw.close();
-      return null;
-    }
+    if (pinned == null) throw const ImportReadFailed(causeType: 'Unpinned');
     if (pinned != scope) throw const ImportScopeMismatch();
     return await ImportQueue.open(NativeDatabase.opened(raw), scope);
   } on Object {

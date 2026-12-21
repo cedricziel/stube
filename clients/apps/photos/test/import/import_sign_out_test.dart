@@ -450,43 +450,39 @@ void main() {
       },
     );
 
-    test(
-      'an unpinned file is not claimed: bytes, mtime and rows identical',
-      () async {
-        await seed(durable, scope);
-        sqlite3.open(fileOf(durable).path)
-          ..execute('DELETE FROM import_scope')
-          ..close();
-        final bytes = fileOf(durable).readAsBytesSync();
-        final modified = fileOf(durable).lastModifiedSync();
-        final listing = everything(fileOf(durable).parent)
-          ..removeWhere((p) => p.contains('/staging'));
+    test('an unpinned file stays unreadable: nothing is claimed, deleted or cleared', () async {
+      await seed(durable, scope);
+      sqlite3.open(fileOf(durable).path)
+        ..execute('DELETE FROM import_scope')
+        ..close();
+      final bytes = fileOf(durable).readAsBytesSync();
+      final modified = fileOf(durable).lastModifiedSync();
+      final staged = files(Directory('${durable.path}/import/staging'));
+      final listing = everything(fileOf(durable).parent)
+        ..removeWhere((p) => p.contains('/sign-out.intent'));
 
-        final result = await signOutOf(durable, scope).run();
+      final result = await signOutOf(durable, scope).run();
 
-        expect(result.state, ImportSignOutState.absent);
-        expect(fileOf(durable).readAsBytesSync(), bytes);
-        expect(fileOf(durable).lastModifiedSync(), modified);
-        final check = sqlite3.open(
-          fileOf(durable).path,
-          mode: OpenMode.readOnly,
-        );
-        expect(
-          check.select('SELECT count(*) AS n FROM import_scope').single['n'],
-          0,
-          reason: 'no scope row was inserted',
-        );
-        check.close();
-        // No sidecar appeared (-wal, -shm, -journal) and the intent is gone.
-        expect(
-          everything(fileOf(durable).parent)
-            ..removeWhere((p) => p.contains('/staging')),
-          listing,
-        );
-        expect(importSignOutPending(durable), isFalse);
-        expect(files(Directory('${durable.path}/import/staging')), isEmpty);
-      },
-    );
+      expect(result.state, ImportSignOutState.unreadable);
+      expect(fileOf(durable).readAsBytesSync(), bytes);
+      expect(fileOf(durable).lastModifiedSync(), modified);
+      final check = sqlite3.open(fileOf(durable).path, mode: OpenMode.readOnly);
+      expect(
+        check.select('SELECT count(*) AS n FROM import_scope').single['n'],
+        0,
+        reason: 'no scope row was inserted',
+      );
+      check.close();
+      expect(
+        everything(fileOf(durable).parent)
+          ..removeWhere((p) => p.contains('/sign-out.intent')),
+        listing,
+        reason: 'no sidecar appeared',
+      );
+      // Bytes kept, intent kept: the account stays blocked.
+      expect(files(Directory('${durable.path}/import/staging')), staged);
+      expect(importSignOutPending(durable), isTrue);
+    });
 
     test('the file of another account keeps its mtime too', () async {
       await seed(durable, otherAccount);
@@ -504,16 +500,82 @@ void main() {
       );
     });
 
-    test('no queue file, but staged leftovers: swept, intent cleared, nothing made', () async {
+    test('no queue file, staged bytes, epoch unknown: bytes and intent kept, blocked', () async {
       await seed(durable, scope);
       fileOf(durable).deleteSync();
+      final staged = files(Directory('${durable.path}/import/staging'));
 
       final result = await signOutOf(durable, scope).run();
 
-      expect(result.state, ImportSignOutState.absent);
-      expect(fileOf(durable).existsSync(), isFalse);
+      expect(result.state, ImportSignOutState.owed);
+      expect(fileOf(durable).existsSync(), isFalse, reason: 'no queue is made');
+      expect(files(Directory('${durable.path}/import/staging')), staged);
+      expect(importSignOutPending(durable), isTrue);
+      // Asking again changes nothing: the account stays blocked.
+      expect(
+        (await signOutOf(durable, scope).finishOwed()).state,
+        ImportSignOutState.owed,
+      );
+      expect(files(Directory('${durable.path}/import/staging')), staged);
+    });
+
+    test(
+      'no queue file and no staged data: clean, intent cleared, nothing made',
+      () async {
+        Directory('${durable.path}/import/staging').createSync(recursive: true);
+        final before = everything(root);
+
+        final result = await signOutOf(durable, scope).run();
+
+        expect(result.state, ImportSignOutState.absent);
+        expect(importSignOutPending(durable), isFalse);
+        expect(everything(root), before);
+        expect(fileOf(durable).existsSync(), isFalse);
+      },
+    );
+
+    test(
+      'a known epoch deletes that epoch and older, never a newer one',
+      () async {
+        final epoch = await seed(durable, scope);
+        fileOf(durable).deleteSync();
+        final newer = areaOf(durable, scope, epoch + 1);
+        await staging.stage(newer, 'newer', ['n-file']);
+        final survivors = files(newer.accountDirectory);
+        File(importSignOutIntentFor(durable).path)
+            .writeAsStringSync('{"version":1,"epoch":$epoch}');
+
+        final result = await signOutOf(durable, scope).finishOwed();
+
+        expect(result.state, ImportSignOutState.absent);
+        expect(files(areaOf(durable, scope, epoch).accountDirectory), isEmpty);
+        expect(files(newer.accountDirectory), survivors);
+        expect(importSignOutPending(durable), isFalse);
+      },
+    );
+
+    test('a file with no schema and staged bytes: kept and blocked; with none: clean', () async {
+      final epoch = await seed(durable, scope);
+      fileOf(durable).deleteSync();
+      fileOf(durable).writeAsBytesSync(const []);
+      final staged = files(Directory('${durable.path}/import/staging'));
+
+      final owed = await signOutOf(durable, scope).run();
+
+      expect(owed.state, ImportSignOutState.owed);
+      expect(files(Directory('${durable.path}/import/staging')), staged);
+      expect(importSignOutPending(durable), isTrue);
+      expect(fileOf(durable).lengthSync(), 0);
+
+      // The same file with nothing staged is no queue and nothing is owed.
+      Directory('${durable.path}/import/staging').deleteSync(recursive: true);
+      Directory('${durable.path}/import/staging').createSync();
+      File(importSignOutIntentFor(durable).path).deleteSync();
+      final clean = await signOutOf(durable, scope).run();
+      expect(clean.state, ImportSignOutState.absent);
       expect(importSignOutPending(durable), isFalse);
-      expect(files(Directory('${durable.path}/import/staging')), isEmpty);
+      expect(fileOf(durable).lengthSync(), 0);
+      expect(epoch, 0);
     });
 
     test('no import folder at all: no intent and nothing made', () async {

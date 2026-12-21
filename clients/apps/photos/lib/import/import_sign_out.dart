@@ -157,16 +157,25 @@ final class ImportSignOut {
     }
   }
 
-  // No queue to fence (no file, or one nothing was ever pinned in). With an intent, what the
-  // account staged is swept (no queue exists and none can be made while the intent stands, so
-  // all of it is dead) and the intent goes only when that is clean.
+  // No queue to fence (no file, or a file with no schema in it). What may be deleted then
+  // depends on whether the generation is known:
+  //  * the intent noted an epoch: that epoch and older are deleted, never a newer one;
+  //  * no epoch is known: nothing is deleted. With staged data present the account stays
+  //    blocked (the intent and the bytes are kept, owed); with none there is nothing to clean
+  //    and the intent goes, without a queue being made.
   Future<ImportSignOutResult> _noQueue(SignOutIntent? intent) async {
     if (intent == null) {
       return const ImportSignOutResult(ImportSignOutState.absent);
     }
     try {
-      final swept = await _area(1 << 30).deleteAll();
-      if (swept.failed == 0 && await clearSignOutIntent(durable)) {
+      final known = intent.epoch;
+      if (known != null) {
+        final swept = await _area(known).deleteAll();
+        if (swept.failed == 0 && await clearSignOutIntent(durable)) {
+          return const ImportSignOutResult(ImportSignOutState.absent);
+        }
+      } else if (!await _area(0).hasAnyStaged() &&
+          await clearSignOutIntent(durable)) {
         return const ImportSignOutResult(ImportSignOutState.absent);
       }
     } on Object {
