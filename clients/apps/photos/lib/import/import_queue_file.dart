@@ -14,6 +14,9 @@ const importQueueFolderName = 'import';
 /// The import queue's file name inside [importQueueFolderName].
 const importQueueFileName = 'queue.sqlite';
 
+/// The staging folder inside [importQueueFolderName]: `<durable>/import/staging`.
+const importStagingFolderName = 'staging';
+
 /// The import queue file of the account whose durable folder is [durable]:
 /// `<durable>/import/queue.sqlite`, the one place the app and its tests look for it.
 File importQueueFileFor(Directory durable) =>
@@ -88,6 +91,61 @@ Future<ImportQueue?> openExistingImportQueue(
       throw const ImportReadFailed(causeType: 'SchemaVersion');
     }
     return await ImportQueue.openViewing(NativeDatabase.opened(raw), scope);
+  } on Object {
+    try {
+      raw.close();
+    } on Object {
+      // The original failure is the one to report.
+    }
+    rethrow;
+  }
+}
+
+/// Opens the import queue that already exists at [file] for [scope] to WRITE: the handle a
+/// sign-out fences and tears down through. It never makes a queue.
+///
+/// **Existing-only.** The entry is looked at without following links and opened with SQLite's
+/// read-write flag but without the create flag, so an absent path is null and nothing appears
+/// (no file, folder, journal or `-wal`); a file that vanishes between the look and the open is
+/// null too. A file with no schema yet (user version 0: empty, or one nothing ever pinned) is
+/// null as well and is closed untouched: there is no queue to fence, and none is made. A newer
+/// schema is [ImportSchemaTooNew], and an entry that is not a plain file, or a database that
+/// cannot be opened, is [ImportReadFailed]; those leave the file as it was, so the caller can
+/// say the cleanup is owed. A file of another account is [ImportScopeMismatch] (from
+/// [ImportQueue.open], which pins nothing new on a pinned file).
+Future<ImportQueue?> openExistingImportQueueForSignOut(
+  File file,
+  AccountScope scope,
+) async {
+  switch (await FileSystemEntity.type(file.path, followLinks: false)) {
+    case FileSystemEntityType.notFound:
+      return null;
+    case FileSystemEntityType.file:
+      break;
+    default:
+      throw const ImportReadFailed(causeType: 'NotRegularFile');
+  }
+  final Database raw;
+  try {
+    raw = sqlite3.open(file.path, mode: OpenMode.readWrite);
+  } on SqliteException {
+    if (await FileSystemEntity.type(file.path, followLinks: false) ==
+        FileSystemEntityType.notFound) {
+      return null;
+    }
+    throw const ImportReadFailed(causeType: 'SqliteException');
+  }
+  try {
+    raw.execute('PRAGMA busy_timeout = 2000');
+    final version = _version(raw);
+    if (version == 0) {
+      raw.close();
+      return null;
+    }
+    if (version > importSchemaVersion) {
+      throw ImportSchemaTooNew(found: version, supported: importSchemaVersion);
+    }
+    return await ImportQueue.open(NativeDatabase.opened(raw), scope);
   } on Object {
     try {
       raw.close();

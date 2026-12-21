@@ -223,7 +223,7 @@ final class ImportSession {
         return null;
       }
       final area = StagingArea(
-        root: Directory('${folder.path}/staging'),
+        root: Directory('${folder.path}/$importStagingFolderName'),
         scope: scope,
         epoch: queue.epoch,
         bounds: _bounds,

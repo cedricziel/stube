@@ -35,6 +35,7 @@ class StubeApp extends StatefulWidget {
     this.secrets,
     this.lockTimeout,
     this.createSessions,
+    this.createSessionsWithHooks,
     this.browser,
     this.debugServers,
     this.selectionLog,
@@ -68,6 +69,10 @@ class StubeApp extends StatefulWidget {
 
   /// Builds the account sessions over a granted folder; a test passes one that records calls.
   final AccountSessions Function(Directory base)? createSessions;
+
+  /// Like [createSessions], handed the app's sign-out hooks; a test builds its sessions with them.
+  final AccountSessions Function(Directory base, AccountSignOutHooks hooks)?
+  createSessionsWithHooks;
 
   /// Opens the server's sign-in page; the platform's authentication browser when null.
   final BrowserAuthenticator? browser;
@@ -162,6 +167,7 @@ class _StubeAppState extends State<StubeApp> {
         secrets: _secrets,
         lockTimeout: widget.lockTimeout,
         createSessions: widget.createSessions,
+        createSessionsWithHooks: widget.createSessionsWithHooks,
         browser: widget.browser ?? defaultPhotosBrowserAuthenticator(),
         debugServers: widget.debugServers,
         selectionLog: widget.selectionLog,
