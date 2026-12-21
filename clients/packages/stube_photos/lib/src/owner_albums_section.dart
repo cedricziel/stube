@@ -676,7 +676,10 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection> {
     final query = _filter.text.trim().toLowerCase();
     final matches = _albums
         .where(
-          (album) => query.isEmpty || album.title.toLowerCase().contains(query),
+          (album) =>
+              query.isEmpty ||
+              album.title.toLowerCase().contains(query) ||
+              album.description.toLowerCase().contains(query),
         )
         .toList();
     if (_sortByName) {

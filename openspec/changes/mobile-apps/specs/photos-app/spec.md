@@ -200,10 +200,10 @@ The app SHALL list albums, create, rename and delete albums, and add and remove 
 - **THEN** the app shows matching loaded albums in ascending case-insensitive title order, including further pages as they arrive, without changing cursors or sending a sort request
 - **AND** Restore server order reveals the original page order with the current filter. Actions still target the displayed album. Denied access clears the sort choice with the list.
 
-#### Scenario: Filter loaded albums by name
+#### Scenario: Filter loaded albums by name or description
 
-- **WHEN** a member types part of a name in Filter loaded albums in the Albums list or Add to album picker
-- **THEN** the app filters loaded titles locally without regard to case or surrounding whitespace and keeps Load more albums available when there is another page
+- **WHEN** a member types part of a name or description in Filter loaded albums in the Albums list or Add to album picker
+- **THEN** the app filters loaded titles and descriptions locally without regard to case or surrounding whitespace and keeps Load more albums available when there is another page
 - **AND** newly loaded pages use the same filter, clearing it reveals all loaded albums and a denied refresh clears the filter with the list
 
 #### Scenario: Clear an album filter from the keyboard

@@ -1813,9 +1813,44 @@ void main() {
     expect(server.count('/api/photos/v1/albums/$winterAlbumUuid/assets'), 0);
   });
 
-  testWidgets('album_description_clears_after_denial', (tester) async {
+  testWidgets('album_description_filter_targets_id', (tester) async {
+    server.secondAlbum = true;
+    server.secondAlbumTitle = 'Hillside';
+    server.albumDescription = 'Summer hike';
+    await pickAlbum(tester, expectedRows: 2);
+    final requests = server.requests.length;
+    await tester.enterText(find.byType(TextField), '  HiKe  ');
+    await idle(tester);
+    expect(find.text('Hillside'), findsOneWidget);
+    expect(server.requests, hasLength(requests));
+    await tester.tap(find.text('Add'));
+    await idle(tester);
+    expect(server.count('/api/photos/v1/albums/$albumUuid/assets'), 1);
+    expect(server.count('/api/photos/v1/albums/$winterAlbumUuid/assets'), 0);
+  });
+
+  testWidgets('album_description_match_keeps_new_name_blank', (tester) async {
+    server.secondAlbum = true;
     server.albumDescription = 'Summer hike';
     await openAlbums(tester);
+    await tester.enterText(find.byType(TextField), 'hike');
+    await idle(tester);
+    await tester.tap(find.text('New album'));
+    await idle(tester);
+    expect(
+      tester.widget<EditableText>(find.byType(EditableText)).controller.text,
+      isEmpty,
+    );
+    expect(server.creates, isEmpty);
+  });
+
+  testWidgets('album_description_clears_after_denial', (tester) async {
+    server.secondAlbum = true;
+    server.albumDescription = 'Summer hike';
+    await openAlbums(tester);
+    await tester.enterText(find.byType(TextField), 'hike');
+    await idle(tester);
+    expect(find.text('Winter'), findsNothing);
     expect(find.textContaining('Summer hike'), findsOneWidget);
     server.denyAlbums = true;
     await tester.tap(find.byTooltip('Refresh albums'));
