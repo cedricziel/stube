@@ -2245,6 +2245,63 @@ void main() {
     expect(find.textContaining('Hike'), findsOneWidget);
   });
 
+  Future<void> viewHillside(WidgetTester tester) async {
+    await openAlbums(tester);
+    await tester.tap(find.text('Hillside'));
+    await idle(tester);
+    expect(find.text('Back to Albums'), findsOneWidget);
+  }
+
+  testWidgets('edit_open_album_uses_fresh_revision', (tester) async {
+    await viewHillside(tester);
+    server.albumDescription = 'Updated elsewhere';
+    server.revision = 8;
+    await tester.tap(find.byTooltip('Edit album Hillside'));
+    await idle(tester);
+    expect(find.text('Updated elsewhere'), findsOneWidget);
+    await tester.enterText(
+      find.widgetWithText(TextField, 'Album name'),
+      'Trail',
+    );
+    await tester.pump();
+    await tester.tap(find.text('Save'));
+    await idle(tester);
+    expect(server.patches.single.body, {'title': 'Trail'});
+    expect(server.patches.single.match, '"8"');
+    expect(find.text('Trail'), findsOneWidget);
+    expect(find.text('Back to Albums'), findsNothing);
+  });
+
+  testWidgets('cancel_open_album_edit', (tester) async {
+    await viewHillside(tester);
+    await tester.tap(find.byTooltip('Edit album Hillside'));
+    await idle(tester);
+    await tester.tap(find.text('Cancel'));
+    await idle(tester);
+    expect(find.text('Back to Albums'), findsOneWidget);
+    expect(find.byType(StubeMediaTile), findsOneWidget);
+    expect(server.patches, isEmpty);
+  });
+
+  testWidgets('denied_album_drops_edit_action', (tester) async {
+    await viewHillside(tester);
+    final edit = find.byTooltip('Edit album Hillside');
+    final stale = tester
+        .widget<IconButton>(
+          find.ancestor(of: edit, matching: find.byType(IconButton)),
+        )
+        .onPressed!;
+    server.denyAlbumContents = true;
+    await tester.tap(find.byTooltip('Refresh album contents'));
+    await idle(tester);
+    expect(edit, findsNothing);
+    final requests = server.requests.length;
+    stale();
+    await idle(tester);
+    expect(server.requests, hasLength(requests));
+    expect(find.text('Edit album'), findsNothing);
+  });
+
   testWidgets('rename_owned_album_uses_current_revision', (tester) async {
     await editAlbum(tester);
     await tester.tap(find.text('Save'));

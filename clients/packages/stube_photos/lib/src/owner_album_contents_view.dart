@@ -7,7 +7,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:stube_core/stube_core.dart';
 import 'package:stube_ui/stube_ui.dart';
 
-/// A session-scoped, read-only view of one owner's album contents.
+/// A session-scoped view of one owner's album contents.
 class OwnerAlbumContentsView extends StatefulWidget {
   /// Creates the contents view for a deliberately selected owner album.
   const OwnerAlbumContentsView({
@@ -19,6 +19,7 @@ class OwnerAlbumContentsView extends StatefulWidget {
     required this.retryDeadline,
     required this.onRetryAfter,
     required this.onBack,
+    this.onEdit,
     this.focusBackOnOpen = false,
     this.onMembershipChanged,
     this.now,
@@ -48,6 +49,9 @@ class OwnerAlbumContentsView extends StatefulWidget {
 
   /// Returns to the owner list.
   final VoidCallback onBack;
+
+  /// Opens the owner list's revision-checked editor.
+  final VoidCallback? onEdit;
 
   /// Carry keyboard focus from the album list into its contents.
   final bool focusBackOnOpen;
@@ -1029,7 +1033,18 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
     );
   }
 
+  bool get _canEdit =>
+      widget.album.role == 'owner' &&
+      _hasLoadedContents &&
+      !_accessLost &&
+      !_loading &&
+      !_removing &&
+      _error == null &&
+      _remaining == null &&
+      _previewAsset == null;
+
   Widget _buildContents(BuildContext context) {
+    final generation = _generation;
     final description = widget.album.description.trim();
     final error = _error;
     final visibleAssets = _assets
@@ -1048,19 +1063,31 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
               icon: const Icon(Icons.arrow_back),
               label: const Text('Back to Albums', softWrap: true),
             ),
-            Align(
-              alignment: AlignmentDirectional.centerEnd,
-              child: IconButton(
-                tooltip: 'Refresh album contents',
-                onPressed:
-                    _loading ||
-                        _remaining != null ||
-                        _failedCursor != null ||
-                        _failedFirstPage
-                    ? null
-                    : () => unawaited(_loadPage()),
-                icon: const Icon(Icons.refresh),
-              ),
+            Wrap(
+              alignment: WrapAlignment.end,
+              children: [
+                if (_canEdit && widget.onEdit != null)
+                  IconButton(
+                    tooltip: 'Edit album ${widget.album.title}',
+                    icon: const Icon(Icons.edit_outlined),
+                    onPressed: () {
+                      if (_current(generation) && _canEdit) {
+                        widget.onEdit?.call();
+                      }
+                    },
+                  ),
+                IconButton(
+                  tooltip: 'Refresh album contents',
+                  onPressed:
+                      _loading ||
+                          _remaining != null ||
+                          _failedCursor != null ||
+                          _failedFirstPage
+                      ? null
+                      : () => unawaited(_loadPage()),
+                  icon: const Icon(Icons.refresh),
+                ),
+              ],
             ),
           ],
         ),

@@ -366,6 +366,7 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection> {
         : null;
     if (opener != null) _sectionFocus.requestFocus();
     _renameId = _editing;
+    if (_needsRefresh) _openAlbum = null;
     setState(() {
       _creating = false;
       _createdId = null;
@@ -379,7 +380,7 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection> {
       _original = null;
       _busy = false;
     });
-    _returnToList(opener);
+    if (_openAlbum == null) _returnToList(opener);
   }
 
   void _returnToList(FocusNode? opener) {
@@ -748,6 +749,7 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection> {
             FocusManager.instance.highlightMode ==
                 FocusHighlightMode.traditional,
         onBack: _returnToAlbums,
+        onEdit: _loading || _loadingMore ? null : () => _edit(openAlbum.id),
       );
     }
     final remaining = _remaining;
