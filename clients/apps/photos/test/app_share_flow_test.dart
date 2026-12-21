@@ -11,6 +11,7 @@ import 'package:drift/drift.dart' show driftRuntimeOptions;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:material_ui/material_ui.dart';
+import 'package:photos/app_root.dart' show AppRoot;
 import 'package:photos/backup/backup_enrollment.dart';
 import 'package:photos/backup/backup_policy.dart';
 import 'package:photos/import/import_composition.dart' show ImportSessionStamp;
@@ -101,6 +102,7 @@ void main() {
   Completer<void>? restoreGate;
   Completer<void>? holdOpen;
   var opening = false;
+  OpenImportQueue? openImports;
 
   AccountDirectories dirs() => AccountDirectories(phone.accounts);
 
@@ -166,6 +168,7 @@ void main() {
     ),
     importStamp: stampOf,
     shareImport: shareImport,
+    openImportQueue: openImports,
   );
 
   Future<void> mount(WidgetTester tester, {ShareImportSetup? armed}) async {
@@ -238,6 +241,7 @@ void main() {
     restoreGate = null;
     holdOpen = null;
     opening = false;
+    openImports = null;
   });
 
   // A share of [items] items arrives as the platform announces it.
@@ -823,6 +827,418 @@ void main() {
       expect(queueOf(alex).existsSync(), isFalse);
       expect(queueOf(bea).existsSync(), isFalse);
       expect(queues, isEmpty);
+    });
+  });
+
+  group('review findings of the share wiring', () {
+    Future<void> openMenu(WidgetTester tester) async {
+      await tester.tap(find.byTooltip('Account'));
+      await tester.pumpAndSettle();
+    }
+
+    final importsEntry = find.widgetWithText(TextButton, 'Imports');
+
+    Future<void> goBack(WidgetTester tester) async {
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      await elapse(tester);
+    }
+
+    Future<void> rebuild(WidgetTester tester) async {
+      tester.element(find.byType(AppRoot)).markNeedsBuild();
+      await tester.pump();
+      await elapse(tester);
+    }
+
+    Future<void> switchToBea(WidgetTester tester) async {
+      await openMenu(tester);
+      await tester.tap(find.text('Bea on $_secondServer'));
+      await until(
+        tester,
+        () => find.text('Library for Bea').evaluate().isNotEmpty,
+        'the other account to show',
+      );
+      await elapse(tester);
+    }
+
+    // Makes the deletion of the staged share fail: an entry in it that cannot be removed.
+    Future<void> blockDiscard(WidgetTester tester) async {
+      await tester.runAsync(() async {
+        final batch = stagingOf(alex)
+            .listSync(recursive: true)
+            .whereType<Directory>()
+            .firstWhere((d) => d.path.endsWith('/b1'));
+        final inner = Directory('${batch.path}/inner')..createSync();
+        File('${inner.path}/f').writeAsStringSync('x');
+        await Process.run('chmod', ['555', inner.path]);
+        addTearDown(() => Process.run('chmod', ['755', inner.path]));
+      });
+    }
+
+    Future<void> unblockDiscard(WidgetTester tester) async {
+      await tester.runAsync(() async {
+        for (final d in stagingOf(alex).listSync(recursive: true)) {
+          if (d is Directory && d.path.endsWith('/inner')) {
+            await Process.run('chmod', ['755', d.path]);
+          }
+        }
+      });
+    }
+
+    Future<void> endSession(WidgetTester tester) async {
+      bindingGone = true;
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pump();
+    }
+
+    group('Imports after the first Add (no restart)', () {
+      testWidgets(
+        'the entry appears after the first Add, with the live Cancel of the same engine',
+        (tester) async {
+          await arrange(tester);
+          await start(tester, armed: setup());
+          final release = wire.upload.hold((s) => s.method == 'PATCH');
+          await openSheet(tester, items: 1);
+          await addAndWait(tester);
+          await until(
+            tester,
+            () => wire.upload.held?.isCompleted ?? false,
+            'the upload to be held on the server',
+          );
+
+          await goBack(tester);
+          await openMenu(tester);
+          expect(importsEntry, findsOneWidget);
+          await tester.tap(importsEntry);
+          await tester.pumpAndSettle();
+          await elapse(tester);
+
+          expect(find.byType(ImportProgressRow), findsOneWidget);
+          final cancel = find.widgetWithText(TextButton, 'Cancel');
+          expect(cancel, findsOneWidget);
+          await tester.tap(cancel);
+          await until(
+            tester,
+            () => wire.deletes >= 1,
+            'the abort to reach the server',
+          );
+          release();
+          await elapse(tester);
+          expect(wire.where('POST', '/api/files/v1/files'), isEmpty);
+        },
+      );
+
+      testWidgets(
+        'an empty lookup that is still pending when the first Add lands does not hide the entry',
+        (tester) async {
+          await arrange(tester);
+          final answer = Completer<void>();
+          var lookups = 0;
+          openImports = (file, scope) async {
+            if (lookups++ == 0) {
+              // Looked at the empty phone before the share; its answer is only late.
+              await answer.future;
+              return null;
+            }
+            return openExistingImportQueue(file, scope);
+          };
+          await start(tester, armed: setup());
+          await openSheet(tester, items: 1);
+          await addAndWait(tester);
+          expect(lookups, 1, reason: 'the first lookup is still pending');
+
+          answer.complete();
+          await elapse(tester);
+          await goBack(tester);
+          await openMenu(tester);
+
+          expect(importsEntry, findsOneWidget);
+          expect(lookups, greaterThanOrEqualTo(2));
+        },
+      );
+
+      testWidgets('the menu never creates a writer', (tester) async {
+        await arrange(tester);
+        await start(tester, armed: setup());
+        await openMenu(tester);
+        await elapse(tester);
+
+        expect(importsEntry, findsNothing);
+        expect(queueOf(alex).existsSync(), isFalse);
+        expect(queues, isEmpty);
+      });
+    });
+
+    group('a held share is polled for the actual session and binding', () {
+      void hold() {
+        bridge.items = 1;
+        bridge.declared[0] = 40;
+        bridge.active = const NativeShare(shareId: 1, itemCount: 1);
+      }
+
+      testWidgets(
+        'unbound at the first poll, bound later without a resume: taken',
+        (tester) async {
+          await arrange(tester);
+          bindingGone = true;
+          hold();
+          await start(tester, armed: setup());
+          await elapse(tester);
+          expect(confirm, findsNothing);
+
+          bindingGone = false;
+          await rebuild(tester);
+
+          await until(
+            tester,
+            () => confirm.evaluate().isNotEmpty,
+            'the sheet once the binding exists',
+          );
+        },
+      );
+
+      testWidgets('another account that shows is polled for itself', (
+        tester,
+      ) async {
+        await arrange(tester);
+        await start(tester, armed: setup());
+        await elapse(tester);
+        expect(confirm, findsNothing);
+        hold();
+
+        await switchToBea(tester);
+
+        await until(
+          tester,
+          () => confirm.evaluate().isNotEmpty,
+          'the sheet for the other account',
+        );
+        expect(queueOf(bea).existsSync(), isTrue);
+        expect(queueOf(alex).existsSync(), isFalse);
+      });
+
+      int asks() => bridge.log.where((c) => c == 'activeShare').length;
+
+      testWidgets(
+        'a resume that brings a new binding polls it once, and the rebuild after it does not poll again',
+        (tester) async {
+          await arrange(tester);
+          await start(tester, armed: setup());
+          await elapse(tester);
+          expect(asks(), 1);
+
+          generation++;
+          tester.binding.handleAppLifecycleStateChanged(
+            AppLifecycleState.resumed,
+          );
+          await tester.pump();
+          await elapse(tester);
+          expect(asks(), 2, reason: 'the resume polled the new binding');
+
+          for (var i = 0; i < 3; i++) {
+            await rebuild(tester);
+          }
+
+          expect(asks(), 2, reason: 'the binding was recorded by the resume');
+        },
+      );
+
+      testWidgets('a changed account polls once for its own binding', (
+        tester,
+      ) async {
+        await arrange(tester);
+        await start(tester, armed: setup());
+        await elapse(tester);
+        expect(asks(), 1);
+
+        await switchToBea(tester);
+        for (var i = 0; i < 3; i++) {
+          await rebuild(tester);
+        }
+
+        expect(asks(), 2);
+      });
+
+      testWidgets('rebuilds of a polled session ask the platform once', (
+        tester,
+      ) async {
+        await arrange(tester);
+        await start(tester, armed: setup());
+        await elapse(tester);
+        final asked = bridge.log.where((c) => c == 'activeShare').length;
+        expect(asked, 1);
+
+        for (var i = 0; i < 4; i++) {
+          await rebuild(tester);
+        }
+
+        expect(bridge.log.where((c) => c == 'activeShare'), hasLength(asked));
+      });
+    });
+
+    group('a session that ends under an open sheet', () {
+      testWidgets(
+        'closes the sheet and frees the flow even when deleting the copies fails',
+        (tester) async {
+          await arrange(tester);
+          await start(tester, armed: setup());
+          await openSheet(tester);
+          await blockDiscard(tester);
+          final before = bridge.log.where((c) => c == 'activeShare').length;
+
+          await endSession(tester);
+          await until(
+            tester,
+            () => confirm.evaluate().isEmpty,
+            'the sheet to close',
+          );
+          await elapse(tester);
+
+          expect(sent(), isEmpty);
+          expect(
+            find.text(
+              'The account changed, so the shared items were not added.',
+            ),
+            findsOneWidget,
+          );
+          expect(find.textContaining('removed'), findsNothing);
+          // The copies that could not be deleted are still there, and nothing says otherwise.
+          expect(
+            await tester.runAsync(
+              () async =>
+                  stagingOf(alex)
+                      .listSync(recursive: true)
+                      .any((e) => e.path.endsWith('/inner/f')),
+            ),
+            isTrue,
+          );
+          // The flow is free: a share that arrives later is looked at again.
+          bindingGone = false;
+          tester.binding.handleAppLifecycleStateChanged(
+            AppLifecycleState.resumed,
+          );
+          await tester.pump();
+          await elapse(tester);
+          expect(
+            bridge.log.where((c) => c == 'activeShare').length,
+            greaterThan(before),
+          );
+        },
+      );
+
+      testWidgets(
+        'a Cancel that is deleting when the session ends is over at once, and its late result changes nothing',
+        (tester) async {
+          await arrange(tester);
+          await start(tester, armed: setup());
+          await openSheet(tester);
+          await blockDiscard(tester);
+
+          await tester.tap(dismiss);
+          await tester.pump();
+          await endSession(tester);
+          await until(
+            tester,
+            () => confirm.evaluate().isEmpty,
+            'the sheet to close',
+          );
+          await elapse(tester);
+
+          expect(confirm, findsNothing);
+          expect(find.textContaining("Couldn't remove"), findsNothing);
+          expect(sent(), isEmpty);
+        },
+      );
+
+      testWidgets('closes its own route only, never an unrelated one', (
+        tester,
+      ) async {
+        await arrange(tester);
+        await start(tester, armed: setup());
+        await openSheet(tester);
+        await blockDiscard(tester);
+        Navigator.of(tester.element(confirm)).push<void>(
+          MaterialPageRoute<void>(
+            settings: const RouteSettings(name: 'test.unrelated'),
+            builder: (_) => const Scaffold(body: Text('UNRELATED')),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(find.text('UNRELATED'), findsOneWidget);
+
+        await endSession(tester);
+        await elapse(tester);
+        await tester.pumpAndSettle();
+
+        expect(find.text('UNRELATED'), findsOneWidget);
+        // Taking the unrelated route away shows no sheet under it: the sheet's own route is gone.
+        Navigator.of(tester.element(find.text('UNRELATED'))).pop();
+        await tester.pumpAndSettle();
+        expect(find.text('UNRELATED'), findsNothing);
+        expect(confirm, findsNothing);
+      });
+
+      testWidgets(
+        'a live session keeps the normal Cancel retry after a failed deletion',
+        (tester) async {
+          await arrange(tester);
+          await start(tester, armed: setup());
+          await openSheet(tester);
+          await blockDiscard(tester);
+
+          await tester.tap(dismiss);
+          await until(
+            tester,
+            () => find.textContaining("Couldn't remove").evaluate().isNotEmpty,
+            'the problem to show',
+          );
+          expect(confirm, findsOneWidget, reason: 'the sheet stays open');
+
+          await unblockDiscard(tester);
+          await tester.tap(dismiss);
+          await until(
+            tester,
+            () => confirm.evaluate().isEmpty,
+            'the sheet to close',
+          );
+          expect(sent(), isEmpty);
+        },
+      );
+    });
+
+    group('items past the cap', () {
+      testWidgets('are counted on the sheet before Add', (tester) async {
+        await arrange(tester);
+        await start(
+          tester,
+          armed: setup(bounds: const StagingBounds(maxItems: 3)),
+        );
+
+        await openSheet(tester, items: 5);
+
+        expect(
+          find.text(
+            '2 more items are over the limit for one share and were left out.',
+          ),
+          findsOneWidget,
+        );
+        expect(confirm, findsOneWidget);
+        expect(find.textContaining('not a photo or video'), findsNothing);
+      });
+
+      testWidgets('a share within the cap shows no such notice', (
+        tester,
+      ) async {
+        await arrange(tester);
+        await start(
+          tester,
+          armed: setup(bounds: const StagingBounds(maxItems: 3)),
+        );
+
+        await openSheet(tester, items: 3);
+
+        expect(find.textContaining('over the limit'), findsNothing);
+      });
     });
   });
 

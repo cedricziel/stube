@@ -205,6 +205,9 @@ final class ShareDecision extends ChangeNotifier {
     } on Object {
       outcome = const DiscardFailed();
     }
+    // The session ended while the copies were being deleted: the share is over already and
+    // whatever the deletion answered changes nothing.
+    if (_state != DecisionState.dismissing) return DecisionOutcome.closed;
     switch (outcome) {
       case Discarded():
         _move(DecisionState.dismissed);
@@ -219,6 +222,33 @@ final class ShareDecision extends ChangeNotifier {
           ),
         );
         return DecisionOutcome.failed;
+    }
+  }
+
+  /// The session this share was staged for ended under the open sheet: the decision is over
+  /// at once, whatever it was doing, so the route closes and nothing waits for it. Open
+  /// (Add and Cancel both possible) or deleting for Cancel, it ends as [DecisionState.ended]
+  /// for [Ineligible.signedOut] even when the unconfirmed copies cannot be deleted; no claim is
+  /// made that they were. The deletion is tried once more as a courtesy when it was not already
+  /// running; the copies that stay are the session's own cleanup's to remove. An Add that is
+  /// already being confirmed is left to the engine, whose gate refuses it for an ended session
+  /// and whose answer is the true one.
+  Future<void> sessionEnded() async {
+    switch (_state) {
+      case DecisionState.added ||
+          DecisionState.dismissed ||
+          DecisionState.ended ||
+          DecisionState.confirming:
+        return;
+      case DecisionState.dismissing:
+        _end(Ineligible.signedOut, DecisionOutcome.ended);
+      case DecisionState.ready:
+        _end(Ineligible.signedOut, DecisionOutcome.ended);
+        try {
+          await _gate.discard(share);
+        } on Object {
+          // The copies stay for the session's cleanup; nothing says they were removed.
+        }
     }
   }
 
@@ -239,6 +269,7 @@ final class ShareDecision extends ChangeNotifier {
     required List<ShareItem> items,
     required bool networkAllowed,
     List<String> leftOut = const [],
+    int overCap = 0,
     ShareIdentity? initial,
     DateTime Function() now = DateTime.now,
   }) => ListenableBuilder(
@@ -248,6 +279,7 @@ final class ShareDecision extends ChangeNotifier {
       albumsFor: albumsFor,
       items: items,
       leftOut: leftOut,
+      overCap: overCap,
       networkAllowed: networkAllowed,
       initial: initial,
       busy: busy,

@@ -97,6 +97,7 @@ ModalBottomSheetRoute<ShareRouteResult> shareConfirmationRoute({
   required List<ShareItem> items,
   required bool networkAllowed,
   List<String> leftOut = const [],
+  int overCap = 0,
   ShareIdentity? initial,
   DateTime Function() now = DateTime.now,
 }) {
@@ -112,6 +113,7 @@ ModalBottomSheetRoute<ShareRouteResult> shareConfirmationRoute({
         albumsFor: albumsFor,
         items: items,
         leftOut: leftOut,
+        overCap: overCap,
         networkAllowed: networkAllowed,
         initial: initial,
         now: now,

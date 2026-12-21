@@ -157,6 +157,7 @@ class ShareConfirmationSheet extends StatefulWidget {
     required this.onConfirm,
     required this.onDismiss,
     this.leftOut = const [],
+    this.overCap = 0,
     this.busy = false,
     this.problem,
     this.initial,
@@ -175,6 +176,10 @@ class ShareConfirmationSheet extends StatefulWidget {
 
   /// The names of the shared items that are not a photo or a video.
   final List<String> leftOut;
+
+  /// How many items past the cap of one share were not staged (the first items were); zero
+  /// shows nothing. Apart from [leftOut], which names unsupported media.
+  final int overCap;
 
   /// Whether the current network may carry the upload (D10); false offers the opt-in.
   final bool networkAllowed;
@@ -430,7 +435,19 @@ class _ShareConfirmationSheetState extends State<ShareConfirmationSheet> {
         padding: EdgeInsets.all(tokens.space4),
         child: StubeMessageBlock.info(message: _leftOutText),
       ),
+    if (widget.overCap > 0)
+      Padding(
+        padding: EdgeInsets.all(tokens.space4),
+        child: StubeMessageBlock.info(message: _overCapText),
+      ),
   ];
+
+  String get _overCapText {
+    final n = widget.overCap;
+    return n == 1
+        ? '1 more item is over the limit for one share and was left out.'
+        : '$n more items are over the limit for one share and were left out.';
+  }
 
   String get _leftOutText {
     final n = widget.leftOut.length;

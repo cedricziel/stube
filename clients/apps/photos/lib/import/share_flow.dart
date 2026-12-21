@@ -103,7 +103,7 @@ final class ShareFlow {
   void sessionEnded(ImportSession ended) {
     if (!identical(_deciding, ended)) return;
     final decision = _decision;
-    if (decision != null) unawaited(decision.dismiss());
+    if (decision != null) unawaited(decision.sessionEnded());
   }
 
   /// Stops listening. A sheet that is open is dismissed.
@@ -112,7 +112,7 @@ final class ShareFlow {
     _disposed = true;
     unawaited(_events.cancel());
     final decision = _decision;
-    if (decision != null) unawaited(decision.dismiss());
+    if (decision != null) unawaited(decision.sessionEnded());
   }
 
   void _onEvent(ShareEvent event) {
@@ -299,6 +299,7 @@ final class ShareFlow {
             copied: item.size,
           ),
       ],
+      overCap: staged.result.leftOut,
       networkAllowed:
           now != null &&
           networkWait(now.network, cellularAllowed: false) == null,

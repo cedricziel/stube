@@ -287,4 +287,84 @@ void main() {
     expect(openCalls, 1);
     expect(opened, hasLength(1));
   }, timeout: _limit);
+
+  group('looking again after a share made the queue', () {
+    test(
+      'a lookup that found no file is repeated by refresh once the file exists',
+      () async {
+        final h = holder();
+        addTearDown(h.dispose);
+        await h.start();
+        expect(h.offered.value, isFalse);
+
+        await seedQueue(file, ada, batches: [('b1', 'h1')]);
+        await h.refresh();
+
+        expect(h.offered.value, isTrue);
+        expect(h.source.value!.batches, ['b1']);
+      },
+      timeout: _limit,
+    );
+
+    test('a refresh asked while the first lookup is still pending makes one more lookup after it', () async {
+      final answer = Completer<void>();
+      var calls = 0;
+      final h = ImportQueueHolder(
+        file: file,
+        scope: ada,
+        stamp: () => binding,
+        open: (f, scope) async {
+          // The first lookup has already looked at the (empty) folder and is only late.
+          if (calls++ == 0) {
+            await answer.future;
+            return null;
+          }
+          final q = await openExistingImportQueue(f, scope);
+          if (q != null) opened.add(q);
+          return q;
+        },
+      );
+      addTearDown(h.dispose);
+      final first = h.start();
+      await settleHolder();
+      expect(calls, 1);
+
+      await seedQueue(file, ada, batches: [('b1', 'h1')]);
+      final again = h.refresh();
+      final more = h.refresh();
+      answer.complete();
+      await first;
+      await again;
+      await more;
+
+      expect(h.offered.value, isTrue);
+      expect(calls, 2, reason: 'asked twice while pending: one more lookup');
+    }, timeout: _limit);
+
+    test('a refresh does not reopen what is already offered', () async {
+      await seedQueue(file, ada, batches: [('b1', 'h1')]);
+      final h = holder();
+      addTearDown(h.dispose);
+      await h.start();
+      expect(openCalls, 1);
+
+      await h.refresh();
+
+      expect(openCalls, 1);
+      expect(h.offered.value, isTrue);
+    }, timeout: _limit);
+
+    test('a refresh after dispose does nothing', () async {
+      final h = holder();
+      await h.start();
+      await h.dispose();
+      final before = openCalls;
+      await seedQueue(file, ada, batches: [('b1', 'h1')]);
+
+      await h.refresh();
+
+      expect(openCalls, before);
+      expect(opened, isEmpty);
+    }, timeout: _limit);
+  });
 }
