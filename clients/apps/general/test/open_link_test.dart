@@ -109,7 +109,9 @@ void main() {
     );
     await settle(
       tester,
-      done: () => find.byType(NavigationBar).evaluate().isNotEmpty,
+      done: () =>
+          find.byType(NavigationBar).evaluate().isNotEmpty ||
+          find.text('Modules').evaluate().isNotEmpty,
     );
   }
 
@@ -630,25 +632,43 @@ void main() {
     expect(routePushes(), hasLength(before));
   });
 
-  testWidgets('browser_only_household_has_no_link_action', (tester) async {
+  testWidgets('browser_only_household_reviews_pasted_address', (tester) async {
     server.modules[homeId] = [navModule('notes', 'Notes', icon: 'file-text')];
     await openShell(tester);
-    await tester.tap(inBar('Settings'));
-    await idle(tester);
-    expect(find.text('Modules'), findsOneWidget);
-    expect(find.text('Open a link'), findsNothing);
+    await openLinkScreen(tester);
+    expect(find.textContaining('Files'), findsNothing);
+    await paste(tester, folderLink);
+    await submit(tester);
+    expect(find.textContaining("Files isn't available here"), findsOneWidget);
+    await paste(tester, '$home/app/notes');
+    await submit(tester);
+    expect(onLinkScreen(), isFalse);
+    expect(find.text('Opens in your browser.'), findsOneWidget);
+    expect(launched, isEmpty);
+    expect(server.resolves, isEmpty);
   });
 
-  testWidgets('the_action_is_absent_when_the_app_does_not_host_files', (
+  testWidgets('shared_browser_address_without_files_waits_for_confirmation', (
     tester,
   ) async {
-    await openShell(tester, hosted: false);
-    await tester.tap(inBar('Settings'));
-    await settle(
-      tester,
-      done: () => find.text('Household').evaluate().isNotEmpty,
-    );
+    final inbox = SharedLinkInbox();
+    await openShell(tester, hosted: false, shared: inbox);
+    inbox.offer('$home/app/notes');
+    await idle(tester);
+    expect(onLinkScreen(), isTrue);
+    expect(launched, isEmpty);
+    await submit(tester);
+    expect(onLinkScreen(), isFalse);
+    expect(launched, isEmpty);
+    await tester.tap(find.text('Open in browser'));
+    await idle(tester);
+    expect(launched, [Uri.parse('$home/app/notes')]);
+    expect(server.resolves, isEmpty);
+  });
 
+  testWidgets('no_tab_has_no_link_action', (tester) async {
+    server.modules[homeId] = [];
+    await openShell(tester, hosted: false);
     expect(find.text('Modules'), findsOneWidget);
     expect(find.text('Open a link'), findsNothing);
   });

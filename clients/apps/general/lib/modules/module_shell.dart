@@ -412,10 +412,6 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
     );
   }
 
-  bool _canVisitNative(String id) =>
-      widget.nativeModules.containsKey(id) &&
-      _nativeMounts[id]?.phase != NativeMountPhase.browser;
-
   Future<bool> _openModuleInBrowser(Uri url) {
     // iOS may hand an associated app address straight back to this shell.
     widget.incomingLinks?.browsed(url.toString());
@@ -758,7 +754,7 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
 
   /// Opens the shared text on the Open a link screen, for the person to check and open. It waits
   /// for the first list of modules, and is dropped, never kept, when the account is being
-  /// changed. Native app addresses can be reviewed independently of Files.
+  /// changed. App addresses can be reviewed independently of Files.
   void _deliverShared() {
     final text = _sharedText;
     if (text == null) return;
@@ -775,9 +771,7 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
     _sharedText = null;
     if (!_hostsFiles) {
       final app = _appForAddress(text);
-      if (app == null ||
-          !_canVisitNative(app.id) ||
-          moduleDestination(app) == null) {
+      if (app == null || moduleDestination(app) == null) {
         final earlier = _linkRoute;
         if (earlier != null && earlier.isActive) {
           _linkRun++;
@@ -1133,7 +1127,9 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
     final modules = moduleDestinations(items);
     final enabled = items.where((module) => module.enabled).length;
     final hostsFiles = _hostsFiles;
-    final hasNativeTab = modules.any((m) => _canVisitNative(m.id));
+    final hasAppAddress = modules.any(
+      (m) => moduleAppUrl(widget.session.server.origin, m.id) != null,
+    );
     final settings = SignedInPage(
       session: widget.session,
       sessions: widget.sessions,
@@ -1172,7 +1168,7 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
             value: enabled == 1 ? '1 turned on' : '$enabled turned on',
             onTap: _openModules,
           ),
-          if (hostsFiles || hasNativeTab)
+          if (hostsFiles || hasAppAddress)
             StubeValueTile(
               icon: hostsFiles ? 'files' : 'grid',
               title: 'Open a link',
