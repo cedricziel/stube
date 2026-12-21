@@ -1669,6 +1669,55 @@ void main() {
     done: () => find.bySemanticsLabel('Photo preview').evaluate().isNotEmpty,
   );
 
+  testWidgets('album_favourites', (t) async {
+    final requests = <http.Request>[];
+    final client = previewClient(
+      requests: requests,
+      contents: (_) => page([
+        {...asset('one'), 'favourite': true},
+        asset('two'),
+        {...asset('sibling'), 'favourite': true},
+      ]),
+    );
+    addTearDown(client.close);
+    await startPreviewTest(t, client);
+    final count = requests.length;
+    await tapAndSettle(t, find.byTooltip('Show favourites only'));
+    expect(requests, hasLength(count));
+    expect(tileFor(_assetId('two')), findsNothing);
+    await openPreview(t);
+    await waitForStill(t);
+    expect(find.text('Photo 1 of 2 loaded'), findsOneWidget);
+    await tapAndSettle(t, find.byTooltip('Next photo'));
+    await waitForStill(t);
+    expect(find.text('Photo 2 of 2 loaded'), findsOneWidget);
+    expect(
+      requests.last.url.path,
+      contains(_assetId('sibling').split(':').last),
+    );
+    await tapAndSettle(t, find.text('Back to album contents'));
+    expect(tileFor(_assetId('two')), findsNothing);
+    await tapAndSettle(t, find.byTooltip('Show all items'));
+    expect(tileFor(_assetId('two')), findsOneWidget);
+  });
+
+  testWidgets('album_favourites_more', (t) async {
+    final client = previewClient(
+      contents: (call) => call == 1
+          ? page([asset('one')], cursor: 'more')
+          : page([
+              {...asset('two'), 'favourite': true},
+            ]),
+    );
+    addTearDown(client.close);
+    await startPreviewTest(t, client);
+    await tapAndSettle(t, find.byTooltip('Show favourites only'));
+    expect(find.text('No favourites in loaded items'), findsOneWidget);
+    await tapAndSettle(t, find.text('Load more album contents'));
+    expect(tileFor(_assetId('one')), findsNothing);
+    expect(tileFor(_assetId('two')), findsOneWidget);
+  });
+
   testWidgets('album_tile_labels', (t) async {
     final client = previewClient(
       contents: (_) => page([
@@ -1744,11 +1793,14 @@ void main() {
   testWidgets('album_preview_more_denied', (t) async {
     final client = previewClient(
       contents: (call) => call == 1
-          ? page([asset('one')], cursor: 'more')
+          ? page([
+              {...asset('one'), 'favourite': true},
+            ], cursor: 'more')
           : previewProblem('urn:stube:problem:forbidden', 'Denied', 403),
     );
     addTearDown(client.close);
     await startPreviewTest(t, client);
+    await tapAndSettle(t, find.byTooltip('Show favourites only'));
     await openPreview(t);
     await waitForStill(t);
     await tapAndSettle(t, find.text('Load more album contents'));
@@ -1757,6 +1809,7 @@ void main() {
     expect(find.text('Load more album contents'), findsNothing);
     await tapAndSettle(t, find.text('Back to album contents'));
     expect(find.bySemanticsLabel('Photo 1, 2026-01-01 00:00'), findsNothing);
+    expect(find.byTooltip('Show all items'), findsNothing);
     expect(tileFor(_assetId('one')), findsNothing);
   });
 

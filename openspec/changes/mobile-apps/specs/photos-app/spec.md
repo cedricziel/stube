@@ -451,6 +451,13 @@ The app SHALL preview one still selected from current owner album contents by fe
 - **THEN** the app clears the old preview and requests only the chosen preview in loaded server order. It skips videos and unavailable photos without wrapping or fetching another page.
 - **AND** a pending preview, denied selection, inactive session or removal confirmation cannot advance. Back keeps the original grid position and returns keyboard focus to the opening tile when still available.
 
+#### Scenario: Find favourites within an owned album
+
+- **WHEN** a person chooses Show favourites only in an open album
+- **THEN** the grid shows only loaded favourite items in album order without requesting another page, and preview positions and steps include only matching eligible photos
+- **AND** Back from preview retains the filter, Show all items restores the loaded grid, and an empty match still allows explicit paging when available
+- **AND** access denial clears the contents and filter
+
 #### Scenario: Know the position in an album preview
 
 - **WHEN** a member views a loaded still in an album
