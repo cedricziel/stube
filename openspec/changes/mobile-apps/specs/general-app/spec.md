@@ -251,7 +251,7 @@ Settings SHALL contain a "Modules" screen listing every enabled module with its 
 - **WHEN** a person filters a list of multiple enabled modules
 - **THEN** Hub SHALL match the trimmed text against the name or module id without regard to case, locally and in the existing order
 - **AND** refreshed results SHALL exclude disabled or removed apps and explain when nothing matches
-- **AND** Clear or Escape in the field SHALL restore the current enabled list without opening an app
+- **AND** Clear or Escape in the field or on a result action SHALL restore the current enabled list without opening an app. A focused result action SHALL retain focus when still available.
 
 #### Scenario: Copy an app address
 
