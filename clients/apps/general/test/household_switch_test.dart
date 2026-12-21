@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:ui' show Tristate;
 
 import 'package:flutter/semantics.dart';
+import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:general/modules/module_shell.dart';
 import 'package:general/web_session_cleanup.dart';
@@ -140,12 +141,59 @@ void main() {
     await openChooser(tester);
 
     expect(find.text('Switch household'), findsOneWidget);
+    expect(find.byType(StubeFilterField), findsNothing);
     final home = tester.getSemantics(row('Flat')).getSemanticsData();
     final cabin = tester.getSemantics(row('Cabin')).getSemanticsData();
     expect(home.flagsCollection.isSelected, Tristate.isTrue);
     expect(cabin.flagsCollection.isSelected, isNot(Tristate.isTrue));
     expect(cabin.hasAction(SemanticsAction.tap), isTrue);
     semantics.dispose();
+  });
+
+  testWidgets('filter_households_then_switch', (tester) async {
+    server.members['stube:core:household:lake'] = 'Lake';
+    await open(tester);
+    await openSettings(tester);
+    await openChooser(tester);
+    final requests = server.requests.length;
+    tester.view.viewInsets = const FakeViewPadding(bottom: 360);
+    await tester.enterText(find.byType(TextField), '  aBI ');
+    await tester.pumpAndSettle();
+    expect(row('Flat'), findsNothing);
+    expect(row('Lake'), findsNothing);
+    expect(row('Cabin'), findsOneWidget);
+    expect(tester.getBottomLeft(row('Cabin')).dy, lessThan(844 - 360));
+    expect(server.requests, hasLength(requests));
+    expect(server.exchanges, isEmpty);
+    await choose(tester, 'Cabin');
+    await settle(tester, done: () => inBar('Music').evaluate().isNotEmpty);
+    expect(server.exchanges, [cabinId]);
+  });
+
+  testWidgets('clear_household_filter_and_dismiss', (tester) async {
+    server.members['stube:core:household:lake'] = 'Lake';
+    await open(tester);
+    await openSettings(tester);
+    await openChooser(tester);
+    final field = find.byType(TextField);
+    await tester.enterText(field, 'unknown');
+    await tester.pumpAndSettle();
+    expect(find.text('No matching households'), findsOneWidget);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    expect(row('Flat'), findsOneWidget);
+    await tester.enterText(field, 'lake');
+    await tester.pump();
+    await tester.tap(find.byTooltip('Clear household filter'));
+    await tester.pumpAndSettle();
+    expect(row('Cabin'), findsOneWidget);
+    await tester.enterText(field, 'lake');
+    await tester.pump();
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    await openChooser(tester);
+    expect(row('Cabin'), findsOneWidget);
+    expect(server.exchanges, isEmpty);
   });
 
   testWidgets('choosing_the_current_household_changes_nothing', (tester) async {
@@ -256,6 +304,8 @@ void main() {
       await open(tester);
       await openSettings(tester);
       await openChooser(tester);
+      await tester.enterText(find.byType(TextField), 'cab');
+      await tester.pumpAndSettle();
       // Another admin removed the account from Cabin after the list was read.
       server.members.remove(cabinId);
       await choose(tester, 'Cabin');

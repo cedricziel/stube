@@ -1,6 +1,6 @@
 # Your apps in Hub
 
-Stube Hub shows the apps your household has turned on. **Files** and **Photos** open inside Hub; every other app opens in your browser. To change households, go to **Settings → Household** and choose one. If you belong to one household, Settings shows its name without a chooser.
+Stube Hub shows the apps your household has turned on. **Files** and **Photos** open inside Hub; every other app opens in your browser. To change households, go to **Settings → Household** and choose one. If you belong to three or more households, type part of a name in **Filter households** to narrow the list. Tap a name to switch. Clearing the field or pressing Escape shows the full list again. If you belong to one household, Settings shows its name without a chooser.
 
 **Open in browser** uses your browser’s own sign-in, which Hub does not share. The browser can be signed in to a different household than Hub. If you belong to several households, check the active household in the browser before you upload or change anything.
 

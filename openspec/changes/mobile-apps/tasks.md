@@ -285,6 +285,7 @@ A signed-in General session exists only after group 40; before it the app has no
 - [x] 25.10 Share an app address from Modules through the system share sheet. Tests: `share_app_address_once_and_retry_after_refusal`, `an_origin_or_module_id_that_cannot_be_linked_offers_no_open`.
 - [x] 25.11 Copy or share an app address directly from its browser landing. Tests: `landing_copies_and_shares_only_the_app_address`, `landing_offers_no_open_for_an_origin_it_cannot_link`.
 - [x] 25.12 Filter enabled modules locally by name or id. Tests: `filter_modules_by_name_or_id_and_clear`, `filter_modules_tracks_refresh_and_escape`.
+- [x] 25.13 Filter household choices locally when there are multiple alternatives. Tests: `filter_households_then_switch`, `clear_household_filter_and_dismiss`, `a_household_the_account_left_is_refused_and_the_current_one_stays`.
 
 ## 26. General app: links and share intents (scope `ui`)
 

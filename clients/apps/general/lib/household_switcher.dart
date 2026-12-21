@@ -119,27 +119,13 @@ class _HouseholdSwitcherState extends State<HouseholdSwitcher> {
     final target = await showModalBottomSheet<MyHousehold>(
       context: context,
       showDragHandle: true,
-      builder: (context) => StubeSheet(
-        title: 'Switch household',
-        children: <Widget>[
-          Flexible(
-            child: ListView(
-              shrinkWrap: true,
-              children: <Widget>[
-                for (final household in households)
-                  ListTile(
-                    leading: const StubeIcon('household'),
-                    title: Text(household.name),
-                    trailing: household.current
-                        ? const StubeIcon('check', semanticLabel: 'Current')
-                        : null,
-                    selected: household.current,
-                    onTap: () => Navigator.of(context).pop(household),
-                  ),
-              ],
-            ),
-          ),
-        ],
+      isScrollControlled: true,
+      useSafeArea: true,
+      builder: (context) => Padding(
+        padding: EdgeInsets.only(
+          bottom: MediaQuery.viewInsetsOf(context).bottom,
+        ),
+        child: _HouseholdChoices(households),
       ),
     );
     if (target == null || target.current || !mounted) return;
@@ -246,6 +232,74 @@ class _HouseholdSwitcherState extends State<HouseholdSwitcher> {
               child: const Text('Try again'),
             ),
         ],
+      ],
+    );
+  }
+}
+
+class _HouseholdChoices extends StatefulWidget {
+  const _HouseholdChoices(this.households);
+
+  final List<MyHousehold> households;
+
+  @override
+  State<_HouseholdChoices> createState() => _HouseholdChoicesState();
+}
+
+class _HouseholdChoicesState extends State<_HouseholdChoices> {
+  final _filter = TextEditingController();
+
+  @override
+  void dispose() {
+    _filter.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = Theme.of(context).extension<StubeTokens>()!;
+    final query = _filter.text.trim().toLowerCase();
+    final matches = widget.households
+        .where((household) => household.name.toLowerCase().contains(query))
+        .toList();
+    return StubeSheet(
+      title: 'Switch household',
+      children: <Widget>[
+        Flexible(
+          child: ListView(
+            shrinkWrap: true,
+            children: <Widget>[
+              if (widget.households.length > 2)
+                Padding(
+                  padding: EdgeInsets.all(tokens.space4),
+                  child: StubeFilterField(
+                    label: 'Filter households',
+                    clearTooltip: 'Clear household filter',
+                    controller: _filter,
+                    onChanged: () => setState(() {}),
+                  ),
+                ),
+              if (matches.isEmpty)
+                Padding(
+                  padding: EdgeInsets.all(tokens.space4),
+                  child: Semantics(
+                    liveRegion: true,
+                    child: const Text('No matching households'),
+                  ),
+                ),
+              for (final household in matches)
+                ListTile(
+                  leading: const StubeIcon('household'),
+                  title: Text(household.name),
+                  trailing: household.current
+                      ? const StubeIcon('check', semanticLabel: 'Current')
+                      : null,
+                  selected: household.current,
+                  onTap: () => Navigator.of(context).pop(household),
+                ),
+            ],
+          ),
+        ),
       ],
     );
   }
