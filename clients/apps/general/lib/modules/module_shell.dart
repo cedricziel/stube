@@ -518,7 +518,7 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
     final route = MaterialPageRoute<void>(
       builder: (context) => OpenLinkPage(
         hostsFiles: _hostsFiles,
-        serverHost: widget.session.server.origin.host,
+        serverOrigin: widget.session.server.origin,
         sharedText: sharedText,
         open: (text) async {
           bool current() =>

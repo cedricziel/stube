@@ -3,8 +3,11 @@ import 'dart:async';
 import 'package:flutter/semantics.dart';
 import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:material_ui/material_ui.dart';
+import 'package:stube_core/stube_core.dart';
 import 'package:stube_ui/stube_ui.dart';
 
+import 'copy_address_button.dart';
+import 'files_link.dart';
 import 'private_link.dart';
 
 /// Settings → Open a link (mobile-apps task 26.1a): the person pastes an app address
@@ -15,10 +18,10 @@ import 'private_link.dart';
 /// case the page closes, or the words that say why not, which stay beside the field with the
 /// text still there to correct. Needs the Stube theme above it.
 class OpenLinkPage extends StatefulWidget {
-  /// Creates the page for the server at [serverHost]; [sharedText] is a text another app shared,
+  /// Creates the page for the server at [serverOrigin]; [sharedText] is a text another app shared,
   /// put in the field for the person to check, never opened by itself.
   const OpenLinkPage({
-    required this.serverHost,
+    required this.serverOrigin,
     required this.hostsFiles,
     required this.open,
     this.sharedText,
@@ -28,8 +31,8 @@ class OpenLinkPage extends StatefulWidget {
   /// Whether this household can open Files object links in Hub.
   final bool hostsFiles;
 
-  /// The signed-in server's host, named in the intro.
-  final String serverHost;
+  /// The signed-in server's origin for checking the link before copying.
+  final Uri serverOrigin;
 
   /// Text another app shared to Hub; the field starts with it and nothing opens until Open.
   final String? sharedText;
@@ -70,6 +73,26 @@ class _OpenLinkPageState extends State<OpenLinkPage> {
 
   // Only edits come from the person. The platform already decoded the initial share.
   bool get _shortcut => _edited && PrivateLink.startsLikeWrapper(_link.text);
+
+  Widget? _copyShortcut(TargetPlatform platform) {
+    if (!widget.hostsFiles ||
+        _busy ||
+        _error != null ||
+        (platform != TargetPlatform.iOS &&
+            platform != TargetPlatform.android)) {
+      return null;
+    }
+    final (file, _) = FilesLink.parse(_link.text, widget.serverOrigin);
+    if (file == null) return null;
+    final address = canonicalOrigin(widget.serverOrigin)
+        .replace(path: '/app${file.route}');
+    final shortcut = PrivateLink.shortcut(address);
+    if (shortcut == null) return null;
+    return CopyAddressButton.shortcut(
+      address: shortcut,
+      appName: 'Files ${file.kind}',
+    );
+  }
 
   void _reviewShortcut() {
     final web = PrivateLink.webUrl(_link.text);
@@ -134,8 +157,8 @@ class _OpenLinkPageState extends State<OpenLinkPage> {
           children: <Widget>[
             Text(
               widget.sharedText == null
-                  ? 'Paste $accepted on ${widget.serverHost}.'
-                  : 'Another app shared this. Check it is $accepted on ${widget.serverHost}, then open it.',
+                  ? 'Paste $accepted on ${widget.serverOrigin.host}.'
+                  : 'Another app shared this. Check it is $accepted on ${widget.serverOrigin.host}, then open it.',
               style: text.bodyLarge,
             ),
             SizedBox(height: tokens.space6),
@@ -174,7 +197,7 @@ class _OpenLinkPageState extends State<OpenLinkPage> {
                             onPressed: _busy ? null : _clearLink,
                             icon: const Icon(Icons.close),
                           ),
-                    hintText: 'https://${widget.serverHost}/app/…',
+                    hintText: 'https://${widget.serverOrigin.host}/app/…',
                     error: error == null
                         ? null
                         // Visual only: the field carries the message as its hint and says it is
@@ -186,6 +209,7 @@ class _OpenLinkPageState extends State<OpenLinkPage> {
                 ),
               ),
             ),
+            ?_copyShortcut(Theme.of(context).platform),
           ],
         ),
         actions: <Widget>[

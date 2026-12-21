@@ -6,6 +6,10 @@ An iPhone and an Android phone read the link in the same way and apply the same 
 
 If you build Hub yourself, a tapped link to your server can open Hub on an iPhone too: see [Tap a link to your server](#tap-a-link-to-your-server-self-built-hub).
 
+## Copy a shortcut in Hub
+
+In Files, select a folder or file and choose **Details → Copy link**. On your phone, paste it into **Settings → Open a link** in Hub and choose **Copy shortcut link**. Hub encodes the address for you. Copying neither opens the item nor gives anyone access.
+
 ## The link
 
 ```text
@@ -31,7 +35,7 @@ To jump to an app, go to **Settings → Modules** in Hub. Choose **Copy shortcut
 To open a folder or file:
 
 1. In Shortcuts, create a shortcut and add the **Open URLs** action.
-2. Put the link above in the action, with your server and the id from Files.
+2. Paste the shortcut link you copied in Hub into the action.
 3. Run the shortcut. Hub opens, and the **Files** tab shows the folder or file. iOS may ask you to confirm that it opens Hub.
 
 ## Open it from a shortcut (Android)

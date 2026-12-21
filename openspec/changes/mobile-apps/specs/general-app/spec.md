@@ -614,6 +614,12 @@ On the existing Open a link screen, Hub SHALL also accept the exact address show
 
 While the app hosts Files, Settings SHALL offer "Open a link", where the person pastes a canonical Files folder or file link of the signed-in server (`<public_url>/app/files/folder/<global id>` or `/file/<global id>`) and the app opens it in the Files page, but only after the manifest and the active household's lookup confirm it. The app SHALL read no clipboard and send the token to no address but its own server.
 
+#### Scenario: Copy a Files shortcut before opening
+
+- **WHEN** Open a link on iOS or Android shows a valid Files folder or file address on the signed-in server and Hub hosts Files
+- **THEN** choosing Copy shortcut link writes the canonical address in the private scheme without opening it, checking access or making a request. Opening the shortcut still requires the usual access checks.
+- **AND** clearing the field, entering a foreign or invalid address, or receiving a refusal removes the action.
+
 #### Scenario: Folder link
 
 - **WHEN** the person pastes `https://home.example.org/app/files/folder/stube:files:folder:0190…` for the signed-in server and the household can see that folder
