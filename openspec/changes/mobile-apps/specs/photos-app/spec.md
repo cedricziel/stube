@@ -451,6 +451,12 @@ The app SHALL preview one still selected from current owner album contents by fe
 - **THEN** a live region shows its position among loaded eligible photos in album order, excluding videos and unavailable items, even when another page exists.
 - **AND** loading or denial clears the previous position without requesting another page.
 
+#### Scenario: Load more from the last album photo
+
+- **WHEN** a member chooses Load more album contents at the last eligible loaded still with a next page available
+- **THEN** the app appends one page using the grid cursor and keeps the current photo open. Only an explicit navigation action opens another preview.
+- **AND** a temporary failure offers a retry of the same cursor. Loss of album access clears the preview and grid. Removal confirmation blocks paging.
+
 #### Scenario: Open an authenticated still preview
 
 - **WHEN** the person deliberately selects a still image in the active owner's album contents
