@@ -197,6 +197,30 @@ void main() {
     expect(requests, hasLength(2));
   });
 
+  testWidgets('album_filter_go_rechecks_new_pages', (tester) async {
+    final requests = <http.Request>[];
+    final client = MockClient((request) async {
+      requests.add(request);
+      return requests.length == 1
+          ? page([album('a1', 'Family')], cursor: 'next-1')
+          : page([album('a2', 'Family trip')]);
+    });
+    addTearDown(client.close);
+    await pump(tester, await session(tester), client);
+    await loadAlbums(tester);
+    final field = find.byType(TextField);
+    await tester.enterText(field, 'family');
+    await tester.pump();
+    final submit = tester.widget<TextField>(field).onSubmitted!;
+    await tapAndSettle(tester, find.text('Load more albums'));
+    expect(tester.widget<TextField>(field).onSubmitted, isNull);
+    submit('family');
+    await tester.pumpAndSettle();
+    expect(find.text('Family trip'), findsOneWidget);
+    expect(find.text('Back to Albums'), findsNothing);
+    expect(requests, hasLength(2));
+  });
+
   testWidgets('album_filter_keeps_cursor', (tester) async {
     Future<void> checkBlankName() async {
       await tapAndSettle(tester, find.text('New album'));
