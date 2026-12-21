@@ -52,6 +52,7 @@ final class SendConditionsCache {
   int _applied = 0;
   Timer? _timer;
   bool _stopped = false;
+  bool _ticking = false;
 
   /// The conditions now: the last fresh reading, else no network.
   SendConditions call() {
@@ -91,7 +92,16 @@ final class SendConditionsCache {
   /// Reads the phone every [refreshEvery] until [stop].
   void start() {
     if (_stopped || _timer != null) return;
-    _timer = Timer.periodic(refreshEvery, (_) => unawaited(refresh()));
+    _timer = Timer.periodic(refreshEvery, (_) => _tick());
+  }
+
+  // One periodic read at a time: a tick that finds the previous read still out is skipped, so a
+  // phone that does not answer cannot pile reads up. The read's own timeout ends a hung one, and
+  // until it does the reading ages out, which is no network.
+  void _tick() {
+    if (_ticking || _stopped) return;
+    _ticking = true;
+    unawaited(refresh().whenComplete(() => _ticking = false));
   }
 
   /// Ends the cache for good: no timer, and every answer is no network.

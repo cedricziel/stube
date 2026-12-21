@@ -64,12 +64,16 @@ final class ImportSession {
     this._clock,
     this._bounds = const StagingBounds(),
     this.stopWait = const Duration(seconds: 5),
+    this.conditionsEvery = const Duration(seconds: 5),
     this._watchEvery = const Duration(seconds: 1),
     this._newBatchId,
   }) : _openWriter = openWriter ?? _openFile;
 
   /// How long [end] waits for the runs that are going on to stop before it closes the queue.
   final Duration stopWait;
+
+  /// How often the running import reads the phone's conditions again.
+  final Duration conditionsEvery;
 
   /// The session every adapter of this import is bound to.
   final AccountSession session;
@@ -155,18 +159,38 @@ final class ImportSession {
     );
   }
 
-  /// The composition of this session, made on the first call; null when the
-  /// session holds no binding now, was ended, or the queue cannot be opened
-  /// (a file that is not this account's, a newer schema).
+  /// The composition of this session, made on the first call and reused for as
+  /// long as the session carries the binding it was made under; null when the
+  /// session holds no binding now, carries another one than the composition
+  /// was made under, was ended, or the queue cannot be opened (a file that is
+  /// not this account's, a newer schema). A failure that is not one of those
+  /// (a transient one) rejects.
   ///
-  /// One call at a time makes it; the others wait for the same answer.
+  /// Concurrent calls share one attempt (single-flight). An attempt that
+  /// failed, or ended in null, is forgotten as soon as it is over, so a later
+  /// call tries again; only a made composition is kept, and it is handed out
+  /// only while the live binding is still the one it was made under.
   Future<ImportComposition?> open() {
     if (isEnded) return Future.value();
-    return _opening ??= _make().then((made) {
-      if (made == null) _opening = null;
-      return made;
-    });
+    final made = _composition;
+    if (made != null) {
+      return Future.value(_opened == _stamp() ? made : null);
+    }
+    final running = _opening;
+    if (running != null) return running;
+    final attempt = _make();
+    _opening = attempt;
+    unawaited(
+      attempt.then<void>((_) {}, onError: (Object _) {}).whenComplete(() {
+        if (identical(_opening, attempt)) _opening = null;
+      }),
+    );
+    return attempt;
   }
+
+  // Whether what [started] was made for is over: the session ended, or the
+  // binding is no longer the one the attempt began under.
+  bool _over(ImportSessionStamp started) => isEnded || _stamp() != started;
 
   Future<ImportComposition?> _make() async {
     final started = _stamp();
@@ -176,17 +200,25 @@ final class ImportSession {
       read: _conditions,
       stamp: () => isEnded ? null : _stamp(),
       clock: _clock,
+      refreshEvery: conditionsEvery,
     );
     ImportQueue? queue;
     try {
       await folder.create(recursive: true);
       await cache.refresh();
+      // Nothing is opened for a session that ended, or moved, while the phone was read.
+      if (_over(started)) {
+        cache.stop();
+        return null;
+      }
       queue = await _openWriter(
         NativeDatabase(importQueueFileFor(durable)),
         scope,
         conditions: cache.call,
       );
-      if (isEnded) {
+      // A writer that opened late is closed, and nothing of it is published.
+      if (_over(started)) {
+        cache.stop();
         await queue.close();
         return null;
       }

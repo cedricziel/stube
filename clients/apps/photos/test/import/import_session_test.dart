@@ -27,29 +27,51 @@ void main() {
   bool? moduleOn;
   late List<ImportQueue> queues;
   late ImportSession import;
+  var writerOpens = 0;
+  var conditionReads = 0;
+  // Held (and observed) from the test: what the read of the phone and the open of the writer do.
+  Future<void> Function()? onConditions;
+  Future<void> Function()? onWriter;
+  Object? writerFails;
 
-  ImportSession make({
-    bool Function(AccountSession)? photosModuleOn,
-  }) => ImportSession(
-    session: session,
-    durable: durable,
-    scope: scope,
-    stamp: () => stamp,
-    bridge: bridge,
-    httpClient: CompositionWire(),
-    conditions: () async =>
-        const DeviceConditions(network: NetworkState(link: NetworkLink.wifi)),
-    freeSpace: (_) async => 1 << 40,
-    onAuthenticationFailure: (_) async {},
-    photosModuleOn: photosModuleOn,
-    openWriter: (executor, scope, {conditions}) async {
-      final q = await ImportQueue.open(executor, scope, conditions: conditions);
-      queues.add(q);
-      return q;
-    },
-    stopWait: const Duration(milliseconds: 100),
-    watchEvery: const Duration(milliseconds: 10),
-  );
+  ImportSession make({bool Function(AccountSession)? photosModuleOn}) =>
+      ImportSession(
+        session: session,
+        durable: durable,
+        scope: scope,
+        stamp: () => stamp,
+        bridge: bridge,
+        httpClient: CompositionWire(),
+        conditions: () async {
+          conditionReads++;
+          await onConditions?.call();
+          return const DeviceConditions(
+            network: NetworkState(link: NetworkLink.wifi),
+          );
+        },
+        freeSpace: (_) async => 1 << 40,
+        onAuthenticationFailure: (_) async {},
+        photosModuleOn: photosModuleOn,
+        openWriter: (executor, scope, {conditions}) async {
+          writerOpens++;
+          await onWriter?.call();
+          final failure = writerFails;
+          if (failure != null) {
+            writerFails = null;
+            throw failure;
+          }
+          final q = await ImportQueue.open(
+            executor,
+            scope,
+            conditions: conditions,
+          );
+          queues.add(q);
+          return q;
+        },
+        stopWait: const Duration(milliseconds: 100),
+        conditionsEvery: const Duration(milliseconds: 20),
+        watchEvery: const Duration(milliseconds: 10),
+      );
 
   setUp(() async {
     final made = await compSession((_) async => throw StateError('no refresh'));
@@ -66,6 +88,11 @@ void main() {
     );
     moduleOn = null;
     queues = [];
+    writerOpens = 0;
+    conditionReads = 0;
+    onConditions = null;
+    onWriter = null;
+    writerFails = null;
     import = make(photosModuleOn: (_) => moduleOn ?? false);
   });
 
@@ -193,6 +220,18 @@ void main() {
       },
     );
 
+    test('stops reading the phone, and starts again for nothing', () async {
+      await import.open();
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+      expect(conditionReads, greaterThan(1));
+
+      await import.end();
+      final atEnd = conditionReads;
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+
+      expect(conditionReads, atEnd);
+    });
+
     test('before open makes nothing', () async {
       await import.end();
       await import.end();
@@ -200,42 +239,160 @@ void main() {
       expect(durable.existsSync(), isFalse);
       expect(queues, isEmpty);
     });
+  });
+
+  group('open lifecycle', () {
+    ImportSessionStamp moved() => ImportSessionStamp(
+      scope: scope,
+      household: 'h2',
+      tokenGeneration: 4,
+      aclEpoch: 0,
+    );
 
     test(
-      'an open that was waiting when it ended leaves no open queue',
+      'an end during the conditions read opens no writer and resolves as ended',
       () async {
-        final gate = Completer<void>();
-        final slow = ImportSession(
-          session: session,
-          durable: durable,
-          scope: scope,
-          stamp: () => stamp,
-          bridge: bridge,
-          httpClient: CompositionWire(),
-          conditions: () async => const DeviceConditions(
-            network: NetworkState(link: NetworkLink.wifi),
-          ),
-          freeSpace: (_) async => 1 << 40,
-          onAuthenticationFailure: (_) async {},
-          openWriter: (executor, scope, {conditions}) async {
-            await gate.future;
-            final q = await ImportQueue.open(
-              executor,
-              scope,
-              conditions: conditions,
-            );
-            queues.add(q);
-            return q;
-          },
-        );
-        final opening = slow.open();
-        await Future<void>.delayed(const Duration(milliseconds: 20));
-        await slow.end();
-        gate.complete();
+        final entered = Completer<void>();
+        final hold = Completer<void>();
+        onConditions = () {
+          if (!entered.isCompleted) entered.complete();
+          return hold.future;
+        };
+        final opening = import.open();
+        await entered.future;
+
+        await import.end();
+        hold.complete();
 
         expect(await opening, isNull);
-        await expectLater(queues.single.batches(), throwsA(anything));
+        expect(writerOpens, 0);
+        expect(queues, isEmpty);
+        expect(await import.open(), isNull);
       },
     );
+
+    test(
+      'a binding that moves during the conditions read opens no writer',
+      () async {
+        final entered = Completer<void>();
+        final hold = Completer<void>();
+        onConditions = () {
+          if (!entered.isCompleted) entered.complete();
+          return hold.future;
+        };
+        final opening = import.open();
+        await entered.future;
+
+        stamp = moved();
+        hold.complete();
+
+        expect(await opening, isNull);
+        expect(writerOpens, 0);
+        expect(import.queue, isNull);
+      },
+    );
+
+    test('a binding that moves while the writer opens closes the late queue and publishes nothing', () async {
+      final entered = Completer<void>();
+      final hold = Completer<void>();
+      onWriter = () {
+        if (!entered.isCompleted) entered.complete();
+        return hold.future;
+      };
+      final opening = import.open();
+      await entered.future;
+      final readsBefore = conditionReads;
+
+      stamp = moved();
+      hold.complete();
+
+      expect(await opening, isNull);
+      expect(writerOpens, 1);
+      await expectLater(queues.single.batches(), throwsA(anything));
+      expect(import.composition, isNull);
+      expect(import.queue, isNull);
+      expect(import.conditionsNow, isNull);
+      // No periodic read was started for what was never published.
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+      expect(conditionReads, readsBefore);
+    });
+
+    test('an end while the writer opens closes the late queue and publishes nothing', () async {
+      final entered = Completer<void>();
+      final hold = Completer<void>();
+      onWriter = () {
+        if (!entered.isCompleted) entered.complete();
+        return hold.future;
+      };
+      final opening = import.open();
+      await entered.future;
+
+      await import.end();
+      hold.complete();
+
+      expect(await opening, isNull);
+      await expectLater(queues.single.batches(), throwsA(anything));
+      expect(import.composition, isNull);
+      expect(import.conditionsNow, isNull);
+    });
+
+    test('a transient failure rejects the open, and a retry succeeds; concurrent opens share one attempt', () async {
+      final entered = Completer<void>();
+      final hold = Completer<void>();
+      onWriter = () {
+        if (!entered.isCompleted) entered.complete();
+        return hold.future;
+      };
+      writerFails = StateError('transient');
+      final first = import.open();
+      final second = import.open();
+      final firstFailed = expectLater(first, throwsStateError);
+      final secondFailed = expectLater(second, throwsStateError);
+      await entered.future;
+      expect(writerOpens, 1);
+      hold.complete();
+      await firstFailed;
+      await secondFailed;
+      expect(writerOpens, 1);
+      expect(import.composition, isNull);
+
+      onWriter = null;
+      final retried = await import.open();
+
+      expect(retried, isNotNull);
+      expect(writerOpens, 2);
+      expect(queues, hasLength(1));
+    });
+
+    test('a failed attempt of a moved binding is cleared: the next open under a live binding succeeds', () async {
+      final entered = Completer<void>();
+      final hold = Completer<void>();
+      onWriter = () {
+        if (!entered.isCompleted) entered.complete();
+        return hold.future;
+      };
+      final original = stamp;
+      final opening = import.open();
+      await entered.future;
+      stamp = moved();
+      hold.complete();
+      expect(await opening, isNull);
+
+      stamp = original;
+      onWriter = null;
+      expect(await import.open(), isNotNull);
+      expect(writerOpens, 2);
+    });
+
+    test('a made import is reused for the same live binding and never for a moved one', () async {
+      final made = await import.open();
+      expect(await import.open(), same(made));
+      expect(writerOpens, 1);
+
+      stamp = moved();
+
+      expect(await import.open(), isNull);
+      expect(writerOpens, 1);
+    });
   });
 }

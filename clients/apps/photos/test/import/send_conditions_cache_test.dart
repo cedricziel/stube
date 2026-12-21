@@ -155,4 +155,51 @@ void main() {
     await done;
     expect(link(), NetworkLink.none);
   });
+
+  group('the periodic refresh', () {
+    // The framework fails a test that leaves a timer pending.
+    testWidgets('stop leaves no periodic timer behind', (tester) async {
+      SendConditionsCache(
+          read: () async => _wifi,
+          stamp: () => _stamp,
+          refreshEvery: const Duration(seconds: 1),
+        )
+        ..start()
+        ..stop();
+    });
+
+    test(
+      'a held read across several ticks is not piled up, and stop ends it',
+      () async {
+        final reads = <Completer<DeviceConditions>>[];
+        final running = SendConditionsCache(
+          read: () {
+            final c = Completer<DeviceConditions>();
+            reads.add(c);
+            return c.future;
+          },
+          stamp: () => _stamp,
+          refreshEvery: const Duration(milliseconds: 10),
+        )..start();
+
+        await Future<void>.delayed(const Duration(milliseconds: 120));
+        expect(reads, hasLength(1));
+
+        reads.single.complete(_wifi);
+        await Future<void>.delayed(const Duration(milliseconds: 60));
+        expect(reads.length, greaterThan(1));
+        expect(reads.length, lessThan(8));
+        expect(running.call().network.link, isNot(NetworkLink.cellular));
+
+        running.stop();
+        final atStop = reads.length;
+        for (final c in reads) {
+          if (!c.isCompleted) c.complete(_cellular);
+        }
+        await Future<void>.delayed(const Duration(milliseconds: 80));
+        expect(reads, hasLength(atStop));
+        expect(running.call().network.link, NetworkLink.none);
+      },
+    );
+  });
 }
