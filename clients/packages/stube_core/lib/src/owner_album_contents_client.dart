@@ -261,8 +261,10 @@ class OwnerAlbumContentsClient {
     );
   }
 
-  /// Reads the name and revision together before the owner edits an album.
-  Future<({String title, int revision})> albumName(String albumId) async {
+  /// Reads the name, description and revision together before the owner edits an album.
+  Future<({String title, String description, int revision})> albumDetails(
+    String albumId,
+  ) async {
     final id = _localId(albumId, 'album');
     await _prepareRequest();
     final api = PhotosApi(_client(transport: _guardedTransport(isCurrent)));
@@ -271,7 +273,11 @@ class OwnerAlbumContentsClient {
     if (album.id != 'stube:photos:album:$id' || album.role != 'owner') {
       throw StateError('Expected the requested owned album');
     }
-    return (title: album.title, revision: album.revision);
+    return (
+      title: album.title,
+      description: album.description,
+      revision: album.revision,
+    );
   }
 
   /// Creates an owned album and returns the verified global ID for adding photos.
@@ -362,15 +368,20 @@ class OwnerAlbumContentsClient {
     throw const FormatException('Unexpected album removal response');
   }
 
-  /// Changes only the title, conditional on the revision the owner saw.
-  Future<void> renameAlbum(String albumId, String title, int revision) async {
+  /// Changes the supplied album fields, conditional on the revision the owner saw.
+  Future<void> updateAlbumDetails(
+    String albumId,
+    int revision, {
+    String? title,
+    String? description,
+  }) async {
     final id = _localId(albumId, 'album');
     await _prepareRequest();
     final api = PhotosApi(_client(transport: _guardedTransport(isCurrent)));
     await api.updateAlbum(
       id: id,
       ifMatch: '"$revision"',
-      body: PhotosUpdateAlbum(title: title),
+      body: PhotosUpdateAlbum(title: title, description: description),
     );
     _checkCurrent();
   }

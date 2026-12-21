@@ -211,7 +211,8 @@ class NativeServer extends http.BaseClient {
           if (request.headers['if-match'] != '"$revision"') {
             return _problem(412, request);
           }
-          albumTitle = body['title'] as String;
+          albumTitle = body['title'] as String? ?? albumTitle;
+          albumDescription = body['description'] as String? ?? albumDescription;
           revision++;
         }
         return _json({
@@ -219,7 +220,7 @@ class NativeServer extends http.BaseClient {
           'role': 'owner',
           'title': albumTitle,
           'revision': revision,
-          'description': '',
+          'description': albumDescription,
           'sort': 'taken_desc',
           'created_at': '2026-01-01T00:00:00Z',
           'updated_at': '2026-01-01T00:00:00Z',

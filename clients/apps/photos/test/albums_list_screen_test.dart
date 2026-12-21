@@ -163,7 +163,7 @@ void main() {
     });
     await pump(tester, await session(tester), client);
     await loadAlbums(tester);
-    await tapAndSettle(tester, find.byTooltip('Rename Family'));
+    await tapAndSettle(tester, find.byTooltip('Edit album Family'));
     expect(find.text('Other album'), findsNothing);
     expect(find.byType(EditableText), findsNothing);
     expect(find.text('Save'), findsNothing);

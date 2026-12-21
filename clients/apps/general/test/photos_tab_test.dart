@@ -921,10 +921,13 @@ void main() {
 
   Future<void> editAlbum(WidgetTester tester) async {
     await openAlbums(tester);
-    await tester.tap(find.byTooltip('Rename Hillside'));
+    await tester.tap(find.byTooltip('Edit album Hillside'));
     await idle(tester);
     expect(find.text('Hillside'), findsOneWidget);
-    await tester.enterText(find.byType(EditableText), '  Summer  ');
+    await tester.enterText(
+      find.widgetWithText(TextField, 'Album name'),
+      '  Summer  ',
+    );
     await tester.pump();
   }
 
@@ -1360,7 +1363,7 @@ void main() {
       find.text(server.emptyAlbums ? 'No albums yet' : 'Hillside'),
       findsNWidgets(expectedRows),
     );
-    expect(find.byTooltip('Rename Hillside'), findsNothing);
+    expect(find.byTooltip('Edit album Hillside'), findsNothing);
     expect(server.additions, isEmpty);
   }
 
@@ -1417,14 +1420,14 @@ void main() {
       server.holdAlbums!.complete();
       await idle(tester);
       if (denied) {
-        expect(find.byTooltip('Rename Summer'), findsNothing);
+        expect(find.byTooltip('Edit album Summer'), findsNothing);
         expect(find.text('Retry'), findsOneWidget);
       } else if (leave) {
         expect(FocusManager.instance.primaryFocus, same(before));
       } else {
         await tester.sendKeyEvent(LogicalKeyboardKey.enter);
         await idle(tester);
-        expect(find.text('Rename album'), findsOneWidget);
+        expect(find.text('Edit album'), findsOneWidget);
         expect(find.text('Summer'), findsOneWidget);
       }
       expect(server.patches, hasLength(1));
@@ -1452,7 +1455,10 @@ void main() {
     await editAlbum(tester);
     for (final name in ['  ', 'Hillside', 'x' * 201, 'Spring']) {
       expect(server.patches, isEmpty);
-      await tester.enterText(find.byType(TextField), name);
+      await tester.enterText(
+        find.widgetWithText(TextField, 'Album name'),
+        name,
+      );
       await tester.pump();
       await tester.testTextInput.receiveAction(TextInputAction.done);
       await idle(tester);
@@ -1976,6 +1982,62 @@ void main() {
     expect(find.text('Hillside'), findsNothing);
   });
 
+  for (final (name, description, denied) in [
+    ('album_description_edit', 'Summer hike', false),
+    ('album_description_clear', '', false),
+    ('album_description_denied', 'Summer hike', true),
+  ]) {
+    testWidgets(name, (tester) async {
+      server.albumDescription = 'First trip';
+      await openAlbums(tester);
+      await tester.tap(find.byIcon(Icons.edit_outlined));
+      await idle(tester);
+      final field = find.widgetWithText(TextField, 'Description');
+      expect(find.text('First trip'), findsOneWidget);
+      await tester.enterText(field, 'x' * 2001);
+      await tester.pump();
+      final save = find.widgetWithText(TextButton, 'Save');
+      expect(tester.widget<TextButton>(save).onPressed, isNull);
+      await tester.enterText(field, description);
+      await tester.pump();
+      if (denied) server.renameStatus = 403;
+      await tester.tap(save);
+      await idle(tester);
+      expect(server.patches.single.body, {'description': description});
+      expect(server.patches.single.match, '"3"');
+      expect(server.patches.single.key, isNotEmpty);
+      if (denied) {
+        expect(find.text('problem'), findsOneWidget);
+        expect(find.text(description), findsNothing);
+        expect(server.albumDescription, 'First trip');
+      } else {
+        expect(find.textContaining('First trip'), findsNothing);
+        expect(find.text('Hillside'), findsOneWidget);
+        expect(server.albumDescription, description);
+        if (description.isNotEmpty) {
+          expect(find.textContaining(description), findsOneWidget);
+        }
+      }
+    });
+  }
+
+  testWidgets('album_details_save_together', (tester) async {
+    await editAlbum(tester);
+    await tester.enterText(
+      find.widgetWithText(TextField, 'Description'),
+      'Hike',
+    );
+    await tester.pump();
+    await tester.tap(find.text('Save'));
+    await idle(tester);
+    expect(server.patches.single.body, {
+      'title': 'Summer',
+      'description': 'Hike',
+    });
+    expect(find.text('Summer'), findsOneWidget);
+    expect(find.textContaining('Hike'), findsOneWidget);
+  });
+
   testWidgets('rename_owned_album_uses_current_revision', (tester) async {
     await editAlbum(tester);
     await tester.tap(find.text('Save'));
@@ -1991,13 +2053,18 @@ void main() {
   testWidgets('rename_precondition_failed_reloads', (tester) async {
     await editAlbum(tester);
     server.albumTitle = 'Winter';
+    server.albumDescription = 'Updated elsewhere';
     server.revision++;
     await tester.tap(find.text('Save'));
     await idle(tester);
     expect(find.text('Changed elsewhere, try again'), findsOneWidget);
     expect(find.text('Winter'), findsOneWidget);
+    expect(find.text('Updated elsewhere'), findsOneWidget);
     expect(server.patches, hasLength(1));
-    await tester.enterText(find.byType(EditableText), 'Spring');
+    await tester.enterText(
+      find.widgetWithText(TextField, 'Album name'),
+      'Spring',
+    );
     await tester.pump();
     await tester.tap(find.text('Save'));
     await idle(tester);
@@ -2020,7 +2087,10 @@ void main() {
   testWidgets('rename_cancel_sends_no_patch', (tester) async {
     await editAlbum(tester);
     for (final invalid in ['   ', 'Hillside', 'x' * 201]) {
-      await tester.enterText(find.byType(EditableText), invalid);
+      await tester.enterText(
+        find.widgetWithText(TextField, 'Album name'),
+        invalid,
+      );
       await tester.pump();
       expect(
         tester

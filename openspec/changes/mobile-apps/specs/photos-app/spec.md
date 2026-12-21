@@ -184,7 +184,7 @@ The app SHALL list albums, create, rename and delete albums, and add and remove 
 
 #### Scenario: Edit an album name from the keyboard
 
-- **WHEN** a member opens New album or Rename album in Hub or Photos
+- **WHEN** a member opens New album or Edit album in Hub or Photos
 - **THEN** the name field takes focus and the keyboard's Done action submits only when the corresponding button is enabled
 - **AND** Escape performs the editor's Cancel or Done action without leaving the underlying list or picker, and cannot cancel a pending write
 
@@ -222,7 +222,7 @@ The app SHALL list albums, create, rename and delete albums, and add and remove 
 #### Scenario: Return from the album editor
 
 - **WHEN** a keyboard user closes the album editor or successfully submits a name
-- **THEN** focus returns to New album or the same album's Rename button once available
+- **THEN** focus returns to New album or the same album's Edit button once available
 - **AND** a refresh cannot take focus back from another control or focus a different album when the original is unavailable
 
 #### Scenario: Create an empty album
@@ -289,9 +289,15 @@ The app SHALL list albums, create, rename and delete albums, and add and remove 
 - **AND** a reply after leaving the picker or ending the session changes nothing on screen
 
 #### Scenario: Rename an owned album in Photos or Hub
-- **WHEN** an owner chooses Rename and saves a changed, nonblank title of at most 200 characters
+- **WHEN** an owner chooses Edit and changes only the title to a nonblank value of at most 200 characters
 - **THEN** the app sends only the trimmed title with the revision it read for that album and refreshes the list on success
 - **AND** cancelling before Save sends no mutation
+
+#### Scenario: Edit an owned album description
+
+- **WHEN** an owner edits the description in Edit album and chooses Save
+- **THEN** the app accepts up to 2000 Unicode code points and sends only changed fields with the revision read when the editor opened. An empty string clears the description.
+- **AND** success refreshes the list. Cancellation sends nothing and a refusal never applies the proposed description.
 
 #### Scenario: Rename denied
 - **WHEN** the server refuses a rename
@@ -299,8 +305,8 @@ The app SHALL list albums, create, rename and delete albums, and add and remove 
 
 #### Scenario: Album changed elsewhere
 
-- **WHEN** renaming an album answers 412 `urn:stube:problem:precondition-failed`
-- **THEN** the app reloads the album and shows "Changed elsewhere, try again" with the latest title and waits for another explicit save
+- **WHEN** saving album details answers 412 `urn:stube:problem:precondition-failed`
+- **THEN** the app reloads the album and shows "Changed elsewhere, try again" with the latest title and description and waits for another explicit save
 
 ### Requirement: Owner album contents
 
