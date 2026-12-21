@@ -464,9 +464,15 @@ The app SHALL accept a web URL `<public_url>/app<deep_link>`, where `deep_link` 
 - **WHEN** a link's object belongs to household B while the app is in household A, and the API answers 404 `urn:stube:problem:not-found`
 - **THEN** the app shows "Not found in <A>" and offers to switch household when the account is a member of other households
 
-### Requirement: The iOS private-use link opens a Files link
+### Requirement: The iOS private-use link opens an app tab or Files link
 
 On iOS, General SHALL accept `dev.stube.general:/open?url=<percent-encoded web URL>`, and nothing else on its private-use scheme, and SHALL open the decoded web URL as a pasted link is opened, so the signed-in server, the active household's manifest and its lookup decide whether it opens. The link SHALL never be fetched or used as a redirect, SHALL stay out of logs and messages, and SHALL share nothing with the claimed HTTPS sign-in callback.
+
+#### Scenario: Shortcut to an enabled app
+
+- **WHEN** the decoded URL exactly matches an enabled tab's address from Modules on the signed-in server
+- **THEN** Hub SHALL select that tab after loading the active household, even without Files, preserving any mounted page. A browser destination SHALL wait for confirmation. Hub SHALL never launch the supplied address or resolve it as a Files object.
+- **AND** a missing tab, different origin, query or extra path SHALL NOT select an app by prefix.
 
 #### Scenario: Link while the app is closed
 
@@ -485,7 +491,7 @@ On iOS, General SHALL accept `dev.stube.general:/open?url=<percent-encoded web U
 
 #### Scenario: Link that the server side refuses
 
-- **WHEN** the web URL is for another server, another module or another household's object, or the session may not read Files
+- **WHEN** the web URL is for another server, an unsupported module route or another household's object, or the session may not read Files
 - **THEN** Hub shows the same refusal "Open a link" shows and Files does not move
 
 #### Scenario: Same link twice

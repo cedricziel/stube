@@ -217,6 +217,54 @@ void main() {
     await idle(tester);
   }
 
+  testWidgets('shortcut_selects_app_without_files', (tester) async {
+    server.modules[homeId] = [
+      navModule('music', 'Music', icon: 'music'),
+      navModule('notes', 'Notes', icon: 'file-text'),
+    ];
+    links.offer(scheme('$home/app/notes'));
+    await openShell(tester, hosted: false);
+    await idle(tester);
+    expect(find.text('Opens in your browser.'), findsOneWidget);
+    expect(launched, isEmpty);
+    expect(server.resolves, isEmpty);
+    await tester.tap(find.text('Open in browser'));
+    await idle(tester);
+    expect(launched, [Uri.parse('$home/app/notes')]);
+  });
+
+  testWidgets('shortcut_returns_to_mounted_files', (tester) async {
+    await openShell(tester);
+    await mountFiles(tester);
+    final original = page();
+    await openModulesScreen(tester);
+    await deliver(tester, scheme('$home/app/files'));
+    expect(find.text('Modules'), findsNothing);
+    expect(
+      tester.widget<NavigationBar>(find.byType(NavigationBar)).selectedIndex,
+      0,
+    );
+    expect(page(), same(original));
+    expect(server.resolves, isEmpty);
+    expect(launched, isEmpty);
+  });
+
+  testWidgets('shortcut_refuses_other_app_addresses', (tester) async {
+    await openShell(tester);
+    await mountFiles(tester);
+    for (final url in [
+      '$home/app/notes?token=secret',
+      '$home/app/notes/extra',
+      'https://other.example.net/app/notes',
+      '$home/app/missing',
+    ]) {
+      await deliver(tester, scheme(url));
+      expect(find.text('Opens in your browser.'), findsNothing);
+      expect(launched, isEmpty);
+      expect(server.resolves, isEmpty);
+    }
+  });
+
   testWidgets('a_cold_link_waits_for_the_modules_then_opens_the_folder', (
     tester,
   ) async {

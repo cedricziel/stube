@@ -24,6 +24,10 @@ Use exactly this form. Hub refuses `dev.stube.general://open?…`, a second `url
 
 ## Open it from Shortcuts (iPhone)
 
+To jump to an app, copy its address from **Settings → Modules** and encode the whole address in the same way as the folder link above. For example, use `dev.stube.general:/open?url=https%3A%2F%2Fhome.example.org%2Fapp%2Fphotos` for Photos on that server. Hub selects the matching tab in your current household and keeps your place if it’s already open. For an app that runs in the browser, choose **Open in browser** to continue.
+
+To open a folder or file:
+
 1. In Shortcuts, create a shortcut and add the **Open URLs** action.
 2. Put the link above in the action, with your server and the id from Files.
 3. Run the shortcut. Hub opens, and the **Files** tab shows the folder or file. iOS may ask you to confirm that it opens Hub.
@@ -34,7 +38,7 @@ Start the link with a home-screen shortcut or another tool that opens a link. Hu
 
 ## What Hub checks
 
-Hub treats the link as a pasted link. On an iPhone it opens the link as soon as all of this holds; on an Android phone it does so when you choose **Open**:
+For an app address, Hub checks for an exact match in the current household’s enabled tabs. For a Files folder or file, Hub also checks access. On iPhone these checks run immediately. On Android they run when you choose **Open**.
 
 - You are signed in to Hub on the server named in the web address. A link to another server is not opened and nothing is sent to it.
 - Your account may read Files in the household you are in, and the server offers that page to Hub.
@@ -70,7 +74,7 @@ If iOS hands a link back to Hub right after Hub sent it to the browser, Hub igno
 
 ## Limits
 
-- Any app on the phone can register or send the same `dev.stube.general` scheme, and neither iOS nor Android tells Hub who sent a link. That's why a link can only move Hub to a Files object you could already open, and nothing in it is trusted. Android adds a review step for the same reason.
+- Any app on the phone can register or send the same `dev.stube.general` scheme, and neither iOS nor Android tells Hub who sent a link. That's why a link can only move Hub to an enabled tab or a Files object you could already open, and nothing in it is trusted. Android adds a review step for the same reason.
 - A tapped link needs a domain that Hub's build is tied to. There is no link that works for every server, and the App Store build is not tied to a household's own domain.
 - If iOS has been told to open a site in Safari (long-press the link, or the banner at the top of a page), it keeps doing so for that site, and Hub never sees those links.
 - Only Files folders and files open. A tapped link to any other app opens in the browser; a link from a shortcut or another app's share is refused.
