@@ -12,6 +12,7 @@ import 'backup/backup_run_start.dart';
 import 'backup/first_run_launcher.dart';
 import 'backup/ledger_file.dart';
 import 'backup/library_source.dart';
+import 'backup/pending_continue.dart';
 import 'backup/run_progress.dart';
 import 'backup/staging_space.dart';
 import 'photos_backup_onboarding.dart';
@@ -83,6 +84,7 @@ final class PhotosBackupOnboardingHost {
     required this.currentHousehold,
     RunObserver? observer,
     this.offerContinue = false,
+    this.admitFirstRun,
     this._suggestedName,
     OpenBackupLedger openLedger = openExistingBackupLedger,
     StagingSpaceBridge stagingSpace = const MethodChannelStagingSpaceBridge(),
@@ -174,6 +176,10 @@ final class PhotosBackupOnboardingHost {
   /// default, so a host that is built as before shows the flow it showed.
   final bool offerContinue;
 
+  /// Asked once the setup flow's last look at the library is done and the launch itself is next:
+  /// it throws to refuse that launch (a stop that came during the look, say). Null admits it.
+  final void Function()? admitFirstRun;
+
   // The household the latest Continue was bound under, by what was confirmed then: folder,
   // policy, start day and the media access seen. One setup is pending per host, so a later
   // registration replaces the pin: an earlier confirmation (say, under full access, before the
@@ -224,9 +230,25 @@ final class PhotosBackupOnboardingHost {
   late final PhotosBackupOnboardingPorts ports = composeBackupOnboardingPorts(
     library: library,
     registrarFor: _registrarFor,
-    startFirstRun: startFirstRunThrough(launcher),
+    startFirstRun: (submission) {
+      admitFirstRun?.call();
+      return launcher.launch(submission);
+    },
     suggestedName: _suggestedName,
     continueSession: offerContinue ? session : null,
+    pendingContinue: offerContinue
+        ? PhotosBackupPendingPorts(
+            read: (scope) => readPendingContinue(
+              directories.durableFor(
+                session.record.server,
+                session.record.accountId,
+              ),
+              scope,
+            ),
+            currentHousehold: currentHousehold,
+            isCurrent: _current,
+          )
+        : null,
     startContinue: launchContinue,
     continuePrepared: (submission, bound) {
       if (_closed) return;

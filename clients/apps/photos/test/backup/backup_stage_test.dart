@@ -19,6 +19,7 @@ import 'package:photos/backup/media_store_content.dart';
 import 'package:photos/backup/media_store_platform.dart';
 import 'package:photos/backup/photo_library_platform.dart';
 import 'package:photos/backup/photo_manager_library_source.dart';
+import 'package:photos/backup/staging_space.dart' show StagingSpaceFailure;
 import 'package:stube_core/hashing.dart';
 
 import 'support/fake_library_source.dart';
@@ -392,6 +393,24 @@ void main() {
 
     expect((second as StageFinished).counts.staged, 3);
   });
+
+  test(
+    'free_space_that_cannot_be_read_stops_the_pass_without_failing_an_item',
+    () async {
+      free = () async => throw const StagingSpaceFailure();
+
+      final first = await pass();
+
+      expect((first as StageStopped).reason, StageStopReason.waitingForSpace);
+      expect(handed, isEmpty);
+      expect(leftovers(), isEmpty);
+      expect((await row(key(primary, 1))).attempts, 0, reason: 'not a failure');
+      expect((await row(key(primary, 1))).blake3, isNull);
+
+      free = () async => 100 * _gib;
+      expect((await pass() as StageFinished).counts.staged, 3);
+    },
+  );
 
   test(
     'cancelling_stops_after_the_current_item_leaves_no_copy_and_resumes',

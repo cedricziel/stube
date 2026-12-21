@@ -330,7 +330,7 @@ class _SignedInScreenState extends State<SignedInScreen> {
                       title: 'Photo backup',
                       value: widget.onBackup == null
                           ? 'Not available yet'
-                          : 'Status and failed items',
+                          : 'Set up, back up now and status',
                       icon: 'photos',
                       onTap: widget.onBackup == null || busy
                           ? null

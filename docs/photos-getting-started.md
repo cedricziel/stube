@@ -44,7 +44,9 @@ If the list says **No albums yet**, the account has no albums that it owns. This
 
 ![Signed-in screen with no owned albums](images/photos-getting-started/albums-empty.png)
 
-The **Backup** section currently shows **Photo backup — Not available yet** in this build.
+On an iPhone, choose **Account**, then **Backup**, to reach the Backup screen. Backup never starts by itself: on a phone with no backup the screen offers **Set up backup**, which explains and asks for photo access, lets you choose the device name, the network and power rules and the start day, and only then starts the first backup. Afterwards **Back up now** starts a run whenever you press it.
+
+Backup works only while Photos is open. If you leave the app, the run stops and nothing restarts until you open Backup and press **Back up now** again; items that were already sent are not sent twice. Leaving the Backup screen, with Photos still open, does not stop a run. On other platforms the Backup screen only shows the status. If the phone has too little free space to copy the next item, the screen says so and backup waits.
 
 ## Regenerate the sample renders
 

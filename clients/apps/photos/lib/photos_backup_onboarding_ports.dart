@@ -110,6 +110,9 @@ Future<BackupOnboardingSubmission> submissionUnderLiveAccess(
 /// copy: the launch looks at the library itself). Without it the flow is prepare-only and
 /// finishes as pending. Like [startFirstRun] it completes when a run has been accepted, and it is
 /// never called for a Continue that failed to bind. It is ignored without [continueSession].
+///
+/// [pendingContinue], when given with [continueSession], makes the flow look for a saved, pending
+/// Continue first and resume it (mobile-apps 17.2); it only reads.
 PhotosBackupOnboardingPorts composeBackupOnboardingPorts({
   required PhotosBackupOnboardingLibrary library,
   required BackupRegistrar? Function(AccountScope scope) registrarFor,
@@ -123,6 +126,7 @@ PhotosBackupOnboardingPorts composeBackupOnboardingPorts({
   )?
   continuePrepared,
   Future<void> Function(BackupContinueSubmission submission)? startContinue,
+  PhotosBackupPendingPorts? pendingContinue,
 }) {
   return library.ports(
     continuing: continueSession == null
@@ -139,6 +143,7 @@ PhotosBackupOnboardingPorts composeBackupOnboardingPorts({
               return registrar.findExistingFolders();
             },
             startContinue: startContinue,
+            pending: pendingContinue,
             prepareContinue: (confirmed) async {
               // The registrar of the session this confirmation began under, taken before any
               // await: a session that replaces it meanwhile (the same account signed in again)

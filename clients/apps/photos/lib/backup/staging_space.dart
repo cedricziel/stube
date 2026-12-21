@@ -17,10 +17,10 @@ final class StagingSpaceFailure implements Exception {
   String toString() => 'StagingSpaceFailure';
 }
 
-/// [StagingSpaceBridge] over the app's Android channel (`StagingSpacePlugin.kt`).
+/// [StagingSpaceBridge] over the app's channel (`StagingSpacePlugin.kt` on Android,
+/// `StagingSpace.swift` on iOS).
 ///
-/// Anything but a non-negative whole number, a platform error and a missing plugin (iOS has
-/// no reader yet) all end as [StagingSpaceFailure]: a figure that cannot be read is never
+/// Anything but a non-negative whole number, a platform error and a missing plugin all end as [StagingSpaceFailure]: a figure that cannot be read is never
 /// taken to mean "plenty" or "none".
 final class MethodChannelStagingSpaceBridge implements StagingSpaceBridge {
   /// The bridge on the app's channel.

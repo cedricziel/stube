@@ -1,7 +1,8 @@
 import 'dart:async';
 import 'dart:io';
 
-import 'package:flutter/foundation.dart' show kDebugMode, visibleForTesting;
+import 'package:flutter/foundation.dart'
+    show defaultTargetPlatform, kDebugMode, visibleForTesting;
 import 'package:http/http.dart' as http;
 import 'package:material_ui/material_ui.dart';
 import 'package:stube_core/stube_core.dart';
@@ -28,6 +29,7 @@ import 'import/imports_offer.dart';
 import 'import/share_flow.dart';
 import 'import/share_import_setup.dart';
 import 'import/share_sheet.dart' show ShareAccount, ShareIdentity;
+import 'photos_backup_composition.dart';
 import 'photos_backup_onboarding.dart';
 import 'photos_backup_page.dart';
 import 'signed_in_screen.dart';
@@ -231,6 +233,7 @@ class AppRoot extends StatefulWidget {
     this.sendCopy,
     this.libraryContentBuilder,
     this.openBackupLedger,
+    this.backupBuilder,
     this.openImportQueue,
     this.importStamp,
     this.shareImport,
@@ -296,6 +299,15 @@ class AppRoot extends StatefulWidget {
   /// Opens an account's existing backup ledger file for the Backup screen; none means
   /// `openExistingBackupLedger` (production). Tests inject a recorder or a failing opener.
   final OpenBackupLedger? openBackupLedger;
+
+  /// Builds the account's backup for the Backup screen; none means the real one (the phone's own
+  /// library, permissions, network and free space). Tests inject one over fakes. [isCurrent] says
+  /// whether the session is still the signed-in one.
+  final PhotosBackup Function(
+    AccountSession session,
+    bool Function() isCurrent,
+  )?
+  backupBuilder;
 
   /// Opens an account's existing import queue file for the Imports screen; none means
   /// `openExistingImportQueue` (production), which never creates one. Tests inject a recorder
@@ -823,6 +835,7 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
     live?.dispose();
     unawaited(_imports?.dispose());
     _imports = null;
+    _retireBackup();
     _importsOffer.dispose();
     unawaited(_gateIdleWatch?.cancel());
     _searchGate.dispose();
@@ -834,6 +847,9 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    // Backup works only while the app is open: going to the background ends a run, and nothing
+    // resumes it by itself when the app comes back (the person presses "Back up now").
+    if (state == AppLifecycleState.paused) _backup?.stop();
     if (state == AppLifecycleState.resumed) {
       _reevaluateImports();
       _reevaluateShareImport(poll: true);
@@ -2461,6 +2477,59 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
     });
   }
 
+  PhotosBackup? _backup;
+  AccountSession? _backupSession;
+
+  /// Whether the Backup screen can set up and start a backup: on an iPhone, which is the only
+  /// platform whose foreground backup is wired (free-space reader, privacy manifest), or where a
+  /// test injects its own. Elsewhere the screen stays read-only.
+  bool get _backupAllowed =>
+      widget.backupBuilder != null ||
+      defaultTargetPlatform == TargetPlatform.iOS;
+
+  /// The backup of [session]'s account on this phone: one per signed-in session, made when the
+  /// Backup screen first asks and shared by every visit to it, so a run that goes while the screen
+  /// is left is the same run the person finds again, and no second one can start beside it.
+  PhotosBackup _backupFor(
+    AccountSession session,
+    AccountDirectories directories,
+  ) {
+    final held = _backup;
+    if (held != null && identical(_backupSession, session)) return held;
+    _retireBackup();
+    bool isCurrent() => _isActiveSession(session);
+    final made =
+        widget.backupBuilder?.call(session, isCurrent) ??
+        PhotosBackup(
+          session: session,
+          directories: directories,
+          httpClient: widget.httpClient,
+          isCurrent: isCurrent,
+          onAuthenticationFailure: _authenticationFailure,
+          openLedger: widget.openBackupLedger ?? openExistingBackupLedger,
+          clock: widget.now,
+        );
+    _backup = made;
+    _backupSession = session;
+    return made;
+  }
+
+  /// Ends the backup of the session that went (a sign-out, another account, a server switch, a
+  /// reauthentication): its run stops, its ledger closes and it refuses anything after.
+  void _retireBackupIfStale() {
+    final session = _backupSession;
+    if (_backup != null && (session == null || !_isActiveSession(session))) {
+      _retireBackup();
+    }
+  }
+
+  void _retireBackup() {
+    final old = _backup;
+    _backup = null;
+    _backupSession = null;
+    if (old != null) unawaited(old.close());
+  }
+
   Route<void>? _importsRoute;
   ImportQueueHolder? _importsRouteHolder;
   NavigatorState? _importsNavigator;
@@ -2588,6 +2657,9 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
       record.accountId,
     );
     final scope = backupScopeFor(record.server, record.accountId);
+    final backup = _backupAllowed
+        ? _backupFor(session, services.directories)
+        : null;
     late final Route<void> route;
     route = MaterialPageRoute<void>(
       settings: const RouteSettings(name: 'photos.backup'),
@@ -2599,6 +2671,7 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
           openLedger: widget.openBackupLedger ?? openExistingBackupLedger,
         ),
         now: widget.now ?? DateTime.now,
+        backup: backup,
       ),
     );
     _backupRoute = route;
@@ -3053,6 +3126,7 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
     _retireImportsRouteIfStale();
     _closeSearchRouteIfSessionEnded();
     _closeBackupRouteIfSessionEnded();
+    _retireBackupIfStale();
     return switch (page) {
       _Opening() => const Scaffold(body: StubeLoading(label: 'Opening Photos')),
       _NotPrivate() => _Message(

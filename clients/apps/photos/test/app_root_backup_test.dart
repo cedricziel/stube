@@ -14,7 +14,9 @@ import 'package:jose_plus/jose.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:photos/backup/backup_enrollment.dart';
 import 'package:photos/backup/backup_ledger.dart';
+import 'package:photos/backup/first_run_launcher.dart';
 import 'package:photos/main.dart';
+import 'package:photos/photos_backup_composition.dart';
 import 'package:photos/photos_backup_page.dart';
 import 'package:photos/photos_library_navigation.dart';
 import 'package:photos/signed_in_screen.dart';
@@ -62,6 +64,31 @@ class _Sessions extends AccountSessions {
         if (s.record.accountKey == accountKey) s,
     ],
   );
+}
+
+/// A backup that counts what the app asks of it; it runs nothing of its own.
+base class _SpyBackup extends PhotosBackup {
+  _SpyBackup({
+    required super.session,
+    required super.directories,
+    required super.httpClient,
+    required super.isCurrent,
+  }) : super(onAuthenticationFailure: (_) async {});
+
+  var stops = 0;
+  var closes = 0;
+
+  @override
+  void stop() {
+    stops++;
+    super.stop();
+  }
+
+  @override
+  Future<void> close() {
+    closes++;
+    return super.close();
+  }
 }
 
 /// What the app asked to open, and the ledgers it was given.
@@ -138,6 +165,7 @@ void main() {
     bool production = false,
     BrowserAuthenticator? browser,
     bool realLibrary = false,
+    PhotosBackup Function(AccountSession, bool Function())? backupBuilder,
   }) async {
     tester.view.physicalSize = const Size(390, 844);
     tester.view.devicePixelRatio = 1;
@@ -157,6 +185,7 @@ void main() {
               ),
         // Production passes none: the app then opens ledgers itself, for real.
         openBackupLedger: production ? null : opens.open,
+        backupBuilder: backupBuilder,
       ),
     );
     await settle(
@@ -237,6 +266,13 @@ void main() {
 
       expect(find.byType(PhotosBackupPage), findsOneWidget);
       expect(find.text('Backup is not set up on this phone'), findsOneWidget);
+      expect(
+        find.text('Set up backup'),
+        findsNothing,
+        reason: 'the production backup is the iPhone\'s only; elsewhere it is read-only',
+      );
+      expect(find.text('Back up now'), findsNothing);
+      expect(find.textContaining('only while Photos is open'), findsNothing);
       expect(find.textContaining('up to date'), findsNothing);
       expect(opens.files, isEmpty);
       expect(ledgerOf(alex).existsSync(), isFalse);
@@ -246,6 +282,29 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.byType(PhotosBackupPage), findsNothing);
       expect(find.text('Library for Alex'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'on an iPhone the Backup screen offers the opt-in and writes nothing',
+    (tester) async {
+      await arrange(tester);
+      // The iPhone's own folder is kept out of backups by the Runner; here it says it is.
+      ExclusionRunner()
+        ..install()
+        ..answer = true;
+      final before = phone.files();
+      await start(tester, silentNetwork());
+
+      await openBackup(tester);
+
+      expect(find.text('Backup is not set up on this phone'), findsOneWidget);
+      expect(find.text('Set up backup'), findsOneWidget);
+      expect(find.text('Back up now'), findsNothing);
+      expect(find.textContaining('only while Photos is open'), findsOneWidget);
+      expect(opens.files, isEmpty);
+      expect(ledgerOf(alex).existsSync(), isFalse);
+      expect(phone.files(), before);
     },
   );
 
@@ -395,6 +454,107 @@ void main() {
       isTrue,
     );
     client.close();
+  });
+
+  group('the account\'s backup', () {
+    final made = <_SpyBackup>[];
+
+    PhotosBackup build(AccountSession session, bool Function() isCurrent) {
+      final backup = _SpyBackup(
+        session: session,
+        directories: AccountDirectories(phone.accounts),
+        httpClient: silentNetwork(),
+        isCurrent: isCurrent,
+      );
+      made.add(backup);
+      return backup;
+    }
+
+    setUp(made.clear);
+
+    testWidgets('one backup per session, kept while the screen is left and '
+        'found again', (tester) async {
+      await arrange(tester);
+      await start(tester, silentNetwork(), backupBuilder: build);
+
+      await openBackup(tester);
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      await openBackup(tester);
+
+      expect(made, hasLength(1));
+      expect(made.single.closes, 0, reason: 'leaving the screen ends nothing');
+      expect(made.single.stops, 0);
+    });
+
+    testWidgets('going to the background stops the run and coming back '
+        'starts nothing', (tester) async {
+      await arrange(tester);
+      await start(tester, silentNetwork(), backupBuilder: build);
+      await openBackup(tester);
+
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      await tester.pump();
+      expect(made.single.stops, 0, reason: 'a passing interruption is not it');
+
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+      await tester.pump();
+      expect(made.single.stops, 1);
+
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pump();
+      await real_(tester, const Duration(milliseconds: 100));
+
+      expect(made.single.stops, 1);
+      expect(made.single.launcher.state.phase, FirstRunPhase.idle);
+      expect(made.single.busy, isFalse, reason: 'nothing restarted by itself');
+      expect(made.single.closes, 0);
+    });
+
+    testWidgets(
+      'another account ends the first one\'s backup and gets its own',
+      (tester) async {
+        await arrange(tester);
+        await start(tester, silentNetwork(), backupBuilder: build);
+        await openBackup(tester);
+        await tester.pageBack();
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.byTooltip('Account'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Bea on $_secondServer'));
+        await settle(
+          tester,
+          done: () => find.text('Library for Bea').evaluate().isNotEmpty,
+        );
+        await elapse(tester);
+
+        expect(made, hasLength(1));
+        expect(
+          made.single.closes,
+          1,
+          reason: 'the old account\'s run is ended',
+        );
+
+        await openBackup(tester);
+
+        expect(made, hasLength(2));
+        expect(made.last.scope.account, bea.record.accountId);
+        expect(made.last.closes, 0);
+        expect(made.first.closes, 1, reason: 'closed once, not again');
+      },
+    );
+
+    testWidgets('closing the app ends the backup', (tester) async {
+      await arrange(tester);
+      await start(tester, silentNetwork(), backupBuilder: build);
+      await openBackup(tester);
+
+      await tester.pumpWidget(const SizedBox());
+      await tester.pump();
+
+      expect(made.single.closes, 1);
+    });
   });
 
   group('the production opener, with no opener injected', () {

@@ -77,6 +77,15 @@ enum PhotosBackupHold {
     needsPerson: true,
   ),
 
+  /// The phone has too little free space to copy the next item, or cannot tell how much it has.
+  waitingForSpace(
+    'waiting-for-space',
+    'Paused: this phone has too little free space to copy the next item. '
+        'Free some space, then back up again.',
+    needsPerson: true,
+    shortMessage: 'Not enough free space on this phone',
+  ),
+
   /// The sign-in was rejected.
   signInRequired(
     'sign-in-required',
