@@ -169,7 +169,7 @@ To check when a photo was taken, open it in the Library and tap **Photo info** (
 
 If the photo has a backing file, choose **Open in Files** in Photo info to see it in the Files tab. Hub checks that your current household can still open that file. If the check fails, you stay in Photo info.
 
-In **Albums** and **Add to album**, check the description under the name to tell similar albums apart. It appears when the album has a description. Type part of a name or description in **Filter loaded albums** to narrow the list on your device. If the album is missing, choose **Load more albums** to check the next page with the same filter. Use **Clear album filter** or press **Escape** in the field or on an album action to see all loaded albums again. If you were on **Add** or **Rename**, focus stays on that album’s button. When adding a single photo, press **Escape** again to return to the photo.
+In **Albums** and **Add to album**, check the description under the name to tell similar albums apart. It appears when the album has a description. Type part of a name or description in **Filter loaded albums** to narrow the list on your device. If the album is missing, choose **Load more albums** to check the next page with the same filter. Use **Clear album filter** or press **Escape** in the field or on an album action to see all loaded albums again. If you were on **Add** or **Edit album**, focus stays on that album’s button. When adding a single photo, press **Escape** again to return to the photo.
 
 With two or more albums loaded, choose **Sort loaded albums by name** (A–Z) beside the filter. As you load more albums, they appear in name order too. Choose **Restore server order** to undo the sort and keep your filter.
 
@@ -191,7 +191,9 @@ Choose **Albums** in Photos to browse albums you own. Open an album and tap a ph
 
 If you choose **Remove from album**, focus starts on **Cancel**. Press **Escape** once to cancel and again to leave the preview. If you stay in the preview while waiting, focus moves to **Back to Albums** when the photo is removed or no longer available. A temporary failure returns focus to **Cancel**.
 
-**Back to album contents** returns to the photos and **Back to Albums** returns to the list. Opening an album with Enter focuses **Back to Albums**. Press Escape in the album contents to return to the filtered list. Focus returns to the album you opened if it’s still listed and you haven’t moved focus elsewhere. Use the top back arrow to return to the library. To rename an album, choose the pencil beside its name, enter a new name and choose **Save**. If the album changed elsewhere, Hub loads its latest name. Review it before editing again.
+**Back to album contents** returns to the photos and **Back to Albums** returns to the list. Opening an album with Enter focuses **Back to Albums**. Press Escape in the album contents to return to the filtered list. Focus returns to the album you opened if it’s still listed and you haven’t moved focus elsewhere. Use the top back arrow to return to the library.
+
+Choose the pencil beside an album to edit its name or description. Clear **Description** to remove it. Choose **Save** to apply both fields together. If someone changed the album while you were editing, Hub reloads the latest name and description. Review them and reapply your changes before saving again.
 
 To find a photo by name, choose **Search** in Photos, type part of the name and press Enter. Tap a result to preview it. Back returns to the results, then to the library. Search appears after the library loads if your server confirms it can search photos. Hub keeps the query and results only while the search screen is open.
 

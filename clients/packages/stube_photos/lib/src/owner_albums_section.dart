@@ -81,7 +81,8 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection> {
   final _nameFocus = FocusNode();
   final _name = TextEditingController();
   String? _editing;
-  ({String title, int revision})? _original;
+  final _description = TextEditingController();
+  ({String title, String description, int revision})? _original;
   String? _notice;
   bool _busy = false;
   bool _needsRefresh = false;
@@ -140,6 +141,7 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection> {
     _filter.dispose();
     _nameFocus.dispose();
     _name.dispose();
+    _description.dispose();
     super.dispose();
   }
 
@@ -365,6 +367,7 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection> {
       _addingTo = null;
       _editing = null;
       _name.clear();
+      _description.clear();
       _notice = null;
       _original = null;
       _busy = false;
@@ -421,7 +424,12 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection> {
       if (save) {
         _needsRefresh = true;
         try {
-          await client.renameAlbum(id, _name.text.trim(), _original!.revision);
+          await client.updateAlbumDetails(
+            id,
+            _original!.revision,
+            title: _changedTitle,
+            description: _changedDescription,
+          );
           if (current()) {
             _filter.clear();
             _closeEditor();
@@ -432,13 +440,15 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection> {
           if (problem.status != 412) rethrow;
           _original = null;
           _name.clear();
+          _description.clear();
         }
       }
-      final original = await client.albumName(id);
+      final original = await client.albumDetails(id);
       if (!current()) return;
       setState(() {
         _original = original;
         _name.text = original.title;
+        _description.text = original.description;
         if (save) _notice = 'Changed elsewhere, try again';
       });
     } on Object catch (error) {
@@ -454,6 +464,7 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection> {
         if (problem?.status == 403 || problem?.status == 404) {
           _original = null;
           _name.clear();
+          _description.clear();
           _needsRefresh = true;
         }
       });
@@ -469,10 +480,20 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection> {
     return title.isEmpty || title.runes.length > 200;
   }
 
+  String? get _changedTitle =>
+      _name.text.trim() == _original!.title.trim() ? null : _name.text.trim();
+  String? get _changedDescription =>
+      _description.text == _original!.description ? null : _description.text;
+  bool get _invalidDescription => _description.text.runes.length > 2000;
+
   VoidCallback? get _submitName {
     if (_busy || _remaining != null || _invalidName) return null;
     if (_creating) return _added ? null : () => _add();
-    if (_original == null || _name.text.trim() == _original!.title) return null;
+    if (_original == null ||
+        _invalidDescription ||
+        (_changedTitle == null && _changedDescription == null)) {
+      return null;
+    }
     return () => _edit(_editing!, save: true);
   }
 
@@ -490,7 +511,7 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Text(
-            _creating ? 'New album' : 'Rename album',
+            _creating ? 'New album' : 'Edit album',
             style: theme.textTheme.titleLarge,
           ),
           if (_busy)
@@ -526,6 +547,20 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection> {
                 labelText: 'Album name',
                 errorText: _invalidName && (!_creating || _name.text.isNotEmpty)
                     ? 'Use 1 to 200 characters.'
+                    : null,
+              ),
+            ),
+          if (_original != null)
+            TextField(
+              controller: _description,
+              enabled: enabled,
+              maxLines: 3,
+              minLines: 1,
+              onChanged: (_) => setState(() {}),
+              decoration: InputDecoration(
+                labelText: 'Description',
+                errorText: _invalidDescription
+                    ? 'Use at most 2000 characters.'
                     : null,
               ),
             ),
@@ -774,7 +809,7 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection> {
               trailing: album.role == 'owner'
                   ? IconButton(
                       focusNode: album.id == _renameId ? _rename : null,
-                      tooltip: 'Rename ${album.title}',
+                      tooltip: 'Edit album ${album.title}',
                       icon: const Icon(Icons.edit_outlined),
                       onPressed: _loading || _loadingMore || remaining != null
                           ? null
