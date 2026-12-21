@@ -57,6 +57,32 @@ final class MediaStoreContent {
   /// The bytes of [resource] of the asset named [localId] (an
   /// [AndroidMediaIdentity.canonical]).
   Stream<List<int>> open(String localId, String resource) async* {
+    final handle = await _openHandle(localId, resource);
+    try {
+      while (true) {
+        final Uint8List? chunk = await _guard(
+          () => _bridge.read(handle, max: chunkSize),
+        );
+        if (chunk == null) {
+          throw const LibraryIdentityNotCurrent(IdentityCurrency.stale);
+        }
+        if (chunk.isEmpty) return;
+        yield chunk;
+      }
+    } finally {
+      try {
+        await _bridge.close(handle);
+      } on Object {
+        // The read's own outcome is what the caller needs; a handle that will
+        // not close is released with the engine.
+      }
+    }
+  }
+
+  // Parses the identity, checks it is current and opens the handle; everything that can refuse
+  // the read before a byte moves. Kept out of the generator in [open]: the release (AOT) compiler
+  // of Flutter 3.50.1 aborts in register allocation on the two together.
+  Future<int> _openHandle(String localId, String resource) async {
     final video = switch (resource) {
       'photo' => false,
       'video' => true,
@@ -88,34 +114,14 @@ final class MediaStoreContent {
         video: video,
       ),
     );
-    final int handle;
-    switch (opened) {
-      case MediaStoreOpenVolumeChanged():
-        throw const LibraryIdentityNotCurrent(IdentityCurrency.stale);
-      case MediaStoreOriginalUnavailable():
-        throw const LibraryOriginalUnavailable();
-      case MediaStoreOpened(handle: final h):
-        handle = h;
-    }
-    try {
-      while (true) {
-        final Uint8List? chunk = await _guard(
-          () => _bridge.read(handle, max: chunkSize),
-        );
-        if (chunk == null) {
-          throw const LibraryIdentityNotCurrent(IdentityCurrency.stale);
-        }
-        if (chunk.isEmpty) return;
-        yield chunk;
-      }
-    } finally {
-      try {
-        await _bridge.close(handle);
-      } on Object {
-        // The read's own outcome is what the caller needs; a handle that will
-        // not close is released with the engine.
-      }
-    }
+    return switch (opened) {
+      MediaStoreOpenVolumeChanged() => throw const LibraryIdentityNotCurrent(
+        IdentityCurrency.stale,
+      ),
+      MediaStoreOriginalUnavailable() =>
+        throw const LibraryOriginalUnavailable(),
+      MediaStoreOpened(handle: final h) => h,
+    };
   }
 
   Future<T> _guard<T>(Future<T> Function() call) async {
