@@ -31,6 +31,11 @@ enum ImportSignOutState {
   /// The file exists but could not be fenced (not this account's, a newer schema, unreadable):
   /// nothing of it was touched, so the account's import state is still there.
   unreadable,
+
+  /// The cleanup this pass was for was finished or replaced by another pass while it waited (the
+  /// intent it read is gone or is no longer its own): it touched nothing. Whatever is owed now
+  /// belongs to the intent that stands, if any, and that one blocks the account on its own.
+  superseded,
 }
 
 /// What [ImportSignOut] did.
@@ -95,15 +100,25 @@ final class ImportSignOut {
   File get file => importQueueFileFor(durable);
 
   /// Fences the account's queue and deletes its staging, now. The intent is recorded first.
-  Future<ImportSignOutResult> run() async {
+  Future<ImportSignOutResult> run() => _oneAtATime(() async {
     await recordSignOutIntent(durable);
     return _pass(unconditional: true);
-  }
+  });
 
   /// Finishes a sign-out that was left owed: when an intent stands (whatever the file says: the
   /// fence may never have been written) or the file's fence stands. A queue with neither is not
   /// written at all. [ImportSignOutState.clean] is returned only when the intent is gone too.
-  Future<ImportSignOutResult> finishOwed() => _pass(unconditional: false);
+  Future<ImportSignOutResult> finishOwed() =>
+      _oneAtATime(() => _pass(unconditional: false));
+
+  // One pass at a time per account in this process, whichever object runs it; other accounts
+  // do not wait. The intent is re-checked after the open as well, which is what protects against
+  // another process.
+  Future<ImportSignOutResult> _oneAtATime(
+    Future<ImportSignOutResult> Function() pass,
+  ) => runOneAtATime(_passes, durable.path, pass);
+
+  static final Map<String, Future<void>> _passes = {};
 
   Future<ImportSignOutResult> _pass({required bool unconditional}) async {
     final intent = await readSignOutIntent(durable);
@@ -116,6 +131,8 @@ final class ImportSignOut {
     }
     if (queue == null) return _noQueue(intent);
     try {
+      // Before anything is fenced or deleted: is this still the cleanup that is owed?
+      if (!await signOutIntentStands(durable, intent)) return _superseded;
       if (!unconditional && intent == null && !await queue.isFenced()) {
         return const ImportSignOutResult(ImportSignOutState.clean);
       }
@@ -123,12 +140,12 @@ final class ImportSignOut {
       if (noted != null && queue.epoch > noted) {
         // The generation this was owed for is gone (its teardown ended) and the file's work is
         // newer than the sign-out: nothing is deleted, nothing written.
-        return await clearSignOutIntent(durable)
+        return await clearSignOutIntent(durable, intent!)
             ? const ImportSignOutResult(ImportSignOutState.clean)
             : const ImportSignOutResult(ImportSignOutState.owed);
       }
       if (intent != null && noted == null) {
-        await noteSignOutIntentEpoch(durable, queue.epoch);
+        await noteSignOutIntentEpoch(durable, intent, queue.epoch);
       }
       final area = _area(queue.epoch);
       final cancellation = ImportCancellation(
@@ -140,7 +157,9 @@ final class ImportSignOut {
       final report = await cancellation.signOut();
       // The intent goes only when the fence was written AND the generation's bytes are gone
       // (the report is clean only then); a partial cleanup keeps it.
-      final cleared = report.clean && await clearSignOutIntent(durable);
+      final cleared =
+          report.clean &&
+          (intent == null || await clearSignOutIntent(durable, intent));
       return ImportSignOutResult(
         cleared ? ImportSignOutState.clean : ImportSignOutState.owed,
         report,
@@ -171,11 +190,11 @@ final class ImportSignOut {
       final known = intent.epoch;
       if (known != null) {
         final swept = await _area(known).deleteAll();
-        if (swept.failed == 0 && await clearSignOutIntent(durable)) {
+        if (swept.failed == 0 && await clearSignOutIntent(durable, intent)) {
           return const ImportSignOutResult(ImportSignOutState.absent);
         }
       } else if (!await _area(0).hasAnyStaged() &&
-          await clearSignOutIntent(durable)) {
+          await clearSignOutIntent(durable, intent)) {
         return const ImportSignOutResult(ImportSignOutState.absent);
       }
     } on Object {
@@ -183,6 +202,8 @@ final class ImportSignOut {
     }
     return const ImportSignOutResult(ImportSignOutState.owed);
   }
+
+  static const _superseded = ImportSignOutResult(ImportSignOutState.superseded);
 
   StagingArea _area(int epoch) => StagingArea(
     root: Directory(

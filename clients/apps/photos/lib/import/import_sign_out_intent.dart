@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math';
 
 import 'import_queue_file.dart';
 
@@ -13,98 +14,206 @@ File importSignOutIntentFor(Directory durable) =>
 
 /// Whether the account has a sign-out cleanup that is not finished: anything at the intent's
 /// path counts (a file, a link, a folder, one that cannot be read), because the answer fails
-/// closed. Asked before the queue is shown, opened for writing or resumed; it opens and
-/// creates nothing.
+/// closed; so does an intent that could only be kept in memory (see [recordSignOutIntent]).
+/// Asked before the queue is shown, opened for writing or resumed; it opens and creates nothing.
 bool importSignOutPending(Directory durable) =>
-    FileSystemEntity.typeSync(
-      importSignOutIntentFor(durable).path,
-      followLinks: false,
-    ) !=
-    FileSystemEntityType.notFound;
+    _onDisk(importSignOutIntentFor(durable).path) ||
+    _inMemory.containsKey(importSignOutIntentFor(durable).path);
 
 /// [importSignOutPending] for the queue file [queueFile] (the intent lies beside it).
-bool importSignOutPendingBeside(File queueFile) =>
-    FileSystemEntity.typeSync(
-      '${queueFile.parent.path}/$importSignOutIntentFileName',
-      followLinks: false,
-    ) !=
+bool importSignOutPendingBeside(File queueFile) {
+  final path = '${queueFile.parent.path}/$importSignOutIntentFileName';
+  return _onDisk(path) || _inMemory.containsKey(path);
+}
+
+bool _onDisk(String path) =>
+    FileSystemEntity.typeSync(path, followLinks: false) !=
     FileSystemEntityType.notFound;
 
-/// What the intent says: that a sign-out of the account was begun and its cleanup is owed, and,
-/// once the queue file was opened for it, the generation (epoch) it is owed for.
+// Intents that could not be written to disk (a storage failure), by the path they would have:
+// process-lifetime only. See [recordSignOutIntent] for what that does and does not guarantee.
+final Map<String, SignOutIntent> _inMemory = {};
+
+/// Forgets every intent that is kept in memory only, as a restart would. For tests.
+void forgetUnrecordedSignOutIntents() => _inMemory.clear();
+
+/// What the intent says: that a sign-out of the account was begun and its cleanup is owed,
+/// which pass owns it ([id]) and, once the queue file was opened for it, the generation (epoch)
+/// it is owed for.
 final class SignOutIntent {
-  /// An intent for [epoch] (null while the file was not opened yet).
-  const SignOutIntent({this.epoch});
+  /// An intent for [epoch] (null while the file was not opened yet), owned by the pass [id].
+  const SignOutIntent({this.epoch, this.id});
 
   /// The queue generation the cleanup is for, or null while not known. An intent for an older
   /// generation than the file's is spent: that generation is gone and the file's own work is
   /// newer than the sign-out.
   final int? epoch;
+
+  /// The nonce of the sign-out that wrote it. A pass clears or amends only an intent that still
+  /// carries its own [id]; one that was replaced by a newer sign-out is not its to touch. Null
+  /// for an intent that carries none (written by an older build, or one that cannot be read).
+  final String? id;
+
+  SignOutIntent _withEpoch(int epoch) => SignOutIntent(epoch: epoch, id: id);
 }
 
 /// Reads the intent: null when there is none, otherwise what it says; one that cannot be read
-/// is an intent with no epoch (never "no intent").
-Future<SignOutIntent?> readSignOutIntent(Directory durable) async {
-  final file = importSignOutIntentFor(durable);
-  if (!importSignOutPending(durable)) return null;
+/// is an intent with no epoch and no id (never "no intent").
+Future<SignOutIntent?> readSignOutIntent(Directory durable) {
+  return _serialized(durable, () => _read(durable));
+}
+
+Future<SignOutIntent?> _read(Directory durable) async {
+  final path = importSignOutIntentFor(durable).path;
+  if (!_onDisk(path)) return _inMemory[path];
   try {
-    final json = jsonDecode(await file.readAsString());
-    final epoch = json is Map<String, Object?> ? json['epoch'] : null;
-    return SignOutIntent(epoch: epoch is int ? epoch : null);
+    final json = jsonDecode(
+      await importSignOutIntentFor(durable).readAsString(),
+    );
+    if (json is! Map<String, Object?>) return const SignOutIntent();
+    final epoch = json['epoch'];
+    final id = json['id'];
+    return SignOutIntent(
+      epoch: epoch is int ? epoch : null,
+      id: id is String ? id : null,
+    );
   } on Object {
     return const SignOutIntent();
   }
 }
 
-/// Records, before anything else is tried, that the account's sign-out cleanup is owed: written
-/// atomically (a temporary file renamed over it) and independent of the queue file, so it
-/// outlives a failure to open or fence it and a restart. It is recorded only when the account
-/// has an import folder (the queue and its staging live there); with none there is nothing to
-/// clean and nothing is created. An intent already there is kept as it is. Returns whether
-/// there is an intent afterwards.
-Future<bool> recordSignOutIntent(Directory durable) async {
-  if (importSignOutPending(durable)) return true;
-  final folder = Directory('${durable.path}/$importQueueFolderName');
-  if (FileSystemEntity.typeSync(folder.path, followLinks: false) !=
-      FileSystemEntityType.directory) {
-    return false;
-  }
-  try {
-    await _write(durable, const SignOutIntent());
-    return true;
-  } on Object {
-    return false;
-  }
+/// Records, before anything else is tried, that the account's sign-out cleanup is owed, and
+/// returns the intent that stands afterwards: written atomically (a uniquely named temporary
+/// file renamed over it) and independent of the queue file, so it outlives a failure to open or
+/// fence it and a restart. It is recorded only when the account has an import folder (the queue
+/// and its staging live there); with none there is nothing to clean, nothing is created and the
+/// result is null. An intent already there is kept as it is, with its owner.
+///
+/// **A double storage failure.** When the intent cannot be written either (the same storage
+/// that kept the queue from being fenced), it is kept in this process's memory instead: the
+/// account stays blocked (viewer, writer, resume) until a pass cleans it or the process ends, a
+/// later call retries the write, and nothing is deleted on a guess. What it does NOT guarantee
+/// is anything across a restart: with no intent on disk and no fence in the queue file, the
+/// restarted app finds nothing owed, and the staged bytes the sign-out could not remove are
+/// still on disk and may be resumed if the account signs in again.
+Future<SignOutIntent?> recordSignOutIntent(Directory durable) {
+  return _serialized(durable, () async {
+    final path = importSignOutIntentFor(durable).path;
+    final existing = await _read(durable);
+    if (existing != null) {
+      // A file intent stands as it is. One kept in memory only is written again now.
+      if (_onDisk(path)) return existing;
+      return _store(durable, existing);
+    }
+    final folder = Directory('${durable.path}/$importQueueFolderName');
+    if (FileSystemEntity.typeSync(folder.path, followLinks: false) !=
+        FileSystemEntityType.directory) {
+      return null;
+    }
+    return _store(durable, SignOutIntent(id: _nonce()));
+  });
 }
 
-/// Notes the generation the cleanup is for, once the queue file was opened. Best effort: an
-/// intent that cannot be rewritten stays as it was.
-Future<void> noteSignOutIntentEpoch(Directory durable, int epoch) async {
-  try {
-    await _write(durable, SignOutIntent(epoch: epoch));
-  } on Object {
-    // The intent stays as it was.
-  }
+/// Whether the intent that stands is still the one a pass read, [own] (null: none stood). A pass
+/// asks this after it opened the queue and before it fences or deletes anything: if the intent
+/// was cleared (another instance finished the cleanup, and the account may since have new work)
+/// or replaced by a newer sign-out's, the pass is stale and must touch nothing.
+Future<bool> signOutIntentStands(Directory durable, SignOutIntent? own) {
+  return _serialized(durable, () async {
+    final current = await _read(durable);
+    return own == null
+        ? current == null
+        : current != null && current.id == own.id;
+  });
 }
 
-/// Clears the intent: the fence was written and the generation's staged bytes are gone. Returns
-/// whether none is left.
-Future<bool> clearSignOutIntent(Directory durable) async {
-  try {
-    final file = importSignOutIntentFor(durable);
-    if (importSignOutPending(durable)) await file.delete();
-  } on Object {
-    // Whatever is left is still an intent.
-  }
-  return !importSignOutPending(durable);
+/// Notes the generation the cleanup is for, once the queue file was opened, on the intent [own]
+/// still stands as. Best effort, and only for the pass's own intent: one that was replaced by a
+/// newer sign-out, or cleared, is left as it is.
+Future<void> noteSignOutIntentEpoch(
+  Directory durable,
+  SignOutIntent own,
+  int epoch,
+) {
+  return _serialized(durable, () async {
+    final current = await _read(durable);
+    if (current == null || current.id != own.id) return;
+    await _store(durable, current._withEpoch(epoch));
+  });
 }
 
-Future<void> _write(Directory durable, SignOutIntent intent) async {
-  final file = importSignOutIntentFor(durable);
-  final temp = File('${file.path}.tmp');
-  await temp.writeAsString(
-    jsonEncode(<String, Object?>{'version': 1, 'epoch': intent.epoch}),
-    flush: true,
-  );
-  await temp.rename(file.path);
+/// Clears the intent [own]: the fence was written and the generation's staged bytes are gone.
+/// Only that intent: one a newer sign-out replaced it with, or one it did not write, stays.
+/// Returns whether none is left (so `false` also when a newer intent is standing).
+Future<bool> clearSignOutIntent(Directory durable, SignOutIntent own) {
+  return _serialized(durable, () async {
+    final path = importSignOutIntentFor(durable).path;
+    final current = await _read(durable);
+    if (current != null && current.id == own.id) {
+      _inMemory.remove(path);
+      try {
+        if (_onDisk(path)) await File(path).delete();
+      } on Object {
+        // Whatever is left is still an intent.
+      }
+    }
+    return !importSignOutPending(durable);
+  });
 }
+
+// Writes [intent] to disk; when that fails it is kept in memory so the account stays blocked.
+Future<SignOutIntent> _store(Directory durable, SignOutIntent intent) async {
+  final path = importSignOutIntentFor(durable).path;
+  final temp = File('$path.${intent.id ?? 'x'}-${_nonce()}.tmp');
+  try {
+    await temp.writeAsString(
+      jsonEncode(<String, Object?>{
+        'version': 1,
+        'epoch': intent.epoch,
+        'id': intent.id,
+      }),
+      flush: true,
+    );
+    await temp.rename(path);
+    _inMemory.remove(path);
+  } on Object {
+    try {
+      if (temp.existsSync()) temp.deleteSync();
+    } on Object {
+      // A leftover temporary file is harmless: nothing reads it.
+    }
+    if (!_onDisk(path)) _inMemory[path] = intent;
+  }
+  return intent;
+}
+
+// One intent is changed at a time per account, in this process: the check "is this still my
+// intent?" and the change that follows it are not separated by another pass.
+final Map<String, Future<void>> _tails = {};
+
+Future<T> _serialized<T>(Directory durable, Future<T> Function() body) =>
+    runOneAtATime(_tails, importSignOutIntentFor(durable).path, body);
+
+/// Runs [body] after every earlier call with the same [key] on [lanes] finished (whether it
+/// returned or threw), and before any later one starts. Other keys do not wait.
+Future<T> runOneAtATime<T>(
+  Map<String, Future<void>> lanes,
+  String key,
+  Future<T> Function() body,
+) {
+  final previous = lanes[key] ?? Future<void>.value();
+  final result = previous.then((_) => body());
+  final tail = result.then<void>((_) {}, onError: (_) {});
+  lanes[key] = tail;
+  tail.whenComplete(() {
+    if (identical(lanes[key], tail)) lanes.remove(key);
+  });
+  return result;
+}
+
+final _random = Random.secure();
+
+String _nonce() => List.generate(
+  8,
+  (_) => _random.nextInt(256).toRadixString(16).padLeft(2, '0'),
+).join();

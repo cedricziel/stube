@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:drift/drift.dart' show driftRuntimeOptions;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:photos/import/import_cancellation.dart';
 import 'package:photos/import/import_composition.dart' show ImportSessionStamp;
 import 'package:photos/import/import_queue.dart';
 import 'package:photos/import/import_queue_file.dart';
@@ -19,6 +20,17 @@ import 'staging_support.dart' as staging;
 // The durable sign-out of one account's import over a REAL queue file and REAL staged bytes in a
 // temp folder (synthetic): fences a queue this process never opened, deletes only the file's
 // generation of this account's staging, never makes a queue, and says what is owed.
+final class _NoAborts implements UploadAborter {
+  const _NoAborts(this.scope);
+
+  @override
+  final AccountScope scope;
+
+  @override
+  Future<void> abort(String uploadPath) async =>
+      throw StateError('no session to abort with');
+}
+
 void main() {
   driftRuntimeOptions.dontWarnAboutMultipleDatabases = true;
 
@@ -482,6 +494,34 @@ void main() {
       // Bytes kept, intent kept: the account stays blocked.
       expect(files(Directory('${durable.path}/import/staging')), staged);
       expect(importSignOutPending(durable), isTrue);
+
+      // Asking again, and an ordinary open of the viewer, change nothing: the file is not pinned
+      // and its remaining batch is not resumed while the intent stands.
+      expect(
+        (await signOutOf(durable, scope).finishOwed()).state,
+        ImportSignOutState.unreadable,
+      );
+      var opened = 0;
+      final holder = ImportQueueHolder(
+        file: fileOf(durable),
+        scope: scope,
+        stamp: () => const ImportSessionStamp(
+          scope: scope,
+          household: 'h1',
+          tokenGeneration: 1,
+          aclEpoch: 0,
+        ),
+        open: (file, scope) async {
+          opened++;
+          return openExistingImportQueue(file, scope);
+        },
+      );
+      await holder.start();
+      expect(holder.offered.value, isFalse);
+      expect(opened, 0);
+      await holder.dispose();
+      expect(fileOf(durable).readAsBytesSync(), bytes);
+      expect(files(Directory('${durable.path}/import/staging')), staged);
     });
 
     test('the file of another account keeps its mtime too', () async {
@@ -583,6 +623,337 @@ void main() {
       await signOutOf(durable, scope).run();
       expect(importSignOutPending(durable), isFalse);
       expect(everything(root), before);
+    });
+  });
+
+  group('the marker belongs to the pass that wrote it', () {
+    test('a pass held while a newer sign-out replaces the marker clears nothing of the new one', () async {
+      await seed(durable, scope);
+      final reached = Completer<void>();
+      final held = Completer<void>();
+      final slow = ImportSignOut(
+        durable: durable,
+        scope: scope,
+        open: (file, scope) async {
+          reached.complete();
+          await held.future;
+          return openExistingImportQueueForSignOut(file, scope);
+        },
+      );
+      final first = slow.run();
+      await reached.future;
+      final firstMarker = (await readSignOutIntent(durable))!;
+      // A newer sign-out of the account: the first marker is cleared by its owner and a new
+      // one recorded, while the first pass is still working.
+      expect(await clearSignOutIntent(durable, firstMarker), isTrue);
+      final newer = (await recordSignOutIntent(durable))!;
+      expect(newer.id, isNotNull);
+      expect(newer.id, isNot(firstMarker.id));
+      final staged = files(Directory('${durable.path}/import/staging'));
+
+      held.complete();
+      final result = await first;
+
+      // The first pass found the marker was no longer its own and touched nothing.
+      expect(result.state, ImportSignOutState.superseded);
+      expect(files(Directory('${durable.path}/import/staging')), staged);
+      expect(importSignOutPending(durable), isTrue);
+      expect((await readSignOutIntent(durable))!.id, newer.id);
+      // The newer sign-out's own pass finishes and clears its own marker.
+      final later = await signOutOf(durable, scope).finishOwed();
+      expect(later.state, ImportSignOutState.clean);
+      expect(importSignOutPending(durable), isFalse);
+    });
+
+    test('a pass held before it opens, whose cleanup was finished elsewhere, leaves the new generation alone', () async {
+      await seed(durable, scope);
+      // A sign-out began and could not finish: the marker stands, with no epoch noted yet.
+      await recordSignOutIntent(durable);
+      final reached = Completer<void>();
+      final held = Completer<void>();
+      final stale = ImportSignOut(
+        durable: durable,
+        scope: scope,
+        open: (file, scope) async {
+          reached.complete();
+          await held.future;
+          return openExistingImportQueueForSignOut(file, scope);
+        },
+      );
+      final pass = stale.finishOwed();
+      await reached.future;
+      final read = (await readSignOutIntent(durable))!;
+
+      // Another instance finishes the cleanup and clears the marker; the account then works on
+      // the next generation, with new staged work.
+      final elsewhere = await open(durable, scope);
+      final oldEpoch = elsewhere.epoch;
+      final report = await ImportCancellation(
+        queue: elsewhere,
+        uploads: const _NoAborts(scope),
+        area: areaOf(durable, scope, oldEpoch),
+      ).signOut();
+      expect(report.clean, isTrue);
+      await elsewhere.close();
+      expect(await clearSignOutIntent(durable, read), isTrue);
+      final fresh = await open(durable, scope);
+      expect(fresh.epoch, oldEpoch + 1);
+      final at = DateTime.utc(2026, 2, 1);
+      await fresh.createBatch(
+        id: 'new',
+        owner: scope,
+        householdId: 'h1',
+        createdAt: at,
+        confirmedAt: at,
+      );
+      await fresh.addItem(
+        id: 'new-i',
+        batchId: 'new',
+        part: 'single',
+        stagedName: 'new-file',
+        displayName: 'new.jpg',
+        mediaType: 'image/jpeg',
+        size: 10,
+      );
+      await fresh.close();
+      final newArea = areaOf(durable, scope, oldEpoch + 1);
+      await staging.stage(newArea, 'new', ['new-file']);
+      final survivors = files(newArea.accountDirectory);
+      expect(survivors, isNotEmpty);
+
+      held.complete();
+      final result = await pass;
+
+      // The stale pass touched nothing: the new generation's bytes, rows and epoch stand, it
+      // is not fenced, and the account is not blocked.
+      expect(files(newArea.accountDirectory), survivors);
+      final look = await open(durable, scope);
+      expect(look.epoch, oldEpoch + 1);
+      expect(await look.isFenced(), isFalse);
+      expect((await look.batches()).map((b) => b.id), ['new']);
+      await look.close();
+      expect(importSignOutPending(durable), isFalse);
+      expect(result.state, ImportSignOutState.superseded);
+      expect(result.isOwed, isFalse);
+    });
+
+    test('a stale retry clears and amends nothing it does not own', () async {
+      await seed(durable, scope);
+      final stale = (await recordSignOutIntent(durable))!;
+      await clearSignOutIntent(durable, stale);
+      final newer = (await recordSignOutIntent(durable))!;
+      final intentFile = File(importSignOutIntentFor(durable).path);
+      final bytes = intentFile.readAsBytesSync();
+
+      expect(await clearSignOutIntent(durable, stale), isFalse);
+      await noteSignOutIntentEpoch(durable, stale, 7);
+
+      expect(intentFile.readAsBytesSync(), bytes);
+      expect((await readSignOutIntent(durable))!.id, newer.id);
+      // Retrying a cleared one is harmless too: nothing is written back.
+      await clearSignOutIntent(durable, newer);
+      expect(await clearSignOutIntent(durable, newer), isTrue);
+      await noteSignOutIntentEpoch(durable, newer, 7);
+      expect(intentFile.existsSync(), isFalse);
+    });
+
+    test('two passes of one account run one after the other, whichever objects run them', () async {
+      await seed(durable, scope);
+      final reached = <int>[];
+      final held = Completer<void>();
+      final firstIn = Completer<void>();
+      ImportSignOut pass(int n) => ImportSignOut(
+        durable: durable,
+        scope: scope,
+        open: (file, scope) async {
+          reached.add(n);
+          if (n == 1) {
+            firstIn.complete();
+            await held.future;
+          }
+          return openExistingImportQueueForSignOut(file, scope);
+        },
+      );
+      final a = pass(1).run();
+      await firstIn.future;
+      final b = pass(2).finishOwed();
+      await pumpEventQueue();
+      expect(reached, [1], reason: 'the second pass waits for the first');
+
+      held.complete();
+      final results = await Future.wait([a, b]);
+
+      expect(reached, [1, 2]);
+      expect(results[0].state, ImportSignOutState.clean);
+      // The second pass found nothing left of the cleanup it was waiting for.
+      expect(results[1].state, ImportSignOutState.clean);
+      expect(importSignOutPending(durable), isFalse);
+      expect(files(Directory('${durable.path}/import/staging')), isEmpty);
+    });
+
+    test('another account does not wait for a pass that is held', () async {
+      await seed(durable, scope);
+      await seed(other, otherAccount);
+      final held = Completer<void>();
+      final firstIn = Completer<void>();
+      final slow = ImportSignOut(
+        durable: durable,
+        scope: scope,
+        open: (file, scope) async {
+          firstIn.complete();
+          await held.future;
+          return openExistingImportQueueForSignOut(file, scope);
+        },
+      );
+      final a = slow.run();
+      await firstIn.future;
+
+      final theirs = await signOutOf(other, otherAccount).run();
+
+      expect(theirs.state, ImportSignOutState.clean);
+      expect(files(Directory('${other.path}/import/staging')), isEmpty);
+      expect(
+        files(Directory('${durable.path}/import/staging')),
+        isNotEmpty,
+        reason: 'the held one is not done',
+      );
+      held.complete();
+      expect((await a).state, ImportSignOutState.clean);
+    });
+
+    test(
+      'the temporary file is uniquely named: a leftover cannot block it',
+      () async {
+        await seed(durable, scope);
+        // What a crashed write of an older build left at the old fixed name.
+        Directory('${importSignOutIntentFor(durable).path}.tmp').createSync();
+
+        final intent = await recordSignOutIntent(durable);
+
+        expect(intent, isNotNull);
+        expect(
+          File(importSignOutIntentFor(durable).path).existsSync(),
+          isTrue,
+          reason: 'the intent is on disk, not only in memory',
+        );
+        expect(
+          fileOf(durable).parent
+              .listSync()
+              .whereType<File>()
+              .where((f) => f.path.endsWith('.tmp')),
+          isEmpty,
+          reason: 'no temporary file is left behind',
+        );
+      },
+    );
+
+    test('an intent carrying no id (an older build) is still cleared by its own pass', () async {
+      await seed(durable, scope);
+      File(importSignOutIntentFor(durable).path)
+          .writeAsStringSync('{"version":1,"epoch":null}');
+
+      final result = await signOutOf(durable, scope).finishOwed();
+
+      expect(result.state, ImportSignOutState.clean);
+      expect(importSignOutPending(durable), isFalse);
+    });
+  });
+
+  group('when the marker cannot be written either', () {
+    Directory stagingOf(Directory d) => Directory('${d.path}/import/staging');
+    Future<void> lockFolder() =>
+        Process.run('chmod', ['555', fileOf(durable).parent.path]);
+    Future<void> unlockFolder() =>
+        Process.run('chmod', ['755', fileOf(durable).parent.path]);
+
+    ImportSignOut failingOpen() => ImportSignOut(
+      durable: durable,
+      scope: scope,
+      open: (file, scope) async => throw StateError('storage is failing'),
+    );
+
+    tearDown(forgetUnrecordedSignOutIntents);
+
+    test(
+      'the account stays blocked in this process and nothing is deleted',
+      () async {
+        await seed(durable, scope);
+        final staged = files(stagingOf(durable));
+        await lockFolder();
+
+        final result = await failingOpen().run();
+        await unlockFolder();
+
+        expect(result.state, ImportSignOutState.unreadable);
+        expect(
+          File(importSignOutIntentFor(durable).path).existsSync(),
+          isFalse,
+          reason: 'nothing could be written',
+        );
+        // Blocked all the same, for the viewer and the writer's gate.
+        expect(importSignOutPending(durable), isTrue);
+        expect(importSignOutPendingBeside(fileOf(durable)), isTrue);
+        expect(files(stagingOf(durable)), staged);
+        // Once storage works, the next pass finishes the cleanup and lifts the block.
+        final later = await signOutOf(durable, scope).finishOwed();
+        expect(later.state, ImportSignOutState.clean);
+        expect(importSignOutPending(durable), isFalse);
+        expect(files(stagingOf(durable)), isEmpty);
+      },
+    );
+
+    test(
+      'a marker kept in memory is cleared when nothing is left to clean',
+      () async {
+        // No queue and nothing staged: the pass has nothing to delete, with storage still failing.
+        fileOf(durable).parent.createSync(recursive: true);
+        await lockFolder();
+
+        final result = await signOutOf(durable, scope).run();
+        final pendingAfter = importSignOutPending(durable);
+        await unlockFolder();
+
+        expect(result.state, ImportSignOutState.absent);
+        expect(
+          pendingAfter,
+          isFalse,
+          reason: 'the memory marker went with its pass',
+        );
+      },
+    );
+
+    test('a later record writes the memory-only marker to disk', () async {
+      await seed(durable, scope);
+      await lockFolder();
+      final first = (await recordSignOutIntent(durable))!;
+      await unlockFolder();
+
+      final again = (await recordSignOutIntent(durable))!;
+
+      expect(again.id, first.id);
+      expect(File(importSignOutIntentFor(durable).path).existsSync(), isTrue);
+      forgetUnrecordedSignOutIntents();
+      expect(
+        importSignOutPending(durable),
+        isTrue,
+        reason: 'it is on disk now',
+      );
+    });
+
+    test('across a restart nothing is owed: the bytes stay, unfenced (the documented limit)', () async {
+      await seed(durable, scope);
+      final staged = files(stagingOf(durable));
+      await lockFolder();
+      await failingOpen().run();
+      await unlockFolder();
+
+      forgetUnrecordedSignOutIntents();
+
+      expect(importSignOutPending(durable), isFalse);
+      expect(files(stagingOf(durable)), staged, reason: 'nothing was deleted');
+      final queue = await open(durable, scope);
+      expect(await queue.isFenced(), isFalse);
+      await queue.close();
     });
   });
 
