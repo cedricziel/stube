@@ -462,6 +462,12 @@ The app SHALL preview one still selected from current owner album contents by fe
 - **WHEN** the person deliberately selects a still image in the active owner's album contents
 - **THEN** the app requests only that asset's `preview` rendition through the active account-bound SDK session, displays the returned still, and does not fetch the original or motion clip
 
+#### Scenario: See when an album photo was taken
+
+- **WHEN** an album still loads in Hub or Photos
+- **THEN** the preview shows the local capture date and time to the minute from the album entry without converting time zones or requesting photo details.
+- **AND** changing photos clears the previous caption immediately. A failed or denied preview shows no capture time.
+
 #### Scenario: Back retains loaded album contents
 
 - **WHEN** the person activates Back from a still preview
