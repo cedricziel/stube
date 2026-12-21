@@ -1769,6 +1769,40 @@ void main() {
     expect(find.text('Photo 2 of 2 loaded'), findsOneWidget);
   });
 
+  testWidgets('album_zoom_at_tap', (t) async {
+    final requests = <http.Request>[];
+    final client = previewClient(requests: requests);
+    addTearDown(client.close);
+    await startPreviewTest(t, client);
+    await openPreview(t);
+    await waitForStill(t);
+    final image = find.byWidget(previewWidget(t));
+    final count = requests.length;
+    final box = t.renderObject<RenderBox>(image);
+    final center = box.size.center(Offset.zero);
+    final detail = center + const Offset(-60, -45);
+    final target = box.localToGlobal(detail);
+    final original = box.localToGlobal(Offset.zero);
+    Future<void> doubleTap() async {
+      await t.tapAt(target);
+      await t.pump(const Duration(milliseconds: 100));
+      await t.tapAt(target);
+      await t.pumpAndSettle();
+    }
+
+    await doubleTap();
+    expect(find.text('Reset zoom'), findsOneWidget);
+    expect((box.localToGlobal(detail) - target).distance, lessThan(0.01));
+    expect((box.localToGlobal(center) - target).distance, closeTo(150, 0.01));
+    await doubleTap();
+    expect(box.localToGlobal(Offset.zero), original);
+    await t.tap(find.text('Zoom in'));
+    await t.pumpAndSettle();
+    expect(find.text('Reset zoom'), findsOneWidget);
+    expect(box.localToGlobal(center), original + center);
+    expect(requests, hasLength(count));
+  });
+
   testWidgets('album_preview_zoom', (t) async {
     final requests = <http.Request>[];
     final client = previewClient(

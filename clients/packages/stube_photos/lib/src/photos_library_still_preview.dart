@@ -22,6 +22,7 @@ import 'package:stube_ui/stube_ui.dart';
 
 import 'owner_albums_section.dart';
 import 'photo_capture_time.dart';
+import 'photo_zoom_pivot.dart';
 import 'photos_send_copy.dart';
 import 'photos_send_copy_panel.dart';
 
@@ -553,13 +554,7 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
     // Scaling around p translates by (1 - s) * p. Keep that pivot relative
     // to the image so resizing preserves the visible region on the first frame.
     final pivot = (focal - held * s) / (1 - s);
-    _zoom.value = (
-      scale: s,
-      pivot: Alignment(
-        (2 * pivot.dx / size.width - 1).clamp(-1.0, 1.0),
-        (2 * pivot.dy / size.height - 1).clamp(-1.0, 1.0),
-      ),
-    );
+    _zoom.value = (scale: s, pivot: photoZoomPivot(pivot, size));
     if (_zoomed) return;
     setState(() => _zoomed = true);
     WidgetsBinding.instance.addPostFrameCallback((_) {

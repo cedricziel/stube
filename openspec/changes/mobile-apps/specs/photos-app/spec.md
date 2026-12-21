@@ -552,7 +552,7 @@ The app SHALL preview one still selected from current owner album contents by fe
 #### Scenario: Inspect a loaded album still
 
 - **WHEN** a member double-taps a loaded album still or activates Zoom in
-- **THEN** the app magnifies the existing preview to 2× without fetching more bytes. A drag pans within the preview without changing photos.
+- **THEN** the app magnifies the existing preview to 2× without fetching more bytes. Double-tapping keeps the tapped detail under the finger. Zoom in uses the center. A drag pans within the preview without changing photos.
 - **AND** double-tapping again or activating Reset zoom restores the fitted view and swipe navigation. A new selection starts fitted. Removal confirmation suspends zoom. Denial clears the image and zoom controls.
 
 #### Scenario: Pan an album photo with a keyboard
