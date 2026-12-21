@@ -8,6 +8,7 @@ import 'library_scan.dart';
 import 'library_source.dart';
 import 'media_store_content.dart';
 import 'resource_staging.dart';
+import 'staging_space.dart' show StagingSpaceFailure;
 import 'upload_plan.dart';
 
 /// A resource copied into a temp file and hashed, ready for the upload step (mobile-apps D6,
@@ -251,6 +252,10 @@ Future<StagePassOutcome> stageBackup({
           continue;
         } on LedgerException {
           rethrow;
+        } on StagingSpaceFailure {
+          // Free space that cannot be read is neither "plenty" nor a failed item: the pass
+          // waits, like for too little room, and the row is picked up next time.
+          return stopped(StageStopReason.waitingForSpace);
         } on Object {
           // A read that fails is this resource's, not the pass's: one attempt, then on.
           await ledger.recordFailure(key, problem: 'read-failed');

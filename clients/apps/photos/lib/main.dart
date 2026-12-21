@@ -12,6 +12,7 @@ import 'backup/backup_enrollment.dart' show OpenBackupLedger;
 import 'import/import_composition.dart' show ImportSessionStamp;
 import 'import/import_queue_file.dart' show OpenImportQueue;
 import 'import/share_import_setup.dart' show ShareImportSetup;
+import 'photos_backup_composition.dart' show PhotosBackup;
 import 'photos_backup_onboarding.dart' show PhotosBackupOnboardingPorts;
 import 'photos_browser_authenticator.dart';
 
@@ -46,6 +47,7 @@ class StubeApp extends StatefulWidget {
     this.now,
     this.libraryContentBuilder,
     this.openBackupLedger,
+    this.backupBuilder,
     this.openImportQueue,
     this.importStamp,
     this.shareImport,
@@ -110,6 +112,13 @@ class StubeApp extends StatefulWidget {
   /// Opens the backup ledger file of an account; none means `openExistingBackupLedger`, which
   /// opens an existing ledger and never creates one. Tests inject their own.
   final OpenBackupLedger? openBackupLedger;
+
+  /// See [AppRoot.backupBuilder]; none in production.
+  final PhotosBackup Function(
+    AccountSession session,
+    bool Function() isCurrent,
+  )?
+  backupBuilder;
 
   /// Opens the import queue file of an account; none means `openExistingImportQueue`, which
   /// opens an existing queue and never creates one. Tests inject their own.
@@ -178,6 +187,7 @@ class _StubeAppState extends State<StubeApp> {
         now: widget.now,
         libraryContentBuilder: widget.libraryContentBuilder,
         openBackupLedger: widget.openBackupLedger,
+        backupBuilder: widget.backupBuilder,
         openImportQueue: widget.openImportQueue,
         importStamp: widget.importStamp,
         shareImport: widget.shareImport,

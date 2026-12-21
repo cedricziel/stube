@@ -40,6 +40,26 @@ On first launch the Photos app SHALL guide the person through adding a server, s
 - **WHEN** the person confirms the saved pending Continue after a restart
 - **THEN** the library access is read fresh and asked for if it is not yet decided, the person then consents once more to that exact folder, network, power and video choices and start day under the access just read, and only then are the saved setup, the session and the household looked at again and the existing prepare and start path run once with that folder id, policy and start day; leaving at any step keeps the setup pending; a saved setup that changed, cannot be read, belongs to another household or whose session is no longer current starts nothing and is shown again for a new confirmation, never replaced by a new device or another folder; broader access or a folder that cannot be continued asks again for the same folder; a saved setup that is gone or finished after the person began resuming it is told and never becomes the ordinary onboarding; with no saved pending setup at the first look the ordinary onboarding runs unchanged
 
+#### Scenario: Backup is set up and started only from the Backup screen
+
+- **WHEN** a person signed in to an account that has no backup on this phone opens Backup
+- **THEN** the screen says that backup works only while Photos is open and offers "Set up backup" (or "Finish setup" when a Continue was saved and not finished); nothing is read, asked, written or sent until they use it, and the sign-in itself never starts the setup
+
+#### Scenario: Foreground backup runs while Photos is open
+
+- **WHEN** a set-up phone's person presses "Back up now" with photo access that can be read
+- **THEN** one run starts for that account's device with the policy and start day they confirmed, the screen shows its progress and keeps "Back up now" disabled while it goes, and leaving the Backup screen leaves the run going, with reopening finding the same run and starting no second; access that is off, an unfinished setup, a household that changed or an ended sign-in are said in words and start nothing
+
+#### Scenario: Leaving the app ends the run, and nothing resumes by itself
+
+- **WHEN** Photos goes to the background, or the account is signed out, switched or its server changes, while a run goes
+- **THEN** the run stops, its ledger is closed and nothing restarts when the app returns; pressing "Back up now" again waits for the stopped run to end, never overlaps it and sends no item that was already sent
+
+#### Scenario: Not enough room on the phone
+
+- **WHEN** the phone has too little free space for the next item, or cannot tell how much it has
+- **THEN** the run stops with "Paused: this phone has too little free space to copy the next item", no item is marked failed or sent, and the next run after space was freed carries on
+
 ### Requirement: Timeline
 
 The timeline SHALL list the household's visible photos and videos newest first, grouped by month of capture, from the photos module's timeline buckets revalidated by ETag, in a virtualised grid with 3, 5 or 7 columns chosen by pinching, and SHALL load thumbnails lazily with caching.

@@ -1,0 +1,266 @@
+import 'dart:async';
+
+import 'package:http/http.dart' as http;
+import 'package:stube_core/stube_core.dart';
+
+import 'backup/account_scope.dart';
+import 'backup/backup_access_request.dart';
+import 'backup/backup_enrollment.dart';
+import 'backup/backup_ledger.dart';
+import 'backup/backup_policy.dart';
+import 'backup/current_household.dart';
+import 'backup/device_conditions.dart';
+import 'backup/first_run_launcher.dart';
+import 'backup/foreground_backup.dart' show deviceLibrarySource;
+import 'backup/ledger_file.dart';
+import 'backup/library_source.dart';
+import 'backup/pending_continue.dart';
+import 'backup/run_progress.dart';
+import 'backup/staging_space.dart';
+import 'photos_backup_onboarding.dart';
+import 'photos_backup_onboarding_host.dart';
+import 'photos_backup_onboarding_library.dart';
+import 'photos_backup_setup_form.dart' show BackupSetupChoice;
+
+/// The phone's side of a backup, which a build supplies and a test replaces. Every part defaults
+/// to the real one (the phone's library through `photo_manager`, its settings and prompts, its
+/// network and battery, its free space); nothing is read, asked or opened until it is used.
+final class PhotosBackupDevice {
+  /// The real device unless a part is given.
+  const PhotosBackupDevice({
+    this.source,
+    this.requester,
+    this.settings,
+    this.location,
+    this.conditions,
+    this.stagingSpace,
+  });
+
+  /// The library the run reads; the phone's own by default.
+  final LibrarySource? source;
+
+  /// The system's permission prompts; `photo_manager`'s by default.
+  final BackupAccessRequester? requester;
+
+  /// The app's page in the phone's settings; `photo_manager`'s by default.
+  final AppSettingsOpener? settings;
+
+  /// Whether the media-location permission is held (Android only; always true elsewhere).
+  final MediaLocationReader? location;
+
+  /// The network and battery the policy is judged against; the platform's by default.
+  final Future<DeviceConditions> Function()? conditions;
+
+  /// The free space of the volume the staging folder is on.
+  final StagingSpaceBridge? stagingSpace;
+}
+
+/// The library cannot be read, so "Back up now" starts nothing: the person turned the access off
+/// or never gave it.
+final class PhotosBackupAccessOff implements Exception {
+  /// Refused under [access], which is neither full nor limited.
+  const PhotosBackupAccessOff(this.access);
+
+  /// What the person allows now.
+  final LibraryAccess access;
+
+  @override
+  String toString() => 'PhotosBackupAccessOff(${access.name})';
+}
+
+/// What [PhotosBackup.backUpNow] did.
+enum PhotosBackUpNow {
+  /// A run was started.
+  started,
+
+  /// A run was already going or being prepared: nothing was started beside it.
+  alreadyRunning,
+}
+
+/// One signed-in account's backup on this phone, composed for production (mobile-apps 17.1 and
+/// 17.2): the onboarding ports and the run's lifecycle over the real registrar, run start and
+/// launcher, with the phone's adapters.
+///
+/// **Foreground only.** A run goes while the app is open: [stop] ends it (the app calls it when
+/// it goes to the background), nothing resumes by itself, and the person starts it again with
+/// [backUpNow]. The ledger decides what is left, so an item that was sent is not sent twice.
+///
+/// **One run at a time.** [backUpNow] while a run is being prepared or goes does nothing; after
+/// [stop] it waits for the stopped run to end before it starts another, so two runs never send
+/// at once. The run lock of the account's folder backs this up across processes.
+///
+/// **One account, one session.** It is for [session]'s account; [close] (or the session ceasing
+/// to be current) stops the run, waits for its ledger to be closed and refuses everything after.
+///
+/// Building it calls nothing: no prompt, no read of the library, no network, nothing on disk.
+base class PhotosBackup {
+  /// A backup of [session]'s account. [isCurrent] says whether [session] is still the active
+  /// one; [httpClient] carries the Files and upload calls.
+  PhotosBackup({
+    required this.session,
+    required this.directories,
+    required http.Client httpClient,
+    required bool Function() isCurrent,
+    required Future<void> Function(AccountSession session)
+    onAuthenticationFailure,
+    PhotosBackupDevice device = const PhotosBackupDevice(),
+    OpenBackupLedger openLedger = openExistingBackupLedger,
+    Future<String?> Function()? currentHousehold,
+    DateTime Function()? clock,
+    Future<void> Function(Duration)? sleep,
+  }) : scope = backupScopeFor(session.record.server, session.record.accountId),
+       _isCurrent = isCurrent {
+    final source = device.source ?? deviceLibrarySource();
+    _library = PhotosBackupOnboardingLibrary(
+      access: BackupAccessFlow(
+        source: source,
+        location: device.location ?? const MediaStoreLocationReader(),
+        requester:
+            device.requester ?? const PhotoManagerBackupAccessRequester(),
+      ),
+      source: source,
+      settings: device.settings ?? const PhotoManagerAppSettingsOpener(),
+      currentScope: () => _closed || !isCurrent() ? null : scope,
+    );
+    host = PhotosBackupOnboardingHost(
+      session: session,
+      directories: directories,
+      library: _library,
+      source: source,
+      conditions: device.conditions ?? deviceConditionsFrom(),
+      isCurrent: () => !_closed && isCurrent(),
+      sessionEnded: _ended.future,
+      onAuthenticationFailure: onAuthenticationFailure,
+      httpClient: httpClient,
+      uploadClient: httpClient,
+      currentHousehold:
+          currentHousehold ??
+          currentHouseholdReader(
+            session: session,
+            httpClient: httpClient,
+            isCurrent: () => !_closed && isCurrent(),
+            onAuthenticationFailure: onAuthenticationFailure,
+          ),
+      observer: _relay,
+      offerContinue: true,
+      openLedger: openLedger,
+      stagingSpace:
+          device.stagingSpace ?? const MethodChannelStagingSpaceBridge(),
+      clock: clock,
+      sleep: sleep,
+    );
+  }
+
+  /// The signed-in account.
+  final AccountSession session;
+
+  /// The app's account folders.
+  final AccountDirectories directories;
+
+  /// The account and server this backup is for.
+  final AccountScope scope;
+
+  /// The onboarding and run, composed.
+  late final PhotosBackupOnboardingHost host;
+
+  late final PhotosBackupOnboardingLibrary _library;
+  final bool Function() _isCurrent;
+  final _ended = Completer<void>();
+  var _closed = false;
+  Future<PhotosBackUpNow>? _starting;
+  var _stopping = false;
+  RunObserver? _attached;
+
+  /// The ports of the setup flow (opt-in, from the Backup screen).
+  PhotosBackupOnboardingPorts get ports => host.ports;
+
+  /// The run's lifecycle: its state, progress and how it ended.
+  FirstRunLauncher get launcher => host.launcher;
+
+  /// Whether a run is being prepared or goes.
+  bool get busy => _starting != null || launcher.running;
+
+  /// Where the run reports to, besides [launcher]'s own state (the status screen's controller).
+  /// Replaces what was attached before; null detaches.
+  void attach(RunObserver? observer) => _attached = observer;
+
+  void _relay(RunProgress progress) => _attached?.call(progress);
+
+  /// The saved, pending Continue of this account, if any: what "Finish setup" resumes.
+  Future<PendingContinueRead> pendingContinue() => readPendingContinue(
+    directories.durableFor(session.record.server, session.record.accountId),
+    scope,
+  );
+
+  /// Starts a run of the device this phone enrolled, with what the library allows now.
+  ///
+  /// Reads the access (never prompts) and refuses with [PhotosBackupAccessOff] when nothing can
+  /// be read. Everything else is the launcher's: a setup that is missing, unfinished or
+  /// unreadable, a household that changed, an ended session, a run already going. It returns
+  /// once the run started, not when it ends.
+  Future<PhotosBackUpNow> backUpNow() {
+    if (_closed) {
+      return Future.error(const FirstRunRefused(FirstRunRefusal.closed));
+    }
+    final going = _starting;
+    if (going != null) return going.then((_) => PhotosBackUpNow.alreadyRunning);
+    // A run that was told to stop is on its way out: a new press waits for its end and starts
+    // the next run then, instead of being told that one goes.
+    if (launcher.running && !_stopping) {
+      return Future.value(PhotosBackUpNow.alreadyRunning);
+    }
+    final start = _start();
+    _starting = start;
+    unawaited(
+      start.then<void>((_) {}, onError: (Object _) {}).whenComplete(() {
+        if (identical(_starting, start)) _starting = null;
+      }),
+    );
+    return start;
+  }
+
+  Future<PhotosBackUpNow> _start() async {
+    await launcher.settled;
+    if (_closed || !_isCurrent()) {
+      throw const FirstRunRefused(FirstRunRefusal.sessionEnded);
+    }
+    final access = await _library.readAccess(scope);
+    if (access.media != LibraryAccess.full &&
+        access.media != LibraryAccess.limited) {
+      throw PhotosBackupAccessOff(access.media);
+    }
+    // The run reads its policy and start day from the saved setup; only the account and the
+    // access are taken from here.
+    await launcher.launch(
+      BackupOnboardingSubmission(
+        scope: scope,
+        choice: BackupSetupChoice(
+          deviceName: '',
+          policy: const BackupPolicy(),
+          since: null,
+        ),
+        access: access,
+      ),
+    );
+    return PhotosBackUpNow.started;
+  }
+
+  /// Ends a run that goes (or a launch that is being prepared). It resumes nothing by itself.
+  void stop() {
+    if (launcher.running) {
+      _stopping = true;
+      unawaited(launcher.settled.whenComplete(() => _stopping = false));
+    }
+    launcher.cancel();
+  }
+
+  /// Stops the run, waits for its ledger to be closed and refuses what comes after. Safe to call
+  /// again.
+  Future<void> close() {
+    if (!_closed) {
+      _closed = true;
+      if (!_ended.isCompleted) _ended.complete();
+    }
+    return host.close();
+  }
+}

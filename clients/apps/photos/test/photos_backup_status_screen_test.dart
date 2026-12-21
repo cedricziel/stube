@@ -372,6 +372,12 @@ void main() {
         PhotosBackupHold.fromCode('storage-full'),
         PhotosBackupHold.storageFull,
       );
+      expect(
+        PhotosBackupHold.fromCode('waiting-for-space'),
+        PhotosBackupHold.waitingForSpace,
+      );
+      expect(PhotosBackupHold.waitingForSpace.needsPerson, isTrue);
+      expect(PhotosBackupHold.waitingForSpace.message, contains('free space'));
       expect(PhotosBackupHold.fromCode('nonsense'), isNull);
       final codes = PhotosBackupHold.values.map((h) => h.code);
       expect(codes.toSet().length, codes.length);

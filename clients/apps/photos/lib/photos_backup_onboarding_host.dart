@@ -12,6 +12,7 @@ import 'backup/backup_run_start.dart';
 import 'backup/first_run_launcher.dart';
 import 'backup/ledger_file.dart';
 import 'backup/library_source.dart';
+import 'backup/pending_continue.dart';
 import 'backup/run_progress.dart';
 import 'backup/staging_space.dart';
 import 'photos_backup_onboarding.dart';
@@ -227,6 +228,19 @@ final class PhotosBackupOnboardingHost {
     startFirstRun: startFirstRunThrough(launcher),
     suggestedName: _suggestedName,
     continueSession: offerContinue ? session : null,
+    pendingContinue: offerContinue
+        ? PhotosBackupPendingPorts(
+            read: (scope) => readPendingContinue(
+              directories.durableFor(
+                session.record.server,
+                session.record.accountId,
+              ),
+              scope,
+            ),
+            currentHousehold: currentHousehold,
+            isCurrent: _current,
+          )
+        : null,
     startContinue: launchContinue,
     continuePrepared: (submission, bound) {
       if (_closed) return;

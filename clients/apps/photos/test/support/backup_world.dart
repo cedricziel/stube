@@ -1,0 +1,324 @@
+// One signed-in account's backup on a synthetic phone: a real ledger folder in a temporary
+// directory, the Files and upload fakes, a library with bytes that counts what is asked of it and
+// a free-space reading a test sets. Shared by the tests of the composed backup, the Backup page
+// and the app. Nothing here touches a platform, a prompt, a device or a real photo.
+
+import 'dart:async';
+import 'dart:io';
+import 'dart:typed_data';
+
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+import 'package:photos/backup/account_scope.dart';
+import 'package:photos/backup/backup_enrollment.dart';
+import 'package:photos/backup/backup_policy.dart';
+import 'package:photos/backup/backup_registration.dart';
+import 'package:photos/backup/existing_device_folders.dart'
+    show ExistingDeviceFolder;
+import 'package:photos/backup/library_source.dart';
+import 'package:photos/backup/run_progress.dart';
+import 'package:photos/backup/staging_space.dart';
+import 'package:photos/photos_backup_composition.dart';
+import 'package:photos/photos_backup_onboarding.dart';
+import 'package:photos/photos_backup_setup_form.dart';
+import 'package:stube_core/hashing.dart';
+import 'package:stube_core/stube_core.dart';
+
+import '../../../../packages/stube_core/test/support/fake_upload_server.dart';
+import '../backup/support/fake_files_server.dart';
+import 'app_fixture.dart' show FakeSecrets;
+import 'onboarding_library_fakes.dart'
+    show HeldLocation, HeldRequester, HeldSettings;
+
+final backupWorldOrigin = Uri.parse('https://home.example.test');
+const backupWorldAccount = 'stube:identity:account:alex';
+const backupWorldHousehold =
+    'stube:core:household:01a26f42-61de-7532-a567-24ef9be60008';
+
+Uint8List backupWorldBytes(String localId) => Uint8List.fromList([
+  for (var i = 0; i < 12; i++)
+    (localId.codeUnits.fold(i, (a, b) => a * 31 + b)) % 251,
+]);
+
+String backupWorldHash(String localId) =>
+    (Blake3Hasher()..update(backupWorldBytes(localId))).finalizeHex();
+
+LibraryAsset backupWorldPhoto(String id) => LibraryAsset(
+  localId: id,
+  kind: LibraryKind.photo,
+  originalName: '$id.jpg',
+  modifiedAt: DateTime.now(),
+  takenAt: DateTime.now(),
+);
+
+/// A library with bytes. It counts the enumerations that are open at once, so a test can say that
+/// two runs never read side by side, and can hold the read of an item.
+final class WorldLibrary implements LibrarySource {
+  WorldLibrary(this.items);
+
+  List<LibraryAsset> items;
+  LibraryAccess level = LibraryAccess.full;
+  var enumerations = 0;
+  var active = 0;
+  var mostActive = 0;
+  final opened = <String>[];
+  Completer<void>? hold;
+  Completer<void>? reached;
+
+  @override
+  Future<LibraryAccess> access() async => level;
+
+  @override
+  Stream<LibraryAsset> assets() async* {
+    enumerations++;
+    active++;
+    if (active > mostActive) mostActive = active;
+    try {
+      yield* Stream.fromIterable(items);
+    } finally {
+      active--;
+    }
+  }
+
+  @override
+  Stream<List<int>> open(String localId, String resource) async* {
+    opened.add(localId);
+    final gate = hold;
+    if (gate != null) {
+      if (reached != null && !reached!.isCompleted) reached!.complete();
+      await gate.future;
+    }
+    yield backupWorldBytes(localId);
+  }
+}
+
+/// The free space of the staging volume, as a test says it is.
+final class WorldSpace implements StagingSpaceBridge {
+  WorldSpace(this.free);
+
+  /// Null: the figure cannot be read.
+  int? free;
+  var reads = 0;
+
+  @override
+  Future<int> freeBytes(String path) async {
+    reads++;
+    final value = free;
+    if (value == null) throw const StagingSpaceFailure();
+    return value;
+  }
+}
+
+/// The synthetic phone and server of one test. Create it with [create] (or build it and await
+/// [ready] outside a widget test's fake clock) and [close] it at the end.
+final class BackupWorld {
+  /// A world whose library holds a photo per id of [ids]. With [claimed] the server already holds
+  /// every item's content, so a run links and sends nothing; without it, each is uploaded. Await
+  /// [ready] before using [session].
+  BackupWorld({List<String> ids = const ['a', 'b'], bool claimed = true})
+    : dir = Directory.systemTemp.createTempSync('backup-world'),
+      files = FakeFilesServer(),
+      uploads = FakeUploadServer(),
+      source = WorldLibrary([for (final id in ids) backupWorldPhoto(id)]),
+      scope = backupScopeFor(backupWorldOrigin, backupWorldAccount) {
+    directories = AccountDirectories(Directory('${dir.path}/app'));
+    network = MockClient.streaming((request, body) async {
+      final path = request.url.path;
+      final target =
+          path.startsWith('/api/files/') ||
+              path == '/api/v1/shares' ||
+              path == '/api/v1/share-links'
+          ? files.client
+          : uploads.client;
+      return target.send(
+        http.Request(request.method, request.url)
+          ..headers.addAll(request.headers)
+          ..bodyBytes = await body.toBytes(),
+      );
+    });
+    requester = HeldRequester(() => source.level = LibraryAccess.full);
+    if (claimed) {
+      for (final id in ids) {
+        files.claimed.add(backupWorldHash(id));
+        uploads.present.add(backupWorldHash(id));
+      }
+    } else {
+      // As the server has it: content that was uploaded can be linked.
+      files.before = (request) async {
+        final blob = request.body?['blob'];
+        if (blob is String &&
+            uploads.seen.any(
+              (r) =>
+                  r.method == 'POST' &&
+                  r.path.endsWith('/uploads') &&
+                  r.headers['stube-blake3'] == blob,
+            )) {
+          files.claimed.add(blob);
+        }
+      };
+    }
+  }
+
+  /// A world that is ready to use.
+  static Future<BackupWorld> create({
+    List<String> ids = const ['a', 'b'],
+    bool claimed = true,
+  }) async {
+    final world = BackupWorld(ids: ids, claimed: claimed);
+    await world.ready();
+    return world;
+  }
+
+  /// Signs the account in: makes [session].
+  Future<void> ready() async {
+    final locks = Directory('${dir.path}/locks')..createSync();
+    final manager = TokenManager.forAccount(
+      secrets: FakeSecrets(),
+      accountId: backupWorldAccount,
+      server: backupWorldOrigin,
+      tokenEndpoint: Uri.parse('https://home.example.test/token'),
+      clientId: 'stube-app-photos',
+      lockDirectory: locks,
+      httpClient: MockClient((_) async => http.Response('{}', 500)),
+    );
+    await manager.adopt(
+      TokenSet(
+        accessToken: 'active-token',
+        refreshToken: 'refresh-token',
+        expiresAt: DateTime.now().add(const Duration(hours: 1)),
+        scopes: const ['openid'],
+      ),
+      const SignedInAccount(
+        subject: backupWorldAccount,
+        sessionId: 'session-1',
+      ),
+      server: backupWorldOrigin,
+    );
+    session = AccountSession(
+      record: AccountRecord(
+        server: backupWorldOrigin,
+        accountId: backupWorldAccount,
+        household: backupWorldHousehold,
+      ),
+      server: Server(
+        origin: backupWorldOrigin,
+        info: ServerInfo(name: 'Home', version: '1', modules: const {}),
+      ),
+      tokens: manager,
+    );
+  }
+
+  final Directory dir;
+  late final AccountDirectories directories;
+  late final AccountSession session;
+  final FakeFilesServer files;
+  final FakeUploadServer uploads;
+  late final http.Client network;
+  final WorldLibrary source;
+  final AccountScope scope;
+  final space = WorldSpace(100 << 30);
+  final location = HeldLocation();
+  final settings = HeldSettings();
+  late final HeldRequester requester;
+
+  /// What the runs reported, in order.
+  final progress = <RunProgress>[];
+
+  /// Whether the session is still the signed-in one.
+  var current = true;
+
+  /// The household the server names.
+  var household = backupWorldHousehold;
+
+  final _made = <PhotosBackup>[];
+
+  /// A backup of the account, closed by [close].
+  PhotosBackup makeBackup() {
+    final made = PhotosBackup(
+      session: session,
+      directories: directories,
+      httpClient: network,
+      isCurrent: () => current,
+      onAuthenticationFailure: (_) async {},
+      currentHousehold: () async => household,
+      device: PhotosBackupDevice(
+        source: source,
+        requester: requester,
+        settings: settings,
+        location: location,
+        conditions: () async => const DeviceConditions(
+          network: NetworkState(link: NetworkLink.wifi),
+        ),
+        stagingSpace: space,
+      ),
+      sleep: (_) async {},
+    )..attach(progress.add);
+    _made.add(made);
+    return made;
+  }
+
+  /// Registers the device as the opt-in flow does when the person confirms (nothing is started).
+  Future<void> register(
+    PhotosBackup backup, {
+    String name = 'Synthetic phone',
+  }) async {
+    final access = await backup.ports.readAccess(scope);
+    await backup.ports.registerDevice(
+      BackupOnboardingSubmission(
+        scope: scope,
+        choice: BackupSetupChoice(
+          deviceName: name,
+          policy: const BackupPolicy(),
+          since: null,
+        ),
+        access: access,
+      ),
+    );
+  }
+
+  /// Leaves a Continue of an earlier device folder pending, as a restart in the middle of the
+  /// setup would: the real registration writes the record, nothing is started.
+  Future<void> pendContinue({String folder = 'Anna'}) async {
+    final photos =
+        files.folderAt('Photos') ??
+        files.addFolder('Photos', parent: files.root.id);
+    final node = files.addFolder(folder, parent: photos.id);
+    await BackupRegistrar(
+      session: session,
+      directories: directories,
+      isCurrent: () => true,
+      onAuthenticationFailure: (_) async {},
+      httpClient: network,
+      currentHousehold: () async => household,
+    ).prepareContinue(
+      BackupContinueRequest(
+        scope: scope,
+        folder: ExistingDeviceFolder(id: node.id, name: node.name),
+        policy: const BackupPolicy(),
+        since: null,
+      ),
+    );
+  }
+
+  /// The names of the files in Files.
+  List<String> filed() => [
+    for (final n in files.nodes.values)
+      if (n.kind == 'file' && n.live) n.name,
+  ]..sort();
+
+  /// Closes every backup made.
+  Future<void> closeBackups() async {
+    for (final backup in _made) {
+      await backup.close();
+    }
+  }
+
+  /// Removes the folder.
+  Future<void> deleteFolder() => dir.delete(recursive: true);
+
+  /// Closes every backup made and removes the folder.
+  Future<void> close() async {
+    await closeBackups();
+    await deleteFolder();
+  }
+}

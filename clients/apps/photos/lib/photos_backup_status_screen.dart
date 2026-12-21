@@ -21,6 +21,7 @@ class PhotosBackupStatusScreen extends StatelessWidget {
     required this.status,
     required this.onRetryFailed,
     this.onReload,
+    this.bottom,
     this.now = DateTime.now,
     super.key,
   });
@@ -34,12 +35,16 @@ class PhotosBackupStatusScreen extends StatelessWidget {
   /// The person asked to read the backup state again; offered only when it could not be read.
   final VoidCallback? onReload;
 
+  /// What the caller keeps under the list, such as the "Back up now" bar; none by default.
+  final Widget? bottom;
+
   /// The current time.
   final DateTime Function() now;
 
   @override
   Widget build(BuildContext context) => Scaffold(
     appBar: AppBar(title: const Text('Backup')),
+    bottomNavigationBar: bottom,
     body: SafeArea(
       child: ValueListenableBuilder<PhotosBackupStatus?>(
         valueListenable: status,

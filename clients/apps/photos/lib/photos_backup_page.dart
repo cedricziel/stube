@@ -5,6 +5,11 @@ import 'package:stube_ui/stube_ui.dart';
 
 import 'backup/backup_enrollment.dart';
 import 'backup/backup_ledger.dart';
+import 'backup/backup_run_start.dart';
+import 'backup/first_run_launcher.dart';
+import 'backup/pending_continue.dart';
+import 'photos_backup_composition.dart';
+import 'photos_backup_onboarding.dart';
 import 'photos_backup_status_controller.dart';
 import 'photos_backup_status_screen.dart';
 
@@ -15,6 +20,13 @@ import 'photos_backup_status_screen.dart';
 /// it cannot tell. It never enrols or scans, and a missing or unclear enrollment is never shown
 /// as success.
 ///
+/// With a [backup] it is also where backup starts, only because the person asks: an opt-in
+/// "Set up backup" (the permission and consent flow of `PhotosBackupOnboarding`, or "Finish
+/// setup" for a setup that was saved and not finished) and, once set up, "Back up now". It says
+/// before either that backup works only while Photos is open, and a run goes on when the person
+/// leaves this page but not when they leave the app. One run goes at a time, whichever page
+/// asked.
+///
 /// It owns what [resolve] hands it: leaving the page closes the ledger, and an answer that
 /// arrives after the page left (or after it was replaced) is closed unread. A different account
 /// is a different page: give it a different key, and nothing of the old one reaches it.
@@ -22,12 +34,17 @@ class PhotosBackupPage extends StatefulWidget {
   /// Creates the page. [now] is the clock the waits and the last run are measured against.
   const PhotosBackupPage({
     required this.resolve,
+    this.backup,
     this.now = DateTime.now,
     super.key,
   });
 
   /// Finds this installation's enrollment for the account; see [resolveBackupEnrollment].
   final Future<BackupEnrollment> Function() resolve;
+
+  /// The account's backup, which the page sets up and starts; none shows the state only. The
+  /// caller owns it: the page never closes it.
+  final PhotosBackup? backup;
 
   /// The current time.
   final DateTime Function() now;
@@ -41,11 +58,29 @@ class _PhotosBackupPageState extends State<PhotosBackupPage> {
   PhotosBackupStatusController? _controller;
   BackupLedger? _ledger;
   var _generation = 0;
+  StreamSubscription<FirstRunState>? _runStates;
+  var _pending = false;
+  var _starting = false;
+  _Notice? _notice;
+  Route<void>? _setupRoute;
+  NavigatorState? _setupNavigator;
 
   @override
   void initState() {
     super.initState();
+    _runStates = widget.backup?.launcher.states.listen(_runChanged);
     unawaited(_look());
+  }
+
+  void _runChanged(FirstRunState state) {
+    if (!mounted) return;
+    setState(() {
+      if (state.phase == FirstRunPhase.failed && _notice == null) {
+        _notice = const _Notice(
+          'Backup stopped because of an error. Press “Back up now” to try again.',
+        );
+      }
+    });
   }
 
   Future<void> _look() async {
@@ -62,6 +97,11 @@ class _PhotosBackupPageState extends State<PhotosBackupPage> {
       await _close(found is BackupEnrolled ? found.ledger : null);
       return;
     }
+    final pending = await _pendingSetup();
+    if (!mounted || generation != _generation) {
+      await _close(found is BackupEnrolled ? found.ledger : null);
+      return;
+    }
     final old = _release();
     PhotosBackupStatusController? controller;
     if (found is BackupEnrolled) {
@@ -71,10 +111,25 @@ class _PhotosBackupPageState extends State<PhotosBackupPage> {
         deviceId: found.deviceId,
         now: widget.now,
       );
+      widget.backup?.attach(controller.runObserver);
       unawaited(controller.refresh());
     }
-    setState(() => _found = found);
+    setState(() {
+      _found = found;
+      _pending = pending;
+    });
     await _close(old);
+  }
+
+  /// Whether a Continue was saved and not finished; what cannot be read is not offered as one.
+  Future<bool> _pendingSetup() async {
+    final backup = widget.backup;
+    if (backup == null) return false;
+    try {
+      return await backup.pendingContinue() is PendingContinueFound;
+    } on Object {
+      return false;
+    }
   }
 
   void _lookAgain() {
@@ -84,6 +139,7 @@ class _PhotosBackupPageState extends State<PhotosBackupPage> {
 
   /// Ends the controller and hands back the ledger to close.
   BackupLedger? _release() {
+    widget.backup?.attach(null);
     _controller?.dispose();
     _controller = null;
     final ledger = _ledger;
@@ -99,9 +155,78 @@ class _PhotosBackupPageState extends State<PhotosBackupPage> {
     }
   }
 
+  Future<void> _backUpNow() async {
+    final backup = widget.backup;
+    if (backup == null || _starting) return;
+    setState(() {
+      _starting = true;
+      _notice = null;
+    });
+    _Notice? notice;
+    try {
+      await backup.backUpNow();
+    } on Object catch (error) {
+      notice = _launchNotice(error);
+    }
+    if (!mounted) return;
+    setState(() {
+      _starting = false;
+      _notice = notice ?? _notice;
+    });
+  }
+
+  Future<void> _retryFailed() async {
+    await _controller?.retryFailed();
+    await _backUpNow();
+  }
+
+  /// Opens the setup (the permission and consent flow, or the saved setup to finish) over this
+  /// page, and looks again at what is set up once it is left.
+  Future<void> _openSetup() async {
+    final backup = widget.backup;
+    final navigator = Navigator.of(context);
+    if (backup == null || _setupRoute != null) return;
+    late final Route<void> route;
+    route = MaterialPageRoute<void>(
+      settings: const RouteSettings(name: 'photos.backup.setup'),
+      builder: (context) => Scaffold(
+        appBar: AppBar(title: const Text('Set up backup')),
+        body: SafeArea(
+          child: PhotosBackupOnboarding(
+            scope: backup.scope,
+            ports: backup.ports,
+            now: widget.now,
+            onFinished: (_) {
+              if (route.isActive) navigator.pop();
+            },
+          ),
+        ),
+      ),
+    );
+    _setupRoute = route;
+    _setupNavigator = navigator;
+    await navigator.push<void>(route);
+    if (identical(_setupRoute, route)) {
+      _setupRoute = null;
+      _setupNavigator = null;
+    }
+    if (mounted) _lookAgain();
+  }
+
   @override
   void dispose() {
     _generation++;
+    unawaited(_runStates?.cancel());
+    final route = _setupRoute;
+    final navigator = _setupNavigator;
+    _setupRoute = null;
+    _setupNavigator = null;
+    if (route != null && navigator != null) {
+      // The page is gone (its account ended): the setup it opened goes with it.
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (navigator.mounted && route.isActive) navigator.removeRoute(route);
+      });
+    }
     unawaited(_close(_release()));
     super.dispose();
   }
@@ -110,11 +235,22 @@ class _PhotosBackupPageState extends State<PhotosBackupPage> {
   Widget build(BuildContext context) {
     final found = _found;
     final controller = _controller;
+    final backup = widget.backup;
     if (found is BackupEnrolled && controller != null) {
       return PhotosBackupStatusScreen(
         status: controller.status,
-        onRetryFailed: controller.retryFailed,
+        onRetryFailed: backup == null ? controller.retryFailed : _retryFailed,
         onReload: controller.refresh,
+        bottom: backup == null
+            ? null
+            : _BackupBar(
+                pending: _pending,
+                busy: backup.busy || _starting,
+                notice: _notice,
+                onBackUpNow: _backUpNow,
+                onFinishSetup: _openSetup,
+                onOpenSettings: () => unawaited(backup.ports.showSettings()),
+              ),
         now: widget.now,
       );
     }
@@ -124,6 +260,28 @@ class _PhotosBackupPageState extends State<PhotosBackupPage> {
         child: switch (found) {
           null || BackupEnrolled() => const StubeLoading(
             label: "Looking for this phone's backup",
+          ),
+          BackupNotEnrolled() when backup != null => StubeEmptyState(
+            title: 'Backup is not set up on this phone',
+            icon: 'photos',
+            description:
+                'Nothing is backed up from this phone to this account yet. '
+                '$_foregroundNote',
+            action: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: <Widget>[
+                FilledButton(
+                  key: ValueKey(
+                    _pending
+                        ? 'photos-backup-finish-setup'
+                        : 'photos-backup-set-up',
+                  ),
+                  onPressed: _openSetup,
+                  child: Text(_pending ? 'Finish setup' : 'Set up backup'),
+                ),
+                _lookAgainButton(),
+              ],
+            ),
           ),
           BackupNotEnrolled() => StubeEmptyState(
             title: 'Backup is not set up on this phone',
@@ -177,6 +335,133 @@ class _Unresolved extends StatelessWidget {
             StubeMessageBlock.error(message: message),
             Align(alignment: AlignmentDirectional.centerStart, child: action),
           ],
+        ),
+      ),
+    );
+  }
+}
+
+const _foregroundNote =
+    'Backup works only while Photos is open. If you leave the app, it stops; '
+    'open Backup and press “Back up now” to carry on. Nothing already sent is '
+    'sent again.';
+
+/// Something the person should read about their last press, in words.
+final class _Notice {
+  const _Notice(this.message, {this.settings = false});
+
+  final String message;
+
+  /// The phone's settings are the way out.
+  final bool settings;
+}
+
+_Notice _launchNotice(Object error) => switch (error) {
+  PhotosBackupAccessOff() => const _Notice(
+    'Photos cannot read your photos right now, so nothing was backed up. '
+    'Allow access in Settings, then press “Back up now” again.',
+    settings: true,
+  ),
+  BackupRunRefused(:final refusal) => _Notice(switch (refusal) {
+    BackupRunRefusal.setupMissing ||
+    BackupRunRefusal.enrollmentMissing ||
+    BackupRunRefusal.setupUnfinished =>
+      'Backup was not set up completely on '
+          'this phone, so nothing was backed up. Set it up again from here.',
+    BackupRunRefusal.householdUnknown || BackupRunRefusal.householdChanged =>
+      'The household of this account '
+          'changed or cannot be checked, so nothing was backed up. Try again '
+          'later.',
+    BackupRunRefusal.sessionEnded =>
+      'Your sign-in changed, so nothing was backed up. Close this screen '
+          'and open Backup again to carry on.',
+    _ =>
+      'Backup could not start for this phone, so nothing was backed up. '
+          'Try again later.',
+  }),
+  FirstRunRefused(:final reason) => _Notice(switch (reason) {
+    FirstRunRefusal.sessionEnded || FirstRunRefusal.closed =>
+      'Your sign-in changed, so nothing was backed up. Close this screen '
+          'and open Backup again to carry on.',
+    _ => 'Backup could not start, so nothing was backed up. Try again.',
+  }),
+  _ => const _Notice('Backup could not start. Try again.'),
+};
+
+/// What sits under the Backup status once set up: the words about leaving the app, what the last
+/// press said, and "Back up now" (or "Finish setup" while a saved setup waits).
+class _BackupBar extends StatelessWidget {
+  const _BackupBar({
+    required this.pending,
+    required this.busy,
+    required this.notice,
+    required this.onBackUpNow,
+    required this.onFinishSetup,
+    required this.onOpenSettings,
+  });
+
+  final bool pending;
+  final bool busy;
+  final _Notice? notice;
+  final VoidCallback onBackUpNow;
+  final VoidCallback onFinishSetup;
+  final VoidCallback onOpenSettings;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = Theme.of(context).extension<StubeTokens>()!;
+    final scheme = Theme.of(context).colorScheme;
+    final note = notice;
+    return Material(
+      color: scheme.surface,
+      child: SafeArea(
+        // The bar is as tall as its content; a plain Center would take all the height it is given.
+        child: Center(
+          heightFactor: 1,
+          child: ConstrainedBox(
+            constraints: BoxConstraints(maxWidth: tokens.breakpointCompact),
+            child: Padding(
+              padding: EdgeInsets.all(tokens.space4),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: <Widget>[
+                  Text(
+                    _foregroundNote,
+                    key: const ValueKey('photos-backup-foreground-note'),
+                    style: Theme.of(context).textTheme.bodyMedium
+                        ?.copyWith(color: scheme.onSurfaceVariant),
+                  ),
+                  if (note != null) ...<Widget>[
+                    SizedBox(height: tokens.space3),
+                    StubeMessageBlock.error(message: note.message),
+                    if (note.settings)
+                      Align(
+                        alignment: AlignmentDirectional.centerStart,
+                        child: TextButton(
+                          key: const ValueKey('photos-backup-open-settings'),
+                          onPressed: onOpenSettings,
+                          child: const Text('Open Settings'),
+                        ),
+                      ),
+                  ],
+                  SizedBox(height: tokens.space3),
+                  if (pending)
+                    FilledButton(
+                      key: const ValueKey('photos-backup-finish-setup'),
+                      onPressed: onFinishSetup,
+                      child: const Text('Finish setup'),
+                    )
+                  else
+                    FilledButton(
+                      key: const ValueKey('photos-backup-back-up-now'),
+                      onPressed: busy ? null : onBackUpNow,
+                      child: Text(busy ? 'Backing up…' : 'Back up now'),
+                    ),
+                ],
+              ),
+            ),
+          ),
         ),
       ),
     );
