@@ -530,7 +530,9 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
   ImportSession? _shareImport;
   AccountSession? _shareImportSession;
   ImportSessionStamp? _shareImportBound;
-  bool _sharePolled = false;
+  // The import (one per session and binding) the platform was last asked for a share for; a poll
+  // made while the session had no binding consumed nothing, so it is asked again once there is one.
+  ImportSession? _polledImport;
   Route<void>? _shareProgressRoute;
   NavigatorState? _shareProgressNavigator;
   QueueImportSource? _shareProgressSource;
@@ -603,14 +605,23 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
     final page = _page;
     if (!mounted || page is! _SignedIn) {
       _endShareImport();
-      _sharePolled = false;
+      _polledImport = null;
       return;
     }
-    _shareImportOf(page.session);
-    if (poll || !_sharePolled) {
-      _sharePolled = true;
-      _shareFlow?.poll();
-    }
+    final import = _shareImportOf(page.session);
+    // Evaluated first, whatever [poll] says: a binding the resume brings is recorded by it, so
+    // the rebuild after does not ask for it again.
+    final first = _firstPollFor(import);
+    if (poll || first) _shareFlow?.poll();
+  }
+
+  /// Whether [import], the writable import of the shown session and binding, was not yet asked
+  /// the platform for a held share (and notes that it now is). Null (no binding) is never "first":
+  /// nothing is consumed until a session has one.
+  bool _firstPollFor(ImportSession? import) {
+    if (import == null || identical(import, _polledImport)) return false;
+    _polledImport = import;
+    return true;
   }
 
   ShareAccount _shareAccountOf(ImportSession import) {
@@ -678,7 +689,41 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
         _shareProgressNavigator = null;
         _shareProgressSource = null;
         unawaited(source.close());
+        // The first confirmed share made the account's queue file: look for it again now that the
+        // person is back, even if the lookup the screen started is still running.
+        _refreshImports(import.session);
       }),
+    );
+  }
+
+  /// Asks the Imports holder of [session] to look for the queue again (it never makes one).
+  void _refreshImports(AccountSession session) {
+    if (!mounted) return;
+    final holder = _importsOf(session);
+    if (holder != null) unawaited(holder.refresh());
+  }
+
+  /// The source of the Imports screen over the writable import of [session] while that import is
+  /// live and bound as the holder is, so a running batch has its own Cancel and Resume through
+  /// the engine that runs it; null when there is none, and the screen shows the read-only view.
+  /// It never makes an import: only one a share already made is used.
+  QueueImportSource? _liveImportSource(AccountSession session) {
+    final import = _shareImport;
+    if (import == null ||
+        import.isEnded ||
+        !identical(_shareImportSession, session) ||
+        _shareImportBound != _importsBound) {
+      return null;
+    }
+    final queue = import.queue;
+    final composition = import.composition;
+    final stamp = import.stampNow;
+    if (queue == null || composition == null || stamp == null) return null;
+    return QueueImportSource(
+      queue: queue,
+      stamp: stamp,
+      engine: composition.engine,
+      current: () => import.currentStamp,
     );
   }
 
@@ -2378,12 +2423,14 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
     final holder = _importsOf(session);
     if (holder == null || !holder.offered.value) return;
     final navigator = Navigator.of(context);
+    final live = _liveImportSource(session);
     late final Route<void> route;
     route = MaterialPageRoute<void>(
       settings: const RouteSettings(name: 'photos.imports'),
       builder: (_) => ValueListenableBuilder<ImportQueueSource?>(
         valueListenable: holder.source,
-        builder: (_, source, _) => ImportQueueScreen(source: source),
+        builder: (_, source, _) =>
+            ImportQueueScreen(source: source == null ? null : live ?? source),
       ),
     );
     void watch() {
@@ -2397,6 +2444,7 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
     holder.offered.addListener(watch);
     unawaited(
       navigator.push<void>(route).whenComplete(() {
+        unawaited(live?.close());
         if (!identical(_importsRoute, route)) return;
         holder.offered.removeListener(watch);
         _importsRoute = null;
@@ -2868,16 +2916,11 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
       _dropSearchScope();
       _dropImports();
       _endShareImport();
-      _sharePolled = false;
+      _polledImport = null;
     } else {
-      if (widget.shareImport != null) {
-        _shareImportOf(page.session);
-        if (!_sharePolled) {
-          _sharePolled = true;
-          WidgetsBinding.instance.addPostFrameCallback(
-            (_) => _shareFlow?.poll(),
-          );
-        }
+      if (widget.shareImport != null &&
+          _firstPollFor(_shareImportOf(page.session))) {
+        WidgetsBinding.instance.addPostFrameCallback((_) => _shareFlow?.poll());
       }
       // Looks for the account's queue file once its screen shows, so the entry is there, or
       // not, by the time the menu opens.

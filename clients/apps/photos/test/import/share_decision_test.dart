@@ -640,6 +640,78 @@ void main() {
     });
   });
 
+  group('the session ends under the sheet', () {
+    testWidgets('an open sheet ends at once even when the copies cannot be '
+        'deleted, and says nothing of having removed them', (tester) async {
+      await scenario(tester, (e) async {
+        e.fails.add('delete');
+
+        await e.io(() => e.decision.sessionEnded());
+
+        expect(e.decision.state, DecisionState.ended);
+        expect(e.decision.endedFor, Ineligible.signedOut);
+        expect(e.decision.problem!.retry, isFalse);
+        expect(e.decision.problem!.words, isNot(contains('removed')));
+        expect(e.steps.where((s) => s == 'delete'), hasLength(1));
+        expect(e.batchDir('b1').existsSync(), isTrue, reason: 'still there');
+        expect(await e.rows(), 0);
+        expect(e.h.server.seen, isEmpty);
+      });
+    });
+
+    testWidgets('a Cancel that is deleting is over at once, and its late '
+        'answer, failed or not, changes nothing', (tester) async {
+      await scenario(tester, (e) async {
+        e.holds['delete'] = Completer<void>();
+        e.fails.add('delete');
+        await e.tap(cancel);
+        await e.waitFor(() => e.steps.contains('delete'));
+        expect(e.decision.state, DecisionState.dismissing);
+
+        await e.io(() => e.decision.sessionEnded());
+        expect(e.decision.state, DecisionState.ended);
+
+        e.holds['delete']!.complete();
+        await e.settled();
+
+        expect(e.decision.state, DecisionState.ended);
+        expect(e.decision.problem!.retry, isFalse);
+        expect(e.steps.where((s) => s == 'delete'), hasLength(1));
+        expect(await e.io(() => e.decision.dismiss()), DecisionOutcome.closed);
+      });
+    });
+
+    testWidgets('an Add that is being confirmed is left to the engine, whose '
+        'answer is the true one', (tester) async {
+      await scenario(tester, (e) async {
+        e.holds['adopt'] = Completer<void>();
+        await e.tap(add);
+        await e.waitFor(() => e.steps.contains('adopt'));
+        expect(e.decision.state, DecisionState.confirming);
+
+        await e.io(() => e.decision.sessionEnded());
+        expect(e.decision.state, DecisionState.confirming);
+
+        e.holds['adopt']!.complete();
+        await e.settled();
+
+        expect(e.decision.state, DecisionState.added);
+      });
+    });
+
+    testWidgets('after a decision it does nothing', (tester) async {
+      await scenario(tester, (e) async {
+        await e.tap(cancel);
+        await e.settled();
+        expect(e.decision.state, DecisionState.dismissed);
+
+        await e.io(() => e.decision.sessionEnded());
+
+        expect(e.decision.state, DecisionState.dismissed);
+      });
+    });
+  });
+
   group('what a host may read', () {
     testWidgets('deciding is true while Add or Cancel is being worked on and '
         'only then, though busy is true for Add alone', (tester) async {
