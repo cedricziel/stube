@@ -8,6 +8,7 @@ import 'package:stube_core/stube_core.dart';
 import 'package:stube_ui/stube_ui.dart';
 
 import 'photo_capture_time.dart';
+import 'photo_zoom_pivot.dart';
 
 /// A session-scoped view of one owner's album contents.
 class OwnerAlbumContentsView extends StatefulWidget {
@@ -1325,8 +1326,10 @@ class _AlbumStill extends StatefulWidget {
 class _AlbumStillState extends State<_AlbumStill> {
   Alignment? _pivot;
 
-  void _toggle() => setState(() {
-    _pivot = _pivot == null ? Alignment.center : null;
+  Alignment _tapPivot = Alignment.center;
+
+  void _toggle([Alignment at = Alignment.center]) => setState(() {
+    _pivot = _pivot == null ? at : null;
   });
 
   void _pan(double dx, double dy) {
@@ -1371,7 +1374,13 @@ class _AlbumStillState extends State<_AlbumStill> {
               final size = constraints.biggest;
               return GestureDetector(
                 excludeFromSemantics: true,
-                onDoubleTap: widget.canZoom ? _toggle : null,
+                onDoubleTapDown: widget.canZoom
+                    ? (details) => _tapPivot = photoZoomPivot(
+                        details.localPosition,
+                        size,
+                      )
+                    : null,
+                onDoubleTap: widget.canZoom ? () => _toggle(_tapPivot) : null,
                 onHorizontalDragEnd:
                     pivot != null ||
                         (widget.previous == null && widget.next == null)
