@@ -288,7 +288,7 @@ void main() {
       ];
     });
 
-    testWidgets('browser_fallback_hides_native_link_action', (tester) async {
+    testWidgets('browser_fallback_keeps_link_action', (tester) async {
       server.contract = '2.0.0';
       await open(tester);
       await openPhotos(
@@ -298,7 +298,8 @@ void main() {
       expect(find.text('Open in browser'), findsOneWidget);
       await openSettings(tester);
       expect(find.text('Modules'), findsOneWidget);
-      expect(find.text('Open a link'), findsNothing);
+      expect(find.text('Open a link'), findsOneWidget);
+      expect(launched, isEmpty);
     });
 
     testWidgets('paste_native_address_without_files', (tester) async {

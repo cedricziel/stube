@@ -574,11 +574,11 @@ For iOS builds associated with the server’s domain, Hub SHALL select an enable
 
 On the existing Open a link screen, Hub SHALL also accept the exact address shown in Modules for an enabled destination on the active server. This action SHALL only select that tab, preserving its current page. Files object links still require manifest and lookup checks.
 
-#### Scenario: Native apps without Files
+#### Scenario: App tabs without Files
 
-- **WHEN** a household has a native destination and no hosted Files destination
+- **WHEN** a household has an enabled tab with a canonical app address and no hosted Files destination
 - **THEN** Settings SHALL offer Open a link for app addresses, omit Files from its instructions and refuse Files object links before any request
-- **AND** when there are only browser destinations Settings SHALL omit Open a link
+- **AND** this includes households with only browser tabs. Settings SHALL omit Open a link when no tab has a usable address and Files is unavailable.
 
 #### Scenario: An app address arrives
 
@@ -653,9 +653,9 @@ While the app hosts Files, Settings SHALL offer "Open a link", where the person 
 
 On Android Hub SHALL accept plain text only from the Share sheet. It MAY hold text in memory while restoring an existing session. Hub SHALL discard shares when signed out, on failed restoration or when the account or household changes, including during delivery. Hub SHALL show the text for review without logging it and apply the pasted Files link checks only when the person chooses Open.
 
-#### Scenario: Share a native app address without Files
+#### Scenario: Share an app address without Files
 
-- **WHEN** a signed-in person shares the exact address of an enabled native destination with Hub on Android and Files is unavailable
+- **WHEN** a signed-in person shares the exact address of an enabled tab, including a browser tab, with Hub on Android and Files is unavailable
 - **THEN** Hub SHALL offer review without starting a lookup and perform the normal tab access checks only on Open
 - **AND** other shares SHALL dismiss any previous review and show a notice, and editing the address to a Files object SHALL cause no Files lookup
 
