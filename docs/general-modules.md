@@ -171,6 +171,8 @@ If the photo has a backing file, choose **Open in Files** in Photo info to see i
 
 In **Albums** or **Add to album**, type part of a name in **Filter loaded albums** to narrow the list on your device. If the album is missing, choose **Load more albums** to check the next page with the same filter. Use **Clear album filter** or press **Escape** in the field or on an album action to see all loaded albums again. If you were on **Add** or **Rename**, focus stays on that album’s button. When adding a single photo, press **Escape** again to return to the photo.
 
+With two or more albums loaded, choose **Sort loaded albums by name** (A–Z) beside the filter. As you load more albums, they appear in name order too. Choose **Restore server order** to undo the sort and keep your filter.
+
 If you’ve loaded every page and nothing matches, **New album** fills in the name you typed. You can edit it before confirming or tap **Cancel** to return to the filtered list.
 
 To make an album before choosing photos, go to **Albums → New album**, enter a name and tap **Create**. If the connection drops, keep the same name and tap **Retry** to avoid creating a duplicate.

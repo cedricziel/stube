@@ -170,6 +170,33 @@ void main() {
     expect(find.text('Retry'), findsOneWidget);
   });
 
+  testWidgets('album_sort_preserves_pages', (tester) async {
+    final requests = <http.Request>[];
+    final client = MockClient((request) async {
+      requests.add(request);
+      return requests.length == 1
+          ? page([
+              album('a1', 'Winter trip'),
+              album('a2', 'Family'),
+            ], cursor: 'next-1')
+          : page([album('a3', 'autumn trip')]);
+    });
+    addTearDown(client.close);
+    await pump(tester, await session(tester), client);
+    await loadAlbums(tester);
+    await tapAndSettle(tester, find.byTooltip('Sort loaded albums by name'));
+    await tester.enterText(find.byType(TextField), 'trip');
+    await tester.pump();
+    await tapAndSettle(tester, find.text('Load more albums'));
+    expect(requests.last.url.queryParameters['cursor'], 'next-1');
+    double top(String title) => tester.getTopLeft(find.text(title)).dy;
+    expect(top('autumn trip'), lessThan(top('Winter trip')));
+    await tapAndSettle(tester, find.byTooltip('Restore server order'));
+    expect(top('Winter trip'), lessThan(top('autumn trip')));
+    expect(find.text('Family'), findsNothing);
+    expect(requests, hasLength(2));
+  });
+
   testWidgets('album_filter_keeps_cursor', (tester) async {
     Future<void> checkBlankName() async {
       await tapAndSettle(tester, find.text('New album'));

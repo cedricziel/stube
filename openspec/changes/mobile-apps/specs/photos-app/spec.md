@@ -188,6 +188,12 @@ The app SHALL list albums, create, rename and delete albums, and add and remove 
 - **THEN** the name field takes focus and the keyboard's Done action submits only when the corresponding button is enabled
 - **AND** Escape performs the editor's Cancel or Done action without leaving the underlying list or picker, and cannot cancel a pending write
 
+#### Scenario: Sort loaded albums by name
+
+- **WHEN** a member chooses Sort loaded albums by name in Albums or Add to album
+- **THEN** the app shows matching loaded albums in ascending case-insensitive title order, including further pages as they arrive, without changing cursors or sending a sort request
+- **AND** Restore server order reveals the original page order with the current filter. Actions still target the displayed album. Denied access clears the sort choice with the list.
+
 #### Scenario: Filter loaded albums by name
 
 - **WHEN** a member types part of a name in Filter loaded albums in the Albums list or Add to album picker
