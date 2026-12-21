@@ -1715,6 +1715,17 @@ void main() {
     await startPreviewTest(t, client);
     await openPreview(t);
     await waitForStill(t);
+    final position = find.text('Photo 1 of 2 loaded');
+    expect(position, findsOneWidget);
+    expect(
+      find.ancestor(
+        of: position,
+        matching: find.byWidgetPredicate(
+          (w) => w is Semantics && w.properties.liveRegion == true,
+        ),
+      ),
+      findsOneWidget,
+    );
     final next = find.byTooltip('Next photo');
     final previous = find.byTooltip('Previous photo');
     expect(previous, findsNothing);
@@ -1735,11 +1746,13 @@ void main() {
     await waitForStill(t);
     expect(next, findsNothing);
     expect(previous, findsOneWidget);
+    expect(find.text('Photo 2 of 2 loaded'), findsOneWidget);
     expect(t.binding.imageCache.containsKey(first), isFalse);
     await t.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
     await t.pump();
     await waitForStill(t);
     expect(previous, findsNothing);
+    expect(position, findsOneWidget);
     expect(requests.where((r) => r.url.path.endsWith('/assets')), hasLength(1));
     expect(
       requests
@@ -1766,12 +1779,14 @@ void main() {
       done: () => find.text('Preview unavailable').evaluate().isNotEmpty,
     );
     expect(find.bySemanticsLabel('Photo preview'), findsNothing);
+    expect(find.textContaining(' of 2 loaded'), findsNothing);
     expect(find.byTooltip('Previous photo'), findsNothing);
     await tapAndSettle(t, find.text('Back to album contents'));
     expect(find.bySemanticsLabel(_assetId('two')), findsNothing);
     await openPreview(t);
     await waitForStill(t);
     expect(find.byTooltip('Next photo'), findsNothing);
+    expect(find.text('Photo 1 of 1 loaded'), findsOneWidget);
   });
 
   testWidgets('preview_unavailable_ignores_stale_tile_callback_until_back', (

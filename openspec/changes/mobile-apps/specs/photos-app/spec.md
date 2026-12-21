@@ -445,6 +445,12 @@ The app SHALL preview one still selected from current owner album contents by fe
 - **THEN** the app clears the old preview and requests only the chosen preview in loaded server order. It skips videos and unavailable photos without wrapping or fetching another page.
 - **AND** a pending preview, denied selection, inactive session or removal confirmation cannot advance. Back keeps the original grid position and returns keyboard focus to the opening tile when still available.
 
+#### Scenario: Know the position in an album preview
+
+- **WHEN** a member views a loaded still in an album
+- **THEN** a live region shows its position among loaded eligible photos in album order, excluding videos and unavailable items, even when another page exists.
+- **AND** loading or denial clears the previous position without requesting another page.
+
 #### Scenario: Open an authenticated still preview
 
 - **WHEN** the person deliberately selects a still image in the active owner's album contents

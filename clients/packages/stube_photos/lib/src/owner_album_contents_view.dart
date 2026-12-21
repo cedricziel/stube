@@ -964,6 +964,18 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
     );
   }
 
+  String? _previewPosition() {
+    final current = _previewAsset;
+    if (current == null || _previewImage == null || _accessLost) return null;
+    var count = 0;
+    int? position;
+    for (final item in _assets.where(_eligible)) {
+      count++;
+      if (item.id == current.id) position = count;
+    }
+    return position == null ? null : 'Photo $position of $count loaded';
+  }
+
   Widget _buildStillPreview(
     BuildContext context,
     VoidCallback? previous,
@@ -1034,9 +1046,10 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
                 ],
               ),
           ],
-        if (previous != null || next != null)
+        if (_previewPosition() case final position?)
           Wrap(
             alignment: WrapAlignment.center,
+            crossAxisAlignment: WrapCrossAlignment.center,
             children: [
               if (previous != null)
                 IconButton(
@@ -1044,6 +1057,7 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
                   onPressed: previous,
                   icon: const StubeIcon('chevron-left'),
                 ),
+              Semantics(liveRegion: true, child: Text(position)),
               if (next != null)
                 IconButton(
                   tooltip: 'Next photo',
