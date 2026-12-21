@@ -1726,6 +1726,40 @@ void main() {
     expect(find.bySemanticsLabel(_assetId('one')), findsNothing);
   });
 
+  testWidgets('album_preview_zoom', (t) async {
+    final requests = <http.Request>[];
+    final client = previewClient(
+      requests: requests,
+      contents: (_) => page([asset('one'), asset('two')]),
+    );
+    addTearDown(client.close);
+    await startPreviewTest(t, client);
+    await openPreview(t);
+    await waitForStill(t);
+    final image = find.byWidget(previewWidget(t));
+    final before = t.getTopLeft(image);
+    final count = requests.length;
+    await tapAndSettle(t, find.text('Zoom in'));
+    final zoomed = t.getTopLeft(image);
+    expect(zoomed.dx, lessThan(before.dx));
+    await t.fling(image, const Offset(-100, 0), 900);
+    await t.pumpAndSettle();
+    expect(t.getTopLeft(image).dx, lessThan(zoomed.dx));
+    expect(find.text('Photo 1 of 2 loaded'), findsOneWidget);
+    await tapAndSettle(t, find.text('Reset zoom'));
+    expect(t.getTopLeft(image).dx, before.dx);
+    await t.tap(image);
+    await t.pump(const Duration(milliseconds: 100));
+    await t.tap(image);
+    await t.pumpAndSettle();
+    expect(find.text('Reset zoom'), findsOneWidget);
+    expect(requests, hasLength(count));
+    await tapAndSettle(t, find.byTooltip('Next photo'));
+    await waitForStill(t);
+    expect(find.text('Photo 2 of 2 loaded'), findsOneWidget);
+    expect(find.text('Zoom in'), findsOneWidget);
+  });
+
   testWidgets('album_preview_swipes', (t) async {
     final requests = <http.Request>[];
     final client = previewClient(
@@ -1893,6 +1927,8 @@ void main() {
       t,
       done: () => find.text('Preview unavailable').evaluate().isNotEmpty,
     );
+    expect(find.text('Zoom in'), findsNothing);
+    expect(find.text('Reset zoom'), findsNothing);
     expect(find.textContaining('Taken '), findsNothing);
     expect(find.bySemanticsLabel('Photo preview'), findsNothing);
     expect(find.textContaining(' of 2 loaded'), findsNothing);

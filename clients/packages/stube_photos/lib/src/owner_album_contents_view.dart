@@ -1092,52 +1092,43 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
             now: widget.now ?? DateTime.now,
           ),
         if (_previewImage case final image?)
-          GestureDetector(
+          _AlbumStill(
             key: ObjectKey(image),
-            excludeFromSemantics: true,
-            onHorizontalDragEnd: previous == null && next == null
-                ? null
-                : (details) {
-                    final velocity = details.primaryVelocity!;
-                    if (velocity < 0) next?.call();
-                    if (velocity > 0) previous?.call();
-                  },
-            child: SizedBox(
-              height: MediaQuery.sizeOf(context).height * 0.62,
-              width: double.infinity,
-              child: Image(
-                image: image,
-                fit: BoxFit.contain,
-                semanticLabel: 'Photo preview',
-                errorBuilder: (context, error, stackTrace) {
-                  if (!identical(_decodeFailureScheduledFor, image)) {
-                    _decodeFailureScheduledFor = image;
-                    WidgetsBinding.instance.addPostFrameCallback((_) {
-                      if (identical(_decodeFailureScheduledFor, image)) {
-                        _decodeFailureScheduledFor = null;
-                      }
-                      if (!mounted ||
-                          !_currentPreview(generation, asset!) ||
-                          !identical(_previewImage, image)) {
-                        unawaited(_evictImage(image));
-                        return;
-                      }
+            canZoom: !_confirmRemoval && !_removing,
+            previous: previous,
+            next: next,
+            child: Image(
+              image: image,
+              fit: BoxFit.contain,
+              semanticLabel: 'Photo preview',
+              errorBuilder: (context, error, stackTrace) {
+                if (!identical(_decodeFailureScheduledFor, image)) {
+                  _decodeFailureScheduledFor = image;
+                  WidgetsBinding.instance.addPostFrameCallback((_) {
+                    if (identical(_decodeFailureScheduledFor, image)) {
+                      _decodeFailureScheduledFor = null;
+                    }
+                    if (!mounted ||
+                        !_currentPreview(generation, asset!) ||
+                        !identical(_previewImage, image)) {
                       unawaited(_evictImage(image));
-                      setState(() {
-                        _previewImage = null;
-                        _previewLoading = false;
-                        _previewWaitingForDeadline = false;
-                        _previewProblem = const StubeProblem(
-                          type: 'urn:stube:problem:internal',
-                          title: 'Could not load preview',
-                          status: 500,
-                        );
-                      });
+                      return;
+                    }
+                    unawaited(_evictImage(image));
+                    setState(() {
+                      _previewImage = null;
+                      _previewLoading = false;
+                      _previewWaitingForDeadline = false;
+                      _previewProblem = const StubeProblem(
+                        type: 'urn:stube:problem:internal',
+                        title: 'Could not load preview',
+                        status: 500,
+                      );
                     });
-                  }
-                  return const SizedBox.shrink();
-                },
-              ),
+                  });
+                }
+                return const SizedBox.shrink();
+              },
             ),
           ),
       ],
@@ -1308,6 +1299,88 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
           ),
         ],
         ..._moreButton(),
+      ],
+    );
+  }
+}
+
+class _AlbumStill extends StatefulWidget {
+  const _AlbumStill({
+    required super.key,
+    required this.canZoom,
+    required this.previous,
+    required this.next,
+    required this.child,
+  });
+
+  final bool canZoom;
+  final VoidCallback? previous;
+  final VoidCallback? next;
+  final Widget child;
+
+  @override
+  State<_AlbumStill> createState() => _AlbumStillState();
+}
+
+class _AlbumStillState extends State<_AlbumStill> {
+  Alignment? _pivot;
+
+  void _toggle() => setState(() {
+    _pivot = _pivot == null ? Alignment.center : null;
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final pivot = widget.canZoom ? _pivot : null;
+    return Column(
+      children: [
+        TextButton(
+          onPressed: widget.canZoom ? _toggle : null,
+          child: Text(pivot == null ? 'Zoom in' : 'Reset zoom'),
+        ),
+        SizedBox(
+          height: MediaQuery.sizeOf(context).height * 0.62,
+          width: double.infinity,
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              final size = constraints.biggest;
+              return GestureDetector(
+                excludeFromSemantics: true,
+                onDoubleTap: widget.canZoom ? _toggle : null,
+                onHorizontalDragEnd:
+                    pivot != null ||
+                        (widget.previous == null && widget.next == null)
+                    ? null
+                    : (details) {
+                        final velocity = details.primaryVelocity!;
+                        if (velocity < 0) widget.next?.call();
+                        if (velocity > 0) widget.previous?.call();
+                      },
+                onPanUpdate: pivot == null
+                    ? null
+                    : (details) {
+                        final current = _pivot;
+                        if (current == null || size.isEmpty) return;
+                        setState(() {
+                          _pivot = Alignment(
+                            (current.x - 2 * details.delta.dx / size.width)
+                                .clamp(-1.0, 1.0),
+                            (current.y - 2 * details.delta.dy / size.height)
+                                .clamp(-1.0, 1.0),
+                          );
+                        });
+                      },
+                child: ClipRect(
+                  child: Transform.scale(
+                    scale: pivot == null ? 1 : 2,
+                    alignment: pivot ?? Alignment.center,
+                    child: widget.child,
+                  ),
+                ),
+              );
+            },
+          ),
+        ),
       ],
     );
   }
