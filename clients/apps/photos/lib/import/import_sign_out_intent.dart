@@ -96,6 +96,10 @@ Future<SignOutIntent?> _read(Directory durable) async {
 /// is anything across a restart: with no intent on disk and no fence in the queue file, the
 /// restarted app finds nothing owed, and the staged bytes the sign-out could not remove are
 /// still on disk and may be resumed if the account signs in again.
+///
+/// The failed write never stops the pass from trying to fence the queue. To recover, sign in again
+/// once storage works (the owed cleanup is retried), or delete the account's import folder by
+/// hand with the app closed.
 Future<SignOutIntent?> recordSignOutIntent(Directory durable) {
   return _serialized(durable, () async {
     final path = importSignOutIntentFor(durable).path;

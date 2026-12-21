@@ -922,6 +922,32 @@ void main() {
       },
     );
 
+    test('a marker that cannot be written does not stop the fence', () async {
+      final epoch = await seed(durable, scope);
+      await lockFolder();
+      var opens = 0;
+      final signOut = ImportSignOut(
+        durable: durable,
+        scope: scope,
+        open: (file, scope) async {
+          opens++;
+          // Storage is back by the time the queue is opened.
+          await unlockFolder();
+          return openExistingImportQueueForSignOut(file, scope);
+        },
+      );
+
+      final result = await signOut.run();
+
+      expect(opens, 1, reason: 'the fence was still attempted');
+      expect(result.state, ImportSignOutState.clean);
+      expect(importSignOutPending(durable), isFalse);
+      expect(files(stagingOf(durable)), isEmpty);
+      final later = await open(durable, scope);
+      expect(later.epoch, epoch + 1);
+      await later.close();
+    });
+
     test('a later record writes the memory-only marker to disk', () async {
       await seed(durable, scope);
       await lockFolder();
