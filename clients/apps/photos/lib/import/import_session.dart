@@ -1,0 +1,284 @@
+import 'dart:async';
+import 'dart:io';
+
+import 'package:drift/drift.dart' show QueryExecutor;
+import 'package:drift/native.dart';
+import 'package:http/http.dart' as http;
+import 'package:stube_core/stube_core.dart' show AccountSession;
+
+import '../backup/backup_policy.dart' show DeviceConditions;
+import 'album_guard.dart' show AlbumList;
+import 'albums_adapter.dart' show SdkAlbums;
+import 'import_composition.dart';
+import 'import_queue.dart';
+import 'import_queue_file.dart';
+import 'send_conditions_cache.dart';
+import 'share_eligibility.dart';
+import 'share_intake.dart' show ShareIntakeBridge;
+import 'staging_area.dart';
+
+/// Opens the account's writable import queue at [file] for [scope]; the
+/// production one creates the file, a test may count or watch it.
+typedef OpenImportWriter = Future<ImportQueue> Function(
+  QueryExecutor executor,
+  AccountScope scope, {
+  SendConditionsReader? conditions,
+});
+
+/// The writable import of ONE signed-in session object, built the first time a
+/// share is taken and ended with the session (photos-share-import 4.3f/4.4).
+///
+/// Nothing here exists until [open] is called, and [open] is called only once
+/// a share has passed the app's eligibility. The viewer of the Imports entry
+/// never goes through it: that reads the file the writer made, read-only.
+///
+/// What it owns, all under the account's own durable folder:
+///
+/// - `<durable>/import/queue.sqlite`, the account's queue (the file the viewer
+///   reads), opened with a [SendConditionsCache] so a claim sees the phone's
+///   network and the session's binding;
+/// - `<durable>/import/staging`, the account's staging area, free space asked
+///   from the platform for the volume that holds it;
+/// - the [ImportComposition] over both, whose adapters are bound to [session].
+///
+/// It is bound to the [ImportSessionStamp] it was opened under: [stamp] returns
+/// null (the session is not the active one, the token has no household or was
+/// revoked) or another stamp and nothing it built sends or stages any more
+/// (the composition checks it at every request). [end] completes [ended] once,
+/// stops the conditions, closes the queue, and is final: a new session object
+/// or another binding gets a new [ImportSession].
+final class ImportSession {
+  /// The import of [session] under [durable], read through [stamp].
+  ImportSession({
+    required this.session,
+    required this.durable,
+    required this.scope,
+    required this._stamp,
+    required this._bridge,
+    required this._httpClient,
+    required this._conditions,
+    required this._freeSpace,
+    required this._onAuthenticationFailure,
+    this._photosModuleOn,
+    OpenImportWriter? openWriter,
+    this._clock,
+    this._bounds = const StagingBounds(),
+    this.stopWait = const Duration(seconds: 5),
+    this._watchEvery = const Duration(seconds: 1),
+    this._newBatchId,
+  }) : _openWriter = openWriter ?? _openFile;
+
+  /// How long [end] waits for the runs that are going on to stop before it closes the queue.
+  final Duration stopWait;
+
+  /// The session every adapter of this import is bound to.
+  final AccountSession session;
+
+  /// The account's durable folder.
+  final Directory durable;
+
+  /// The account's scope, as the queue and staging spell it.
+  final AccountScope scope;
+
+  final ImportSessionStamp? Function() _stamp;
+  final ShareIntakeBridge _bridge;
+  final http.Client _httpClient;
+  final Future<DeviceConditions> Function() _conditions;
+  final Future<int> Function(Directory directory) _freeSpace;
+  final Future<void> Function(AccountSession session) _onAuthenticationFailure;
+  final bool Function(AccountSession session)? _photosModuleOn;
+  final OpenImportWriter _openWriter;
+  final Duration Function()? _clock;
+  final StagingBounds _bounds;
+  final Duration _watchEvery;
+  final String Function()? _newBatchId;
+
+  final _ended = Completer<void>();
+  Future<ImportComposition?>? _opening;
+  ImportComposition? _composition;
+  ImportQueue? _queue;
+  SendConditionsCache? _cache;
+  ImportSessionStamp? _opened;
+
+  static Future<ImportQueue> _openFile(
+    QueryExecutor executor,
+    AccountScope scope, {
+    SendConditionsReader? conditions,
+  }) => ImportQueue.open(executor, scope, conditions: conditions);
+
+  /// Completes once, when [end] was called.
+  Future<void> get ended => _ended.future;
+
+  /// Whether [end] was called.
+  bool get isEnded => _ended.isCompleted;
+
+  /// The composition, once [open] made it; null before and after.
+  ImportComposition? get composition => _composition;
+
+  /// The queue the composition runs on, once [open] made it.
+  ImportQueue? get queue => _queue;
+
+  /// The stamp the import was opened under; null until [open] made it.
+  ImportSessionStamp? get openedUnder => _opened;
+
+  /// The stamp the session carries now, or one no request can match once it
+  /// carries none or the import ended: what a source that must answer with a
+  /// stamp compares against.
+  ImportSessionStamp get currentStamp => stampNow ?? _noBinding;
+
+  /// The phone's network and the session's binding as a claim would read them
+  /// now; null until [open] made the conditions.
+  SendConditions? get conditionsNow => _cache?.call();
+
+  /// The stamp the session carries now, or null when it carries none.
+  ImportSessionStamp? get stampNow => isEnded ? null : _stamp();
+
+  /// What the app knows for the eligibility gate, read again at every call:
+  /// this session's account and household while it holds a binding, the
+  /// account as signed out once ended, as unbound while it carries no
+  /// household. The Photos module is on only when the injected answer says so:
+  /// no answer is off.
+  Future<EligibilityRead> read() async {
+    final stamp = stampNow;
+    if (isEnded) {
+      return EligibilityView(generation: 0, signedOut: {scope});
+    }
+    if (stamp == null || stamp.scope != scope) {
+      return EligibilityView(generation: 0, unbound: {scope});
+    }
+    return EligibilityView(
+      generation: stamp.tokenGeneration,
+      accounts: [
+        EligibleAccount(scope: stamp.scope, household: stamp.household),
+      ],
+      photosModuleOn: _photosModuleOn?.call(session) ?? false,
+    );
+  }
+
+  /// The composition of this session, made on the first call; null when the
+  /// session holds no binding now, was ended, or the queue cannot be opened
+  /// (a file that is not this account's, a newer schema).
+  ///
+  /// One call at a time makes it; the others wait for the same answer.
+  Future<ImportComposition?> open() {
+    if (isEnded) return Future.value();
+    return _opening ??= _make().then((made) {
+      if (made == null) _opening = null;
+      return made;
+    });
+  }
+
+  Future<ImportComposition?> _make() async {
+    final started = _stamp();
+    if (started == null || started.scope != scope) return null;
+    final folder = Directory('${durable.path}/$importQueueFolderName');
+    final cache = SendConditionsCache(
+      read: _conditions,
+      stamp: () => isEnded ? null : _stamp(),
+      clock: _clock,
+    );
+    ImportQueue? queue;
+    try {
+      await folder.create(recursive: true);
+      await cache.refresh();
+      queue = await _openWriter(
+        NativeDatabase(importQueueFileFor(durable)),
+        scope,
+        conditions: cache.call,
+      );
+      if (isEnded) {
+        await queue.close();
+        return null;
+      }
+      final area = StagingArea(
+        root: Directory('${folder.path}/staging'),
+        scope: scope,
+        epoch: queue.epoch,
+        bounds: _bounds,
+        freeSpace: () => _freeSpace(folder),
+      );
+      final composition = ImportComposition(
+        session: session,
+        queue: queue,
+        area: area,
+        read: read,
+        bridge: _bridge,
+        httpClient: _httpClient,
+        uploadClient: _httpClient,
+        // The composition reads this once at construction (the binding must be
+        // there) and then at every request: another binding, or none, stops it.
+        stamp: () => (isEnded ? null : _stamp()) ?? _noBinding,
+        sessionEnded: _ended.future,
+        onAuthenticationFailure: _onAuthenticationFailure,
+        newBatchId: _newBatchId,
+        watchEvery: _watchEvery,
+      );
+      cache.start();
+      _cache = cache;
+      _queue = queue;
+      _opened = started;
+      return _composition = composition;
+    } on ImportQueueException {
+      cache.stop();
+      await queue?.close();
+      return null;
+    } on FileSystemException {
+      cache.stop();
+      await queue?.close();
+      return null;
+    } on Object {
+      cache.stop();
+      await queue?.close();
+      rethrow;
+    }
+  }
+
+  /// The caller's own albums as the confirmation sheet lists them, over this
+  /// session's guarded transport: it asks nothing once the session moved from
+  /// the binding the import was opened under.
+  AlbumList albums() => SdkAlbums.forSession(
+    session,
+    httpClient: _httpClient,
+    isCurrent: () => !isEnded && _opened != null && _stamp() == _opened,
+    onAuthenticationFailure: _onAuthenticationFailure,
+    cancel: _ended.future,
+  );
+
+  /// Ends the import for good: every request of the composition stops at its
+  /// next look, the conditions stop, and the queue closes once what runs now
+  /// has stopped. Safe to call again.
+  Future<void> end() async {
+    if (isEnded) return;
+    _ended.complete();
+    _cache?.stop();
+    final composition = _composition;
+    final queue = _queue;
+    _composition = null;
+    if (composition == null || queue == null) return;
+    // Every request of a run stops at its next look (the composition's checks all say no now)
+    // and the ones in flight are cut by [ended]; the wait for them is bounded.
+    final gaveUp = Completer<void>();
+    final timer = Timer(stopWait, gaveUp.complete);
+    try {
+      await Future.any<void>([composition.engine.whenIdle(), gaveUp.future]);
+    } on Object {
+      // A run that fails while stopping has stopped.
+    } finally {
+      timer.cancel();
+    }
+    try {
+      await queue.close();
+    } on Object {
+      // Already closed.
+    }
+  }
+
+  // What the composition reads once the session holds no binding: it can match
+  // no request, so every request is refused.
+  static const _noBinding = ImportSessionStamp(
+    scope: AccountScope(server: '', account: ''),
+    household: '',
+    tokenGeneration: -1,
+    aclEpoch: -1,
+  );
+}

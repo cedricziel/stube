@@ -1,0 +1,67 @@
+import 'dart:io';
+
+import 'package:stube_core/stube_core.dart' show AccountSession;
+
+import '../backup/backup_policy.dart' show DeviceConditions;
+import 'import_session.dart' show OpenImportWriter;
+import 'share_intake.dart' show ShareIntakeBridge;
+import 'staging_area.dart' show StagingBounds;
+
+/// What arms the share intake of the app (photos-share-import 4.2 and 4.3).
+///
+/// The shipped app is given none: without a setup nothing here is constructed,
+/// no platform channel is listened to, no queue file or staging folder is
+/// made, and the manifest names no share target, so the OS never offers Stube
+/// as one. Arming it is a separate, reviewed change that names the platform
+/// [bridge] and the answer for [photosModuleOn].
+final class ShareImportSetup {
+  /// A setup over [bridge]; every other part defaults to the platform's own.
+  const ShareImportSetup({
+    required this.bridge,
+    required this.photosModuleOn,
+    this.conditions,
+    this.freeSpace,
+    this.openWriter,
+    this.clock,
+    this.bounds = const StagingBounds(),
+    this.stopWait = const Duration(seconds: 5),
+    this.watchEvery = const Duration(seconds: 1),
+    this.newBatchId,
+  });
+
+  /// The platform's share intake.
+  final ShareIntakeBridge bridge;
+
+  /// Whether the Photos module is on for [AccountSession]'s server and
+  /// household now. The share is refused when this says no, and there is no
+  /// default: discovery carries no per-session module flag, and a module no
+  /// one can vouch for is off.
+  final bool Function(AccountSession session) photosModuleOn;
+
+  /// The phone's network and battery now; the device channel when null.
+  final Future<DeviceConditions> Function()? conditions;
+
+  /// Free bytes on the volume of a directory; the staging-space channel when
+  /// null.
+  final Future<int> Function(Directory directory)? freeSpace;
+
+  /// Opens the writable queue; the file-backed one when null.
+  final OpenImportWriter? openWriter;
+
+  /// A monotonic clock the age of a device reading is measured on; a
+  /// stopwatch when null.
+  final Duration Function()? clock;
+
+  /// What one share may stage: items, bytes, free-space floor.
+  final StagingBounds bounds;
+
+  /// How long the end of a session waits for the runs that are going on before it closes the
+  /// queue under them.
+  final Duration stopWait;
+
+  /// How often a run looks at its own state.
+  final Duration watchEvery;
+
+  /// Makes a batch id; random when null.
+  final String Function()? newBatchId;
+}
