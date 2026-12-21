@@ -1666,6 +1666,66 @@ void main() {
     done: () => find.bySemanticsLabel('Photo preview').evaluate().isNotEmpty,
   );
 
+  testWidgets('album_preview_more', (t) async {
+    final requests = <http.Request>[];
+    final client = previewClient(
+      requests: requests,
+      contents: (call) => switch (call) {
+        1 => page([asset('one')], cursor: 'more'),
+        2 => previewProblem('urn:stube:problem:unavailable', 'Try again', 503),
+        _ => page([asset('one'), asset('two')], cursor: 'later'),
+      },
+    );
+    addTearDown(client.close);
+    await startPreviewTest(t, client);
+    await openPreview(t);
+    await waitForStill(t);
+    final image = previewWidget(t).image;
+    final more = find.text('Load more album contents');
+    await tapAndSettle(t, find.text('Remove from album'));
+    expect(more, findsNothing);
+    await tapAndSettle(t, find.text('Cancel'));
+    await tapAndSettle(t, more);
+    expect(previewWidget(t).image, same(image));
+    await tapAndSettle(t, find.text('Retry'));
+    expect(previewWidget(t).image, same(image));
+    expect(find.text('Photo 1 of 2 loaded'), findsOneWidget);
+    expect(more, findsNothing);
+    expect(
+      requests
+          .where((r) => r.url.path.endsWith('/assets'))
+          .map((r) => r.url.queryParameters['cursor']),
+      [null, 'more', 'more'],
+    );
+    expect(
+      requests.where((r) => r.url.path.endsWith('/thumbnail/preview')),
+      hasLength(1),
+    );
+    await tapAndSettle(t, find.byTooltip('Next photo'));
+    await waitForStill(t);
+    expect(more, findsOneWidget);
+    await tapAndSettle(t, find.text('Back to album contents'));
+    expect(find.bySemanticsLabel(_assetId('two')), findsOneWidget);
+  });
+
+  testWidgets('album_preview_more_denied', (t) async {
+    final client = previewClient(
+      contents: (call) => call == 1
+          ? page([asset('one')], cursor: 'more')
+          : previewProblem('urn:stube:problem:forbidden', 'Denied', 403),
+    );
+    addTearDown(client.close);
+    await startPreviewTest(t, client);
+    await openPreview(t);
+    await waitForStill(t);
+    await tapAndSettle(t, find.text('Load more album contents'));
+    expect(find.bySemanticsLabel('Photo preview'), findsNothing);
+    expect(find.text('Photo 1 of 1 loaded'), findsNothing);
+    expect(find.text('Load more album contents'), findsNothing);
+    await tapAndSettle(t, find.text('Back to album contents'));
+    expect(find.bySemanticsLabel(_assetId('one')), findsNothing);
+  });
+
   testWidgets('album_preview_swipes', (t) async {
     final requests = <http.Request>[];
     final client = previewClient(

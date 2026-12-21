@@ -1066,6 +1066,14 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
                 ),
             ],
           ),
+        if (_previewImage != null &&
+            !_confirmRemoval &&
+            !_removing &&
+            next == null &&
+            (_error == null || _failedCursor != null)) ...[
+          ..._pageStatus(),
+          ..._moreButton(),
+        ],
         if (_previewLoading) const StubeLoading(label: 'Loading still preview'),
         if (_previewWaitingForDeadline)
           TextButton(onPressed: retry, child: const Text('Retry preview')),
@@ -1137,6 +1145,28 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
       _error == null &&
       _remaining == null &&
       _previewAsset == null;
+
+  List<Widget> _pageStatus() => [
+    if (_loadingMore)
+      const StubeLoading(label: 'Loading more album contents')
+    else if (_error case final error?)
+      StubeProblemView(
+        problem: error,
+        onRetry: _accessLost ? null : _retry,
+        now: widget.now ?? DateTime.now,
+      ),
+  ];
+
+  List<Widget> _moreButton() => [
+    if (_nextCursor != null &&
+        _error == null &&
+        !_loading &&
+        _remaining == null)
+      TextButton(
+        onPressed: _loadMore,
+        child: const Text('Load more album contents'),
+      ),
+  ];
 
   Widget _buildContents(BuildContext context) {
     final generation = _generation;
@@ -1215,8 +1245,7 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
           const StubeLoading(label: 'Loading album contents'),
         if (_loading && _assets.isNotEmpty && !_loadingMore)
           const StubeLoading(label: 'Refreshing album contents'),
-        if (_loadingMore)
-          const StubeLoading(label: 'Loading more album contents'),
+        ..._pageStatus(),
         if (awaitingThumbnail && visibleAssets.isEmpty && !_loading)
           const StubeLoading(label: 'Checking album access'),
         if (_waitingForDeadline && _assets.isEmpty && error == null)
@@ -1229,12 +1258,6 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
                 child: const Text('Retry'),
               ),
             ],
-          ),
-        if (error != null)
-          StubeProblemView(
-            problem: error,
-            onRetry: _accessLost ? null : _retry,
-            now: widget.now ?? DateTime.now,
           ),
         if (_hasLoadedContents &&
             visibleAssets.isEmpty &&
@@ -1273,14 +1296,7 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
             ),
           ),
         ],
-        if (_nextCursor != null &&
-            error == null &&
-            !_loading &&
-            _remaining == null)
-          TextButton(
-            onPressed: _loadingMore ? null : _loadMore,
-            child: const Text('Load more album contents'),
-          ),
+        ..._moreButton(),
       ],
     );
   }
