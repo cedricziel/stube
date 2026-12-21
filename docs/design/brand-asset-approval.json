@@ -12,7 +12,7 @@
             "path": "docs/design/reviews/stube-small-size.png",
             "sha256": "65e4f55af80f76d8b6bb83c93d8f047a858188766f347725a8390c8c66c36c68"
           },
-          "note": "Selected by cedricziel (the decision was relayed through the coordinating agent) after seeing these exact source bytes in full colour, at 32 px and 16 px, and as one-colour silhouettes. The evidence sheet regenerates that view from the same bytes: python3 scripts/brand_export.py --review."
+          "note": "cedricziel chose option A (house Stube, cloud-and-sun Photos) from rendered designs in full colour, at 32 px and 16 px, and as one-colour silhouettes. What they saw was the exploration SVGs a-stube.svg (sha256 d163b964eed5880bf72c29291570db6ddc2181f777498ab0929e566039082fd9) and a-photos.svg (sha256 0945adb0cc0d3bf4bbeba5d70b07800f218ded104593b9eb75fbe9efab3afa5c), kept in commit ba129a4a6 under docs/design/explorations/home-cloud/. This source is not byte-identical to that file: only the root aria-label changed (\"Stube, option A\" to \"Stube\", \"Stube Photos, option A\" to \"Stube Photos\"), a metadata normalisation; every drawn element is unchanged. The selection reached this repository through the coordinating agent. The evidence sheet was generated afterwards from this committed source with python3 scripts/brand_export.py --review; the user has not reviewed the sheet itself."
         },
         "monochrome": {
           "status": "approved",
@@ -22,7 +22,7 @@
             "path": "docs/design/reviews/stube-monochrome.png",
             "sha256": "34986b0d20da915777a60ec6544d500df40d6404acaf4d83e68eee5563919c0d"
           },
-          "note": "Selected by cedricziel (the decision was relayed through the coordinating agent) after seeing these exact source bytes in full colour, at 32 px and 16 px, and as one-colour silhouettes. The evidence sheet regenerates that view from the same bytes: python3 scripts/brand_export.py --review."
+          "note": "cedricziel chose option A (house Stube, cloud-and-sun Photos) from rendered designs in full colour, at 32 px and 16 px, and as one-colour silhouettes. What they saw was the exploration SVGs a-stube.svg (sha256 d163b964eed5880bf72c29291570db6ddc2181f777498ab0929e566039082fd9) and a-photos.svg (sha256 0945adb0cc0d3bf4bbeba5d70b07800f218ded104593b9eb75fbe9efab3afa5c), kept in commit ba129a4a6 under docs/design/explorations/home-cloud/. This source is not byte-identical to that file: only the root aria-label changed (\"Stube, option A\" to \"Stube\", \"Stube Photos, option A\" to \"Stube Photos\"), a metadata normalisation; every drawn element is unchanged. The selection reached this repository through the coordinating agent. The evidence sheet was generated afterwards from this committed source with python3 scripts/brand_export.py --review; the user has not reviewed the sheet itself."
         }
       }
     },
@@ -37,7 +37,7 @@
             "path": "docs/design/reviews/photos-small-size.png",
             "sha256": "7871513ab21dbde50e9a0ea835258b0fad1cd34d3cbbb162ebb9754e47af18da"
           },
-          "note": "Selected by cedricziel (the decision was relayed through the coordinating agent) after seeing these exact source bytes in full colour, at 32 px and 16 px, and as one-colour silhouettes. The evidence sheet regenerates that view from the same bytes: python3 scripts/brand_export.py --review."
+          "note": "cedricziel chose option A (house Stube, cloud-and-sun Photos) from rendered designs in full colour, at 32 px and 16 px, and as one-colour silhouettes. What they saw was the exploration SVGs a-stube.svg (sha256 d163b964eed5880bf72c29291570db6ddc2181f777498ab0929e566039082fd9) and a-photos.svg (sha256 0945adb0cc0d3bf4bbeba5d70b07800f218ded104593b9eb75fbe9efab3afa5c), kept in commit ba129a4a6 under docs/design/explorations/home-cloud/. This source is not byte-identical to that file: only the root aria-label changed (\"Stube, option A\" to \"Stube\", \"Stube Photos, option A\" to \"Stube Photos\"), a metadata normalisation; every drawn element is unchanged. The selection reached this repository through the coordinating agent. The evidence sheet was generated afterwards from this committed source with python3 scripts/brand_export.py --review; the user has not reviewed the sheet itself."
         },
         "monochrome": {
           "status": "approved",
@@ -47,7 +47,7 @@
             "path": "docs/design/reviews/photos-monochrome.png",
             "sha256": "cdd046aa5945b7063f49112496da99563f63da9f2c6aad57760c43f21d4cb946"
           },
-          "note": "Selected by cedricziel (the decision was relayed through the coordinating agent) after seeing these exact source bytes in full colour, at 32 px and 16 px, and as one-colour silhouettes. The evidence sheet regenerates that view from the same bytes: python3 scripts/brand_export.py --review."
+          "note": "cedricziel chose option A (house Stube, cloud-and-sun Photos) from rendered designs in full colour, at 32 px and 16 px, and as one-colour silhouettes. What they saw was the exploration SVGs a-stube.svg (sha256 d163b964eed5880bf72c29291570db6ddc2181f777498ab0929e566039082fd9) and a-photos.svg (sha256 0945adb0cc0d3bf4bbeba5d70b07800f218ded104593b9eb75fbe9efab3afa5c), kept in commit ba129a4a6 under docs/design/explorations/home-cloud/. This source is not byte-identical to that file: only the root aria-label changed (\"Stube, option A\" to \"Stube\", \"Stube Photos, option A\" to \"Stube Photos\"), a metadata normalisation; every drawn element is unchanged. The selection reached this repository through the coordinating agent. The evidence sheet was generated afterwards from this committed source with python3 scripts/brand_export.py --review; the user has not reviewed the sheet itself."
         }
       }
     }
