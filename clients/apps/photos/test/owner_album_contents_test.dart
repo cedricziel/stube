@@ -17,6 +17,9 @@ import 'support/app_fixture.dart';
 void main() {
   late Directory locks;
 
+  Finder tileFor(String id) =>
+      find.byWidgetPredicate((w) => w is StubeMediaTile && w.item.id == id);
+
   setUp(() async {
     locks = await Directory.systemTemp.createTemp('owner-contents');
   });
@@ -193,7 +196,7 @@ void main() {
     );
     await tester.pump();
     expect(find.text(_assetId('two')), findsNothing);
-    expect(find.bySemanticsLabel(_assetId('two')), findsNothing);
+    expect(tileFor(_assetId('two')), findsNothing);
 
     await tester.tap(find.byTooltip('Refresh album contents'));
     await settle(tester);
@@ -204,7 +207,7 @@ void main() {
     await settle(tester);
     await tester.runAsync(() => heldThumbnailRequested.future);
     expect(find.text(_assetId('two')), findsNothing);
-    expect(find.bySemanticsLabel(_assetId('two')), findsNothing);
+    expect(tileFor(_assetId('two')), findsNothing);
     var rendered = tester
         .widget<StubeMediaGrid>(find.byType(StubeMediaGrid))
         .sections
@@ -229,7 +232,7 @@ void main() {
     ]);
     expect(rendered.first.thumbhash, 'AQID');
     expect(rendered.first.thumb, isNotNull);
-    expect(find.bySemanticsLabel(_assetId('two')), findsOneWidget);
+    expect(tileFor(_assetId('two')), findsOneWidget);
     client.close();
   }
 
@@ -269,11 +272,11 @@ void main() {
       firstContents.headers['authorization'],
       'Bearer ${active.tokens.accessToken}',
     );
-    expect(find.bySemanticsLabel(_assetId('one')), findsOneWidget);
+    expect(tileFor(_assetId('one')), findsOneWidget);
     expect(firstContents.url.queryParameters['cursor'], isNull);
     expect(firstContents.headers, isNot(contains('if-none-match')));
     await tapAndSettle(tester, find.byTooltip('Refresh album contents'));
-    expect(find.bySemanticsLabel(_assetId('one')), findsOneWidget);
+    expect(tileFor(_assetId('one')), findsOneWidget);
     final refreshed = requests
         .where((r) => r.url.path.endsWith('/assets'))
         .last;
@@ -311,7 +314,7 @@ void main() {
     );
     await tester.pump();
 
-    expect(find.bySemanticsLabel(_assetId('one')), findsOneWidget);
+    expect(tileFor(_assetId('one')), findsOneWidget);
     expect(find.text('Thumbnail pending'), findsNothing);
     expect(
       mediaItems(tester).single.thumbhash,
@@ -525,7 +528,7 @@ void main() {
     await pump(tester, active, client);
     await openAlbum(tester, 'Family');
 
-    expect(find.bySemanticsLabel(_assetId('one')), findsOneWidget);
+    expect(tileFor(_assetId('one')), findsOneWidget);
     await tapAndSettle(tester, find.text('Load more album contents'));
 
     final pages = requests
@@ -721,18 +724,18 @@ void main() {
     await openAlbum(tester, 'Family');
     await tapAndSettle(tester, find.byTooltip('Refresh album contents'));
 
-    expect(find.bySemanticsLabel(_assetId('one')), findsOneWidget);
+    expect(tileFor(_assetId('one')), findsOneWidget);
     expect(find.text('Try again'), findsOneWidget);
     expect(find.text('Load more album contents'), findsNothing);
     await tapAndSettle(tester, find.text('Retry'));
     final retry = requests.lastWhere((r) => r.url.path.endsWith('/assets'));
     expect(retry.url.queryParameters['cursor'], isNull);
-    expect(find.bySemanticsLabel(_assetId('two')), findsOneWidget);
-    expect(find.bySemanticsLabel(_assetId('one')), findsNothing);
+    expect(tileFor(_assetId('two')), findsOneWidget);
+    expect(tileFor(_assetId('one')), findsNothing);
     expect(find.text('Load more album contents'), findsOneWidget);
     await tapAndSettle(tester, find.text('Load more album contents'));
     expect(cursors, [null, null, null, 'fresh-next']);
-    expect(find.bySemanticsLabel(_assetId('old')), findsOneWidget);
+    expect(tileFor(_assetId('old')), findsOneWidget);
     client.close();
   });
 
@@ -815,19 +818,19 @@ void main() {
     );
     await tester.pump();
 
-    expect(find.bySemanticsLabel(_assetId('one')), findsNothing);
-    expect(find.bySemanticsLabel(_assetId('two')), findsNothing);
-    expect(find.bySemanticsLabel(_assetId('sibling')), findsOneWidget);
+    expect(tileFor(_assetId('one')), findsNothing);
+    expect(tileFor(_assetId('two')), findsNothing);
+    expect(tileFor(_assetId('sibling')), findsOneWidget);
     expect(find.text('Refreshing album contents'), findsOneWidget);
 
     refreshing.complete(
       page([asset('two', thumbhash: 'AQID'), asset('sibling'), asset('new')]),
     );
     await settle(tester);
-    expect(find.bySemanticsLabel(_assetId('sibling')), findsOneWidget);
-    expect(find.bySemanticsLabel(_assetId('new')), findsOneWidget);
-    expect(find.bySemanticsLabel(_assetId('one')), findsNothing);
-    expect(find.bySemanticsLabel(_assetId('two')), findsNothing);
+    expect(tileFor(_assetId('sibling')), findsOneWidget);
+    expect(tileFor(_assetId('new')), findsOneWidget);
+    expect(tileFor(_assetId('one')), findsNothing);
+    expect(tileFor(_assetId('two')), findsNothing);
     expect(find.byType(StubeLoading), findsNothing);
 
     await tester.tap(find.byTooltip('Refresh album contents'));
@@ -842,7 +845,7 @@ void main() {
         .map((item) => item.id)
         .toList();
     expect(rendered, [_assetId('sibling'), _assetId('new')]);
-    expect(find.bySemanticsLabel(_assetId('two')), findsNothing);
+    expect(tileFor(_assetId('two')), findsNothing);
     repeatedDenial.complete(
       http.Response(
         '{"type":"urn:stube:problem:derivative-unavailable",'
@@ -855,14 +858,14 @@ void main() {
       () => Future<void>.delayed(const Duration(milliseconds: 25)),
     );
     await tester.pump();
-    expect(find.bySemanticsLabel(_assetId('two')), findsNothing);
-    expect(find.bySemanticsLabel(_assetId('sibling')), findsOneWidget);
+    expect(tileFor(_assetId('two')), findsNothing);
+    expect(tileFor(_assetId('sibling')), findsOneWidget);
 
     await tester.tap(find.byTooltip('Refresh album contents'));
     await tester.pump();
     await settle(tester);
     await tester.runAsync(() => recoveryRequested.future);
-    expect(find.bySemanticsLabel(_assetId('two')), findsNothing);
+    expect(tileFor(_assetId('two')), findsNothing);
     final withheld = tester
         .widget<StubeMediaGrid>(find.byType(StubeMediaGrid))
         .sections
@@ -1003,11 +1006,11 @@ void main() {
     });
     await pump(tester, await session(tester, subject), client);
     await openAlbum(tester, 'Family');
-    expect(find.bySemanticsLabel(_assetId('one')), findsOneWidget);
+    expect(tileFor(_assetId('one')), findsOneWidget);
     await tapAndSettle(tester, find.byTooltip('Refresh album contents'));
 
     expect(find.text('Album unavailable'), findsOneWidget);
-    expect(find.bySemanticsLabel(_assetId('one')), findsNothing);
+    expect(tileFor(_assetId('one')), findsNothing);
     expect(find.byType(StubeMediaGrid), findsNothing);
     expect(find.text('Load more album contents'), findsNothing);
     client.close();
@@ -1130,21 +1133,21 @@ void main() {
     expect(find.text('Sign-in step-up required'), findsOneWidget);
     expect(find.text('Loading more album contents'), findsNothing);
     expect(find.text('Load more album contents'), findsNothing);
-    expect(find.bySemanticsLabel(_assetId('one')), findsNothing);
+    expect(tileFor(_assetId('one')), findsNothing);
 
     await tapAndSettle(tester, find.byTooltip('Refresh album contents'));
-    expect(find.bySemanticsLabel(_assetId('new')), findsOneWidget);
+    expect(tileFor(_assetId('new')), findsOneWidget);
     oldPage.complete(page([asset('stale')], cursor: 'stale-next'));
     await tester.runAsync(
       () => Future<void>.delayed(const Duration(milliseconds: 25)),
     );
     await tester.pump();
-    expect(find.bySemanticsLabel(_assetId('new')), findsOneWidget);
-    expect(find.bySemanticsLabel(_assetId('stale')), findsNothing);
+    expect(tileFor(_assetId('new')), findsOneWidget);
+    expect(tileFor(_assetId('stale')), findsNothing);
     expect(find.text('Load more album contents'), findsOneWidget);
     await tapAndSettle(tester, find.text('Load more album contents'));
     expect(cursors, [null, 'page-2', null, 'fresh-next']);
-    expect(find.bySemanticsLabel(_assetId('old')), findsOneWidget);
+    expect(tileFor(_assetId('old')), findsOneWidget);
     client.close();
   });
 
@@ -1273,8 +1276,8 @@ void main() {
 
       await tapAndSettle(tester, find.text('Back to Albums'));
       await tapAndSettle(tester, find.text('Travel'));
-      expect(find.bySemanticsLabel(_assetId('old')), findsNothing);
-      expect(find.bySemanticsLabel(_assetId('new')), findsOneWidget);
+      expect(tileFor(_assetId('old')), findsNothing);
+      expect(tileFor(_assetId('new')), findsOneWidget);
 
       laterPage.complete(
         _stream(
@@ -1294,9 +1297,9 @@ void main() {
       );
       await settle(tester);
 
-      expect(find.bySemanticsLabel(_assetId('new')), findsOneWidget);
-      expect(find.bySemanticsLabel(_assetId('old')), findsNothing);
-      expect(find.bySemanticsLabel(_assetId('stale')), findsNothing);
+      expect(tileFor(_assetId('new')), findsOneWidget);
+      expect(tileFor(_assetId('old')), findsNothing);
+      expect(tileFor(_assetId('stale')), findsNothing);
       expect(find.text('Stale album error'), findsNothing);
       expect(mediaItems(tester).map((item) => item.id), [_assetId('new')]);
       client.close();
@@ -1354,16 +1357,16 @@ void main() {
     );
     await tester.pump();
     expect(find.text('Loading album contents'), findsOneWidget);
-    expect(find.bySemanticsLabel(_assetId('old')), findsNothing);
-    expect(find.bySemanticsLabel(_assetId('stale')), findsNothing);
+    expect(tileFor(_assetId('old')), findsNothing);
+    expect(tileFor(_assetId('stale')), findsNothing);
     expect(find.text('Load more album contents'), findsNothing);
     expect(oldCursors, [null, 'family-next']);
 
     travelPage.complete(page([asset('new')], cursor: 'travel-next'));
     await settle(tester);
-    expect(find.bySemanticsLabel(_assetId('new')), findsOneWidget);
-    expect(find.bySemanticsLabel(_assetId('old')), findsNothing);
-    expect(find.bySemanticsLabel(_assetId('stale')), findsNothing);
+    expect(tileFor(_assetId('new')), findsOneWidget);
+    expect(tileFor(_assetId('old')), findsNothing);
+    expect(tileFor(_assetId('stale')), findsNothing);
     expect(find.text('Load more album contents'), findsOneWidget);
     client.close();
   });
@@ -1407,7 +1410,7 @@ void main() {
       await tester.pump();
 
       expect(find.text('Load albums'), findsOneWidget);
-      expect(find.bySemanticsLabel(_assetId('stale')), findsNothing);
+      expect(tileFor(_assetId('stale')), findsNothing);
       expect(
         requests.where((r) => r.url.path.endsWith('/assets')),
         hasLength(1),
@@ -1459,7 +1462,7 @@ void main() {
     await tester.pump();
     await tester.pump();
 
-    expect(find.bySemanticsLabel(_assetId('one')), findsNothing);
+    expect(tileFor(_assetId('one')), findsNothing);
     expect(find.byType(StubeMediaGrid), findsNothing);
     client.close();
   });
@@ -1480,7 +1483,7 @@ void main() {
     ),
   );
   Future<void> openPreview(WidgetTester t, [String key = 'one']) async =>
-      tapAndSettle(t, find.bySemanticsLabel(_assetId(key)));
+      tapAndSettle(t, tileFor(_assetId(key)));
   List<Map<String, Object?>> scrollAssets(int first, int count) =>
       List.generate(count, (index) => asset('scroll-${first + index}'));
   http.Client previewClient({
@@ -1666,6 +1669,36 @@ void main() {
     done: () => find.bySemanticsLabel('Photo preview').evaluate().isNotEmpty,
   );
 
+  testWidgets('album_tile_labels', (t) async {
+    final client = previewClient(
+      contents: (_) => page([
+        {...asset('one'), 'favourite': true},
+        {...asset('two'), 'kind': 'video', 'duration_ms': 65000},
+        {...asset('sibling'), 'taken_local': ''},
+      ]),
+    );
+    addTearDown(client.close);
+    await startPreviewTest(t, client);
+    expect(
+      find.bySemanticsLabel('Photo 1, 2026-01-01 00:00, favourite'),
+      findsOneWidget,
+    );
+    expect(
+      find.bySemanticsLabel(
+        'Item 2, 2026-01-01 00:00, video, 1 minute 5 seconds',
+      ),
+      findsOneWidget,
+    );
+    expect(find.bySemanticsLabel('Photo 3'), findsOneWidget);
+    expect(find.bySemanticsLabel(RegExp('stube:photos:')), findsNothing);
+    expect(find.text('1:05'), findsOneWidget);
+    await tapAndSettle(
+      t,
+      find.bySemanticsLabel('Photo 1, 2026-01-01 00:00, favourite'),
+    );
+    await waitForStill(t);
+  });
+
   testWidgets('album_preview_more', (t) async {
     final requests = <http.Request>[];
     final client = previewClient(
@@ -1705,7 +1738,7 @@ void main() {
     await waitForStill(t);
     expect(more, findsOneWidget);
     await tapAndSettle(t, find.text('Back to album contents'));
-    expect(find.bySemanticsLabel(_assetId('two')), findsOneWidget);
+    expect(tileFor(_assetId('two')), findsOneWidget);
   });
 
   testWidgets('album_preview_more_denied', (t) async {
@@ -1723,7 +1756,8 @@ void main() {
     expect(find.text('Photo 1 of 1 loaded'), findsNothing);
     expect(find.text('Load more album contents'), findsNothing);
     await tapAndSettle(t, find.text('Back to album contents'));
-    expect(find.bySemanticsLabel(_assetId('one')), findsNothing);
+    expect(find.bySemanticsLabel('Photo 1, 2026-01-01 00:00'), findsNothing);
+    expect(tileFor(_assetId('one')), findsNothing);
   });
 
   testWidgets('album_keyboard_pan', (t) async {
@@ -2011,7 +2045,7 @@ void main() {
     expect(find.textContaining(' of 2 loaded'), findsNothing);
     expect(find.byTooltip('Previous photo'), findsNothing);
     await tapAndSettle(t, find.text('Back to album contents'));
-    expect(find.bySemanticsLabel(_assetId('two')), findsNothing);
+    expect(tileFor(_assetId('two')), findsNothing);
     await openPreview(t);
     await waitForStill(t);
     expect(find.byTooltip('Next photo'), findsNothing);
@@ -2426,11 +2460,8 @@ void main() {
         ),
       ),
     );
-    await settle(
-      t,
-      done: () => find.bySemanticsLabel(_assetId('one')).evaluate().isNotEmpty,
-    );
-    await tapAndSettle(t, find.bySemanticsLabel(_assetId('one')));
+    await settle(t, done: () => tileFor(_assetId('one')).evaluate().isNotEmpty);
+    await tapAndSettle(t, tileFor(_assetId('one')));
     await settle(
       t,
       done: () => find.text('Preview unavailable').evaluate().isNotEmpty,
@@ -2511,7 +2542,7 @@ void main() {
       await t.pumpAndSettle();
       expect(find.text('Back to album contents'), findsNothing);
       if (denied) {
-        expect(find.bySemanticsLabel(id), findsNothing);
+        expect(tileFor(id), findsNothing);
         expect(focused(), isNot(id));
         expect(
           Focus.of(t.element(find.text('Back to Albums'))).hasFocus,
@@ -2606,7 +2637,7 @@ void main() {
       await openPreview(t);
       expect(find.text('Denied'), findsOneWidget);
       await tapAndSettle(t, find.text('Back to album contents'));
-      expect(find.bySemanticsLabel(_assetId('one')), findsNothing);
+      expect(tileFor(_assetId('one')), findsNothing);
       expect(mediaItems(t).single.id, _assetId('two'));
       await tapAndSettle(t, find.byTooltip('Refresh album contents'));
       await settle(t, done: () => mediaItems(t).length == 2);
@@ -2668,7 +2699,7 @@ void main() {
     final pending = Completer<http.Response>();
     final client = previewClient(preview: (_) => pending.future);
     await startPreviewTest(t, client);
-    await tapAndSettle(t, find.bySemanticsLabel(_assetId('one')));
+    await tapAndSettle(t, tileFor(_assetId('one')));
     await tapAndSettle(t, find.text('Back to album contents'));
     pending.complete(previewImage());
     await settle(t);
@@ -2687,7 +2718,7 @@ void main() {
       preview: (_) => ++calls == 1 ? pending.future : previewImage(),
     );
     await startPreviewTest(t, client);
-    await t.tap(find.bySemanticsLabel(_assetId('one')));
+    await t.tap(tileFor(_assetId('one')));
     await t.pump();
     await tapAndSettle(t, find.text('Back to album contents'));
     await openPreview(t, 'two');
@@ -2729,7 +2760,7 @@ void main() {
       final a = await session(t, subject);
       await pump(t, a, client, isActive: (s) => s.record.accountId == active);
       await openAlbum(t, 'Family');
-      await t.tap(find.bySemanticsLabel(_assetId('one')));
+      await t.tap(tileFor(_assetId('one')));
       await t.pump();
       await t.runAsync(() => previewStarted.future);
       active = 'stube:identity:account:sam';
@@ -2788,7 +2819,7 @@ void main() {
         return _stream(response);
       });
       await startPreviewTest(t, client);
-      await t.tap(find.bySemanticsLabel(_assetId('one')));
+      await t.tap(tileFor(_assetId('one')));
       await t.pump();
       await tapAndSettle(t, find.text('Back to album contents'));
       await t.runAsync(
@@ -2878,7 +2909,7 @@ void main() {
     await t.runAsync(() => staleThumbnailRequested.future);
     await openPreview(t);
     await tapAndSettle(t, find.text('Back to album contents'));
-    expect(find.bySemanticsLabel(_assetId('one')), findsNothing);
+    expect(tileFor(_assetId('one')), findsNothing);
     await tapAndSettle(t, find.text('Load more album contents'));
     await settle(t, done: () => mediaItems(t).single.thumb != null);
     final authorizedThumb = mediaItems(t).single.thumb;
@@ -2957,7 +2988,7 @@ void main() {
     await startPreviewTest(t, client);
     await t.tap(find.byTooltip('Refresh album contents'));
     await t.pump();
-    await tapAndSettle(t, find.bySemanticsLabel(_assetId('one')));
+    await tapAndSettle(t, tileFor(_assetId('one')));
     refresh.complete(
       previewProblem('urn:stube:problem:forbidden', 'Album unavailable', 403),
     );
@@ -2998,7 +3029,7 @@ void main() {
       return _stream(previewImage());
     });
     await startPreviewTest(t, client);
-    await t.tap(find.bySemanticsLabel(_assetId('one')));
+    await t.tap(tileFor(_assetId('one')));
     await t.pump();
     await t.runAsync(() => previewStarted.future);
     thumbnail.complete(
@@ -3038,7 +3069,7 @@ void main() {
     expect(find.text('Still unavailable'), findsOneWidget);
     expect(find.text('Back to album contents'), findsOneWidget);
     await tapAndSettle(t, find.text('Back to album contents'));
-    expect(find.bySemanticsLabel(_assetId('one')), findsNothing);
+    expect(tileFor(_assetId('one')), findsNothing);
     client.close();
   });
 }

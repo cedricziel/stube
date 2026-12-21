@@ -1281,10 +1281,20 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
                   StubeMediaSection(
                     title: '',
                     items: [
-                      for (final asset in visibleAssets)
+                      for (final (index, asset) in visibleAssets.indexed)
                         StubeMediaItem(
                           id: asset.id,
-                          caption: asset.id,
+                          caption: [
+                            asset.kind == 'photo'
+                                ? 'Photo ${index + 1}'
+                                : 'Item ${index + 1}',
+                            ?photoCaptureTime(asset.takenLocal),
+                          ].join(', '),
+                          favourite: asset.favourite,
+                          duration:
+                              asset.kind == 'video' && asset.durationMs != null
+                              ? Duration(milliseconds: asset.durationMs!)
+                              : null,
                           thumb: _thumbnails[asset.id],
                           thumbhash:
                               _awaitingThumbnailAuthorization.contains(asset.id)

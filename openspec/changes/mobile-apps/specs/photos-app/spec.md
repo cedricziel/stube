@@ -439,6 +439,12 @@ A future supported conditional page response MAY reuse only a live body matching
 
 The app SHALL preview one still selected from current owner album contents by fetching the existing `preview` rendition through the active `AccountSession`-bound `stube_core` SDK path with `PhotosApi.getAssetThumbnail` and the asset's current `thumb_v`. The Photos server remains authoritative for asset authorization. Preview bytes SHALL stay in memory only and clear when selection, session, access, or view lifetime ends.
 
+#### Scenario: Identify album tiles with a screen reader
+
+- **WHEN** a member browses an owned album in Hub or Photos
+- **THEN** each visible tile announces its position in the grid, media type and available local capture time without reading the asset identifier. Favourite and video duration badges use the same labels as the Library.
+- **AND** unavailable tiles leave no spoken metadata. No extra details request is made.
+
 #### Scenario: Step through loaded album photos
 
 - **WHEN** a member swipes left for next or right for previous on a loaded album still, uses Previous photo or Next photo, or presses the corresponding arrow key
