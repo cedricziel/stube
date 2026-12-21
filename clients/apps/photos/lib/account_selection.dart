@@ -199,16 +199,28 @@ class SelectionUnavailable implements Exception {
   String toString() => 'SelectionUnavailable';
 }
 
+/// A genuine sign-in whose write did not happen, kept in this isolate until a later write of the
+/// same file takes it over (isolate-local: nothing here reaches another process).
 class _PendingAuthenticationRelease {
   const _PendingAuthenticationRelease(
     this.accountKey,
     this.intentFence,
-    this.observedRecovery,
-  );
+    this.observedRecovery, {
+    this.observedFailures = const {},
+    this.adopts = true,
+  });
 
   final String accountKey;
   final String? intentFence;
   final SignOutRecovery? observedRecovery;
+
+  /// The ids of the authentication failures the sign-in followed, exactly as observed when it
+  /// happened. Only these are released when the write is taken over, never the account's others.
+  final Set<String> observedFailures;
+
+  /// Whether the sign-in also adopts the account (releases its suppression); false when it only
+  /// owes the release of [observedFailures].
+  final bool adopts;
 }
 
 /// Whether [value] is a canonical origin: an http(s) address with a host and nothing after it,
@@ -650,24 +662,41 @@ class AccountSelection implements ImportGateLedger {
           ),
         );
       },
-      onPersistenceFailure: (_) {
-        if (pendingReleaseNeeded) {
+      onPersistenceFailure: (latest) {
+        // What this sign-in released in the state it read, kept as the ids themselves.
+        final failures = _releasing(
+          latest.signOutAttempts,
+          accountKey,
+          observedFailures,
+        );
+        if (pendingReleaseNeeded || failures.isNotEmpty) {
           _rememberAuthenticationRelease(
             accountKey,
             intentFence,
             observedRecovery,
+            failures: failures,
+            adopts: pendingReleaseNeeded,
           );
         }
       },
       onReadFailure: () {
-        if (lastReadable != null &&
-            (lastReadable.suppressedAccounts.contains(accountKey) ||
-                lastReadable.revokedAccounts.contains(accountKey) ||
-                lastReadable.signOutRecovery?.accountKey == accountKey)) {
+        if (lastReadable == null) return;
+        final adopts =
+            lastReadable.suppressedAccounts.contains(accountKey) ||
+            lastReadable.revokedAccounts.contains(accountKey) ||
+            lastReadable.signOutRecovery?.accountKey == accountKey;
+        final failures = _releasing(
+          lastReadable.signOutAttempts,
+          accountKey,
+          observedFailures,
+        );
+        if (adopts || failures.isNotEmpty) {
           _rememberAuthenticationRelease(
             accountKey,
             intentFence,
             observedRecovery,
+            failures: failures,
+            adopts: adopts,
           );
         }
       },
@@ -798,6 +827,12 @@ class AccountSelection implements ImportGateLedger {
       }
       final authenticated = {...s.authenticatedAccounts}..remove(accountKey);
       final fences = {...s.signOutFences, accountKey: marker.attemptId!};
+      // The fence this attempt overwrites, when an older file left no entry behind it.
+      final history = <String, SignOutAttempt>{};
+      final legacy = _legacyHistory(s, accountKey);
+      if (legacy != null) {
+        history[legacy.attemptId] = legacy;
+      }
       return Selection(
         account: s.account,
         pendingServer: s.pendingServer,
@@ -807,6 +842,7 @@ class AccountSelection implements ImportGateLedger {
         signOutFences: fences,
         signOutAttempts: _pruned({
           ...s.signOutAttempts,
+          ...history,
           marker.attemptId!: SignOutAttempt(
             attemptId: marker.attemptId!,
             accountKey: accountKey,
@@ -836,14 +872,15 @@ class AccountSelection implements ImportGateLedger {
         if (!_loaded) throw const SelectionUnavailable();
         // The attempt itself is rolled back whoever owns the marker now: nothing is owed for it.
         // Every other entry (an explicit cleanup still owed, an authentication failure) stays
-        // exactly as it is.
+        // exactly as it is, except for the releases this write takes over: the ledger written is
+        // the one they produced, never the one read before them.
+        final effective = _withPendingAuthenticationReleases(current, current);
         final ledger = _ledgerAfter(
-          current,
+          effective,
           attempt,
           SignOutAttemptOutcome.rolledBack,
         );
         final owns = current.signOutRecovery == attempt.marker;
-        final effective = _withPendingAuthenticationReleases(current, current);
         final next = Selection(
           account: effective.account,
           pendingServer: effective.pendingServer,
@@ -999,19 +1036,23 @@ class AccountSelection implements ImportGateLedger {
       for (final a in s.signOutAttempts.values)
         if (a.concerns(accountKey)) a,
     ];
-    final fence = s.signOutFences[accountKey];
-    if (fence != null && !s.signOutAttempts.containsKey(fence)) {
-      attempts.add(
-        SignOutAttempt(
-          attemptId: fence,
-          accountKey: accountKey,
-          server: s.signOutRecovery?.accountKey == accountKey
-              ? s.signOutRecovery!.server
-              : '',
-        ),
-      );
-    }
+    if (_legacyHistory(s, accountKey) case final legacy?) attempts.add(legacy);
     return attempts;
+  }
+
+  // The history of [accountKey] that no entry explains: the fence of an older file with no attempt
+  // behind it. It is the one slot the next attempt overwrites, so that attempt first writes it
+  // down as an entry of its own (at most one per account: afterwards an entry explains the fence).
+  SignOutAttempt? _legacyHistory(Selection s, String accountKey) {
+    final fence = s.signOutFences[accountKey];
+    if (fence == null || s.signOutAttempts.containsKey(fence)) return null;
+    return SignOutAttempt(
+      attemptId: fence,
+      accountKey: accountKey,
+      server: s.signOutRecovery?.accountKey == accountKey
+          ? s.signOutRecovery!.server
+          : '',
+    );
   }
 
   @override
@@ -1061,6 +1102,17 @@ class AccountSelection implements ImportGateLedger {
         a.attemptId,
   };
 
+  // The failures a sign-in of [accountKey] releases: the open ones it observed ([observed]; every
+  // open one when null).
+  Set<String> _releasing(
+    Map<String, SignOutAttempt> attempts,
+    String accountKey,
+    Set<String>? observed,
+  ) {
+    final open = _failuresOf(attempts, accountKey);
+    return observed == null ? open : open.intersection(observed);
+  }
+
   /// A genuine new sign-in of [accountKey] releases the authentication failures it follows
   /// ([observed]; every open one when null) and nothing else: an explicit cleanup stays owed.
   Map<String, SignOutAttempt> _released(
@@ -1068,8 +1120,7 @@ class AccountSelection implements ImportGateLedger {
     String accountKey,
     Set<String>? observed,
   ) {
-    final open = _failuresOf(attempts, accountKey);
-    final releasing = observed == null ? open : open.intersection(observed);
+    final releasing = _releasing(attempts, accountKey, observed);
     if (releasing.isEmpty) return attempts;
     return {
       for (final e in attempts.entries)
@@ -1098,6 +1149,13 @@ class AccountSelection implements ImportGateLedger {
   }) {
     final key = attempt.marker.accountKey;
     final attempts = {...s.signOutAttempts};
+    // An attempt the ledger no longer holds and the account's fence no longer points at was
+    // settled and pruned while a newer one began: a late write of it brings nothing back. (Bounded:
+    // it needs no record of what was pruned, only the entries and the fence that exist now.)
+    if (!attempts.containsKey(attempt.attemptId) &&
+        s.signOutFences[key] != attempt.attemptId) {
+      return _pruned(attempts, s.signOutFences);
+    }
     // A rollback only undoes an attempt that recorded nothing: a recorded outcome (the server
     // revoked it, the secret is gone) is never turned back into "nothing happened".
     final recorded = attempts[attempt.attemptId];
@@ -1189,12 +1247,15 @@ class AccountSelection implements ImportGateLedger {
     final authenticated = {...selection.authenticatedAccounts};
     final revoked = {...selection.revokedAccounts};
     var recovery = selection.signOutRecovery;
+    var attempts = selection.signOutAttempts;
     for (final entry in pending.values.expand((candidates) => candidates)) {
       final key = entry.accountKey;
-      if (key == invalidatesAuthenticationFor ||
-          !_releaseIsCurrent(entry, latest)) {
-        continue;
-      }
+      if (key == invalidatesAuthenticationFor) continue;
+      // The failures the sign-in observed, by their ids and only those: a failure of the account
+      // that began after it, an explicit cleanup and every other account stay as they are. This
+      // does not wait for the fence: the ids are the evidence that the sign-in followed them.
+      attempts = _released(attempts, key, entry.observedFailures);
+      if (!entry.adopts || !_releaseIsCurrent(entry, latest)) continue;
       suppressed.remove(key);
       authenticated.add(key);
       revoked.remove(key);
@@ -1212,27 +1273,45 @@ class AccountSelection implements ImportGateLedger {
       authenticatedAccounts: authenticated,
       revokedAccounts: revoked,
       signOutFences: selection.signOutFences,
-      signOutAttempts: selection.signOutAttempts,
+      signOutAttempts: attempts,
     );
   }
 
   void _rememberAuthenticationRelease(
     String accountKey,
     String? intentFence,
-    SignOutRecovery? observedRecovery,
-  ) {
+    SignOutRecovery? observedRecovery, {
+    Set<String> failures = const {},
+    bool adopts = true,
+  }) {
     final path = file.absolute.path;
     final candidates =
         ((_pendingAuthenticationReleases[path] ??= {})[accountKey] ??= []);
-    if (candidates.any(
+    final same = candidates.indexWhere(
       (candidate) =>
           candidate.intentFence == intentFence &&
           _sameSignOutAttempt(candidate.observedRecovery, observedRecovery),
-    )) {
+    );
+    if (same >= 0) {
+      // The same sign-in seen again: what it observed is kept, nothing it did not observe is added.
+      final known = candidates[same];
+      candidates[same] = _PendingAuthenticationRelease(
+        accountKey,
+        intentFence,
+        observedRecovery,
+        observedFailures: {...known.observedFailures, ...failures},
+        adopts: known.adopts || adopts,
+      );
       return;
     }
     candidates.add(
-      _PendingAuthenticationRelease(accountKey, intentFence, observedRecovery),
+      _PendingAuthenticationRelease(
+        accountKey,
+        intentFence,
+        observedRecovery,
+        observedFailures: failures,
+        adopts: adopts,
+      ),
     );
   }
 
