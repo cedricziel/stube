@@ -341,6 +341,52 @@ void main() {
       expect(calls, 2, reason: 'asked twice while pending: one more lookup');
     }, timeout: _limit);
 
+    test(
+      'a refresh asked while an empty list is being read is not lost',
+      () async {
+        // The first lookup opened a queue with no batch and is reading it; the share that makes the
+        // first batch confirms meanwhile and asks for a refresh. The empty answer then takes the
+        // offer away, and without a second lookup nothing would ever bring it back.
+        await seedQueue(file, ada);
+        var calls = 0;
+        var armed = false;
+        Future<void>? asked;
+        late final ImportQueueHolder h;
+        h = ImportQueueHolder(
+          file: file,
+          scope: ada,
+          stamp: () {
+            // Read once per list read, after the holder has made its source: inside the read.
+            if (armed) asked ??= h.refresh();
+            return binding;
+          },
+          open: (f, scope) async {
+            if (calls++ == 1) {
+              await seedQueue(file, ada, batches: [('b1', 'h1')]);
+            }
+            final q = await openExistingImportQueue(f, scope);
+            if (q != null) opened.add(q);
+            armed = calls == 1;
+            return q;
+          },
+        );
+        addTearDown(h.dispose);
+
+        await h.start();
+        await asked;
+
+        expect(
+          asked,
+          isNotNull,
+          reason: 'the refresh arrived during the first read',
+        );
+        expect(calls, 2, reason: 'the refresh made one more lookup');
+        expect(h.offered.value, isTrue);
+        expect(h.source.value!.batches, ['b1']);
+      },
+      timeout: _limit,
+    );
+
     test('a refresh does not reopen what is already offered', () async {
       await seedQueue(file, ada, batches: [('b1', 'h1')]);
       final h = holder();
