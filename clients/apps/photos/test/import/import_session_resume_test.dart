@@ -379,6 +379,22 @@ void main() {
       expect(importSignOutPending(durable), isTrue);
     });
 
+    test('a sign-out that arrives while the eligibility answer is awaited stops every send', () async {
+      await confirmedThenStopped();
+      final s = make();
+      // The marker lands on disk inside the eligibility answer, before the resume goes on.
+      onEligibility = () =>
+          File(importSignOutIntentFor(durable).path)
+              .writeAsStringSync('{"version":1,"epoch":null,"id":"arrived"}');
+
+      expect(await s.open(), isNull);
+
+      expect(sends(), 0, reason: 'nothing was sent or submitted');
+      expect(s.composition, isNull);
+      expect((await itemsOf('b1')).every((i) => i.state != 'done'), isTrue);
+      expect(importSignOutPending(durable), isTrue);
+    });
+
     test(
       'on mobile data the person did not allow it waits and sends nothing',
       () async {
@@ -475,6 +491,32 @@ void main() {
         expect(peak, 1, reason: 'never two batches at once');
       },
     );
+
+    test('a share that is already running and is submitted again is not run twice: each file once, one batch at a time', () async {
+      final s = make();
+      final comp = (await s.open())!;
+      await landing(s);
+      var peak = 0;
+      working(comp.engine, (n) => peak = n > peak ? n : peak);
+      final release = wire.upload.hold((r) => r.method == 'PATCH');
+      final share = await stageShare(s, 1);
+
+      expect(await comp.engine.submit(share), Submission.queued);
+      await wire.upload.held!.future;
+      expect(
+        await comp.engine.submit(share),
+        Submission.refused,
+        reason: 'a running share is not adopted a second time',
+      );
+      expect(await comp.engine.resumePending(), {'b1': Submission.queued});
+      release();
+      await comp.engine.whenIdle();
+
+      expect(comp.engine.current('b1')?.phase, ImportPhase.done);
+      expect(wire.upload.uploadCount, 1);
+      expect(wire.where('POST', '/api/files/v1/files'), hasLength(1));
+      expect(peak, 1);
+    });
 
     test('runs after the first one was cancelled', () async {
       final s = make();
