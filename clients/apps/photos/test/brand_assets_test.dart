@@ -5,12 +5,21 @@
 
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 const _ios = 'ios/Runner/Assets.xcassets';
+const _res = 'android/app/src/main/res';
+const _densities = <String, double>{
+  'mdpi': 1,
+  'hdpi': 1.5,
+  'xhdpi': 2,
+  'xxhdpi': 3,
+  'xxxhdpi': 4,
+};
 const _photosSource = 'docs/design/photos-mark-candidate.svg';
 
 // The repository root, from the app folder the tests run in.
@@ -217,6 +226,180 @@ void main() {
         _read('ios/Runner.xcodeproj/project.pbxproj'),
         contains('ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;'),
       );
+    });
+  });
+
+  group('Android', () {
+    test('photos_android_legacy_and_adaptive_resources_are_complete', () {
+      for (final entry in _densities.entries) {
+        final dir = '$_res/mipmap-${entry.key}';
+        final legacy = (48 * entry.value).round();
+        final adaptive = (108 * entry.value).round();
+        for (final name in <String>['ic_launcher', 'ic_launcher_round']) {
+          final png = _Png.at('$dir/$name.png');
+          expect(<int>[png.width, png.height], <int>[legacy, legacy]);
+        }
+        for (final name in <String>[
+          'ic_launcher_foreground',
+          'ic_launcher_monochrome',
+        ]) {
+          final png = _Png.at('$dir/$name.png');
+          expect(<int>[png.width, png.height], <int>[adaptive, adaptive]);
+          expect(png.opaque, isFalse, reason: '$name is a layer, not a tile');
+          expect(png.hasInk, isTrue);
+          expect(png.at(0, 0)[3], 0, reason: '$name corner is transparent');
+        }
+        // The legacy square fills its tile; the round one leaves the corners clear.
+        expect(_Png.at('$dir/ic_launcher_round.png').at(0, 0)[3], 0);
+        expect(_Png.at('$dir/ic_launcher.png').at(legacy ~/ 2, 1)[3], 255);
+      }
+
+      for (final name in <String>['ic_launcher', 'ic_launcher_round']) {
+        final xml = _read('$_res/mipmap-anydpi-v26/$name.xml');
+        expect(xml, contains('<adaptive-icon'));
+        expect(
+          xml,
+          contains(
+            '<background android:drawable="@color/ic_launcher_background"/>',
+          ),
+        );
+        expect(
+          xml,
+          contains(
+            '<foreground android:drawable="@mipmap/ic_launcher_foreground"/>',
+          ),
+        );
+        expect(
+          xml,
+          contains(
+            '<monochrome android:drawable="@mipmap/ic_launcher_monochrome"/>',
+          ),
+        );
+      }
+      expect(
+        _read('$_res/values/colors.xml'),
+        contains('<color name="ic_launcher_background">#1B6B62</color>'),
+      );
+      final manifest = _read('android/app/src/main/AndroidManifest.xml');
+      expect(manifest, contains('android:icon="@mipmap/ic_launcher"'));
+      expect(
+        manifest,
+        contains('android:roundIcon="@mipmap/ic_launcher_round"'),
+      );
+    });
+
+    test('photos_android_legacy_launch_and_day_night_theme_wiring_are_valid', () {
+      for (final dir in <String>['drawable', 'drawable-v21']) {
+        final xml = _read('$_res/$dir/launch_background.xml');
+        expect(xml, contains('<layer-list'));
+        expect(xml, contains('android:drawable="@color/launch_background"'));
+        expect(xml, contains('android:gravity="center"'));
+        expect(xml, contains('android:src="@drawable/launch_mark"'));
+      }
+      expect(
+        _read('$_res/values/colors.xml'),
+        contains('<color name="launch_background">#1B6B62</color>'),
+      );
+      expect(
+        _read('$_res/values-night/colors.xml'),
+        contains('<color name="launch_background">#141210</color>'),
+      );
+      for (final theme in <String>['values', 'values-night']) {
+        expect(
+          _read('$_res/$theme/styles.xml'),
+          contains(
+            '<item name="android:windowBackground">@drawable/launch_background</item>',
+          ),
+          reason: '$theme LaunchTheme shows the launch drawable before Flutter',
+        );
+      }
+      // Every referenced drawable exists at every density, in Day and Evening.
+      for (final density in _densities.keys) {
+        for (final dir in <String>['drawable', 'drawable-night']) {
+          expect(
+            File('$_res/$dir-$density/launch_mark.png').existsSync(),
+            isTrue,
+            reason: '$dir-$density/launch_mark.png',
+          );
+        }
+      }
+      final manifest = _read('android/app/src/main/AndroidManifest.xml');
+      expect(manifest, contains('android:theme="@style/LaunchTheme"'));
+      expect(manifest, contains('@style/NormalTheme'));
+    });
+
+    test('photos_android_splash_and_monochrome_resources_are_valid', () {
+      for (final entry in _densities.entries) {
+        final side = (288 * entry.value).round();
+        for (final dir in <String>['drawable', 'drawable-night']) {
+          final png = _Png.at('$_res/$dir-${entry.key}/launch_mark.png');
+          expect(<int>[png.width, png.height], <int>[side, side]);
+          expect(png.opaque, isFalse, reason: 'the mark alone on transparency');
+          expect(png.at(0, 0)[3], 0);
+          expect(png.hasInk, isTrue);
+        }
+        // Day and Evening marks differ: each is drawn for its own background.
+        final day = _Png.at('$_res/drawable-${entry.key}/launch_mark.png');
+        final night = _Png.at(
+          '$_res/drawable-night-${entry.key}/launch_mark.png',
+        );
+        expect(day.pixels, isNot(equals(night.pixels)), reason: entry.key);
+
+        // Themed icon: black plus alpha only, inside the 66dp safe circle of the 108dp canvas.
+        final mono = _Png.at(
+          '$_res/mipmap-${entry.key}/ic_launcher_monochrome.png',
+        );
+        final radius = 33 * entry.value;
+        final centre = mono.width / 2;
+        var inked = 0;
+        for (var y = 0; y < mono.height; y++) {
+          for (var x = 0; x < mono.width; x++) {
+            final p = mono.at(x, y);
+            if (p[3] == 0) continue;
+            inked++;
+            expect(p.sublist(0, 3), <int>[
+              0,
+              0,
+              0,
+            ], reason: 'colour is the system\'s');
+            final distance = math.sqrt(
+              math.pow(x + 0.5 - centre, 2) + math.pow(y + 0.5 - centre, 2),
+            );
+            expect(
+              distance <= radius + 1,
+              isTrue,
+              reason: 'mono pixel $x,$y outside the safe zone at ${entry.key}',
+            );
+          }
+        }
+        expect(inked, greaterThan(0));
+      }
+
+      final day = _read('$_res/values-v31/styles.xml');
+      final night = _read('$_res/values-night-v31/styles.xml');
+      for (final xml in <String>[day, night]) {
+        expect(xml, contains('name="LaunchTheme"'));
+        expect(
+          xml,
+          contains(
+            '<item name="android:windowSplashScreenBackground">@color/launch_background</item>',
+          ),
+        );
+        expect(
+          xml,
+          contains(
+            '<item name="android:windowSplashScreenAnimatedIcon">@drawable/launch_mark</item>',
+          ),
+        );
+        expect(
+          xml,
+          contains(
+            '<item name="android:windowBackground">@drawable/launch_background</item>',
+          ),
+        );
+      }
+      expect(day, contains('Theme.Light.NoTitleBar'));
+      expect(night, contains('Theme.Black.NoTitleBar'));
     });
   });
 }

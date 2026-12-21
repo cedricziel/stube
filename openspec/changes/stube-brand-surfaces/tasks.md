@@ -13,9 +13,9 @@ Each implementation group is independently reviewable and targets fewer than 500
 
 Requires: stube-brand-surfaces group 1 ("Photos iOS identity (scope `app-photos`)").
 
-- [ ] 2.1 Add a failing resource mapping test `clients/apps/photos/test/brand_assets_test.dart::photos_android_legacy_and_adaptive_resources_are_complete` for all legacy density PNGs and adaptive foreground/background resources, then generate those resources from the approved Photos source.
-- [ ] 2.2 For the API 29+ app, add Android 10–11 (API 29–30) branded launch drawable and day/night theme wiring alongside API 31+ splash and API 33+ monochrome resources; prove the legacy launch/theme wiring, manifest/resource references, and monochrome silhouette with `clients/apps/photos/test/brand_assets_test.dart::photos_android_legacy_launch_and_day_night_theme_wiring_are_valid` and `clients/apps/photos/test/brand_assets_test.dart::photos_android_splash_and_monochrome_resources_are_valid`.
-- [ ] 2.3 Run this group’s focused asset checks, `openspec validate stube-brand-surfaces --strict`, and whitespace checks before its PR is complete.
+- [x] 2.1 Add a failing resource mapping test `clients/apps/photos/test/brand_assets_test.dart::photos_android_legacy_and_adaptive_resources_are_complete` for all legacy density PNGs and adaptive foreground/background resources, then generate those resources from the approved Photos source.
+- [x] 2.2 For the API 29+ app, add Android 10–11 (API 29–30) branded launch drawable and day/night theme wiring alongside API 31+ splash and API 33+ monochrome resources; prove the legacy launch/theme wiring, manifest/resource references, and monochrome silhouette with `clients/apps/photos/test/brand_assets_test.dart::photos_android_legacy_launch_and_day_night_theme_wiring_are_valid` and `clients/apps/photos/test/brand_assets_test.dart::photos_android_splash_and_monochrome_resources_are_valid`.
+- [x] 2.3 Run this group’s focused asset checks, `openspec validate stube-brand-surfaces --strict`, and whitespace checks before its PR is complete.
 
 ## 3. General native identity (scopes `ui`, `app-photos`)
 
