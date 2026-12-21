@@ -1250,12 +1250,18 @@ class AccountSelection implements ImportGateLedger {
     var attempts = selection.signOutAttempts;
     for (final entry in pending.values.expand((candidates) => candidates)) {
       final key = entry.accountKey;
-      if (key == invalidatesAuthenticationFor) continue;
       // The failures the sign-in observed, by their ids and only those: a failure of the account
       // that began after it, an explicit cleanup and every other account stay as they are. This
-      // does not wait for the fence: the ids are the evidence that the sign-in followed them.
+      // waits for neither the fence nor the attempt that is beginning: the ids are the evidence
+      // that the sign-in followed them.
       attempts = _released(attempts, key, entry.observedFailures);
-      if (!entry.adopts || !_releaseIsCurrent(entry, latest)) continue;
+      // Adopting the account and lifting its suppression is another matter: an attempt that
+      // begins for the account blocks it, and the sign-in is no longer the latest word.
+      if (key == invalidatesAuthenticationFor ||
+          !entry.adopts ||
+          !_releaseIsCurrent(entry, latest)) {
+        continue;
+      }
       suppressed.remove(key);
       authenticated.add(key);
       revoked.remove(key);

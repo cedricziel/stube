@@ -344,173 +344,277 @@ void main() {
     });
   });
 
-  group(
-    'a release that could not be saved carries the failures it observed',
-    () {
-      // The sign-in that follows `failure` could not be written. Every later save of the file takes
-      // the release over, once.
-      Future<AccountSelection> failedSignIn() async {
-        final recovering = reopen(failing: true);
-        await recovering.load();
-        failWrites = true;
-        await expectLater(
-          recovering.selectAfterSignIn('alex'),
-          throwsA(isA<SelectionWriteException>()),
-        );
-        failWrites = false;
-        return recovering;
-      }
+  group('a release that could not be saved carries the failures it observed', () {
+    // The sign-in that follows `failure` could not be written. Every later save of the file takes
+    // the release over, once.
+    Future<AccountSelection> failedSignIn() async {
+      final recovering = reopen(failing: true);
+      await recovering.load();
+      failWrites = true;
+      await expectLater(
+        recovering.selectAfterSignIn('alex'),
+        throwsA(isA<SelectionWriteException>()),
+      );
+      failWrites = false;
+      return recovering;
+    }
 
-      test('a failed save is retried by the next save, and the failure is released on disk', () async {
-        final failure = await authFailure('alex');
-        expect(await gate('alex'), ImportGate.waitForSignIn);
+    test('a failed save is retried by the next save, and the failure is released on disk', () async {
+      final failure = await authFailure('alex');
+      expect(await gate('alex'), ImportGate.waitForSignIn);
 
-        final recovering = await failedSignIn();
-        expect(
-          await gate('alex'),
-          ImportGate.waitForSignIn,
-          reason: 'nothing was written',
-        );
-        await recovering.select('bea');
+      final recovering = await failedSignIn();
+      expect(
+        await gate('alex'),
+        ImportGate.waitForSignIn,
+        reason: 'nothing was written',
+      );
+      await recovering.select('bea');
 
-        expect(await gate('alex'), ImportGate.clean);
-        expect(await open('alex'), isNot(contains(failure.attemptId)));
-        expect((await reopen().load()).authenticatedAccounts, {'alex'});
-      });
+      expect(await gate('alex'), ImportGate.clean);
+      expect(await open('alex'), isNot(contains(failure.attemptId)));
+      expect((await reopen().load()).authenticatedAccounts, {'alex'});
+    });
 
-      test('explicit debt stays owed', () async {
+    test('explicit debt stays owed', () async {
+      final debt = await explicit('alex');
+      final failure = await authFailure('alex');
+
+      final recovering = await failedSignIn();
+      await recovering.select('bea');
+
+      expect(await open('alex'), {debt.attemptId});
+      expect(await open('alex'), isNot(contains(failure.attemptId)));
+      expect(await gate('alex'), ImportGate.owedExplicit);
+    });
+
+    test(
+      'a failure of the account that appeared after the observation stays',
+      () async {
+        final observed = await authFailure('alex');
         final debt = await explicit('alex');
-        final failure = await authFailure('alex');
-
         final recovering = await failedSignIn();
+
+        // A newer authentication failure, written by someone else after the observation.
+        final text = stored();
+        final entries = [...(text['signOutAttempts']! as List)];
+        entries.add({
+          'attemptId': 'newer-failure',
+          'accountKey': 'alex',
+          'server': _origin,
+          'cause': 'authFailure',
+          'outcome': 'completed',
+        });
+        text['signOutAttempts'] = entries;
+        text['signOutFences'] = {'alex': 'newer-failure'};
+        file.writeAsStringSync(jsonEncode(text));
+
         await recovering.select('bea');
 
-        expect(await open('alex'), {debt.attemptId});
-        expect(await open('alex'), isNot(contains(failure.attemptId)));
-        expect(await gate('alex'), ImportGate.owedExplicit);
-      });
+        expect(await open('alex'), {debt.attemptId, 'newer-failure'});
+        expect(await open('alex'), isNot(contains(observed.attemptId)));
+      },
+    );
 
-      test(
-        'a failure of the account that appeared after the observation stays',
-        () async {
-          final observed = await authFailure('alex');
-          final debt = await explicit('alex');
-          final recovering = await failedSignIn();
+    test('another account is untouched', () async {
+      await authFailure('alex');
+      final other = await authFailure('bea');
 
-          // A newer authentication failure, written by someone else after the observation.
-          final text = stored();
-          final entries = [...(text['signOutAttempts']! as List)];
-          entries.add({
-            'attemptId': 'newer-failure',
-            'accountKey': 'alex',
-            'server': _origin,
-            'cause': 'authFailure',
-            'outcome': 'completed',
-          });
-          text['signOutAttempts'] = entries;
-          text['signOutFences'] = {'alex': 'newer-failure'};
-          file.writeAsStringSync(jsonEncode(text));
+      final recovering = await failedSignIn();
+      await recovering.select('cora');
 
-          await recovering.select('bea');
+      expect(await open('bea'), {other.attemptId});
+      expect(await gate('bea'), ImportGate.waitForSignIn);
+      expect(await gate('alex'), ImportGate.clean);
+    });
 
-          expect(await open('alex'), {debt.attemptId, 'newer-failure'});
-          expect(await open('alex'), isNot(contains(observed.attemptId)));
+    test('a read that failed is retried the same way', () async {
+      await authFailure('alex');
+      var failReads = false;
+      final recovering = AccountSelection(
+        file,
+        log: (_) {},
+        newAttemptId: descending,
+        readFile: (f) async {
+          if (failReads) {
+            throw const FileSystemException('temporary read failure');
+          }
+          return f.readAsString();
         },
       );
+      await recovering.load();
+      failReads = true;
+      await expectLater(
+        recovering.selectAfterSignIn('alex'),
+        throwsA(isA<SelectionUnavailable>()),
+      );
+      failReads = false;
 
-      test('another account is untouched', () async {
-        await authFailure('alex');
-        final other = await authFailure('bea');
+      await recovering.select('bea');
 
+      expect(await gate('alex'), ImportGate.clean);
+    });
+
+    // Every path that takes the release over writes the ledger the release produced, not the
+    // ledger it read before.
+    final paths =
+        <
+          String,
+          Future<void> Function(AccountSelection, SignOutRecoveryAttempt)
+        >{
+          'a rollback': (store, other) async {
+            await store.rollbackSignOut(other);
+          },
+          'a status update': (store, other) async {
+            await store.updateSignOutStatus(
+              other,
+              SignOutRecoveryStatus.completed,
+            );
+          },
+          'a recorded revocation': (store, other) async {
+            await store.recordRevokedSignOut(other);
+          },
+          'a new attempt of another account': (store, _) async {
+            await store.beginSignOut('cora', _origin);
+          },
+        };
+    for (final MapEntry(key: name, value: run) in paths.entries) {
+      test('$name takes it over and keeps the effective ledger', () async {
+        final failure = await authFailure('alex');
+        final other = await begin('bea');
         final recovering = await failedSignIn();
-        await recovering.select('cora');
 
-        expect(await open('bea'), {other.attemptId});
-        expect(await gate('bea'), ImportGate.waitForSignIn);
+        await run(recovering, other);
+
+        expect(
+          await open('alex'),
+          isNot(contains(failure.attemptId)),
+          reason: 'released, and not written back from the ledger read before',
+        );
         expect(await gate('alex'), ImportGate.clean);
+        expect((await ledger()).containsKey(other.attemptId), isTrue);
       });
+    }
 
-      test('a read that failed is retried the same way', () async {
-        await authFailure('alex');
-        var failReads = false;
-        final recovering = AccountSelection(
-          file,
-          log: (_) {},
-          newAttemptId: descending,
-          readFile: (f) async {
-            if (failReads) {
-              throw const FileSystemException('temporary read failure');
-            }
-            return f.readAsString();
+    // A new attempt of the SAME account takes the release over too. It releases the failures the
+    // sign-in observed, by their ids and no others, and it still blocks: it does not adopt the
+    // account, nor lift its suppression, whatever the sign-in did.
+    for (final cause in SignOutCause.values) {
+      group('a new ${cause.name} attempt of the same account', () {
+        Future<void> injectNewerFailure() async {
+          final text = stored();
+          text['signOutAttempts'] = [
+            ...(text['signOutAttempts']! as List),
+            {
+              'attemptId': 'newer-failure',
+              'accountKey': 'alex',
+              'server': _origin,
+              'cause': 'authFailure',
+              'outcome': 'completed',
+            },
+          ];
+          file.writeAsStringSync(jsonEncode(text));
+        }
+
+        test(
+          'releases the observed failure and keeps what it did not observe',
+          () async {
+            final observed = await authFailure('alex');
+            final debt = await explicit('alex');
+            final other = await authFailure('bea');
+            final recovering = await failedSignIn();
+            await injectNewerFailure();
+
+            final later = await recovering.beginSignOut(
+              'alex',
+              _origin,
+              cause: cause,
+            );
+
+            expect(await open('alex'), {
+              debt.attemptId,
+              'newer-failure',
+              later.attemptId,
+            }, reason: 'only the observed failure was released');
+            expect(await open('alex'), isNot(contains(observed.attemptId)));
+            expect(await open('bea'), {
+              other.attemptId,
+            }, reason: 'another account is untouched');
           },
         );
-        await recovering.load();
-        failReads = true;
-        await expectLater(
-          recovering.selectAfterSignIn('alex'),
-          throwsA(isA<SelectionUnavailable>()),
+
+        test(
+          'the release is not lost when the new attempt is the only thing left',
+          () async {
+            final observed = await authFailure('alex');
+            final recovering = await failedSignIn();
+
+            final later = await recovering.beginSignOut(
+              'alex',
+              _origin,
+              cause: cause,
+            );
+
+            expect(await open('alex'), {later.attemptId});
+            expect(await open('alex'), isNot(contains(observed.attemptId)));
+            expect(
+              await gate('alex'),
+              isNot(ImportGate.clean),
+              reason: 'the new attempt blocks',
+            );
+          },
         );
-        failReads = false;
 
-        await recovering.select('bea');
-
-        expect(await gate('alex'), ImportGate.clean);
-      });
-
-      // Every path that takes the release over writes the ledger the release produced, not the
-      // ledger it read before.
-      final paths =
-          <
-            String,
-            Future<void> Function(AccountSelection, SignOutRecoveryAttempt)
-          >{
-            'a rollback': (store, other) async {
-              await store.rollbackSignOut(other);
-            },
-            'a status update': (store, other) async {
-              await store.updateSignOutStatus(
-                other,
-                SignOutRecoveryStatus.completed,
-              );
-            },
-            'a recorded revocation': (store, other) async {
-              await store.recordRevokedSignOut(other);
-            },
-            'a new attempt of another account': (store, _) async {
-              await store.beginSignOut('cora', _origin);
-            },
-          };
-      for (final MapEntry(key: name, value: run) in paths.entries) {
-        test('$name takes it over and keeps the effective ledger', () async {
-          final failure = await authFailure('alex');
-          final other = await begin('bea');
+        test('does not adopt the account or lift its suppression', () async {
+          final observed = await authFailure('alex');
+          await reopen().recordRevokedSignOut(observed);
+          final before = await reopen().load();
+          expect(before.suppressedAccounts, {'alex'});
           final recovering = await failedSignIn();
 
-          await run(recovering, other);
+          await recovering.beginSignOut('alex', _origin, cause: cause);
 
-          expect(
-            await open('alex'),
-            isNot(contains(failure.attemptId)),
-            reason:
-                'released, and not written back from the ledger read before',
-          );
-          expect(await gate('alex'), ImportGate.clean);
-          expect((await ledger()).containsKey(other.attemptId), isTrue);
+          final after = await reopen().load();
+          expect(after.suppressedAccounts, {'alex'});
+          expect(after.authenticatedAccounts, isNot(contains('alex')));
+          expect(after.revokedAccounts, before.revokedAccounts);
+          expect(await open('alex'), isNot(contains(observed.attemptId)));
         });
-      }
 
-      test('a new attempt of the account itself drops it: the failure stays and so does the new one', () async {
-        final failure = await authFailure('alex');
-        final recovering = await failedSignIn();
+        for (final debt in [
+          'no other debt',
+          'explicit debt',
+          'a newer failure',
+        ]) {
+          test('rolled back after a reload: $debt', () async {
+            final observed = await authFailure('alex');
+            late final SignOutRecoveryAttempt owed;
+            if (debt == 'explicit debt') owed = await explicit('alex');
+            final recovering = await failedSignIn();
+            if (debt == 'a newer failure') await injectNewerFailure();
+            final later = await recovering.beginSignOut(
+              'alex',
+              _origin,
+              cause: cause,
+            );
 
-        final later = await recovering.beginSignOut(
-          'alex',
-          _origin,
-          cause: SignOutCause.authFailure,
-        );
+            expect(await reopen().rollbackSignOut(later), isTrue);
 
-        expect(await open('alex'), {failure.attemptId, later.attemptId});
+            final expected = switch (debt) {
+              'explicit debt' => ImportGate.owedExplicit,
+              'a newer failure' => ImportGate.waitForSignIn,
+              _ => ImportGate.clean,
+            };
+            expect(await gate('alex'), expected);
+            expect(await open('alex'), isNot(contains(observed.attemptId)));
+            expect(await open('alex'), switch (debt) {
+              'explicit debt' => {owed.attemptId},
+              'a newer failure' => {'newer-failure'},
+              _ => <String>{},
+            });
+          });
+        }
       });
-    },
-  );
+    }
+  });
 }
