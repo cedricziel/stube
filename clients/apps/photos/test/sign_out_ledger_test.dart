@@ -181,6 +181,103 @@ void main() {
     );
   });
 
+  // `evaluateImportGate` is asked with the entries in every order: the file lists them by id, so
+  // an id that happens to sort last must never decide the gate, whichever entry it belongs to.
+  group('the gate does not depend on the order of the entries', () {
+    SignOutAttempt entryOf(
+      String id,
+      SignOutCause? cause,
+      SignOutAttemptOutcome outcome,
+    ) => SignOutAttempt(
+      attemptId: id,
+      accountKey: 'alex',
+      server: _origin,
+      cause: cause,
+      outcome: outcome,
+    );
+
+    Iterable<List<SignOutAttempt>> orders(List<SignOutAttempt> entries) sync* {
+      if (entries.length <= 1) {
+        yield entries;
+        return;
+      }
+      for (var i = 0; i < entries.length; i++) {
+        final rest = [...entries]..removeAt(i);
+        for (final tail in orders(rest)) {
+          yield [entries[i], ...tail];
+        }
+      }
+    }
+
+    final owed = entryOf(
+      'owed',
+      SignOutCause.explicit,
+      SignOutAttemptOutcome.completed,
+    );
+    final later = <String, SignOutAttempt>{
+      'an authentication failure': entryOf(
+        'failure',
+        SignOutCause.authFailure,
+        SignOutAttemptOutcome.completed,
+      ),
+      'a rolled-back attempt': entryOf(
+        'rolled-back',
+        SignOutCause.explicit,
+        SignOutAttemptOutcome.rolledBack,
+      ),
+      'a partial attempt': entryOf(
+        'partial',
+        SignOutCause.explicit,
+        SignOutAttemptOutcome.partial,
+      ),
+      'an attempt that never ended': entryOf(
+        'begun',
+        SignOutCause.explicit,
+        SignOutAttemptOutcome.begun,
+      ),
+      'history of unknown cause': entryOf(
+        'unknown',
+        null,
+        SignOutAttemptOutcome.begun,
+      ),
+    };
+
+    for (final MapEntry(key: name, value: other) in later.entries) {
+      test('an owed explicit cleanup and $name', () {
+        for (final order in orders([owed, other])) {
+          expect(
+            evaluateImportGate('alex', order, hasData: true),
+            ImportGate.owedExplicit,
+            reason: order.map((a) => a.attemptId).join(', '),
+          );
+        }
+      });
+    }
+
+    test('all of them together, in every order', () {
+      for (final order in orders([owed, ...later.values])) {
+        expect(
+          evaluateImportGate('alex', order, hasData: true),
+          ImportGate.owedExplicit,
+          reason: order.map((a) => a.attemptId).join(', '),
+        );
+      }
+    });
+
+    test('without the owed cleanup, unknown history outranks an authentication failure in every order', () {
+      for (final order in orders([
+        later['an authentication failure']!,
+        later['history of unknown cause']!,
+      ])) {
+        expect(
+          evaluateImportGate('alex', order, hasData: true),
+          ImportGate.ambiguous,
+          reason: order.map((a) => a.attemptId).join(', '),
+        );
+      }
+    });
+  });
+
   group('an explicit cleanup stays owed', () {
     test('completed and not acknowledged is owed; an acknowledgement settles exactly that attempt', () async {
       final a = await explicit('alex');
