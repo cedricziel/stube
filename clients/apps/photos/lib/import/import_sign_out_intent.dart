@@ -192,7 +192,9 @@ Future<SignOutIntent> _store(Directory durable, SignOutIntent intent) async {
 }
 
 // One intent is changed at a time per account, in this process: the check "is this still my
-// intent?" and the change that follows it are not separated by another pass.
+// intent?" and the change that follows it are not separated by another pass of this process.
+// Nothing here orders two processes (a compare and a delete are not one step across them); the
+// file's replace is atomic on one filesystem and that is all that is claimed of it.
 final Map<String, Future<void>> _tails = {};
 
 Future<T> _serialized<T>(Directory durable, Future<T> Function() body) =>

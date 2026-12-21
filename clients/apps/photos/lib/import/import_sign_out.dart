@@ -112,8 +112,10 @@ final class ImportSignOut {
       _oneAtATime(() => _pass(unconditional: false));
 
   // One pass at a time per account in this process, whichever object runs it; other accounts
-  // do not wait. The intent is re-checked after the open as well, which is what protects against
-  // another process.
+  // do not wait. That in-process order is the guarantee. The intent is also re-read after the
+  // open, so a pass that another instance or process outlived backs off, but that re-read and
+  // the fence are not one atomic step across processes: a narrow window against another process
+  // remains, and no cross-process atomicity is claimed.
   Future<ImportSignOutResult> _oneAtATime(
     Future<ImportSignOutResult> Function() pass,
   ) => runOneAtATime(_passes, durable.path, pass);
