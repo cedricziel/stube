@@ -2,8 +2,10 @@ import hashlib
 import json
 import re
 import shutil
+import struct
 import tempfile
 import unittest
+import zlib
 from pathlib import Path
 from typing import Any, Callable
 
@@ -11,6 +13,7 @@ from scripts.brand_assets import ApprovalError, require_approved_brand_assets
 from scripts.brand_export import (
     PHOTOS_SOURCE,
     STUBE_SOURCE,
+    differs,
     export_approved,
     stale_files,
 )
@@ -212,10 +215,6 @@ class BrandExportTest(unittest.TestCase):
             self.assertFalse((root / "clients").exists())
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 SQUARE_OUTER = "M0 0H20V20H0z"
 SQUARE_INNER_SAME_WAY = "M5 5H15V15H5z"
 SQUARE_INNER_OPPOSITE = "M5 5V15H15V5z"
@@ -313,3 +312,80 @@ class BrandRasterTest(unittest.TestCase):
             bad[offset] = 1
             with self.assertRaisesRegex(ValueError, "compression, filter or interlace", msg=name):
                 decode_png(bytes(bad))
+
+    def test_a_drawing_command_after_a_close_starts_a_new_subpath_at_the_current_point(self) -> None:
+        for command in ("L10 0", "l10 0", "H10", "h10", "V10", "v10", "A5 5 0 0 1 10 0", "a5 5 0 0 1 10 0"):
+            first, second = parse_path(f"M2 3H12V13z {command}")
+            self.assertEqual(first[0], (2.0, 3.0))
+            self.assertEqual(second[0], (2.0, 3.0), f"{command} began at the restored point")
+            self.assertGreater(len(second), 1, command)
+
+    def test_an_explicit_move_after_a_close_stays_independent(self) -> None:
+        first, second = parse_path("M2 3H12V13z M20 20L30 20L30 30")
+        self.assertEqual(second, [(20.0, 20.0), (30.0, 20.0), (30.0, 30.0)])
+        self.assertEqual(first[0], (2.0, 3.0))
+
+    def test_malformed_png_data_is_a_value_error(self) -> None:
+        canvas = Canvas(3, 3)
+        canvas.fill((9, 8, 7))
+        good = canvas.to_rgba().encode()
+        # Layout: signature (8), IHDR chunk (length 4, type 4, body 13, crc 4), then IDAT at byte 33.
+        idat_body = 33 + 8
+
+        def patched(start: int, replacement: bytes) -> bytes:
+            return good[:start] + replacement + good[start + len(replacement) :]
+
+        cases = {
+            "no signature": b"not a png",
+            "truncated chunk body": good[: idat_body + 3],
+            "truncated chunk header": good[:38],
+            "IHDR of the wrong length": patched(8, struct.pack(">I", 5)),
+            "no image data": good[:33],
+            "invalid zlib stream": patched(idat_body, b"\x00\x00\x00\x00"),
+            "header promises more rows": patched(20, struct.pack(">I", 5)),
+            "header promises fewer rows": patched(20, struct.pack(">I", 1)),
+        }
+        self.assertEqual(decode_png(good).height, 3)
+        for name, data in cases.items():
+            with self.assertRaises(ValueError, msg=name):
+                decode_png(data)
+
+    def test_a_malformed_committed_png_is_reported_stale_without_a_traceback(self) -> None:
+        canvas = Canvas(4, 4)
+        canvas.fill((1, 2, 3))
+        image = canvas.to_rgba()
+        good = image.encode()
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            path = Path(temporary_directory) / "icon.png"
+            self.assertTrue(differs(path, image), "a missing file is stale")
+            path.write_bytes(good)
+            self.assertFalse(differs(path, image))
+            # Another zlib stream of the same pixels is not stale: pixels are compared.
+            length = struct.unpack(">I", good[33:37])[0]
+            body = zlib.compress(zlib.decompress(good[41 : 41 + length]), 1)
+            chunk = b"IDAT" + body
+            recompressed = (
+                good[:33]
+                + struct.pack(">I", len(body))
+                + chunk
+                + struct.pack(">I", zlib.crc32(chunk) & 0xFFFFFFFF)
+                + good[41 + length + 4 :]
+            )
+            self.assertNotEqual(recompressed, good)
+            path.write_bytes(recompressed)
+            self.assertFalse(differs(path, image))
+            for name, broken in {
+                "truncated chunk": good[:40],
+                "truncated header": good[:20],
+                "corrupt image data": good[:41] + b"\x00" * 4 + good[45:],
+                "no image data": good[:33],
+                "empty": b"",
+            }.items():
+                path.write_bytes(broken)
+                self.assertTrue(differs(path, image), name)
+            path.write_bytes(good)
+            self.assertTrue(differs(path, Canvas(4, 4).to_rgba()), "other pixels are stale")
+
+
+if __name__ == "__main__":
+    unittest.main()

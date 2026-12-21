@@ -365,25 +365,31 @@ def export_approved(root: Path) -> list[Path]:
     return sorted(files)
 
 
+def differs(path: Path, content: Image | bytes) -> bool:
+    """Whether the file at [path] is missing or not what regeneration produces.
+
+    Text is compared byte for byte. A PNG is compared by its decoded pixels, because the compressed
+    stream depends on the installed zlib while the pixels do not; a PNG that cannot be decoded
+    differs.
+    """
+    if not path.is_file():
+        return True
+    committed = path.read_bytes()
+    if isinstance(content, bytes):
+        return committed != content
+    try:
+        return decode_png(committed) != content
+    except ValueError:
+        return True
+
+
 def stale_files(root: Path) -> list[Path]:
     """Paths whose committed content differs from regeneration (pixels for PNGs, bytes otherwise)."""
-    stale = []
-    for relative, content in photos_assets(root).items():
-        path = root / relative
-        if not path.is_file():
-            stale.append(relative)
-            continue
-        committed = path.read_bytes()
-        if isinstance(content, bytes):
-            same = committed == content
-        else:
-            try:
-                same = decode_png(committed) == content
-            except ValueError:
-                same = False
-        if not same:
-            stale.append(relative)
-    return stale
+    return [
+        relative
+        for relative, content in photos_assets(root).items()
+        if differs(root / relative, content)
+    ]
 
 
 def main(argv: list[str]) -> int:

@@ -182,6 +182,9 @@ def parse_path(data: str) -> tuple[Polygon, ...]:
                 continue
         relative = command.islower()
         kind = command.upper()
+        if not polygon and kind != "M":
+            # After a close, a drawing command begins a new subpath at the restored current point.
+            polygon = [(x, y)]
         if kind == "M":
             nx, ny = number(), number()
             if relative:
@@ -472,14 +475,18 @@ class Image:
 
 
 def decode_png(data: bytes) -> Image:
-    """Decodes a PNG this module wrote (8-bit RGB or RGBA, filter 0)."""
+    """Decodes a PNG this module wrote (8-bit RGB or RGBA, filter 0); anything else is a ValueError."""
     if data[:8] != b"\x89PNG\r\n\x1a\n":
         raise ValueError("not a PNG")
     position = 8
     header = None
     idat = b""
     while position < len(data):
+        if position + 12 > len(data):
+            raise ValueError("truncated PNG chunk")
         length, kind = struct.unpack(">I4s", data[position : position + 8])
+        if position + 12 + length > len(data):
+            raise ValueError("truncated PNG chunk")
         body = data[position + 8 : position + 8 + length]
         position += 12 + length
         if kind == b"IHDR":
@@ -496,7 +503,12 @@ def decode_png(data: bytes) -> Image:
     if depth != 8 or color_type not in (2, 6):
         raise ValueError("unsupported PNG format")
     stride = width * (3 if color_type == 2 else 4)
-    raw = zlib.decompress(idat)
+    try:
+        raw = zlib.decompress(idat)
+    except zlib.error as error:
+        raise ValueError(f"invalid PNG image data: {error}") from error
+    if len(raw) != height * (stride + 1):
+        raise ValueError("PNG image data does not match its header")
     rows = []
     for y in range(height):
         start = y * (stride + 1)
