@@ -7,6 +7,8 @@ import 'package:material_ui/material_ui.dart';
 import 'package:stube_core/stube_core.dart';
 import 'package:stube_ui/stube_ui.dart';
 
+import 'photo_capture_time.dart';
+
 /// A session-scoped view of one owner's album contents.
 class OwnerAlbumContentsView extends StatefulWidget {
   /// Creates the contents view for a deliberately selected owner album.
@@ -1046,6 +1048,9 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
                 ],
               ),
           ],
+        if (_previewImage != null && asset != null)
+          if (photoCaptureTime(asset.takenLocal) case final taken?)
+            Text('Taken $taken', textAlign: TextAlign.center),
         if (_previewPosition() case final position?)
           Wrap(
             alignment: WrapAlignment.center,

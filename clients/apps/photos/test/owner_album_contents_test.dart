@@ -1822,6 +1822,37 @@ void main() {
     );
   });
 
+  testWidgets('album_preview_capture_time', (t) async {
+    final requests = <http.Request>[];
+    final pending = Completer<http.Response>();
+    final client = previewClient(
+      requests: requests,
+      contents: (_) => page([
+        asset('one'),
+        {...asset('two'), 'taken_local': '2025-12-31 9:17:59.123'},
+      ]),
+      preview: (call) => call == 1 ? previewImage() : pending.future,
+    );
+    addTearDown(client.close);
+    await startPreviewTest(t, client);
+    await openPreview(t);
+    await waitForStill(t);
+    expect(find.text('Taken 2026-01-01 00:00'), findsOneWidget);
+    await t.tap(find.byTooltip('Next photo'));
+    await t.pump();
+    expect(find.textContaining('Taken '), findsNothing);
+    pending.complete(previewImage());
+    await waitForStill(t);
+    expect(find.text('Taken 2025-12-31 09:17'), findsOneWidget);
+    for (final id in ['one', 'two']) {
+      final local = _assetId(id).split(':').last;
+      expect(
+        requests.where((r) => r.url.path.endsWith('/assets/$local')),
+        isEmpty,
+      );
+    }
+  });
+
   testWidgets('album_preview_step_denial_clears_selection', (t) async {
     final client = previewClient(
       contents: (_) => page([asset('one'), asset('two')]),
@@ -1838,6 +1869,7 @@ void main() {
       t,
       done: () => find.text('Preview unavailable').evaluate().isNotEmpty,
     );
+    expect(find.textContaining('Taken '), findsNothing);
     expect(find.bySemanticsLabel('Photo preview'), findsNothing);
     expect(find.textContaining(' of 2 loaded'), findsNothing);
     expect(find.byTooltip('Previous photo'), findsNothing);

@@ -21,6 +21,7 @@ import 'package:stube_core/stube_core.dart';
 import 'package:stube_ui/stube_ui.dart';
 
 import 'owner_albums_section.dart';
+import 'photo_capture_time.dart';
 import 'photos_send_copy.dart';
 import 'photos_send_copy_panel.dart';
 
@@ -800,12 +801,7 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
       );
     }
     if (info == null) return const StubeLoading(label: 'Loading photo info');
-    // Keep the capture clock even when the viewer is in a different time zone.
-    final clock = RegExp(r'^(\d{4}-\d{2}-\d{2})[ T](\d{1,2}):(\d{2})')
-        .firstMatch(info.takenLocal);
-    final taken = clock == null
-        ? info.takenLocal
-        : "${clock[1]} ${clock[2]!.padLeft(2, '0')}:${clock[3]}";
+    final taken = photoCaptureTime(info.takenLocal) ?? info.takenLocal;
     Widget row(String label, String value) =>
         ListTile(title: Text(label), subtitle: Text(value));
     return Column(
