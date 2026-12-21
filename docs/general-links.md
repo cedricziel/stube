@@ -24,7 +24,7 @@ Use exactly this form. Hub refuses `dev.stube.general://open?…`, a second `url
 
 ## Open it from Shortcuts (iPhone)
 
-To jump to an app, copy its address from **Settings → Modules** and encode the whole address in the same way as the folder link above. For example, use `dev.stube.general:/open?url=https%3A%2F%2Fhome.example.org%2Fapp%2Fphotos` for Photos on that server. Hub selects the matching tab in your current household and keeps your place if it’s already open. For an app that runs in the browser, choose **Open in browser** to continue.
+To jump to an app, go to **Settings → Modules** in Hub. Choose **Copy shortcut link** under the app, then paste it into the **Open URLs** action in Shortcuts. The link is already encoded. Hub selects the matching tab in your current household and keeps your place if it’s already open. For an app that runs in the browser, choose **Open in browser** to continue.
 
 To open a folder or file:
 

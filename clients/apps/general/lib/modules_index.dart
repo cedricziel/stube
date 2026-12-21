@@ -4,6 +4,7 @@ import 'package:stube_ui/stube_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import 'copy_address_button.dart';
+import 'private_link.dart';
 import 'share_address_button.dart';
 
 /// How the General app runs a module (mobile-apps design D9, D10).
@@ -211,8 +212,16 @@ class ModuleBrowserRow extends StatelessWidget {
     final quiet = theme.textTheme.bodySmall?.copyWith(
       color: theme.colorScheme.onSurfaceVariant,
     );
-    final icon = moduleDestination(module)?.icon ?? StubeIcon.fallback;
+    final destination = moduleDestination(module);
+    final icon = destination?.icon ?? StubeIcon.fallback;
     final url = moduleAppUrl(serverOrigin, module.id);
+    final shortcut =
+        theme.platform == TargetPlatform.iOS &&
+            module.enabled &&
+            destination != null &&
+            url != null
+        ? PrivateLink.shortcut(url)
+        : null;
     return Padding(
       padding: EdgeInsets.symmetric(
         horizontal: tokens.space4,
@@ -247,7 +256,7 @@ class ModuleBrowserRow extends StatelessWidget {
             children: [
               if (openInHub != null &&
                   mode != ModuleHostMode.browser &&
-                  moduleDestination(module) != null)
+                  destination != null)
                 TextButton(
                   onPressed: openInHub,
                   child: Semantics(
@@ -262,6 +271,11 @@ class ModuleBrowserRow extends StatelessWidget {
                   appName: nameOf(module),
                 ),
               if (url != null) shareAction(url),
+              if (shortcut != null)
+                CopyAddressButton.shortcut(
+                  address: shortcut,
+                  appName: nameOf(module),
+                ),
               ModuleBrowserAction(
                 module: module,
                 serverOrigin: serverOrigin,

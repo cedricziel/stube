@@ -3,9 +3,12 @@ import 'dart:async';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:general/modules_index.dart';
+import 'package:general/private_link.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:stube_core/stube_core.dart';
 import 'package:stube_ui/stube_ui.dart';
+
+import 'support/fixture.dart' show platform;
 
 final _origin = Uri.parse('https://home.example.org');
 
@@ -199,6 +202,77 @@ void main() {
     expect(error, findsNothing);
     expect(clipboard, isEmpty);
     expect(find.byType(SnackBar), findsNothing);
+  });
+
+  testWidgets('copy_shortcut_retries_and_round_trips', (tester) async {
+    platform(TargetPlatform.iOS);
+    final calls = <MethodCall>[];
+    final messenger = tester.binding.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+      if (call.method.startsWith('Clipboard.')) {
+        calls.add(call);
+        if (calls.length == 1) throw PlatformException(code: 'denied');
+      }
+      return null;
+    });
+    addTearDown(
+      () => messenger.setMockMethodCallHandler(SystemChannels.platform, null),
+    );
+    await _pump(
+      tester,
+      origin: Uri.parse(
+        'https://user:pass@home.example.org:8443/path?q=secret#fragment',
+      ),
+      modules: [_module('photos', name: 'Photos')],
+      launch: (_) async => fail('Copy must not open the browser'),
+      textScale: 2,
+    );
+    expect(calls, isEmpty);
+    final copy = find.text('Copy shortcut link');
+    await tester.tap(copy);
+    await tester.pumpAndSettle();
+    expect(find.text("Couldn't copy the shortcut link."), findsOneWidget);
+    await tester.pump(const Duration(seconds: 10));
+    await tester.pumpAndSettle();
+    await tester.tap(copy);
+    await tester.pumpAndSettle();
+    expect(find.text('Shortcut link copied'), findsOneWidget);
+    expect(calls, hasLength(2));
+    for (final call in calls) {
+      expect(call.method, 'Clipboard.setData');
+      expect(
+        PrivateLink.webUrlFromSystem(
+          (call.arguments as Map<Object?, Object?>)['text'] as String,
+        ),
+        'https://home.example.org:8443/app/photos',
+      );
+    }
+  });
+
+  testWidgets('shortcut_requires_an_eligible_tab', (tester) async {
+    platform(TargetPlatform.iOS);
+    await _pump(
+      tester,
+      modules: [
+        _module('photos', name: 'Photos', enabled: false),
+        _module('notes', nav: false),
+        _module('../files', name: 'Invalid'),
+      ],
+    );
+    expect(find.text('Copy shortcut link'), findsNothing);
+    await _pump(
+      tester,
+      modules: [_module('photos', name: 'Photos')],
+      origin: Uri.parse('https://${'a' * 2048}.example.org'),
+    );
+    expect(find.text('Copy shortcut link'), findsNothing);
+  });
+
+  testWidgets('android_keeps_the_web_address_only', (tester) async {
+    platform(TargetPlatform.android);
+    await _pump(tester, modules: [_module('photos', name: 'Photos')]);
+    expect(find.byTooltip('Copy Photos address'), findsOneWidget);
+    expect(find.text('Copy shortcut link'), findsNothing);
   });
 
   testWidgets('copy_module_address_retries_only_the_displayed_link', (
