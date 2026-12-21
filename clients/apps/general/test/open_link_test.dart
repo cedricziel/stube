@@ -248,6 +248,10 @@ void main() {
     ]) {
       await paste(tester, link);
       expect(copy, findsNothing);
+      for (final kind in ['file', 'folder']) {
+        expect(find.byTooltip('Share Files $kind address'), findsNothing);
+        expect(find.byTooltip('Copy Files $kind address'), findsNothing);
+      }
     }
     expect(server.resolves, isEmpty);
     server.objects[homeId]!.clear();
@@ -255,6 +259,8 @@ void main() {
     await submit(tester);
     expect(onLinkScreen(), isTrue);
     expect(copy, findsNothing);
+    expect(find.byTooltip('Share Files file address'), findsNothing);
+    expect(find.byTooltip('Copy Files file address'), findsNothing);
   });
 
   testWidgets('app_address_returns_to_the_running_tab', (tester) async {
@@ -1156,6 +1162,57 @@ void main() {
       await tester.tap(find.widgetWithText(FilledButton, 'Review shortcut'));
       await idle(tester);
     }
+
+    testWidgets('share_reviewed_files_address_without_opening', (tester) async {
+      await startReview(tester);
+      final reads = server.manifestReads.length;
+      const channel = MethodChannel('dev.fluttercommunity.plus/share');
+      final messenger = tester.binding.defaultBinaryMessenger;
+      final shared = <String>[];
+      final copies = <String>[];
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        shared.add((call.arguments as Map)['text'] as String);
+        if (shared.length == 1) throw PlatformException(code: 'denied');
+        return '';
+      });
+      messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+        if (call.method == 'Clipboard.setData') {
+          copies.add((call.arguments as Map)['text'] as String);
+        }
+        return null;
+      });
+      addTearDown(() {
+        messenger.setMockMethodCallHandler(channel, null);
+        messenger.setMockMethodCallHandler(SystemChannels.platform, null);
+      });
+      final share = find.byTooltip('Share Files folder address');
+      final copy = find.byTooltip('Copy Files folder address');
+      await paste(tester, wrap(folderLink.replaceAll('stube:', 'stube%3A')));
+      expect(share, findsNothing);
+      expect(copy, findsNothing);
+      await inspect(tester);
+      expect(shared, isEmpty);
+      expect(copies, isEmpty);
+      await tester.tap(copy);
+      await tester.pump();
+      expect(copies, [folderLink]);
+      await tester.tap(share);
+      await tester.pump();
+      final error = find.text("Couldn't open the share sheet. Try again.");
+      expect(error, findsOneWidget);
+      await tester.tap(share);
+      await tester.pump();
+      expect(error, findsNothing);
+      expect(shared, [folderLink, folderLink]);
+      await paste(tester, fileLink);
+      await tester.tap(find.byTooltip('Share Files file address'));
+      await tester.pump();
+      expect(shared.last, fileLink);
+      expect(server.manifestReads, hasLength(reads));
+      expect(server.resolves, isEmpty);
+      expect(launched, isEmpty);
+      expect(onLinkScreen(), isTrue);
+    });
 
     testWidgets('review_pasted_shortcut_before_lookup', (tester) async {
       await startReview(tester);
