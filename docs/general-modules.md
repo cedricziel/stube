@@ -12,7 +12,7 @@ In **Settings**, tap **Share server address** beside the address under your name
 
 ## Return to a saved server
 
-On the sign-in screen, tap **Use a different address** and then **Saved servers**. Choose an address to fill the field. You can edit it before tapping **Connect**. To use the address in another app, tap the copy icon beside it. Hub keeps whatever you typed in the field. Neither action contacts the server.
+On the sign-in screen, tap **Use a different address** and then **Saved servers**. If you have three or more saved servers, type part of the address in **Filter servers** to narrow the list. Choose an address to fill the field. You can edit it before tapping **Connect**. To use the address in another app, tap the copy icon beside it. Hub keeps whatever you typed in the field. Neither action contacts the server.
 
 ## Use Files in Hub
 

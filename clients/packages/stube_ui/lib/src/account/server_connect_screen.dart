@@ -6,7 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:stube_core/stube_core.dart';
 
 import '../layout/stube_action_page.dart';
-import '../layout/stube_scaffold.dart' show StubeSheet;
+import '../layout/stube_choice_sheet.dart';
 import '../layout/touch_target.dart';
 import '../states/stube_message_block.dart';
 import '../theme/tokens.dart';
@@ -199,38 +199,30 @@ class _ServerConnectScreenState extends State<ServerConnectScreen> {
       for (final server in widget.registry.servers)
         canonicalOrigin(server.origin).toString(),
     ];
-    final choice = await showModalBottomSheet<({String address, bool copy})>(
-      context: context,
-      showDragHandle: true,
-      builder: (context) => StubeSheet(
-        title: 'Saved servers',
-        children: [
-          Flexible(
-            child: ListView(
-              shrinkWrap: true,
-              children: [
-                for (final origin in origins)
-                  ListTile(
-                    title: Text(origin),
-                    onTap: () =>
+    final choice =
+        await showStubeChoiceSheet<String, ({String address, bool copy})>(
+          context: context,
+          title: 'Saved servers',
+          choices: origins,
+          labelOf: (origin) => origin,
+          filterLabel: 'Filter servers',
+          clearTooltip: 'Clear server filter',
+          emptyMessage: 'No matching servers',
+          row: (context, origin) => ListTile(
+            title: Text(origin),
+            onTap: () =>
+                Navigator.of(context).pop((address: origin, copy: false)),
+            trailing: widget.onCopySavedServer == null
+                ? null
+                : IconButton(
+                    tooltip: 'Copy $origin',
+                    icon: const Icon(Icons.copy),
+                    onPressed: () =>
                         Navigator.of(context)
-                            .pop((address: origin, copy: false)),
-                    trailing: widget.onCopySavedServer == null
-                        ? null
-                        : IconButton(
-                            tooltip: 'Copy $origin',
-                            icon: const Icon(Icons.copy),
-                            onPressed: () =>
-                                Navigator.of(context)
-                                    .pop((address: origin, copy: true)),
-                          ),
+                            .pop((address: origin, copy: true)),
                   ),
-              ],
-            ),
           ),
-        ],
-      ),
-    );
+        );
     if (!mounted || choice == null || _busy) return;
     final address = choice.address;
     if (choice.copy) {

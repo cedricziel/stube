@@ -3,6 +3,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:general/main.dart';
 import 'package:jose_plus/jose.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:stube_ui/stube_ui.dart' show StubeFilterField;
 
 import 'support/cookie_store.dart';
 import 'support/fixture.dart';
@@ -51,6 +52,74 @@ void main() {
     await tester.tap(find.text('Use a different address'));
     await tester.pumpAndSettle();
   }
+
+  Future<void> openSavedList(WidgetTester tester) async {
+    await connect(tester);
+    for (final host in ['work.example.org', 'lake.example.org']) {
+      await changeAddress(tester);
+      await tester.enterText(find.byType(TextField), host);
+      await tester.pump();
+      await tester.tap(find.text('Connect'));
+      await settle(
+        tester,
+        done: () => find.text('Sign in').evaluate().isNotEmpty,
+      );
+    }
+    await changeAddress(tester);
+    await tester.enterText(find.byType(TextField), 'draft.example.org');
+    await tester.tap(find.text('Saved servers'));
+    await tester.pumpAndSettle();
+  }
+
+  final filter = find.descendant(
+    of: find.byType(StubeFilterField),
+    matching: find.byType(TextField),
+  );
+
+  testWidgets('filter_saved_servers_before_connect', (tester) async {
+    await openSavedList(tester);
+    final requests = server.paths.length;
+    await tester.enterText(filter, '  WoRK ');
+    await tester.pumpAndSettle();
+    expect(find.text(home), findsNothing);
+    expect(find.byTooltip('Copy $home'), findsNothing);
+    const work = 'https://work.example.org';
+    expect(find.byTooltip('Copy $work'), findsOneWidget);
+    await tester.tap(find.text(work));
+    await tester.pumpAndSettle();
+    expect(
+      tester.widget<TextField>(find.byType(TextField)).controller!.text,
+      work,
+    );
+    expect(server.paths, hasLength(requests));
+    expect(browser.opened, isEmpty);
+  });
+
+  testWidgets('dismiss_filtered_servers_preserves_draft', (tester) async {
+    await openSavedList(tester);
+    await tester.enterText(filter, 'unknown');
+    await tester.pumpAndSettle();
+    expect(find.text('No matching servers'), findsOneWidget);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    expect(find.text(home), findsOneWidget);
+    await tester.enterText(filter, 'lake');
+    await tester.pump();
+    await tester.tap(find.byTooltip('Clear server filter'));
+    await tester.pumpAndSettle();
+    expect(find.text(home), findsOneWidget);
+    await tester.enterText(filter, 'lake');
+    await tester.pump();
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(
+      tester.widget<TextField>(find.byType(TextField)).controller!.text,
+      'draft.example.org',
+    );
+    await tester.tap(find.text('Saved servers'));
+    await tester.pumpAndSettle();
+    expect(find.text(home), findsOneWidget);
+  });
 
   testWidgets('saved_server_waits_for_connect', (tester) async {
     await connect(tester);

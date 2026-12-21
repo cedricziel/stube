@@ -65,6 +65,12 @@ The General app SHALL ask for sign-in with its own claimed callback `/oauth/app-
 - **THEN** Hub lists only saved server origins and choosing one fills the editable field without contacting a server or starting sign-in
 - **AND** dismissing the list preserves the draft, Connect follows the usual address checks and the list is unavailable when no server is saved
 
+#### Scenario: Find a saved address
+
+- **WHEN** a person has at least three saved servers and types in the saved server filter
+- **THEN** Hub SHALL match the trimmed text against canonical origins without regard to case or contacting a server, and indicate when nothing matches
+- **AND** Clear or Escape SHALL restore all choices, dismissal SHALL discard the filter without changing the address draft, and selecting a result SHALL still require Connect
+
 #### Scenario: Copy a saved address before sign-in
 
 - **WHEN** a person chooses Copy beside a saved server
