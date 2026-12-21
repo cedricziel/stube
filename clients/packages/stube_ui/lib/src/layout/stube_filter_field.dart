@@ -10,6 +10,7 @@ class StubeFilterField extends StatelessWidget {
     required this.clearTooltip,
     required this.onChanged,
     this.enabled = true,
+    this.onSubmitted,
     super.key,
   });
 
@@ -24,6 +25,9 @@ class StubeFilterField extends StatelessWidget {
 
   /// Called after typing or clearing.
   final VoidCallback onChanged;
+
+  /// Optional Go action for the current filter result.
+  final ValueChanged<String>? onSubmitted;
 
   /// Whether edits are available.
   final bool enabled;
@@ -56,6 +60,8 @@ class StubeFilterField extends StatelessWidget {
     child: TextField(
       controller: controller,
       enabled: enabled,
+      textInputAction: onSubmitted == null ? null : TextInputAction.go,
+      onSubmitted: onSubmitted,
       autocorrect: false,
       enableSuggestions: false,
       onChanged: (_) => onChanged(),

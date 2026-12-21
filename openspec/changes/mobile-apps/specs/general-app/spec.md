@@ -253,6 +253,12 @@ Settings SHALL contain a "Modules" screen listing every enabled module with its 
 - **AND** refreshed results SHALL exclude disabled or removed apps and explain when nothing matches
 - **AND** Clear or Escape in the field or on a result action SHALL restore the current enabled list without opening an app. A focused result action SHALL retain focus when still available.
 
+#### Scenario: Return to the only matching Hub tab from the keyboard
+
+- **WHEN** a person submits a nonblank module filter and the only matching row offers Open in Hub
+- **THEN** Hub SHALL select that tab just as the row action does, preserving its position
+- **AND** an empty, ambiguous, missing, browser-only or stale result SHALL open nothing. Submitting the filter SHALL never launch a browser.
+
 #### Scenario: Copy an app address
 
 - **WHEN** a person chooses the copy button for an enabled app in Settings → Modules
