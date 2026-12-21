@@ -38,7 +38,7 @@ final class ShareIdentity {
 /// change it.
 final class ShareAccount {
   /// The account [identity], shown as [label] on the server named [serverName], in the
-  /// household named [householdName].
+  /// household named [householdName] (or in the current household, when none has a name).
   const ShareAccount({
     required this.identity,
     required this.label,
@@ -55,8 +55,9 @@ final class ShareAccount {
   /// The server's name.
   final String serverName;
 
-  /// The household's name.
-  final String householdName;
+  /// The household's name; null when the app has none to show (the sheet then says "Current
+  /// household"; the household is the session's own either way).
+  final String? householdName;
 }
 
 /// One staged item of the share and how much of it is copied.
@@ -402,7 +403,11 @@ class _ShareConfirmationSheetState extends State<ShareConfirmationSheet> {
           ListTile(
             key: ValueKey(a.identity),
             title: Text(a.label),
-            subtitle: Text('${a.serverName} · Household ${a.householdName}'),
+            subtitle: Text(
+              a.householdName == null
+                  ? '${a.serverName} · Current household'
+                  : '${a.serverName} · Household ${a.householdName}',
+            ),
             selected: widget.accounts.length > 1 && a.identity == selected,
             onTap: a.identity == selected
                 ? null

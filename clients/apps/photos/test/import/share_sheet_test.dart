@@ -149,10 +149,29 @@ void main() {
       expect(find.text('Anna'), findsOneWidget);
       expect(find.textContaining('photos.example'), findsOneWidget);
       expect(find.textContaining('Home'), findsOneWidget);
+      expect(find.text('photos.example · Household Home'), findsOneWidget);
       final named = tester.getBottomLeft(find.text('Anna')).dy;
       expect(named, lessThan(tester.getTopLeft(confirm).dy));
       expect(find.byType(StubeSheet), findsOneWidget);
       expect(find.byType(StubeProgressRow), findsNWidgets(3));
+    });
+
+    testWidgets('sheet_without_a_household_name_says_current_household', (
+      tester,
+    ) async {
+      const unnamed = ShareAccount(
+        identity: ShareIdentity(
+          scope: AccountScope(server: 'https://s1.example', account: 'anna'),
+          household: 'h1',
+        ),
+        label: 'Anna',
+        serverName: 'photos.example',
+        householdName: null,
+      );
+      await show(tester, sheet(accounts: const [unnamed]));
+
+      expect(find.text('photos.example · Current household'), findsOneWidget);
+      expect(find.textContaining('Household Current'), findsNothing);
     });
 
     testWidgets('second_account_selects_its_own_album_list', (tester) async {

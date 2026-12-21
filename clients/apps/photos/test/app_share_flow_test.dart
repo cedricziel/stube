@@ -1,0 +1,928 @@
+// The share intake wired into the real app (photos-share-import 4.2 and 4.3): a synthetic
+// payload through a fake platform channel, over the real AppRoot, its real routes, the real
+// gate, staging, confirmation route, queue file and engine, against a fake server. No real
+// transfer, no device, no network; the shipped app is not armed (no bridge is given).
+
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:drift/drift.dart' show driftRuntimeOptions;
+import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:material_ui/material_ui.dart';
+import 'package:photos/backup/backup_enrollment.dart';
+import 'package:photos/backup/backup_policy.dart';
+import 'package:photos/import/import_composition.dart' show ImportSessionStamp;
+import 'package:photos/import/import_progress_row.dart';
+import 'package:photos/import/import_queue.dart';
+import 'package:photos/import/import_queue_file.dart';
+import 'package:photos/import/import_queue_screen.dart';
+import 'package:photos/import/share_flow.dart' show shareFailureWords;
+import 'package:photos/import/share_import_setup.dart';
+import 'package:photos/import/share_intake.dart';
+import 'package:photos/import/staging_area.dart' show StagingBounds;
+import 'package:photos/main.dart';
+import 'package:photos/photos_library_navigation.dart';
+import 'package:stube_core/stube_core.dart';
+
+import 'import/composition_support.dart' show CompositionWire, Req;
+import 'import/share_intake_support.dart' show FakeBridge;
+import 'support/app_fixture.dart';
+
+const _secondServer = 'https://second.example.org';
+
+// The household of the fixture accounts' tokens.
+const _household = 'stube:identity:household:h1';
+
+// Only the server's API is answered: the app's own discovery and sign-in traffic is not.
+final class _Net extends http.BaseClient {
+  _Net(this.wire);
+
+  final http.Client wire;
+
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) {
+    if (request.url.path.startsWith('/api/')) return wire.send(request);
+    return Future.value(http.StreamedResponse(const Stream.empty(), 404));
+  }
+}
+
+class _Sessions extends AccountSessions {
+  _Sessions(Directory base, SecretStore secrets, this.sessions)
+    : super(
+        base: base,
+        secrets: secrets,
+        hooks: const AccountSignOutHooks.none(),
+      );
+
+  final List<AccountSession> sessions;
+
+  /// While set, the restore of the accounts waits for it (a cold start that is still opening).
+  Completer<void>? restoreGate;
+
+  @override
+  Future<RestoreResult> restore(List<Server> servers) async {
+    await restoreGate?.future;
+    return RestoreResult(sessions: sessions);
+  }
+
+  @override
+  Future<RestoreResult> restoreAccount(
+    String accountKey,
+    List<Server> servers,
+  ) async => RestoreResult(
+    sessions: [
+      for (final s in sessions)
+        if (s.record.accountKey == accountKey) s,
+    ],
+  );
+}
+
+const _wifi = DeviceConditions(network: NetworkState(link: NetworkLink.wifi));
+
+void main() {
+  driftRuntimeOptions.dontWarnAboutMultipleDatabases = true;
+
+  late Phone phone;
+  late AccountSession alex;
+  late AccountSession bea;
+  late FakeBridge bridge;
+  late CompositionWire wire;
+  late List<ImportQueue> queues;
+  var photosOn = true;
+  var conditions = _wifi;
+  var freeSpace = 1 << 40;
+  var generation = 1;
+  var injectedHousehold = _household;
+  var bindingGone = false;
+  var stampThrowsOnce = false;
+  var noAccounts = false;
+  Completer<void>? restoreGate;
+  Completer<void>? holdOpen;
+  var opening = false;
+
+  AccountDirectories dirs() => AccountDirectories(phone.accounts);
+
+  Directory durableOf(AccountSession s) =>
+      dirs().durableFor(s.record.server, s.record.accountId);
+
+  File queueOf(AccountSession s) => importQueueFileFor(durableOf(s));
+
+  Directory stagingOf(AccountSession s) =>
+      Directory('${durableOf(s).path}/import/staging');
+
+  AccountScope scopeOf(AccountSession s) =>
+      backupScopeFor(s.record.server, s.record.accountId);
+
+  ImportSessionStamp boundStamp(AccountSession s) => ImportSessionStamp(
+    scope: scopeOf(s),
+    household: injectedHousehold,
+    tokenGeneration: generation,
+    aclEpoch: 1,
+  );
+
+  ImportSessionStamp? stampOf(AccountSession s) {
+    if (stampThrowsOnce) {
+      stampThrowsOnce = false;
+      throw StateError('the binding could not be read');
+    }
+    return bindingGone ? null : boundStamp(s);
+  }
+
+  ShareImportSetup setup({StagingBounds bounds = const StagingBounds()}) =>
+      ShareImportSetup(
+        bridge: bridge,
+        bounds: bounds,
+        photosModuleOn: (_) => photosOn,
+        conditions: () async => conditions,
+        freeSpace: (_) async => freeSpace,
+        openWriter: (executor, scope, {conditions}) async {
+          opening = true;
+          await holdOpen?.future;
+          final q = await ImportQueue.open(
+            executor,
+            scope,
+            conditions: conditions,
+          );
+          queues.add(q);
+          return q;
+        },
+        watchEvery: const Duration(milliseconds: 10),
+        stopWait: const Duration(milliseconds: 200),
+        newBatchId: () => 'b1',
+      );
+
+  Widget app({ShareImportSetup? shareImport}) => StubeApp(
+    httpClient: _Net(wire),
+    openStorage: phone.open,
+    secrets: phone.secrets,
+    createSessions: (base) =>
+        _Sessions(base, phone.secrets, noAccounts ? const [] : [alex, bea])
+          ..restoreGate = restoreGate,
+    libraryContentBuilder: (s) => ListView(
+      key: const ValueKey<String>('photos-library-scroll'),
+      children: [Text('Library for ${s.record.name}')],
+    ),
+    importStamp: stampOf,
+    shareImport: shareImport,
+  );
+
+  Future<void> mount(WidgetTester tester, {ShareImportSetup? armed}) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(app(shareImport: armed));
+    // The app going away ends what it armed; its close is real I/O that the test waits out.
+    addTearDown(() async {
+      await tester.pumpWidget(const SizedBox());
+      await elapse(tester);
+    });
+  }
+
+  Future<void> start(WidgetTester tester, {ShareImportSetup? armed}) async {
+    await mount(tester, armed: armed);
+    await settle(
+      tester,
+      done: () => find.byType(PhotosLibraryNavigation).evaluate().isNotEmpty,
+    );
+    await elapse(tester);
+  }
+
+  Future<void> arrange(WidgetTester tester) async {
+    platform(TargetPlatform.android);
+    phone = (await tester.runAsync(Phone.create))!;
+    addTearDown(phone.dispose);
+    final accounts = (await tester.runAsync(() async {
+      final second = serverAt(_secondServer, name: 'Second server');
+      final servers = [serverAt(home, name: 'Home server'), second];
+      final manager = phone.sessions();
+      await phone.accounts.create(recursive: true);
+      await FileServerStorage(File('${phone.root.path}/servers.json'))
+          .save(servers);
+      final a =
+          (await manager.adopt(servers.first, signedIn())) as SessionAdopted;
+      final b = (await manager.adopt(
+        second,
+        signedIn(
+          account: 'stube:identity:account:bea',
+          name: 'Bea',
+          refresh: 'refresh-bea',
+          sid: 'session-bea',
+        ),
+      )) as SessionAdopted;
+      phone.accountsSelectionFile.writeAsStringSync(
+        jsonEncode({
+          'account': a.session.record.accountKey,
+          'pendingServer': null,
+        }),
+      );
+      return [a.session, b.session];
+    }))!;
+    alex = accounts[0];
+    bea = accounts[1];
+  }
+
+  setUp(() {
+    bridge = FakeBridge()..active = null;
+    wire = CompositionWire();
+    queues = [];
+    photosOn = true;
+    conditions = _wifi;
+    freeSpace = 1 << 40;
+    generation = 1;
+    injectedHousehold = _household;
+    bindingGone = false;
+    stampThrowsOnce = false;
+    noAccounts = false;
+    restoreGate = null;
+    holdOpen = null;
+    opening = false;
+  });
+
+  // A share of [items] items arrives as the platform announces it.
+  void arrive(int items, {int size = 40}) {
+    bridge.items = items;
+    for (var i = 0; i < items; i++) {
+      bridge.declared[i] = size;
+    }
+    bridge.active = NativeShare(shareId: 1, itemCount: items);
+    bridge.controller.add(ShareArrived(bridge.active!));
+  }
+
+  Future<void> until(
+    WidgetTester tester,
+    bool Function() done,
+    String what, {
+    Duration timeout = const Duration(seconds: 10),
+  }) => settleOrFail(tester, done: done, what: what, timeout: timeout);
+
+  final confirm = find.byKey(const ValueKey('share-confirm'));
+  final dismiss = find.byKey(const ValueKey('share-dismiss'));
+
+  Future<void> openSheet(
+    WidgetTester tester, {
+    int items = 2,
+    Duration timeout = const Duration(seconds: 10),
+  }) async {
+    arrive(items);
+    await until(
+      tester,
+      () => confirm.evaluate().isNotEmpty,
+      'the confirmation sheet',
+      timeout: timeout,
+    );
+  }
+
+  Future<void> addAndWait(WidgetTester tester) async {
+    await tester.tap(confirm);
+    await until(
+      tester,
+      () => find.byType(ImportProgressRow).evaluate().isNotEmpty,
+      'the progress row',
+    );
+  }
+
+  // What the app sent to the server, not counting the read of the person's own albums that the
+  // open sheet makes for its album choice (a GET, authorized as the session, changes nothing).
+  Future<bool> closed(ImportQueue q) async {
+    try {
+      await q.batches();
+      return false;
+    } on Object {
+      return true;
+    }
+  }
+
+  List<Req> sent() => [
+    for (final r in wire.log)
+      if (!(r.method == 'GET' && r.path == '/api/photos/v1/albums')) r,
+  ];
+
+  group('armed', () {
+    testWidgets(
+      'a shared payload goes through intake, confirmation and the engine to a progress row',
+      (tester) async {
+        await arrange(tester);
+        await start(tester, armed: setup());
+
+        await openSheet(tester);
+
+        // The sheet is the only thing that happened: nothing was sent, no batch exists.
+        expect(find.text('IMG_0.jpg'), findsOneWidget);
+        expect(find.text('IMG_1.jpg'), findsOneWidget);
+        expect(find.text('Alex'), findsOneWidget);
+        expect(find.text('Home server · Current household'), findsOneWidget);
+        expect(sent(), isEmpty);
+        expect(bridge.log, containsAllInOrder(['markEligible', 'describe']));
+        expect(bridge.log.where((c) => c == 'copyItem'), hasLength(2));
+        expect(bridge.log.where((c) => c == 'finish'), hasLength(1));
+        expect(await tester.runAsync(() => queues.single.batches()), isEmpty);
+
+        await addAndWait(tester);
+
+        expect(find.byType(ImportQueueScreen), findsOneWidget);
+        await until(
+          tester,
+          () => wire.log.any((r) => r.path == '/api/v1/blobs/check'),
+          'the engine to reach the server',
+        );
+        await until(
+          tester,
+          () =>
+              queues.isNotEmpty &&
+              queues.single.isClosing == false &&
+              wire.where('POST', '/api/files/v1/files').isNotEmpty,
+          'the file to be linked',
+        );
+        expect(wire.log.every((r) => r.auth), isTrue);
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
+      'Cancel on the sheet deletes the staged copies and sends nothing',
+      (tester) async {
+        await arrange(tester);
+        await start(tester, armed: setup());
+        await openSheet(tester);
+        expect(stagingOf(alex).existsSync(), isTrue);
+
+        await tester.tap(dismiss);
+        await until(
+          tester,
+          () => confirm.evaluate().isEmpty,
+          'the sheet to close',
+        );
+
+        expect(sent(), isEmpty);
+        expect(find.byType(ImportQueueScreen), findsNothing);
+        expect(await tester.runAsync(() => queues.single.batches()), isEmpty);
+        final left = await tester.runAsync(
+          () async => stagingOf(alex)
+              .listSync(recursive: true)
+              .whereType<File>()
+              .where(
+                (f) =>
+                    !f.path.endsWith('/manifest') && !f.path.endsWith('/lease'),
+              )
+              .toList(),
+        );
+        expect(left, isEmpty);
+      },
+    );
+
+    testWidgets(
+      'Cancel on the live progress row stops the run and aborts the upload',
+      (tester) async {
+        await arrange(tester);
+        await start(tester, armed: setup());
+        final release = wire.upload.hold((s) => s.method == 'PATCH');
+        await openSheet(tester, items: 1);
+        await addAndWait(tester);
+        await until(
+          tester,
+          () => wire.upload.held?.isCompleted ?? false,
+          'the upload to be held on the server',
+        );
+        final cancel = find.widgetWithText(TextButton, 'Cancel');
+        expect(cancel, findsOneWidget);
+
+        await tester.tap(cancel);
+        await until(
+          tester,
+          () => wire.deletes >= 1,
+          'the abort to reach the server',
+        );
+        release();
+        await elapse(tester);
+
+        expect(wire.where('POST', '/api/files/v1/files'), isEmpty);
+        expect(
+          await tester
+              .runAsync(() => queues.single.items('b1'))
+              .then((rows) => rows!.every((r) => r.state != 'done')),
+          isTrue,
+        );
+      },
+    );
+
+    testWidgets('a module that is off stages nothing and makes nothing', (
+      tester,
+    ) async {
+      await arrange(tester);
+      photosOn = false;
+      await start(tester, armed: setup());
+      final before = phone.files();
+
+      arrive(2);
+      await elapse(tester);
+      await until(
+        tester,
+        () => bridge.log.contains('finish'),
+        'the share to be finished',
+      );
+
+      expect(bridge.log, isNot(contains('markEligible')));
+      expect(bridge.log, isNot(contains('describe')));
+      expect(bridge.log, isNot(contains('copyItem')));
+      expect(bridge.providerCalls, 0);
+      expect(wire.log, isEmpty);
+      expect(confirm, findsNothing);
+      expect(queues, isEmpty);
+      expect(queueOf(alex).existsSync(), isFalse);
+      expect(phone.files(), before);
+    });
+
+    testWidgets('a share held at start is taken once the account shows', (
+      tester,
+    ) async {
+      await arrange(tester);
+      bridge.items = 1;
+      bridge.declared[0] = 40;
+      bridge.active = const NativeShare(shareId: 1, itemCount: 1);
+
+      await start(tester, armed: setup());
+      await until(
+        tester,
+        () => confirm.evaluate().isNotEmpty,
+        'the sheet for the share held at start',
+      );
+
+      expect(find.text('IMG_0.jpg'), findsOneWidget);
+      expect(sent(), isEmpty);
+    });
+
+    testWidgets('a share over the item cap is cut at the cap', (tester) async {
+      await arrange(tester);
+      await start(
+        tester,
+        armed: setup(bounds: const StagingBounds(maxItems: 3)),
+      );
+
+      await openSheet(tester, items: 5);
+
+      expect(bridge.copies, hasLength(3));
+      expect(find.text('IMG_2.jpg'), findsOneWidget);
+      expect(find.text('IMG_3.jpg'), findsNothing);
+      expect(sent(), isEmpty);
+    });
+
+    testWidgets('a share over the byte budget stages what fits and no more', (
+      tester,
+    ) async {
+      await arrange(tester);
+      await start(
+        tester,
+        armed: setup(bounds: const StagingBounds(maxBytes: 100)),
+      );
+
+      await openSheet(tester, items: 3);
+
+      expect(find.text('IMG_0.jpg'), findsOneWidget);
+      expect(find.text('IMG_1.jpg'), findsOneWidget);
+      expect(find.text('IMG_2.jpg'), findsNothing);
+      expect(sent(), isEmpty);
+    });
+
+    testWidgets('a phone without room stages nothing and shows no sheet', (
+      tester,
+    ) async {
+      await arrange(tester);
+      freeSpace = 0;
+      await start(tester, armed: setup());
+
+      arrive(2);
+      await until(
+        tester,
+        () => bridge.log.contains('finish'),
+        'the share to end',
+      );
+      await elapse(tester);
+
+      expect(confirm, findsNothing);
+      expect(sent(), isEmpty);
+    });
+  });
+
+  group('isolation', () {
+    testWidgets(
+      'a binding that goes (sign-out, revoked token) under an open sheet dismisses it and sends nothing',
+      (tester) async {
+        await arrange(tester);
+        await start(tester, armed: setup());
+        await openSheet(tester);
+
+        bindingGone = true;
+        tester.binding.handleAppLifecycleStateChanged(
+          AppLifecycleState.resumed,
+        );
+        await until(
+          tester,
+          () => confirm.evaluate().isEmpty,
+          'the sheet to close',
+        );
+        await elapse(tester);
+
+        expect(sent(), isEmpty);
+        expect(find.byType(ImportQueueScreen), findsNothing);
+        expect(queueOf(bea).existsSync(), isFalse);
+        expect(stagingOf(bea).existsSync(), isFalse);
+      },
+    );
+
+    testWidgets('a household that moves under an open sheet ends it', (
+      tester,
+    ) async {
+      await arrange(tester);
+      await start(tester, armed: setup());
+      await openSheet(tester);
+
+      injectedHousehold = 'stube:identity:household:h2';
+      generation++;
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await until(
+        tester,
+        () => confirm.evaluate().isEmpty,
+        'the sheet to close',
+      );
+
+      expect(sent(), isEmpty);
+    });
+
+    testWidgets(
+      'a share that arrives while the other account shows is taken for that account only',
+      (tester) async {
+        await arrange(tester);
+        await start(tester, armed: setup());
+        await tester.tap(find.byTooltip('Account'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Bea on $_secondServer'));
+        await until(
+          tester,
+          () => find.text('Library for Bea').evaluate().isNotEmpty,
+          'the other account to show',
+        );
+        await elapse(tester);
+
+        await openSheet(tester, items: 1);
+
+        expect(queueOf(alex).existsSync(), isFalse);
+        expect(stagingOf(alex).existsSync(), isFalse);
+        expect(queueOf(bea).existsSync(), isTrue);
+        expect(queues.single.scope, scopeOf(bea));
+      },
+    );
+  });
+
+  group('a late answer is never taken for another session', () {
+    Future<void> switchToBea(WidgetTester tester) async {
+      await tester.tap(find.byTooltip('Account'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Bea on $_secondServer'));
+      await until(
+        tester,
+        () => find.text('Library for Bea').evaluate().isNotEmpty,
+        'the other account to show',
+      );
+      await elapse(tester);
+    }
+
+    void expectUntouched(WidgetTester tester) {
+      expect(bridge.log, isNot(contains('markEligible')));
+      expect(bridge.log, isNot(contains('describe')));
+      expect(bridge.log, isNot(contains('copyItem')));
+      expect(bridge.providerCalls, 0);
+      expect(confirm, findsNothing);
+      expect(find.byType(ImportQueueScreen), findsNothing);
+      expect(wire.log, isEmpty);
+      expect(queueOf(alex).existsSync(), isFalse);
+      expect(queueOf(bea).existsSync(), isFalse);
+      expect(stagingOf(alex).existsSync(), isFalse);
+      expect(stagingOf(bea).existsSync(), isFalse);
+      expect(bridge.log.where((c) => c == 'finish'), hasLength(1));
+    }
+
+    testWidgets(
+      'a held activeShare answered after an account switch stages nothing for either account',
+      (tester) async {
+        await arrange(tester);
+        await start(tester, armed: setup());
+        final release = Completer<void>();
+        bridge
+          ..items = 2
+          ..active = const NativeShare(shareId: 1, itemCount: 2)
+          ..onActiveShare = () => release.future;
+        final asked = bridge.log.where((c) => c == 'activeShare').length;
+        bridge.controller.add(ShareArrived(bridge.active!));
+        await until(
+          tester,
+          () => bridge.log.where((c) => c == 'activeShare').length > asked,
+          'activeShare to be asked',
+        );
+
+        await switchToBea(tester);
+        release.complete();
+        await elapse(tester);
+
+        expectUntouched(tester);
+      },
+    );
+
+    testWidgets(
+      'a held activeShare answered after the binding is gone stages nothing',
+      (tester) async {
+        await arrange(tester);
+        await start(tester, armed: setup());
+        final release = Completer<void>();
+        bridge
+          ..items = 2
+          ..active = const NativeShare(shareId: 1, itemCount: 2)
+          ..onActiveShare = () => release.future;
+        final asked = bridge.log.where((c) => c == 'activeShare').length;
+        bridge.controller.add(ShareArrived(bridge.active!));
+        await until(
+          tester,
+          () => bridge.log.where((c) => c == 'activeShare').length > asked,
+          'activeShare to be asked',
+        );
+
+        bindingGone = true;
+        release.complete();
+        await elapse(tester);
+
+        expectUntouched(tester);
+      },
+    );
+
+    testWidgets(
+      'a household that moves while the import opens discards the share',
+      (tester) async {
+        await arrange(tester);
+        await start(tester, armed: setup());
+        holdOpen = Completer<void>();
+        bridge
+          ..items = 2
+          ..active = const NativeShare(shareId: 1, itemCount: 2);
+        bridge.controller.add(ShareArrived(bridge.active!));
+        await until(tester, () => opening, 'the import to start opening');
+
+        injectedHousehold = 'stube:identity:household:h2';
+        generation++;
+        holdOpen!.complete();
+        await elapse(tester);
+
+        expect(bridge.log, isNot(contains('markEligible')));
+        expect(bridge.log, isNot(contains('describe')));
+        expect(bridge.providerCalls, 0);
+        expect(confirm, findsNothing);
+        expect(wire.log, isEmpty);
+        expect(bridge.log.where((c) => c == 'finish'), hasLength(1));
+        expect(await tester.runAsync(() => closed(queues.single)), isTrue);
+      },
+    );
+
+    testWidgets(
+      'a binding that moves right after staging is retired without a sheet or a send',
+      (tester) async {
+        await arrange(tester);
+        await start(tester, armed: setup());
+        bridge.onFinish = () async {
+          injectedHousehold = 'stube:identity:household:h2';
+          generation++;
+        };
+
+        arrive(2);
+        await until(
+          tester,
+          () => bridge.log.contains('finish'),
+          'staging to end',
+        );
+        await elapse(tester);
+
+        expect(confirm, findsNothing);
+        expect(find.byType(ImportQueueScreen), findsNothing);
+        expect(sent(), isEmpty);
+        expect(bridge.log.where((c) => c == 'finish'), hasLength(1));
+        expect(await tester.runAsync(() => closed(queues.single)), isTrue);
+      },
+    );
+
+    testWidgets(
+      'a failure after the share was delegated to staging ends it once and says nothing was sent only before Add',
+      (tester) async {
+        await arrange(tester);
+        await start(tester, armed: setup());
+        bridge.onFinish = () async => stampThrowsOnce = true;
+
+        arrive(2);
+        await until(
+          tester,
+          () => find
+              .text(shareFailureWords(confirmed: false))
+              .evaluate()
+              .isNotEmpty,
+          'the failure to be told',
+        );
+
+        expect(bridge.log.where((c) => c == 'finish'), hasLength(1));
+        expect(find.text(shareFailureWords(confirmed: true)), findsNothing);
+        expect(confirm, findsNothing);
+        expect(sent(), isEmpty);
+      },
+    );
+
+    testWidgets(
+      'staging in flight when the account switches is retired and never shown or sent',
+      (tester) async {
+        await arrange(tester);
+        await start(tester, armed: setup());
+        final inCopy = Completer<void>();
+        final release = Completer<void>();
+        bridge.onCopy = (index, directory, name) async {
+          if (!inCopy.isCompleted) inCopy.complete();
+          await release.future;
+          return null;
+        };
+        arrive(2);
+        await until(tester, () => inCopy.isCompleted, 'staging to be copying');
+
+        await switchToBea(tester);
+        release.complete();
+        await elapse(tester);
+
+        expect(confirm, findsNothing);
+        expect(find.byType(ImportQueueScreen), findsNothing);
+        expect(sent(), isEmpty);
+        expect(queueOf(bea).existsSync(), isFalse);
+        expect(stagingOf(bea).existsSync(), isFalse);
+        expect(bridge.log.where((c) => c == 'finish'), hasLength(1));
+      },
+    );
+  });
+
+  group('a cold start', () {
+    int asks() => bridge.log.where((c) => c == 'activeShare').length;
+    int marks() => bridge.log.where((c) => c == 'markEligible').length;
+
+    testWidgets(
+      'does not take a held share before the accounts are restored, and takes it once for the account that shows',
+      (tester) async {
+        await arrange(tester);
+        bridge
+          ..items = 2
+          ..active = const NativeShare(shareId: 1, itemCount: 2);
+        restoreGate = Completer<void>();
+        await mount(tester, armed: setup());
+        bridge.controller.add(ShareArrived(bridge.active!));
+        await elapse(tester);
+
+        expect(asks(), 0);
+        expect(bridge.log, isNot(contains('finish')));
+        expect(bridge.active, isNotNull);
+        expect(queueOf(alex).existsSync(), isFalse);
+
+        restoreGate!.complete();
+        await until(
+          tester,
+          () => confirm.evaluate().isNotEmpty,
+          'the sheet once the account shows',
+        );
+        bridge.controller.add(
+          ShareArrived(
+            bridge.active ?? const NativeShare(shareId: 1, itemCount: 2),
+          ),
+        );
+        await elapse(tester);
+
+        expect(marks(), 1);
+        expect(bridge.log.where((c) => c == 'finish'), hasLength(1));
+        expect(queues.single.scope, scopeOf(alex));
+        expect(queueOf(bea).existsSync(), isFalse);
+      },
+    );
+
+    testWidgets('leaves the share held when the restore ends with no account', (
+      tester,
+    ) async {
+      await arrange(tester);
+      noAccounts = true;
+      bridge
+        ..items = 2
+        ..active = const NativeShare(shareId: 1, itemCount: 2);
+      await mount(tester, armed: setup());
+      await elapse(tester);
+      await elapse(tester);
+      bridge.controller.add(ShareArrived(bridge.active!));
+      await elapse(tester);
+
+      expect(asks(), 0);
+      expect(bridge.log, isEmpty);
+      expect(bridge.active, isNotNull);
+      expect(wire.log, isEmpty);
+      expect(queueOf(alex).existsSync(), isFalse);
+      expect(queueOf(bea).existsSync(), isFalse);
+      expect(queues, isEmpty);
+    });
+  });
+
+  group('failures', () {
+    testWidgets(
+      'a platform that fails while staging ends the share once and says so',
+      (tester) async {
+        await arrange(tester);
+        await start(tester, armed: setup());
+        bridge.onMarkEligible = () async => throw StateError('platform');
+
+        arrive(2);
+        await until(
+          tester,
+          () => bridge.log.contains('finish'),
+          'the share to be ended',
+        );
+        await elapse(tester);
+
+        expect(bridge.log.where((c) => c == 'finish'), hasLength(1));
+        expect(confirm, findsNothing);
+        expect(sent(), isEmpty);
+      },
+    );
+
+    testWidgets(
+      'an import that cannot open ends the share once, before Add, and promises only that nothing was sent',
+      (tester) async {
+        await arrange(tester);
+        final broken = ShareImportSetup(
+          bridge: bridge,
+          photosModuleOn: (_) => true,
+          conditions: () async => _wifi,
+          freeSpace: (_) async => freeSpace,
+          openWriter: (executor, scope, {conditions}) async =>
+              throw StateError('disk'),
+          watchEvery: const Duration(milliseconds: 10),
+        );
+        await start(tester, armed: broken);
+
+        arrive(2);
+        await until(
+          tester,
+          () => find
+              .text(shareFailureWords(confirmed: false))
+              .evaluate()
+              .isNotEmpty,
+          'the failure to be told',
+        );
+
+        expect(bridge.log.where((c) => c == 'finish'), hasLength(1));
+        expect(bridge.providerCalls, 0);
+        expect(sent(), isEmpty);
+      },
+    );
+
+    test('the words after Add promise nothing about what was sent', () {
+      expect(shareFailureWords(confirmed: false), contains('Nothing was sent'));
+      expect(
+        shareFailureWords(confirmed: true),
+        isNot(contains('Nothing was sent')),
+      );
+      expect(shareFailureWords(confirmed: true), contains('Imports'));
+    });
+
+    testWidgets(
+      'the app going away under a run that is waiting on the server ends without hanging',
+      (tester) async {
+        await arrange(tester);
+        await start(tester, armed: setup());
+        final release = wire.upload.hold((s) => s.method == 'PATCH');
+        await openSheet(tester, items: 1);
+        await addAndWait(tester);
+        await until(
+          tester,
+          () => wire.upload.held?.isCompleted ?? false,
+          'the upload to be held on the server',
+        );
+
+        final requests = wire.log.length;
+        await tester.pumpWidget(const SizedBox());
+        await elapse(tester);
+
+        // The upload request is still held on the server: the end of the session waited only the
+        // bound for the run and closed the queue anyway.
+        var isClosed = false;
+        for (var i = 0; i < 80 && !isClosed; i++) {
+          await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 25)),
+          );
+          await tester.pump(const Duration(milliseconds: 50));
+          isClosed = (await tester.runAsync(() => closed(queues.single)))!;
+        }
+        expect(isClosed, isTrue);
+        release();
+        await elapse(tester);
+        expect(wire.log.length, requests);
+        expect(wire.where('POST', '/api/files/v1/files'), isEmpty);
+        expect(tester.takeException(), isNull);
+      },
+    );
+  });
+}
