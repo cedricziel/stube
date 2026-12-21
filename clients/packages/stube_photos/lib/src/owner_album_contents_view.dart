@@ -524,11 +524,9 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
     final index = _assets.indexWhere((item) => item.id == current.id);
     if (index < 0) return null;
     if (edge) {
-      final start = step < 0 ? 0 : _assets.length - 1;
-      for (var i = start; i != index; i -= step) {
-        if (_eligible(_assets[i])) return _assets[i];
-      }
-      return null;
+      final ordered = step < 0 ? _assets : _assets.reversed;
+      final target = ordered.where(_eligible).firstOrNull;
+      return target?.id == current.id ? null : target;
     }
     for (var i = index + step; i >= 0 && i < _assets.length; i += step) {
       if (_eligible(_assets[i])) return _assets[i];

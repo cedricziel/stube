@@ -1959,6 +1959,43 @@ void main() {
     );
   });
 
+  for (final home in [true, false]) {
+    testWidgets('album_preview_refresh_boundary ${home ? "Home" : "End"}', (
+      t,
+    ) async {
+      final refresh = Completer<http.Response>();
+      final client = previewClient(
+        contents: (call) => call == 1
+            ? page([
+                for (final key in ['one', 'two'])
+                  {...asset(key), 'favourite': true},
+              ])
+            : refresh.future,
+      );
+      addTearDown(client.close);
+      await startPreviewTest(t, client);
+      await tapAndSettle(t, find.byTooltip('Show favourites only'));
+      await t.tap(find.byTooltip('Refresh album contents'));
+      await t.pump();
+      await openPreview(t, home ? 'one' : 'two');
+      await waitForStill(t);
+      refresh.complete(
+        page([
+          {...asset('one'), 'favourite': !home},
+          {...asset('two'), 'favourite': home},
+        ]),
+      );
+      await settle(t);
+      expect(find.text('Photo 1 of 1 loaded'), findsNothing);
+      await t.sendKeyEvent(
+        home ? LogicalKeyboardKey.home : LogicalKeyboardKey.end,
+      );
+      await t.pump();
+      await waitForStill(t);
+      expect(find.text('Photo 1 of 1 loaded'), findsOneWidget);
+    });
+  }
+
   testWidgets('album_preview_home_end', (t) async {
     final requests = <http.Request>[];
     final client = previewClient(
