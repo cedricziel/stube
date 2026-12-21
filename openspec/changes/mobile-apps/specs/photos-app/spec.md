@@ -528,7 +528,8 @@ The app SHALL preview one still selected from current owner album contents by fe
 #### Scenario: Still preview does not open the full viewer
 
 - **WHEN** the person opens a still preview from owner album contents
-- **THEN** the surface presents only that selected still with Back and an owner-only Remove from album action and offers no adjacent-asset navigation, original download, zoom viewer, video playback, sharing, info sheet, or Files link
+- **THEN** the preview shows one still at a time with Back, navigation between eligible loaded photos and an owner-only Remove from album action
+- **AND** it offers no original download, zoom viewer, video playback, sharing, info sheet or Files link
 
 ### Requirement: Search
 
