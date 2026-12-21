@@ -2,6 +2,10 @@ import Foundation
 
 /// How much an app can still write on the volume that holds a path: the free-space reader of
 /// the backup's staging folder (mobile-apps D6, step 2).
+///
+/// The figure only answers Dart's question "does this copy fit?": it is not logged, stored or sent.
+/// Reading it is a required-reason API (disk space), declared in `PrivacyInfo.xcprivacy` as
+/// `NSPrivacyAccessedAPICategoryDiskSpace` with reason `E174.1` (checking room to write files).
 enum StagingSpace {
   /// The bytes still available for important use on the volume holding [path], which need not
   /// exist yet: the nearest folder that does is asked. Nil when the volume cannot be read, so
