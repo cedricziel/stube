@@ -299,6 +299,12 @@ The app SHALL list albums, create, rename and delete albums, and add and remove 
 - **THEN** the app sends only the trimmed title with the revision it read for that album and refreshes the list on success
 - **AND** cancelling before Save sends no mutation
 
+#### Scenario: Save the order of photos in an owned album
+
+- **WHEN** an owner opens Edit album in Hub or Photos
+- **THEN** the editor shows the saved photo order and offers newest taken first, oldest taken first and most recently added first
+- **AND** Save sends a changed order as `taken_desc`, `taken_asc` or `added_desc` with the album revision. The server orders all pages. Cancel sends nothing and a refusal leaves the saved order unchanged.
+
 #### Scenario: Edit an owned album description
 
 - **WHEN** an owner edits the description in Edit album and chooses Save
@@ -312,7 +318,7 @@ The app SHALL list albums, create, rename and delete albums, and add and remove 
 #### Scenario: Album changed elsewhere
 
 - **WHEN** saving album details answers 412 `urn:stube:problem:precondition-failed`
-- **THEN** the app reloads the album and shows "Changed elsewhere, try again" with the latest title and description and waits for another explicit save
+- **THEN** the app reloads the album and shows "Changed elsewhere, try again" with the latest title, description and photo order and waits for another explicit save
 
 ### Requirement: Owner album contents
 
