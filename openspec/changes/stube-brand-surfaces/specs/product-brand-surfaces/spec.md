@@ -7,7 +7,7 @@ Defines the approved identity shared by Stube's native apps and web shell, inclu
 ## ADDED Requirements
 
 ### Requirement: Product marks have an approved canonical source
-Stube General and web surfaces MUST use the canonical glazed-tile green Stube mark, and Photos MUST use its related ochre arch mark with a horizon and sun. Export generation MUST wait until reviewers approve both small-size legibility and the monochrome silhouette.
+Stube General and web surfaces MUST use the canonical glazed-tile green Stube mark, a house with an arched doorway, and Photos MUST use its sibling mark, a cloud with a sun behind it and the same doorway. Export generation MUST wait until reviewers approve both small-size legibility and the monochrome silhouette.
 
 #### Scenario: Mark exports are approved before generation
 - **WHEN** a contributor prepares to generate platform exports
