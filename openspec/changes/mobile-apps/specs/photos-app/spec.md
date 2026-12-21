@@ -547,7 +547,13 @@ The app SHALL preview one still selected from current owner album contents by fe
 
 - **WHEN** the person opens a still preview from owner album contents
 - **THEN** the preview shows one still at a time with Back, navigation between eligible loaded photos and an owner-only Remove from album action
-- **AND** it offers no original download, zoom viewer, video playback, sharing, info sheet or Files link
+- **AND** it offers no original download, video playback, sharing, info sheet or Files link
+
+#### Scenario: Inspect a loaded album still
+
+- **WHEN** a member double-taps a loaded album still or activates Zoom in
+- **THEN** the app magnifies the existing preview to 2× without fetching more bytes. A drag pans within the preview without changing photos.
+- **AND** double-tapping again or activating Reset zoom restores the fitted view and swipe navigation. A new selection starts fitted. Removal confirmation suspends zoom. Denial clears the image and zoom controls.
 
 ### Requirement: Search
 
