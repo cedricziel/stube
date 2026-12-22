@@ -112,7 +112,7 @@ class RunTest(CapacityCase):
         kinds = [args[0] if args[0] != "image" and args[0] != "system" else " ".join(args[:2]) for args in docker]
         self.assertEqual(kinds, ["pull", "image inspect", "run", "exec", "system df", "rm"])
         container = "c0ffee" * 10
-        self.assertEqual(docker[-1], ["rm", "--force", container])
+        self.assertEqual(docker[-1], ["rm", "--force", "--volumes", container])
         text = (self.out / f"{LABEL}.capacity.txt").read_text()
         for key in ("start free_kib_root=", "step=build-baseline seconds=", "step=build-candidate seconds=", "step=image-pull seconds=",
                     "step=container-start seconds=", "size_kib name=checkout-baseline", "size_kib name=target-candidate value=",
@@ -158,7 +158,7 @@ class RunTest(CapacityCase):
 
         self.assertNotEqual(result.returncode, 0)
         removals = [call["args"] for call in self.tools("docker") if call["args"][:1] == ["rm"]]
-        self.assertEqual(removals, [["rm", "--force", "c0ffee" * 10]])
+        self.assertEqual(removals, [["rm", "--force", "--volumes", "c0ffee" * 10]])
 
     def test_an_existing_output_directory_is_not_reused(self) -> None:
         write(self.out / "old.txt", "stale")
@@ -209,7 +209,7 @@ class ScriptPolicyTest(unittest.TestCase):
             self.assertNotIn(forbidden, code)
         for line in code.splitlines():
             if "docker rm" in line:
-                self.assertIn('docker rm --force "${CONTAINER}"', line)
+                self.assertIn('docker rm --force --volumes "${CONTAINER}"', line)
             if re.search(r"\bcargo\b", line) and "test" in line and "run" not in line.split("cargo", 1)[0]:
                 self.assertIn("BUILD_ARGS", line + "\n" + code)
 
