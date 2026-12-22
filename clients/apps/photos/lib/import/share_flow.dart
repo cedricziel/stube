@@ -49,6 +49,11 @@ String shareFailureWords({required bool confirmed}) => confirmed
     ? 'Adding the shared items could not be completed. What was queued stays in Imports.'
     : 'That share could not be added. Nothing was sent.';
 
+/// What a Cancel says when the copies it was to delete could not be removed: nobody can try again
+/// once the screen is gone, and the next cleanup takes them.
+const copiesStayWords =
+    'Stube could not remove the copies of the shared items just now. They are removed later.';
+
 /// Takes the shares the platform holds through the whole way to the engine
 /// (photos-share-import 4.2 and 4.3), for the signed-in session the app shows:
 /// the eligibility gate, bounded staging, the confirmation route, the decision.
@@ -355,12 +360,15 @@ final class ShareFlow {
       switch (outcome) {
         case _ when preparation.cancelled:
           // The person cancelled while the providers were asked: what was copied is deleted.
+          if (outcome is StageRefused && outcome.copiesStay) {
+            host.tell(copiesStayWords);
+          }
           if (outcome is Staged) {
             final removed = await ShareDecision(
               share: outcome.share,
               engine: composition.engine,
             ).dismiss();
-            if (removed == DecisionOutcome.failed) host.tell(removeFailedWords);
+            if (removed == DecisionOutcome.failed) host.tell(copiesStayWords);
           }
         case StageRefused(:final reason):
           host.tell(_words(reason));
