@@ -111,6 +111,11 @@ Each module MAY contribute a client surface: a navigation entry (name and icon f
 - **WHEN** the owner retries the purge with the same `Idempotency-Key`
 - **THEN** the response is the same `202` with the same job reference and no second purge starts
 
+#### Scenario: Rows survive the default purge
+
+- **WHEN** a module's delete triggers write rows of the household again faster than the default purge removes them
+- **THEN** the purge fails, deletes nothing and emits no `dev.stube.core.module.purged`
+
 ### Requirement: A pending purge never deletes data created after re-enabling
 
 While a purge of a module is queued or running for a household, the server SHALL refuse to turn that module on for the household. The purge job SHALL re-check, under the same lock that enabling takes, that the module is still off for the household; if it is on, the job SHALL delete nothing and emit no `dev.stube.core.module.purged` event.

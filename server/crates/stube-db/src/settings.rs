@@ -155,6 +155,22 @@ impl SettingsStore {
     }
 }
 
+/// Deletes the settings of `module` in `tx`'s household, household and account scoped,
+/// for a module data purge.
+///
+/// # Errors
+///
+/// `internal` when the database fails.
+pub async fn delete_module(tx: &mut HouseholdTx, module: &str) -> Result<(), Problem> {
+    sqlx::query("DELETE FROM core.settings WHERE household_id = $1 AND module_id = $2")
+        .bind(tx.household())
+        .bind(module)
+        .execute(tx.conn())
+        .await
+        .map_err(internal)?;
+    Ok(())
+}
+
 /// Applies RFC 7396: object members merge recursively, a null member removes the key, and
 /// anything else replaces the target.
 pub(crate) fn merge_patch(target: &mut Value, patch: &Value) {
