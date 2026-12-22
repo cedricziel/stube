@@ -390,12 +390,14 @@ final class ShareIntake {
   /// The gate says yes before the platform is told the share is eligible; the
   /// provider's metadata is read after that; each item is copied one call at a
   /// time under the staging area's ledgers. A platform that fails is
-  /// [Ineligible.unavailable] with nothing staged.
+  /// [Ineligible.unavailable] with nothing staged. [onProgress] is told how many of the items are
+  /// ready, once the platform has named them and after each copy.
   Future<StageOutcome> stage(
     NativeShare share,
     EligibleAccount account,
-    int generation,
-  ) async {
+    int generation, {
+    void Function(int ready, int total)? onProgress,
+  }) async {
     try {
       final eligibility = await gate.check();
       if (eligibility is NotEligible) return StageRefused(eligibility.reason);
@@ -424,12 +426,18 @@ final class ShareIntake {
       ];
       // The items whose provider went silent while they were copied (design D15).
       final slow = <String>{};
+      var ready = 0;
+      onProgress?.call(0, items.length);
       final staged = await gate.stageNative(
         _newBatchId(),
         account,
         generation,
         items,
-        (call) => _copy(share.shareId, call, slow),
+        (call) async {
+          final copied = await _copy(share.shareId, call, slow);
+          onProgress?.call(++ready, items.length);
+          return copied;
+        },
       );
       if (staged is! Staged) return staged;
       final names = {for (final item in items) item.id: item.displayName};

@@ -1111,6 +1111,7 @@ pub async fn serve(
         (&table, &gateway, &limits),
         mcp_late_ref,
         ModuleStartupState {
+            contributions: &contributions,
             snapshot_contexts: Arc::clone(&snapshot_contexts),
             started: &mut started,
         },
@@ -1287,12 +1288,27 @@ fn spawn_server(
 }
 
 struct ModuleStartupState<'module, 'run> {
+    contributions: &'run AllContributions,
     snapshot_contexts: Arc<OnceLock<BTreeMap<&'static str, ModuleCtx>>>,
     started: &'run mut Vec<(&'static str, &'module dyn Module)>,
 }
 
+/// Stores the recurring jobs the core and the enabled modules declare, so the schedule
+/// loop finds them due.
+async fn register_recurring_jobs(
+    services: &SharedServices,
+    contributions: &AllContributions,
+) -> Result<(), StartupError> {
+    // Collected first: a lazy iterator held across the await makes this future not `Send`.
+    let declared: Vec<_> = contributions
+        .get::<stube_sdk::jobs::RecurringJob>()
+        .collect();
+    stube_jobs::schedule::upsert_declared(&services.db, &services.kind_registry, declared).await?;
+    Ok(())
+}
+
 /// Starts identity, then the modules of `order` (recording each in
-/// `started`), and checks that module metric names are unique; `Some`
+/// `started`), registers the declared recurring jobs, and checks that module metric names are unique; `Some`
 /// identity and the web session sweeper, which the caller keeps until
 /// shutdown (dropping them stops their background work).
 async fn start_identity_and_modules<'a>(
@@ -1341,6 +1357,7 @@ async fn start_identity_and_modules<'a>(
     }
     let sweeper = stube_web::WebSessionSweeper::spawn(&bff);
     let contexts = start_modules(order, sections, services, startup_state.started).await?;
+    register_recurring_jobs(services, startup_state.contributions).await?;
     startup_state
         .snapshot_contexts
         .get_or_init(|| contexts.clone());

@@ -31,6 +31,8 @@ class ShareSilenceTest {
     @After
     fun tidy() = gates.forEach { it.countDown() }
 
+    private fun BlockedProviders.holds(uri: String) = held(uri) > 0
+
     private fun gate() = CountDownLatch(1).also { gates += it }
 
     /** A wait that ignores interrupts, as a call blocked in a provider does. */
@@ -150,7 +152,7 @@ class ShareSilenceTest {
                 .single()
             // The abandoned open returns on its interrupt, a moment later: nothing holds the provider.
             val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(2)
-            while (blocked.isBlocked("content://slow/0") && System.nanoTime() < deadline) Thread.sleep(2)
+            while (blocked.holds("content://slow/0") && System.nanoTime() < deadline) Thread.sleep(2)
             outcome
         }
 
@@ -185,8 +187,8 @@ class ShareSilenceTest {
 
         stuck.countDown()
         val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(2)
-        while (blocked.isBlocked("content://slow/0") && System.nanoTime() < deadline) Thread.sleep(5)
-        assertFalse(blocked.isBlocked("content://slow/0"))
+        while (blocked.holds("content://slow/0") && System.nanoTime() < deadline) Thread.sleep(5)
+        assertFalse(blocked.holds("content://slow/0"))
 
         val (second, secondId) = permitOf("content://slow/0")
         assertEquals(listOf<ItemOutcome>(ItemOutcome.Copied(0, 5)), copy(provider, second, secondId, 1))
@@ -285,8 +287,8 @@ class ShareSilenceTest {
 
     private fun waitUnblocked(uri: String) {
         val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
-        while (blocked.isBlocked(uri) && System.nanoTime() < deadline) Thread.sleep(2)
-        assertFalse("the provider still holds a call: $uri", blocked.isBlocked(uri))
+        while (blocked.holds(uri) && System.nanoTime() < deadline) Thread.sleep(2)
+        assertFalse("the provider still holds a call: $uri", blocked.holds(uri))
     }
 
     @Test
@@ -334,7 +336,7 @@ class ShareSilenceTest {
         permit.cancel()
 
         assertEquals(listOf<ItemOutcome>(ItemOutcome.Cancelled(0)), result.get(5, TimeUnit.SECONDS))
-        assertTrue("the thread is still in the provider", blocked.isBlocked("content://deaf/0"))
+        assertTrue("the thread is still in the provider", blocked.holds("content://deaf/0"))
         stuck.countDown()
         waitUnblocked("content://deaf/0")
         assertEquals(emptyList<String>(), dir.list()!!.toList())
@@ -356,7 +358,7 @@ class ShareSilenceTest {
         permit.cancel()
 
         assertEquals(listOf<ItemOutcome>(ItemOutcome.Cancelled(0)), result.get(5, TimeUnit.SECONDS))
-        assertTrue("four cancels must not use up every place", blocked.isBlocked("content://slow/0"))
+        assertTrue("four cancels must not use up every place", blocked.holds("content://slow/0"))
         stuck.countDown()
         waitUnblocked("content://slow/0")
     }
@@ -382,7 +384,7 @@ class ShareSilenceTest {
         holder.cancel(share.id)
 
         assertEquals(ChannelReply.Error("cancelled"), reply.get(5, TimeUnit.SECONDS))
-        assertTrue(blocked.isBlocked("content://slow/0"))
+        assertTrue(blocked.holds("content://slow/0"))
         stuck.countDown()
         waitUnblocked("content://slow/0")
     }
@@ -399,7 +401,7 @@ class ShareSilenceTest {
                 val back = pool.submit { barrier.await(); call.returned() }
                 giveUp.get()
                 back.get()
-                assertFalse("round $n", registry.isBlocked("content://race/$n"))
+                assertFalse("round $n", registry.holds("content://race/$n"))
             }
         } finally {
             pool.shutdownNow()
@@ -415,7 +417,7 @@ class ShareSilenceTest {
 
         assertEquals(listOf("timeout", "timeout"), items.map { it["leftOut"] })
         assertTrue("nothing was asked of the provider", describer.asked.isEmpty())
-        assertFalse("a busy place says nothing of the provider", blocked.isBlocked("content://busy/0"))
+        assertFalse("a busy place says nothing of the provider", blocked.holds("content://busy/0"))
     }
 
     // ---- a cancel that comes before the read has started ----
@@ -429,7 +431,7 @@ class ShareSilenceTest {
         assertEquals(ReadWorker.Waited.Abandoned, worker.read(1_000, call))
         call.timedOut()
 
-        assertFalse("nothing was ever asked of the provider", blocked.isBlocked("content://fast/0"))
+        assertFalse("nothing was ever asked of the provider", blocked.holds("content://fast/0"))
     }
 
     @Test
@@ -445,7 +447,7 @@ class ShareSilenceTest {
                 barrier.await()
                 val waited = worker.read(5_000, call)
                 cancel.get()
-                if (waited == ReadWorker.Waited.Abandoned) call.timedOut()
+                if (waited == ReadWorker.Waited.Abandoned) call.cancelled()
                 worker.abandon()
                 waitUnblocked(uri)
             }
@@ -474,5 +476,65 @@ class ShareSilenceTest {
         } finally {
             pool.shutdownNow()
         }
+    }
+
+    @Test
+    fun a_call_that_went_silent_blocks_its_provider_at_once() {
+        val registry = BlockedProviders()
+        registry.call("content://media/0").timedOut()
+
+        assertTrue(registry.isBlocked("content://media/1"))
+    }
+
+    @Test
+    fun one_cancelled_call_is_let_to_stand_and_a_second_blocks_and_a_return_frees_it() {
+        val registry = BlockedProviders()
+        val first = registry.call("content://media/0").also { it.cancelled() }
+        assertFalse("a cancel says nothing of the provider", registry.isBlocked("content://media/1"))
+
+        val second = registry.call("content://media/2").also { it.cancelled() }
+        assertTrue("four cancels must not use up every place", registry.isBlocked("content://media/3"))
+
+        first.returned()
+        assertFalse(registry.isBlocked("content://media/3"))
+        second.returned()
+        assertEquals(0, registry.held("content://media/3"))
+    }
+
+    @Test
+    fun a_cancelled_call_that_then_stays_silent_counts_once_as_silent() {
+        val registry = BlockedProviders()
+        val call = registry.call("content://media/0")
+        call.cancelled()
+        call.timedOut()
+        assertEquals(1, registry.held("content://media/0"))
+        assertTrue(registry.isBlocked("content://media/0"))
+
+        call.returned()
+        assertEquals(0, registry.held("content://media/0"))
+    }
+
+    @Test
+    fun a_share_cancelled_in_an_open_does_not_stop_the_next_one_but_a_silent_open_does() {
+        val stuck = gate()
+        val provider = Provider { stuck.stubborn(); bytes(1) }
+        val (permit, id) = permitOf("content://media/0")
+        val running = java.util.concurrent.Executors.newSingleThreadExecutor { Thread(it).apply { isDaemon = true } }
+        val result = running.submit<List<ItemOutcome>> {
+            ShareCopy(provider, false, limits = SilenceLimits(metadataMs = 80, openMs = 60_000, readMs = 80), blocked = blocked)
+                .copy(permit, folder.newFolder(), listOf(CopyRequest(id, 0, "s0")), ShareBudget(1_000_000, 1_000_000))
+        }
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+        while (provider.opened.isEmpty() && System.nanoTime() < deadline) Thread.sleep(2)
+        permit.cancel()
+        assertEquals(listOf<ItemOutcome>(ItemOutcome.Cancelled(0)), result.get(5, TimeUnit.SECONDS))
+        assertEquals(1, blocked.held("content://media/0"))
+        assertFalse("one cancelled call is let to stand", blocked.isBlocked("content://media/1"))
+
+        // The next share is asked, and when it is silent the provider is blocked from then on.
+        val (second, secondId) = permitOf("content://media/1")
+        assertEquals(ItemOutcome.Unreadable(0, UnreadableCause.Silent), copy(provider, second, secondId, 1).single())
+        assertEquals("the next share was asked", 2, provider.opened.size)
+        assertTrue(blocked.isBlocked("content://media/2"))
     }
 }

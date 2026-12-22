@@ -247,7 +247,7 @@ class ShareChannel(
             return when (val waited = call.awaitFor(limits.metadataMs)) {
                 AbandonableValue.Waited.Abandoned -> {
                     // Cancelled while the provider may still hold the call: its place stays taken.
-                    track.timedOut()
+                    track.cancelled()
                     Read.Cancelled
                 }
                 AbandonableValue.Waited.TimedOut -> {

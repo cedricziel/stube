@@ -23,6 +23,7 @@ import 'package:photos/import/import_queue.dart';
 import 'package:photos/import/import_queue_file.dart';
 import 'package:photos/import/import_queue_screen.dart';
 import 'package:photos/import/import_session.dart';
+import 'package:photos/import/share_decision.dart' show removeFailedWords;
 import 'package:photos/import/share_eligibility.dart'
     show EligibleAccount, Staged;
 import 'package:photos/import/share_flow.dart' show shareFailureWords;
@@ -35,7 +36,7 @@ import 'package:stube_core/stube_core.dart';
 
 import 'import/composition_support.dart' show CompositionWire, Req;
 import 'import/other_engine_support.dart';
-import 'import/share_intake_support.dart' show FakeBridge;
+import 'import/share_intake_support.dart' show FakeBridge, isRoot, lock, unlock;
 import 'support/app_fixture.dart';
 
 const _secondServer = 'https://second.example.org';
@@ -142,6 +143,8 @@ void main() {
   ShareImportSetup setup({
     StagingBounds bounds = const StagingBounds(),
     int holdRetries = 5,
+    Duration prepareAfter = const Duration(hours: 1),
+    Duration settleAfterSwap = Duration.zero,
     int resumeRetries = 12,
     Duration resumeEvery = const Duration(seconds: 5),
   }) => ShareImportSetup(
@@ -162,6 +165,8 @@ void main() {
     newBatchId: () => 'b1',
     holdEvery: const Duration(milliseconds: 100),
     holdRetries: holdRetries,
+    prepareAfter: prepareAfter,
+    settleAfterSwap: settleAfterSwap,
     resumeEvery: resumeEvery,
     resumeRetries: resumeRetries,
   );
@@ -623,6 +628,298 @@ void main() {
   });
 
   group('a provider that is slow', () {
+    // Items whose copy waits for the test to let it go.
+    Completer<void> slowCopy() {
+      final release = Completer<void>();
+      final real = bridge.onCopy;
+      bridge.onCopy = (index, directory, name) async {
+        if (index == 0) await release.future;
+        return real?.call(index, directory, name);
+      };
+      return release;
+    }
+
+    final preparing = find.text('Preparing the shared items…');
+
+    testWidgets(
+      'a share that takes a while shows the preparing screen, which becomes the sheet',
+      (tester) async {
+        await arrange(tester);
+        final release = slowCopy();
+        await start(
+          tester,
+          armed: setup(prepareAfter: const Duration(milliseconds: 100)),
+        );
+
+        arrive(2);
+        await until(
+          tester,
+          () => preparing.evaluate().isNotEmpty,
+          'the preparing screen',
+        );
+        expect(find.text('0 of 2 items checked'), findsOneWidget);
+        expect(find.text('Cancel'), findsOneWidget);
+        expect(confirm, findsNothing);
+
+        release.complete();
+        await until(
+          tester,
+          () => confirm.evaluate().isNotEmpty,
+          'the confirmation sheet',
+        );
+
+        expect(preparing, findsNothing, reason: 'one screen, not two');
+        expect(find.text('IMG_0.jpg'), findsOneWidget);
+        expect(sent(), isEmpty);
+      },
+    );
+
+    testWidgets(
+      'cancelling the preparing screen stops the platform and leaves nothing behind',
+      (tester) async {
+        await arrange(tester);
+        final release = slowCopy();
+        await start(
+          tester,
+          armed: setup(prepareAfter: const Duration(milliseconds: 100)),
+        );
+
+        arrive(2);
+        await until(
+          tester,
+          () => preparing.evaluate().isNotEmpty,
+          'the preparing screen',
+        );
+        await tester.tap(find.text('Cancel'));
+        await tester.pumpAndSettle();
+        expect(bridge.log, contains('cancel'));
+        expect(preparing, findsNothing);
+
+        release.complete();
+        await until(
+          tester,
+          () => bridge.log.contains('finish'),
+          'the share to end',
+        );
+        await elapse(tester);
+
+        expect(confirm, findsNothing);
+        final left = await tester.runAsync(
+          () async => stagingOf(alex)
+              .listSync(recursive: true)
+              .whereType<File>()
+              .where(
+                (f) =>
+                    !f.path.endsWith('/manifest') && !f.path.endsWith('/lease'),
+              )
+              .toList(),
+        );
+        expect(left, isEmpty, reason: 'what was copied is deleted');
+        expect(sent(), isEmpty);
+      },
+    );
+
+    const cancelKey = ValueKey('share-preparing-cancel');
+    const addWhilePreparing = ValueKey('share-preparing-add');
+
+    testWidgets(
+      'Cancel and Add keep their places when the sheet replaces the preparing screen, and Add waits a moment',
+      (tester) async {
+        await arrange(tester);
+        final release = slowCopy();
+        await start(
+          tester,
+          armed: setup(
+            prepareAfter: const Duration(milliseconds: 100),
+            settleAfterSwap: const Duration(seconds: 3),
+          ),
+        );
+
+        arrive(2);
+        await until(
+          tester,
+          () => preparing.evaluate().isNotEmpty,
+          'the preparing screen',
+        );
+        final cancelAt = tester.getCenter(find.byKey(cancelKey));
+        final addAt = tester.getCenter(find.byKey(addWhilePreparing));
+        expect(
+          tester.widget<FilledButton>(find.byKey(addWhilePreparing)).onPressed,
+          isNull,
+        );
+
+        release.complete();
+        await until(
+          tester,
+          () => confirm.evaluate().isNotEmpty,
+          'the confirmation sheet',
+        );
+
+        expect(
+          tester.getCenter(dismiss),
+          cancelAt,
+          reason: 'Cancel is where it was',
+        );
+        expect(tester.getCenter(confirm), addAt, reason: 'Add is where it was');
+        // A press that was meant for the other button, right after the swap: no confirmation.
+        expect(tester.widget<FilledButton>(confirm).onPressed, isNull);
+        await tester.tapAt(addAt);
+        await tester.pump();
+        expect(sent(), isEmpty);
+        expect(confirm, findsOneWidget, reason: 'the sheet stays');
+
+        await tester.pump(const Duration(seconds: 3));
+        await addAndWait(tester);
+        expect(find.byType(ImportProgressRow), findsOneWidget);
+      },
+    );
+
+    testWidgets(
+      'a share that is ready before the preparing screen is due shows none, then or later',
+      (tester) async {
+        await arrange(tester);
+        await start(
+          tester,
+          armed: setup(prepareAfter: const Duration(seconds: 30)),
+        );
+
+        arrive(2);
+        var sawPreparing = false;
+        await until(tester, () {
+          sawPreparing |= preparing.evaluate().isNotEmpty;
+          return confirm.evaluate().isNotEmpty;
+        }, 'the confirmation sheet');
+
+        // The timer died with the staging: it does not put the preparing screen on a sheet later.
+        await tester.pump(const Duration(seconds: 31));
+        expect(sawPreparing || preparing.evaluate().isNotEmpty, isFalse);
+        expect(
+          tester.widget<FilledButton>(confirm).onPressed,
+          isNotNull,
+          reason: 'Add does not wait',
+        );
+      },
+    );
+
+    for (final (name, close) in <(String, Future<void> Function(WidgetTester))>[
+      ('back', (t) => t.binding.handlePopRoute()),
+      ('a tap outside', (t) => t.tapAt(const Offset(195, 20))),
+      ('a drag down', (t) => t.fling(preparing, const Offset(0, 500), 2000)),
+    ]) {
+      testWidgets('$name on the preparing screen is Cancel', (tester) async {
+        await arrange(tester);
+        final release = slowCopy();
+        await start(
+          tester,
+          armed: setup(prepareAfter: const Duration(milliseconds: 100)),
+        );
+        arrive(2);
+        await until(
+          tester,
+          () => preparing.evaluate().isNotEmpty,
+          'the preparing screen',
+        );
+
+        await close(tester);
+        await tester.pumpAndSettle();
+
+        expect(bridge.log, contains('cancel'));
+        expect(preparing, findsNothing);
+        release.complete();
+        await until(
+          tester,
+          () => bridge.log.contains('finish'),
+          'the share to end',
+        );
+        await elapse(tester);
+        expect(confirm, findsNothing);
+        expect(sent(), isEmpty);
+      });
+    }
+
+    testWidgets(
+      'the session ending while the preparing screen is up closes it and adds nothing',
+      (tester) async {
+        await arrange(tester);
+        final release = slowCopy();
+        await start(
+          tester,
+          armed: setup(
+            prepareAfter: const Duration(milliseconds: 100),
+            holdRetries: 40,
+          ),
+        );
+        arrive(2);
+        await until(
+          tester,
+          () => preparing.evaluate().isNotEmpty,
+          'the preparing screen',
+        );
+
+        // The session ends under the sheet (the app's binding is gone).
+        bindingGone = true;
+        tester.binding.handleAppLifecycleStateChanged(
+          AppLifecycleState.resumed,
+        );
+        await until(
+          tester,
+          () => preparing.evaluate().isEmpty,
+          'the preparing screen to close',
+        );
+
+        expect(preparing, findsNothing);
+        expect(bridge.log, contains('cancel'));
+        release.complete();
+        await until(
+          tester,
+          () => bridge.log.contains('finish'),
+          'the share to end',
+        );
+        await elapse(tester);
+        expect(confirm, findsNothing);
+        expect(sent(), isEmpty);
+      },
+    );
+
+    testWidgets('a Cancel whose copies cannot be deleted says so', (
+      tester,
+    ) async {
+      if (isRoot()) return;
+      await arrange(tester);
+      final release = Completer<void>();
+      bridge.onCopy = (index, directory, name) async {
+        if (index == 0) await release.future;
+        if (index == 1) {
+          final inner = Directory('$directory/inner')..createSync();
+          File('${inner.path}/f').writeAsStringSync('x');
+          lock(inner.path);
+          addTearDown(() => unlock(inner.path));
+        }
+        return null;
+      };
+      await start(
+        tester,
+        armed: setup(prepareAfter: const Duration(milliseconds: 100)),
+      );
+      arrive(2);
+      await until(
+        tester,
+        () => preparing.evaluate().isNotEmpty,
+        'the preparing screen',
+      );
+
+      await tester.tap(find.byKey(cancelKey));
+      release.complete();
+      await until(
+        tester,
+        () => find.text(removeFailedWords).evaluate().isNotEmpty,
+        'the words that say the copies stay',
+      );
+
+      expect(confirm, findsNothing);
+      expect(sent(), isEmpty);
+    });
+
     testWidgets(
       'when only some items took too long, the sentence stays the general one',
       (tester) async {
