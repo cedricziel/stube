@@ -240,6 +240,7 @@ class AppRoot extends StatefulWidget {
     this.backupBuilder,
     this.openImportQueue,
     this.importStamp,
+    this.bindingRetryEvery = const Duration(seconds: 20),
     this.shareImport,
     this.backupOnboarding,
     super.key,
@@ -325,6 +326,10 @@ class AppRoot extends StatefulWidget {
   /// none. Without it (production) the binding is the app's own: the household of the session's
   /// live token, hidden while it is blank, signed out or revoked, with no network refresh.
   final ImportSessionStamp? Function(AccountSession session)? importStamp;
+
+  /// How often a session that shows with no household (no token yet, offline) asks for its token
+  /// again.
+  final Duration bindingRetryEvery;
 
   /// Arms the share intake (photos-share-import 4.2 and 4.3): the platform bridge and the
   /// answers it needs. None in production: nothing is constructed or listened to and the app is
@@ -515,10 +520,12 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
     if (!_isActiveSession(session)) return;
     _bindingAwaited = session;
     unawaited(() async {
+      var got = true;
       try {
         await session.tokens.accessTokenFor();
       } on Object {
-        // No token (offline, signed out): the binding stays absent until the next return.
+        // No token (offline, signed out): it is asked for again in a while, and on every return.
+        got = false;
       }
       final page = _page;
       if (!mounted || page is! _SignedIn || !identical(page.session, session)) {
@@ -526,7 +533,21 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
       }
       _reevaluateShareImport(poll: false);
       _reevaluateImports();
+      if (!got) _retryBinding(session);
     }());
+  }
+
+  Timer? _bindingRetry;
+
+  // A cold start that is offline gets its household when the network returns, not only when the
+  // person leaves the app and comes back (design A12).
+  void _retryBinding(AccountSession session) {
+    _bindingRetry?.cancel();
+    _bindingRetry = Timer(widget.bindingRetryEvery, () {
+      if (!mounted || !identical(_bindingAwaited, session)) return;
+      _bindingAwaited = null;
+      _awaitBinding(session);
+    });
   }
 
   /// What the Imports entry offers for [session]: its own holder, replaced (and the old one
@@ -897,6 +918,7 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
 
   @override
   void dispose() {
+    _bindingRetry?.cancel();
     WidgetsBinding.instance.removeObserver(this);
     // The coordinator has no dispose; unbinding abandons the round in flight, so no late reply is
     // applied and nothing is left to send.

@@ -182,6 +182,7 @@ void main() {
       children: [Text('Library for ${s.record.name}')],
     ),
     importStamp: stampOf,
+    bindingRetryEvery: const Duration(milliseconds: 200),
     shareImport: shareImport,
     openImportQueue: openImports,
   );
@@ -2089,6 +2090,45 @@ void main() {
             tester,
             () => confirm.evaluate().isNotEmpty,
             'the sheet once the refresh gave the household',
+          );
+        },
+      );
+
+      testWidgets(
+        'a cold start that is offline takes the held share when the network returns, with no resume',
+        (tester) async {
+          var online = false;
+          var asked = 0;
+          await arrange(
+            tester,
+            expired: true,
+            tokenClient: MockClient((_) async {
+              asked++;
+              if (!online) throw const SocketException('offline');
+              bindingGone = false;
+              return http.Response(
+                jsonEncode({
+                  'access_token': 'refreshed-token',
+                  'refresh_token': 'rotated-token',
+                  'expires_in': 3600,
+                }),
+                200,
+                headers: {'content-type': 'application/json'},
+              );
+            }),
+          );
+          bindingGone = true;
+          hold();
+          await start(tester, armed: setup());
+          await until(tester, () => asked > 0, 'the first try of the token');
+          expect(confirm, findsNothing, reason: 'offline: no household');
+
+          online = true;
+
+          await until(
+            tester,
+            () => confirm.evaluate().isNotEmpty,
+            'the sheet once the network is back, without a resume',
           );
         },
       );
