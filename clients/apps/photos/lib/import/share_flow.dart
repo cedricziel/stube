@@ -68,11 +68,25 @@ String shareFailureWords({required bool confirmed}) => confirmed
 /// session that ends under an open sheet dismisses it. Nothing is sent before
 /// Add.
 ///
+/// **A refusal because another engine owns the account is not the end of a share.** The app can
+/// run two Flutter engines in one process, and one of them may be importing for, or signing out,
+/// the same account. The share then stays held by the platform, nothing is staged, and the person
+/// is told once that it is waiting. The flow asks again every [holdEvery], at most [holdRetries]
+/// times, and a later poll or event (the app returning to the front, a new share) takes it again
+/// from the start. If the other owner has not let go by then, the share is finished with words that
+/// say nothing was sent and to share again. Anything else that closes the import ends the share at
+/// once, as before.
+///
 /// The flow is not armed unless the app is given a bridge: the shipped app has
 /// none, so nothing here runs and nothing advertises the app as a share target.
 final class ShareFlow {
   /// A flow over [bridge], asking [host] for what the app knows.
-  ShareFlow({required this.bridge, required this.host}) {
+  ShareFlow({
+    required this.bridge,
+    required this.host,
+    this.holdEvery = const Duration(seconds: 3),
+    this.holdRetries = 5,
+  }) {
     _events = bridge.events.listen(_onEvent, onError: (Object _) {});
   }
 
@@ -81,6 +95,12 @@ final class ShareFlow {
 
   /// The app around it.
   final ShareFlowHost host;
+
+  /// How long a share waits between two looks while another engine owns its account.
+  final Duration holdEvery;
+
+  /// How many times a share is looked at again before it is ended for good.
+  final int holdRetries;
 
   late final StreamSubscription<ShareEvent> _events;
   bool _busy = false;
@@ -214,14 +234,38 @@ final class ShareFlow {
     if (before is NotEligible) {
       return _refuse(share, _words(before.reason));
     }
-    final composition = await session.open();
+    var opening = await session.tryOpen();
+    for (var waited = 0; opening is ImportHeldElsewhere; waited++) {
+      if (!_holds(session, pinned)) return _moved(share);
+      if (waited == holdRetries) {
+        return _refuse(
+          share,
+          'Photos is still busy with this account. Nothing was sent. Share the '
+          'items again in a moment.',
+        );
+      }
+      if (waited == 0) {
+        host.tell(
+          'Photos is busy finishing something else for this account. The '
+          'shared items are waiting and will be added when it is done.',
+        );
+      }
+      await Future<void>.delayed(holdEvery);
+      // The share was taken for this session and binding: once they are not the shown ones it is
+      // ended, whatever else was polled meanwhile (an account switch polls). Only then does a
+      // poll or a share that came meanwhile take over: it is taken again from the platform.
+      if (!_holds(session, pinned)) return _moved(share);
+      if (_again) return;
+      opening = await session.tryOpen();
+    }
     if (!_holds(session, pinned)) return _moved(share);
-    if (composition == null) {
+    if (opening is! ImportOpened) {
       return _refuse(
         share,
         'Photos is not ready to add shared items. Nothing was sent.',
       );
     }
+    final composition = opening.composition;
     final eligibility = await composition.intake.check();
     if (!_holds(session, pinned)) return _moved(share);
     if (eligibility is! Eligible) {

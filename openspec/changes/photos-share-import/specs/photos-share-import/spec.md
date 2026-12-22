@@ -356,6 +356,11 @@ A batch SHALL be bound at confirmation to one server, account and household, and
 - **WHEN** a second app engine (isolate or process) tries to import, clean up or sign out an account whose import another engine owns
 - **THEN** it writes, fences and deletes nothing, says the account is in use, and tries again later
 
+#### Scenario: A share arrives while another engine owns the account
+
+- **WHEN** a share is taken while another app engine owns the account's import
+- **THEN** the share stays held, nothing is staged, the person is told it is waiting, it is offered again for a bounded time, and if the owner has not let go by then the share is ended with words that say nothing was sent and to share again
+
 #### Scenario: Missing scope
 
 - **WHEN** an upload or link answers 403 `urn:stube:problem:forbidden` because the token lacks `core:write` or `files:write`
