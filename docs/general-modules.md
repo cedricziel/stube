@@ -74,7 +74,7 @@ On an iPhone or an Android phone, another app or a shortcut can build the link f
 
 ### Open a link shared from another app (Android)
 
-With a Files link open in your browser, choose **Share → Stube Hub**. Hub accepts plain text. Review the address on **Open a link** and remove any title or message the other app added. If the text is longer than 2,048 characters, Hub leaves the field empty so you can paste just the link. Choose **Open** to check access and go to the file or folder.
+With a Files link open in your browser, choose **Share → Stube Hub**. Hub accepts plain text. If the other app added a title or message, choose **Use link only** on **Open a link**. Hub keeps the single Files address from your server for you to review. If there are several links, paste the one you want. If the text is longer than 2,048 characters, Hub leaves the field empty so you can paste just the link. Choose **Open** to check access and go to the file or folder.
 
 Share while signed in. Hub discards the link if you’re signed out, switch households or close the review screen. If your household has Photos but no Files, share just the Photos address copied from **Modules**, without extra words. You can still review it and choose **Open**. Hub dismisses the previous review if a newer share can’t open.
 

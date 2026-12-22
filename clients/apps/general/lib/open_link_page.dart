@@ -127,14 +127,35 @@ class _OpenLinkPageState extends State<OpenLinkPage> with AddressSharing {
         (uri.scheme != 'https' && uri.scheme != 'http') ||
         uri.host.isEmpty) {
       setState(() => _error = privateLinkRefusedMessage);
-    } else {
-      // Keep the origin visible even for a long Files path.
-      _link.value = TextEditingValue(
-        text: web,
-        selection: const TextSelection.collapsed(offset: 0),
-      );
-      setState(() => _error = null);
+      _focus.requestFocus();
+      return;
     }
+    _showAddress(web);
+  }
+
+  String? _filesLinkInMessage() {
+    final message = _link.text;
+    if (_busy ||
+        !widget.hostsFiles ||
+        message.length > PrivateLink.maxUrlLength ||
+        message.toLowerCase().contains('${PrivateLink.scheme}:') ||
+        '://'.allMatches(message).length != 1) {
+      return null;
+    }
+    final words = message.trim().split(RegExp(r'\s+'));
+    if (words.length < 2) return null;
+    final address = words.firstWhere((word) => word.contains('://'));
+    final (file, _) = FilesLink.parse(address, widget.serverOrigin);
+    return file == null ? null : address;
+  }
+
+  void _showAddress(String web) {
+    // Keep the origin visible even for a long Files path.
+    _link.value = TextEditingValue(
+      text: web,
+      selection: const TextSelection.collapsed(offset: 0),
+    );
+    setState(() => _error = null);
     _focus.requestFocus();
   }
 
@@ -239,6 +260,11 @@ class _OpenLinkPageState extends State<OpenLinkPage> with AddressSharing {
               ),
             ),
           ),
+          if (_filesLinkInMessage() case final address?)
+            TextButton(
+              onPressed: () => _showAddress(address),
+              child: const Text('Use link only'),
+            ),
           ?_addressActions(Theme.of(context).platform),
         ],
       ),
