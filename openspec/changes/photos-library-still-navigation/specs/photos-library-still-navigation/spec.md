@@ -179,14 +179,14 @@ The shared Library viewer in Hub and Photos SHALL let a person activate a loaded
 - **WHEN** a person activates the photo through its accessibility action
 - **THEN** the preview zooms and offers reset through the same action, and losing access removes the action with the photo
 
-### Requirement: Zoom is capped at 2x of the preview rendition
+### Requirement: The preview alone zooms to 2x
 
-The viewer SHALL support pinch and double-tap zoom up to 2x of the preview rendition and SHALL NOT fetch the original at any scale. Double-tap or a labeled Reset control SHALL restore 1x; Reset SHALL appear and be announced only while the scale is above 1x. Navigating SHALL reset zoom. The original past 2x remains with mobile-apps task 20.1, which replaces this cap and reuses this viewer.
+The viewer SHALL support pinch and double-tap zoom. Up to 2x it SHALL show the preview rendition only and SHALL NOT fetch the original; a double tap zooms to 2x. Past 2x and up to 5x, mobile-apps "Viewer" governs the original. Double-tap or a labeled Reset control SHALL restore 1x; Reset SHALL appear and be announced only while the scale is above 1x. Navigating SHALL reset zoom.
 
 #### Scenario: Zoom in and reset
 
-- **WHEN** the person pinches or double-taps to zoom, then double-taps or activates Reset
-- **THEN** the scale never exceeds 2x, the preview is the only rendition requested, and 1x is restored
+- **WHEN** the person zooms to at most 2x, then double-taps or activates Reset
+- **THEN** the preview is the only rendition requested, and 1x is restored
 
 #### Scenario: Reset appears only while zoomed
 
@@ -198,10 +198,10 @@ The viewer SHALL support pinch and double-tap zoom up to 2x of the preview rendi
 - **WHEN** the viewer is zoomed above 1x and the person drags
 - **THEN** the same asset and decoded image stay, the offset changes, the viewer does not navigate, and no new preview request is made
 
-#### Scenario: Pinch past 2x
+#### Scenario: Pinch past 5x
 
-- **WHEN** the person pinches beyond 2x
-- **THEN** the scale stays at 2x and no original or other rendition is requested
+- **WHEN** the person pinches beyond 5x
+- **THEN** the scale stays at 5x
 
 #### Scenario: Navigation resets zoom
 
