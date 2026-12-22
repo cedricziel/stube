@@ -30,6 +30,11 @@ On Android the Photos app SHALL accept `ACTION_SEND` and `ACTION_SEND_MULTIPLE` 
 - **WHEN** the person shares photos while no account is signed in
 - **THEN** the sheet says to sign in to Stube Photos first, no shared file is opened or copied, and no request is sent
 
+#### Scenario: A provider does not answer
+
+- **WHEN** the person shares items from an app whose provider gives no answer, or sends the bytes of one item very slowly but without a pause
+- **THEN** within half a second the screen says the shared items are being prepared and offers Cancel; an item whose provider says nothing for 8 seconds (its name, size and type) or 30 seconds (its opening, or a read of its bytes) is left out as one that could not be read and the others go on; an item that keeps sending bytes is never cut off; one silent authority is not asked again in that share; Cancel, or the end of the session, ends it and deletes what was copied
+
 #### Scenario: Both Stube apps installed
 
 - **WHEN** the General app and Stube Photos are both installed and both declare a matching share target for the shared type (Files declares `*/*`, so the General app may)
