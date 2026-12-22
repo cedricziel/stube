@@ -688,7 +688,13 @@ class _PhotosSearchScreenState extends State<PhotosSearchScreen> {
           ): _editQuery,
         },
       },
-      child: screen,
+      // Receive shortcuts before the first tap without opening the keyboard.
+      child: Focus(
+        autofocus: true,
+        skipTraversal: true,
+        includeSemantics: false,
+        child: screen,
+      ),
     );
   }
 

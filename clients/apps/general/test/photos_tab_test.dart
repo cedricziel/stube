@@ -804,12 +804,28 @@ void main() {
     },
   );
 
-  Future<void> startSearch(WidgetTester tester) async {
+  Future<void> openSearch(WidgetTester tester) async {
     server.preview = preview;
     await open(tester, nativeModules: hubModulesFor(registry));
     await openPhotos(tester);
     await tester.tap(find.byTooltip('Search'));
     await idle(tester);
+  }
+
+  testWidgets('hub_find_on_fresh_search', (tester) async {
+    await openSearch(tester);
+    final field = tester.widget<EditableText>(find.byType(EditableText));
+    expect(field.focusNode.hasFocus, isFalse);
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyF);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    await tester.pumpAndSettle();
+    expect(field.focusNode.hasFocus, isTrue);
+    expect(server.searches, isEmpty);
+  });
+
+  Future<void> startSearch(WidgetTester tester) async {
+    await openSearch(tester);
     await tester.enterText(find.byType(EditableText), 'garden');
     await tester.testTextInput.receiveAction(TextInputAction.done);
     await idle(tester);

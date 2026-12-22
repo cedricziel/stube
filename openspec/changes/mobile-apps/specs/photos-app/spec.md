@@ -605,7 +605,7 @@ The app SHALL search the household's photos through the core search endpoint res
 
 #### Scenario: Edit the search from the keyboard
 
-- **WHEN** a person presses Control+F or Command+F on the active Search screen in Hub or Photos while search is available
+- **WHEN** a person presses Control+F or Command+F on the active Search screen in Hub or Photos while search is available, including immediately after opening the screen
 - **THEN** the field receives focus with its current text selected, without clearing results or making a request
 - **AND** the shortcut leaves a covering preview or unavailable search alone
 
