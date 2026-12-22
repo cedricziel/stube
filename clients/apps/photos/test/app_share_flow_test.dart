@@ -1231,12 +1231,12 @@ void main() {
     );
 
     testWidgets(
-      'a share whose copy a gone engine cancelled is ended by the engine that is left, once its wait ran out',
+      'a share whose copier is gone is ended by the engine that is left, once its wait ran out',
       (tester) async {
         await arrange(tester);
         await start(tester, armed: setup(holdRetries: 2));
-        // The engine that owned the account is still there, but the share it copied was cancelled
-        // when its own engine went: the engine that is left asks to release it, and it ends.
+        // The engine that copied the share went away and gave it back: nothing copies it any more,
+        // so the engine that is left asks to release it, and it ends.
         await otherOwns(tester);
 
         arrive(2);
@@ -1280,7 +1280,9 @@ void main() {
         expect(find.textContaining('Nothing was sent'), findsNothing);
       },
     );
+  });
 
+  group('isolation', () {
     testWidgets(
       'a binding that goes (sign-out, revoked token) under an open sheet dismisses it and sends nothing',
       (tester) async {

@@ -38,8 +38,8 @@ class ShareRoute<T : ShareSink> {
     /**
      * [call] on [preferred] while it is attached, else on the newest attached engine: what the
      * platform tells about the process's share (the one promoted when another ended) goes to the
-     * engine that ended the old one while it is still there, since it owns the account's import and
-     * is the one that can take the next share; when it is going, to the engine that is. With none
+     * engine that ended the old one while it is still there, since that engine had the account's
+     * import and can take the next share; when it is going, to the engine that is. With none
      * attached nothing is told: an engine that attaches asks for the share.
      */
     fun announce(preferred: T? = null, call: (T) -> Unit) = synchronized(lock) {
@@ -79,8 +79,8 @@ class ShareEngines(private val route: ShareRoute<ShareChannel> = ShareRoute()) {
     }
 
     /**
-     * [channel] is gone: what it copied is cancelled, and the engine that is left is told of the
-     * share that is active, which may be that one, so it can end it.
+     * [channel] is gone: what it copied is stopped and given back, and the engine that is left is
+     * told of the share that is active, which may be that one, so it can take or end it.
      */
     fun detach(channel: ShareChannel) {
         route.detach(channel)

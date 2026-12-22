@@ -9,8 +9,8 @@ import org.junit.Test
 
 /**
  * Two engines and one share (design A11): the share belongs to the engine that began to copy it,
- * one that goes away cancels what it copied so the engine that is left can end it, and the share
- * that is promoted when one ends is announced to the newest engine.
+ * one that goes away stops what it copied and gives the share back for the next engine to take,
+ * and the share that is promoted when one ends is announced to the engine that ended the old one.
  */
 class ShareEnginesTest {
     @get:Rule
@@ -114,7 +114,7 @@ class ShareEnginesTest {
     }
 
     @Test
-    fun a_detached_engine_cancels_its_copy_so_the_engine_that_is_left_can_end_the_share() {
+    fun a_detached_engine_stops_its_copy_and_gives_the_share_back_so_an_engine_that_is_left_can_end_it() {
         val holder = ShareHolder()
         val going = Engine(holder)
         val left = Engine(holder)
@@ -127,6 +127,61 @@ class ShareEnginesTest {
 
         assertFalse("its copy is stopped", permit.isValid())
         assertEquals(true, (left.call("release", id) as ChannelReply.Ok).value)
+    }
+
+    @Test
+    fun a_share_whose_only_engine_went_away_is_taken_again_by_the_engine_that_attaches() {
+        val holder = ShareHolder()
+        val engines = ShareEngines()
+        val first = Engine(holder, engines)
+        first.channel.onIntent(send(0))
+        val id = first.activeId
+        first.call("markEligible", id)
+        val old = holder.permitOf(id)!!
+
+        // Android destroys the activity while the process lives; a new engine is attached.
+        engines.detach(first.channel)
+        val second = Engine(holder, engines)
+
+        assertEquals("the share is still the active one", id, second.activeId)
+        assertEquals(1, (second.call("markEligible", id) as ChannelReply.Ok).value)
+        val fresh = holder.permitOf(id)!!
+        assertTrue("a new permit", fresh !== old)
+        assertFalse("the old copy stays stopped", old.isValid())
+        assertTrue(fresh.isValid())
+    }
+
+    @Test
+    fun a_late_call_of_the_detached_engine_cannot_touch_the_copy_of_the_next_one() {
+        val holder = ShareHolder()
+        val engines = ShareEngines()
+        val first = Engine(holder, engines)
+        first.channel.onIntent(send(0))
+        val id = first.activeId
+        first.call("markEligible", id)
+        engines.detach(first.channel)
+        val second = Engine(holder, engines)
+        second.call("markEligible", id)
+        val fresh = holder.permitOf(id)!!
+
+        assertEquals(ChannelReply.Error("detached"), first.call("cancel", id))
+        assertEquals(ChannelReply.Error("detached"), first.call("finish", id))
+        assertEquals(ChannelReply.Error("detached"), first.call("markEligible", id))
+
+        assertTrue(fresh.isValid())
+        assertEquals(id, second.activeId)
+    }
+
+    @Test
+    fun abandon_leaves_a_share_that_was_cancelled_cancelled() {
+        val holder = ShareHolder()
+        val id = (holder.offer(parsed()) as Offer.Active).share.id
+        holder.markEligible(id)
+        holder.cancel(id)
+
+        holder.abandon(id)
+
+        assertNull("a cancel is not lost", holder.markEligible(id))
     }
 
     @Test
@@ -201,26 +256,6 @@ class ShareEnginesTest {
     }
 
     @Test
-    fun a_promoted_share_goes_to_the_newest_engine_when_the_one_that_ended_the_old_one_is_gone() {
-        val holder = ShareHolder()
-        val engines = ShareEngines()
-        val older = Engine(holder, engines)
-        val newer = Engine(holder, engines)
-        newer.channel.onIntent(send(0))
-        val first = newer.activeId
-        newer.channel.onIntent(send(1))
-        older.pings.clear()
-        newer.pings.clear()
-        // The engine that ends the share goes away as it does.
-        engines.detach(newer.channel)
-        older.pings.clear()
-
-        newer.call("finish", first)
-
-        assertEquals(listOf<Any?>(older.activeId), older.arrived())
-    }
-
-    @Test
     fun the_engine_that_is_left_is_told_of_the_active_share_after_a_detach() {
         val world = World()
         val older = world.older
@@ -232,12 +267,12 @@ class ShareEnginesTest {
 
         world.engines.detach(newer.channel)
 
-        assertEquals("it can end the cancelled share without waiting for a poll", listOf<Any?>(id), older.arrived())
+        assertEquals("it can take or end the share without waiting for a poll", listOf<Any?>(id), older.arrived())
         assertEquals(true, (older.call("release", id) as ChannelReply.Ok).value)
     }
 
     @Test
-    fun an_engine_that_detaches_through_the_engines_cancels_its_copy() {
+    fun an_engine_that_detaches_through_the_engines_stops_its_copy() {
         val holder = ShareHolder()
         val engines = ShareEngines()
         val going = Engine(holder, engines)

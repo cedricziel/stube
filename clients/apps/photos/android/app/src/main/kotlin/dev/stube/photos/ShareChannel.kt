@@ -77,8 +77,8 @@ class ShareChannel(
      */
     private val promote: ((Map<String, Any?>) -> Unit)? = null,
 ) : ShareSink {
-    // The shares this engine began to copy: they are its own until they end, and are cancelled when
-    // the engine goes away, since nobody is left to finish them (design A11).
+    // The shares this engine began to copy: they are its own until they end. When the engine goes
+    // away its copy is stopped and the share is given back, for the next engine to take (design A11).
     private val copying = java.util.Collections.synchronizedSet(HashSet<Long>())
 
     /** Another engine took the share that [promote] told of: it is told here, to the app. */
@@ -89,10 +89,18 @@ class ShareChannel(
         holder.active?.let { notify("shareArrived", shareMap(it)) }
     }
 
-    /** The engine is gone: what it was copying is stopped, so the engine that is left can end it. */
+    @Volatile
+    private var detached = false
+
+    /**
+     * The engine is gone: what it was copying is stopped and the share given back, not cancelled,
+     * so an engine that attaches next (the activity was recreated) can take it. Nothing this
+     * channel is asked afterwards reaches the holder.
+     */
     fun detach() {
+        detached = true
         val ids = synchronized(copying) { copying.toList().also { copying.clear() } }
-        ids.forEach { holder.cancel(it) }
+        ids.forEach { holder.abandon(it) }
     }
 
     /**
@@ -117,7 +125,7 @@ class ShareChannel(
      * Answers [method]; never throws an exception: what goes wrong inside is the reply `internal`,
      * which says nothing of the cause (it could name a path or a URI).
      */
-    fun call(method: String, args: Map<String, Any?>): ChannelReply = try {
+    fun call(method: String, args: Map<String, Any?>): ChannelReply = if (detached) ChannelReply.Error("detached") else try {
         dispatch(method, args)
     } catch (e: Exception) {
         ChannelReply.Error("internal")

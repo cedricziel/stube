@@ -287,6 +287,19 @@ class ShareHolder(
     }
 
     /**
+     * The engine that copied the active share [shareId] is gone: its copy is stopped and its permit
+     * is dropped, and the share stays held, not cancelled, so the next engine that asks for it can
+     * take it again (the activity was recreated). The old permit stays dead: a late end of the old
+     * copy cannot touch the next one.
+     */
+    @Synchronized
+    fun abandon(shareId: Long) {
+        if (current?.id != shareId) return
+        permit?.revoke()
+        permit = null
+    }
+
+    /**
      * Ends [shareId] (done, cancelled or refused). Ending the active share revokes its permit and
      * promotes the oldest waiting one, which is returned; ending a waiting one removes it.
      */
@@ -296,7 +309,8 @@ class ShareHolder(
     /**
      * Ends [shareId] like [finish], unless a copy of it is running (it has its permit and was not
      * cancelled): that share belongs to the engine that copies it, and an engine that only waited
-     * for it leaves it alone. A cancelled share, whose copy was stopped, is ended. A share that is
+     * for it leaves it alone. A cancelled share, whose copy was stopped, is ended, and so is one
+     * whose copier went away ([abandon]). A share that is
      * not held any more (the copier ended it meanwhile) is none of the caller's to end: false.
      */
     @Synchronized

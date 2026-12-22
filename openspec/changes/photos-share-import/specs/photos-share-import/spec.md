@@ -383,7 +383,7 @@ A batch SHALL be bound at confirmation to one server, account and household, and
 #### Scenario: A share another engine is copying
 
 - **WHEN** a share is held by the platform and one app engine has begun to copy it while another engine, which found the account's import owned, runs out of waiting
-- **THEN** the second engine leaves the share alone and says nothing about it, and the first one ends it and tells the person what became of it; a share the platform no longer holds is not ended again; a share whose copy was cancelled, or whose engine went away, is ended by the engine that is left, which is told of it; and the share that is promoted next is announced to the engine that ended the old one while it is there, else to the newest
+- **THEN** the second engine leaves the share alone and says nothing about it, and the first one ends it and tells the person what became of it; a share the platform no longer holds is not ended again; a share whose copy was cancelled is ended by the engine that is left, which is told of it; a share whose engine went away while it copied is given back, so the next engine, the same app after its activity was recreated included, takes it again; and the share that is promoted next is announced to the engine that ended the old one while it is there, else to the newest
 
 #### Scenario: Recovering an account whose cleanup state is unknown
 
