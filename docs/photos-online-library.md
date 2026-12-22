@@ -9,7 +9,7 @@ All sample content in this guide is synthetic. The pictures are generated colour
 - The Library is online-only. It reads the server's timeline and thumbnails through your signed-in account.
 - It shows server-authorized photos, including photos that are in no album.
 - It keeps no offline copy. Thumbnails and month lists live in memory and are gone when you close the app.
-- It never asks for permission to your phone's own photo library, and it never reads that library. There is no backup or import action in it.
+- It never asks for permission to your phone's own photo library, and it never reads that library. It doesn’t back up or import anything itself. On an iPhone, an empty Library links to the Backup screen.
 
 ## Browse by month and day
 
@@ -56,6 +56,10 @@ Tap a photo to open a still preview. Videos do not open. To select several photo
 On a 320 dp wide, short screen the controls keep the same size and stay inside the screen:
 
 ![The still preview on a 320 dp wide, short screen with Photo info, Previous photo, Photo 3 of 7 and Next photo. A real-widget render with synthetic data.](images/photos-online-library/still-viewer-320-short.png)
+
+In a wide window, such as an iPad in landscape, the photo opens beside the grid instead of over it. Tap another photo in the grid to show it there, and choose **Close photo** (✕) to give the grid the full width again. If you make the window narrower, the photo moves to a page of its own and keeps its zoom.
+
+![The Library on a 1194 dp wide iPad screen: the July 2026 grid with three columns on the left, and the third photo beside it with Close photo, Photo info, Previous photo and Next photo. A real-widget render with synthetic data.](images/photos-online-library/still-viewer-wide.png)
 
 To check when a photo was taken, open it in the Library and tap **Photo info** (ⓘ). The time is the local time at capture. You’ll also see the file name and size, plus the dimensions, camera and place when available. **Back** returns to the same photo. Opening the panel doesn’t download the original.
 
@@ -140,7 +144,7 @@ The Library asks the server again when you open it, when you come back to it fro
 
 ## Empty is not the same as broken
 
-An empty Library says **No photos yet**. It offers no action, because the Library has nothing to back up or import:
+An empty Library says **No photos yet**. On an iPhone it also offers **Back up your photos**, which opens the Backup screen. The Library asks the server again when you come back. On other phones, where backup isn’t available yet, it offers no action:
 
 ![The empty Library with the message No photos yet and no action](images/photos-online-library/library-empty.png)
 
@@ -166,7 +170,7 @@ If one photo cannot be shown, the rest of the Library is not affected. A photo t
 The images above come from the real Photos screens, rendered with fake storage and generated pictures. From the `clients/` directory, on a Mac, with the system Arial:
 
 ```sh
-for screen in library library-320-short still-viewer still-viewer-320-short library-empty library-error; do
+for screen in library library-320-short still-viewer still-viewer-320-short still-viewer-wide library-empty library-error; do
   PHOTOS_SCREEN_EXPORT_DIR=/tmp/photos-library-captures \
   "${FLUTTER_BIN:-flutter}" test apps/photos/test/screen_export_test.dart --dart-define=PHOTOS_SCREEN=$screen
 done
@@ -174,6 +178,6 @@ done
 
 To review the Evening theme, add `--dart-define=PHOTOS_LIBRARY_EVENING=true` to the Flutter command and use a separate output directory.
 
-The loop writes one PNG per screen into `/tmp/photos-library-captures`. All six images use the system Arial. The two grid renders show the Select button beside the month heading. On another system, point `PHOTOS_SCREEN_EXPORT_FONT` at any TrueType file. Text widths differ slightly between fonts, so a render on your machine will not match the pixels of these images exactly.
+The loop writes one PNG per screen into `/tmp/photos-library-captures`. All seven images use the system Arial. The two grid renders show the Select button beside the month heading. On another system, point `PHOTOS_SCREEN_EXPORT_FONT` at any TrueType file. Text widths differ slightly between fonts, so a render on your machine will not match the pixels of these images exactly.
 
-`apps/photos/test/photos_library_capture_test.dart` renders the same screens in every normal test run. It checks the Library title beside the Account avatar, the month count and compact day headings, the hearts, motion badge and video length, the three-column and two-column layouts, the reachable navigation, the empty and error states, the still preview's controls at 390 dp and at 320 dp short, that no control is inactive, that every id and string is synthetic, and that no permission or plugin call is made.
+`apps/photos/test/photos_library_capture_test.dart` renders the same screens in every normal test run. It checks the Library title beside the Account avatar, the month count and compact day headings, the hearts, motion badge and video length, the three-column and two-column layouts, the reachable navigation, the empty and error states, the still preview's controls at 390 dp and at 320 dp short, the photo beside the grid at 1194 dp, that no control is inactive, that every id and string is synthetic, and that no permission or plugin call is made.
