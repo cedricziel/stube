@@ -21,6 +21,7 @@ class PhotosLibraryNavigation extends StatefulWidget {
     this.notice,
     this.searchOffered,
     this.onSearch,
+    this.onFindAlbum,
     super.key,
   });
 
@@ -51,6 +52,9 @@ class PhotosLibraryNavigation extends StatefulWidget {
 
   /// Opens the search screen; the Search action calls it.
   final void Function({required bool focusQuery})? onSearch;
+
+  /// Focuses the album filter when the person presses Find on Albums.
+  final VoidCallback? onFindAlbum;
 
   @override
   State<PhotosLibraryNavigation> createState() =>
@@ -174,6 +178,8 @@ class _PhotosLibraryNavigationState extends State<PhotosLibraryNavigation> {
                 widget.onSearch!(focusQuery: true);
               }
             }
+          : _current == 1
+          ? widget.onFindAlbum
           : null,
       child: screen,
     );

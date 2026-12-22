@@ -8,6 +8,7 @@ import 'package:stube_core/stube_core.dart';
 import 'package:stube_ui/stube_ui.dart';
 
 import 'owner_album_contents_view.dart';
+import 'photos_search_screen.dart' show photoFindShortcuts;
 
 /// A session-scoped view of albums the active account owns.
 class OwnerAlbumsSection extends StatefulWidget {
@@ -21,6 +22,7 @@ class OwnerAlbumsSection extends StatefulWidget {
     required this.onRetryAfter,
     this.addAssetIds,
     this.loadOnOpen = false,
+    this.findRequests,
     this.now,
     super.key,
   });
@@ -49,6 +51,9 @@ class OwnerAlbumsSection extends StatefulWidget {
   /// Start the first page when the person explicitly opened this route.
   final bool loadOnOpen;
 
+  /// Focuses the filter on each notification, for a host whose shortcut works outside this list.
+  final Listenable? findRequests;
+
   /// Clock used by retry countdowns; apps use wall time.
   final DateTime Function()? now;
 
@@ -76,6 +81,7 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection> {
   String? _albumRowId;
   final _rename = FocusNode();
   String? _renameId;
+  final _filterFocus = FocusNode();
   final _filter = TextEditingController();
   bool _sortByName = false;
   final _nameFocus = FocusNode();
@@ -121,24 +127,37 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection> {
   @override
   void initState() {
     super.initState();
+    widget.findRequests?.addListener(_findAlbum);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       _watchDeadline();
       if (widget.loadOnOpen &&
           !_started &&
           widget.isSessionActive(widget.session)) {
+        if (widget.addAssetIds != null) _sectionFocus.requestFocus();
         unawaited(_loadFirstPage());
       }
     });
   }
 
   @override
+  void didUpdateWidget(OwnerAlbumsSection oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.findRequests != widget.findRequests) {
+      oldWidget.findRequests?.removeListener(_findAlbum);
+      widget.findRequests?.addListener(_findAlbum);
+    }
+  }
+
+  @override
   void dispose() {
+    widget.findRequests?.removeListener(_findAlbum);
     _deadlineTimer?.cancel();
     _sectionFocus.dispose();
     _newAlbum.dispose();
     _albumRow.dispose();
     _rename.dispose();
+    _filterFocus.dispose();
     _filter.dispose();
     _nameFocus.dispose();
     _name.dispose();
@@ -656,6 +675,27 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection> {
       _openAlbum == null &&
       _remaining == null;
 
+  bool get _showFilter =>
+      _albums.length > 1 || _nextCursor != null || _filter.text.isNotEmpty;
+
+  bool get _canFind =>
+      _showFilter &&
+      _started &&
+      !_busy &&
+      !_creating &&
+      _editing == null &&
+      _openAlbum == null &&
+      (_albums.isNotEmpty || (!_loading && _error == null));
+
+  void _findAlbum() {
+    if (!_canFind) return;
+    _filterFocus.requestFocus();
+    _filter.selection = TextSelection(
+      baseOffset: 0,
+      extentOffset: _filter.text.length,
+    );
+  }
+
   Widget _albumFilter(String query, List<PhotosAlbumSummary> matches) {
     final session = widget.session;
     final generation = _generation;
@@ -663,6 +703,7 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection> {
         ? matches.single
         : null;
     return StubeFilterField(
+      focusNode: _filterFocus,
       controller: _filter,
       enabled: !_busy,
       label: 'Filter loaded albums',
@@ -710,7 +751,14 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection> {
           if (_canCloseEditor) _closeEditor();
         },
     },
-    child: Focus(focusNode: _sectionFocus, skipTraversal: true, child: _body()),
+    child: photoFindShortcuts(
+      onFind: _canFind ? _findAlbum : null,
+      child: Focus(
+        focusNode: _sectionFocus,
+        skipTraversal: true,
+        child: _body(),
+      ),
+    ),
   );
 
   Widget? _albumSubtitle(PhotosAlbumSummary album) {
@@ -824,10 +872,7 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection> {
         Row(
           mainAxisAlignment: MainAxisAlignment.end,
           children: [
-            if (_albums.length > 1 ||
-                _nextCursor != null ||
-                _filter.text.isNotEmpty)
-              Expanded(child: _albumFilter(query, matches)),
+            if (_showFilter) Expanded(child: _albumFilter(query, matches)),
             if (_albums.length > 1 || _sortByName)
               IconButton(
                 tooltip: _sortByName

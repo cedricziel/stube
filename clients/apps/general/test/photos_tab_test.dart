@@ -2064,6 +2064,33 @@ void main() {
     expect(find.text('Added to Winter'), findsOneWidget);
   });
 
+  for (final (name, openList) in [
+    ('album_find_list', openAlbums),
+    ('album_find_picker', pickAlbum),
+  ]) {
+    testWidgets(name, (tester) async {
+      server.secondAlbum = true;
+      await openList(tester);
+      final requests = server.requests.length;
+      await findPhotos(tester, LogicalKeyboardKey.controlLeft);
+      final field = tester.widget<EditableText>(find.byType(EditableText));
+      expect(field.focusNode.hasFocus, isTrue);
+      await tester.enterText(find.byType(TextField), 'win');
+      await tester.pump();
+      await tester.tap(find.byTooltip('Sort loaded albums by name'));
+      await idle(tester);
+      await findPhotos(tester, LogicalKeyboardKey.metaLeft);
+      expect(field.focusNode.hasFocus, isTrue);
+      expect(
+        field.controller.selection.textInside(field.controller.text),
+        'win',
+      );
+      expect(find.text('Hillside'), findsNothing);
+      expect(server.requests, hasLength(requests));
+      expect(server.additions, isEmpty);
+    });
+  }
+
   testWidgets('album_filter_go_opens_one_match', (tester) async {
     server.secondAlbum = true;
     server.albumDescription = 'Summer hike';

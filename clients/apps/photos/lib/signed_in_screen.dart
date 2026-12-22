@@ -116,6 +116,7 @@ class _SignedInScreenState extends State<SignedInScreen> {
   var _signOutConfirmationCompleting = false;
   var _routesDismissing = false;
   var _routeDismissalGeneration = 0;
+  final _albumFinds = ValueNotifier(0);
 
   AccountSession get session => widget.session;
   http.Client? get httpClient => widget.httpClient;
@@ -151,6 +152,7 @@ class _SignedInScreenState extends State<SignedInScreen> {
   @override
   void dispose() {
     _scheduleDismissOwnedRoutes();
+    _albumFinds.dispose();
     super.dispose();
   }
 
@@ -245,6 +247,7 @@ class _SignedInScreenState extends State<SignedInScreen> {
             retryDeadline: retryDeadline ?? (_) => null,
             onRetryAfter: onRetryAfter ?? (_, _) {},
             now: now,
+            findRequests: _albumFinds,
           );
     if (libraryContentBuilder case final buildLibrary?) {
       if (albums case final ownerAlbums?) {
@@ -264,6 +267,7 @@ class _SignedInScreenState extends State<SignedInScreen> {
               widget.onLibraryWillHide?.call(renderedSession),
           notice: notice,
           searchOffered: widget.searchOffered?.call(renderedSession),
+          onFindAlbum: () => _albumFinds.value++,
           onSearch: widget.onSearch == null
               ? null
               : ({required focusQuery}) =>
